@@ -1,8 +1,8 @@
 """CloudWatch metric helper.
 
 Absorbs the dozen-plus `try: cw.put_metric_data(...) except: logger.warning(...)`
-wrappers scattered across pmf_engine. Metric emission must never kill the
-calling code, so exceptions are swallowed and logged at debug level.
+wrappers the deployed services each used to carry. Metric emission must never
+kill the calling code, so exceptions are swallowed and logged at debug level.
 """
 
 from __future__ import annotations

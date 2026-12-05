@@ -124,7 +124,7 @@ jobs:
           # images here; gp-api builds inside the train's dev stage.
           # contracts/styleguide are omitted deliberately — both are
           # transitively covered (a service build fails if either does).
-          REQUIRED="gp-api.yml gp-webapp.yml gp-admin.yml candidate-sites.yml publish-experiments.yml gp-ai.yml"
+          REQUIRED="gp-api.yml gp-webapp.yml gp-admin.yml candidate-sites.yml gp-ai.yml"
           DEADLINE=$(( $(date +%s) + 60*60 ))
 
           # "<total> <succeeded> <running> <conclusions>" for one workflow at
@@ -473,16 +473,9 @@ jobs:
           terraform_version: 1.15.8
           terraform_wrapper: false
 
-      - name: Build pmf-engine lambda package
-        working-directory: packages/gp-ai
-        run: bash pmf_engine/scripts/build_lambda_package.sh
-
       - name: Build serve-analyze lambda trigger
         run: bash packages/gp-ai/infrastructure/modules/serve-analyze-fargate/lambda-trigger/build.sh
 
-      - name: apply dev/agent-experiment-metadata
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/agent-experiment-metadata
       - name: apply dev/agent-run-inputs
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/agent-run-inputs
@@ -492,18 +485,6 @@ jobs:
       - name: apply dev/autopilot-bot
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/autopilot-bot
-      - name: apply dev/pmf-vpc-endpoints
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/pmf-vpc-endpoints
-      - name: apply dev/pmf-engine-control-plane
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/pmf-engine-control-plane
-      - name: apply dev/broker
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/broker broker-${{ needs.await-checks.outputs.sha }}
-      - name: apply dev/pmf-engine-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/pmf-engine-fargate pmf-engine-${{ needs.await-checks.outputs.sha }}
       - name: apply dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
@@ -529,9 +510,6 @@ jobs:
       - name: apply dev/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/shared-infra
 
-      - name: reverify dev/agent-experiment-metadata
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/agent-experiment-metadata
       - name: reverify dev/agent-run-inputs
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/agent-run-inputs
@@ -541,18 +519,6 @@ jobs:
       - name: reverify dev/autopilot-bot
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/autopilot-bot
-      - name: reverify dev/pmf-vpc-endpoints
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/pmf-vpc-endpoints
-      - name: reverify dev/pmf-engine-control-plane
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/pmf-engine-control-plane
-      - name: reverify dev/broker
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/broker broker-${{ needs.await-checks.outputs.sha }}
-      - name: reverify dev/pmf-engine-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/pmf-engine-fargate pmf-engine-${{ needs.await-checks.outputs.sha }}
       - name: reverify dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
@@ -1147,40 +1113,6 @@ jobs:
           vercel-project-id: ${{ vars.VERCEL_PROJECT_ID_CANDIDATE_SITES }}
           target: production
 
-  prod-publish-experiments:
-    name: Promote experiment manifests
-    needs: [await-checks, e2e]
-    if: >-
-      always() && needs.await-checks.result == 'success'
-      && needs.await-checks.outputs.frozen != 'true'
-      && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
-    runs-on: ubuntu-latest
-    # About 1 min normally. Bounds a hung job (ENG-11537); a lost runner is
-    # retried by release-retry.yml.
-    timeout-minutes: 15
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ needs.await-checks.outputs.sha }}
-      - name: Set up uv
-        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
-        with:
-          version: latest
-      - name: Install runtime deps
-        working-directory: packages/runbooks/scripts/python
-        run: uv sync --frozen
-      - name: Configure AWS via OIDC
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
-        with:
-          role-to-assume: arn:aws:iam::333022194791:role/github-actions-pulumi-deploy
-          aws-region: ${{ env.AWS_REGION }}
-      - name: Publish manifests to S3
-        working-directory: packages/runbooks/scripts/python
-        run: uv run python publish_experiments.py --env=prod
-
   prod-gp-ai-images:
     name: Check gp-ai images
     needs: [await-checks, e2e]
@@ -1208,7 +1140,7 @@ jobs:
           set -euo pipefail
           found=0; missing=0; absent=""
           # KEEP IN SYNC with the "Build service matrix" step in gp-ai.yml.
-          for s in broker pmf-engine serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright; do
+          for s in serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright; do
             if aws ecr describe-images --repository-name gp-ai-projects \
                  --image-ids "imageTag=$s-$SHA" --region "$AWS_REGION" >/dev/null 2>&1; then
               found=$((found+1))
@@ -1218,10 +1150,10 @@ jobs:
           done
           if [ "$missing" -eq 0 ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
-            echo "All 6 gp-ai images present for $SHA; promoting gp-ai."
+            echo "All 4 gp-ai images present for $SHA; promoting gp-ai."
           elif [ "$found" -eq 0 ]; then
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all six on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
+            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all four on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
           else
             echo "::error::Partial gp-ai image set for $SHA ($found present,$absent missing). A build failed; refusing to promote a mixed set."
             exit 1
@@ -1263,10 +1195,6 @@ jobs:
           terraform_version: 1.15.8
           terraform_wrapper: false
 
-      - name: Build pmf-engine lambda package
-        working-directory: packages/gp-ai
-        run: bash pmf_engine/scripts/build_lambda_package.sh
-
       - name: Build serve-analyze lambda trigger
         run: bash packages/gp-ai/infrastructure/modules/serve-analyze-fargate/lambda-trigger/build.sh
 
@@ -1277,9 +1205,6 @@ jobs:
       - name: Build and test swarm alert forwarder lambda
         run: bash packages/gp-ai/infrastructure/modules/swarm-alert-forwarder/lambda/build.sh
 
-      - name: apply prod/agent-experiment-metadata
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/agent-experiment-metadata
       - name: apply prod/agent-run-inputs
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/agent-run-inputs
@@ -1289,15 +1214,6 @@ jobs:
       - name: apply prod/autopilot-bot
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/autopilot-bot
-      - name: apply prod/pmf-engine-control-plane
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/pmf-engine-control-plane
-      - name: apply prod/broker
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/broker broker-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/pmf-engine-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/pmf-engine-fargate pmf-engine-${{ needs.await-checks.outputs.sha }}
       - name: apply prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
@@ -1330,9 +1246,6 @@ jobs:
       - name: apply prod/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/shared-infra
 
-      - name: reverify prod/agent-experiment-metadata
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/agent-experiment-metadata
       - name: reverify prod/agent-run-inputs
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/agent-run-inputs
@@ -1342,15 +1255,6 @@ jobs:
       - name: reverify prod/autopilot-bot
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/autopilot-bot
-      - name: reverify prod/pmf-engine-control-plane
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/pmf-engine-control-plane
-      - name: reverify prod/broker
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/broker broker-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/pmf-engine-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/pmf-engine-fargate pmf-engine-${{ needs.await-checks.outputs.sha }}
       - name: reverify prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
@@ -1417,7 +1321,6 @@ jobs:
         prod-gp-webapp,
         prod-gp-admin,
         prod-candidate-sites,
-        prod-publish-experiments,
         prod-gp-ai-images,
         prod-gp-ai,
       ]
@@ -1434,7 +1337,6 @@ jobs:
       needs.prod-gp-webapp.result == 'success' &&
       needs.prod-gp-admin.result == 'success' &&
       needs.prod-candidate-sites.result == 'success' &&
-      needs.prod-publish-experiments.result == 'success' &&
       (needs.prod-gp-ai-images.result == 'success' || needs.prod-gp-ai-images.result == 'skipped') &&
       (needs.prod-gp-ai.result == 'success' || needs.prod-gp-ai.result == 'skipped')
     runs-on: ubuntu-latest

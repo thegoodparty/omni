@@ -14,7 +14,7 @@ dependencies = [
 [tool.uv.sources]
 gp-shared = { workspace = true }
 
-# No [build-system]: like the other Lambda members (clickup_bot, engineer_agent,
-# pmf_engine), autopilot is a virtual workspace member — its code ships in a
+# No [build-system]: like the other Lambda members (clickup_bot, engineer_agent),
+# autopilot is a virtual workspace member — its code ships in a
 # Docker/zip artifact, not an installed wheel. Declaring hatchling here makes
 # `uv run` try to build a wheel and fail.

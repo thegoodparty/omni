@@ -10,12 +10,12 @@ import prettier from 'prettier'
 // Experiment manifests live in the runbooks package, a sibling workspace.
 // Read them straight off disk — no S3 publish needed to regenerate contracts,
 // and the schemas reflect whatever is on the current branch. Enumeration
-// mirrors publish_experiments.py: every dir except `_schema` and dotfiles,
-// sorted by name so generated output is deterministic.
+// covers every dir except `_schema` and dotfiles, sorted by name so generated
+// output is deterministic.
 const experimentsDir = `${__dirname}/../../runbooks/experiments`
 
 // Deep-sort object keys so generated output is stable and order-independent of
-// how a manifest happens to be authored. Mirrors the publisher's
+// how a manifest happens to be authored. The retired S3 publisher used
 // `json.dumps(sort_keys=True)`, which is what every consumer saw historically.
 const sortKeys = (value: any): any =>
   Array.isArray(value)

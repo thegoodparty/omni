@@ -120,19 +120,17 @@ Confidence: <high|medium|low>   Data quality: <ok|partial|uncodified|not_found|a
 
 ## The experiment (already ported)
 
-`experiments/find_existing_ordinances/` (manifest version 6) is the PMF Engine's version, which gp-api can still dispatch. A gp-api-native port lives at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`, and its prompt is this same instruction with that engine's runtime; `deploy/agentsOnGpApi.ts` is the source of truth for which engine an environment runs, and the manifest stays here until the PMF Engine is torn down because the judge's base arm reads it. It was ported with the `build-cap-agent` skill and certified on the full n=300 sample (zero regressions across instruction versions; see the manifest for the contract). Translation notes that matter if you revise it:
+This is ported to gp-api's own agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`, whose prompt is this same instruction on gp-api's runtime. The manifest under `experiments/find_existing_ordinances/` stays in this package because gp-api generates its job contracts from it (`scripts/generate-agent-job-types.ts`). It was ported with the `build-cap-agent` skill and certified on the full n=300 sample (zero regressions across instruction versions; see the manifest for the contract). Translation notes that matter if you revise it:
 
 - **No `scope` block.** This experiment needs no Databricks table access, gp-api passes the jurisdiction identity (`organization_slug`, `state`, `office`, optional `county`, optional `user_provided_code_url`) as params; the agent derives the place name from `office`, matching the meeting_schedule convention. Step 1's Databricks query is only for manual sampling.
-- **The runner is network-quarantined.** `resolve_ordinance_code.py` uses `urllib` to reach `api.municode.com` and `generalcode.com`; in the experiment those calls become `pmf_runtime.http.get(url)`, and the directory-matching logic lives in the instruction. `WebSearch` stays `WebSearch` (never `WebFetch`).
-- **PDF handling.** The runtime's `http.get` refuses binary content; the instruction uses `pmf_runtime.http.download(url)` (returns `{path, byte_size, source_url, content_type}`) and extracts text with pypdf (`pdftotext` is not in the container). On gp-api's engine `readCodePdf` does this instead: it fetches through the same SSRF-guarded client at 50 MB, parses the document once a run, and returns its text layer so `offset` paging costs no second download. A scan with no text layer is `no_text` on both engines, and the content test is bounded to two documents.
+- **The agent has no direct network.** `resolve_ordinance_code.py` uses `urllib` to reach `api.municode.com` and `generalcode.com`; an agent reaches them through its `fetchPage` tool, and the directory-matching logic lives in the prompt. `webSearch` stays `webSearch` (never a fetch).
+- **PDF handling.** `fetchPage` returns page text, not bytes, so a code published only as a PDF is read with `readCodePdf`: it fetches through the SSRF-guarded client at 50 MB, parses the document once a run, and returns its text layer so `offset` paging costs no second download. A scan with no text layer is `no_text`, and the content test is bounded to two documents.
 - **The same-name-trap verification and the fact #5 found-contract live in CRITICAL RULES.** They are the accuracy contract, not optional niceties.
 - Output schema: `jurisdiction {state, place, verified_evidence}`, `code_found`, `code_source {host_type, url, edition_or_date, client_id?, product_id?}`, `confidence`, optional `toc[]` (items need only `title`), `data_quality` (`ok` | `partial` | `uncodified` | `not_found` | `ambiguous`), and `code_capture` (see the access kit below; `saved: true` only when actual code files are in hand).
 
-## The access kit (code_capture/) — what a PMF Engine run leaves behind
+## The access kit (code_capture/)
 
-**gp-api's engine builds no access kit.** It has no workspace and no upload channel, so its runs write `code_capture: {saved: false, files: [], note}` and its output schema refuses a claimed capture. Nothing consumes the kit today (no gp-api or gp-webapp code reads `code_capture`), so the retrieval path that matters — `code_source`, `toc`, `verified_evidence` — is preserved on both engines. This section describes the PMF Engine's behaviour, kept for as long as that engine runs.
-
-`code_capture/` under the run's workspace (persisted at `.../{run_id}/logs/workspace/code_capture/` in the artifacts bucket) is an access kit for future consumers — agents or humans who need the code text later without redoing the search. It is built only from data the run already fetched (capture triggers no new searches) and always contains at least a `README.md`:
+`code_capture/` under the run's workspace is an access kit for future consumers — agents or humans who need the code text later without redoing the search. It is built only from data the run already fetched (capture triggers no new searches) and always contains at least a `README.md`:
 
 | File | When | What it gives the next consumer |
 | --- | --- | --- |
@@ -143,8 +141,8 @@ Confidence: <high|medium|low>   Data quality: <ok|partial|uncodified|not_found|a
 
 ## What format each codifier returns (for downstream fetchers)
 
-- **Municode (~48% of found codes):** open JSON API, no auth. `codesToc` = structure; `CodesContent?jobId&nodeId&productId` = section text as HTML fragments inside JSON; `ArchivedContent` = full-code ZIP of HTML (requires the `X-CSRF: 1` header — server-side only, the broker cannot send headers). The artifact's `client_id`/`product_id` are the stable handles.
-- **American Legal (~25%) and eCode360 (~14%):** HTML behind Cloudflare bot walls; no open API. The broker's stealth Chromium passes intermittently (amlegal pages have been body-verified through it); plain HTTP clients get 403 challenges. Bulk retrieval is a ToS/licensing conversation before an engineering one.
+- **Municode (~48% of found codes):** open JSON API, no auth. `codesToc` = structure; `CodesContent?jobId&nodeId&productId` = section text as HTML fragments inside JSON; `ArchivedContent` = full-code ZIP of HTML (requires the `X-CSRF: 1` header — server-side only, no agent tool sends headers). The artifact's `client_id`/`product_id` are the stable handles.
+- **American Legal (~25%) and eCode360 (~14%):** HTML behind Cloudflare bot walls; no open API. `renderPage`'s managed browser passes intermittently (amlegal pages have been body-verified through it); plain HTTP clients get 403 challenges. Bulk retrieval is a ToS/licensing conversation before an engineering one.
 - **City-hosted (~7%):** direct PDF/HTML files — captured at run time when the URL is held.
 
-See `experiments/CLAUDE.md` for the runbook → experiment lifecycle.
+See `experiments/AGENTS.md` for the runbook → agent lifecycle.

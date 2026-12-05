@@ -22,9 +22,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /packages/gp-ai/autopilot
-      - /packages/gp-ai/broker
       - /packages/gp-ai/hubspot_ddhq_match/deployment
-      - /packages/gp-ai/pmf_engine
       - /packages/gp-ai/serve/v1_pipeline
       - /packages/gp-api/deploy
     schedule:
