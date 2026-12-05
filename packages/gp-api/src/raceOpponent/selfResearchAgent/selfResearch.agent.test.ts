@@ -12,7 +12,6 @@ import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
@@ -158,9 +157,7 @@ describe('self_research on gp-api agents', () => {
     stubRaceContext()
     stubReachability()
     spies.push(
-      vi
-        .spyOn(service.app.get(AgentsService), 'run')
-        .mockResolvedValue(undefined),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
       vi.spyOn(service.app.get(AgentWebService), 'request').mockResolvedValue({
         status: 200,
         contentType: 'text/html',
@@ -430,7 +427,7 @@ describe('self_research on gp-api agents', () => {
         await service.prisma.raceOpponentResearch.findFirstOrThrow({
           where: { id: row.id },
         })
-      ).id,
+      ).runId,
     ).toBe(live.id)
     expect(second.id).not.toBe(live.id)
   })
@@ -478,12 +475,14 @@ describe('self_research on gp-api agents', () => {
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
-    const run = await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
-        runId: 'pmf-run-1',
+        agentName: 'self_research',
         organizationSlug: orgSlug,
-        experimentType: 'self_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: orgSlug },
       },
     })
     const campaign = await service.prisma.campaign.findFirstOrThrow({

@@ -5,11 +5,10 @@ import { RaceContextService } from '@/campaignStrategy/services/raceContext.serv
 import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/raceOpponentResearchPersist.service'
 import { OpponentResearchService } from '@/raceOpponent/services/opponentResearch.service'
 import { ContrastEngineService } from '@/raceOpponent/services/contrastEngine.service'
-import { RaceOpponentResearch } from '@/generated/prisma'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
-  ExperimentRunStatus,
+  AgentRunStatus,
   RaceOpponentFindingKind,
+  RaceOpponentResearch,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
 import { ElectionRaceContext } from '@/campaignStrategy/types/raceContext.types'
@@ -27,7 +26,7 @@ const REACHABLE = 'https://ballotpedia.org/Jane_Rival'
 const UNREACHABLE = 'https://gone.example.com/missing'
 const DATASET_REF = 'l2:int__l2_nationwide_uniform_w_haystaq'
 
-const seedCampaign = async (opts: { isPro: boolean }) => {
+const seedCampaign = async (opts: { isPro: boolean; raceId?: string }) => {
   await service.prisma.organization.create({
     data: { slug: SLUG, ownerId: service.user.id },
   })
@@ -37,6 +36,7 @@ const seedCampaign = async (opts: { isPro: boolean }) => {
       slug: `${SLUG}-campaign`,
       organizationSlug: SLUG,
       isPro: opts.isPro,
+      ...(opts.raceId ? { details: { raceId: opts.raceId } } : {}),
     },
   })
 }
@@ -67,20 +67,18 @@ const seedOpponentResearch = (
     },
   })
 
-const seedRun = (
-  runId: string,
-  status: ExperimentRunStatus,
-  experimentType = 'opponent_research',
+const seedAgentRun = (
+  agentName = 'opponent_research',
+  status: AgentRunStatus = AgentRunStatus.running,
 ) =>
-  service.prisma.experimentRun.create({
+  service.prisma.agentRun.create({
     data: {
-      runId,
+      agentName,
       organizationSlug: SLUG,
-      experimentType,
       status,
-      ...(status === ExperimentRunStatus.COMPLETED
-        ? { artifactBucket: 'bucket', artifactKey: `${runId}.json` }
-        : {}),
+      manifest: {},
+      shapeHash: 'fixture',
+      input: { organizationSlug: SLUG },
     },
   })
 
@@ -126,17 +124,6 @@ const stubRaceContext = (candidates: string[]) =>
       })),
     } satisfies ElectionRaceContext)
 
-const stubArtifact = (
-  findings: unknown[],
-  generatedAt = '2026-06-27T00:00:00.000Z',
-) =>
-  vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-    JSON.stringify({
-      findings,
-      generated_at: generatedAt,
-      residency_data: 'available',
-    }),
-  )
 
 type ReachabilitySeam = { checkReachable(url: string): Promise<Date | null> }
 const stubReachability = () =>
@@ -215,10 +202,7 @@ describe('Opponent research dispatch + persist', () => {
     it('400s opponent research without a confirmed opponentName', async () => {
       const campaign = await seedCampaign({ isPro: true })
       await seedSelfComplete(campaign.id)
-      const dispatchRun = vi.spyOn(
-        service.app.get(AgentsService),
-        'dispatchRun',
-      )
+      const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
       const result = await service.client.post(
         RESEARCH_PATH,
@@ -233,11 +217,12 @@ describe('Opponent research dispatch + persist', () => {
 
   describe('POST /opponents/research (start)', () => {
     it('dispatches opponent_research and claims a queued row', async () => {
-      const campaign = await seedCampaign({ isPro: true })
+      const campaign = await seedCampaign({ isPro: true, raceId: 'race-1' })
       await seedSelfComplete(campaign.id)
+      stubRaceContext([OPPONENT])
       const dispatchRun = vi
         .spyOn(service.app.get(AgentsService), 'run')
-        .mockResolvedValue({ runId: 'opp-1' } as never)
+        .mockResolvedValue({ runId: 'opp-1' })
 
       const result = await service.client.post(
         RESEARCH_PATH,
@@ -251,13 +236,12 @@ describe('Opponent research dispatch + persist', () => {
       expect(result.data.research.opponentName).toBe(OPPONENT)
       expect(result.data.research.attempts).toBe(1)
       expect(dispatchRun).toHaveBeenCalledWith(
+        'opponent_research',
         expect.objectContaining({
-          type: 'opponent_research',
           organizationSlug: SLUG,
-          params: expect.objectContaining({
-            opponent: expect.objectContaining({ full_name: OPPONENT }),
-          }),
+          opponent: expect.objectContaining({ fullName: OPPONENT }),
         }),
+        expect.objectContaining({ tx: expect.anything() }),
       )
     })
 
@@ -269,10 +253,7 @@ describe('Opponent research dispatch + persist', () => {
         RaceOpponentResearchStatus.running,
         'opp-inflight',
       )
-      const dispatchRun = vi.spyOn(
-        service.app.get(AgentsService),
-        'dispatchRun',
-      )
+      const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
       const result = await service.client.post(
         RESEARCH_PATH,
@@ -286,12 +267,12 @@ describe('Opponent research dispatch + persist', () => {
     })
 
     it('rolls the claim back to failed when dispatch throws (no orphan run)', async () => {
-      const campaign = await seedCampaign({ isPro: true })
+      const campaign = await seedCampaign({ isPro: true, raceId: 'race-1' })
       await seedSelfComplete(campaign.id)
-      vi.spyOn(
-        service.app.get(AgentsService),
-        'dispatchRun',
-      ).mockRejectedValue(new Error('SQS down'))
+      stubRaceContext([OPPONENT])
+      vi.spyOn(service.app.get(AgentsService), 'run').mockRejectedValue(
+        new Error('dispatch down'),
+      )
 
       const result = await service.client.post(
         RESEARCH_PATH,
@@ -407,12 +388,228 @@ describe('Opponent research dispatch + persist', () => {
       campaignId = campaign.id
     })
 
+    const persist = () => service.app.get(RaceOpponentResearchPersistService)
 
+    const artifact = (findings: unknown[]) =>
+      ({
+        residency_data: 'unavailable',
+        findings,
+      }) as never
 
+    it('persists only the reachable web finding, dropping the unreachable one', async () => {
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      stubReachability()
 
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([
+          opponentFinding(),
+          opponentFinding({
+            claim: 'Unverifiable claim',
+            source_url: UNREACHABLE,
+          }),
+        ]),
+      )
 
+      const findings = await service.prisma.raceOpponentFinding.findMany({
+        where: { research: { campaignId } },
+      })
+      expect(findings).toHaveLength(1)
+      expect(findings[0]?.sourceUrl).toBe(REACHABLE)
+      expect(findings[0]?.sourceReachableAt).not.toBeNull()
+      // Opponent findings carry no drafted response.
+      expect(findings[0]?.draftedResponse).toBeNull()
+    })
 
+    // A dataset reference is not fetchable, so grounding is the broker's
+    // anti-fabrication gate rather than a network check: it persists with
+    // sourceReachableAt set at persist time.
+    it('persists a dataset (l2:) finding with sourceReachableAt and no network call', async () => {
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      const checkReachable = stubReachability()
 
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([
+          opponentFinding({
+            category: 'residency',
+            claim: 'Registered to vote outside the district',
+            source_url: DATASET_REF,
+            source_extract: 'Registration state: SC; registered 2019.',
+            occurred_at: null,
+          }),
+        ]),
+      )
 
+      const findings = await service.prisma.raceOpponentFinding.findMany({
+        where: { research: { campaignId } },
+      })
+      expect(findings).toHaveLength(1)
+      expect(findings[0]?.sourceUrl).toBe(DATASET_REF)
+      expect(findings[0]?.sourceReachableAt).not.toBeNull()
+      expect(checkReachable).not.toHaveBeenCalled()
+    })
+
+    it('drops a self-research finding whose source_url is an l2: ref (no dataset path for self)', async () => {
+      const run = await seedAgentRun('self_research')
+      await seedSelfRunning(campaignId, run.id)
+      const checkReachable = stubReachability()
+
+      await persist().ingestAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([
+          {
+            category: 'record',
+            claim: 'Fabricated dataset-sourced self claim',
+            drafted_response: 'A response that should never persist.',
+            source_extract: 'Registration state: SC.',
+            source_url: DATASET_REF,
+          },
+        ]),
+      )
+
+      const research =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { campaignId, kind: RaceOpponentFindingKind.self },
+          include: { findings: true },
+        })
+      expect(research.status).toBe(RaceOpponentResearchStatus.completed)
+      expect(research.findings).toHaveLength(0)
+      expect(checkReachable).not.toHaveBeenCalled()
+    })
+
+    it('is idempotent: a replayed artifact (same runId) does not duplicate', async () => {
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      stubReachability()
+
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([opponentFinding()]),
+      )
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([opponentFinding()]),
+      )
+
+      const findings = await service.prisma.raceOpponentFinding.findMany({
+        where: { research: { campaignId } },
+      })
+      expect(findings).toHaveLength(1)
+    })
+
+    it('auto-generates contrasts from the new findings on opponent completion', async () => {
+      await seedCandidatePosition(
+        campaignId,
+        'taxes',
+        'will freeze the property tax rate',
+      )
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      // category must be in the contrast allowlist for the engine to pair it.
+      stubReachability()
+
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([opponentFinding({ category: 'voting_record' })]),
+      )
+
+      const contrasts = await service.prisma.raceOpponentContrast.findMany({
+        where: { campaignId },
+      })
+      expect(contrasts).toHaveLength(1)
+      expect(contrasts[0]?.opponentFact).toBe(opponentFinding().claim)
+    })
+
+    it('a contrast-generation failure does not fail the persist', async () => {
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      stubReachability()
+      vi.spyOn(
+        service.app.get(ContrastEngineService),
+        'generate',
+      ).mockRejectedValue(new Error('contrast engine boom'))
+
+      await expect(
+        persist().ingestOpponentAgentArtifact(
+          { runId: run.id, organizationSlug: SLUG },
+          artifact([opponentFinding()]),
+        ),
+      ).resolves.toBeUndefined()
+
+      const research =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { campaignId, kind: RaceOpponentFindingKind.opponent },
+          include: { findings: true },
+        })
+      expect(research.status).toBe(RaceOpponentResearchStatus.completed)
+      expect(research.findings).toHaveLength(1)
+    })
+
+    it('a failed run leaves zero findings and status=failed', async () => {
+      const run = await seedAgentRun('opponent_research', AgentRunStatus.failed)
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+
+      await persist().onOpponentAgentFailure({ runId: run.id })
+
+      const research =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { campaignId, kind: RaceOpponentFindingKind.opponent },
+          include: { findings: true },
+        })
+      expect(research.status).toBe(RaceOpponentResearchStatus.failed)
+      expect(research.findings).toHaveLength(0)
+    })
+
+    it('profile route returns persisted findings for the owner', async () => {
+      await seedSelfComplete(campaignId)
+      const run = await seedAgentRun()
+      await seedOpponentResearch(
+        campaignId,
+        RaceOpponentResearchStatus.running,
+        run.id,
+      )
+      stubReachability()
+      await persist().ingestOpponentAgentArtifact(
+        { runId: run.id, organizationSlug: SLUG },
+        artifact([opponentFinding()]),
+      )
+
+      const result = await service.client.get(PROFILE_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+        params: { opponentName: OPPONENT },
+      })
+
+      expect(result.status).toBe(200)
+      expect(result.data.research.status).toBe('completed')
+      expect(result.data.research.findings).toHaveLength(1)
+      expect(result.data.research.findings[0]?.sourceUrl).toBe(REACHABLE)
+    })
   })
 })

@@ -92,7 +92,7 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
       FIND_EXISTING_ORDINANCES,
-      expect.objectContaining({ state: 'mn' }),
+      expect.objectContaining({ state: 'MN' }),
     )
   })
 
@@ -388,6 +388,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: finished }),
     )
   })
@@ -527,6 +528,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
     ])
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: okSlug }),
     )
   })
@@ -636,6 +638,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
     ])
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: okSlug }),
     )
   })
@@ -740,9 +743,11 @@ describe('clerkless elected-office users', () => {
       .get(OrdinanceDispatchService)
       .onElectedOfficeCreated(office)
 
+    // The native engine needs no clerk user id: the run is owned by the org.
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ clerkUserId: undefined }),
+      FIND_EXISTING_ORDINANCES,
+      expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
 })

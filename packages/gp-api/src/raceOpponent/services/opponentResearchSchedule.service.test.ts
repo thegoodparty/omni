@@ -1,12 +1,11 @@
+import { BadRequestException } from '@nestjs/common'
 import { AgentsService } from '@/agents/agents.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/raceOpponentResearchPersist.service'
+import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { OpponentResearchService } from '@/raceOpponent/services/opponentResearch.service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
@@ -15,7 +14,6 @@ const service = useTestService({ jobs: true })
 
 const SLUG = 'campaign-sched'
 const OPPONENT = 'Jane Rival'
-const REACHABLE = 'https://ballotpedia.org/Jane_Rival'
 
 const seedCampaign = async ({
   isPro = true,
@@ -30,9 +28,21 @@ const seedCampaign = async ({
       slug: `${slug}-campaign`,
       organizationSlug: slug,
       isPro,
+      details: { raceId: 'race-1' },
     },
   })
 }
+
+// The dispatch needs the office and state its input carries, and the election
+// database does not exist in a test.
+const stubRaceContext = () =>
+  vi
+    .spyOn(service.app.get(RaceContextService), 'getRaceContext')
+    .mockResolvedValue({
+      state: 'NC',
+      officialOfficeName: 'Fayetteville City Council',
+      candidates: [],
+    } as never)
 
 const seedOpponentRow = (
   campaignId: number,
@@ -56,47 +66,10 @@ const campaignWithUser = (id: number) =>
     include: { user: true },
   })
 
-const seedRun = (runId: string, status: ExperimentRunStatus) =>
-  service.prisma.experimentRun.create({
-    data: {
-      runId,
-      organizationSlug: SLUG,
-      experimentType: 'opponent_research',
-      status,
-      ...(status === ExperimentRunStatus.COMPLETED
-        ? { artifactBucket: 'bucket', artifactKey: `${runId}.json` }
-        : {}),
-    },
-  })
-
-const opponentFinding = (claim: string) => ({
-  category: 'record',
-  claim,
-  source_extract: 'extract',
-  source_url: REACHABLE,
-  source_title: 'City Council Minutes',
-  occurred_at: '2021-06-01',
-})
-
-const stubArtifact = (findings: unknown[]) =>
-  vi
-    .spyOn(service.app.get(S3Service), 'getFile')
-    .mockResolvedValue(JSON.stringify({ findings }))
-
-type ReachabilitySeam = { checkReachable(url: string): Promise<Date | null> }
-const stubReachability = () =>
-  vi
-    .spyOn(
-      service.app.get(
-        RaceOpponentResearchPersistService,
-      ) as unknown as ReachabilitySeam,
-      'checkReachable',
-    )
-    .mockResolvedValue(new Date())
-
 describe('the opponentResearchRefreshDaily schedule', () => {
   beforeEach(() => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+    stubRaceContext()
   })
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -113,18 +86,17 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     )
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'r2' } as never)
+      .mockResolvedValue({ runId: 'r2' })
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     expect(dispatchRun).toHaveBeenCalledWith(
+      'opponent_research',
       expect.objectContaining({
-        type: 'opponent_research',
         organizationSlug: SLUG,
-        params: expect.objectContaining({
-          opponent: expect.objectContaining({ full_name: OPPONENT }),
-        }),
+        opponent: expect.objectContaining({ fullName: OPPONENT }),
       }),
+      expect.objectContaining({ tx: expect.anything() }),
     )
     const row = await service.prisma.raceOpponentResearch.findFirstOrThrow({
       where: {
@@ -144,12 +116,12 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     await seedOpponentRow(campB.id, RaceOpponentResearchStatus.completed, 'b1')
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'fresh' } as never)
+      .mockResolvedValue({ runId: 'fresh' })
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     const slugs = dispatchRun.mock.calls
-      .map((c) => c[1].organizationSlug)
+      .map((call) => (call[1] as { organizationSlug: string }).organizationSlug)
       .sort()
     expect(slugs).toEqual(['sched-a', 'sched-b'])
   })
@@ -172,7 +144,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     )
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'fresh' } as never)
+      .mockResolvedValue({ runId: 'fresh' })
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
@@ -196,18 +168,18 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     )
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'fresh' } as never)
+      .mockResolvedValue({ runId: 'fresh' })
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     // Only the genuinely-settled row is re-dispatched; the queued one is not.
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
+      'opponent_research',
       expect.objectContaining({
-        params: expect.objectContaining({
-          opponent: expect.objectContaining({ full_name: 'Jane Rival' }),
-        }),
+        opponent: expect.objectContaining({ fullName: 'Jane Rival' }),
       }),
+      expect.objectContaining({ tx: expect.anything() }),
     )
   })
 
@@ -229,10 +201,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
         runId: 'concurrent-bind',
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const dispatched = await service.app
       .get(OpponentResearchService)
@@ -247,8 +216,8 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     expect(row.attempts).toBe(0)
   })
 
-  it.each([ExperimentRunStatus.RUNNING, ExperimentRunStatus.SUPERSEDED])(
-    'skips a row whose org has a PMF run in %s',
+  it.each([AgentRunStatus.running, AgentRunStatus.queued])(
+    'skips a row whose org has an in-flight run in %s',
     async (status) => {
       const campaign = await seedCampaign()
       const row = await seedOpponentRow(
@@ -256,11 +225,17 @@ describe('the opponentResearchRefreshDaily schedule', () => {
         RaceOpponentResearchStatus.completed,
         'r1',
       )
-      await seedRun('inflight', status)
-      const dispatchRun = vi.spyOn(
-        service.app.get(AgentsService),
-        'dispatchRun',
-      )
+      await service.prisma.agentRun.create({
+        data: {
+          agentName: 'opponent_research',
+          organizationSlug: SLUG,
+          status,
+          manifest: {},
+          shapeHash: 'shape',
+          input: { organizationSlug: SLUG },
+        },
+      })
+      const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
       await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
@@ -274,11 +249,11 @@ describe('the opponentResearchRefreshDaily schedule', () => {
         runId: 'r1',
         attempts: 0,
       })
-      expect(await service.prisma.agentRun.count()).toBe(0)
+      expect(await service.prisma.agentRun.count()).toBe(1)
     },
   )
 
-  it('skips a row whose org has an in-flight gp-api run after rollback', async () => {
+  it('skips a row whose org has an in-flight run', async () => {
     const campaign = await seedCampaign()
     await seedOpponentRow(
       campaign.id,
@@ -295,10 +270,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
         input: { organizationSlug: SLUG },
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
@@ -316,10 +288,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       where: { slug: SLUG },
       data: { testModeCreatedAt: new Date() },
     })
-    const dispatch = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatch = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
@@ -343,10 +312,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       RaceOpponentResearchStatus.completed,
       'r1',
     )
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
@@ -371,10 +337,11 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     // and the second org must still be dispatched.
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
-      .mockImplementation(({ organizationSlug }) =>
-        organizationSlug === 'sched-fail-a'
+      .mockImplementation((_name, input) =>
+        (input as { organizationSlug: string }).organizationSlug ===
+        'sched-fail-a'
           ? Promise.reject(new Error('SQS down'))
-          : (Promise.resolve({ runId: 'ok' }) as never),
+          : Promise.resolve({ runId: 'ok' }),
       )
 
     const { deadLetters } = await service.jobs.runSchedule(
@@ -416,7 +383,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
       .mockRejectedValueOnce(new Error('SQS down'))
-      .mockResolvedValue({ runId: 'r2' } as never)
+      .mockResolvedValue({ runId: 'r2' })
     // The rollback fails, leaving the row queued with no run.
     const research = service.prisma.raceOpponentResearch
     const updateMany = research.updateMany.bind(research)
@@ -444,6 +411,9 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     })
   })
 
+  // A deploy with no agent queue, or a campaign whose details cannot build the
+  // run's input, throws BadRequestException. Nothing will ever dispatch, so the
+  // claim is handed back to failed and the job acks instead of retrying.
   it('completes quietly where nothing can dispatch, leaving the row failed', async () => {
     const campaign = await seedCampaign()
     const row = await seedOpponentRow(
@@ -451,15 +421,18 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       RaceOpponentResearchStatus.completed,
       'r1',
     )
-    // dispatchRun returns nothing on a deploy without the agent queue or for
-    // a test-user org.
-    vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    ).mockResolvedValue(undefined)
+    vi.spyOn(service.app.get(AgentsService), 'run').mockRejectedValue(
+      new BadRequestException(
+        'Opponent research is not available in this environment.',
+      ),
+    )
 
-    await service.jobs.runSchedule('opponentResearchRefreshDaily')
+    const { deadLetters } = await service.jobs.runSchedule(
+      'opponentResearchRefreshDaily',
+      { allowDeadLetters: true },
+    )
 
+    expect(deadLetters).toEqual([])
     const after = await service.prisma.raceOpponentResearch.findUniqueOrThrow({
       where: { id: row.id },
     })
@@ -476,10 +449,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       RaceOpponentResearchStatus.completed,
       'r1',
     )
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
