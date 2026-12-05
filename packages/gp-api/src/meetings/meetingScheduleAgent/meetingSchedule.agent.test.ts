@@ -462,6 +462,4 @@ describe('the schedule the product serves', () => {
 
     expect(await load()).toEqual(FOUND)
   })
-
-
 })

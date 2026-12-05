@@ -1180,9 +1180,7 @@ describe('top_community_issues on the gp-api engine', () => {
       .get(CommunityIssueDispatchService)
       .onElectedOfficeCreated(electedOffice)
 
-    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
   })
 
   it('the in-flight check skips top_community_issues with a queued AgentRun', async () => {
@@ -1195,9 +1193,7 @@ describe('top_community_issues on the gp-api engine', () => {
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 
@@ -1216,9 +1212,7 @@ describe('top_community_issues on the gp-api engine', () => {
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 
@@ -1232,9 +1226,7 @@ describe('top_community_issues on the gp-api engine', () => {
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 

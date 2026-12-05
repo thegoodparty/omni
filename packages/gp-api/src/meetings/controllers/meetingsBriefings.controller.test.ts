@@ -408,7 +408,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: new Date(targetDate + 'T00:00:00Z'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },
@@ -453,7 +453,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: parseIsoDateAsUTC(today),
         meetingTime: '20:00',
         meetingTimezone: 'America/Chicago',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },
@@ -499,7 +499,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: parseIsoDateAsUTC(pastDate),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },
@@ -539,7 +539,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: parseIsoDateAsUTC(pastDate),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },
@@ -582,7 +582,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: new Date(targetDate + 'T00:00:00Z'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
         artifact: {
@@ -639,7 +639,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: new Date(targetDate + 'T00:00:00Z'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
         artifact: { meeting_name: '', location: '' },
@@ -702,7 +702,7 @@ describe('GET /v1/meetings', () => {
         meetingDate: parseIsoDateAsUTC(adhocDate),
         meetingTime: '20:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },
@@ -1020,8 +1020,8 @@ describe('POST /v1/meetings/briefings/dispatch', () => {
 
     expect(result.status).toBe(201)
     expect(result.data).toEqual({ dispatched: true, kind: 'briefing' })
-    expect(dispatchSpy).toHaveBeenCalledWith(
-      'meeting_briefing',
+    expect(dispatchSpy.mock.calls[0]?.[0]).toBe('meeting_briefing')
+    expect(dispatchSpy.mock.calls[0]?.[1]).toEqual(
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -1087,8 +1087,8 @@ describe('POST /v1/meetings/briefings/dispatch', () => {
 
       expect(result.status).toBe(201)
       expect(result.data).toEqual({ dispatched: true, kind: 'briefing' })
-      expect(dispatchSpy).toHaveBeenCalledWith(
-        'meeting_briefing',
+      expect(dispatchSpy.mock.calls[0]?.[0]).toBe('meeting_briefing')
+      expect(dispatchSpy.mock.calls[0]?.[1]).toEqual(
         expect.objectContaining({ organizationSlug: orgSlug }),
       )
     } finally {
@@ -1115,7 +1115,7 @@ describe('POST /v1/meetings/briefings/dispatch', () => {
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: existingRun.id,
+        agentRunId: existingRun.id,
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
@@ -1268,7 +1268,7 @@ describe('GET /v1/meetings/briefings/dispatch/preview', () => {
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: existingRun.id,
+        agentRunId: existingRun.id,
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
@@ -1603,7 +1603,7 @@ describe('the first meeting an official states', () => {
         meetingDate: new Date('2027-01-12'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: briefingRun.id,
+        agentRunId: briefingRun.id,
         artifactBucket: 'briefing-bucket',
         artifactKey: 'briefing-key.json',
       },

@@ -103,8 +103,9 @@ const mockDispatchRun = () =>
   // `run` normally writes the AgentRun row and enqueues the job. We keep the
   // row creation (so the upload's agentRunId names a real run) but stub the
   // return, since SQS is not part of this suite.
-  vi.spyOn(service.app.get(AgentsService), 'run').mockImplementation(
-    async (name, input) => {
+  vi
+    .spyOn(service.app.get(AgentsService), 'run')
+    .mockImplementation(async (name, input) => {
       const run = await service.prisma.agentRun.create({
         data: {
           agentName: name,
@@ -117,8 +118,7 @@ const mockDispatchRun = () =>
         },
       })
       return { runId: run.id }
-    },
-  )
+    })
 
 beforeEach(() => {
   vi.stubEnv('AGENT_RUN_INPUTS_BUCKET', 'gp-agent-run-inputs-test')

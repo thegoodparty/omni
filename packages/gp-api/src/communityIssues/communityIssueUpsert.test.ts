@@ -303,11 +303,9 @@ describe('CommunityIssueService.ingestAgentArtifact', () => {
       },
     })
 
-    await ingest(
-      'trending_issues',
-      'trending',
-      [makeIssue(1, { existing_issue_id: topIssue.id })],
-    )
+    await ingest('trending_issues', 'trending', [
+      makeIssue(1, { existing_issue_id: topIssue.id }),
+    ])
 
     const unchanged = await service.prisma.communityIssue.findUnique({
       where: { id: topIssue.id },

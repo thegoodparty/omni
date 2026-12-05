@@ -100,10 +100,7 @@ describe('GET /v1/community-issues', () => {
         },
       })
 
-      await seedAgentRun(
-        'top_community_issues',
-        AgentRunStatus.completed,
-      )
+      await seedAgentRun('top_community_issues', AgentRunStatus.completed)
 
       const res = await service.client.get<{
         issues: {
@@ -155,10 +152,7 @@ describe('GET /v1/community-issues', () => {
         'top_community_issues',
         AgentRunStatus.completed,
       )
-      await seedAgentRun(
-        'top_community_issues',
-        AgentRunStatus.running,
-      )
+      await seedAgentRun('top_community_issues', AgentRunStatus.running)
 
       const res = await service.client.get<{
         refresh: { status: string; lastCompletedAt: string | null }
@@ -197,8 +191,7 @@ describe('GET /v1/community-issues', () => {
 })
 
 describe('GET /v1/community-issues — trending refresh on the gp-api engine', () => {
-  beforeEach(() => {
-  })
+  beforeEach(() => {})
   afterEach(() => {
     vi.unstubAllEnvs()
   })
@@ -293,8 +286,7 @@ describe('GET /v1/community-issues — trending refresh on the gp-api engine', (
 })
 
 describe('GET /v1/community-issues — top_community refresh on the gp-api engine', () => {
-  beforeEach(() => {
-  })
+  beforeEach(() => {})
   afterEach(() => {
     vi.unstubAllEnvs()
   })
@@ -378,10 +370,7 @@ describe('GET /v1/community-issues — archived priority', () => {
         archivedAt: new Date(),
       },
     })
-    await seedAgentRun(
-      'top_community_issues',
-      AgentRunStatus.completed,
-    )
+    await seedAgentRun('top_community_issues', AgentRunStatus.completed)
 
     const res = await service.client.get<{
       issues: { id: string; prioritized: boolean }[]
@@ -479,10 +468,7 @@ describe('GET /v1/community-issues/:id', () => {
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
           agentRunId: (
-            await seedAgentRun(
-              'top_community_issues',
-              AgentRunStatus.completed,
-            )
+            await seedAgentRun('top_community_issues', AgentRunStatus.completed)
           ).id,
           artifactBucket: 'bucket',
           artifactKey: 'key.json',
@@ -563,10 +549,7 @@ describe('GET /v1/community-issues/:id', () => {
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
           agentRunId: (
-            await seedAgentRun(
-              'top_community_issues',
-              AgentRunStatus.completed,
-            )
+            await seedAgentRun('top_community_issues', AgentRunStatus.completed)
           ).id,
           artifactBucket: 'bucket',
           artifactKey: 'key2.json',
@@ -723,9 +706,7 @@ describe('POST /v1/community-issues/self-dispatch', () => {
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.dispatched).toBe(1)
     expect(res.data.skipped).toBe(0)
-    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
 
     serveSpy.mockRestore()
     dispatchSpy.mockRestore()
