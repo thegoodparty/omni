@@ -78,8 +78,10 @@ empty that office's meetings list and its briefings.
    the additive migrations and then the backfill, so the final schedule copy
    lands before the new code starts. It records a `deploy_backfill` marker per
    release and is guarded by an advisory lock, so a repeated train is a no-op.
-   An unreadable artifact fails the job rather than leaving an office with no
-   schedule. The run is idempotent.
+   An unreadable artifact or artifact-store error is logged and left on the
+   rollout fallback, so it does not block unrelated hotfixes. The runtime release sets
+   `DEPLOY_BACKFILL_REQUIRE_COMPLETE=true`, which turns the same condition into
+   a failed rollout before the fallback is removed. The run is idempotent.
 2. The follow-up runtime PR deletes the comparison (the run-table candidates
    in `loadLatestScheduleForOrg`, the run-table prongs in `fanOutDailyBriefings`,
    and the `heldSince` null fallback in `publishToSlot`). It is gated on step 1

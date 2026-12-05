@@ -29,6 +29,18 @@ export type ArtifactReader = (
   key: string,
 ) => Promise<string | undefined>
 
+export class ArtifactReadError extends Error {
+  constructor(
+    readonly bucket: string,
+    readonly key: string,
+    cause: unknown,
+  ) {
+    super(`could not read s3://${bucket}/${key}`)
+    this.name = 'ArtifactReadError'
+    this.cause = cause
+  }
+}
+
 export type BackfillReport = {
   offices: number
   noSchedule: number

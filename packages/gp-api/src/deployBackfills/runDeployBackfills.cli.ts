@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { Client } from 'pg'
 import { PrismaClient } from '../generated/prisma'
+import { ArtifactReadError } from '../meetings/deploy/meetingScheduleBackfill'
 import {
   type DeployBackfillLock,
   runDeployBackfills,
@@ -24,7 +25,7 @@ const s3Read =
       ) {
         return undefined
       }
-      throw error
+      throw new ArtifactReadError(bucket, key, error)
     }
   }
 
@@ -78,6 +79,7 @@ const main = async (): Promise<void> => {
       prisma,
       read: s3Read(new S3Client({})),
       lock,
+      requireComplete: process.env.DEPLOY_BACKFILL_REQUIRE_COMPLETE === 'true',
     })
   } finally {
     await lockClient.end()

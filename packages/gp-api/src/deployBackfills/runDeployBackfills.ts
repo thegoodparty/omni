@@ -1,5 +1,6 @@
 import { PrismaClient } from '@/generated/prisma'
 import {
+  ArtifactReadError,
   type ArtifactReader,
   formatReport,
   runMeetingScheduleBackfill,
@@ -30,11 +31,13 @@ export const runDeployBackfills = async ({
   read,
   lock,
   backfillName = deployBackfillName(),
+  requireComplete = false,
 }: {
   prisma: PrismaClient
   read: ArtifactReader
   lock: DeployBackfillLock
   backfillName?: string
+  requireComplete?: boolean
 }): Promise<void> => {
   await lock.acquire()
   try {
@@ -48,12 +51,26 @@ export const runDeployBackfills = async ({
       return
     }
 
-    const report = await runMeetingScheduleBackfill(prisma, read)
-    process.stdout.write(`${formatReport(report)}\n`)
-    if (report.unreadable.length > 0) {
-      throw new Error(
-        `${report.unreadable.length} meeting schedule artifact(s) could not be read; the rollout stops so no office loses its schedule`,
-      )
+    const report = await runMeetingScheduleBackfill(prisma, read).catch(
+      (error: unknown) => {
+        if (!(error instanceof ArtifactReadError) || requireComplete) {
+          throw error
+        }
+        process.stdout.write(
+          `[deploy-backfills] WARNING: ${error.message}; continuing on the rollout fallback\n`,
+        )
+        return null
+      },
+    )
+    if (report) process.stdout.write(`${formatReport(report)}\n`)
+    if (report && report.unreadable.length > 0) {
+      const message = `${report.unreadable.length} meeting schedule artifact(s) could not be read`
+      if (requireComplete) {
+        throw new Error(
+          `${message}; the rollout stops so no office loses its schedule`,
+        )
+      }
+      process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
     }
 
     await prisma.deployBackfill.create({
