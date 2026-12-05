@@ -1,0 +1,23 @@
+name: release gate
+
+on:
+  pull_request:
+    paths:
+      - .github/scripts/await-checks.py
+      - .github/scripts/await-checks.test.py
+      - .github/workflows/release-gate.yml
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    name: Release gate self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 -B .github/scripts/await-checks.test.py

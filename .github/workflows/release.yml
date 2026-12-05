@@ -63,10 +63,12 @@ jobs:
   await-checks:
     name: Await checks
     runs-on: ubuntu-latest
-    # actions: write lets a superseded run cancel itself (see the wait step).
+    timeout-minutes: 65
+    # The gate reads commit check runs and can cancel a superseded release.
     permissions:
       contents: read
       actions: write
+      checks: read
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       force: ${{ steps.force.outputs.force }}
@@ -109,6 +111,14 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "Release candidate: $SHA"
 
+      # A dispatch for an older SHA still needs the gate from this workflow ref.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.force.outputs.force != 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/await-checks.py
+          sparse-checkout-cone-mode: false
+
       - name: Wait for dev checks to go green
         if: steps.force.outputs.force != 'true'
         env:
@@ -117,123 +127,7 @@ jobs:
           SHA: ${{ steps.resolve.outputs.sha }}
           EVENT: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          # Per-service check workflows whose green-ness gates a deploy. None is
-          # path-filtered, so each has a run for THIS SHA. gp-ai builds its
-          # images here; gp-api builds inside the train's dev stage.
-          # contracts/styleguide are omitted deliberately — both are
-          # transitively covered (a service build fails if either does).
-          REQUIRED="gp-api.yml gp-webapp.yml gp-admin.yml candidate-sites.yml gp-ai.yml"
-          DEADLINE=$(( $(date +%s) + 60*60 ))
-
-          # "<total> <succeeded> <running> <conclusions>" for one workflow at
-          # one SHA, or empty on an API error.
-          runs_summary() {
-            gh api "repos/$REPO/actions/workflows/$2/runs?head_sha=$1&event=push&per_page=20" \
-              --jq '"\(.workflow_runs|length) \([.workflow_runs[]|select(.conclusion=="success")]|length) \([.workflow_runs[]|select(.status!="completed")]|length) \([.workflow_runs[]|.conclusion // .status]|join(","))"' 2>/dev/null || echo ""
-          }
-
-          # A red check on a commit that main has already moved past is not
-          # worth a red train when the newer commit fixed it. Such a run
-          # cancels itself, which reads as batching rather than a failure.
-          # The rule is per failed workflow: wait until the newer commit's run
-          # of it finishes, cancel only if every one passed there, and fail if
-          # any failed there too. Deciding
-          # earlier would rely on the newer commit getting its own train to
-          # report a failure, which a path-filtered or superseded push would
-          # not. Only push runs qualify: a dispatch names its SHA on purpose.
-          # Cancelling here is safe because no deploy has started yet.
-          #
-          # Prints "no", "wait", or "yes <tip sha>".
-          superseded_state() {
-            [ "$EVENT" = "push" ] || { echo no; return; }
-            local tip status wf summary
-            tip=$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null) || { echo no; return; }
-            { [ -n "$tip" ] && [ "$tip" != "$SHA" ]; } || { echo no; return; }
-            status=$(gh api "repos/$REPO/compare/$SHA...$tip" --jq .status 2>/dev/null) || { echo no; return; }
-            [ "$status" = "ahead" ] || { echo no; return; }
-            for entry in $failed; do
-              wf="${entry%%(*}"
-              summary=$(runs_summary "$tip" "$wf")
-              [ -n "$summary" ] || { echo wait; return; }
-              # shellcheck disable=SC2086
-              set -- $summary
-              if [ "$1" -eq 0 ] || [ "$3" -gt 0 ]; then
-                echo wait; return
-              fi
-              if [ "$2" -eq 0 ]; then
-                echo no; return
-              fi
-            done
-            echo "yes $tip"
-          }
-
-          while :; do
-            pending=0
-            failed=""
-            for wf in $REQUIRED; do
-              # Every run for this SHA, not just the newest one. A single push
-              # can register more than one run of the same workflow — on
-              # f7e2abb0 each required workflow got two, created in the same
-              # second, one cancelled and one green. Reading only
-              # workflow_runs[0] made that a coin flip, and when it came up
-              # cancelled the train hard-failed a commit whose checks had in
-              # fact passed. A workflow is green if ANY of its runs for this
-              # SHA concluded success; it is pending while any is still going;
-              # only an all-completed, none-succeeded set is a real failure.
-              summary=$(runs_summary "$SHA" "$wf")
-              if [ -z "$summary" ]; then
-                pending=$((pending+1)); continue # API hiccup — re-read next pass
-              fi
-              # Unquoted on purpose — the four space-separated fields are the
-              # point. None can itself contain a space: three are counts and
-              # the fourth is a comma-joined list of run conclusions.
-              # shellcheck disable=SC2086
-              set -- $summary
-              total="$1"; succeeded="$2"; running="$3"; seen="${4:-none}"
-              if [ "$total" -eq 0 ] || [ "$running" -gt 0 ]; then
-                pending=$((pending+1)) # not registered yet, or still running
-              elif [ "$succeeded" -eq 0 ]; then
-                failed="$failed $wf($seen)"
-              fi
-            done
-
-            if [ -n "$failed" ]; then
-              state=$(superseded_state)
-              case "$state" in
-                yes\ *)
-                  tip="${state#yes }"
-                  echo "::notice::Superseded: main is at ${tip:0:10}, past $SHA, and the failed checks passed there. Checks here:$failed. Cancelling this run instead of failing it."
-                  # Cancellation lands within seconds. If it never does, fail as before.
-                  if gh run cancel "$RUN_ID" -R "$REPO"; then
-                    sleep 120
-                  fi
-                  echo "::error::Could not cancel superseded run $RUN_ID."
-                  exit 1
-                  ;;
-                wait)
-                  if [ "$(date +%s)" -lt "$DEADLINE" ]; then
-                    echo "Checks failed for $SHA:$failed. main has moved past it, so waiting for the newer commit's checks before deciding..."
-                    sleep 30
-                    continue
-                  fi
-                  ;;
-              esac
-              echo "::error::Dev checks failed for $SHA:$failed. Not deploying."
-              exit 1
-            fi
-            if [ "$pending" -eq 0 ]; then
-              echo "All required dev checks are green for $SHA."
-              exit 0
-            fi
-            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "::error::Timed out waiting for dev checks on $SHA ($pending still pending)."
-              exit 1
-            fi
-            echo "Waiting: $pending required workflow(s) not yet complete for $SHA..."
-            sleep 30
-          done
+        run: python3 -u .github/scripts/await-checks.py
 
   # ── Dev stage ───────────────────────────────────────────────────────────
   # Deploy every service to dev at the resolved SHA. Skipped on force (break
