@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { ExperimentRunStatus, Prisma } from '../../../generated/prisma'
+import { AgentRunStatus, Prisma } from '../../../generated/prisma'
 import { CAMPAIGN_TRACKER_EXPERIMENT_TYPE } from '../campaignTracker.consts'
 import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 
@@ -108,19 +108,22 @@ describe('the campaignTrackerWeekly schedule', () => {
   it('skips a campaign that already had a run this week, but not a failed one', async () => {
     const covered = await seedCampaign()
     const failed = await seedCampaign()
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: covered.organizationSlug ?? '',
-        experimentType: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-        status: ExperimentRunStatus.COMPLETED,
-      },
+    const runData = (organizationSlug: string, status: AgentRunStatus) => ({
+      agentName: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      organizationSlug,
+      status,
+      manifest: {},
+      shapeHash: 'a-shape',
+      input: { organizationSlug },
     })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: failed.organizationSlug ?? '',
-        experimentType: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-        status: ExperimentRunStatus.FAILED,
-      },
+    await service.prisma.agentRun.create({
+      data: runData(
+        covered.organizationSlug ?? '',
+        AgentRunStatus.completed,
+      ),
+    })
+    await service.prisma.agentRun.create({
+      data: runData(failed.organizationSlug ?? '', AgentRunStatus.failed),
     })
     const generation = spyGeneration()
 

@@ -4,9 +4,9 @@ End-to-end pipeline that turns a sitting elected official's recurring public mee
 
 ## Purpose
 
-The product surface is "show me a chronological list of my upcoming meetings, and for each one give me a briefing pack and a chat assistant that knows the agenda." Callers are the `gp-webapp` post-launch elected-official experience (`/elected-official` routes). The artifact this module produces is a `MeetingBriefing` row pointing at a JSON document in S3, written by the PMF agent (runbooks repo) for one specific `meeting_date`.
+The product surface is "show me a chronological list of my upcoming meetings, and for each one give me a briefing pack and a chat assistant that knows the agenda." Callers are the `gp-webapp` post-launch elected-official experience (`/elected-official` routes). The artifact this module produces is a `MeetingBriefing` row carrying the briefing JSON for one specific `meeting_date`.
 
-This module is intentionally a thin orchestration layer over the two agent engines. It dispatches two agent types (`meeting_schedule` and `meeting_briefing`), reacts to results via `onExperimentRunCompleted` on the PMF Engine and `onScheduleArtifact` on gp-api's, and exposes read endpoints. It does not generate content itself.
+This module is intentionally a thin orchestration layer over gp-api's agents. It dispatches two agent types (`meeting_schedule` and `meeting_briefing`), reacts to their artifacts through each agent's `onArtifact` (`onScheduleArtifact`, `onBriefingArtifact`), and exposes read endpoints. It does not generate content itself.
 
 ## Data model
 
@@ -17,7 +17,7 @@ Ten Prisma models + two enums participate. File paths are under `prisma/schema/`
 | `MeetingBriefing`          | `meetingBriefing.prisma`          | One row per `(electedOfficeId, meetingDate)`. Carries its artifact in JSONB, or the S3 coordinates of the object that holds it.          |
 | `MeetingSchedule`          | `meetingSchedule.prisma`          | One row per office: the validated `meeting_schedule` artifact, which is what every reader serves. `sourceRunId`/`sourceRunCreatedAt` name the run that wrote it, with no foreign key. |
 | `StatedFirstMeeting`       | `statedFirstMeeting.prisma`       | One per office: the day and time of the first meeting the official gave when the schedule's was wrong.                                   |
-| `ExperimentRun`            | `experimentRun.prisma`            | Dispatch + result row for a `meeting_briefing` or `meeting_schedule` run on the PMF Engine. Each agent's own runs are `AgentRun` rows when `runsOnGpApi` names it. |
+| `ExperimentRun`            | `experimentRun.prisma`            | Read-only history of the retired engine's runs. Nothing in this module dispatches to it or reads it for a live decision.       |
 | `Annotation`               | `annotation.prisma`               | A user marker on a briefing — a note, a chat anchor, or a bug report. Joined to the briefing via `resourceId` + `resourceType=briefing`. |
 | `AnnotationNote`           | `annotationNote.prisma`           | Optional `body` (typed text) for `kind=note` annotations. Owns attachments.                                                              |
 | `AnnotationNoteAttachment` | `annotationNoteAttachment.prisma` | File uploads on a note (image / pdf / docx / plaintext). Carries OCR status + extracted text.                                            |
@@ -36,9 +36,9 @@ Enums:
 | `ArtifactFeedbackKind`   | `positive`, `negative`                                    | `ArtifactFeedback.feedback`          |
 | `ExperimentRunStatus`    | `RUNNING`, `COMPLETED`, `FAILED`                          | `ExperimentRun.status`               |
 
-**The schedule is product content.** `MeetingSchedule` holds the validated `meeting_schedule` artifact itself, one row per office, and it is the source of truth: the list endpoint's RRULE projection, the imminence gate, briefing dispatch and the daily cron's eligibility all read that row first. A completed schedule run on either engine ingests into the row through `upsertMeetingSchedule`, one `INSERT ... ON CONFLICT DO UPDATE ... WHERE meeting_schedule.source_run_created_at <= EXCLUDED.source_run_created_at`, so a run that finishes late — or alongside another one — cannot replace the schedule an office is reading; it returns whether this run's schedule is the row's, and a run that lost chains no briefing and moves no location hint. `sourceRunId` is a bare string: it records provenance for support, and nothing may depend on the run existing, because the PMF Engine's runs go away with it. `scripts/backfill-meeting-schedules.ts` fills the row for offices whose last schedule ran on the PMF Engine, whose artifact is an S3 object a migration cannot read.
+**The schedule is product content.** `MeetingSchedule` holds the validated `meeting_schedule` artifact itself, one row per office, and it is the source of truth: the list endpoint's RRULE projection, the imminence gate, briefing dispatch and the daily cron's eligibility all read that row first. A completed schedule run ingests into the row through `upsertMeetingSchedule`, one `INSERT ... ON CONFLICT DO UPDATE ... WHERE meeting_schedule.source_run_created_at <= EXCLUDED.source_run_created_at`, so a run that finishes late — or alongside another one — cannot replace the schedule an office is reading; it returns whether this run's schedule is the row's, and a run that lost chains no briefing and moves no location hint. `sourceRunId` is a bare string: it records provenance for support, and nothing may depend on the run existing. `scripts/backfill-meeting-schedules.ts` is the one-time seed for offices whose last schedule ran on the retired engine, whose artifact was an S3 object a migration could not read.
 
-**TEMPORARY (rolling deploy): the run-table fallback.** An office with no `MeetingSchedule` row yet still reads through `loadScheduleFromRunTables`, the old double-read of `agent_run.artifact` and the PMF Engine's S3 object, and `fanOutDailyBriefings` still keeps the matching run-table eligibility prongs; a `MeetingBriefing` slot with a null `sourceRunCreatedAt` orders from the joined run's `createdAt` (`heldSince`). Those exist only because the backfill runs after the deploy and a schedule that finished on a pod serving the previous release writes no row. `scripts/backfill-meeting-schedules.ts --apply` must run immediately after this release rolls out in every environment, before that environment's next 07:00 UTC cron; the follow-up runtime PR then deletes every fallback above. Nothing new may be built on the fallback path.
+**TEMPORARY (rolling deploy): the run-table fallback.** A `MeetingBriefing` slot with a null `sourceRunCreatedAt` orders from the joined run's `createdAt` (`heldSince`). That exists only because the backfill runs after the deploy and a briefing that finished on a pod serving the previous release wrote no such column. `scripts/backfill-meeting-schedules.ts --apply` must run immediately after this release rolls out in every environment, before that environment's next 07:00 UTC cron; the follow-up runtime PR then deletes the fallback. Nothing new may be built on it.
 
 The artifact is read back through `StoredMeetingScheduleSchema`, which is deliberately lenient: an artifact already stored cannot be re-run, so an unrecognized extra field or a missing known one must not empty that office's meetings list. New agent output is still held to strict `MeetingScheduleOutputSchema`.
 
@@ -50,38 +50,29 @@ ElectedOffice created onboarded, or its onboarding pledge
        ▼
 MeetingBriefingsService.onElectedOfficeCreated()
        │
-       └──► dispatchSchedule(ctx)  ──┬── runsOnGpApi? AgentsService.run
-              (only the schedule      └── otherwise ExperimentRunsService.dispatchRun
+       └──► dispatchSchedule(ctx) ──► AgentsService.run('meeting_schedule', input)
+              (only the schedule          the run keeps its artifact on its own row
                fires here)
               │
               ▼
-the meeting_schedule agent runs on whichever engine the switch names
+the meeting_schedule agent runs in gp-api
        │
-       ▼  on completion: maybeDispatchBriefingAfterSchedule (PMF)
-          / onScheduleArtifact (gp-api)
+       ▼  on completion: MeetingBriefingsService.onScheduleArtifact(run, artifact)
 MeetingBriefingsService.dispatchBriefing(ctx, target)
        │
-       ├── runsOnGpApi? AgentsService.run('meeting_briefing', input)
+       ├── AgentsService.run('meeting_briefing', input)
        │       │  the run keeps its artifact on its own row
        │       ▼
        │   MeetingBriefingsService.onBriefingArtifact(run, artifact)
-       │
-       └── otherwise ExperimentRunsService.dispatchRun({ type: 'meeting_briefing', … })
-               │  the run publishes its artifact to S3
-               ▼
-           AgentExperimentResultService.handleAgentExperimentResult
-               │  optimistic-locking UPDATE experiment_run → COMPLETED
-               ▼
-           MeetingBriefingsService.onExperimentRunCompleted(run)
 
-both paths → completeBriefingRun(run, artifact, provenance, storage)
+completeBriefingRun(run, artifact, provenance, storage)
        │  assesses publishability, resolves meeting_time/timezone,
        │  writes the MeetingBriefing row under the slot lock
        ▼
 MeetingBriefing row visible at GET /v1/meetings/:date/briefing
 ```
 
-On `meeting_schedule` completion, the schedule's own completion hook (`onExperimentRunCompleted` on the PMF Engine, `onScheduleArtifact` on gp-api's) writes the office's `MeetingSchedule` row and then chains a briefing through the same eligibility gate as the cron, but only for an office that finished Serve onboarding (`onboardingCompletedAt` set); an unfinished office gets its first briefing from the landing catch-up or the cron once onboarding is done. The list endpoint reads the row via `loadLatestScheduleForOrg()` to project upcoming meeting dates from the RRULE. A briefing row is self-sufficient: its `meetingTime` and `meetingTimezone` come from the briefing artifact, not from the schedule.
+On `meeting_schedule` completion, the agent's `onArtifact` (`onScheduleArtifact`) writes the office's `MeetingSchedule` row and then chains a briefing through the same eligibility gate as the cron, but only for an office that finished Serve onboarding (`onboardingCompletedAt` set); an unfinished office gets its first briefing from the landing catch-up or the cron once onboarding is done. The list endpoint reads the row via `loadLatestScheduleForOrg()` to project upcoming meeting dates from the RRULE. A briefing row is self-sufficient: its `meetingTime` and `meetingTimezone` come from the briefing artifact, not from the schedule.
 
 The daily cron (the `meetingBriefingsDaily` pg-boss schedule, `0 7 * * *` UTC, `fanOutDailyBriefings`) sweeps every `ElectedOffice` that finished Serve onboarding (`onboardingCompletedAt` set) and sends one `meetingBriefingDispatch` job per office with a `MeetingSchedule` row or a stated first meeting, and no future briefing; that job (`dispatchDailyBriefing`) dispatches a `meeting_briefing` run for the office — but only when its next meeting is inside the 3-day imminence window (`IMMINENCE_WINDOW_DAYS`). Manual dispatches without the gate use a 60-day window instead. `dispatchManual` called with `useImminenceGate: true` means "match the cron exactly"; the ungated brief-now path skips the imminence and coverage checks.
 
@@ -209,14 +200,14 @@ The handler's `finalizeAssistantText` backstops the legal line when the reply ca
 
 `sanitizeUntrustedContent()` strips delimiter tags (`<briefing>`, `<|system|>`, etc.) from any untrusted text spliced into the prompt.
 
-## experiment_run integration
+## The two agents
 
-The `meetings` feature is a transport-layer caller of the `agentExperiments` module. See `src/agentExperiments/CLAUDE.md` for the full contract; the meetings-specific bits:
+Both agents are registered in `src/agents/agents.registry.ts` and run in gp-api.
 
-- **Experiment types**: `meeting_schedule` and `meeting_briefing`. Both are `keyof AgentJobContracts` in `src/generated/agent-job-contracts.ts`.
-- **Dispatch entry point**: `dispatchSchedule` and `dispatchBriefing` each fork on `runsOnGpApi(<agent name>)` — gp-api's own agent when `AGENTS_ON_GP_API` names it, `ExperimentRunsService.dispatchRun({ type, organizationSlug, clerkUserId, params })` otherwise. `deploy/agentsOnGpApi.ts` is the only statement of which environments name an agent. Both native paths make the test-user / test-mode check `dispatchRun` makes, in one place (`isDispatchAllowedForOrg`), because `AgentsService.run` does not. A user-agenda run on gp-api's engine carries the PMF Engine's params verbatim under `input`, plus `organizationSlug` and the `submissionId` it was dispatched for — never an `_input_files` envelope, because gp-api reads the file from the `UserAgendaUpload` row bound to the run.
-- **Result handling**: on the PMF Engine the `agentExperimentResult` pg-boss job's worker, `AgentExperimentResultService.handleAgentExperimentResult` (`src/queue/inbox/agentExperimentResult.service.ts`), optimistically flips the run to a terminal state, then `await`s `meetingBriefings.onExperimentRunCompleted(updatedRun)` inside a `.catch` so a briefing-write failure doesn't retry the job. On gp-api's engine the agents' `onArtifact`s are `MeetingBriefingsService.onScheduleArtifact` and `MeetingBriefingsService.onBriefingArtifact`, which do the same work from the run's own output, because `onArtifact` runs before the run is marked completed and a reader would not see it yet. `onExperimentRunCompleted` and the native hook both funnel into `completeBriefingRun`, so a briefing's product writes exist once.
-- **Artifact contracts**: per-experiment `manifest.json` files in the `agent-experiment-metadata-dev` S3 bucket (rough pointer — exact paths are owned by the runbooks repo; check there for the source of truth). Regenerate types via `tsx scripts/generate-agent-job-types.ts`.
+- **Agent names**: `meeting_schedule` and `meeting_briefing`.
+- **Dispatch entry point**: `dispatchSchedule` and `dispatchBriefing` call `AgentsService.run`. Both go through `isDispatchAllowedForOrg`, which makes the test-user / test-mode check in one place, because `AgentsService.run` does not. A user-agenda run carries `organizationSlug` and the `submissionId` it was dispatched for — never an `_input_files` envelope, because gp-api reads the file from the `UserAgendaUpload` row bound to the run.
+- **Result handling**: the agents' `onArtifact`s are `MeetingBriefingsService.onScheduleArtifact` and `MeetingBriefingsService.onBriefingArtifact`, which do the work from the run's own output, because `onArtifact` runs before the run is marked completed and a reader would not see it yet. Both funnel into `completeBriefingRun`, so a briefing's product writes exist once.
+- **Artifact contracts**: each agent's output schema lives beside it, in `meetingScheduleAgent/` and `meetingBriefingAgent/`.
 
 ## Modeled sentiment in native briefings
 
@@ -274,13 +265,12 @@ In dev/QA, `meetingBriefingsDaily` will fan out one job per onboarded `ElectedOf
 - **`onElectedOfficeCreated` auto-dispatches a schedule experiment** when `MEETINGS_AUTOMATION_ENABLED=true`. Toggling this on in dev caused noise during initial rollout; default to off outside prod.
 - **Internal data source names must not leak.** Tables like `int__l2_nationwide_uniform_w_haystaq` and any column starting with `hs_` / `l2_` are internal. The `DISTRICT_INSIGHTS_RULES` block enforces this on the chat path, but the briefing artifact itself can still embed these names — the frontend (and any future export path) must mask at the boundary.
 - **`AnnotationNote.body` is nullable.** Anything reading notes for AI context, surface display, or search must consider the attachment OCR fallback. The current `BriefingNotesService.loadNotesForChat` filters notes with empty body — confirm whether that's intentional for your call site (see "Notes, dictation, and transcription" above). **TODO: verify** that the recent context-unification work actually wires OCR text into this path.
-- **The switch picks an engine, not a store.** `loadLatestScheduleForOrg` reads the office's `MeetingSchedule` row, so an office's meetings list, imminence gate and briefings are served the same whichever engine the switch names. The duplicate-dispatch gates still read both run tables (`existingScheduleRunForOrg` for the schedule, `findInFlightBriefingRun` for the briefing, `getStatusForMeetings` for an upload's own run), so a run keeps counting whether it is on `AgentRun` or on `ExperimentRun`. Flipping a line neither empties an office's meetings list nor spends a second run on an office that already has one.
-- **The two result hooks must stay in step.** `onExperimentRunCompleted` (PMF Engine) and the native `onArtifact` hooks (gp-api's agents) are each agent's two completion paths, and each does the same things in the same order. A change to one is a change to both. For briefings they already share `completeBriefingRun` and differ only in where the artifact comes from.
-- **A briefing slot is written under an advisory lock, and only by a newer run.** `publishToSlot` takes `pg_advisory_xact_lock` on `(electedOfficeId, meetingDate)` and compares the run's `createdAt` against the row's own `sourceRunCreatedAt` — set from the producing run on every write — so no ordering read reaches either run table. A row written before that column existed (a pod on the previous release during the rolling deploy) orders from the joined run's `createdAt` instead; that fallback goes with the runtime PR. An older run that lands after its replacement therefore cannot overwrite the newer briefing and cannot move the agenda hint; it records `superseded_by_newer_run:<date>` on its own upload row so the page shows a terminal state instead of "Finishing up". The lock is what makes the comparison meaningful — two runs finishing at once would otherwise both read an empty slot.
-- **A run names a submission, not a slot.** `UserAgendaUpload.submissionId` is minted once per finalize and travels in the native run's input. A row is matched to a run by that id rather than by the row's run-id column, because gp-api's engine retires a run on a manifest shape change and starts a successor from the same input — the successor inherits the submission while the column still names the retired run. A row with no `submissionId` (older rows, and every PMF Engine row) still matches by run id. For a superseded run, the meetings list reads the latest successor's status by submission, not the retired run's status.
-- **`onExperimentRunCompleted` runs inside the `agentExperimentResult` job.** It uses `optimisticLockingUpdate` on the experiment run. Don't add a second writer to the same row outside that pattern — duplicate results and job retries already rely on the lock for idempotency.
+- **The row is the store, not the run table.** `loadLatestScheduleForOrg` reads the office's `MeetingSchedule` row, so an office's meetings list, imminence gate and briefings are served from product content. The duplicate-dispatch gates read `AgentRun` (`existingScheduleRunForOrg` for the schedule, `findInFlightBriefingRun` for the briefing, `getStatusForMeetings` for an upload's own run).
+- **One completion path per agent.** `onScheduleArtifact` and `onBriefingArtifact` are the agents' `onArtifact` hooks, and for briefings they share `completeBriefingRun`. There is no second result path to keep in step.
+- **A briefing slot is written under an advisory lock, and only by a newer run.** `publishToSlot` takes `pg_advisory_xact_lock` on `(electedOfficeId, meetingDate)` and compares the run's `createdAt` against the row's own `sourceRunCreatedAt` — set from the producing run on every write — so no ordering read reaches a run table. A row written before that column existed (a pod on the previous release during the rolling deploy) orders from the joined run's `createdAt` instead; that fallback goes with the runtime PR. An older run that lands after its replacement therefore cannot overwrite the newer briefing and cannot move the agenda hint; it records `superseded_by_newer_run:<date>` on its own upload row so the page shows a terminal state instead of "Finishing up". The lock is what makes the comparison meaningful — two runs finishing at once would otherwise both read an empty slot.
+- **A run names a submission, not a slot.** `UserAgendaUpload.submissionId` is minted once per finalize and travels in the run's input. A row is matched to a run by that id rather than by the row's run-id column, because the engine retires a run on a shape change and starts a successor from the same input — the successor inherits the submission while the column still names the retired run. A row with no `submissionId` (older rows) still matches by run id. For a superseded run, the meetings list reads the latest successor's status by submission, not the retired run's status.
 - **`upsertBriefingRow` is unique on `(electedOfficeId, meetingDate)`.** Two briefing runs for the same date both target one row, and the newer run's artifact wins (see `publishToSlot` under Gotchas). `meetingTime` and `meetingTimezone` come from the briefing artifact (`meeting_time`, `meeting_timezone`); the schedule artifact is not consulted here. A malformed `meeting_time` (not `HH:MM`) or missing `meeting_timezone` skips the row write so the next run can retry.
-- **`MeetingBriefing.artifact` is the row's artifact, and there is no second copy.** `artifactBucket` / `artifactKey` are nullable: a gp-api agent run keeps its artifact in the JSONB `artifact` column and writes no object, while a PMF Engine run and both seeds publish to S3 and carry the pointer pair. Every reader takes `artifact` first and falls back to the object (`meetingsBriefings.controller.ts`, `briefingPdf.service.ts`, `briefingContext.service.ts`), so both shapes serve from one read path and a rollback to the PMF Engine still reads a native row (docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md).
+- **`MeetingBriefing.artifact` is the row's artifact.** An agent run keeps its artifact in the JSONB `artifact` column and writes no object, so `artifactBucket` / `artifactKey` stay null for it; the seeds publish to S3 and carry the pointer pair. Every reader takes `artifact` first and falls back to the object (`meetingsBriefings.controller.ts`, `briefingPdf.service.ts`, `briefingContext.service.ts`), so both shapes serve from one read path.
 - **Never commit a briefing pointer before its object exists.** A row that names an object is a promise that the object is there: a reader with no JSONB copy GETs it, and a row pointing at a missing or foreign bucket is unrecoverable from inside the product — it fails identically on every request until someone edits the database. Anything writing `artifactBucket`/`artifactKey` must upload first and commit second, and seed writers must take the bucket from `util/seedBucket.ts` rather than naming one inline (a row carrying the literal bucket `"seed"` cost 768 failed requests over seven days in dev).
 - **`awaiting_agenda` is a 200 response, not a 404.** The frontend renders a placeholder for it. If you "fix" this to return 404, you'll break the list view.
 - **`getBriefing` returns raw `JSON.parse` output.** No Zod validation on the response (intentional — the artifact schema is evolving and validating here would cause 500s on legitimate new fields). Treat the response as untrusted-ish in any downstream consumer.

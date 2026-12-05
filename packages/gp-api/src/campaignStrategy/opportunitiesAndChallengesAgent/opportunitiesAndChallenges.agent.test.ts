@@ -89,16 +89,36 @@ const toolCall = (toolName: string, input: unknown) => ({
 
 // One step: submit the artifact. Nothing here needs the web, so the run does
 // not touch it and the test pays no network call.
+//
+// Both campaign-plan agents run here, so the mock answers each with ITS OWN
+// artifact: opposition research submitting this section's two lists would fail
+// its schema on every step until the budget ran out.
+const OPPONENTS = {
+  opponents: [
+    { full_name: 'Rival', party_affiliation: 'Nonpartisan', incumbent: false },
+  ],
+}
+
+// The plan's completion bootstraps the weekly tracker, so its agent runs in
+// the same settle. An empty task list is a valid artifact.
+const TRACKER = { generated_at: '2026-01-01T00:00:00Z', tasks: [] }
+
 const scriptedModel = () => {
   const prompts: string[] = []
   const model = new MockLanguageModelV3({
     doStream: async (options: LanguageModelV3CallOptions) => {
-      prompts.push(JSON.stringify(options.prompt))
+      const promptText = JSON.stringify(options.prompt)
+      prompts.push(promptText)
+      const output = promptText.includes('# Opposition Research')
+        ? OPPONENTS
+        : promptText.includes('# Campaign Tracker')
+          ? TRACKER
+          : OUTPUT
       return {
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: 'stream-start' as const, warnings: [] },
-            toolCall('submitOutput', { output: OUTPUT }),
+            toolCall('submitOutput', { output }),
             {
               type: 'finish' as const,
               finishReason: { unified: 'tool-calls' as const, raw: 'tool_use' },
@@ -166,8 +186,10 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     expect(res.status).toBe(HttpStatus.ACCEPTED)
     await service.jobs.settle()
 
+    // Both campaign-plan agents run, and so does the tracker the plan's
+    // completion bootstraps, so name the section rather than taking the first.
     const run = await service.prisma.agentRun.findFirstOrThrow({
-      where: { organizationSlug: orgSlug },
+      where: { organizationSlug: orgSlug, agentName: 'opportunities_and_challenges' },
     })
     expect(run.agentName).toBe('opportunities_and_challenges')
     expect(run.status).toBe(AgentRunStatus.completed)
@@ -238,7 +260,7 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     await service.jobs.settle()
 
     const run = await service.prisma.agentRun.findFirstOrThrow({
-      where: { organizationSlug: orgSlug },
+      where: { organizationSlug: orgSlug, agentName: 'opportunities_and_challenges' },
     })
     const persisted = await plan()
     const rows = () =>

@@ -5,12 +5,11 @@
 | What are you testing?                                                                          | Use                                                                                                                                                  | What it needs                                                                                  |
 | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Does one version give a known right answer? Examples: a PII gate, classifier, or guardrail.    | Expected-result suite                                                                                                                                | Runs in process, without a deployment. Needs a judge model only if `judge` calls `judgeModel`. |
-| Did a prompt change, model swap, or engine migration make the agent better or worse than main? | Pairwise suite (the universal judge)                                                                                                                 | Two running gp-api instances, normally deployed dev and a PR preview.                          |
+| Did a prompt change, model swap or tool change make the agent better or worse than main?        | Pairwise suite (the universal judge)                                                                                                                 | Two running gp-api instances, normally deployed dev and a PR preview.                          |
 | Is deterministic code correct without a model?                                                 | Plain unit test, not an eval                                                                                                                         | See [testing](testing.md).                                                                     |
 | Did a change make a chat agent better or worse than main?                                      | Pairwise suite that drives the chat routes (`chatTurns`)                                                                                             | Two running instances, as for any pairwise suite. See [Chat suites](#chat-suites).             |
 | Does a chat prompt meet a behavioral contract against a real LLM?                              | [Chat prompt evals](../packages/gp-api/src/chats/evals/README.md)                                                                                    | Opt-in Vitest tests for existing chat contracts.                                               |
 | Is the Chief of Staff meeting an existing golden benchmark?                                    | [Chief of Staff golden bench](../packages/gp-api/src/chats/general/chief-of-staff/evals/README.md)                                                   | Use its curated conversation cases and rubric for that benchmark.                              |
-| Are you evaluating completed PMF experiment runs or working on the Python AI sandbox?          | [PMF experiment evals](../packages/runbooks/experiment-evals/AGENTS.md) or [Braintrust sandbox](../packages/gp-ai/braintrust_eval_sandbox/README.md) | Use the experiment's rubric for stored runs, or the sandbox for Python AI experiments.         |
 
 ## Expected-result suites
 
@@ -35,7 +34,7 @@ See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.e
 
 Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. A Win suite that writes campaign details should name the race its profile binds (by default Cheyenne City Council - Ward 1, WY): `query_constituent_data` states that district's scope every turn, so a record naming another place shows the agent two races (see `campaign_assistant`). Each attempt on each side gets a fresh test user and org. Leave `profile` empty unless a case reads the candidate's name: the name is also the campaign slug, and gp-api gives up after 100 suffixes on a shared dev database, so a suite that reuses one name fails every run at test-user `POST /v1/campaigns` once that namespace fills. A case supplies an `id`, `input`, optional async `setup(ctx)`, and optional `grading`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`.
 
-Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls the run routes, which exist only in dev and previews. The routes pick the engine. Read the returned status and artifact rather than choosing an engine inside the suite.
+Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls the run routes, which exist only in dev and previews. Every registered agent runs in gp-api, so the route needs no engine choice. Read the returned status and artifact.
 
 | Field         | When to add it                                                    | Example                                                                                                                   |
 | ------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -47,7 +46,7 @@ The grader cannot verify that a cited source is real. Use `handledWhen` for grou
 
 The judge compares blinded outputs in both orders for each of three attempts per case. Both orders must identify the same criterion and direction, and the change must recur in at least two attempts on the same case. Write grading dimensions that describe observable behavior, not preferences about wording or length. A confirmed regression on one case makes the suite **WORSE** even if other cases improve. See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
 
-An engine migration is judged on its own PR, and that verdict is the migration's proof. The PR adds the agent to the preview, dev and prod lists in `deploy/agentsOnGpApi.ts`, but dev runs `main`'s lists until it merges, so a pairwise suite on that PR reads the PMF Engine on the base arm and gp-api's engine on the candidate. `handledWhen` is what keeps that comparison honest across the two engines: state the requirement in terms of the artifact, not of either engine's behaviour. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
+A prompt, model or tool change is judged on its own PR, and that verdict is the change's proof. Both arms run the same code path, so a case is comparable as written: `handledWhen` states the requirement in terms of the artifact. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
 
 ### Chat suites
 
@@ -119,11 +118,10 @@ The run routes remain unavailable in production.
 
 ## Agent migrations and the artifact
 
-A migrated background agent's suite grades the artifact, because that is what
-both engines hand the judge. A case cannot assert on a transcript — a PMF trace
-summary has no gp-api equivalent, and the run routes deliberately expose no
-messages — so a behaviour only a trace shows belongs in a deterministic test on
-the code that enforces it, not in a case. `find_existing_ordinances`'
+A background agent's suite grades the artifact, because that is what the run
+routes hand the judge. A case cannot assert on a transcript — the run routes
+deliberately expose no messages — so a behaviour only a trace shows belongs in a
+deterministic test on the code that enforces it, not in a case. `find_existing_ordinances`'
 `a3-below_threshold` once required the trace to show zero searches; that
 assertion is gone, and the two-search rule is a prompt rule graded only through
 what the artifact records. Its `a9-pdf_only` case grades a code published only
@@ -183,10 +181,12 @@ stays green whatever the verdict.
    registry, names a suite not on a changed line. At most 5 additions run; the
    rest are named. It never removes a suite. If it fails, the floor runs alone.
 3. **Suites the guard cannot run.** A suite with no eval file at the PR head,
-   that is not pairwise, or whose `runAgent` name is missing from
-   `PREVIEW_AGENTS_ON_GP_API` (`packages/gp-api/deploy/agentsOnGpApi.ts`) is
-   dropped and named. A preview sends any other agent to the PMF Engine, which
-   it cannot reach, so every run would fail.
+   that is not pairwise, or whose `runAgent` name is missing from the `AGENTS`
+   registry (`packages/gp-api/src/agents/agents.registry.ts`) is dropped and
+   named. Every registered agent runs in previews, so a name the registry does
+   not have is an agent no preview can start. The guard reads that registry
+   file and fails the run when it cannot parse it, rather than running a
+   comparison it knows nothing about.
 4. **The base check.** The candidate is main as of the preview's build plus the
    PR; the base is whatever main dev serves. A planned suite whose own directory
    differs between those two mains is skipped, with a note to update the

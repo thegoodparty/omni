@@ -2,8 +2,7 @@
 
 The V2 campaign plan's two generated sections. `opposition_research` finds who is
 on the ballot; `opportunities_and_challenges` finds what the race offers and costs
-the candidate. Each is one background agent, and each can run on either engine
-(`deploy/agentsOnGpApi.ts`).
+the candidate. Each is one background agent. Both run in gp-api.
 
 `CampaignStrategy` is the plan row: `oppositionRunId` / `opportunitiesRunId` point
 at each section's run, `oppositionPersistedAt` / `opportunitiesPersistedAt` mark
@@ -16,7 +15,7 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 | Path                                                                  | What                                                                                                       |
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `campaignStrategy.service.ts`                                         | The polling endpoint, the two sections' dispatch and write path, and the race/story/roster reset machinery |
-| `services/sectionRun.ts`                                              | One section's run, read from whichever engine ran it: status, which engine, roster seen, artifact          |
+| `services/sectionRun.ts`                                              | One section's run: status, roster seen, artifact                                                           |
 | `services/strategicLandscapeParams.service.ts`                        | Builds the agent input and fits it to the dispatch budget                                                  |
 | `services/strategicLandscape.persister.ts`                            | The two sections' rows, claimed against the race the run generated for                                     |
 | `services/raceContext.service.ts`                                     | The election database's campaign-strategy context                                                          |
@@ -24,34 +23,19 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 | `opportunitiesAndChallengesAgent/`                                    | The `opportunities_and_challenges` agent: prompt, schemas, definition and its test                         |
 | `opportunities_and_challenges.eval.ts`, `opposition_research.eval.ts` | The two sections' Universal Judge suites                                                                   |
 
-## The engine switch
+## A section's run
 
-`runsOnGpApi(OPPOSITION)` is per agent, and every path that touches a section's run
-reads it: `tryDispatch` picks `AgentsService.run` or the PMF Engine's
-`dispatchRun`, `sectionRunFrom` asks that engine's table first, and each
-agent's `onArtifact` writes its section through the same `persistSection` the PMF
-Engine's result consumer calls. `sectionRunFor` is public
-so the race-opponent page's discovery status reads the same run the dispatcher
-wrote to.
+`tryDispatch` calls `AgentsService.run`, `sectionRunFrom` reads the `AgentRun` the
+plan's run id names, and each agent's `onArtifact` writes its section through
+`persistSection`. `sectionRunFor` is public so the race-opponent page's discovery
+status reads the same run the dispatcher wrote to. There is no engine choice.
 
-**The switch is not a hard cut, and both directions are read.** `sectionRunFrom`
-asks the table the switch names first and falls through to the other one, so a
-section dispatched before a flip — or after a revert — is read from the table
-that holds its run id rather than looking idle and starting a second paid run.
-The run that answers carries its own `engine`, so `sectionRunIsInFlight` still
-reads the right status vocabulary. That fallback is what makes reverting the
-list lines a real rollback.
-
-`superseded` is the one status the two engines disagree about, so a `SectionRun`
-carries its `engine` and `sectionRunIsInFlight` reads it. The PMF Engine's resume
-sweep writes it on a predecessor _after_ dispatching a successor that shares the
-plan's run id, so there it is in flight and re-dispatching would orphan live work.
-gp-api's `supersede` starts a successor under a new run id that nothing points the
-plan at, so that run can never land: it has to read as re-dispatchable, or the
-plan stays `generating` forever. Every reader of a section's status calls
-`sectionRunIsInFlight` for that reason — the plan poll and the race-opponent
-discovery poll alike, since a reader with its own status list drifts back to the
-wrong rule.
+`superseded` is not in flight. `supersede` starts a successor under a new run id
+that nothing points the plan at, so that run can never land: it has to read as
+re-dispatchable, or the plan stays `generating` forever. Every reader of a
+section's status calls `sectionRunIsInFlight` for that reason — the plan poll and
+the race-opponent discovery poll alike, since a reader with its own status list
+drifts back to the wrong rule.
 
 The tracker bootstrap runs after the last section persists, and the plan poll
 re-attempts it for a section persisted inside `PERSIST_GRACE_MINUTES`. It cannot
@@ -69,8 +53,7 @@ artifact instead.
   `packages/runbooks/experiments/opposition_research/instruction.md` (manifest
   version 10) with the runtime swapped: input in the first message,
   `webSearch` / `fetchPage` / `renderPage` for the web, `submitOutput` in place of
-  the file, the validator, the assembler and TodoWrite. The PMF Engine copy stays
-  as the base arm while the switch exists.
+  the file, the validator, the assembler and TodoWrite.
 - The old prompt forbade reading any page, because its only tool was WebSearch
   and a snippet cannot confirm a filer. The copy here allows exactly one bounded
   read (at most two a run) to check that an authoritative roster states this
@@ -80,7 +63,7 @@ artifact instead.
 - **The output schema is the manifest's, unchanged**: the plan's Opposition
   Research section is rendered from `{ opponents: [{ full_name,
 party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
-  publishes the same artifact the PMF Engine does. The assembler's mapping
+  publishes the manifest's artifact. The assembler's mapping
   (parties normalized to `Nonpartisan` in a nonpartisan race, incumbency to a
   boolean or null, dedup by normalized name) lives in the prompt because gp-api
   publishes what the model submits.
@@ -90,8 +73,7 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
 - Persisted by the plan's own `oppositionRunId`: the dispatcher links the run id
   right after it dispatches, so the run the agent finishes is normally the one
   the plan points at. A run that finishes before that link lands persists
-  nothing, the same way it already worked on the PMF Engine, and the stale sweep
-  reclaims it. `onOppositionResearchArtifact` re-runs the bootstrap when the
+  nothing, and the stale sweep reclaims it. `onOppositionResearchArtifact` re-runs the bootstrap when the
   marker is set but the side effects did not finish, because `onArtifact` can
   run twice for one run.
 
@@ -99,12 +81,11 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
 
 - `opportunitiesAndChallengesAgent/opportunitiesAndChallenges.prompt.ts` is
   `packages/runbooks/experiments/opportunities_and_challenges/instruction.md`
-  (manifest version 8) with the runtime swapped, as the opposition prompt is. The
-  PMF Engine copy stays as the base arm while the switch exists.
+  (manifest version 8) with the runtime swapped, as the opposition prompt is.
 - The input carries `today`, the run's date, which the manifest's fields do not:
   the old runner stated it in the system prompt and every runway is counted from
-  it. The dispatcher fills it and the judge's run route fills it, so both engines
-  hand the agent the same date. It is the only agent that takes one.
+  it. The dispatcher fills it and the judge's run route fills it. It is the only
+  agent that takes one.
 - The prompt is the instruction's rules as written, with one exception, because
   the Universal Judge said so four times over. A straight port lost on sourcing
   and precision rather than on arithmetic, so the ported rules are stated as
@@ -119,7 +100,7 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
   `partisanType: nonpartisan` says nothing about party money, staff or data.
   Step 0b and the "always wrong here" list name the phrasings the judge read as
   invented election law or an invented statistic. Step 4 makes the agent
-  recompute every derived number before it submits, because the old engine's
+  recompute every derived number before it submits, because the retired engine's
   validator loop re-read the artifact's numbers and `submitOutput` validates the
   shape and nothing else: a bullet can state a phone-coverage share that counts
   numbers as voters, or a sit-out share that is not 1 minus turnout, and still
@@ -129,6 +110,6 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
   agent's contract rather than as scaffolding to relax.
 - **The output schema is the manifest's, unchanged**: the two lists ARE the
   section, so `parseOpportunitiesChallengesArtifact` reads the same shape from
-  either engine's run and the persister did not change.
+  the run and the persister did not change.
 - `onArtifact` resolves `CampaignStrategyService` lazily, for the same import
   cycle the opposition agent avoids that way.

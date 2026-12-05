@@ -73,10 +73,9 @@ overview: `docs/features/campaign-tracker-v3.md`.
   weekly agent's prior-task lookup. Consequence: every reader must scope to the
   latest generation. The frontend (`buildTrackerStrategy`) and the digest
   (`weeklyTasksDigestHandler`, a separate `latest_gen` CTE) both do.
-- **One run appends once, and the append is atomic.** A generation completes on
-  either engine, and both deliveries are at-least-once: the PMF Engine's result
-  job is an SQS redelivery/retry, and `onArtifact` re-runs from the stored
-  artifact when an attempt dies after it. So the append takes a per-campaign
+- **One run appends once, and the append is atomic.** `onArtifact` re-runs from
+  the stored artifact when an attempt dies after it, so delivery is at-least-once
+  and the append takes a per-campaign
   `pg_advisory_xact_lock` (`TRACKER_GENERATION_ADVISORY_LOCK_KEY`) and, inside
   it, returns without inserting when any row already carries this run's
   `sourceRunId`. The stamp is what makes the replay a no-op; the lock is what
@@ -84,12 +83,10 @@ overview: `docs/features/campaign-tracker-v3.md`.
   same latest week. Neither alone is enough — a plain check-then-insert lets two
   deliveries compute the same next index and insert twice. `sourceRunId` is null
   on the static/outreach rows and on every generation written before the column,
-  so no backfill was needed. Both paths share `appendGeneration` and
-  `persistArtifact`, and Slack posts after the insert, only when one happened.
-- **Both engines complete the same way.** `onExperimentRunCompleted` (PMF
-  Engine: read the S3 artifact) and `onTrackerArtifact` (gp-api's engine: the
-  run's validated output) drop the same text/robocall rows and append through
-  `appendGeneration`. A change to one is a change to the other.
+  so no backfill was needed. `appendGeneration` and `persistArtifact` do the
+  work, and Slack posts after the insert, only when one happened.
+- **One completion path.** `onTrackerArtifact` takes the run's validated output,
+  drops the text/robocall rows and appends through `appendGeneration`.
 - **Bootstrap is claimed atomically, and is not gated on the campaign story.**
   `bootstrapTrackerIfPlanComplete` (in `campaignStrategy.service.ts`) proceeds
   as soon as both plan sections persist. The story is input that sharpens the
@@ -255,39 +252,31 @@ overview: `docs/features/campaign-tracker-v3.md`.
   offsets come from `VOTER_CONTACT_SCHEDULE` in contracts — shared with the
   plan document's Voter Contact Plan section so all surfaces show identical
   dates.
-- **Catalog ships as an experiment attachment, not a param** (6 KB SQS limit);
-  prior tasks come back to the agent via the MCP tracker-tasks tool. The
-  generator filters to `type === 'dynamic'` **and** excludes text/robocall (the
-  outreach is deterministic). See `scripts/generate-tracker-catalog.ts` and the
-  runbooks experiment. On gp-api's engine there is no attachment channel, so
-  the agent's prompt carries the same filtered menu inline
+- **The catalog is in the prompt, not an attachment.** There is no attachment
+  channel here, so the agent's prompt carries the filtered menu inline
   (`campaignTrackerTasksAgent/campaignTrackerTasks.prompt.ts`, built from
-  `CAMPAIGN_TASK_CATALOG` by the same filter). The agents registry holds it
-  under the experiment id (`campaignTrackerTasksAgent/campaignTrackerTasks.agent.ts`),
-  and `deploy/agentsOnGpApi.ts` names it in the preview, dev and prod lists.
+  `CAMPAIGN_TASK_CATALOG`). The generator filters to `type === 'dynamic'`
+  **and** excludes text/robocall (the outreach is deterministic); see
+  `scripts/generate-tracker-catalog.ts`. Prior tasks come back to the agent via
+  the tracker-tasks tool. The registry holds it as `campaign_tracker_tasks`
+  (`campaignTrackerTasksAgent/campaignTrackerTasks.agent.ts`).
 - **The dispatch resolves `AgentsService` loosely, and the input schema takes
   any election date.** `CampaignTrackerTasksService` is provided in
   `CampaignsModule`, which neither imports `AgentsModule` nor provides
   `AgentsService`, so `moduleRef.get(AgentsService)` (strict) throws and the
-  gp-api branch needs `{ strict: false }`. And its input's `electionDate` is
+  dispatch needs `{ strict: false }`. And its input's `electionDate` is
   `z.string().nullable()`, not `z.iso.date()`: `details.electionDate` is
-  free-form (a saved `toISOString()`, an empty string) and the PMF manifest
-  declares a bare string, so a date check refuses campaigns the PMF Engine
-  ran. `tests/dispatch-engine-switch.test.ts` drives the real app for both.
-- **The weekly coverage gate reads both engines.** `dispatchIfNeeded` asks
-  `hasRecentTrackerRun` (`services/campaignTrackerRun.ts`), which queries
-  `AgentRun` and `ExperimentRun` and ignores a FAILED run on either. A one-table
-  gate would make this migration's rollback unsafe: after a revert the run this
-  week lives in the other engine's table, so the gate finds nothing and
-  dispatches a duplicate paid run.
-  (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  free-form (a saved `toISOString()`, an empty string), so a date check would
+  refuse campaigns that carry one.
+- **The weekly coverage gate reads `AgentRun`.** `dispatchIfNeeded` asks
+  `hasRecentTrackerRun` (`services/campaignTrackerRun.ts`), which ignores a
+  failed run.
 - **The tracker read is one read, for two readers.** `readTrackerTasks` on the
   service runs the three reconciles above (`completeCampaignStoryTaskIfDone`,
   `completeTasksWithScheduledOutreach`, `alignTrackerTaskDates`, each
   best-effort) and then lists the rows. `GET /campaigns/tracker-tasks` serves
-  it, and so does the weekly agent's `listCampaignTrackerTasks` tool — the
-  successor to the MCP tool the PMF Engine's instruction calls — so a run sees
-  the same rows the candidate does, completed and default ones included. The
+  it, and so does the weekly agent's `listCampaignTrackerTasks` tool, so a run
+  sees the same rows the candidate does, completed and default ones included. The
   tool takes no input: the campaign comes from the run's organization, and it
   projects its result through the same `CampaignTrackerTaskResponseSchema` the
   endpoint does, so both hand out one payload. `sourceRunId` is internal

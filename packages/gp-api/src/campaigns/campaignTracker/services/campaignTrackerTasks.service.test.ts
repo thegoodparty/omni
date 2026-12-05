@@ -53,6 +53,11 @@ const makeService = () => {
       findUnique: vi.fn().mockResolvedValue(null),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
+    organization: {
+      findUnique: vi
+        .fn()
+        .mockResolvedValue({ owner: { email: 'jane@example.com' }, testModeCreatedAt: null }),
+    },
     $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
   }
@@ -119,26 +124,25 @@ describe('CampaignTrackerTasksService.dispatchGeneration', () => {
     await h.service.dispatchGeneration(campaign(), 'initial')
 
     expect(h.agents.run).toHaveBeenCalledTimes(1)
-    const arg = firstOrThrow(h.agents.run.mock.calls)[0]
-    expect(arg.type).toBe(CAMPAIGN_TRACKER_EXPERIMENT_TYPE)
+    const [name, arg] = firstOrThrow(h.agents.run.mock.calls)
+    expect(name).toBe(CAMPAIGN_TRACKER_EXPERIMENT_TYPE)
     expect(arg.organizationSlug).toBe('org-1')
-    expect(arg.clerkUserId).toBe('clk_1')
+    expect(arg.userFullName).toBe('Jordan Nguyen')
+    expect(arg.raceId).toBe('race-abc')
 
-    const p = arg.params
+    const p = arg
     expect(p.mode).toBe('initial')
-    expect(p.user_full_name).toBe('Jordan Nguyen')
-    expect(p.race_id).toBe('race-abc')
     // The catalog ships as an experiment attachment and prior tasks come via
     // MCP — neither is sent in params (that's how we stay under the 6 KB cap).
-    expect(p).not.toHaveProperty('task_catalog')
-    expect(p).not.toHaveProperty('prior_tasks')
+    expect(p).not.toHaveProperty('taskCatalog')
+    expect(p).not.toHaveProperty('priorTasks')
   })
 
   it('does not query the DB for prior tasks (weekly fetches them via MCP)', async () => {
     await h.service.dispatchGeneration(campaign(), 'weekly')
-    const p = firstOrThrow(h.agents.run.mock.calls)[0].params
+    const p = firstOrThrow(h.agents.run.mock.calls)[1]
     expect(p.mode).toBe('weekly')
-    expect(p).not.toHaveProperty('prior_tasks')
+    expect(p).not.toHaveProperty('priorTasks')
     // no prior-tasks read against the tracker model
     expect(h.prisma.campaignTrackerTask.findMany).not.toHaveBeenCalled()
   })
@@ -161,18 +165,18 @@ describe('CampaignTrackerTasksService.dispatchGeneration', () => {
     })
     await h.service.dispatchGeneration(campaign(), 'initial')
 
-    const p = firstOrThrow(h.agents.run.mock.calls)[0].params
-    expect(p.campaign_story).toContain('I care')
-    expect(p.campaign_story).toContain('Housing')
-    expect(p.campaign_plan).toContain('Engaged renters')
-    expect(p.campaign_plan).toContain('Jane Doe (Independent)')
+    const p = firstOrThrow(h.agents.run.mock.calls)[1]
+    expect(p.campaignStory).toContain('I care')
+    expect(p.campaignStory).toContain('Housing')
+    expect(p.campaignPlan).toContain('Engaged renters')
+    expect(p.campaignPlan).toContain('Jane Doe (Independent)')
   })
 
   it('sends null plan/story when neither exists', async () => {
     await h.service.dispatchGeneration(campaign(), 'initial')
-    const p = firstOrThrow(h.agents.run.mock.calls)[0].params
-    expect(p.campaign_plan).toBeNull()
-    expect(p.campaign_story).toBeNull()
+    const p = firstOrThrow(h.agents.run.mock.calls)[1]
+    expect(p.campaignPlan).toBeNull()
+    expect(p.campaignStory).toBeNull()
   })
 })
 
@@ -459,7 +463,7 @@ describe('CampaignTrackerTasksService.bootstrapForCampaign', () => {
     expect(h.prisma.campaignTrackerTask.createMany).toHaveBeenCalled()
     expect(h.agents.run).toHaveBeenCalledTimes(1)
     expect(
-      firstOrThrow(h.agents.run.mock.calls)[0].params.mode,
+      firstOrThrow(h.agents.run.mock.calls)[1].mode,
     ).toBe('initial')
   })
 
@@ -1048,10 +1052,8 @@ describe('CampaignTrackerTasksService.generateNow', () => {
     h.prisma.campaignTrackerTask.findFirst.mockResolvedValueOnce(null)
     await h.service.generateNow({ id: 42 } as never)
     expect(h.agents.run).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-        params: expect.objectContaining({ mode: 'initial' }),
-      }),
+      CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      expect.objectContaining({ mode: 'initial' }),
     )
   })
 
@@ -1060,9 +1062,8 @@ describe('CampaignTrackerTasksService.generateNow', () => {
     h.prisma.campaignTrackerTask.findFirst.mockResolvedValueOnce({ id: 'd1' })
     await h.service.generateNow({ id: 42 } as never)
     expect(h.agents.run).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: expect.objectContaining({ mode: 'weekly' }),
-      }),
+      CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      expect.objectContaining({ mode: 'weekly' }),
     )
   })
 

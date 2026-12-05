@@ -1,6 +1,6 @@
 ---
 title: The universal judge reaches agents only through a base URL
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-11-19
 code: []
@@ -11,7 +11,7 @@ scope:
   - packages/gp-api/src/agentExperiments/services/experimentRuns.service.ts
   - packages/gp-api/deploy/agentsOnGpApi.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-05-the-pmf-engine-is-retired.md
 ---
 
 # The universal judge reaches agents only through a base URL
