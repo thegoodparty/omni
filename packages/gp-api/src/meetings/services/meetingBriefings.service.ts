@@ -448,9 +448,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     // Newest first, and the row wins a tie because it is already the product's
     // own copy. The two run candidates are only here until the backfill has
     // written every office's row and the runtime PR deletes them.
-    candidates.sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    )
+    candidates.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     return candidates[0] ? candidates[0].read() : null
   }
 
