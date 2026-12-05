@@ -1128,16 +1128,24 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
 
   it('is safe to run twice for one schedule run', async () => {
     // `onArtifact` can run twice (a crash after it, before the run is marked
-    // complete). The row write is an upsert on the office, so the second pass
-    // leaves one row and does not spend a second briefing.
+    // complete). The row write is idempotent, and the second pass still runs
+    // the completion chain so a crash after the write cannot strand it.
     const orgSlug = `eo-schedule-twice-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-schedule-twice' })
     const { body } = await seedScheduleForOrg(orgSlug)
+    await service.prisma.electedOffice.update({
+      where: { organizationSlug: orgSlug },
+      data: { onboardingCompletedAt: new Date() },
+    })
     const scheduleRun = await seedScheduleCompletion(orgSlug)
+    const dispatchSpy = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run' })
 
     await completeScheduleRun(scheduleRun, body)
     await completeScheduleRun(scheduleRun, body)
 
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(
       await service.prisma.meetingSchedule.count({
         where: { electedOffice: { organizationSlug: orgSlug } },

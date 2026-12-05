@@ -390,8 +390,9 @@ export class MeetingBriefingsService extends createPrismaBase(
             source_run_id = EXCLUDED.source_run_id,
             source_run_created_at = EXCLUDED.source_run_created_at,
             updated_at = now()
-        WHERE meeting_schedule.source_run_created_at <=
+        WHERE meeting_schedule.source_run_created_at <
           EXCLUDED.source_run_created_at
+          OR meeting_schedule.source_run_id = EXCLUDED.source_run_id
       RETURNING id
     `
     if (written.length === 0) {
@@ -400,7 +401,7 @@ export class MeetingBriefingsService extends createPrismaBase(
           electedOfficeId: args.electedOfficeId,
           sourceRunId: args.sourceRunId,
         },
-        'meeting_schedule is older than the row it would replace; not replacing',
+        'meeting_schedule is not newer than the row, or belongs to another run; not replacing',
       )
     }
     return written.length > 0
