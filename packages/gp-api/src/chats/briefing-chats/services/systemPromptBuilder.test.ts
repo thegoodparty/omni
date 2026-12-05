@@ -28,6 +28,7 @@ const briefing: MeetingBriefing = {
   agentRunId: null,
   artifactBucket: 'briefing-artifacts',
   artifactKey: 'office-123/2026-05-14.md',
+  sourceRunCreatedAt: null,
   createdAt: new Date('2026-05-10T12:00:00.000Z'),
   updatedAt: new Date('2026-05-10T12:00:00.000Z'),
   artifact: null,
