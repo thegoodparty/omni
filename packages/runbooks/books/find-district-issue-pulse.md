@@ -171,6 +171,6 @@ To make it a self-service experiment available in the dashboard (gp-webapp AI In
 
 The translation effectively encodes everything in this runbook into:
 - `manifest.json` — schema for the JSON artifact + scope (allowed Databricks tables)
-- `instruction.md` — the same steps as above, but written for the agent (with the broker's quirks called out as CRITICAL RULES)
+- `instruction.md` — the same steps as above, but written for the agent (with the tool quirks called out as CRITICAL RULES)
 
 See `experiments/CLAUDE.md` for the runbook → experiment translation pattern.

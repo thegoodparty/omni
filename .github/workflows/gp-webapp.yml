@@ -464,11 +464,11 @@ jobs:
           echo "::error::gp-api deploy succeeded but $API_BASE not serving $EXPECTED_SHA"
           exit 1
 
-      # gp-ai's services (the broker and the PMF runner) sit behind the same dev
-      # stack this suite exercises. If E2E starts while they are still on the
-      # previous images, a green run does not mean "this commit works on dev" —
-      # which is exactly what the release train gates prod on. So wait for gp-ai's
-      # Deploy dev to settle too.
+      # gp-ai's services (serve-analyze, ddhq-matcher and the autopilot agents)
+      # sit behind the same dev stack this suite exercises. If E2E starts while
+      # they are still on the previous images, a green run does not mean "this
+      # commit works on dev" — which is exactly what the release train gates
+      # prod on. So wait for gp-ai's Deploy dev to settle too.
       #
       # Most commits do not touch packages/gp-ai, in which case that job is
       # skipped and this returns on the first poll. PR runs skip it entirely:

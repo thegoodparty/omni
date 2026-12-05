@@ -288,13 +288,12 @@ def test_meta_schema_rejects_bad_manifests(mutation, expected_message_fragment):
 # ---------------------------------------------------------------------------
 # compliance_setup dispatch-resolution smoke test (ENG-7535)
 #
-# Mirrors the AC item "smoke test resolves it from a fixture SQS event and
-# validates input." Lives in runbooks rather than pmf_engine because
-# pmf_engine/tests/conftest.py explicitly forbids reaching for real experiment
-# fixtures from engine tests ("if you find yourself reaching for a real
-# experiment fixture here, that's a smell — the test belongs in runbooks").
+# Mirrors the AC item "smoke test resolves it from a fixture event and
+# validates input." Lives here, with the manifests it reads, rather than in a
+# runtime test — a runtime suite reaching for a real experiment fixture is a
+# smell (the test belongs in runbooks).
 #
-# Asserts the dispatch-time contract from the runbooks side:
+# Asserts the input contract from the runbooks side:
 #   1. Write-action discriminator is set (system_prompt OR permission_mode
 #      present — what dispatch_handler._is_write_action keys on).
 #   2. No `scope` block — write-action experiments use {} scope post-ENG-10128

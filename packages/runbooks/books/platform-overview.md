@@ -42,7 +42,7 @@ Most product code now lives in a single npm-workspaces monorepo: **omni** (`theg
 | -------------------- | -------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | **gp-ai-projects**   | `$PROJECT_ROOT/gp-ai-projects`   | Python/FastAPI, Gemini     | AI/ML pipeline: campaign-plan generation, civic message analysis, HubSpot-DDHQ matching, engineer agent. ALBs: `ai-prod`, `ai-dev` |
 | **gp-data-platform** | `$PROJECT_ROOT/gp-data-platform` | Airbyte + dbt + Databricks | Full data pipeline: ingest 9+ sources, transform with 460+ dbt models, write back to all PG databases                              |
-| **runbooks**         | `$PROJECT_ROOT/runbooks`         | Markdown + scripts         | Agent runbooks (this repo). PMF Engine experiment runs execute these via gp-api's `agentExperiments` dispatch                      |
+| **runbooks**         | `$PROJECT_ROOT/runbooks`         | Markdown + scripts         | Agent runbooks (this repo). gp-api's agents are authored from these and registered in `src/agents/agents.registry.ts`                      |
 | **gp-marketing**     | `thegoodparty/gp-marketing`      | Next.js                    | Public marketing site (moved out of gp-webapp)                                                                                     |
 | **ops**              | `thegoodparty/ops`               | —                          | Operational scripts + Delegate agent/review framework                                                                              |
 

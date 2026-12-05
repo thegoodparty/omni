@@ -51,10 +51,10 @@ variable "autopilot_slack_channel" {
 }
 
 # autopilot-agent-fargate's module has no subnet output, so this is sourced
-# the same way clickup-bot's own prod root sources it: a pinned root
+# the same way clickup-bot's own prod root sourced it: a pinned root
 # variable, not remote state. Prod private subnets, matching every other
-# prod gp-ai Fargate root (e.g. ../pmf-engine-control-plane/main.tf,
-# ../clickup-bot/main.tf).
+# prod gp-ai Fargate root (e.g. ../serve-analyze-fargate/main.tf,
+# ../ddhq-matcher-fargate/main.tf).
 variable "private_subnet_ids" {
   description = "Private subnet IDs for the ECS tasks this Lambda launches"
   type        = list(string)
