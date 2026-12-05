@@ -31,6 +31,7 @@ const iconButtonVariants = cva(
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
       },
       size: {
+        xSmall: 'size-6 [&_svg]:size-4',
         small: 'size-8',
         medium: 'size-10',
         large: 'size-12',
@@ -56,6 +57,8 @@ interface IconButtonProps
  * Give it an aria-label and wrap it in a Tooltip that names the action. Only a
  * close × skips the tooltip. Beside Button `ghostMuted` tools (the mic next to
  * Improve with AI), use `ghostMuted` so the row reads as one muted set.
+ * An info or help trigger inline with text is `xSmall` (24px, 16px icon):
+ * `ghostMuted` by default, `ghost` beside a heading.
  *
  * @summary Use for a round, icon-only action in tight spots, like edit, more or
  * close. For an action with a text label, use Button.
@@ -78,7 +81,7 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
     const isDisabled = disabled || loading
 
     const spinnerSize =
-      size === 'small'
+      size === 'xSmall' || size === 'small'
         ? 'size-4'
         : size === 'large'
           ? 'size-6'

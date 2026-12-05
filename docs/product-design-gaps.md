@@ -3225,6 +3225,25 @@ next free C-ID and status `proposed`.
   2026-12-03): keep `min-h-7` until then · ClickUp: —
 - **Owner:** design
 
+### C-55 IconButton xSmall
+
+- **Solves:** the info or help trigger beside text was built 7 ways in 7
+  places: IconButton shrunk by `className`, 32px IconButtons, three
+  hand-built triggers and a bare lucide icon.
+- **Job:** `IconButton` `size="xSmall"`, a 24px button with a 16px icon, for
+  every variant. Each place keeps its color and its icon (i stays i, ? stays
+  ?): grey is `ghostMuted`, dark is `ghost`. Field help
+  (`shared/InputHelpIcon`) is not this job: it shares the field's status slot
+  with the 24px check and cross, so it stays as it is until the field status
+  icons get one size together.
+- **Replaces today:** `contacts/crm/DistrictStatCard`, `LikelyVotersMeter`,
+  `AccountInformationCard`, `chief-of-staff/SupportHero`, `PriorityResultsView` signal badge,
+  `serve/onboarding/districtStory/DistrictStoryStep`,
+  `campaignManager/ProgressSection`.
+- **Exists in DS?** Added with the info tooltip refactor.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt
