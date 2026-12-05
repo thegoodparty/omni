@@ -243,12 +243,11 @@ gp-api has a real `ANTHROPIC_API_KEY`, locally included
 (`top_community_issues` also needs the `PEOPLE_DATABRICKS_*` identity for its
 lean query).
 
-- **Local:** no. Don't vend AWS credentials or point a laptop at
-  `agent-dispatch-dev.fifo`: dev gp-api consumes the result, finds no
-  matching run in its DB, and the local row stays `QUEUED`. Use
-  `POST /seed` for UI work.
-- **PR preview:** no. The queue is unset by design, so dispatch flips the row
-  to `FAILED`.
+- **Local:** yes, when the pg-boss worker is running and gp-api has an
+  `ANTHROPIC_API_KEY`. Use `POST /seed` for UI work that does not need a real
+  model run.
+- **PR preview:** manual dispatch works when the preview has an
+  `ANTHROPIC_API_KEY`; the automation gates are off.
 - **Dev:** yes, but only when triggered by hand. `MEETINGS_AUTOMATION_ENABLED`
   is `true` only in prod, and it gates only `onElectedOfficeCreated` and the
   crons. So a new dev office dispatches nothing. Use the staff buttons on the

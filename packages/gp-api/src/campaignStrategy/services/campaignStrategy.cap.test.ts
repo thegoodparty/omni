@@ -789,7 +789,7 @@ describe('CampaignStrategyService', () => {
 
     // The runIds say a first generation is already on the wire; the absent
     // persistedAt stamps say it has produced nothing yet. Wiping would null
-    // the runIds onExperimentRunCompleted looks the plan up by, so those live
+    // the runIds onArtifact looks the plan up by, so those live
     // runs would finish into a plan that no longer references them and their
     // output would be dropped. Stamping the claim would be just as wrong the
     // other way: the in-flight params predate the story, so the plan would be

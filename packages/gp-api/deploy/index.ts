@@ -667,16 +667,7 @@ export = async () => {
           },
         ]
 
-  // The Universal Judge's background runner also sends to this queue, but as a
-  // GitHub Actions job under the CI OIDC role rather than as a task, so it is
-  // out of this role's scope. The sqs:SendMessage grant below already covers
-  // every message gp-api itself sends here; it needs no judge-specific copy.
-  const agentDispatchQueueName = select({
-    preview: '',
-    dev: 'agent-dispatch-dev.fifo',
-    prod: 'agent-dispatch-prod.fifo',
-  })
-  const taskRoleQueueArns = [queueName, dlqName, agentDispatchQueueName]
+  const taskRoleQueueArns = [queueName, dlqName]
     .filter((name) => name !== '')
     .map((name) => `arn:aws:sqs:${region}:${accountId}:${name}`)
 

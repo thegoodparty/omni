@@ -158,8 +158,7 @@ const seedBriefingTarget = async (orgSlug: string, rrule: string) => {
 }
 
 describe('GET /v1/meetings', () => {
-  // `runsOnGpApi` reads process.env on every call, so a stub left in place
-  // silently changes the engine every later test in this describe reads.
+  // Keep environment stubs isolated between cases.
   afterEach(() => {
     vi.unstubAllEnvs()
   })

@@ -255,14 +255,14 @@ artifact is still unjudgeable, not a tie.
 
 A failed office retries on its own and dead-letters (which pages) without holding up the rest. Each job runs the same gates, so a retry or a second run the same day dispatches nothing new.
 
-There is no time-based stale-run sweeper: a `RUNNING` experiment_run whose Fargate task dies is reconciled to `FAILED` by the gp-ai ECS task-reaper (a `failed` callback keyed on `startedBy=run_id`), not by a gp-api cron.
+A failed office retries on its own and dead-letters through pg-boss. There is no separate PMF task-reaper; native agent runs use the same job retry and failure path.
 
 In dev/QA, `meetingBriefingsDaily` will fan out one job per onboarded `ElectedOffice` if `MEETINGS_AUTOMATION_ENABLED=true`. This is loud — leave the env var unset (or `false`) on non-production environments unless you are deliberately testing the cron.
 
 ## Gotchas
 
 - **A schedule belongs to the body that holds it.** The prompt's Step 2b requires positive evidence that the body `office` names is the one meeting, because runs on `a3-below_threshold` twice answered a county sheriff with the county board of commissioners' schedule — an easy, adjacent, wrong answer on the same county site. `status: "found"` naming a different body than the office is a wrong answer, not a thin one, and the fix is `not_found` with the trail in `sources`. Do not fix a case like it by naming the office title in the prompt: a title that reads like one officer is sometimes a body (`"Commissioners Court"`), and the same failure returns on the next single-officeholder seat. Run `meeting_schedule.eval.ts` to check this behavior against real agent outputs.
-- **`onElectedOfficeCreated` auto-dispatches a schedule experiment** when `MEETINGS_AUTOMATION_ENABLED=true`. Toggling this on in dev caused noise during initial rollout; default to off outside prod.
+- **`onElectedOfficeCreated` auto-dispatches a `meeting_schedule` agent run** when `MEETINGS_AUTOMATION_ENABLED=true`. Toggling this on in dev caused noise during initial rollout; default to off outside prod.
 - **Internal data source names must not leak.** Tables like `int__l2_nationwide_uniform_w_haystaq` and any column starting with `hs_` / `l2_` are internal. The `DISTRICT_INSIGHTS_RULES` block enforces this on the chat path, but the briefing artifact itself can still embed these names — the frontend (and any future export path) must mask at the boundary.
 - **`AnnotationNote.body` is nullable.** Anything reading notes for AI context, surface display, or search must consider the attachment OCR fallback. The current `BriefingNotesService.loadNotesForChat` filters notes with empty body — confirm whether that's intentional for your call site (see "Notes, dictation, and transcription" above). **TODO: verify** that the recent context-unification work actually wires OCR text into this path.
 - **The row is the store, not the run table.** `loadLatestScheduleForOrg` reads the office's `MeetingSchedule` row, so an office's meetings list, imminence gate and briefings are served from product content. The duplicate-dispatch gates read `AgentRun` (`existingScheduleRunForOrg` for the schedule, `findInFlightBriefingRun` for the briefing, `getStatusForMeetings` for an upload's own run).

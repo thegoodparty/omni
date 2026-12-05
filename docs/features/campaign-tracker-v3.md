@@ -463,7 +463,7 @@ The table below is the cross-package file index:
   Thursday regeneration. Ships disabled.
 - Cost is roughly $0.94 per candidate per run (validated on dev cohorts;
   approved by Bryan).
-- Preview envs have no agent-dispatch queue, so generation no-ops there.
+- Preview envs leave `CAMPAIGN_TRACKER_AUTOMATION_ENABLED` unset, so generation is manual only.
 
 ## Legacy `campaign_task` remnant
 

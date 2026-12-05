@@ -78,9 +78,6 @@ const stubTrack = () =>
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
 
-// `runsOnGpApi` reads AGENTS_ON_GP_API at call time, so a case that flips the
-// switch has to put it back or every later case in this file runs on the other
-// engine.
 // clearMocks clears calls but keeps an implementation, so a spy one case puts
 // on the app's AgentsService would still answer in the next. Track them and
 // restore precisely, rather than restoreAllMocks (which also tears down the

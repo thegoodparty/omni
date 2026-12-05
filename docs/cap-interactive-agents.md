@@ -3,9 +3,8 @@
 The interactive half of CAP is a synchronous, streaming chat agent that answers a
 user in real time, calling tools as it goes. It lives **entirely in gp-api**, built
 on the Vercel `ai` SDK. This is distinct from the background agents
-([`cap-background-agents.md`](cap-background-agents.md)) — different runtime,
-different repo footprint, different lifecycle. Read the overview first:
-[`cap.md`](cap.md).
+(`packages/gp-api/src/agents/AGENTS.md`) — a different loop, a different lifecycle,
+and no user in the room. Read the overview first: [`cap.md`](cap.md).
 
 All paths below are under `packages/gp-api/`.
 
@@ -428,7 +427,7 @@ read-only**: interactive chats **read** the artifacts background agents **produc
   records via `read_community_issues`.
 
 The interactive model does **not** trigger background runs — dispatch is owned by the
-product callers of `ExperimentRunsService.dispatchRun`, not the chat handlers.
+product callers of `AgentsService.run`, not the chat handlers.
 
 ## The eval gap
 
@@ -451,5 +450,4 @@ eval**. This is a known, growing area of investment. What exists today:
   **observability/tracing, not evaluation.**
 
 For the background-side eval methodology that could inform a future interactive eval,
-see [`cap-background-agents.md`](cap-background-agents.md) (Part 3) and
-`packages/runbooks/books/pmf-eval-system.md`.
+see [`agent-evals.md`](agent-evals.md) and `packages/judge/AGENTS.md`.

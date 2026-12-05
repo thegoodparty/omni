@@ -28,7 +28,6 @@ string keys. There is no per-key secret and no SSM parameter for app secrets.
 | ------------------------------------ | ---------------------------------------- | -------------------- |
 | `GP_API_PROD` / `GP_API_DEV`         | gp-api ECS tasks                         | prod / dev + preview |
 | `AI_SECRETS_PROD` / `AI_SECRETS_DEV` | gp-ai Terraform roots (Fargate + Lambda) | prod / dev           |
-| `broker-<env>`                       | PMF broker only                          | prod / dev           |
 | `LOCAL_DEV_ENV`                      | laptops, via `POST /v1/dev-env/bundle`   | dev only             |
 
 preview stacks share the `*_DEV` secrets — there is no preview secret. gp-api
@@ -141,11 +140,10 @@ Do everything except the value write, in one PR.
    - gp-ai: add the `valueFrom` entry to the module's `secrets` array and extend
      the task role's `secretsmanager:GetSecretValue` statement. Both live in
      `packages/gp-ai/infrastructure/modules/<service>/main.tf`.
-4. **Declare the key where a human can see it.** Add it to the secret's
-   description list if the secret is Terraform-managed (the `broker` module is the
-   reference — `modules/broker/main.tf` creates the container, manages no
-   secret version, and names every key an operator must populate). Otherwise say
-   it in the PR body.
+4. **Declare the key where a human can see it.** If the secret is
+   Terraform-managed, add the key to the description list on the container so an
+   operator populating it knows every key it needs; otherwise say it in the PR
+   body.
 5. **Handle the missing-value case gracefully.** gp-api is the exception: its
    deploy stops on a declared key the secret lacks, so the value has to be
    written before the PR merges. Elsewhere, your PR merges and deploys before

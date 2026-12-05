@@ -190,7 +190,7 @@ const seedBriefingCompletion = (orgSlug: string, createdAt?: Date) =>
     },
   })
 
-describe('POST /v1/elected-office dispatches schedule only (briefing chains via onExperimentRunCompleted)', () => {
+describe('POST /v1/elected-office dispatches schedule only (briefing chains via onScheduleArtifact)', () => {
   beforeEach(() => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
     mockResolveServeContext(null)
@@ -251,7 +251,7 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
 
     expect(res.status).toBe(200)
     // Only the schedule fires on creation. The briefing is chained later
-    // in onExperimentRunCompleted once the schedule lands and the
+    // in onScheduleArtifact once the schedule lands and the
     // imminence gate confirms a meeting inside the 3-day window.
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith('meeting_schedule', {
@@ -469,7 +469,7 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
   })
 })
 
-describe('MeetingBriefingsService.onExperimentRunCompleted', () => {
+describe('MeetingBriefingsService.onBriefingArtifact', () => {
   beforeEach(() => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
   })

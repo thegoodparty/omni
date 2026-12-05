@@ -10,7 +10,7 @@
 # state lock.
 #
 # Usage: ci-apply-root.sh <env>/<root> [image-tag] [image-tag-playwright]
-#   ci-apply-root.sh dev/broker broker-a1b2c3d
+#   ci-apply-root.sh dev/serve-analyze-fargate serve-analyze-a1b2c3d
 #   ci-apply-root.sh dev/shared-infra
 #   ci-apply-root.sh dev/autopilot-agent-fargate autopilot-agent-a1b2c3d autopilot-agent-playwright-a1b2c3d
 # The 3rd arg is a second image tag, only meaningful for the one root

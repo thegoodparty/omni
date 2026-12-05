@@ -252,8 +252,8 @@ the lock, then "Re-run failed jobs". The rules are in
 The stages:
 
 1. **`await-checks`.** Waits for this commit's per-service check workflows
-   (gp-api, gp-webapp, gp-admin, candidate-sites,
-   publish-experiments, gp-ai) to go green on dev. A red check stops the train
+   (gp-api, gp-webapp, gp-admin, candidate-sites, gp-ai) to go green on dev. A
+   red check stops the train
    for that SHA; a later merge forms the next train. When `main` has already
    moved past the SHA, the run first waits for the newer commit's runs of the
    red checks. If they all pass there, the run cancels itself instead of
@@ -309,22 +309,21 @@ TypeScript ones:
 
 - **Applies run in parallel, not in dependency order.** The roots read each
   other's `terraform_remote_state` and that graph is _cyclic_
-  (`broker` ↔ `pmf-engine-control-plane` ↔ `pmf-engine-fargate`), so no
-  topological order exists. Ordering would be false comfort.
+  (`serve-analyze-fargate` and `ddhq-matcher-fargate` are read by `shared-infra`
+  while reading shared state back), so no topological order exists. Ordering
+  would be false comfort.
 - **A convergence pass follows.** Every root is re-planned after the applies and
   must come back clean. That is what catches a stale cross-root read — an apply
   that consumed a value another apply then changed.
 - **Deploy verification is a hard gate.** A successful apply does _not_ prove the
-  code is running: broker sets `deployment_circuit_breaker { rollback = true }`,
-  so a crash-on-boot image is rolled back, the service settles on the _previous_
-  revision, and the apply still reports success.
-  `ci-verify-deployed.sh` reads the actually-deployed state — broker's `PRIMARY`
-  deployment plus `rolloutState == COMPLETED`, and the newest `ACTIVE` revision
-  for the RunTask families — and fails the stage if anything is not on the SHA.
+  code is running: an apply that registers a task definition for an image that
+  cannot boot still reports success. `ci-verify-deployed.sh` reads the newest
+  `ACTIVE` revision of every RunTask family and fails the stage if any is not on
+  the SHA.
 - **Image build stays in `gp-ai.yml`.** Its `build` matrix produces the
   SHA-tagged images (a check the train waits on); the train's dev/prod stages
   only apply Terraform pinned to those tags. A `prod-gp-ai-images` guard verifies
-  the full five-image set exists before the prod apply and refuses a partial set.
+  the full four-image set exists before the prod apply and refuses a partial set.
 - **Every main commit builds every gp-ai image**, even unchanged services.
   Terraform pins `<service>-<sha>`, so a service without an image at that commit
   would point at a tag that was never pushed. Unchanged services are cache hits.
@@ -363,8 +362,7 @@ The `main` ruleset requires every check below to pass before a PR can merge:
 - `Validate (gp-api)`, `Validate (gp-webapp)`, `Validate (gp-admin)`,
   `Validate (candidate-sites)`, `Validate (contracts)`, `Validate (styleguide)`,
   `Validate (gp-ai)`
-- `Dependency Review`, `Check AGENTS.md Symlinks`,
-  `Validate Manifests against Meta-Schema`
+- `Dependency Review`, `Check AGENTS.md Symlinks`
 - `Analytics Intent`, `Analytics Approval`, `Analytics Governance Tests`,
   `Runbooks Tests`
 - `E2E` and `pr-reviewer` (delegate's verdict)

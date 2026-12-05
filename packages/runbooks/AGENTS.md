@@ -30,9 +30,9 @@ runbooks/
 
 When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to books and to the runbooks skills.
 
-## CAP agent authoring
+## Agent authoring
 
-One top-level Claude Code skill (auto-discovered, in `.claude/skills/`) owns the CAP agent authoring workflow: **`build-cap-agent`** — write and port an agent prompt, its input/output schemas, and its eval suite in gp-api's agent engine. Start from a runbook here and end with a native agent under `packages/gp-api/src/`.
+A runbook starts in `books/`. A production background agent lives in `packages/gp-api/src/` with its prompt, schemas and `defineAgent` definition. There is no manifest or codegen step.
 
 ## Analytics governance surfaces
 

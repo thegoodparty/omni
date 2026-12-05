@@ -1123,8 +1123,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     mockPrisma.organization.findUnique.mockResolvedValue(null)
   })
 
-  // PMF Engine by default: AGENTS_ON_GP_API unset keeps the old engine, which
-  // is what every existing case here exercises. The engine cases below opt in.
+  // Keep environment stubs isolated between cases.
   afterEach(() => {
     vi.unstubAllEnvs()
   })
