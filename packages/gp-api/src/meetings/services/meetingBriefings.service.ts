@@ -1128,7 +1128,14 @@ export class MeetingBriefingsService extends createPrismaBase(
         description,
         agentRunId,
       },
-      update: { description, agentRunId: agentRunId ?? null },
+      // A hint names the run that discovered it. A retired engine's pointer
+      // left in place would credit a run that found nothing, so it is cleared
+      // rather than carried onto a row a gp-api run now owns.
+      update: {
+        description,
+        experimentRunId: null,
+        agentRunId: agentRunId ?? null,
+      },
     })
   }
 
