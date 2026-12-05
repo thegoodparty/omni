@@ -91,7 +91,11 @@ adding one needs a code change:
   `packages/gp-api/deploy/gp-api-secret-keys.ts`, so a pull request's
   `pulumi preview` needs no `GetSecretValue`. Every dev and prod deploy checks
   the live secret against that list (`infra-cli.ts`) and stops on a declared
-  key the secret lacks. The ECS agent reads
+  key the secret lacks. The release train publishes only the key names from
+  that check for each environment. `Validate (gp-api)` blocks a pull request
+  that adds a key the latest main release inventory for that environment has
+  not observed. The deploy still checks the live secret in case it has changed
+  since the inventory was published. The ECS agent reads
   those values through the execution role, which may read only the secrets the
   task definition names (`executionRoleSecretArns` in
   `packages/gp-api/deploy/components/service.ts`, derived from the
@@ -123,7 +127,8 @@ in the rule and in state whatever supplies it. It arrives as
 
 ## Adding or rotating a secret
 
-Do everything except the value write, in one PR.
+Put the secret wiring and environment validation in one PR. Keep the value
+write separate.
 
 1. **Check whether it needs to be a secret at all.** A hostname, a bucket name, an
    ARN, a feature flag, or anything already public is an environment variable, not
@@ -144,17 +149,23 @@ Do everything except the value write, in one PR.
    Terraform-managed, add the key to the description list on the container so an
    operator populating it knows every key it needs; otherwise say it in the PR
    body.
-5. **Handle the missing-value case gracefully.** gp-api is the exception: its
-   deploy stops on a declared key the secret lacks, so the value has to be
-   written before the PR merges. Elsewhere, your PR merges and deploys before
-   the value exists, so the code must not crash-loop on a missing key — the ECS
-   circuit breaker will roll the service back and the deploy looks like an
-   unrelated failure. Fail the specific feature, not boot, unless the secret is
-   genuinely required for the service to serve traffic.
+5. **Handle the missing-value case gracefully.** For gp-api, an admin must add
+   a new value before the declaration can merge. After the write, wait for a
+   release to observe the key in the target environment. If the PR check ran
+   before that release, update the branch against `main`. If inventory is
+   missing, check the publish step in the latest release for that environment.
+   When the feature can ship disabled, merge its code first and declare the
+   key in a follow-up PR.
+   Elsewhere, your PR merges and deploys before the value exists, so the code
+   must not crash-loop on a missing key — the ECS circuit breaker will roll
+   the service back and the deploy looks like an unrelated failure. Fail the
+   specific feature unless the secret is required for the service to serve
+   traffic.
 6. **Then do the handoff, below.**
 
 Rotating is the same minus the code: the key already exists, so it is only the
-handoff step. Removing is the code change plus a handoff to delete the key.
+handoff step. To remove a gp-api key, remove its declaration and wait for the
+release to deploy before deleting it from the secret.
 
 ### The one step that needs an admin
 
@@ -188,7 +199,7 @@ Every real reason for wanting one has a better answer:
 | You want the value because                    | Do this instead                                                                                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A prod call is 401/403ing                     | Read the failure in Loki via the Grafana MCP. The response body says whether the key is missing, malformed, expired, or scoped wrong — enough to act on. See `docs/observability.md`. |
-| You need to confirm a key is set              | `aws secretsmanager describe-secret` and the `SECRETS_MANAGER_KEYS` env var both list key **names** without values; an admin (via `/breakglass`) can confirm presence in a sentence.  |
+| You need to confirm a key is set              | For gp-api, check `gp-api-secret-key-names-dev` or `gp-api-secret-key-names-prod` from the main release train. For current state, an admin can confirm the key name without sharing the value. `describe-secret` does not list keys within the JSON value. |
 | You're testing an integration locally         | Use your own sandbox credential from the vendor, in your gitignored `.env`. Never a prod one.                                                                                         |
 | You're reproducing a prod-only bug            | Reproduce against dev with a dev credential. If it only reproduces with the prod key, the bug is in the key's configuration at the vendor, not in the code.                           |
 | A vendor call needs to run once, against prod | Ask an admin to run it, or add it as a one-shot script the deployed service runs with its task role.                                                                                  |
