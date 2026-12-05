@@ -35,7 +35,7 @@ jobs:
       # The PR's own commit, not the merge ref, which a PR with conflicts
       # never gets. If this or the check fails, the post still goes out:
       # only a check that ran and found nothing new skips it.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true
         with:
           ref: ${{ github.event.pull_request.head.sha }}
