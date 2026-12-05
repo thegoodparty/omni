@@ -28,7 +28,6 @@ import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
-import { agentsOnGpApi } from './agentsOnGpApi'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 
 export = async () => {
@@ -1013,12 +1012,6 @@ jwIDAQAB
       ...(driftProbePeerlyIdentityId
         ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
         : {}),
-      // Background agents that dispatch to gp-api's own agents instead of
-      // the PMF Engine. Every environment names every agent gp-api has; a
-      // preview must, because it is the judge's candidate arm and an agent it
-      // left out would run the PMF Engine on both arms
-      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
-      AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
       {

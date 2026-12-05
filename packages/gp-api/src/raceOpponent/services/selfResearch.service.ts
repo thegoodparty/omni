@@ -14,7 +14,6 @@ import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   Prisma,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -22,8 +21,6 @@ import {
   RaceOpponentFinding as RaceOpponentFindingRow,
 } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
@@ -55,7 +52,6 @@ export class SelfResearchService extends createPrismaBase(
   MODELS.RaceOpponentResearch,
 ) {
   constructor(
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly agents: AgentsService,
     private readonly raceContextService: RaceContextService,
   ) {
@@ -78,16 +74,13 @@ export class SelfResearchService extends createPrismaBase(
 
   // The run's own outcome, applied to the research row when the row is the only
   // thing the product reads. onArtifact marks the row completed on the success
-  // path, so this is the failure path: an AgentRun has no callback to flip a row
-  // the PMF Engine's consumer would have flipped, and left queued the pass could
-  // never be retried and the opponent gate would 403 forever.
+  // path, so this is the failure path: an AgentRun has no callback to flip a
+  // row, and left queued the pass could never be retried and the opponent gate
+  // would 403 forever.
   //
-  // The run is read by the id the row holds, from either table, and never by the
-  // switch: `runsOnGpApi` picks the engine for the NEXT run, so checking it here
-  // would strand every row bound before a rollback. Reading both tables is what
-  // keeps this the dispatch gate across a revert too — a row bound to an
-  // ExperimentRun still settles instead of hanging `running` forever
-  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+  // The run is read by the id the row holds. A row bound during the migration can
+  // name a run that no longer exists, and such a row settles as the read's
+  // caller decides rather than hanging `running` forever.
   private async reconciledSelfRow(
     campaignId: number,
   ): Promise<RaceOpponentResearchRow | null> {
@@ -174,27 +167,7 @@ export class SelfResearchService extends createPrismaBase(
       return this.followedRun(successor.id, rowId)
     }
 
-    const experimentRun = await this.client.experimentRun.findUnique({
-      where: { runId },
-      select: { status: true },
-    })
-    if (!experimentRun) return null
-    if (experimentRun.status === ExperimentRunStatus.FAILED) {
-      return { status: RaceOpponentResearchStatus.failed, runId }
-    }
-    // COMPLETED is the PMF Engine's run status, not this pass's: the consumer
-    // that writes it persists the findings afterwards, and that persist sets the
-    // row `completed` itself. Settling here would mark the pass complete in the
-    // window between the two — a `/self-research/status` read or `start()` would
-    // see `completed` with no findings yet, and `assertSelfResearchComplete`
-    // would open every opponent route on an empty report.
-    //
-    // So COMPLETED leaves the row in flight, and `superseded` too: the PMF
-    // Engine's resume sweep writes that on a predecessor whose successor shares
-    // this run id, so that work is live (`raceOpponentRun.ts` reads it the same
-    // way). Only the agent path above can settle a completed pass on read,
-    // because `AgentsService` marks a run `completed` after `onArtifact` returns.
-    return { status: null, runId }
+    return null
   }
 
   private settleRow(
@@ -275,8 +248,8 @@ export class SelfResearchService extends createPrismaBase(
     // Claim the row BEFORE the external dispatch (DB-claim-before-external-call):
     // queued with runId still null and attempts incremented. If dispatch then
     // fails, the claim is rolled back to failed (scoped to this exact row) so the
-    // user can retry — no ExperimentRun/SQS orphan with no research row to
-    // receive its result.
+    // user can retry — no orphaned run with no research row to receive its
+    // result.
     let claimed: RaceOpponentResearchRow
     if (existing) {
       claimed = await this.model.update({
@@ -331,11 +304,6 @@ export class SelfResearchService extends createPrismaBase(
     return { research: this.toResearch(bound) }
   }
 
-  // The engine switch (runsOnGpApi): gp-api's own agent, or a PMF Engine
-  // dispatch. The PMF Engine's dispatchRun makes the test-user and test-mode
-  // check itself; run() does not, so the gp-api path makes it here, as the
-  // community-issues dispatcher does.
-  //
   // Returns the claimed row with its run bound, or undefined when dispatch
   // declined. Invariant after this: the row is either queued-with-runId-bound or
   // failed (the caller rolls back), never queued-with-null-runId.
@@ -344,18 +312,7 @@ export class SelfResearchService extends createPrismaBase(
     params: PmfSelfResearchInput,
     claim: RaceOpponentResearchRow,
   ): Promise<RaceOpponentResearchRow | undefined> {
-    if (!runsOnGpApi(SELF_RESEARCH)) {
-      const run = await this.experimentRuns.dispatchRun({
-        type: SELF_RESEARCH,
-        organizationSlug: campaign.organizationSlug,
-        clerkUserId: campaign.user?.clerkId ?? undefined,
-        params,
-      })
-      // The PMF Engine's dispatch is an SQS send it cannot enlist in a
-      // transaction, so the bind follows the dispatch. Its run is QUEUED and
-      // cannot complete before this returns, so no callback can arrive first.
-      return run ? this.bindRun(claim, run.runId) : undefined
-    }
+    // `run` does not refuse a synthetic org, so the check is here.
     const organization = await this.client.organization.findUnique({
       where: { slug: campaign.organizationSlug },
       select: { owner: { select: { email: true } }, testModeCreatedAt: true },
@@ -371,12 +328,12 @@ export class SelfResearchService extends createPrismaBase(
       return
     }
 
-    // The run and the bind land in one transaction. `run()` creates the
-    // AgentRun and queues its job on `tx`, so both become visible at the same
-    // commit: a worker that picked the job up between a separate dispatch and a
-    // separate bind would have `ingestAgentArtifact` look for a row this run
-    // owns and find none, and the pass would persist nothing while its run
-    // read `completed` (the same shape `compliance_setup`'s dispatch uses).
+    // The run and the bind land in one transaction. `run()` creates the AgentRun
+    // and queues its job on `tx`, so both become visible at the same commit: a
+    // worker that picked the job up between a separate dispatch and a separate
+    // bind would have `ingestAgentArtifact` look for a row this run owns and
+    // find none, and the pass would persist nothing while its run read
+    // `completed` (the same shape `compliance_setup`'s dispatch uses).
     return this.client.$transaction(async (tx) => {
       const { runId } = await this.agents.run(
         SELF_RESEARCH,
@@ -384,11 +341,10 @@ export class SelfResearchService extends createPrismaBase(
           organizationSlug: campaign.organizationSlug,
           fullName: params.full_name,
           state: params.state,
-          // The PMF Engine's manifest accepts '' for the hint fields, and the
-          // campaign-details column holds '' for one the candidate skipped.
-          // Here a hint is a URL or a place name the model should try, so an
-          // empty one is no hint: null says that, and '' would also fail the
-          // input schema.
+          // The campaign-details column holds '' for a hint the candidate
+          // skipped. Here a hint is a URL or a place name the model should try,
+          // so an empty one is no hint: null says that, and '' would also fail
+          // the input schema.
           city: params.city || null,
           officeName: params.office_name,
           priorRoles: params.prior_roles ?? [],
@@ -402,20 +358,6 @@ export class SelfResearchService extends createPrismaBase(
         where: { id: claim.id },
         data: { runId },
       })
-    })
-  }
-
-  // Bind the dispatched run to the claimed row so the persist's by-runId lookup
-  // resolves. A bind that throws leaves the job running with no row to receive
-  // its result, so the caller rolls the claim back to failed and the candidate
-  // can re-trigger.
-  private bindRun(
-    claim: RaceOpponentResearchRow,
-    runId: string,
-  ): Promise<RaceOpponentResearchRow> {
-    return this.model.update({
-      where: { id: claim.id },
-      data: { runId },
     })
   }
 

@@ -4,21 +4,13 @@ import {
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common'
-import {
-  Campaign,
-  CampaignStrategy,
-  ExperimentRun,
-  ExperimentRunStatus,
-} from '../../generated/prisma'
+import { Campaign, CampaignStrategy } from '../../generated/prisma'
 import { format, isBefore, subMinutes } from 'date-fns'
 import { z } from 'zod'
 import { CampaignWith } from '@/campaigns/campaigns.types'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isUniqueConstraintError } from 'src/prisma/util/prismaErrors.util'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import {
   parseOpportunitiesChallengesArtifact,
@@ -55,15 +47,6 @@ const EMPTY_STRATEGIC_LANDSCAPE: StrategicLandscapeResult = {
   opportunities: [],
   challenges: [],
   opponents: [],
-}
-
-// The race a PMF Engine run generated for, from its own dispatch params. Zod
-// parsed because the params column is untyped Json at runtime.
-const raceIdOf = (params: unknown): string | null => {
-  const parsed = z
-    .object({ race_id: z.string().nullable().optional() })
-    .safeParse(params)
-  return parsed.success ? (parsed.data.race_id ?? null) : null
 }
 
 // A run that's COMPLETED but whose section never persisted past this window is
@@ -103,18 +86,11 @@ type StoryAlignment = {
 
 type DispatchBase = {
   organizationSlug: string
-  clerkUserId: string
   params: StrategicLandscapeParams
 }
 
-// Which engine ran a section, carried from the caller that knows rather than
-// re-read from the switch: a section dispatched to one engine can finish after
-// a deploy flips `AGENTS_ON_GP_API`.
-type SectionEngine = 'gp-api' | 'cap'
-
 type SectionWrite = {
   section: 'opposition' | 'opportunities'
-  engine: SectionEngine
   runId: string
   raceId: string | null
   artifact: unknown
@@ -124,7 +100,6 @@ type SectionWrite = {
 
 type NowPersisted = {
   section: 'opposition' | 'opportunities'
-  engine: SectionEngine
   runId: string
   durationSeconds: number | null
   costUsd: number | null
@@ -195,9 +170,7 @@ export class CampaignStrategyService extends createPrismaBase(
 ) {
   constructor(
     private readonly params: StrategicLandscapeParamsService,
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly persister: StrategicLandscapePersister,
-    private readonly s3: S3Service,
     private readonly analytics: AnalyticsService,
     private readonly campaignTrackerTasks: CampaignTrackerTasksService,
     private readonly storyState: CampaignStoryStateService,
@@ -272,8 +245,8 @@ export class CampaignStrategyService extends createPrismaBase(
     if (lostClaim) return { status: 'generating' }
 
     const [opposition, opportunities] = await Promise.all([
-      this.runFor(OPPOSITION, plan.oppositionRunId),
-      this.runFor(OPPORTUNITIES, plan.opportunitiesRunId),
+      this.runFor(plan.oppositionRunId),
+      this.runFor(plan.opportunitiesRunId),
     ])
 
     // Ready only once BOTH sections are persisted (markers set in the same tx
@@ -359,8 +332,8 @@ export class CampaignStrategyService extends createPrismaBase(
     )
 
     const [opposition, opportunities] = await Promise.all([
-      this.runFor(OPPOSITION, plan.oppositionRunId),
-      this.runFor(OPPORTUNITIES, plan.opportunitiesRunId),
+      this.runFor(plan.oppositionRunId),
+      this.runFor(plan.opportunitiesRunId),
     ])
     const state = this.sectionState(opposition, plan.oppositionPersistedAt)
     if (state === 'persisted') {
@@ -430,71 +403,9 @@ export class CampaignStrategyService extends createPrismaBase(
     }
   }
 
-  // Queue-consumer hook: when one of the two CAP runs completes, load its
-  // artifact and persist that section. Each section persists independently;
-  // the endpoint reports 'ready' once both sections are persisted.
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    if (run.status !== ExperimentRunStatus.COMPLETED) return
-    if (
-      run.experimentType !== OPPOSITION &&
-      run.experimentType !== OPPORTUNITIES
-    ) {
-      return
-    }
-
-    // A COMPLETED CAP run with no artifact can never be persisted. Treat it as
-    // a failure so the endpoint reports 'failed' instead of sitting 'ready'.
-    if (!run.artifactBucket || !run.artifactKey) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        'completed run has no artifact location',
-      )
-      throw new Error(`run ${run.runId} completed without an artifact location`)
-    }
-
-    const section =
-      run.experimentType === OPPOSITION ? 'opposition' : 'opportunities'
-    // A run no plan links to has nothing to persist. Reading its artifact first
-    // would be an S3 read with nowhere to put the result.
-    const plan = await this.planForSection(section, run.runId)
-    if (!plan) return
-
-    // If loading, parsing, or persisting the artifact fails, the run was
-    // marked COMPLETED upstream but its section never landed. Flip it to
-    // FAILED so the endpoint reports 'failed' rather than a permanent
-    // hollow 'ready'. Rethrow so the consumer logs it.
-    try {
-      const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-      if (!raw) throw new Error('artifact is missing or empty')
-      await this.persistSection(plan, {
-        section,
-        // This consumer only ever reads the PMF Engine's queue, so the engine
-        // that ran it is known here rather than re-read from the switch.
-        engine: 'cap',
-        runId: run.runId,
-        // The race this run generated for, from its own dispatch params — NOT
-        // the plan's current stamp, which can change (race reset, or a legacy
-        // null row being adopted) between here and the persist. The persister
-        // compares against this value at write time.
-        raceId: raceIdOf(run.params),
-        artifact: JSON.parse(raw),
-        durationSeconds: run.durationSeconds,
-        costUsd: run.costUsd,
-      })
-    } catch (error) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        error instanceof Error ? error.message : String(error),
-      )
-      throw error
-    }
-  }
-
-  // gp-api's agent's onArtifact for the opposition section: the same write the
-  // PMF Engine's result consumer makes, from the artifact the run submitted
-  // rather than one in S3. A run no plan links to is a judge run, or one a race
-  // change already orphaned; the run route hands the artifact back instead, so
-  // there is nothing to persist.
+  // The opposition agent's `onArtifact`: write that section. A run no plan links
+  // to is a judge run, or one a race change already orphaned; the run route
+  // hands the artifact back instead, so there is nothing to persist.
   async onOppositionResearchArtifact(run: {
     runId: string
     raceId: string
@@ -510,7 +421,6 @@ export class CampaignStrategyService extends createPrismaBase(
     if (plan.oppositionPersistedAt) {
       await this.afterSectionPersisted(plan, {
         section: 'opposition',
-        engine: 'gp-api',
         runId: run.runId,
         durationSeconds: null,
         costUsd: null,
@@ -520,7 +430,6 @@ export class CampaignStrategyService extends createPrismaBase(
 
     await this.persistSection(plan, {
       section: 'opposition',
-      engine: 'gp-api',
       runId: run.runId,
       raceId: run.raceId,
       artifact: run.artifact,
@@ -531,11 +440,9 @@ export class CampaignStrategyService extends createPrismaBase(
     })
   }
 
-  // gp-api's agent's onArtifact for the opportunities section: the same write
-  // the PMF Engine's result consumer makes, from the artifact the run submitted
-  // rather than one in S3. A run no plan links to is a judge run, or one a race
-  // change already orphaned; the run route hands the artifact back instead, so
-  // there is nothing to persist.
+  // The opportunities agent's `onArtifact`: write that section. A run no plan
+  // links to is a judge run, or one a race change already orphaned; the run
+  // route hands the artifact back instead, so there is nothing to persist.
   async onOpportunitiesArtifact(run: {
     runId: string
     raceId: string
@@ -548,7 +455,6 @@ export class CampaignStrategyService extends createPrismaBase(
     if (plan.opportunitiesPersistedAt) {
       await this.afterSectionPersisted(plan, {
         section: 'opportunities',
-        engine: 'gp-api',
         runId: run.runId,
         durationSeconds: null,
         costUsd: null,
@@ -558,7 +464,6 @@ export class CampaignStrategyService extends createPrismaBase(
 
     await this.persistSection(plan, {
       section: 'opportunities',
-      engine: 'gp-api',
       runId: run.runId,
       raceId: run.raceId,
       artifact: run.artifact,
@@ -579,13 +484,11 @@ export class CampaignStrategyService extends createPrismaBase(
     })
   }
 
-  // One section's write path for both engines: the rows the plan renders, the
-  // Segment event, and the tracker bootstrap that waits on both sections, so
-  // the two engines cannot drift. The caller wraps this in a try that marks the
-  // run FAILED, so the reads after the write are caught here instead: once the
-  // persister has committed the rows, a transient DB fault on an event's user
-  // lookup or the bootstrap's reads must not report a section that landed as
-  // failed, and must not fail the job into a retry that skips the bootstrap.
+  // One section's write path: the rows the plan renders, the Segment event, and
+  // the tracker bootstrap that waits on both sections. Once the persister has
+  // committed the rows, a transient DB fault on an event's user lookup or the
+  // bootstrap's reads must not report a section that landed as failed, and must
+  // not fail the run into a retry that skips the bootstrap.
   private async persistSection(
     plan: CampaignStrategy,
     section: SectionWrite,
@@ -631,15 +534,10 @@ export class CampaignStrategyService extends createPrismaBase(
             {
               campaignId: plan.campaignId,
               planId: plan.id,
-              // The engine that actually ran it, so a funnel joining Started to
-              // Completed does not split one run in two while the switch exists.
-              // Read from the caller, not the switch: a section dispatched to
-              // one engine can finish after a deploy flips the switch.
-              generationEngine: section.engine,
+              generationEngine: 'gp-api',
               runId: section.runId,
               durationSeconds: section.durationSeconds,
               costUsd: section.costUsd,
-              // Both engines only reach here for a section that completed.
               outcome: 'COMPLETED',
             },
           )
@@ -661,9 +559,8 @@ export class CampaignStrategyService extends createPrismaBase(
   }
 
   // Materialize the tracker's static rows at plan-generation start so they
-  // render immediately, rather than waiting for the plan-completion bootstrap
-  // (which is CAP/SQS-driven and never fires locally). Best-effort so a
-  // tracker hiccup can't fail plan generation. materializeStaticTasks is
+  // render immediately, rather than waiting for the plan-completion bootstrap.
+  // Best-effort so a tracker hiccup can't fail plan generation. materializeStaticTasks is
   // idempotent and race-safe, so calling it on every poll is cheap and the
   // initial dynamic dispatch still happens once, from the bootstrap below.
   private async ensureTrackerStaticTasks(
@@ -680,9 +577,10 @@ export class CampaignStrategyService extends createPrismaBase(
   }
 
   // The plan is fully generated once both sections are persisted — that is the
-  // trigger to bootstrap the campaign tracker (static rows + the initial CAP
+  // trigger to bootstrap the campaign tracker (static rows + the initial task
   // generation). Fail-closed: a tracker hiccup must not throw back into the
-  // result handler, or the SQS result would replay and re-persist the section.
+  // agent's completion hook, or the run would replay and re-persist the
+  // section.
   private async bootstrapTrackerIfPlanComplete(
     planId: number,
     campaignId: number,
@@ -706,22 +604,16 @@ export class CampaignStrategyService extends createPrismaBase(
       )
   }
 
-  private runFor(
-    section: typeof OPPOSITION | typeof OPPORTUNITIES,
-    runId: string | null,
-  ): Promise<SectionRun | null> {
-    return this.sectionRunFor(section, runId)
+  private runFor(runId: string | null): Promise<SectionRun | null> {
+    return this.sectionRunFor(runId)
   }
 
-  // One section's run from whichever engine will run it, for a reader outside
-  // this service (the race-opponent page's discovery status). The engine is the
-  // switch's, not the caller's: a reader and the dispatcher must pick the same
-  // table, or the reader sees no run and the page settles to idle mid-run.
+  // One section's run, for a reader outside this service (the race-opponent
+  // page's discovery status).
   sectionRunFor(
-    section: typeof OPPOSITION | typeof OPPORTUNITIES,
     runId: string | null,
   ): Promise<SectionRun | null> {
-    return sectionRunFrom(this.client, this.s3, runsOnGpApi(section), runId)
+    return sectionRunFrom(this.client, runId)
   }
 
   // Classifies a section from its run + persistence marker. Only 'redispatch'
@@ -788,11 +680,7 @@ export class CampaignStrategyService extends createPrismaBase(
       }
       throw error
     }
-    const base = {
-      organizationSlug: campaign.organizationSlug,
-      clerkUserId,
-      params,
-    }
+    const base = { organizationSlug: campaign.organizationSlug, params }
 
     // Stamp generationStartedAt only when kicking off work on an otherwise-idle
     // plan (nothing already in flight). A dispatch that joins an in-flight
@@ -838,7 +726,7 @@ export class CampaignStrategyService extends createPrismaBase(
           {
             campaignId: plan.campaignId,
             planId: plan.id,
-            generationEngine: runsOnGpApi(OPPOSITION) ? 'gp-api' : 'cap',
+            generationEngine: 'gp-api',
             runId,
             attempt: plan.oppositionAttempts + 1,
           },
@@ -892,7 +780,7 @@ export class CampaignStrategyService extends createPrismaBase(
           {
             campaignId: plan.campaignId,
             planId: plan.id,
-            generationEngine: runsOnGpApi(OPPORTUNITIES) ? 'gp-api' : 'cap',
+            generationEngine: 'gp-api',
             runId,
             attempt: plan.opportunitiesAttempts + 1,
           },
@@ -938,58 +826,49 @@ export class CampaignStrategyService extends createPrismaBase(
     return { status: 'failed', reason: 'queue_failed' }
   }
 
-  // A dispatch failure (no queue, or an SQS send error -> BadGateway) yields no
-  // runId. Swallow it so the call reports 'stalled'/'failed' instead of a 502.
-  // The FAILED row dispatchRun left behind stays unlinked: it's a monitoring
-  // breadcrumb of the SQS failure, the RUNNING-only stale sweep ignores it, and
-  // the section re-dispatches on the next call (a slot was already spent, so
-  // it's bounded by MAX_SECTION_ATTEMPTS). We don't touch dispatchRun's throw
-  // contract here because it's shared (meetings/TCR/admin).
+  // A dispatch failure yields no runId. Swallow it so the call reports
+  // 'stalled'/'failed' instead of a 502: the section re-dispatches on the next
+  // call, and a slot was already spent, so it is bounded by
+  // MAX_SECTION_ATTEMPTS.
   private async tryDispatch(
     type: typeof OPPOSITION | typeof OPPORTUNITIES,
     base: DispatchBase,
   ): Promise<string | undefined> {
     try {
-      if (runsOnGpApi(type)) {
-        const organization = await this.client.organization.findUnique({
-          where: { slug: base.organizationSlug },
-          select: {
-            owner: { select: { email: true } },
-            testModeCreatedAt: true,
-          },
-        })
-        // The PMF Engine's dispatchRun makes the same check, and `run` does
-        // not: a synthetic org must not spend a paid run on either engine.
-        if (
-          isTestUser({ email: organization?.owner.email ?? '' }) ||
-          organization?.testModeCreatedAt
-        ) {
-          return undefined
-        }
-        // The params are the manifest's snake_case; a gp-api agent names the
-        // same fields in camelCase and owns its run through organizationSlug.
-        const input = snakeToCamelKeys(base.params)
-        if (!isJsonObject(input)) return undefined
-        const run = await this.agents.run(type, {
-          ...input,
-          organizationSlug: base.organizationSlug,
-          // The PMF Engine's runner stated the date in its system prompt; here
-          // it is an input field, because the runway to the election is read
-          // off it. Only this agent takes one.
-          ...(type === OPPORTUNITIES
-            ? { today: format(new Date(), 'yyyy-MM-dd') }
-            : {}),
-        })
-        return run.runId
+      const organization = await this.client.organization.findUnique({
+        where: { slug: base.organizationSlug },
+        select: {
+          owner: { select: { email: true } },
+          testModeCreatedAt: true,
+        },
+      })
+      // `run` does not refuse a synthetic org, and one must not spend a paid
+      // run.
+      if (
+        isTestUser({ email: organization?.owner.email ?? '' }) ||
+        organization?.testModeCreatedAt
+      ) {
+        return undefined
       }
-      const run = await this.experimentRuns.dispatchRun({ type, ...base })
-      return run?.runId
+      // The stored params are snake_case; the agent names the same fields in
+      // camelCase and owns its run through organizationSlug.
+      const input = snakeToCamelKeys(base.params)
+      if (!isJsonObject(input)) return undefined
+      const run = await this.agents.run(type, {
+        ...input,
+        organizationSlug: base.organizationSlug,
+        // The runway to the election is read off the run's date, and only this
+        // agent takes one.
+        ...(type === OPPORTUNITIES
+          ? { today: format(new Date(), 'yyyy-MM-dd') }
+          : {}),
+      })
+      return run.runId
     } catch (error) {
-      // A gp-api dispatch runs the agent's own Zod input parse and an org
-      // lookup, neither of which existed on the PMF Engine's path. A schema
-      // mismatch here fails identically on every attempt, so a retry only
-      // spends the attempt cap; log it either way, or a permanent failure reads
-      // as a transient queue fault.
+      // The dispatch runs the agent's own Zod input parse and an org lookup. A
+      // schema mismatch here fails identically on every attempt, so a retry
+      // only spends the attempt cap; log it either way, or a permanent failure
+      // reads as a transient queue fault.
       this.logger.error(
         { error, type, organizationSlug: base.organizationSlug },
         'failed to dispatch a campaign strategy section run',
@@ -1283,7 +1162,7 @@ export class CampaignStrategyService extends createPrismaBase(
     raceId: string,
   ): Promise<StoryAlignment> {
     if (!plan.oppositionPersistedAt) return { plan, lostClaim: false }
-    const run = await this.runFor(OPPOSITION, plan.oppositionRunId)
+    const run = await this.runFor(plan.oppositionRunId)
     const seen = run?.candidateCountSeen ?? null
     if (!run || seen === null) return { plan, lostClaim: false }
 

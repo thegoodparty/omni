@@ -332,7 +332,7 @@ export type UserAgendaSubmitRequest =
   | { source: 'UPLOAD'; uploadId: string }
 
 export interface UserAgendaSubmitResponse {
-  experimentRunId: string
+  runId: string
   status: 'processing'
 }
 

@@ -7,11 +7,9 @@ import {
   type PrismaClient,
 } from '../../generated/prisma'
 
-// compliance_setup can run on either engine, so every reader below queries BOTH
-// run tables rather than switching on `runsOnGpApi`. A reader that picks one
-// table makes the engine flip atomic but hides the other engine's runs, and a
-// revert then dispatches a second paid run
-// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+// The staff surface speaks one vocabulary, and it is the retired engine's
+// `ExperimentRunStatus`. Reading a historical run is the only thing left that
+// needs it: every live gate reads `AgentRun`.
 export const COMPLIANCE_SETUP_AGENT = 'compliance_setup'
 
 export type ComplianceRunReads = Pick<
@@ -19,8 +17,8 @@ export type ComplianceRunReads = Pick<
   'experimentRun' | 'agentRun'
 >
 
-// The gp-api engine names its statuses in lower case; every staff surface
-// speaks the PMF Engine's vocabulary, so normalize at the read.
+// `AgentRun` names its statuses in lower case; the staff surface speaks the
+// upper-case vocabulary, so normalize at the read.
 export const PMF_STATUS_BY_AGENT_STATUS: Record<
   AgentRunStatus,
   ExperimentRunStatus
@@ -76,8 +74,9 @@ export const findComplianceRun = async (
   return onGpApi ? { engine: 'gp-api', run: onGpApi } : null
 }
 
-// `TcrCompliance.agenticRunId` may point at either table, and the nightly
-// report prints the run's status beside it.
+// `TcrCompliance.agenticRunId` may point at either table — a run started before
+// the migration named the other one — and the nightly report prints the run's
+// status beside it.
 export const findComplianceRunStatuses = async (
   reads: ComplianceRunReads,
   runIds: string[],
@@ -154,8 +153,8 @@ const durationSecondsOf = (run: AgentRun): number | null =>
     ? Math.round((run.finishedAt.getTime() - run.startedAt.getTime()) / 1000)
     : null
 
-// The staff surface speaks one shape (the PMF Engine's `ExperimentRun`, which
-// is what @goodparty_org/contracts describes), so a gp-api agent run is
+// The staff surface speaks one shape (the retired engine's `ExperimentRun`,
+// which is what @goodparty_org/contracts describes), so an agent run is
 // normalized into it here rather than teaching every reader a second schema.
 export const toExperimentRun = (run: AgentRun): ExperimentRun => ({
   runId: run.id,

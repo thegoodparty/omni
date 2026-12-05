@@ -24,16 +24,13 @@ import {
   RaceOpponent as RaceOpponentRow,
   RaceOpponentSourceType,
 } from '@/generated/prisma'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { CampaignWith } from '@/campaigns/campaigns.types'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { isTestUser } from '@/users/util/users.util'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
 import { sectionRunIsInFlight } from '@/campaignStrategy/services/sectionRun'
-import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import { CandidaciesService } from '@/electionDb/candidacies/candidacies.service'
 import {
   OPPOSITION_RESEARCH,
@@ -56,7 +53,6 @@ import { RaceOpponentCollectResponse } from '../schemas/raceOpponentCollect.sche
 import { ManualOpponentsRequest } from '../schemas/manualOpponents.schema'
 
 type CollectionInput = AgentJobContracts['race_opponent_collection']['Input']
-type SummaryInput = AgentJobContracts['race_opponent_summary']['Input']
 type ActionsInput = AgentJobContracts['race_opponent_actions']['Input']
 
 // The chain's gp-api inputs, keyed by link. Every link's Zod schema names the
@@ -106,11 +102,9 @@ const normalizeName = (name: string): string =>
 @Injectable()
 export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   constructor(
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly agents: AgentsService,
     private readonly raceContextService: RaceContextService,
     private readonly campaignStrategy: CampaignStrategyService,
-    private readonly districtResolver: DistrictResolverService,
     private readonly candidacies: CandidaciesService,
   ) {
     super()
@@ -198,13 +192,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   ): Promise<RaceOpponentCollectResponse> {
     await this.assertAccess(campaign)
 
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) {
-      throw new BadRequestException(
-        'User must be signed in to collect opponent data.',
-      )
-    }
-
     const { opponents, oppositionPersistedAt } = await this.loadOpposition(
       campaign.id,
     )
@@ -212,7 +199,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     // Plan already identified opponents (the campaign plan ran, or a prior
     // discovery landed names) — collect them now, exactly as before.
     if (opponents.length > 0) {
-      return this.dispatchCollection(campaign, clerkUserId, opponents)
+      return this.dispatchCollection(campaign, opponents)
     }
 
     // No names, but discovery already ran and found none: a genuinely
@@ -235,7 +222,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       // with whatever just landed (empty => still uncontested).
       const discovered = await this.buildOpponents(campaign.id)
       return discovered.length > 0
-        ? this.dispatchCollection(campaign, clerkUserId, discovered)
+        ? this.dispatchCollection(campaign, discovered)
         : { runId: null, status: 'idle' }
     }
 
@@ -247,9 +234,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       return { runId: discovery.oppositionRunId, status: 'discovering' }
     }
 
-    // 'unavailable' — no race, election-api down, attempt cap reached, or SQS
-    // send failed. Logged inside ensureOppositionResearch; surface a calm idle
-    // rather than a 500 so the page shows its empty state.
+    // 'unavailable' — no race, election-api down, or attempt cap reached.
+    // Logged inside ensureOppositionResearch; surface a calm idle rather than a
+    // 500 so the page shows its empty state.
     return { runId: null, status: 'idle' }
   }
 
@@ -266,13 +253,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   ): Promise<RaceOpponentCollectResponse> {
     await this.assertAccess(campaign)
 
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) {
-      throw new BadRequestException(
-        'User must be signed in to collect opponent data.',
-      )
-    }
-
     // website is the opponent's campaign site, normalized to its apex domain
     // (scheme + www. stripped) so the hint matches the canonical form the rest
     // of the repo persists. ballotpedia_url is a deep page link — keep its path
@@ -287,17 +267,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
 
     await this.persistManualOpponents(campaign.id, normalized)
 
-    const params: CollectionInput['opponents'][number][] = normalized.map(
-      (opponent) => ({
-        full_name: opponent.fullName,
-        ...(opponent.ballotpediaUrl
-          ? { ballotpedia_url: opponent.ballotpediaUrl }
-          : {}),
-        ...(opponent.websiteUrl ? { website_url: opponent.websiteUrl } : {}),
-      }),
-    )
-
-    return this.dispatchCollection(campaign, clerkUserId, params)
+    return this.dispatchCollection(campaign, normalized)
   }
 
   // Reconcile the candidate-supplied opponents into the same
@@ -350,57 +320,38 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     })
   }
 
-  // A chain link's dispatch, on whichever engine the switch sends it to: gp-api's
-  // own agent, or the PMF Engine's dispatchRun. `agentInput` is the same fields
-  // the PMF Engine's params carry, in gp-api's camelCase, plus the run's owner;
-  // the PMF Engine's `params` is its own snake_case payload. Every caller has
-  // already consulted the same in-flight dedup, so this only picks the engine.
+  // A chain link's dispatch. Every caller has already consulted the in-flight
+  // dedup.
   private async dispatchChain(
     link: ChainLink,
     organizationSlug: string,
-    clerkUserId: string,
     agentInput: ChainAgentInput[ChainLink],
-    pmfParams: () => Promise<AgentJobContracts[ChainLink]['Input']>,
   ): Promise<{ runId: string } | null> {
-    if (runsOnGpApi(link)) {
-      // The PMF Engine's dispatchRun makes this check and `run` does not: a
-      // synthetic org must not spend a paid run on either engine.
-      const organization = await this.client.organization.findUnique({
-        where: { slug: organizationSlug },
-        select: { owner: { select: { email: true } }, testModeCreatedAt: true },
-      })
-      if (
-        isTestUser({ email: organization?.owner.email ?? '' }) ||
-        organization?.testModeCreatedAt
-      ) {
-        this.logger.info(
-          { organizationSlug, link },
-          'Skipping agent run for test-user org',
-        )
-        return null
-      }
-      return this.agents.run(link, agentInput)
-    }
-
-    const dispatched = await this.experimentRuns.dispatchRun({
-      type: link,
-      organizationSlug,
-      clerkUserId,
-      params: await pmfParams(),
+    // `run` does not refuse a synthetic org, and one must not spend a paid run.
+    const organization = await this.client.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: { owner: { select: { email: true } }, testModeCreatedAt: true },
     })
-    return dispatched ?? null
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      this.logger.info(
+        { organizationSlug, link },
+        'Skipping agent run for test-user org',
+      )
+      return null
+    }
+    return this.agents.run(link, agentInput)
   }
 
   // The in-flight dedup every link shares: a second dispatch while a run of this
   // link is live would produce a duplicate paid run whose persist races the
-  // first's. Reads BOTH engines' tables (`findInFlightChainRun` in
-  // raceOpponentRun.ts), not the table `runsOnGpApi` picks, so a revert that
-  // flips the switch back still sees the runs the other engine wrote.
-  // `exceptRunId` is the run whose completion is doing the asking. On gp-api
-  // the engine calls `onArtifact`/`onFailure` BEFORE it marks the run terminal,
-  // so this row is still `running` and would match itself: the deferred
-  // re-chain would find "something in flight" and return without dispatching
-  // the link it exists to dispatch.
+  // first's. `exceptRunId` is the run whose completion is doing the asking: the
+  // engine calls `onArtifact`/`onFailure` BEFORE it marks the run terminal, so
+  // this row is still `running` and would match itself, and the deferred
+  // re-chain would find "something in flight" and return without dispatching the
+  // link it exists to dispatch.
   private findInFlightChainRun(
     link: ChainLink,
     organizationSlug: string,
@@ -423,8 +374,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   // to the agent; the discovery path simply omits them.
   private async dispatchCollection(
     campaign: CampaignWith<'user'>,
-    clerkUserId: string,
-    opponents: CollectionInput['opponents'][number][],
+    opponents: RaceOpponentCollectionInput['opponents'][number][],
   ): Promise<RaceOpponentCollectResponse> {
     // Reuse an already-in-flight run instead of dispatching a duplicate: a
     // double-click or client retry would otherwise spawn a second paid run
@@ -443,7 +393,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     const run = await this.dispatchChain(
       RACE_OPPONENT_COLLECTION,
       campaign.organizationSlug,
-      clerkUserId,
       {
         organizationSlug: campaign.organizationSlug,
         opponents: opponents.map((opponent) => ({
@@ -453,15 +402,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
             : {}),
           ...(opponent.website_url ? { websiteUrl: opponent.website_url } : {}),
         })),
-        raceContext: toGpApiRaceContext(raceContext),
+        raceContext,
       },
-      async () => ({
-        // The contract types opponents as a non-empty tuple; the caller only
-        // passes non-empty arrays, but the type can't prove it.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        opponents: opponents as CollectionInput['opponents'],
-        race_context: await this.buildRaceContext(campaign),
-      }),
     )
     if (!run) {
       throw new BadRequestException(
@@ -482,9 +424,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaign: CampaignWith<'user'>,
     exceptRunId?: string,
   ): Promise<void> {
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) return
-
     const rows = await this.model.findMany({
       where: { campaignId: campaign.id },
       orderBy: { createdAt: Prisma.SortOrder.asc },
@@ -510,7 +449,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     await this.dispatchChain(
       RACE_OPPONENT_SUMMARY,
       campaign.organizationSlug,
-      clerkUserId,
       {
         organizationSlug: campaign.organizationSlug,
         opponents: opponents.map((opponent) => ({
@@ -522,19 +460,10 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
           })),
         })),
         ...(candidatePlatform ? { candidatePlatform } : {}),
-        raceContext: toGpApiRaceContext(raceContext),
-        // The PMF Engine's runner stamped `generated_at` itself; the model
-        // writes the artifact here, so the run states its own date.
+        raceContext,
+        // The model writes the artifact, so the run states its own date.
         today: format(new Date(), 'yyyy-MM-dd'),
       },
-      async () => ({
-        // The contract types opponents as a non-empty tuple; the
-        // empty-array case is filtered out above, but the type can't prove it.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        opponents: opponents as SummaryInput['opponents'],
-        candidate_platform: await this.buildCandidatePlatform(campaign.id),
-        race_context: await this.buildRaceContext(campaign),
-      }),
     )
   }
 
@@ -577,9 +506,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaign: CampaignWith<'user'>,
     exceptRunId?: string,
   ): Promise<void> {
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) return
-
     const opponents = await this.buildActionsOpponents(campaign.id)
     if (opponents.length === 0) return
 
@@ -595,15 +521,11 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     if (inFlight) return
 
     const candidatePlatform = await this.buildCandidatePlatform(campaign.id)
-    const district = await this.districtResolver.resolveByOrgSlug(
-      campaign.organizationSlug,
-    )
     const raceContext = await this.buildRaceContext(campaign)
 
     await this.dispatchChain(
       RACE_OPPONENT_ACTIONS,
       campaign.organizationSlug,
-      clerkUserId,
       {
         organizationSlug: campaign.organizationSlug,
         opponents: opponents.map((opponent) => ({
@@ -614,30 +536,11 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
           issuesThatMatter: opponent.issues_that_matter,
         })),
         ...(candidatePlatform ? { candidatePlatform } : {}),
-        raceContext: toGpApiRaceContext(raceContext),
-        // The PMF Engine's runner stamped `generated_at` itself; here the model
-        // writes the artifact, so the run states its own date. Same reason the
-        // opportunities dispatcher passes one.
+        raceContext,
+        // The model writes the artifact, so the run states its own date. Same
+        // reason the opportunities dispatcher passes one.
         today: format(new Date(), 'yyyy-MM-dd'),
       },
-      async () => ({
-        // The contract types opponents as a non-empty tuple; the
-        // empty-array case is filtered out above, but the type can't prove it.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        opponents: opponents as ActionsInput['opponents'],
-        ...(candidatePlatform ? { candidate_platform: candidatePlatform } : {}),
-        // FLAT district params, all-or-nothing: the dispatch Lambda's scope
-        // derivation reads params.state top-level and reserves a nested
-        // 'district' object (it would fail dispatch).
-        ...(district
-          ? {
-              state: district.state,
-              l2_district_type: district.l2DistrictType,
-              l2_district_name: district.l2DistrictName,
-            }
-          : {}),
-        race_context: raceContext,
-      }),
     )
   }
 
@@ -977,27 +880,24 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   // race_context is a discovery hint only (state/city/office/cycle). A missing
   // race row or an election-api outage degrades it to nulls rather than
   // blocking the run — the agent can still discover sources from names alone.
-  //
-  // Built in the PMF Engine's snake_case because that is the shape its params
-  // take; `toGpApiRaceContext` is what a gp-api dispatch calls to translate it.
   private async buildRaceContext(
     campaign: CampaignWith<'user'>,
-  ): Promise<CollectionInput['race_context']> {
+  ): Promise<RaceContext> {
     const details = CampaignDetailsSchema.safeParse(campaign.details)
     const city = details.success ? (details.data.city ?? null) : null
     const raceId = details.success ? (details.data.raceId ?? '').trim() : ''
 
     if (raceId.length === 0) {
-      return { city, election_date: null, office_name: null, state: null }
+      return { city, electionDate: null, officeName: null, state: null }
     }
 
     try {
       const race = await this.raceContextService.getRaceContext(raceId)
       return {
         city,
-        election_date:
+        electionDate:
           race.generalElectionDate ?? race.relevantElectionDate ?? null,
-        office_name: race.officialOfficeName ?? race.candidateOffice ?? null,
+        officeName: race.officialOfficeName ?? race.candidateOffice ?? null,
         state: race.state,
       }
     } catch {
@@ -1005,7 +905,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
         { campaignId: campaign.id, raceId },
         'race context unavailable; dispatching with name-only hints',
       )
-      return { city, election_date: null, office_name: null, state: null }
+      return { city, electionDate: null, officeName: null, state: null }
     }
   }
 
@@ -1239,17 +1139,3 @@ const capActionsText = (text: string): string =>
 // row that cannot meet it would fail the whole run.
 const SUMMARY_SOURCE_URL = /^https?:\/\//
 
-// `buildRaceContext` speaks the PMF Engine's snake_case, which is what its
-// `params` take. A gp-api agent takes the same three hints in camelCase, and its
-// input schema is `.loose()`, so a snake_case key is not rejected: it is simply
-// not one of the named fields, and every hint the agents use to disambiguate an
-// opponent silently reads as absent. Translate rather than retype, so a fourth
-// hint cannot be added on one side only.
-const toGpApiRaceContext = (
-  raceContext: CollectionInput['race_context'],
-): RaceContext => ({
-  officeName: raceContext.office_name ?? null,
-  state: raceContext.state ?? null,
-  city: raceContext.city ?? null,
-  electionDate: raceContext.election_date ?? null,
-})

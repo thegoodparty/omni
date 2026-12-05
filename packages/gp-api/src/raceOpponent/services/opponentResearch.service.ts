@@ -21,8 +21,6 @@ import {
   RaceOpponentFinding as RaceOpponentFindingRow,
 } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
@@ -117,7 +115,6 @@ export class OpponentResearchService extends createPrismaBase(
   constructor(
     private readonly raceOpponent: RaceOpponentService,
     private readonly selfResearchGate: SelfResearchGateService,
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly agents: AgentsService,
     private readonly raceContextService: RaceContextService,
   ) {
@@ -161,8 +158,7 @@ export class OpponentResearchService extends createPrismaBase(
   ): Promise<StartOpponentResearchResponse> {
     await this.assertGates(campaign)
 
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) {
+    if (!campaign.user?.clerkId) {
       throw new BadRequestException(
         'User must be signed in to research an opponent.',
       )
@@ -197,7 +193,7 @@ export class OpponentResearchService extends createPrismaBase(
       )
     }
 
-    const bound = await this.claimAndDispatch(campaign, clerkUserId, {
+    const bound = await this.claimAndDispatch(campaign, {
       existing,
       opponentName,
       electionCandidacyId: request.electionCandidacyId ?? null,
@@ -218,8 +214,7 @@ export class OpponentResearchService extends createPrismaBase(
     campaign: CampaignWith<'user'>,
     row: RaceOpponentResearchRow,
   ): Promise<boolean> {
-    const clerkUserId = campaign.user?.clerkId
-    if (!clerkUserId) return false
+    if (!campaign.user?.clerkId) return false
     if (!row.opponentName) return false
     if (row.attempts >= MAX_OPPONENT_RESEARCH_ATTEMPTS) return false
     if (
@@ -246,7 +241,7 @@ export class OpponentResearchService extends createPrismaBase(
     if (count === 0) return false
 
     try {
-      await this.dispatchAndBind(campaign, clerkUserId, row.id, params)
+      await this.dispatchAndBind(campaign, row.id, params)
       return true
     } catch (error) {
       this.logger.error(
@@ -263,12 +258,11 @@ export class OpponentResearchService extends createPrismaBase(
   // Claim the row BEFORE the external dispatch (DB-claim-before-external-call):
   // queued with runId still null and attempts incremented. If dispatch then
   // fails, the claim is rolled back to failed (scoped to this exact row) so the
-  // user can retry — no ExperimentRun/SQS orphan with no research row to
-  // receive its result. Shared by the user-driven start() and the scheduled
-  // re-dispatch so the two paths can't drift on claim/dispatch/bind ordering.
+  // user can retry — no orphaned run with no research row to receive its
+  // result. Shared by the user-driven start() and the scheduled re-dispatch so
+  // the two paths can't drift on claim/dispatch/bind ordering.
   private async claimAndDispatch(
     campaign: CampaignWith<'user'>,
-    clerkUserId: string,
     opts: {
       existing: RaceOpponentResearchRow | null
       opponentName: string
@@ -321,7 +315,7 @@ export class OpponentResearchService extends createPrismaBase(
       }
     }
 
-    return this.dispatchAndBind(campaign, clerkUserId, claimed.id, params)
+    return this.dispatchAndBind(campaign, claimed.id, params)
   }
 
   // Dispatch the agent run for an already-claimed row, then bind its runId.
@@ -331,14 +325,12 @@ export class OpponentResearchService extends createPrismaBase(
   // row id) so it never sits queued-with-null-runId.
   private async dispatchAndBind(
     campaign: CampaignWith<'user'>,
-    clerkUserId: string,
     claimedId: number,
     params: OpponentResearchInput,
   ): Promise<RaceOpponentResearchRow> {
     try {
       const bound = await this.dispatch(
         campaign.organizationSlug,
-        clerkUserId,
         claimedId,
         params,
       )
@@ -356,7 +348,6 @@ export class OpponentResearchService extends createPrismaBase(
 
   private async dispatch(
     organizationSlug: string,
-    clerkUserId: string,
     claimedId: number,
     params: OpponentResearchInput,
   ): Promise<RaceOpponentResearchRow | undefined> {
@@ -365,20 +356,8 @@ export class OpponentResearchService extends createPrismaBase(
       runId: null,
       status: RaceOpponentResearchStatus.queued,
     }
-    if (!runsOnGpApi(OPPONENT_RESEARCH)) {
-      const run = await this.experimentRuns.dispatchRun({
-        type: OPPONENT_RESEARCH,
-        organizationSlug,
-        clerkUserId,
-        params,
-      })
-      return run
-        ? this.model.update({ where: claim, data: { runId: run.runId } })
-        : undefined
-    }
-
-    // The PMF Engine's dispatchRun makes this check and `run` does not, so the
-    // gp-api branch makes it itself or a synthetic org spends a paid run.
+    // `run` does not refuse a synthetic org, so the check is here or one spends
+    // a paid run.
     const organization = await this.client.organization.findUnique({
       where: { slug: organizationSlug },
       select: { owner: { select: { email: true } }, testModeCreatedAt: true },
@@ -416,10 +395,10 @@ export class OpponentResearchService extends createPrismaBase(
     })
   }
 
-  // The PMF Engine's params name their fields in snake_case; gp-api's agent
-  // names the same fields in camelCase and carries the run's owner. '' for an
-  // optional hint is no hint (the campaign-details column holds '' for one the
-  // candidate skipped), and the agent's input schema rejects an empty string.
+  // The agent names the fields in camelCase and carries the run's owner. '' for
+  // an optional hint is no hint (the campaign-details column holds '' for one
+  // the candidate skipped), and the agent's input schema rejects an empty
+  // string.
   private toAgentInput(
     organizationSlug: string,
     params: OpponentResearchInput,

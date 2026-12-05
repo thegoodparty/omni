@@ -17,8 +17,6 @@ import { z } from 'zod'
 import {
   Campaign,
   CampaignTaskType,
-  ExperimentRun,
-  ExperimentRunStatus,
   OutreachStatus,
   Prisma,
 } from '../../../generated/prisma'
@@ -45,10 +43,8 @@ import {
   getMidnightForDate,
   parseIsoDateAsUTC,
 } from 'src/shared/util/date.util'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { ModuleRef } from '@nestjs/core'
 import { isTestUser } from '@/users/util/users.util'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import {
   SlackChannel,
@@ -143,9 +139,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   MODELS.CampaignTrackerTask,
 ) {
   constructor(
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly moduleRef: ModuleRef,
-    private readonly s3: S3Service,
     private readonly slack: SlackService,
     private readonly storyState: CampaignStoryStateService,
   ) {
@@ -605,9 +599,9 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     return chosen ? parseIsoDateAsUTC(chosen) : null
   }
 
-  // Dispatch the CAP experiment that finds events + prioritizes the week's
-  // dynamic tasks. `initial` = first run at plan generation; `weekly` = the
-  // cron's re-prioritization, which feeds prior tasks back in.
+  // Dispatch the agent run that finds events + prioritizes the week's dynamic
+  // tasks. `initial` = first run at plan generation; `weekly` = the cron's
+  // re-prioritization, which feeds prior tasks back in.
   async dispatchGeneration(
     campaign: CampaignWith<'user'>,
     mode: 'initial' | 'weekly',
@@ -631,11 +625,11 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     const { campaignPlan, campaignStory } =
       await this.loadPersonalizationContext(campaign.id)
 
-    // The dynamic task menu ships with the experiment as an attachment, and the
-    // agent fetches prior tasks + completion live via the tracker-tasks MCP
-    // tool (weekly mode) — neither rides in params, which keeps us under the
-    // dispatch param-size limit. Plan + story summaries feed personalization;
-    // both are nullable by contract (a campaign here normally has both).
+    // The dynamic task menu ships inline in the prompt, and the agent fetches
+    // prior tasks + completion live through its own tracker-tasks tool (weekly
+    // mode) — neither rides in the input. Plan + story summaries feed
+    // personalization; both are nullable by contract (a campaign here normally
+    // has both).
     const params: TrackerParams = {
       race_id: raceId,
       user_full_name: fullName,
@@ -654,70 +648,55 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       campaign_story: campaignStory,
     }
 
-    await this.dispatchRun(campaign.organizationSlug, clerkUserId, params, mode)
+    await this.dispatchRun(campaign.organizationSlug, params, mode)
   }
 
-  // The run's engine, chosen the way every other migrated agent chooses it:
-  // gp-api's own agent when `runsOnGpApi` names this experiment, the PMF
-  // Engine's dispatchRun otherwise. The two need the same fields in different
-  // spellings — the manifest's snake_case params, gp-api's camelCase input —
-  // and the input also carries the run's owner.
+  // The run's input, in the agent's camelCase. Resolved at call time, not
+  // imported statically at module load: the agents registry imports this
+  // module's product agents (campaign strategy, community issues), so a static
+  // import back into it closes a cycle and leaves one side undefined whichever
+  // file loaded first.
   private async dispatchRun(
     organizationSlug: string,
-    clerkUserId: string,
     params: TrackerParams,
     mode: 'initial' | 'weekly',
   ): Promise<void> {
-    // Both resolved at call time, not imported statically at module load:
-    // the agents registry imports this module's product agents (campaign
-    // strategy, community issues), so a static import back into it closes a
-    // cycle and leaves one side undefined whichever file loaded first.
-    const { runsOnGpApi } = await import('@/agents/agents.registry.js')
-    if (runsOnGpApi(CAMPAIGN_TRACKER_EXPERIMENT_TYPE)) {
-      // The PMF Engine's dispatchRun makes this check and `run` does not: a
-      // synthetic org must not spend a paid run on either engine.
-      const organization = await this.client.organization.findUnique({
-        where: { slug: organizationSlug },
-        select: { owner: { select: { email: true } }, testModeCreatedAt: true },
-      })
-      if (
-        isTestUser({ email: organization?.owner.email ?? '' }) ||
-        organization?.testModeCreatedAt
-      ) {
-        this.logger.info(
-          { organizationSlug },
-          'Skipping tracker agent run for test-user org',
-        )
-        return
-      }
-
-      const { AgentsService } = await import('@/agents/agents.service.js')
-      // Loose lookup: this service is provided in CampaignsModule, which does
-      // not import AgentsModule, so a strict lookup only searches a module that
-      // cannot hold it and throws.
-      await this.moduleRef
-        .get(AgentsService, { strict: false })
-        .run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, {
-          organizationSlug,
-          raceId: params.race_id,
-          userFullName: params.user_full_name,
-          mode,
-          today: params.today,
-          electionDate: params.election_date,
-          state: params.state,
-          city: params.city,
-          campaignPlan: params.campaign_plan,
-          campaignStory: params.campaign_story,
-        })
+    // `run` does not refuse a synthetic org, so the check is here: it must not
+    // spend a paid run.
+    const organization = await this.client.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: { owner: { select: { email: true } }, testModeCreatedAt: true },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      this.logger.info(
+        { organizationSlug },
+        'Skipping tracker agent run for test-user org',
+      )
       return
     }
 
-    await this.experimentRuns.dispatchRun({
-      type: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-      organizationSlug,
-      clerkUserId,
-      params,
-    })
+    const { AgentsService } = await import('@/agents/agents.service.js')
+    // Loose lookup: this service is provided in CampaignsModule, which does
+    // not import AgentsModule, so a strict lookup only searches a module that
+    // cannot hold it and throws.
+    await this.moduleRef.get(AgentsService, { strict: false }).run(
+      CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      {
+        organizationSlug,
+        raceId: params.race_id,
+        userFullName: params.user_full_name,
+        mode,
+        today: params.today,
+        electionDate: params.election_date,
+        state: params.state,
+        city: params.city,
+        campaignPlan: params.campaign_plan,
+        campaignStory: params.campaign_story,
+      },
+    )
   }
 
   // Manual generation override for non-prod (see the controller's env gate).
@@ -834,62 +813,10 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     return { campaignPlan, campaignStory }
   }
 
-  // Queue-consumer hook: on a completed tracker run, load the artifact and
-  // append its tasks as a new generation. Prior generations are kept (not
-  // deleted) so completion is never wiped on a weekly re-run and the weekly
-  // run's prior-tasks MCP lookup has history to dedupe against. Static rows
-  // (isDefaultTask=true) are untouched. Fail-closed on a bad artifact.
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    if (run.status !== ExperimentRunStatus.COMPLETED) return
-    if (run.experimentType !== CAMPAIGN_TRACKER_EXPERIMENT_TYPE) return
-
-    if (!run.artifactBucket || !run.artifactKey) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        'completed run has no artifact location',
-      )
-      throw new Error(`run ${run.runId} completed without an artifact location`)
-    }
-
-    const campaign = await this.client.campaign.findFirst({
-      where: { organizationSlug: run.organizationSlug },
-      select: { id: true },
-    })
-    if (!campaign) return
-
-    try {
-      const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-      if (!raw) throw new Error('artifact is missing or empty')
-      const parsed = trackerArtifactSchema.parse(JSON.parse(raw))
-      // Outreach (text/robocall) is owned deterministically by the plan's
-      // contact schedule, not the agent — drop any the CAP returns. The catalog
-      // attachment already excludes these channels; this is the safety net.
-      const tasks = parsed.tasks.filter(
-        (task) => task.channel !== 'text' && task.channel !== 'robocall',
-      )
-
-      // Date dateless tasks across the upcoming Mon-Sun week (index 0 = next
-      // Monday). nextMondayUtcMidnight is timezone-aware and shared with the
-      // digest's window calculation, so the generation's tasks land in the
-      // same week the digest filters on, rather than skewing a week past
-      // windowStart when the run completes after UTC-midnight on Monday.
-      const weekStart = nextMondayUtcMidnight(new Date(), CENTRAL_TIMEZONE)
-
-      await this.persistArtifact(campaign.id, run.runId, weekStart, tasks)
-    } catch (error) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        error instanceof Error ? error.message : String(error),
-      )
-      throw error
-    }
-  }
-
-  // The tracker's second completion path, for a run on gp-api's own agents: the
-  // artifact is the run's validated output rather than an object in S3, so the
-  // append is the same one the PMF Engine's result consumer makes. A throw here
-  // fails the run, which is the alert path on that engine (the agentRun queue's
-  // dead letter); there is no run row to `markFailed` from this side.
+  // The tracker run's `onArtifact`: the run's validated output is appended as a
+  // new generation, keeping prior generations so completion is never wiped on a
+  // weekly re-run and the weekly run's prior-task lookup has history to dedupe
+  // against. Static rows (isDefaultTask=true) are untouched.
   //
   // It can run twice for one run, so it has to be an upsert: a crash after this
   // and before the run is marked complete re-runs it from the stored artifact.
@@ -903,8 +830,8 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       select: { id: true },
     })
     if (!campaign) {
-      // Same no-op as the S3 path: an org with no campaign has no tasks to
-      // append, and the run itself is still a success.
+      // An org with no campaign has no tasks to append, and the run itself is
+      // still a success.
       this.logger.warn(
         { runId: run.runId, organizationSlug: run.organizationSlug },
         'tracker artifact for an organization with no campaign',
@@ -913,8 +840,8 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     }
 
     // The catalog excludes the deterministic text/robocall sends, and this is
-    // the same safety net the S3 path keeps: drop any the run emitted anyway,
-    // since the plan's contact schedule owns those rows.
+    // the safety net: drop any the run emitted anyway, since the plan's contact
+    // schedule owns those rows.
     const tasks = artifact.tasks.filter(
       (task) => task.channel !== 'text' && task.channel !== 'robocall',
     )

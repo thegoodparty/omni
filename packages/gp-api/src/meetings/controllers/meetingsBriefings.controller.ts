@@ -477,13 +477,12 @@ export class MeetingsBriefingsController {
     @Body(new ZodValidationPipe(UserAgendaFinalizeRequestSchema))
     body: UserAgendaFinalizeRequest,
   ) {
-    const { experimentRunId } =
-      await this.userAgendaUploads.finalizeAndDispatch(
-        electedOffice,
-        user.id,
-        date,
-        body,
-      )
-    return { experimentRunId, status: 'processing' as const }
+    const { runId } = await this.userAgendaUploads.finalizeAndDispatch(
+      electedOffice,
+      user.id,
+      date,
+      body,
+    )
+    return { runId, status: 'processing' as const }
   }
 }
