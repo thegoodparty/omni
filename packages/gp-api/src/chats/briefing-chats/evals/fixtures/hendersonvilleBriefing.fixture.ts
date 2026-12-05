@@ -20,6 +20,7 @@ const briefing: MeetingBriefing = {
   agentRunId: null,
   artifactBucket: 'briefing-artifacts',
   artifactKey: 'office-hendersonville-council/2026-05-19.md',
+  sourceRunCreatedAt: null,
   createdAt: new Date('2026-05-12T12:00:00.000Z'),
   updatedAt: new Date('2026-05-12T12:00:00.000Z'),
   artifact: null,
