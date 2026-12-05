@@ -1078,6 +1078,27 @@ describe('POST /v1/meetings/briefings/dispatch', () => {
     )
   })
 
+  it('with useImminenceGate, returns 201 dispatched:false when the schedule has no usable recurrence', async () => {
+    // A legacy `found` artifact with no rrule reads back through the lenient
+    // stored schema as an empty string, which rrulestr('') throws on. The gate
+    // must answer "no meeting" rather than fail the request.
+    const orgSlug = `eo-gate-empty-rrule-${Date.now()}`
+    const eo = await seedBriefingTarget(orgSlug, '')
+    const dispatchSpy = vi.spyOn(
+      service.app.get(ExperimentRunsService),
+      'dispatchRun',
+    )
+
+    const result = await service.client.post(
+      '/v1/meetings/briefings/dispatch',
+      { electedOfficeId: eo.id, kind: 'briefing', useImminenceGate: true },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({ dispatched: false, kind: 'briefing' })
+    expect(dispatchSpy).not.toHaveBeenCalled()
+  })
+
   it('with useImminenceGate, returns 201 dispatched:false (no dispatch) when the next meeting is outside the 3-day window', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))

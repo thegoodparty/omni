@@ -23,6 +23,11 @@ schedule run on either engine ingests into it through one private upsert, and
 `sourceRunId` is a bare string with no foreign key: it records provenance, and
 no code may require that run to exist.
 
+The row is the end state. The release that introduces it keeps a temporary
+fallback to the old run-table read for an office with no row yet, and removes
+that fallback in the follow-up runtime PR, once
+`scripts/backfill-meeting-schedules.ts --apply` has run in every environment.
+
 ## Context
 
 The artifact used to exist only on the run that produced it: gp-api's agent on
@@ -55,6 +60,29 @@ empty that office's meetings list and its briefings.
   the readers that already take a JSONB copy first would get a second shape.
 - **A foreign key on `sourceRunId`.** It would refuse the backfill for a run
   whose engine is gone, which is exactly the case the row exists to survive.
+- **No fallback, backfill immediately after rollout.** The migration can only
+  seed offices whose schedule ran on gp-api's engine, so offices whose schedule
+  ran on the PMF Engine, plus anything that finished mid-rollout on a pod
+  serving the previous release, have no row until the backfill runs. Nothing
+  orders a deploy finishing against an operator running a script, and the daily
+  briefing cron runs at 07:00 UTC, so a row-only reader can drop those offices
+  from the cron for a day. The fallback costs one extra read, and only for an
+  office with no row.
+
+## Operational steps
+
+1. `scripts/backfill-meeting-schedules.ts --apply` runs in each environment
+   immediately after this release rolls out, before the next 07:00 UTC
+   `meetingBriefingsDaily` run. Dry-run first; it is idempotent.
+2. The follow-up runtime PR deletes the fallback
+   (`loadScheduleFromRunTables`, `scheduleCandidateOnGpApi`,
+   `scheduleCandidateOnPmf`, the run-table prongs in `fanOutDailyBriefings`, and
+   the `heldSince` null fallback in `publishToSlot`). It is gated on step 1
+   having completed in every environment and the backfill's report showing no
+   unreadable artifacts left.
+
+Until both are done, an office whose schedule only ever ran on the PMF Engine
+keeps its schedule through the fallback, not through its own row.
 
 ## Revisit if
 

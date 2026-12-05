@@ -3,8 +3,8 @@ import { AgentRunStatus, ExperimentRunStatus } from '../src/generated/prisma'
 import { useTestService } from '../src/test-service'
 import {
   formatReport,
-  newestSchedulePerOffice,
   run,
+  scheduleCandidates,
   type ArtifactReader,
 } from './backfill-meeting-schedules'
 
@@ -155,7 +155,7 @@ describe('backfill-meeting-schedules', () => {
     )
     const pmf = await seedPmfRun(office.organizationSlug, 'same.json', same)
 
-    const [source] = await newestSchedulePerOffice(service.prisma)
+    const [source] = await scheduleCandidates(service.prisma, office)
 
     expect(source?.runId).toBe(native.id)
     expect(source?.runId).not.toBe(pmf.runId)
@@ -230,6 +230,116 @@ describe('backfill-meeting-schedules', () => {
     ])
     expect(report.written).toEqual([])
     expect(formatReport(report)).toContain(pmfRun.runId)
+  })
+
+  it('falls back to the other engine when the newest artifact is unreadable', async () => {
+    // The newest run's object is gone, so it is no schedule at all. The other
+    // engine's older, readable run still describes the office, and reporting
+    // the office unreadable while a usable schedule sits on disk would leave
+    // it unbriefed for no reason.
+    const office = await seedOffice()
+    const unreadable = await seedPmfRun(
+      office.organizationSlug,
+      'missing.json',
+      new Date('2026-06-02T00:00:00.000Z'),
+    )
+    const readable = await seedNativeRun(
+      office.organizationSlug,
+      SCHEDULE('Village Board'),
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+
+    const report = await run(service.prisma, reader({}), { apply: true })
+
+    expect(report.unreadable).toEqual([])
+    expect(report.written).toEqual([office.id])
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.sourceRunId).toBe(readable.id)
+    expect(row.sourceRunId).not.toBe(unreadable.runId)
+    expect(row.artifact).toMatchObject({ meeting_name: 'Village Board' })
+  })
+
+  it('reports the office unreadable only when no candidate parses', async () => {
+    const office = await seedOffice()
+    const newest = await seedPmfRun(
+      office.organizationSlug,
+      'missing.json',
+      new Date('2026-06-02T00:00:00.000Z'),
+    )
+    await seedNativeRun(
+      office.organizationSlug,
+      { ...SCHEDULE('Village Board'), status: 'unknown' },
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+
+    const report = await run(service.prisma, reader({}), { apply: true })
+
+    expect(report.unreadable).toEqual([
+      { electedOfficeId: office.id, runId: newest.runId },
+    ])
+    expect(report.written).toEqual([])
+  })
+
+  it('does not write over a row a concurrent newer run created', async () => {
+    // The dry run's read said "nothing here", then a live run wrote a newer
+    // row before the apply. The write is the comparison, so the backfill's
+    // older schedule loses instead of overwriting the row.
+    const office = await seedOffice()
+    const current = await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: office.id,
+        artifact: SCHEDULE('Current schedule'),
+        sourceRunId: 'concurrent-newer-run',
+        sourceRunCreatedAt: new Date('2026-06-05T00:00:00.000Z'),
+      },
+    })
+    await seedPmfRun(
+      office.organizationSlug,
+      'older.json',
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+
+    const report = await run(
+      service.prisma,
+      reader({ 'older.json': JSON.stringify(SCHEDULE('Older schedule')) }),
+      { apply: true },
+    )
+
+    expect(report.written).toEqual([])
+    expect(report.upToDate).toEqual([office.id])
+    const after = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(after.id).toBe(current.id)
+    expect(after.sourceRunId).toBe('concurrent-newer-run')
+  })
+
+  it('takes the newer schedule when two engines finish at once', async () => {
+    const office = await seedOffice()
+    const older = await seedNativeRun(
+      office.organizationSlug,
+      SCHEDULE('Village Board'),
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+    const newer = await seedPmfRun(
+      office.organizationSlug,
+      'newer.json',
+      new Date('2026-06-03T00:00:00.000Z'),
+    )
+
+    await run(
+      service.prisma,
+      reader({ 'newer.json': JSON.stringify(SCHEDULE('City Council')) }),
+      { apply: true },
+    )
+
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.sourceRunId).toBe(newer.runId)
+    expect(row.sourceRunId).not.toBe(older.id)
   })
 
   it('counts an office that never ran a schedule', async () => {
