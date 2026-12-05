@@ -1,4 +1,3 @@
-import { AgentsService } from '@/agents/agents.service'
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
@@ -161,13 +160,8 @@ afterEach(() => {
 })
 
 describe('trending_issues on gp-api agents', () => {
-  it('runs on gp-api when switched on and writes the issues products read', async () => {
-    const pmfDispatch = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+  it('runs on gp-api agents and writes the issues products read', async () => {
     spies.push(
-      pmfDispatch,
       vi.spyOn(service.app.get(AgentWebService), 'request').mockResolvedValue({
         status: 200,
         contentType: 'text/html',
@@ -185,7 +179,6 @@ describe('trending_issues on gp-api agents', () => {
     expect(res.data.dispatched).toBe(1)
     await service.jobs.settle()
 
-    expect(pmfDispatch).not.toHaveBeenCalled()
     const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: orgSlug, agentName: 'trending_issues' },
     })
@@ -257,25 +250,17 @@ describe('trending_issues on gp-api agents', () => {
     ).toBe(0)
   })
 
-  it('dispatches to the PMF Engine when the switch is off', async () => {
-    const pmfDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
-    spies.push(pmfDispatch)
-
+  it('starts an AgentRun on the native engine', async () => {
     const res = await service.client.post<{ dispatched: number }>(
       `${BASE}/self-dispatch`,
       { type: 'trending_issues' },
       { headers: { 'x-organization-slug': orgSlug } },
     )
     expect(res.data).toEqual({ dispatched: 1, skipped: 0 })
-    expect(pmfDispatch.mock.calls.map((call) => call[0].type)).toEqual([
-      'trending_issues',
-    ])
     expect(
-      await service.prisma.experimentRun.count({
+      await service.prisma.agentRun.count({
         where: { organizationSlug: orgSlug },
       }),
-    ).toBe(0)
+    ).toBe(1)
   })
 })

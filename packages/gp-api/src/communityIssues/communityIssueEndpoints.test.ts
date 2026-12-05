@@ -11,7 +11,6 @@ import {
   CommunityIssueCategory,
   CommunityIssueList,
   CommunityIssuePriority,
-  ExperimentRunStatus,
 } from '../generated/prisma'
 
 const service = useTestService()
@@ -60,17 +59,18 @@ const seedIssue = (
     },
   })
 
-const seedExperimentRun = (
-  experimentType: 'top_community_issues' | 'trending_issues',
-  status: ExperimentRunStatus,
+const seedAgentRun = (
+  agentName: 'top_community_issues' | 'trending_issues',
+  status: AgentRunStatus,
 ) =>
-  service.prisma.experimentRun.create({
+  service.prisma.agentRun.create({
     data: {
       organizationSlug: eoOrgSlug,
-      experimentType,
+      agentName,
       status,
-      artifactBucket: 'bucket',
-      artifactKey: `key-${Date.now()}.json`,
+      manifest: {},
+      shapeHash: 'fixture',
+      input: { organizationSlug: eoOrgSlug },
     },
   })
 
@@ -100,9 +100,9 @@ describe('GET /v1/community-issues', () => {
         },
       })
 
-      await seedExperimentRun(
+      await seedAgentRun(
         'top_community_issues',
-        ExperimentRunStatus.COMPLETED,
+        AgentRunStatus.completed,
       )
 
       const res = await service.client.get<{
@@ -133,7 +133,7 @@ describe('GET /v1/community-issues', () => {
     },
   )
 
-  it('returns refresh.status=running when no ExperimentRun exists yet', async () => {
+  it('returns refresh.status=running when no AgentRun exists yet', async () => {
     await seedIssue()
 
     const res = await service.client.get<{
@@ -146,18 +146,18 @@ describe('GET /v1/community-issues', () => {
   })
 
   it(
-    'refresh.status reflects the latest ExperimentRun status;' +
-      ' lastCompletedAt is ISO string from COMPLETED run updatedAt',
+    'refresh.status reflects the latest AgentRun status;' +
+      ' lastCompletedAt is ISO string from completed run updatedAt',
     async () => {
       await seedIssue()
 
-      const completed = await seedExperimentRun(
+      const completed = await seedAgentRun(
         'top_community_issues',
-        ExperimentRunStatus.COMPLETED,
+        AgentRunStatus.completed,
       )
-      await seedExperimentRun(
+      await seedAgentRun(
         'top_community_issues',
-        ExperimentRunStatus.RUNNING,
+        AgentRunStatus.running,
       )
 
       const res = await service.client.get<{
@@ -183,8 +183,6 @@ describe('GET /v1/community-issues', () => {
         organizationSlug: eoOrgSlug,
         agentName: 'top_community_issues',
         status: AgentRunStatus.running,
-        artifactBucket: 'bucket',
-        artifactKey: `key-${Date.now()}.json`,
         createdAt: new Date('2020-01-01'),
       },
     })
@@ -380,9 +378,9 @@ describe('GET /v1/community-issues — archived priority', () => {
         archivedAt: new Date(),
       },
     })
-    await seedExperimentRun(
+    await seedAgentRun(
       'top_community_issues',
-      ExperimentRunStatus.COMPLETED,
+      AgentRunStatus.completed,
     )
 
     const res = await service.client.get<{
@@ -480,10 +478,10 @@ describe('GET /v1/community-issues/:id', () => {
           meetingDate: new Date('2026-07-01'),
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
-          experimentRunId: (
-            await seedExperimentRun(
+          agentRunId: (
+            await seedAgentRun(
               'top_community_issues',
-              ExperimentRunStatus.COMPLETED,
+              AgentRunStatus.completed,
             )
           ).id,
           artifactBucket: 'bucket',
@@ -564,10 +562,10 @@ describe('GET /v1/community-issues/:id', () => {
           meetingDate: new Date('2026-08-01'),
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
-          experimentRunId: (
-            await seedExperimentRun(
+          agentRunId: (
+            await seedAgentRun(
               'top_community_issues',
-              ExperimentRunStatus.COMPLETED,
+              AgentRunStatus.completed,
             )
           ).id,
           artifactBucket: 'bucket',
@@ -671,7 +669,7 @@ describe('POST /v1/community-issues/self-dispatch', () => {
     expect(res.data.dispatched).toBe(1)
     expect(res.data.skipped).toBe(0)
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).toEqual(['top_community_issues'])
 
     serveSpy.mockRestore()
@@ -725,7 +723,7 @@ describe('POST /v1/community-issues/self-dispatch', () => {
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.dispatched).toBe(1)
     expect(res.data.skipped).toBe(0)
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'trending_issues',
     ])
 
@@ -869,15 +867,17 @@ describe('POST /v1/community-issues/seed', () => {
     ])
 
     // The seeded community-issue runs publish nothing to S3 — their issues go
-    // straight through upsertFromArtifact — so their pointers stay null rather
-    // than naming a bucket the admin run-detail view would then try to GET.
-    const runs = await service.prisma.experimentRun.findMany({
+    // straight through ingestAgentArtifact — so a briefing row points at the
+    // run, never at an object.
+    const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: eoOrgSlug },
     })
     expect(runs.length).toBeGreaterThan(0)
-    expect(
-      runs.every((r) => r.artifactBucket === null && r.artifactKey === null),
-    ).toBe(true)
+    const row = await service.prisma.meetingBriefing.findFirstOrThrow({
+      where: { electedOfficeId: eoId },
+    })
+    expect(row.agentRunId).not.toBeNull()
+    expect(row.experimentRunId).toBeNull()
   })
 
   it('puts every issue sharing a meeting date into the one artifact', async () => {
@@ -946,14 +946,11 @@ describe('POST /v1/community-issues/seed', () => {
     artifactBucket: string,
     artifactKey: string,
   ) => {
-    const run = await service.prisma.agentRun.create({
+    const run = await service.prisma.experimentRun.create({
       data: {
-        manifest: {},
-        shapeHash: 'fixture',
-        input: {},
         organizationSlug: eoOrgSlug,
-        agentName: 'meeting_briefing',
-        status: AgentRunStatus.completed,
+        experimentType: 'meeting_briefing',
+        status: 'COMPLETED',
         artifactBucket,
         artifactKey,
       },
@@ -964,7 +961,7 @@ describe('POST /v1/community-issues/seed', () => {
         meetingDate: new Date('2026-07-01'),
         meetingTime: '18:00',
         meetingTimezone: 'America/New_York',
-        experimentRunId: run.id,
+        experimentRunId: run.runId,
         artifactBucket,
         artifactKey,
         artifact: { executive_summary: { items: [] } },
@@ -992,12 +989,11 @@ describe('POST /v1/community-issues/seed', () => {
     // pointing at carries the same ('seed', 'seed') pair on its own copies, so
     // a repaired row still attached to it names a run that never published
     // anything and keeps AdminAgentRunsService.detail failing for that run.
-    expect(repaired.experimentRunId).not.toBe(broken.experimentRunId)
-    const attached = await service.prisma.experimentRun.findFirstOrThrow({
-      where: { runId: repaired.experimentRunId ?? undefined },
+    expect(repaired.agentRunId).not.toBe(broken.agentRunId)
+    const attached = await service.prisma.agentRun.findFirstOrThrow({
+      where: { id: repaired.agentRunId ?? undefined },
     })
-    expect(attached.artifactBucket).toBeNull()
-    expect(attached.artifactKey).toBeNull()
+    expect(attached.artifact).toBeNull()
 
     // The point of the repair is the endpoint, not the columns: a post-merge
     // e2e run on dev has to be enough to make this request start answering.

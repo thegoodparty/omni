@@ -1,4 +1,3 @@
-import { AgentsService } from '@/agents/agents.service'
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
@@ -280,9 +279,6 @@ describe('top_community_issues on gp-api agents', () => {
         lastRefreshedRunId: 'an-earlier-run',
       },
     })
-    const pmfDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
       .mockImplementation(async ({ sql }) => ({
@@ -300,7 +296,6 @@ describe('top_community_issues on gp-api agents', () => {
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
     spies.push(
-      pmfDispatch,
       query,
       track,
       vi.spyOn(service.app.get(AgentWebService), 'request').mockResolvedValue({
@@ -320,7 +315,6 @@ describe('top_community_issues on gp-api agents', () => {
     expect(res.data.dispatched).toBe(1)
     await service.jobs.settle()
 
-    expect(pmfDispatch).not.toHaveBeenCalled()
     const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: orgSlug, agentName: 'top_community_issues' },
     })
@@ -874,25 +868,17 @@ describe('top_community_issues on gp-api agents', () => {
     ).toBe(0)
   })
 
-  it('dispatches to the PMF Engine when the switch is off', async () => {
-    const pmfDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
-    spies.push(pmfDispatch)
-
+  it('starts an AgentRun on the native engine', async () => {
     const res = await service.client.post<{ dispatched: number }>(
       `${BASE}/self-dispatch`,
       { type: 'top_community_issues' },
       { headers: { 'x-organization-slug': orgSlug } },
     )
     expect(res.data).toEqual({ dispatched: 1, skipped: 0 })
-    expect(pmfDispatch.mock.calls.map((call) => call[0].type)).toEqual([
-      'top_community_issues',
-    ])
     expect(
       await service.prisma.agentRun.count({
         where: { organizationSlug: orgSlug },
       }),
-    ).toBe(0)
+    ).toBe(1)
   })
 })
