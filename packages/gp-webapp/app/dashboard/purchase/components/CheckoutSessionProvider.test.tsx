@@ -9,13 +9,18 @@ import {
   useCheckoutSession,
   CheckoutSessionContextValue,
 } from './CheckoutSessionProvider'
+import { CheckoutGuardError } from 'app/dashboard/purchase/utils/purchaseFetch.utils'
 
-const { reportClientErrorMock } = vi.hoisted(() => ({
-  reportClientErrorMock: vi.fn(),
-}))
+const { reportClientErrorMock, reportClientInterruptionMock } = vi.hoisted(
+  () => ({
+    reportClientErrorMock: vi.fn(),
+    reportClientInterruptionMock: vi.fn(),
+  }),
+)
 
 vi.mock('@shared/observability/reportClientError', () => ({
   reportClientError: reportClientErrorMock,
+  reportClientInterruption: reportClientInterruptionMock,
 }))
 
 const LEGACY_URL = '/api/v1/payments/purchase/create-checkout-session'
@@ -288,6 +293,40 @@ describe('CheckoutSessionProvider', () => {
     })
     expect(ref.current!.error).toBe('boom')
     expect(reportClientErrorMock).toHaveBeenCalled()
+  })
+
+  it('reports a CHECKOUT_IN_PROGRESS refusal as an interruption, not an exception (ENG-11837)', async () => {
+    const refusal = new CheckoutGuardError(
+      'CHECKOUT_IN_PROGRESS',
+      'Another checkout is already in progress. Please wait a moment and try again.',
+    )
+    const createSession = vi.fn().mockRejectedValue(refusal)
+
+    const ref: { current: CheckoutSessionContextValue | null } = {
+      current: null,
+    }
+    const Probe = captureContext(ref)
+
+    render(
+      <CheckoutSessionProvider createSession={createSession}>
+        <Probe />
+      </CheckoutSessionProvider>,
+    )
+
+    await act(async () => {
+      await expect(ref.current!.fetchClientSecret()).rejects.toThrow(
+        'Another checkout is already in progress',
+      )
+    })
+    // The buyer still sees the copy; only the report kind changes.
+    expect(ref.current!.error).toContain('Another checkout is already')
+    expect(reportClientErrorMock).not.toHaveBeenCalled()
+    expect(reportClientInterruptionMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        message: expect.stringContaining('Another checkout is already'),
+      }),
+    )
   })
 
   it('throws when useCheckoutSession is used outside a CheckoutSessionProvider', () => {
