@@ -154,7 +154,6 @@ afterEach(() => {
 
 describe('self_research on gp-api agents', () => {
   it('runs on gp-api when switched on, persists the findings and completes the pass', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     stubReachability()
@@ -226,7 +225,6 @@ describe('self_research on gp-api agents', () => {
   })
 
   it('starts no run for an organization in test mode', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(
@@ -257,7 +255,6 @@ describe('self_research on gp-api agents', () => {
   })
 
   it('reads a failed run as a failed pass, so the candidate can retry', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -293,7 +290,6 @@ describe('self_research on gp-api agents', () => {
   // A rollback moves the NEXT dispatch back to the PMF Engine; the run already
   // bound to the row is still gp-api's, and nothing else settles it.
   it('settles a run the row is bound to with the switch off', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -332,7 +328,6 @@ describe('self_research on gp-api agents', () => {
   // a failure while it works and spend an attempt on a retry nobody needs; the
   // row rebinds to the successor and reads the successor's status.
   it('follows a superseded gp-api run to its successor', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -379,7 +374,6 @@ describe('self_research on gp-api agents', () => {
   // Two shape changes in a row leave two superseded predecessors and one live
   // run. The read has to land on the live one, not stop at the first successor.
   it('follows a chain of supersedes to the live run', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -444,7 +438,6 @@ describe('self_research on gp-api agents', () => {
   // No successor means nothing is working this pass, so the candidate can retry
   // rather than waiting on a run that will never finish.
   it('settles a superseded gp-api run as failed when nothing superseded it', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -482,7 +475,6 @@ describe('self_research on gp-api agents', () => {
   // the switch was on must still settle after a rollback, and one bound to an
   // ExperimentRun must settle on this engine too.
   it('settles an ExperimentRun-bound row from the other table', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
     spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
@@ -517,7 +509,6 @@ describe('self_research on gp-api agents', () => {
   // the agent's input treats a hint as a URL or a place name to try: '' would
   // reach the model as both, and fails the input schema besides.
   it('drops empty hint strings from the agent input', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await service.prisma.organization.create({
       data: { slug: orgSlug, ownerId: service.user.id },
     })

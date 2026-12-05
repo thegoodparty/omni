@@ -329,7 +329,6 @@ describe('agenticComplianceKickoff', () => {
   })
 
   it('does not dispatch PMF over a queued SDK run after a switch back', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign({}, service.user)
     await service.prisma.agentRun.create({
       data: {

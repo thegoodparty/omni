@@ -100,7 +100,6 @@ describe('find_existing_ordinances on gp-api agents', () => {
   })
 
   it('runs on gp-api when switched on and writes the record the product reads', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', FIND_EXISTING_ORDINANCES)
     const pmf = vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
     spies.push(pmf)
 
@@ -194,8 +193,6 @@ describe('find_existing_ordinances on gp-api agents', () => {
         provider: 'anthropic',
       }),
     )
-    vi.stubEnv('AGENTS_ON_GP_API', FIND_EXISTING_ORDINANCES)
-
     const { runId } = await service.app
       .get(AgentsService)
       .run(FIND_EXISTING_ORDINANCES, {

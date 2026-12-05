@@ -1546,8 +1546,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   })
 
   it('dispatches to gp-api’s engine with the SDK input schema’s shape', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-
     await service.handleAgenticKickoff(kickoff)
 
     expect(mockExperimentRuns.dispatchRun).not.toHaveBeenCalled()
@@ -1580,7 +1578,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   })
 
   it('skips the SDK arm for a test-user org, as the PMF dispatchRun does', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
     mockPrisma.organization.findUnique.mockResolvedValueOnce({
       owner: { email: 'someone@test.goodparty.org' },
       testModeCreatedAt: null,
@@ -1593,7 +1590,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   })
 
   it('skips the SDK arm for a test-mode org', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
     mockPrisma.organization.findUnique.mockResolvedValueOnce({
       owner: { email: 'owner@example.com' },
       testModeCreatedAt: new Date('2026-01-05T00:00:00Z'),
@@ -1605,8 +1601,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   })
 
   it('keeps the PMF Engine when AGENTS_ON_GP_API does not name the agent', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
-
     await service.handleAgenticKickoff(kickoff)
 
     expect(mockExperimentRuns.dispatchRun).toHaveBeenCalledOnce()

@@ -1,7 +1,5 @@
-// An extension of
-// packages/runbooks/experiments/trending_issues/instruction.md (manifest
-// version 8) with the PMF Engine's runtime replaced by this agent's: input in
-// the first message, getCommunityIssues for the feed, webSearch, checkLink
+// The prompt that finds an official's trending issues: input in the first
+// message, getCommunityIssues for the feed, webSearch, checkLink
 // and fetchPage for the web, and submitOutput in place of the file, the
 // validator and the milestones. It leads that copy deliberately: the judge
 // compares the two engines, and the rules here are the ones that closed the

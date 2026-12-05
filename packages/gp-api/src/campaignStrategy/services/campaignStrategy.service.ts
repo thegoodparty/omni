@@ -367,7 +367,7 @@ export class CampaignStrategyService extends createPrismaBase(
     const result = await this.attemptOpposition(
       campaign.userId,
       plan,
-      { organizationSlug: campaign.organizationSlug, clerkUserId, params },
+      { organizationSlug: campaign.organizationSlug, params },
       freshStart,
     )
     if (result !== 'inflight') {

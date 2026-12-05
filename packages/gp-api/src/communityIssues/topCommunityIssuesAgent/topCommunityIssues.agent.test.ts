@@ -265,7 +265,6 @@ afterEach(() => {
 
 describe('top_community_issues on gp-api agents', () => {
   it('runs on gp-api when switched on, keeps the carried id and fires the ready email', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     // The trending list has generated already, so this first top list
     // completes the pair and sends the "your issues are ready" event.
     await service.prisma.communityIssue.create({
@@ -409,7 +408,6 @@ describe('top_community_issues on gp-api agents', () => {
   })
 
   it('only accepts modeled claims after a successful fixed aggregate', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const track = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
@@ -521,7 +519,6 @@ describe('top_community_issues on gp-api agents', () => {
   })
 
   it('accepts insufficient_signal with no query at all, as the manifest allows', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     spies.push(
       vi
         .spyOn(service.app.get(AnalyticsService), 'track')
@@ -665,7 +662,6 @@ describe('top_community_issues on gp-api agents', () => {
   it.each([1, 2])(
     'checks the current district at tool calls and before publishing (change at model step %s)',
     async (changeStep) => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
       const query = vi
         .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
         .mockResolvedValue({ columns: [], rows: [] })
@@ -754,7 +750,6 @@ describe('top_community_issues on gp-api agents', () => {
   )
 
   it('retires pre-binding runs without blocking dispatch', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
       .mockResolvedValue({ columns: [], rows: [] })
@@ -833,7 +828,6 @@ describe('top_community_issues on gp-api agents', () => {
   })
 
   it('lets an unchanged district disclose an empty people-data read', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
       .mockResolvedValue({ columns: [], rows: [] })
@@ -862,7 +856,6 @@ describe('top_community_issues on gp-api agents', () => {
   })
 
   it('starts no run for an organization in test mode', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     await service.prisma.organization.update({
       where: { slug: orgSlug },
       data: { testModeCreatedAt: new Date() },

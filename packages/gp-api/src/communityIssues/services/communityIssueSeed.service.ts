@@ -91,7 +91,7 @@ export class CommunityIssueSeedService extends createPrismaBase(
             detail: i.detail,
           })),
       }
-      await this.upsert.upsertFromArtifact(run, artifact)
+      await this.upsert.upsertFromArtifact({ runId: run.id }, artifact)
     }
 
     const created = await this.model.findMany({

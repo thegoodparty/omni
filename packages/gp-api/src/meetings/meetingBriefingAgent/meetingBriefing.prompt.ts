@@ -1,6 +1,4 @@
-// An extension of
-// packages/runbooks/experiments/meeting_briefing/instruction.md with the PMF
-// Engine's runtime replaced by this agent's: input in the first message,
+// The meeting-briefing prompt: input in the first message,
 // readAgenda / readCodePdf / agentPeopleTools / getPriorities /
 // getCommunityIssues / webSearch / fetchPage / checkLink / renderPage for the
 // runner's Python, and submitOutput in place of the file, the validator and the
@@ -972,10 +970,9 @@ Validator-passing JSON can still be garbage. Before declaring success, walk this
 - **\`recent_news\` entry missing \`publication_date\` or older than 60 days before \`meetingDate\`** → the schema requires the field and the QA gate rejects stale entries; drop the entry and set \`display.recent_news: null\` if nothing else qualifies (Step 11).
 - **\`run_metadata.discovered_agenda_location\` is the parent page, not a deep link.** If it points at one specific packet PDF or one MetaViewer link, swap it for the platform calendar, the city's meetings index, or whatever page LISTS this body's meetings. A future run can drill into the parent page; it cannot navigate up from a deep link.
 
-<!-- This is packages/runbooks/experiments/meeting_briefing/instruction.md with the
-PMF Engine's runtime replaced by this agent's: input in the first message,
-readAgenda/readCodePdf/agentPeopleTools/getPriorities/getCommunityIssues/webSearch/
-fetchPage/checkLink/renderPage for the runner's Python, and submitOutput in place
-of the file, the validator and the milestones. The grounding self-check moved into the output schema, which is
-what submitOutput enforces, so there is no second loop to run. -->
+<!-- The runtime: input in the first message, readAgenda / readCodePdf /
+agentPeopleTools / getPriorities / getCommunityIssues / webSearch / fetchPage /
+checkLink / renderPage for the web, and submitOutput for the artifact. The
+grounding self-check lives in the output schema, which is what submitOutput
+enforces, so there is no second loop to run. -->
 `

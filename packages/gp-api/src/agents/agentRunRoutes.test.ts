@@ -246,8 +246,6 @@ describe('compliance_setup', () => {
 
   it("starts gp-api's own agent from the same input", async () => {
     await asTestOwner()
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-
     const res = await startRun('compliance_setup', COMPLIANCE_INPUT)
 
     expect(res.status).toBe(HttpStatus.CREATED)
@@ -273,7 +271,6 @@ describe('compliance_setup', () => {
 
 describe('on gp-api', () => {
   beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
   })
 
   it('starts an AgentRun from the same snake_case input the PMF Engine takes', async () => {
@@ -310,7 +307,6 @@ describe('on gp-api', () => {
   })
 
   it('binds a hintless top issues input from the signed-in office, not the body', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const slug = await seedOrg(service.user.id, 'eo-judge-ward-2')
     const serve = vi
       .spyOn(service.app.get(OrganizationsService), 'resolveServeContext')
@@ -348,7 +344,6 @@ describe('on gp-api', () => {
   })
 
   it('only lets a test owner queue mismatched top issues research, without a district binding', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const slug = await seedOrg(service.user.id, 'eo-judge-ward-2')
     const input = { ...TRENDING_INPUT, organization_slug: slug, state: 'TX' }
     const res = await startRun('top_community_issues', input)

@@ -162,7 +162,6 @@ afterEach(() => {
 
 describe('trending_issues on gp-api agents', () => {
   it('runs on gp-api when switched on and writes the issues products read', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
     const pmfDispatch = vi.spyOn(
       service.app.get(ExperimentRunsService),
       'dispatchRun',
@@ -240,7 +239,6 @@ describe('trending_issues on gp-api agents', () => {
   })
 
   it('starts no run for an organization in test mode', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
     await service.prisma.organization.update({
       where: { slug: orgSlug },
       data: { testModeCreatedAt: new Date() },

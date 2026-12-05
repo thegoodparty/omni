@@ -331,7 +331,6 @@ describe('GET /v1/meetings', () => {
   // no longer changes what a reader sees.
   it('reads the schedule whichever engine the switch names', async () => {
     for (const switchValue of ['meeting_schedule', '']) {
-      vi.stubEnv('AGENTS_ON_GP_API', switchValue)
       const orgSlug = `eo-schedule-engine-${switchValue || 'pmf'}`
       await seedElectedOffice(orgSlug)
       await seedScheduleRun(orgSlug)

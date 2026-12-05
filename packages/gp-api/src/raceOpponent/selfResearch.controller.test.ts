@@ -236,7 +236,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
 
     // The switch, and only the switch, picks the engine for a NEW run.
     it('starts a gp-api AgentRun when the switch names the agent', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
       await seedCampaign({ isPro: true })
       stubRaceContext()
       const dispatchRun = vi.spyOn(
@@ -660,7 +659,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     // The rollback half: after the switch goes back to the PMF Engine, a row
     // bound to an AgentRun is still gp-api's and nothing else settles it.
     it('settles an AgentRun-bound row with the switch off', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', '')
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.agentRun.create({
         data: {
@@ -692,7 +690,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     // persists the findings. Settling there sees `completed` with no findings and
     // opens the opponent gate on an empty report.
     it('leaves a COMPLETED ExperimentRun in flight until its findings land', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.experimentRun.create({
         data: {
@@ -751,7 +748,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     })
 
     it('settles a COMPLETED ExperimentRun with its findings once they persist', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.experimentRun.create({
         data: {
@@ -787,7 +783,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     })
 
     it('leaves an in-flight run in flight', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.agentRun.create({
         data: {

@@ -33,7 +33,6 @@ import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStr
 import { sectionRunIsInFlight } from '@/campaignStrategy/services/sectionRun'
 import { CandidaciesService } from '@/electionDb/candidacies/candidacies.service'
 import {
-  OPPOSITION_RESEARCH,
   RACE_OPPONENT_ACTIONS,
   RACE_OPPONENT_COLLECTION,
   RACE_OPPONENT_SUMMARY,
@@ -52,7 +51,7 @@ import {
 import { RaceOpponentCollectResponse } from '../schemas/raceOpponentCollect.schema'
 import { ManualOpponentsRequest } from '../schemas/manualOpponents.schema'
 
-type CollectionInput = AgentJobContracts['race_opponent_collection']['Input']
+type SummaryInput = AgentJobContracts['race_opponent_summary']['Input']
 type ActionsInput = AgentJobContracts['race_opponent_actions']['Input']
 
 // The chain's gp-api inputs, keyed by link. Every link's Zod schema names the
@@ -396,11 +395,11 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       {
         organizationSlug: campaign.organizationSlug,
         opponents: opponents.map((opponent) => ({
-          fullName: opponent.full_name,
-          ...(opponent.ballotpedia_url
-            ? { ballotpediaUrl: opponent.ballotpedia_url }
+          fullName: opponent.fullName,
+          ...(opponent.ballotpediaUrl
+            ? { ballotpediaUrl: opponent.ballotpediaUrl }
             : {}),
-          ...(opponent.website_url ? { websiteUrl: opponent.website_url } : {}),
+          ...(opponent.websiteUrl ? { websiteUrl: opponent.websiteUrl } : {}),
         })),
         raceContext,
       },
@@ -848,7 +847,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
 
   private async buildOpponents(
     campaignId: number,
-  ): Promise<CollectionInput['opponents'][number][]> {
+  ): Promise<RaceOpponentCollectionInput['opponents'][number][]> {
     return (await this.loadOpposition(campaignId)).opponents
   }
 
@@ -860,7 +859,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   // FAILED run — keeps the candidate-supplied Ballotpedia/website starting
   // points. Absent hints omit the key so the discovery-seeded path is unchanged.
   private async loadOpposition(campaignId: number): Promise<{
-    opponents: CollectionInput['opponents'][number][]
+    opponents: RaceOpponentCollectionInput['opponents'][number][]
     oppositionPersistedAt: Date | null
   }> {
     const plan = await this.client.campaignStrategy.findUnique({
@@ -869,9 +868,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     })
     return {
       opponents: (plan?.opponents ?? []).map((o) => ({
-        full_name: o.fullName,
-        ...(o.ballotpediaUrl ? { ballotpedia_url: o.ballotpediaUrl } : {}),
-        ...(o.websiteUrl ? { website_url: o.websiteUrl } : {}),
+        fullName: o.fullName,
+        ...(o.ballotpediaUrl ? { ballotpediaUrl: o.ballotpediaUrl } : {}),
+        ...(o.websiteUrl ? { websiteUrl: o.websiteUrl } : {}),
       })),
       oppositionPersistedAt: plan?.oppositionPersistedAt ?? null,
     }
@@ -1057,14 +1056,10 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     })
     if (!plan?.oppositionRunId) return 'idle'
 
-    // The discovery run is an opposition_research run, so it lives in
-    // whichever engine's table the switch sends that agent to. A reader left on
-    // the PMF Engine's table would read a gp-api run as missing and settle the
-    // page to idle mid-run.
-    const discovery = await this.campaignStrategy.sectionRunFor(
-      OPPOSITION_RESEARCH,
-      plan.oppositionRunId,
-    )
+    // The discovery run is an opposition_research run, read by the id the plan
+    // holds.
+    const discovery =
+      await this.campaignStrategy.sectionRunFor(plan.oppositionRunId)
     if (!discovery) return 'idle'
     if (discovery.status === 'failed') return 'failed'
     // The same in-flight rule the plan dispatcher uses, not a status list of its

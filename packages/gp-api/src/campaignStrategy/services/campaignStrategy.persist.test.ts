@@ -169,7 +169,6 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
   // to the PMF Engine; a deploy that turns the switch on mid-run must not
   // relabel its completion as gp-api's.
   it('labels the completion with the engine that ran it, not the live switch', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
     const campaign = await seedCampaign()
     const run = await seedCompletedRun()
     await seedPlan(campaign.id, {
@@ -252,7 +251,6 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
   // The mirror of the PMF Engine case: gp-api's agent wrote this section, so its
   // completion is gp-api's even if the switch flips off before the event fires.
   it('labels the completion gp-api even with the switch already off', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     const plan = await seedPlan(campaign.id, {
       oppositionRunId: 'a-gp-api-run',

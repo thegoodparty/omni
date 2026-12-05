@@ -868,7 +868,6 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
 
 describe('the engine switch — gates read the runs of the engine that will run them', () => {
   beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
   })
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -972,7 +971,6 @@ describe('the engine switch — gates read the runs of the engine that will run 
 
 describe('the CommunityIssue cutover while trending_issues has no AgentRun', () => {
   beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
   })
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -1088,7 +1086,6 @@ describe('the CommunityIssue cutover while trending_issues has no AgentRun', () 
 
 describe('top_community_issues on the gp-api engine', () => {
   beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
   })
   afterEach(() => {
     vi.useRealTimers()

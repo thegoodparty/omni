@@ -1,6 +1,4 @@
-// packages/runbooks/experiments/meeting_schedule/instruction.md (manifest
-// version 2) with the PMF Engine's runtime replaced by this agent's: the input
-// is the first message, `webSearch` and `fetchPage` replace `WebSearch` and
+// The meeting-schedule prompt: the input is the first message, `webSearch` and `fetchPage` replace `WebSearch` and
 // `pmf_runtime.http.get`, `renderPage` replaces the Chromium render as a last
 // resort, and `submitOutput` replaces the file, `validate_output.py` and
 // `qa_checks.py`. The deterministic checker's own rule — a hint that is a

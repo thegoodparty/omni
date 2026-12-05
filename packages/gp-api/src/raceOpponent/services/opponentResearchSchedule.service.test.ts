@@ -250,7 +250,6 @@ describe('the opponentResearchRefreshDaily schedule', () => {
   it.each([ExperimentRunStatus.RUNNING, ExperimentRunStatus.SUPERSEDED])(
     'skips a row whose org has a PMF run in %s',
     async (status) => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'opponent_research')
       const campaign = await seedCampaign()
       const row = await seedOpponentRow(
         campaign.id,
@@ -280,7 +279,6 @@ describe('the opponentResearchRefreshDaily schedule', () => {
   )
 
   it('skips a row whose org has an in-flight gp-api run after rollback', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     await seedOpponentRow(
       campaign.id,

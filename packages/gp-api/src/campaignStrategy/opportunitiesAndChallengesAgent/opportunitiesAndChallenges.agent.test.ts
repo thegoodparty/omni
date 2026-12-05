@@ -159,7 +159,6 @@ afterEach(() => {
 
 describe('opportunities_and_challenges on gp-api agents', () => {
   it('runs on gp-api when switched on and writes both lists the plan reads', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opportunities_and_challenges')
     const pmfDispatch = vi
       .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
       .mockResolvedValue(undefined)
@@ -218,7 +217,6 @@ describe('opportunities_and_challenges on gp-api agents', () => {
   })
 
   it('fires the completion event with the gp-api engine name', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opportunities_and_challenges')
     spies.push(
       vi
         .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
@@ -248,7 +246,6 @@ describe('opportunities_and_challenges on gp-api agents', () => {
   })
 
   it('a second onArtifact for the same run writes nothing new', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opportunities_and_challenges')
     spies.push(
       vi
         .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
@@ -320,7 +317,6 @@ describe('opportunities_and_challenges on gp-api agents', () => {
   })
 
   it('starts no agent run for an organization in test mode', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opportunities_and_challenges')
     // The campaign's user is real, so this is not the product's test-campaign
     // short circuit above it: it is the guard the PMF Engine's dispatchRun
     // makes for a test-mode org, which AgentsService.run does not.

@@ -337,7 +337,6 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
   // table finds no run and settles the page to idle mid-run, so the page stops
   // polling and never auto-fires collection.
   it('reads a gp-api discovery run from AgentRun, not the PMF table', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
     const campaign = await seedCampaign({
       slug: SLUG,
       ownerId: service.user.id,
@@ -383,7 +382,6 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
   // the page polling forever, because it only re-fires collect on a
   // discovering->idle transition.
   it('settles to idle when the discovery run was superseded', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
     const campaign = await seedCampaign({
       slug: SLUG,
       ownerId: service.user.id,

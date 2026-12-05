@@ -152,7 +152,6 @@ const mockReachability = () =>
   ).mockResolvedValue(new Date())
 
 beforeEach(() => {
-  vi.stubEnv('AGENTS_ON_GP_API', 'opponent_research')
   scopedMock(
     vi.spyOn(service.app.get(RaceContextService), 'getRaceContext'),
   ).mockResolvedValue({
@@ -283,7 +282,6 @@ describe('opponent_research on gp-api agents', () => {
   )
 
   it('dispatches only once when two starts claim the same failed pass', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     const failed = await service.prisma.raceOpponentResearch.create({
       data: {
@@ -324,7 +322,6 @@ describe('opponent_research on gp-api agents', () => {
   })
 
   it('leaves a bound run alone when an earlier dispatch fails late', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     scopedMock(
       vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
@@ -444,7 +441,6 @@ describe('opponent_research on gp-api agents', () => {
   })
 
   it('dispatches PMF when switched off and binds its run', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     await seedCampaign()
     const dispatch = scopedMock(
       vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
@@ -467,10 +463,6 @@ describe('opponent_research on gp-api agents', () => {
     'reconciles a failed %s run across a switch flip',
     async (engine) => {
       const campaign = await seedCampaign()
-      vi.stubEnv(
-        'AGENTS_ON_GP_API',
-        engine === 'native' ? '' : 'opponent_research',
-      )
       const runId =
         engine === 'native'
           ? (

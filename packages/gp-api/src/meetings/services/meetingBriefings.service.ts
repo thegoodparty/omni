@@ -15,7 +15,6 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { ISO_DATE_ONLY_RE, parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { isInactiveUser } from '@/shared/util/userActivity.util'
 import { getUserFullName } from '@/users/util/users.util'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { BraintrustService } from '@/vendors/braintrust/braintrust.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import {
@@ -322,7 +321,6 @@ export class MeetingBriefingsService extends createPrismaBase(
   MODELS.MeetingBriefing,
 ) {
   constructor(
-    private readonly s3: S3Service,
     private readonly organizations: OrganizationsService,
     // The registry imports the schedule agent, whose onArtifact is this
     // service, so the file cycle leaves AgentsService undefined when SWC

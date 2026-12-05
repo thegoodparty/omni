@@ -90,7 +90,6 @@ const seedKickoff = async () => {
 }
 
 const prepareKickoff = async () => {
-  vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
   return seedKickoff()
 }
 

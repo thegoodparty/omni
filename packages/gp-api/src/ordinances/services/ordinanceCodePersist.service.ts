@@ -6,10 +6,7 @@ import {
   OrdinanceDataQuality,
   OrdinanceHostType,
 } from '@/generated/prisma'
-import {
-  OrdinanceArtifact,
-  OrdinanceArtifactSchema,
-} from '../schemas/ordinanceArtifact.schema'
+import { OrdinanceArtifact } from '../schemas/ordinanceArtifact.schema'
 import {
   FindExistingOrdinancesOutput,
   findExistingOrdinancesArtifact,
@@ -118,7 +115,6 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         runId: run.runId,
         organizationSlug: agentRun.organizationSlug,
         createdAt: agentRun.createdAt,
-        agentRunId: run.runId,
       },
       artifact,
     )

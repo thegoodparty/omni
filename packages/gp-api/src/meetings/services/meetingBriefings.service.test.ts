@@ -294,7 +294,6 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
   // switched-to table found no run and started a second paid schedule the
   // office did not need.
   it('skips schedule dispatch when the org’s schedule ran on the PMF Engine before the switch flipped', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     const suffix = Date.now()
     const owner = await service.prisma.user.create({
       data: {
@@ -341,7 +340,6 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
   // dispatch, so the assertions there can fail. Without this, a gate-less
   // implementation would pass the dedup test by never resolving a context.
   it('dispatches the same office when no schedule run exists to dedupe on', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     const suffix = Date.now()
     const owner = await service.prisma.user.create({
       data: {

@@ -142,7 +142,6 @@ afterEach(() => {
 
 describe('meeting_schedule on gp-api agents', () => {
   it('runs on gp-api when switched on and persists the hint it found', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     const pmfDispatch = vi.spyOn(
       service.app.get(ExperimentRunsService),
       'dispatchRun',
@@ -182,7 +181,6 @@ describe('meeting_schedule on gp-api agents', () => {
   // flipped. The gp-api run rewrites the description, and the stale pointer
   // would credit the schedule it replaced.
   it('clears the PMF run pointer when an AgentRun writes over its hint', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     const pmfRun = await service.prisma.experimentRun.create({
       data: {
         organizationSlug: orgSlug,
@@ -221,7 +219,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('reads the schedule back from the AgentRun when that engine holds it', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     scriptedModel()
     await dispatchSchedule()
     await service.jobs.settle()
@@ -234,7 +231,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('feeds a hint the previous run left into the next run, in gp-api names', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     await service.prisma.meetingResourceLocation.create({
       data: {
         electedOfficeId: electedOffice.id,
@@ -256,7 +252,6 @@ describe('meeting_schedule on gp-api agents', () => {
   // complete). Writing the hint twice is an upsert, and the second write is a
   // no-op with the same description.
   it('writes the same hint again when onArtifact runs twice', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     scriptedModel()
     await dispatchSchedule()
     await service.jobs.settle()
@@ -278,7 +273,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('chains a briefing after a schedule lands for an onboarded office', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
     await service.prisma.electedOffice.update({
       where: { id: electedOffice.id },
@@ -301,7 +295,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('chains no briefing for an office still in onboarding', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
     const briefingDispatch = vi
       .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
@@ -345,7 +338,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('started no run the second time a schedule already exists for the org', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     // Automation on, so the duplicate-run guard is the only thing between this
     // hook and a second run.
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
@@ -372,7 +364,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('starts no run for an organization in test mode', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     await service.prisma.organization.update({
       where: { slug: orgSlug },
       data: { testModeCreatedAt: new Date() },
@@ -388,7 +379,6 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 
   it('takes a not_found run as an answer, with no hint to persist', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
     scriptedModel({
       generated_at: '2026-11-23T00:00:00Z',
       status: 'not_found',
