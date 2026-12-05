@@ -1,6 +1,6 @@
 ---
 name: gp-design
-description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket; prefer it over ux-review-options for any design a person asks for.
+description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket; prefer it over ux-review-options for any design a person asks for. Also use when the person signs off on a design ("I'm good with this"), to capture their corrections into the design memory.
 ---
 
 # GP design
@@ -189,6 +189,31 @@ A correction that settles how something should work or look goes to the doc
 that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 `product-copy.md`, or the component's `@summary` (which regenerates
 `COMPONENTS.md`). Open that PR, or say which doc needs it.
+
+## When the person signs off
+
+When the person approves the design ("I'm good with this", "ship it", "this
+is the one", picking an option to build), capture what this run learned
+before anything else. Don't wait to be asked.
+
+1. Reread the whole conversation and list every correction the person gave:
+   each time they asked for something other than what you made. Note what
+   you made, what they asked for, and whether it was content, copy,
+   hierarchy, layout or flow. Include artifact comments.
+2. Apply the promotion test to each: would the same correction apply to the
+   next GoodParty design, on a different feature? Yes becomes a rule. No was
+   about this feature: drop it. Default to dropping.
+3. Send each kept correction to the doc that owns it (the section above):
+   most go to `docs/design-memory/learned.md`. There, consolidate rather than
+   append: merge a rule that overlaps an existing one, stay under 150 lines,
+   mark anything uncertain `(unconfirmed)`, and update the session log line.
+   A correction about the mock data goes to `fixtures.md`.
+4. Show the person the list: each correction, kept or dropped and why, and
+   the doc diff. On their yes, open one PR with the `ship-pr` skill. Nothing
+   from a private brief, customer quote or real person's data goes in: omni
+   is public.
+5. Say how many corrections the run took, against the last session logged in
+   `learned.md`.
 
 ## When you change this skill
 
