@@ -21,7 +21,11 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
-import { MeetingScheduleInputSchema } from './meetingSchedule.schema'
+import {
+  isUsableFoundSchedule,
+  MeetingScheduleInputSchema,
+  StoredMeetingScheduleSchema,
+} from './meetingSchedule.schema'
 
 const service = useTestService({ jobs: true })
 
@@ -416,6 +420,25 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 })
 
+describe('the stored schedule shape', () => {
+  it('marks a found schedule with no usable rule as unusable without hiding it', () => {
+    for (const broken of [
+      { ...FOUND, rrule: '' },
+      { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, time: '' },
+      { ...FOUND, timezone: '' },
+    ]) {
+      expect(isUsableFoundSchedule(broken)).toBe(false)
+      expect(StoredMeetingScheduleSchema.parse(broken).status).toBe('found')
+    }
+  })
+
+  it('keeps a usable stored schedule found', () => {
+    expect(isUsableFoundSchedule(FOUND)).toBe(true)
+    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
+  })
+})
+
 describe('the schedule the product serves', () => {
   const load = () =>
     service.app.get(MeetingBriefingsService).loadLatestScheduleForOrg(orgSlug)
@@ -431,6 +454,7 @@ describe('the schedule the product serves', () => {
         status: AgentRunStatus.completed,
         artifactBucket: 'schedule-bucket',
         artifactKey: `schedule-${orgSlug}.json`,
+        createdAt: runCreatedAt,
       },
     })
     await service.prisma.meetingSchedule.create({
@@ -444,7 +468,7 @@ describe('the schedule the product serves', () => {
     return run
   }
 
-  it('serves the product row without reading either run table', async () => {
+  it('serves the product row first during the rollout', async () => {
     await seedScheduleRow(new Date())
     const experimentRunRead = vi.spyOn(
       service.prisma.experimentRun,
@@ -457,8 +481,8 @@ describe('the schedule the product serves', () => {
     const schedule = await load()
 
     expect(schedule).toEqual(FOUND)
-    expect(experimentRunRead).not.toHaveBeenCalled()
-    expect(agentRunRead).not.toHaveBeenCalled()
+    expect(experimentRunRead).toHaveBeenCalled()
+    expect(agentRunRead).toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
   })
 

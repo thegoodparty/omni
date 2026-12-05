@@ -53,6 +53,9 @@ WHERE mb."id" = src."id"
 -- run. Only a run whose artifact is on the run row can be copied here: the PMF
 -- Engine publishes to S3, which this migration cannot read, so an office whose
 -- last schedule ran there is left to `scripts/backfill-meeting-schedules.ts`.
+-- An office whose newest PMF run is newer than its newest gp-api run is left
+-- with no row at all, so the rollout fallback keeps serving the PMF schedule
+-- until the backfill copies it; seeding the older native run would hide it.
 INSERT INTO "meeting_schedule" (
     "id",
     "elected_office_id",
@@ -78,6 +81,15 @@ CROSS JOIN LATERAL (
       AND ar."agent_name" = 'meeting_schedule'
       AND ar."status" = 'completed'
       AND ar."artifact" IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM "experiment_run" er
+          WHERE er."organization_slug" = eo."organization_slug"
+            AND er."experiment_type" = 'meeting_schedule'
+            AND er."status" = 'COMPLETED'
+            AND er."artifact_bucket" IS NOT NULL
+            AND er."artifact_key" IS NOT NULL
+            AND er."created_at" > ar."created_at"
+      )
     ORDER BY ar."created_at" DESC
     LIMIT 1
 ) candidate

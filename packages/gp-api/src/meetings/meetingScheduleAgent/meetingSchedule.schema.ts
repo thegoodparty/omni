@@ -77,6 +77,15 @@ const StoredScheduleSourceSchema = z
   .object({ url: z.string(), note: z.string() })
   .passthrough()
 
+export const isUsableFoundSchedule = (schedule: {
+  rrule: string
+  time: string
+  timezone: string
+}): boolean =>
+  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
+  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
+  /^[A-Za-z]+(\/[A-Za-z_]+)+$/.test(schedule.timezone)
+
 export const StoredMeetingScheduleSchema = z
   .object({
     status: z.enum(['found', 'not_found']),
