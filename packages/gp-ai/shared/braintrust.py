@@ -32,6 +32,43 @@ PromptSource = Literal['hosted', 'fallback']
 PromptFallbackReason = Literal['mismatch', 'unavailable']
 
 
+def _fetch_prompt_metadata(prompt: Any) -> None:
+    """Force a lazily-loading prompt to fetch now.
+
+    `braintrust.load_prompt` only returns a wrapper: the HTTP request to the
+    Braintrust API is made on the first metadata access (the SDK wraps it in
+    a `LazyValue`, and `Prompt.build()` is the first to touch it). Left
+    alone, a rejected API key, a network failure and a slug that does not
+    exist all raise from inside `build()` -- the same place a strict-mode
+    placeholder refusal raises, which is why the two reasons reported the
+    wrong one. Reading a public metadata property here runs the fetch in the
+    load branch, where a raise can only mean "the prompt never arrived".
+
+    Deliberately not message matching: the SDK raises `ValueError` for both
+    cases, and a failed fetch's own text reads "not found ... not found on
+    server or in local cache" even when the real cause is a rejected key, so
+    the text cannot separate them. The `LazyValue` keeps a success and
+    re-raises a failure, so a prompt that fetches here is not fetched again
+    by `build()`.
+
+    A no-op for shapes that do not defer (a prompt built from in-memory data,
+    or a test double with no `slug`)."""
+    getattr(prompt, 'slug', None)
+
+
+def _classify_build_failure(error: BaseException) -> PromptFallbackReason:
+    """Which fallback reason a `Prompt.build()` raise means.
+
+    Only a safety net: `_fetch_prompt_metadata` has already resolved the lazy
+    fetch for a real SDK `Prompt`, so a raise out of `build()` is a
+    strict-mode refusal. It exists for the shapes that still fetch inside
+    `build()`, and separates them by structure rather than text: the SDK
+    raises a failed fetch as `ValueError(...) from server_error` (a chained
+    exception), while the strict-mode refusal is raised bare, with no cause.
+    """
+    return 'unavailable' if error.__cause__ is not None else 'mismatch'
+
+
 def flatten_prompt_messages(rendered: Any) -> str:
     """Collapse a Braintrust `prompt.build()` result into a single string.
     Handles three shapes: a plain string, a dict with `messages`, or any
@@ -326,12 +363,22 @@ class BraintrustClient:
             return self._fall_back(prompt_name, fallback_prompt, variables, 'unavailable')
 
         try:
+            _fetch_prompt_metadata(prompt)
+        except Exception as e:
+            logger.warning(f"Failed to fetch prompt '{prompt_name}' from Braintrust: {e}")
+            return self._fall_back(prompt_name, fallback_prompt, variables, 'unavailable')
+
+        try:
             rendered = prompt.build(**(variables or {}), strict=True)
         except Exception as e:
-            logger.warning(
-                f"Prompt '{prompt_name}' does not render with the variables this code sends: {e}"
-            )
-            return self._fall_back(prompt_name, fallback_prompt, variables, 'mismatch')
+            reason = _classify_build_failure(e)
+            if reason == 'unavailable':
+                logger.warning(f"Failed to fetch prompt '{prompt_name}' from Braintrust: {e}")
+            else:
+                logger.warning(
+                    f"Prompt '{prompt_name}' does not render with the variables this code sends: {e}"
+                )
+            return self._fall_back(prompt_name, fallback_prompt, variables, reason)
 
         # Sticky to 'fallback': one run calls this many times for the
         # same prompt name (once per cluster), and a single fallback
