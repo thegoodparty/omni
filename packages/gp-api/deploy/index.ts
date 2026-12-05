@@ -622,9 +622,9 @@ export = async () => {
   // checks out the PR head and its base side by side, so whatever writes those
   // objects authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`),
   // never as
-  // this ECS task. The bucket is not Pulumi-owned either — gp-ai Terraform
-  // creates it in `modules/pmf-engine-control-plane` — and the read below is
-  // already whole-bucket, so no judge prefix needs widening on this side.
+  // this ECS task. The bucket is retained outside this Pulumi stack, and the
+  // read below is already whole-bucket, so no judge prefix needs widening on
+  // this side.
   const taskRoleReadOnlyBucketNames: pulumi.Input<string>[] = [
     agentArtifactsBucketName,
     ...(environment !== 'preview'

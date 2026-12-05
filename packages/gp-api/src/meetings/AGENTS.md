@@ -255,7 +255,7 @@ artifact is still unjudgeable, not a tie.
 
 A failed office retries on its own and dead-letters (which pages) without holding up the rest. Each job runs the same gates, so a retry or a second run the same day dispatches nothing new.
 
-A failed office retries on its own and dead-letters through pg-boss. There is no separate PMF task-reaper; native agent runs use the same job retry and failure path.
+A failed office retries on its own and dead-letters through pg-boss.
 
 In dev/QA, `meetingBriefingsDaily` will fan out one job per onboarded `ElectedOffice` if `MEETINGS_AUTOMATION_ENABLED=true`. This is loud — leave the env var unset (or `false`) on non-production environments unless you are deliberately testing the cron.
 

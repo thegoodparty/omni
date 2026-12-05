@@ -70,8 +70,8 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 - **Modeled claims require a successful modeled data read.** A tool marked
   `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
   returned `ok`. For shared people tools only `get_district_issue_signals` is
-  marked; ordinary reads and metadata do not qualify. This is the retired
-  PMF broker's `NoDataQueriesSucceeded` gate, moved to the engine. The existing
+  marked; ordinary reads and metadata do not qualify. This is the former
+  broker's `NoDataQueriesSucceeded` gate, now in the engine. The existing
   `dataRequiredUnless` carve-out lets an agent name a field and values for
   outputs that do not claim data. `meeting_briefing` also uses an output-aware
   exception after schema validation: a packet-grounded briefing can publish if

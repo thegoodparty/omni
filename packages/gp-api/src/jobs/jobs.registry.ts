@@ -82,10 +82,9 @@ import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.servi
 import { AgentsService } from '@/agents/agents.service'
 
 // Every agent shares the agentRun queue, and a run is a paid model loop, so
-// one cap fleet-wide is its only throttle. 100 is what the PMF Engine the
-// runs migrate from ran at once in dev (SSM
-// /pmf-engine/dev/max-concurrent-agents), and a judge sweep is 42 runs for
-// one suite (docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md).
+// one cap fleet-wide is its only throttle. 100 bounds the spend; a judge sweep
+// is 42 runs for one suite
+// (docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md).
 const AGENT_RUN_MAX_CONCURRENT = 100
 
 // The fields a worker may read.
