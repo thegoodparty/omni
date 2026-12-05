@@ -2918,6 +2918,35 @@ describe('the meeting schedule as a product row', () => {
     expect(schedule?.meeting_name).toBe('New Council')
   })
 
+  it('serves the row when a newer run artifact is unreadable', async () => {
+    const orgSlug = `sched-unreadable-newer-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-unreadable' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: office.id,
+        artifact: JSON.parse(scheduleBody('City Council')),
+        sourceRunId: 'readable-native-run',
+        sourceRunCreatedAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    })
+    await scheduleRun(
+      office.id,
+      orgSlug,
+      'missing.json',
+      new Date('2026-06-05T00:00:00.000Z'),
+    )
+    mockS3({})
+
+    const schedule = await service.app
+      .get(MeetingBriefingsService)
+      .loadLatestScheduleForOrg(orgSlug)
+
+    expect(schedule?.meeting_name).toBe('City Council')
+  })
+
   it('a late older schedule cannot overwrite a newer one', async () => {
     const orgSlug = `sched-older-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-older' })
@@ -3028,6 +3057,51 @@ describe('the meeting schedule as a product row', () => {
           },
         })
       expect(hint.description).toBe('https://city.gov/agendas')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('re-runs the briefing chain when the same schedule run is delivered twice', async () => {
+    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+    try {
+      const orgSlug = `sched-retry-chain-${Date.now()}`
+      await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-retry-chain' })
+      const office = await service.prisma.electedOffice.create({
+        data: {
+          onboardingCompletedAt: new Date(),
+          organizationSlug: orgSlug,
+          userId: service.user.id,
+        },
+      })
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'City Council',
+        isServeIcp: true,
+      })
+      const run = await scheduleRun(
+        office.id,
+        orgSlug,
+        'retry-schedule.json',
+        new Date('2026-06-01T00:00:00.000Z'),
+      )
+      mockS3({ 'retry-schedule.json': scheduleBody('City Council') })
+      const briefings = service.app.get(MeetingBriefingsService)
+      await briefings.onExperimentRunCompleted(run)
+      const dispatchSpy = vi.spyOn(
+        service.app.get(ExperimentRunsService),
+        'dispatchRun',
+      )
+      dispatchSpy.mockClear()
+
+      await briefings.onExperimentRunCompleted(run)
+
+      expect(dispatchSpy).toHaveBeenCalledTimes(1)
+      expect(
+        await service.prisma.meetingSchedule.count({
+          where: { electedOfficeId: office.id },
+        }),
+      ).toBe(1)
     } finally {
       vi.unstubAllEnvs()
     }

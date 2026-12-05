@@ -445,11 +445,17 @@ export class MeetingBriefingsService extends createPrismaBase(
     if (onGpApi) candidates.push(onGpApi)
     if (onPmf) candidates.push(onPmf)
 
-    // Newest first, and the row wins a tie because it is already the product's
-    // own copy. The two run candidates are only here until the backfill has
-    // written every office's row and the runtime PR deletes them.
+    // Newest readable first, and the row wins a tie because it is already the
+    // product's own copy. A newer run whose artifact cannot be read must not
+    // hide a valid row: that is exactly the failed ingest the row exists to
+    // survive. The run candidates are only here until the backfill has written
+    // every office's row and the runtime PR deletes them.
     candidates.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    return candidates[0] ? candidates[0].read() : null
+    for (const candidate of candidates) {
+      const schedule = await candidate.read()
+      if (schedule) return schedule
+    }
+    return null
   }
 
   // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
@@ -577,6 +583,7 @@ export class MeetingBriefingsService extends createPrismaBase(
             updated_at = now()
         WHERE meeting_schedule.source_run_created_at <
           EXCLUDED.source_run_created_at
+          OR meeting_schedule.source_run_id = EXCLUDED.source_run_id
       RETURNING id
     `
     if (written.length === 0) {
@@ -585,7 +592,7 @@ export class MeetingBriefingsService extends createPrismaBase(
           electedOfficeId: args.electedOfficeId,
           sourceRunId: args.sourceRunId,
         },
-        'meeting_schedule is older than the row it would replace; not replacing',
+        'meeting_schedule is not newer than the row, or belongs to another run; not replacing',
       )
     }
     return written.length > 0
