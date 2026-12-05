@@ -14,7 +14,6 @@ import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import {
   AgentRunStatus,
   type ElectedOffice,
-  ExperimentRunStatus,
   MeetingResourceLocationType,
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
@@ -144,13 +143,24 @@ afterEach(() => {
   spies.splice(0).forEach((spy) => spy.mockRestore())
 })
 
-describe('meeting_schedule on gp-api agents', () => {
-  it('runs on gp-api when switched on and persists the hint it found', async () => {
-    const pmfDispatch = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
+// The schedule run has to be real for a chain test (its artifact is what the
+// chain reads); only the briefing it fires is stubbed.
+const stubBriefingDispatch = () => {
+  const agents = service.app.get(AgentsService)
+  const real = agents.run.bind(agents)
+  const spy = vi
+    .spyOn(agents, 'run')
+    .mockImplementation(async (name, input, options) =>
+      name === 'meeting_briefing'
+        ? { runId: 'agent-run-1' }
+        : real(name, input, options),
     )
-    spies.push(pmfDispatch)
+  spies.push(spy)
+  return spy
+}
+
+describe('meeting_schedule on gp-api agents', () => {
+  it('runs on gp-api agents and persists the hint it found', async () => {
     scriptedModel()
 
     const res = await dispatchSchedule()
@@ -158,7 +168,6 @@ describe('meeting_schedule on gp-api agents', () => {
     expect(res.data).toEqual({ dispatched: true, kind: 'schedule' })
     await service.jobs.settle()
 
-    expect(pmfDispatch).not.toHaveBeenCalled()
     const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: orgSlug, agentName: 'meeting_schedule' },
     })
@@ -184,15 +193,12 @@ describe('meeting_schedule on gp-api agents', () => {
   // A hint can already point at a PMF Engine run, written before the switch
   // flipped. The gp-api run rewrites the description, and the stale pointer
   // would credit the schedule it replaced.
-  it('clears the PMF run pointer when an AgentRun writes over its hint', async () => {
-    const pmfRun = await service.prisma.agentRun.create({
+  it('clears the retired run pointer when an AgentRun writes over its hint', async () => {
+    const pmfRun = await service.prisma.experimentRun.create({
       data: {
-        manifest: {},
-        shapeHash: 'fixture',
-        input: {},
         organizationSlug: orgSlug,
-        agentName: 'meeting_schedule',
-        status: AgentRunStatus.completed,
+        experimentType: 'meeting_schedule',
+        status: 'COMPLETED',
         artifactBucket: 'schedule-bucket',
         artifactKey: 'schedule.json',
         params: { elected_office_id: electedOffice.id },
@@ -203,7 +209,7 @@ describe('meeting_schedule on gp-api agents', () => {
         electedOfficeId: electedOffice.id,
         type: MeetingResourceLocationType.SCHEDULE,
         description: 'https://www.burnsvillemn.gov/old-schedule',
-        experimentRunId: pmfRun.id,
+        experimentRunId: pmfRun.runId,
       },
     })
     scriptedModel()
@@ -222,7 +228,10 @@ describe('meeting_schedule on gp-api agents', () => {
       },
     )
     expect(hint.description).toBe(FOUND.discovered_schedule_location)
+    // The native schedule write passes no run id, so the retired pointer is
+    // cleared rather than carried onto a row the gp-api run now owns.
     expect(hint.experimentRunId).toBeNull()
+    expect(hint.agentRunId).toBeNull()
   })
 
   it('reads the schedule back from the AgentRun when that engine holds it', async () => {
@@ -285,10 +294,7 @@ describe('meeting_schedule on gp-api agents', () => {
       where: { id: electedOffice.id },
       data: { onboardingCompletedAt: new Date() },
     })
-    const briefingDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
-    spies.push(briefingDispatch)
+    const briefingDispatch = stubBriefingDispatch()
     // Daily, so a meeting always falls inside the 3-day imminence window
     // whatever day the suite runs.
     scriptedModel({ ...FOUND, rrule: 'FREQ=DAILY', human: 'Every day' })
@@ -296,17 +302,16 @@ describe('meeting_schedule on gp-api agents', () => {
     await dispatchSchedule()
     await service.jobs.settle()
 
-    expect(briefingDispatch.mock.calls.map((call) => call[0].type)).toEqual([
-      'meeting_briefing',
-    ])
+    expect(
+      briefingDispatch.mock.calls
+        .map((call) => call[0])
+        .filter((name) => name === 'meeting_briefing'),
+    ).toEqual(['meeting_briefing'])
   })
 
   it('chains no briefing for an office still in onboarding', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
-    const briefingDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
-    spies.push(briefingDispatch)
+    const briefingDispatch = stubBriefingDispatch()
     // Daily too, so the gate this case exercises is the onboarding one and not
     // an empty imminence window that would pass on most days for the wrong
     // reason.
@@ -315,33 +320,11 @@ describe('meeting_schedule on gp-api agents', () => {
     await dispatchSchedule()
     await service.jobs.settle()
 
-    expect(briefingDispatch).not.toHaveBeenCalled()
-  })
-
-  it('dispatches to the PMF Engine when the switch is off', async () => {
-    const pmfDispatch = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run-1' })
-    spies.push(pmfDispatch)
-
-    await dispatchSchedule()
-
-    expect(pmfDispatch).toHaveBeenCalledWith({
-      type: 'meeting_schedule',
-      organizationSlug: orgSlug,
-      clerkUserId: service.user.clerkId,
-      priority: 'HIGH',
-      params: {
-        elected_office_id: electedOffice.id,
-        state: 'MN',
-        office: 'Burnsville City Council Member',
-      },
-    })
     expect(
-      await service.prisma.agentRun.count({
-        where: { organizationSlug: orgSlug },
-      }),
-    ).toBe(0)
+      briefingDispatch.mock.calls.filter(
+        ([name]) => name === 'meeting_briefing',
+      ),
+    ).toHaveLength(0)
   })
 
   it('started no run the second time a schedule already exists for the org', async () => {
@@ -443,33 +426,19 @@ describe('the schedule the product serves', () => {
   const load = () =>
     service.app.get(MeetingBriefingsService).loadLatestScheduleForOrg(orgSlug)
 
-  const seedScheduleRow = async (runCreatedAt: Date) => {
-    const run = await service.prisma.agentRun.create({
-      data: {
-        manifest: {},
-        shapeHash: 'fixture',
-        input: {},
-        organizationSlug: orgSlug,
-        agentName: 'meeting_schedule',
-        status: AgentRunStatus.completed,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: `schedule-${orgSlug}.json`,
-        createdAt: runCreatedAt,
-      },
-    })
+  const seedScheduleRow = async () => {
     await service.prisma.meetingSchedule.create({
       data: {
         electedOfficeId: electedOffice.id,
         artifact: FOUND,
-        sourceRunId: run.id,
-        sourceRunCreatedAt: runCreatedAt,
+        sourceRunId: 'a-run-that-no-longer-exists',
+        sourceRunCreatedAt: new Date(),
       },
     })
-    return run
   }
 
-  it('serves the product row first during the rollout', async () => {
-    await seedScheduleRow(new Date())
+  it('serves the product row, reading no run table', async () => {
+    await seedScheduleRow()
     const experimentRunRead = vi.spyOn(
       service.prisma.experimentRun,
       'findFirst',
@@ -481,38 +450,15 @@ describe('the schedule the product serves', () => {
     const schedule = await load()
 
     expect(schedule).toEqual(FOUND)
-    expect(experimentRunRead).toHaveBeenCalled()
-    expect(agentRunRead).toHaveBeenCalled()
+    expect(experimentRunRead).not.toHaveBeenCalled()
+    expect(agentRunRead).not.toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
   })
 
-  // A PMF Engine run publishes to S3 and keeps only coordinates on its row, so
-  // an office whose schedule ran there is served only once its artifact is the
-  // product row. This is the backfilled state.
-  it('serves a schedule that only ever ran on the PMF Engine', async () => {
-    const run = await service.prisma.agentRun.create({
-      data: {
-        manifest: {},
-        shapeHash: 'fixture',
-        input: {},
-        organizationSlug: orgSlug,
-        agentName: 'meeting_schedule',
-        status: AgentRunStatus.completed,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: `pmf-${orgSlug}.json`,
-      },
-    })
-    await service.prisma.meetingSchedule.create({
-      data: {
-        electedOfficeId: electedOffice.id,
-        artifact: FOUND,
-        sourceRunId: run.id,
-        sourceRunCreatedAt: run.createdAt,
-      },
-    })
-    // The run is gone, with the engine it belonged to: the product row is the
-    // only place the schedule exists now.
-    await service.prisma.experimentRun.delete({ where: { id: run.id } })
+  // The row names the run that wrote it, and the run goes away with the engine
+  // that owned it: the artifact is the row's, so the row alone is enough.
+  it('serves a schedule whose run no longer exists', async () => {
+    await seedScheduleRow()
 
     expect(await load()).toEqual(FOUND)
   })
