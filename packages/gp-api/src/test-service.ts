@@ -373,7 +373,12 @@ export const useTestService = ({
     ElectionReadCacheInterceptor.clear()
     const reset = pendingReset
       .catch(() => undefined)
-      .then(() => resetDatabase(app.get(PrismaService), tables))
+      .then(() => {
+        // A handler the last test left running would otherwise keep its
+        // queue's only worker busy, and fail this test's settle() too.
+        if (jobs) app.get(JobsService).releaseRunningForTest()
+        return resetDatabase(app.get(PrismaService), tables)
+      })
     // Keep the chain itself settled, so one failed reset doesn't reject every
     // reset after it.
     pendingReset = reset.catch(() => undefined)
