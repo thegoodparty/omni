@@ -52,7 +52,8 @@ WHERE mb."id" = src."id"
 -- Seed each office's schedule row from its newest completed gp-api schedule
 -- run. Only a run whose artifact is on the run row can be copied here: the PMF
 -- Engine publishes to S3, which this migration cannot read, so an office whose
--- last schedule ran there is left to `scripts/backfill-meeting-schedules.ts`.
+-- last schedule ran there is left to the deploy backfill in
+-- `src/meetings/deploy/meetingScheduleBackfill.ts`.
 -- An office whose newest PMF run is newer than its newest gp-api run is left
 -- with no row at all, so the rollout fallback keeps serving the PMF schedule
 -- until the backfill copies it; seeding the older native run would hide it.

@@ -58,11 +58,13 @@ empty that office's meetings list and its briefings.
 
 ## Operational steps
 
-`scripts/backfill-meeting-schedules.ts --apply` runs in each environment after
-this release rolls out, before the next 07:00 UTC `meetingBriefingsDaily` run,
-so an office whose last schedule ran on the PMF Engine is not dropped from a
-cron. Dry-run first; it is idempotent. It is a one-shot, not a standing read
-path: nothing in the product reads a run table to find a schedule.
+`release.yml` runs the deploy backfill as a one-off ECS task before the Pulumi
+rollout in each environment, using this release's image. The task applies the
+additive migrations and then the backfill, so an office whose last schedule ran
+on the PMF Engine has its row before the new code starts. A `deploy_backfill`
+marker per release and an advisory lock make a repeated train a no-op, and an
+unreadable artifact fails the release job rather than leaving the office
+scheduleless. Nothing in the product reads a run table to find a schedule.
 
 ## Revisit if
 

@@ -1,29 +1,3 @@
-/**
- * Writes each office's meeting schedule to its product row.
- *
- * The schedule used to live only on the run that found it — gp-api's agents on
- * `agent_run.artifact`, the PMF Engine in S3 with the coordinates on
- * `experiment_run`. MeetingSchedule is the product's own copy, and the
- * migration that created it could only seed offices whose schedule last ran on
- * gp-api's engine, because a PMF Engine artifact is an S3 object a migration
- * cannot read. This is the other half.
- *
- * Idempotent: it upserts only a schedule newer than the row's, so a second run
- * writes nothing. Safe to re-run after either engine has finished more runs.
- *
- * MUST run with --apply immediately after this release rolls out in every
- * environment, before that environment's next 07:00 UTC briefing cron. The
- * schedule readers keep a temporary fallback to the old run tables until this
- * has run and the backfill PR is followed by the runtime PR, which deletes the
- * fallback; until then an office whose schedule ran on the PMF Engine kept its
- * schedule only because of that fallback.
- *
- * Usage (dry run by default, writes nothing):
- *   npx tsx scripts/backfill-meeting-schedules.ts
- *   npx tsx scripts/backfill-meeting-schedules.ts --apply
- */
-import 'dotenv/config'
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { isBefore } from 'date-fns'
 import { v7 as uuidv7 } from 'uuid'
 import {
@@ -31,11 +5,11 @@ import {
   ExperimentRunStatus,
   Prisma,
   PrismaClient,
-} from '../src/generated/prisma'
+} from '@/generated/prisma'
 import {
   type StoredMeetingSchedule,
   StoredMeetingScheduleSchema,
-} from '../src/meetings/meetingScheduleAgent/meetingSchedule.schema'
+} from '../meetingScheduleAgent/meetingSchedule.schema'
 
 const SCHEDULE_AGENT = 'meeting_schedule'
 
@@ -56,7 +30,6 @@ export type ArtifactReader = (
 ) => Promise<string | undefined>
 
 export type BackfillReport = {
-  apply: boolean
   offices: number
   noSchedule: number
   unreadable: Array<{ electedOfficeId: string; runId: string }>
@@ -164,21 +137,18 @@ const readArtifact = async (
   }
 }
 
-export const run = async (
+export const runMeetingScheduleBackfill = async (
   prisma: PrismaClient,
   read: ArtifactReader,
-  { apply }: { apply: boolean },
 ): Promise<BackfillReport> => {
   const report: BackfillReport = {
-    apply,
     offices: 0,
     noSchedule: 0,
     unreadable: [],
     upToDate: [],
     written: [],
   }
-  const officeCount = await prisma.electedOffice.count()
-  report.offices = officeCount
+  report.offices = await prisma.electedOffice.count()
 
   const offices = await prisma.electedOffice.findMany({
     select: { id: true, organizationSlug: true },
@@ -209,45 +179,32 @@ export const run = async (
       }
     }
     if (!winner) {
-      const [newest] = candidates
-      report.unreadable.push({
-        electedOfficeId: office.id,
-        runId: newest.runId,
-      })
+      const newest = candidates[0]
+      if (newest) {
+        report.unreadable.push({
+          electedOfficeId: office.id,
+          runId: newest.runId,
+        })
+      }
       continue
     }
 
-    const { source, artifact } = winner
-    const written = apply
-      ? await writeScheduleRow(prisma, source, artifact)
-      : !(await rowIsAtLeastAsNew(prisma, source))
-    if (!written) {
-      report.upToDate.push(office.id)
-      continue
-    }
-    report.written.push(office.id)
+    const written = await writeScheduleRow(
+      prisma,
+      winner.source,
+      winner.artifact,
+    )
+    if (written) report.written.push(office.id)
+    else report.upToDate.push(office.id)
   }
   return report
-}
-
-const rowIsAtLeastAsNew = async (
-  prisma: PrismaClient,
-  source: ScheduleSource,
-): Promise<boolean> => {
-  const existing = await prisma.meetingSchedule.findUnique({
-    where: { electedOfficeId: source.electedOfficeId },
-    select: { sourceRunCreatedAt: true },
-  })
-  return (
-    !!existing && !isBefore(existing.sourceRunCreatedAt, source.runCreatedAt)
-  )
 }
 
 /**
  * One statement, like the service's own write: the ordering comparison and the
  * write happen together, so a backfill running beside live traffic cannot
  * replace a row a newer run wrote between the two. Returns whether the row was
- * written (false means a newer one already held it).
+ * written (false means a newer or identical one already held it).
  */
 const writeScheduleRow = async (
   prisma: PrismaClient,
@@ -278,10 +235,9 @@ const writeScheduleRow = async (
 
 export const formatReport = (report: BackfillReport): string => {
   const lines = [
-    report.apply ? 'APPLY' : 'DRY RUN (nothing written)',
     `Offices: ${report.offices}`,
     `No schedule run on either engine: ${report.noSchedule}`,
-    `${report.apply ? 'Wrote' : 'Would write'} ${report.written.length} schedule(s)`,
+    `Wrote ${report.written.length} schedule(s)`,
     `Already current: ${report.upToDate.length}`,
     `Unreadable artifacts: ${report.unreadable.length}`,
   ]
@@ -289,47 +245,4 @@ export const formatReport = (report: BackfillReport): string => {
     lines.push(`  ${bad.electedOfficeId} (run ${bad.runId})`)
   }
   return lines.join('\n')
-}
-
-const s3Read =
-  (client: S3Client): ArtifactReader =>
-  async (bucket, key) => {
-    try {
-      const response = await client.send(
-        new GetObjectCommand({ Bucket: bucket, Key: key }),
-      )
-      return response.Body?.transformToString()
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        (error.name === 'NoSuchKey' || error.name === 'NotFound')
-      ) {
-        return undefined
-      }
-      throw error
-    }
-  }
-
-const main = async (): Promise<void> => {
-  const apply = process.argv.includes('--apply')
-  const prisma = new PrismaClient()
-  try {
-    const report = await run(prisma, s3Read(new S3Client({})), { apply })
-    process.stdout.write(`${formatReport(report)}\n`)
-  } finally {
-    await prisma.$disconnect()
-  }
-}
-
-// Only when invoked directly: under vitest this file is imported for its
-// exports and must not open a Prisma client.
-if (require.main === module) {
-  main().catch((error: unknown) => {
-    console.error(
-      `backfill-meeting-schedules failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    )
-    process.exit(1)
-  })
 }
