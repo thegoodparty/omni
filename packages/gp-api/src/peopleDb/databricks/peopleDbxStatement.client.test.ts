@@ -622,33 +622,93 @@ describe('PeopleDbxStatementClient', () => {
     // Each fetch is a round trip, and the poll loop sleeps 500ms between them;
     // fake timers drive both so the two sides of the ceiling are exact.
     const startPending = (state: string) => {
-      vi.useFakeTimers()
       fetchMock.mockResolvedValue(
         jsonResponse({ statement_id: 's1', status: { state } }),
       )
       return client.query(stmt('SELECT 1'))
     }
 
+    // The short ceiling is evidence-driven, so a test that wants it has to give
+    // the client the history it needs: watch the warehouse serve one statement,
+    // then stay silent past WAREHOUSE_SERVING_WINDOW_MS. That silence is also
+    // what the window is under test for -- remove it, or widen it so any
+    // earlier execution still counts, and the pending statement below survives
+    // to the full budget instead of failing in seconds.
+    const serveThenGoQuiet = async () => {
+      await client.query(stmt('SELECT 0'))
+      await vi.advanceTimersByTimeAsync(61_000)
+    }
+
     it.each(['PENDING', 'QUEUED'])(
-      'gives up in seconds while the state is still %s',
+      'gives up in seconds once the warehouse has gone quiet in %s',
       async (state) => {
+        vi.useFakeTimers()
+        await serveThenGoQuiet()
         const failure = startPending(state).then(
           () => null,
           (e: PeopleDbxWarehouseNotReadyError) => e,
         )
-        await vi.advanceTimersByTimeAsync(60_000)
+        await vi.advanceTimersByTimeAsync(70_000)
 
         const err = await failure
         expect(err).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
         expect(err?.state).toBe(state)
         // Seconds, not the whole budget: the caller answers 503 and the reader
-        // retries instead of watching a minute-long spinner.
+        // retries instead of watching a minute-long spinner. Advancing past the
+        // full budget is what makes this fail on a crisp assertion rather than
+        // a test timeout when the window is widened to keep the evidence fresh.
         expect(err?.elapsedMs).toBeLessThan(15_000)
         // Cancelling frees the queue behind a boot, so the next retry is not
         // waiting behind this statement too.
         expect(callsMatching('/cancel')).toHaveLength(1)
       },
     )
+
+    // The other direction, and the false 503 the review found: one task's idle
+    // minutes are not evidence about a warehouse the whole fleet shares. Prod
+    // runs 4 to 24 tasks and every deploy replaces them all, so a fresh process
+    // knows nothing -- and the release train's burst after that deploy queues
+    // reads for up to a minute without the warehouse being cold (ENG-11574).
+    // Failing such a read at 10s is a hard failure for work that would have
+    // run, and it pages. With no evidence the client keeps the full budget.
+    it('keeps the full budget for a queued statement it has no evidence about', async () => {
+      vi.useFakeTimers()
+      const startedAt = Date.now()
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(
+          Date.now() - startedAt >= 20_000
+            ? jsonResponse(succeeded([['1']]))
+            : jsonResponse({
+                statement_id: 's1',
+                status: { state: 'PENDING' },
+              }),
+        ),
+      )
+
+      const queued = client.query(stmt('SELECT 1'))
+      await vi.advanceTimersByTimeAsync(25_000)
+
+      expect((await queued).rows).toEqual([['1']])
+      expect(callsMatching('/cancel')).toHaveLength(0)
+    })
+
+    // Same absence of evidence, and the statement really is stuck. The answer
+    // is unchanged -- not-ready, because it never executed -- so a boot still
+    // answers the 503 that pages; only the wait is the full budget, which is
+    // the price of not guessing.
+    it('answers not-ready at the full budget when there is no evidence at all', async () => {
+      vi.useFakeTimers()
+      const failure = startPending('PENDING').then(
+        () => null,
+        (e: PeopleDbxWarehouseNotReadyError) => e,
+      )
+      await vi.advanceTimersByTimeAsync(70_000)
+
+      const err = await failure
+      expect(err).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
+      expect(err?.elapsedMs).toBeGreaterThanOrEqual(60_000)
+      expect(callsMatching('/cancel')).toHaveLength(1)
+    })
 
     // The other side of the change, and the one a wrong fix breaks: a query
     // that IS executing keeps the full 60s budget. The measured reads on this
@@ -746,7 +806,9 @@ describe('PeopleDbxStatementClient', () => {
       const failure = client
         .startCsvExport(stmt('SELECT 1'))
         .catch((err: PeopleDbxWarehouseNotReadyError) => err)
-      await vi.advanceTimersByTimeAsync(60_000)
+      // No prior execution, so this export gets the full budget before it is
+      // answered not-ready: the short ceiling needs evidence (evidenceSaysCold).
+      await vi.advanceTimersByTimeAsync(70_000)
 
       expect(await failure).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
     })

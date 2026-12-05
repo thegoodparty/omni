@@ -223,27 +223,47 @@ degrading to a second answer.
 one fires is what the caller is told:
 
 - **10s (`EXECUTION_START_CEILING_MS`) while the API still reports `PENDING` or
-  `QUEUED` and the warehouse is not serving.** That state means the warehouse
-  has not begun executing the statement: it is starting from a cold stop, or
-  every cluster is busy. `PeopleDbxWarehouseNotReadyError`, and the caller
-  answers 503 with `VOTER_DATA_STARTING` so the advice is "try again in a
-  moment". The submit's `wait_timeout` is 5s for the same reason -- the long
-  poll is not where this wait is bounded. An agent read (`agentRead`) keeps the
-  longer 20s wait with `on_wait_timeout: CANCEL`, because that path is bounded
-  end to end by its own caller and deadline signals, so the warehouse
+  `QUEUED`, once this process has evidence the warehouse stopped serving.** That
+  state means the warehouse has not begun executing the statement: it is
+  starting from a cold stop, or every cluster is busy. `PeopleDbxWarehouseNotReadyError`,
+  and the caller answers 503 with `VOTER_DATA_STARTING` so the advice is "try
+  again in a moment". The submit's `wait_timeout` is 5s for the same reason --
+  the long poll is not where this wait is bounded. An agent read (`agentRead`)
+  keeps the longer 20s wait with `on_wait_timeout: CANCEL`, because that path is
+  bounded end to end by its own caller and deadline signals, so the warehouse
   cancelling the statement is what ends it there.
-- **60s (`STATEMENT_TIMEOUT_MS`) once the state is `RUNNING`**, which is a
-  genuinely slow read. `PeopleDbxTimeoutError`, and the caller answers 504 with
-  `VOTER_QUERY_TIMEOUT`: narrow the audience.
+- **60s (`STATEMENT_TIMEOUT_MS`)**, which is a genuinely slow read.
+  `PeopleDbxTimeoutError`, and the caller answers 504 with `VOTER_QUERY_TIMEOUT`:
+  narrow the audience. A statement that never executed at all takes this
+  ceiling too and is still answered `PeopleDbxWarehouseNotReadyError`, not a
+  timeout: which ceiling ran out says how long the read waited, never what it
+  is told. A statement that never started is not ready, however long the wait.
 
 The two states are indistinguishable in the statement status and need opposite
 answers: a boot has no compute to give, while a queued statement on a busy
 warehouse is about to run and has historically waited up to a minute for it
-(ENG-11574). The client separates them by evidence it already has: it records
-when this process last saw a statement execute, and a pending statement only
-takes the short ceiling when nothing has executed in the last
-`WAREHOUSE_SERVING_WINDOW_MS` (60s). A booting warehouse cannot fake that
-evidence, because nothing runs while it starts; a serving one keeps it fresh.
+(ENG-11574). The client separates them with the only evidence available, a
+record of when this process last watched a statement execute, and it reads that
+record one way only: a recent execution buys the full budget, and its absence
+proves nothing.
+
+That asymmetry is the point (`evidenceSaysCold`). The record is one task's
+witness of a warehouse every task shares -- prod runs 4 to 24 of them, every
+deploy replaces them all, and a task with no voter traffic for longer than
+`WAREHOUSE_SERVING_WINDOW_MS` (60s) loses it too. Treating that silence as
+"cold" fails a statement that is merely queued behind a warm warehouse's burst,
+which is a hard failure plus a page for a read that would have run. So the
+short ceiling needs the process to have seen the warehouse serve and then go
+quiet for the window, which is what a warehouse that _stopped_ looks like from
+one task. With no such observation the full budget applies: a fresh process
+after a deploy waits the minute and is answered 503 if the warehouse never
+started the statement, rather than being failed in six seconds on a guess. The
+one case this cannot rule out is a task that has itself gone quiet for longer
+than the window while the warehouse is busy with another task's reads; closing
+that needs a last-executed timestamp shared across tasks, which needs a shared
+store gp-api does not have (no Redis, and a Postgres row would join the
+deploy's CDC publication for a 60s heartbeat).
+
 There is no warehouse-state API to ask instead -- `CAN MONITOR` is not granted
 to the service principal.
 

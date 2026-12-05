@@ -28,7 +28,8 @@ const STATEMENT_TIMEOUT_MS = 60_000
 // half of a page's budget before the first poll could even look.
 const SUBMIT_WAIT_TIMEOUT = '5s'
 
-// How long a statement may sit unexecuted before the read gives up.
+// How long a statement may sit unexecuted before the read gives up, once the
+// client has evidence that the warehouse is not serving.
 //
 // The API answers PENDING (QUEUED on some warehouse versions) while a
 // statement waits for compute and RUNNING once the warehouse begins executing
@@ -56,6 +57,10 @@ const NOT_EXECUTING_STATES = new Set(['PENDING', 'QUEUED'])
 // starts -- so this marker is what separates them without a warehouse API the
 // service principal is not granted (CAN MONITOR is denied: the analysis could
 // not read the endpoint's own state either).
+//
+// It only ever argues one way. Recent execution buys the full budget; the
+// absence of it is not evidence of a boot, because one task's idle minutes say
+// nothing about a warehouse the whole fleet shares (`evidenceSaysCold`).
 const WAREHOUSE_SERVING_WINDOW_MS = 60_000
 
 // The API's hard ceiling on the statement field, measured against it directly:
@@ -261,7 +266,9 @@ export class PeopleDbxStatementClient {
 
   // When this process last saw the warehouse execute a statement. Refreshed by
   // any statement that reaches RUNNING or SUCCEEDED, so a warehouse that is
-  // serving keeps it current and a booting one lets it go stale.
+  // serving keeps it current and a booting one lets it go stale. 0 means this
+  // process has never seen the warehouse serve anything, which is not evidence
+  // of a boot: see evidenceSaysCold.
   private lastExecutionAt = 0
 
   // The token fetch in flight, if any. Without this, concurrent callers that
@@ -570,14 +577,22 @@ export class PeopleDbxStatementClient {
       if (
         !executing &&
         elapsed > EXECUTION_START_CEILING_MS &&
-        !this.servedSince(startedAt)
+        this.evidenceSaysCold(startedAt)
       ) {
         this.cancel(config, current.statement_id)
         throw new PeopleDbxWarehouseNotReadyError(current.status.state, elapsed)
       }
       if (elapsed > STATEMENT_TIMEOUT_MS) {
         this.cancel(config, current.statement_id, agentRead)
-        throw new PeopleDbxTimeoutError(elapsed)
+        // Which ceiling ran out decides how long the read waited, not what it
+        // is told: a statement the warehouse never started is not-ready
+        // however long the wait was, and one it did start is slow. A process
+        // with no evidence waits the full budget (evidenceSaysCold), so this
+        // branch is what answers a boot there -- 503, not a 504 that would
+        // read as one oversized filter.
+        throw executing
+          ? new PeopleDbxTimeoutError(elapsed)
+          : new PeopleDbxWarehouseNotReadyError(current.status.state, elapsed)
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
       if (!current.statement_id) {
@@ -606,6 +621,27 @@ export class PeopleDbxStatementClient {
 
   private servedSince(when: number): boolean {
     return this.lastExecutionAt >= when - WAREHOUSE_SERVING_WINDOW_MS
+  }
+
+  // True only on evidence, never on its absence.
+  //
+  // `lastExecutionAt` is one task's witness of a warehouse every task shares,
+  // and prod runs 4 to 24 of them, all of them replaced by a deploy. A process
+  // that has just started, and one that has served no read for longer than the
+  // window, therefore know nothing about the warehouse -- and knowing nothing
+  // is not the same as knowing it is cold. Failing a queued statement on that
+  // gap is a hard failure for a read that would have run (ENG-11574 measured
+  // those queue waits at up to a minute), and it pages, because a cold-start
+  // 503 is an operator's signal (AGENTS.md, "Two ceilings").
+  //
+  // So the short ceiling needs the process to have watched the warehouse serve
+  // and then go silent, which is the signature of a warehouse that stopped
+  // rather than one that is busy. With no such observation, `awaitCompletion`
+  // keeps the full budget and only the wait is longer: the answer a boot gets
+  // is unchanged, because the full-budget branch classifies by whether the
+  // statement ever executed.
+  private evidenceSaysCold(when: number): boolean {
+    return this.lastExecutionAt > 0 && !this.servedSince(when)
   }
 
   // Fire-and-forget: an abandoned statement keeps the warehouse busy, but a
