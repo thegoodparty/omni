@@ -682,9 +682,9 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     // Loose lookup: this service is provided in CampaignsModule, which does
     // not import AgentsModule, so a strict lookup only searches a module that
     // cannot hold it and throws.
-    await this.moduleRef.get(AgentsService, { strict: false }).run(
-      CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-      {
+    await this.moduleRef
+      .get(AgentsService, { strict: false })
+      .run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, {
         organizationSlug,
         raceId: params.race_id,
         userFullName: params.user_full_name,
@@ -695,8 +695,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
         city: params.city,
         campaignPlan: params.campaign_plan,
         campaignStory: params.campaign_story,
-      },
-    )
+      })
   }
 
   // Manual generation override for non-prod (see the controller's env gate).

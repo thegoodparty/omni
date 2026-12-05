@@ -113,12 +113,11 @@ const agentRunsFor = async (
   })
 
   return runs.flatMap((run) => {
-    const phase =
-      IN_FLIGHT_STATUSES.includes(run.status)
-        ? ('in_flight' as const)
-        : run.status === AgentRunStatus.completed
-          ? ('completed' as const)
-          : ('failed' as const)
+    const phase = IN_FLIGHT_STATUSES.includes(run.status)
+      ? ('in_flight' as const)
+      : run.status === AgentRunStatus.completed
+        ? ('completed' as const)
+        : ('failed' as const)
     return [
       {
         organizationSlug: run.organizationSlug,

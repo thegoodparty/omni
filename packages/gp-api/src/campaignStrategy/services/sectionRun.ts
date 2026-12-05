@@ -38,10 +38,7 @@ const SECTION_STATUS: Record<AgentRunStatus, SectionRunStatus> = {
 // id that nothing points the plan at, so nothing the plan waits on will ever
 // land. Leaving that in flight would hang the plan generating forever, and it
 // must read as re-dispatchable.
-const IN_FLIGHT_STATUSES: readonly SectionRunStatus[] = [
-  'queued',
-  'running',
-]
+const IN_FLIGHT_STATUSES: readonly SectionRunStatus[] = ['queued', 'running']
 
 export const sectionRunIsInFlight = (run: SectionRun): boolean =>
   IN_FLIGHT_STATUSES.includes(run.status)

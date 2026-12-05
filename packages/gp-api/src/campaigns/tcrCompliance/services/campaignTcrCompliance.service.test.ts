@@ -1194,9 +1194,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     const provisionOrder =
       mockWebsites.ensureCompliancePublishableWebsite.mock
         .invocationCallOrder[0]
-    const dispatchOrder = firstOrThrow(
-      mockAgents.run.mock.invocationCallOrder,
-    )
+    const dispatchOrder = firstOrThrow(mockAgents.run.mock.invocationCallOrder)
     expect(provisionOrder).toBeLessThan(dispatchOrder)
   })
 
@@ -1210,7 +1208,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(claimCallOrder).toBeLessThan(dispatchCallOrder)
   })
 
-  it('dispatches a compliance_setup run with the agent\'s own input', async () => {
+  it("dispatches a compliance_setup run with the agent's own input", async () => {
     await service.handleAgenticKickoff(kickoff)
 
     expect(mockAgents.run).toHaveBeenCalledWith(
@@ -1286,8 +1284,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   )
 
   it.each([AgentRunStatus.failed, AgentRunStatus.superseded])(
-    'retakes through the kickoff when claim fails and ' +
-      'existing run is %s',
+    'retakes through the kickoff when claim fails and ' + 'existing run is %s',
     async (status) => {
       const recordWithRun = {
         ...tcrRecord,
@@ -1528,7 +1525,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockModel.update).not.toHaveBeenCalled()
   })
 
-  it("starts the agent with its own input shape", async () => {
+  it('starts the agent with its own input shape', async () => {
     await service.handleAgenticKickoff(kickoff)
 
     expect(mockAgents.run).toHaveBeenCalledExactlyOnceWith(

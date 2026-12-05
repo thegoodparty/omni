@@ -136,7 +136,8 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
   const write = (
     run: { id: string; organizationSlug: string },
     output: FindExistingOrdinancesOutput,
-  ) => persist().onAgentArtifact({ runId: run.id, organizationSlug: ORG }, output)
+  ) =>
+    persist().onAgentArtifact({ runId: run.id, organizationSlug: ORG }, output)
 
   it('writes the record with the agent run as its provenance and no S3 pointer', async () => {
     const run = await seedAgentRun({ id: 'agent-run-persist-1' })

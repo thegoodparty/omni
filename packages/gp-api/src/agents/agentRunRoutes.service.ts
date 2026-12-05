@@ -9,7 +9,12 @@ import { z } from 'zod'
 import { AGENTS } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import type { AgentDefinition } from '@/agents/defineAgent'
-import { AgentRunStatus, type Organization, type Prisma, type User } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  type Organization,
+  type Prisma,
+  type User,
+} from '@/generated/prisma'
 import {
   OrganizationMembershipService,
   type ResolvedOrganizationRole,

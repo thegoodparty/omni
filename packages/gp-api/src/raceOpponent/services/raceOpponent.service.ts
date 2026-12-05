@@ -445,25 +445,21 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
 
     const candidatePlatform = await this.buildCandidatePlatform(campaign.id)
     const raceContext = await this.buildRaceContext(campaign)
-    await this.dispatchChain(
-      RACE_OPPONENT_SUMMARY,
-      campaign.organizationSlug,
-      {
-        organizationSlug: campaign.organizationSlug,
-        opponents: opponents.map((opponent) => ({
-          opponentName: opponent.opponent_name,
-          sources: opponent.sources.map((source) => ({
-            sourceType: source.source_type,
-            sourceUrl: source.source_url,
-            text: source.text,
-          })),
+    await this.dispatchChain(RACE_OPPONENT_SUMMARY, campaign.organizationSlug, {
+      organizationSlug: campaign.organizationSlug,
+      opponents: opponents.map((opponent) => ({
+        opponentName: opponent.opponent_name,
+        sources: opponent.sources.map((source) => ({
+          sourceType: source.source_type,
+          sourceUrl: source.source_url,
+          text: source.text,
         })),
-        ...(candidatePlatform ? { candidatePlatform } : {}),
-        raceContext,
-        // The model writes the artifact, so the run states its own date.
-        today: format(new Date(), 'yyyy-MM-dd'),
-      },
-    )
+      })),
+      ...(candidatePlatform ? { candidatePlatform } : {}),
+      raceContext,
+      // The model writes the artifact, so the run states its own date.
+      today: format(new Date(), 'yyyy-MM-dd'),
+    })
   }
 
   // Re-chain a summary when a collection newer than the just-finished summary
@@ -522,25 +518,21 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     const candidatePlatform = await this.buildCandidatePlatform(campaign.id)
     const raceContext = await this.buildRaceContext(campaign)
 
-    await this.dispatchChain(
-      RACE_OPPONENT_ACTIONS,
-      campaign.organizationSlug,
-      {
-        organizationSlug: campaign.organizationSlug,
-        opponents: opponents.map((opponent) => ({
-          opponentName: opponent.opponent_name,
-          threatTier: opponent.threat_tier,
-          overviewText: opponent.overview_text,
-          backgroundText: opponent.background_text,
-          issuesThatMatter: opponent.issues_that_matter,
-        })),
-        ...(candidatePlatform ? { candidatePlatform } : {}),
-        raceContext,
-        // The model writes the artifact, so the run states its own date. Same
-        // reason the opportunities dispatcher passes one.
-        today: format(new Date(), 'yyyy-MM-dd'),
-      },
-    )
+    await this.dispatchChain(RACE_OPPONENT_ACTIONS, campaign.organizationSlug, {
+      organizationSlug: campaign.organizationSlug,
+      opponents: opponents.map((opponent) => ({
+        opponentName: opponent.opponent_name,
+        threatTier: opponent.threat_tier,
+        overviewText: opponent.overview_text,
+        backgroundText: opponent.background_text,
+        issuesThatMatter: opponent.issues_that_matter,
+      })),
+      ...(candidatePlatform ? { candidatePlatform } : {}),
+      raceContext,
+      // The model writes the artifact, so the run states its own date. Same
+      // reason the opportunities dispatcher passes one.
+      today: format(new Date(), 'yyyy-MM-dd'),
+    })
   }
 
   // Re-chain an actions run when a summary newer than the just-finished
@@ -1058,8 +1050,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
 
     // The discovery run is an opposition_research run, read by the id the plan
     // holds.
-    const discovery =
-      await this.campaignStrategy.sectionRunFor(plan.oppositionRunId)
+    const discovery = await this.campaignStrategy.sectionRunFor(
+      plan.oppositionRunId,
+    )
     if (!discovery) return 'idle'
     if (discovery.status === 'failed') return 'failed'
     // The same in-flight rule the plan dispatcher uses, not a status list of its
@@ -1133,4 +1126,3 @@ const capActionsText = (text: string): string =>
 // The summary agent's input contract, checked before dispatch: one persisted
 // row that cannot meet it would fail the whole run.
 const SUMMARY_SOURCE_URL = /^https?:\/\//
-

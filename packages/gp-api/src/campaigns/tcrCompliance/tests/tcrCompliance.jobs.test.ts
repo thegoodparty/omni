@@ -276,9 +276,7 @@ describe('agenticComplianceKickoff', () => {
       'getContentForCampaign',
     ).mockResolvedValue(publishableContent)
     // Back to the real run, which a test may have stubbed.
-    dispatchRun = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockReset()
+    dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run').mockReset()
   })
 
   const submission = {

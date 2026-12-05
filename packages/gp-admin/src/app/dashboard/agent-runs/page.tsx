@@ -5,7 +5,7 @@ import AgentRunsPage from './components/AgentRunsPage'
 
 export const metadata: Metadata = {
   title: 'Agent Runs | GP Admin',
-  description: 'Browse the retired agent engine\'s run history',
+  description: "Browse the retired agent engine's run history",
 }
 
 export default function Page() {

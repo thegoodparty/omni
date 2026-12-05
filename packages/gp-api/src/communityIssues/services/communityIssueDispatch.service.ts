@@ -179,11 +179,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         continue
       }
 
-      await this.startRun(
-        electedOffice.organizationSlug,
-        experimentType,
-        ctx,
-      )
+      await this.startRun(electedOffice.organizationSlug, experimentType, ctx)
     }
   }
 

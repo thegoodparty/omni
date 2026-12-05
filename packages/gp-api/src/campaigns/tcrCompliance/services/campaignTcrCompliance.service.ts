@@ -2391,19 +2391,42 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // pointer names a run the retired engine wrote can never satisfy that —
     // the run is gone and cannot act on the record again — so the kickoff
     // would skip every time and the record could never be resubmitted. Clear
-    // it here and let the retake decide normally: its newest-run gate still
-    // refuses to re-buy work a successor already finished, and its live-run
-    // gate still skips a run of this agent already in flight.
+    // it here only after the newest native run has had the same say a failed
+    // native predecessor gets: a completed successor means the work already
+    // landed, and a live successor still owns it.
+    let isRecovery = false
     if (record.agenticRunId) {
       const existingRun = await this.findComplianceSetupRunById(
         record.agenticRunId,
       )
       if (!existingRun) {
+        const latestRun = await this.findLatestComplianceSetupRun({
+          organizationSlug: campaign.organizationSlug,
+          campaignId,
+        })
+        if (latestRun?.stage === 'completed') {
+          this.logger.info(
+            { tcrComplianceId, runId: latestRun.runId },
+            '[TCR Compliance] A successor run already completed for this ' +
+              'campaign; not re-dispatching the retired predecessor',
+          )
+          return
+        }
+        if (latestRun?.stage === 'live') {
+          this.logger.info(
+            { tcrComplianceId, liveRunId: latestRun.runId },
+            '[TCR Compliance] A live successor run owns this campaign; ' +
+              'not retaking the retired predecessor',
+          )
+          return
+        }
         await this.model.updateMany({
           where: { id: tcrComplianceId, agenticRunId: record.agenticRunId },
           data: { agenticRunId: null },
         })
         record.agenticRunId = null
+        isRecovery =
+          latestRun?.stage === 'failed' || latestRun?.stage === 'superseded'
       }
     }
 
@@ -2413,7 +2436,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // is keyed by agenticRunId being null (no successful dispatch yet) and
     // either no in-flight claim or a stale one past TTL. Staff retries take
     // the same claim with `requireNoRun: false`.
-    let isRecovery = false
     const { claimed, claimTimestamp } =
       await this.claimComplianceSetupDispatch(tcrComplianceId)
     const claimStaleBefore = subMinutes(
@@ -2798,9 +2820,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       where: { id: runId },
       select: { id: true, status: true },
     })
-    return run
-      ? { runId: run.id, stage: AGENT_RUN_STAGE[run.status] }
-      : null
+    return run ? { runId: run.id, stage: AGENT_RUN_STAGE[run.status] } : null
   }
 
   async delete(id: string) {

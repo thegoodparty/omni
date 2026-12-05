@@ -90,7 +90,8 @@ const track = <T extends { mockRestore: () => void }>(spy: T): T => {
   restorables.push(spy)
   return spy
 }
-const spyAgentsRun = () => track(vi.spyOn(service.app.get(AgentsService), 'run'))
+const spyAgentsRun = () =>
+  track(vi.spyOn(service.app.get(AgentsService), 'run'))
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -640,7 +641,6 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     // But NOT off the run's own COMPLETED, which the consumer writes before it
     // persists the findings. Settling there sees `completed` with no findings and
     // opens the opponent gate on an empty report.
-
 
     it('leaves an in-flight run in flight', async () => {
       const campaign = await seedCampaign({ isPro: true })

@@ -440,7 +440,6 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     expect(after.attempts).toBe(0)
   })
 
-
   it('does nothing when automation is disabled', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'false')
     const campaign = await seedCampaign()

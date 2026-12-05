@@ -54,9 +54,10 @@ const makeService = () => {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     organization: {
-      findUnique: vi
-        .fn()
-        .mockResolvedValue({ owner: { email: 'jane@example.com' }, testModeCreatedAt: null }),
+      findUnique: vi.fn().mockResolvedValue({
+        owner: { email: 'jane@example.com' },
+        testModeCreatedAt: null,
+      }),
     },
     $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -462,9 +463,7 @@ describe('CampaignTrackerTasksService.bootstrapForCampaign', () => {
     })
     expect(h.prisma.campaignTrackerTask.createMany).toHaveBeenCalled()
     expect(h.agents.run).toHaveBeenCalledTimes(1)
-    expect(
-      firstOrThrow(h.agents.run.mock.calls)[1].mode,
-    ).toBe('initial')
+    expect(firstOrThrow(h.agents.run.mock.calls)[1].mode).toBe('initial')
   })
 
   it('no-ops when the bootstrap flag is already claimed (concurrent completion)', async () => {
@@ -1168,7 +1167,7 @@ describe('CampaignTrackerTasksService append against the database', () => {
   })
 
   // A generation lands once, from the run's own artifact.
-  it('writes the artifact\'s rows for the campaign', async () => {
+  it("writes the artifact's rows for the campaign", async () => {
     const campaign = await seedCampaign()
     const tracker = db.app.get(CampaignTrackerTasksService)
 
@@ -1192,7 +1191,10 @@ describe('CampaignTrackerTasksService append against the database', () => {
 
     await db.app
       .get(CampaignTrackerTasksService)
-      .onTrackerArtifact(nativeRun(campaign.organizationSlug ?? '', runId), DB_ARTIFACT)
+      .onTrackerArtifact(
+        nativeRun(campaign.organizationSlug ?? '', runId),
+        DB_ARTIFACT,
+      )
 
     const rows = await dynamicRows(campaign.id)
     expect(rows).toHaveLength(2)
@@ -1252,7 +1254,10 @@ describe('CampaignTrackerTasksService append against the database', () => {
 
     await db.app
       .get(CampaignTrackerTasksService)
-      .onTrackerArtifact(nativeRun(campaign.organizationSlug ?? '', runId), DB_ARTIFACT)
+      .onTrackerArtifact(
+        nativeRun(campaign.organizationSlug ?? '', runId),
+        DB_ARTIFACT,
+      )
 
     expect(await dynamicRows(campaign.id)).toHaveLength(1)
   })

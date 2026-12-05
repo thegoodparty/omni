@@ -191,7 +191,6 @@ describe('GET /v1/community-issues', () => {
 })
 
 describe('GET /v1/community-issues — trending refresh on the gp-api engine', () => {
-  beforeEach(() => {})
   afterEach(() => {
     vi.unstubAllEnvs()
   })
@@ -286,7 +285,6 @@ describe('GET /v1/community-issues — trending refresh on the gp-api engine', (
 })
 
 describe('GET /v1/community-issues — top_community refresh on the gp-api engine', () => {
-  beforeEach(() => {})
   afterEach(() => {
     vi.unstubAllEnvs()
   })

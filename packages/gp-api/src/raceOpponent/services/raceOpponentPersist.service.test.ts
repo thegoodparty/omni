@@ -87,8 +87,7 @@ describe('RaceOpponentPersistService haystaq persistence', () => {
 
   const persistCards = async (
     actions: RaceOpponentActionsOutput['actions'],
-    haystaqStatus: RaceOpponentActionsOutput['haystaq_status'] =
-      'district_scoped',
+    haystaqStatus: RaceOpponentActionsOutput['haystaq_status'] = 'district_scoped',
   ) => {
     const run = await service.prisma.agentRun.create({
       data: {

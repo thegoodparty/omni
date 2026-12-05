@@ -494,7 +494,9 @@ export class MeetingBriefingsService extends createPrismaBase(
       orderBy: { createdAt: Prisma.SortOrder.desc },
       select: { input: true },
     })
-    return run ? { meetingDate: readStringField(run.input, 'meetingDate') } : null
+    return run
+      ? { meetingDate: readStringField(run.input, 'meetingDate') }
+      : null
   }
 
   private async loadLocationHint(

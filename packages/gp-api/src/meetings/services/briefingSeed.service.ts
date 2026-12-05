@@ -45,7 +45,10 @@ const seededRunData = (args: {
     shapeHash: manifestShapeHash(manifest),
     // The artifact key is this seed's own signature: it is how a later re-seed
     // tells a run it minted from a real agent's.
-    input: { organizationSlug: args.organizationSlug, artifactKey: args.artifactKey },
+    input: {
+      organizationSlug: args.organizationSlug,
+      artifactKey: args.artifactKey,
+    },
     artifact: args.artifact,
     finishedAt: new Date(),
   }

@@ -610,9 +610,7 @@ export class CampaignStrategyService extends createPrismaBase(
 
   // One section's run, for a reader outside this service (the race-opponent
   // page's discovery status).
-  sectionRunFor(
-    runId: string | null,
-  ): Promise<SectionRun | null> {
+  sectionRunFor(runId: string | null): Promise<SectionRun | null> {
     return sectionRunFrom(this.client, runId)
   }
 

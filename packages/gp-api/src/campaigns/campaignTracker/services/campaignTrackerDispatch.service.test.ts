@@ -117,10 +117,7 @@ describe('the campaignTrackerWeekly schedule', () => {
       input: { organizationSlug },
     })
     await service.prisma.agentRun.create({
-      data: runData(
-        covered.organizationSlug ?? '',
-        AgentRunStatus.completed,
-      ),
+      data: runData(covered.organizationSlug ?? '', AgentRunStatus.completed),
     })
     await service.prisma.agentRun.create({
       data: runData(failed.organizationSlug ?? '', AgentRunStatus.failed),

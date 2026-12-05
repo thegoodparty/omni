@@ -13,9 +13,7 @@ import {
   RaceOpponentThreatTierSchema,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import {
-  RaceOpponentSourceType,
-} from '@/generated/prisma'
+import { RaceOpponentSourceType } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import {
   RACE_OPPONENT_ACTIONS,

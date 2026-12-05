@@ -189,7 +189,10 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     // Both campaign-plan agents run, and so does the tracker the plan's
     // completion bootstraps, so name the section rather than taking the first.
     const run = await service.prisma.agentRun.findFirstOrThrow({
-      where: { organizationSlug: orgSlug, agentName: 'opportunities_and_challenges' },
+      where: {
+        organizationSlug: orgSlug,
+        agentName: 'opportunities_and_challenges',
+      },
     })
     expect(run.agentName).toBe('opportunities_and_challenges')
     expect(run.status).toBe(AgentRunStatus.completed)
@@ -260,7 +263,10 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     await service.jobs.settle()
 
     const run = await service.prisma.agentRun.findFirstOrThrow({
-      where: { organizationSlug: orgSlug, agentName: 'opportunities_and_challenges' },
+      where: {
+        organizationSlug: orgSlug,
+        agentName: 'opportunities_and_challenges',
+      },
     })
     const persisted = await plan()
     const rows = () =>

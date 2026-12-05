@@ -124,7 +124,6 @@ const stubRaceContext = (candidates: string[]) =>
       })),
     } satisfies ElectionRaceContext)
 
-
 type ReachabilitySeam = { checkReachable(url: string): Promise<Date | null> }
 const stubReachability = () =>
   vi

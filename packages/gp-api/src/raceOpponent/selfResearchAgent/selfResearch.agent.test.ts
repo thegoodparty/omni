@@ -10,10 +10,7 @@ import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
-import {
-  AgentRunStatus,
-  RaceOpponentResearchStatus,
-} from '@/generated/prisma'
+import { AgentRunStatus, RaceOpponentResearchStatus } from '@/generated/prisma'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/raceOpponentResearchPersist.service'

@@ -409,7 +409,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     })
   })
 
-  it('releases the claim when a live ExperimentRun owns it', async () => {
+  it('does not let a retired PMF run own the campaign', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
     await seedExperimentRun(
       campaign.organizationSlug,
@@ -419,12 +419,14 @@ describe('compliance_setup cross-engine ownership gate', () => {
 
     await complianceService().handleAgenticKickoff(kickoff)
 
-    await assertNoDuplicateDispatch({
-      campaign,
-      record,
-      expectedAgentRuns: 0,
-      expectedExperimentRuns: 1,
-    })
+    const native = await service.prisma.agentRun.findFirstOrThrow()
+    expect(await service.prisma.experimentRun.count()).toBe(1)
+    const jobs = await agentRunJobs()
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]?.data).toEqual({ runId: native.id })
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBe(native.id)
+    expect(after.agenticDispatchAttemptedAt).not.toBeNull()
   })
 
   it('ignores live runs for another campaign or another agent', async () => {

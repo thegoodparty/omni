@@ -926,11 +926,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     expect(dispatchRun).not.toHaveBeenCalled()
   })
 
-
-
-
-
-
   it('returns websiteUrl null when the opponent has no collected opponent_website row', async () => {
     await seedCollectedRow({
       sourceType: 'ballotpedia',
@@ -983,7 +978,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     expect(opponent.summary.issuesThatMatter).toBeUndefined()
     expect(result.data.fieldAnalysis).toBeNull()
   })
-
 
   it('read endpoint returns summary null + raw items when no summary row exists', async () => {
     await seedCollectedRow()
@@ -1071,12 +1065,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     expect(opponent.summary.overview.text).toBe('who they are')
   })
 
-
-
-
-
-
-
   const seedStaleCard = () =>
     service.prisma.raceOpponentStandoutAction.create({
       data: {
@@ -1089,8 +1077,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
         runId: 'actions-stale',
       },
     })
-
-
 
   const seedWebsite = (about: PrismaJson.WebsiteContent['about']) =>
     service.prisma.website.create({
@@ -1555,8 +1541,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     expect(input.candidatePlatform).toBeUndefined()
   })
 
-
-
   const seedTieredSummary = (name: string, threatTier: string | null) =>
     service.prisma.raceOpponentSummary.create({
       data: {
@@ -1632,7 +1616,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
   // ENG-10646: race_opponent_actions chains off a completed summary the same
   // way the summary chains off a completed collection.
-
 
   it('dispatchActions omits the flat district params entirely when resolution returns null', async () => {
     await seedTieredSummary(JANE, 'watch_closely')
@@ -1810,8 +1793,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     expect(result.status).toBe(200)
     expect(result.data.collectionStatus).toBe('completed')
   })
-
-
 })
 
 // ENG-10647: the actions artifact persists into race_opponent_standout_action

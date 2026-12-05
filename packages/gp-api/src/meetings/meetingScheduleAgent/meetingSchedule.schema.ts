@@ -77,6 +77,15 @@ const StoredScheduleSourceSchema = z
   .object({ url: z.string(), note: z.string() })
   .passthrough()
 
+const isRealTimeZone = (timeZone: string): boolean => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const isUsableFoundSchedule = (schedule: {
   rrule: string
   time: string
@@ -84,7 +93,7 @@ export const isUsableFoundSchedule = (schedule: {
 }): boolean =>
   /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
-  /^[A-Za-z]+(\/[A-Za-z_]+)+$/.test(schedule.timezone)
+  isRealTimeZone(schedule.timezone)
 
 export const StoredMeetingScheduleSchema = z
   .object({
