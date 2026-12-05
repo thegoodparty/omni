@@ -37,6 +37,7 @@ import { differenceInCalendarDays, isBefore } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { rrulestr } from 'rrule'
+import { v7 as uuidv7 } from 'uuid'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 import { JobsService } from '@/jobs/jobs.service'
@@ -308,10 +309,10 @@ type MeetingPlan = {
 
 export type BriefingDispatchOutcome = {
   dispatched: boolean
-  // A meeting_briefing run for this office is QUEUED/RUNNING/AWAITING_RESUME
-  // — either just dispatched by this call or already in flight from an
-  // earlier one. The caller (on-demand endpoint) uses this to decide whether
-  // to show a "generating your briefing" banner.
+  // A meeting_briefing run for this office is queued or running — either just
+  // dispatched by this call or already in flight from an earlier one. The
+  // caller (on-demand endpoint) uses this to decide whether to show a
+  // "generating your briefing" banner.
   inFlight: boolean
   meetingDate: string | null
 }
@@ -341,9 +342,8 @@ export class MeetingBriefingsService extends createPrismaBase(
   async loadLatestScheduleForOrg(
     organizationSlug: string,
   ): Promise<MeetingSchedule | null> {
-    // The row is the product's own copy of the schedule, written by whichever
-    // engine ran the schedule last. Neither run table is read here: the
-    // schedule's content must outlive the run that found it.
+    // The row is the product's own copy of the schedule, and it is the only
+    // place a schedule is read from.
     const row = await this.client.meetingSchedule.findFirst({
       where: { electedOffice: { organizationSlug } },
       orderBy: { sourceRunCreatedAt: Prisma.SortOrder.desc },
@@ -362,24 +362,39 @@ export class MeetingBriefingsService extends createPrismaBase(
     return toMeetingSchedule(parsed.data)
   }
 
-  // One write path for both engines' schedule completions: the validated
+  // The validated
   // artifact is what the product serves, and the run only names where it came
-  // from. A run that finishes after a newer one is ignored, so a late
-  // far-older schedule cannot replace the one an office is reading.
+  // from. The ordering comparison and the write are one statement, because two
+  // completions that land together would otherwise both read the row they mean
+  // to replace and the older one could commit last. True means this run's
+  // schedule is the row's; false means a newer run already wrote it, and the
+  // caller must not chain a briefing or move the location hint off the loser.
   private async upsertMeetingSchedule(args: {
     electedOfficeId: string
     artifact: StoredMeetingSchedule
     sourceRunId: string
     sourceRunCreatedAt: Date
-  }): Promise<void> {
-    const existing = await this.client.meetingSchedule.findUnique({
-      where: { electedOfficeId: args.electedOfficeId },
-      select: { sourceRunCreatedAt: true },
-    })
-    if (
-      existing &&
-      isBefore(args.sourceRunCreatedAt, existing.sourceRunCreatedAt)
-    ) {
+  }): Promise<boolean> {
+    const written = await this.client.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO meeting_schedule (
+        id, elected_office_id, artifact, source_run_id,
+        source_run_created_at, created_at, updated_at
+      )
+      VALUES (
+        ${uuidv7()}, ${args.electedOfficeId},
+        ${JSON.stringify(args.artifact)}::jsonb, ${args.sourceRunId},
+        ${args.sourceRunCreatedAt.toISOString()}::timestamp(3), now(), now()
+      )
+      ON CONFLICT (elected_office_id) DO UPDATE
+        SET artifact = EXCLUDED.artifact,
+            source_run_id = EXCLUDED.source_run_id,
+            source_run_created_at = EXCLUDED.source_run_created_at,
+            updated_at = now()
+        WHERE meeting_schedule.source_run_created_at <=
+          EXCLUDED.source_run_created_at
+      RETURNING id
+    `
+    if (written.length === 0) {
       this.logger.info(
         {
           electedOfficeId: args.electedOfficeId,
@@ -387,19 +402,8 @@ export class MeetingBriefingsService extends createPrismaBase(
         },
         'meeting_schedule is older than the row it would replace; not replacing',
       )
-      return
     }
-
-    const data = {
-      artifact: args.artifact,
-      sourceRunId: args.sourceRunId,
-      sourceRunCreatedAt: args.sourceRunCreatedAt,
-    }
-    await this.client.meetingSchedule.upsert({
-      where: { electedOfficeId: args.electedOfficeId },
-      create: { electedOfficeId: args.electedOfficeId, ...data },
-      update: data,
-    })
+    return written.length > 0
   }
 
   projectMeetingDates({ schedule, from, to }: ProjectArgs): string[] {
@@ -1131,7 +1135,10 @@ export class MeetingBriefingsService extends createPrismaBase(
   // The meeting_schedule agent's `onArtifact`: write the office's schedule row,
   // chain a briefing if the office is due one, then record the location hint —
   // in that order, because a hint-upsert failure must not cost a briefing. It
-  // can run twice for one run, so both steps are safe to repeat.
+  // can run twice for one run, so both steps are safe to repeat. A run that
+  // loses the row to a newer one chains nothing and leaves the hint alone, and
+  // it passes no known schedule to the gate: the row is what the office's
+  // briefing must be built from, not this run's older artifact.
   async onScheduleArtifact(
     run: { runId: string; organizationSlug: string },
     schedule: MeetingScheduleOutput,
@@ -1164,12 +1171,19 @@ export class MeetingBriefingsService extends createPrismaBase(
       )
       return
     }
-    await this.upsertMeetingSchedule({
+    const written = await this.upsertMeetingSchedule({
       electedOfficeId: eo.id,
       artifact: schedule,
       sourceRunId: run.runId,
       sourceRunCreatedAt: agentRun.createdAt,
     })
+    if (!written) {
+      this.logger.info(
+        { runId: run.runId, electedOfficeId: eo.id },
+        'meeting_schedule lost its row to a newer run; skipping the briefing chain and location hint',
+      )
+      return
+    }
 
     if (isAutomationEnabled() && eo.onboardingCompletedAt) {
       await this.dispatchBriefingIfNeeded(eo, new Date(), {
@@ -1220,11 +1234,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     // The remaining gates (activity, imminence window, in-flight dedupe) depend
     // on the schedule's artifact / user metadata and can't be expressed here,
     // so they stay in the per-office job.
-    // The schedule is a product row now, so one relation answers for both
-    // engines: whichever one ran the schedule last wrote this row. An office
-    // with no row has no schedule the product can read, and the imminence gate
-    // would find no meeting either. A first meeting the official stated is a
-    // meeting to brief with or without a schedule, so it is a second way in.
+    // An office with a schedule row, or a first meeting the official stated,
+    // which is a meeting to brief with or without a schedule.
     const offices = await this.client.electedOffice.findMany({
       where: {
         onboardingCompletedAt: { not: null },

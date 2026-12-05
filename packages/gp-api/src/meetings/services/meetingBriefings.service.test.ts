@@ -3,6 +3,7 @@ import {
   ExperimentRun,
   ExperimentRunStatus,
   MeetingResourceLocationType,
+  Prisma,
 } from '../../generated/prisma'
 import { addMinutes, subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -705,6 +706,85 @@ describe('MeetingBriefingsService.onExperimentRunCompleted', () => {
     // The slot's ordering input, kept on the row so two runs that finish out
     // of order are compared without reading either engine's run table.
     expect(row?.sourceRunCreatedAt).toEqual(briefingRun.createdAt)
+  })
+
+  it('orders a row with no sourceRunCreatedAt by the run it names', async () => {
+    // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout has
+    // no sourceRunCreatedAt, and the migration only backfilled the rows that
+    // existed when it ran. Ordering from the joined run's createdAt keeps the
+    // slot from becoming first-come-first-served. The fallback goes with the
+    // runtime PR.
+    const orgSlug = `eo-null-source-${Date.now()}`
+    await service.prisma.organization.create({
+      data: { slug: orgSlug, ownerId: service.user.id },
+    })
+    const eo = await service.prisma.electedOffice.create({
+      data: {
+        onboardingCompletedAt: new Date(),
+        organizationSlug: orgSlug,
+        userId: service.user.id,
+      },
+    })
+    const held = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'held.json',
+        params: { elected_office_id: eo.id },
+        createdAt: new Date('2026-06-05T12:00:00.000Z'),
+      },
+    })
+    const heldRow = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-08'),
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+        experimentRunId: held.runId,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'held.json',
+        sourceRunCreatedAt: null,
+      },
+    })
+    const lateRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'late.json',
+        params: { elected_office_id: eo.id },
+        createdAt: new Date('2026-06-01T12:00:00.000Z'),
+      },
+    })
+    mockS3({
+      'late.json': JSON.stringify({
+        briefing_status: 'briefing_ready',
+        meeting_date: '2026-06-08',
+        meeting_time: '19:00',
+        meeting_timezone: 'America/Chicago',
+        meeting_name: 'Village Board',
+        location: 'Council Chambers',
+      }),
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onExperimentRunCompleted(lateRun)
+
+    const after = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-06-08'),
+        },
+      },
+    })
+    expect(after.id).toBe(heldRow.id)
+    expect(after.experimentRunId).toBe(held.runId)
+    expect(after.artifact?.meeting_name).not.toBe('Village Board')
   })
 
   it('replaces a native row on PMF completion, clearing the AgentRun it named', async () => {
@@ -1788,6 +1868,13 @@ describe('the meetingBriefingsDaily schedule', () => {
     it.each([
       ['a timezone that does not exist', { timezone: 'Mars/Olympus_Mons' }],
       ['a recurrence that cannot be read', { rrule: 'every other Thursday' }],
+      // A legacy `found` artifact with no rrule reads back as an empty string
+      // through the lenient stored schema; rrulestr('') throws.
+      ['an empty recurrence (a legacy artifact with no rrule)', { rrule: '' }],
+      [
+        'a recurrence with a frequency it does not know',
+        { rrule: 'FREQ=BOGUS' },
+      ],
     ])('skips a schedule with %s without failing the job', async (_, bad) => {
       const orgSlug = `eo-cron-unreadable-${Date.now()}`
       await seedOnboardedOffice(orgSlug)
@@ -2159,11 +2246,36 @@ describe('the meetingBriefingsDaily schedule', () => {
     expect(cronQuery?.where?.meetingBriefings).toEqual({
       none: { meetingDate: { gte: expect.any(Date) as Date } },
     })
-    // One relation answers for both engines: whichever engine ran the schedule
-    // last wrote the office's product row. A first meeting the official stated
-    // is a meeting to brief without a schedule.
+    // The row answers for both engines: whichever engine ran the schedule last
+    // wrote the office's product row. A first meeting the official stated is a
+    // meeting to brief without a schedule. The two run-table prongs are the
+    // temporary rolling-deploy fallback (see loadScheduleFromRunTables) and go
+    // with the runtime PR.
     expect(cronQuery?.where?.OR).toEqual([
       { meetingSchedule: { isNot: null } },
+      {
+        organization: {
+          experimentRuns: {
+            some: {
+              experimentType: 'meeting_schedule',
+              status: ExperimentRunStatus.COMPLETED,
+              artifactBucket: { not: null },
+              artifactKey: { not: null },
+            },
+          },
+        },
+      },
+      {
+        organization: {
+          agentRuns: {
+            some: {
+              agentName: 'meeting_schedule',
+              status: AgentRunStatus.completed,
+              artifact: { not: Prisma.DbNull },
+            },
+          },
+        },
+      },
       { statedFirstMeeting: { isNot: null } },
     ])
 
@@ -2823,6 +2935,191 @@ describe('the meeting schedule as a product row', () => {
     })
     expect(after.id).toBe(current.id)
     expect(after.sourceRunId).toBe('newer-run')
+  })
+
+  it('an older schedule that lands late does not chain a briefing or move the hint', async () => {
+    // The row is newer, so this run's schedule is not the office's. Building a
+    // briefing from it would brief a meeting the office is not reading, and
+    // its hint would point the next schedule run at the older source.
+    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+    try {
+      const orgSlug = `sched-stale-chain-${Date.now()}`
+      await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-stale-chain' })
+      const office = await service.prisma.electedOffice.create({
+        data: {
+          onboardingCompletedAt: new Date(),
+          organizationSlug: orgSlug,
+          userId: service.user.id,
+        },
+      })
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'City Council',
+        isServeIcp: true,
+      })
+      await service.prisma.meetingSchedule.create({
+        data: {
+          electedOfficeId: office.id,
+          artifact: JSON.parse(scheduleBody('City Council')),
+          sourceRunId: 'newer-run',
+          sourceRunCreatedAt: new Date('2026-06-05T00:00:00.000Z'),
+        },
+      })
+      await service.prisma.meetingResourceLocation.create({
+        data: {
+          electedOfficeId: office.id,
+          type: MeetingResourceLocationType.SCHEDULE,
+          description: 'https://city.gov/agendas',
+        },
+      })
+      const stale = await scheduleRun(
+        office.id,
+        orgSlug,
+        'stale-schedule.json',
+        new Date('2026-06-01T00:00:00.000Z'),
+      )
+      mockS3({
+        'stale-schedule.json': JSON.stringify({
+          ...JSON.parse(scheduleBody('Village Board')),
+          discovered_schedule_location: 'https://village.gov/agendas',
+        }),
+      })
+      const dispatchSpy = vi.spyOn(
+        service.app.get(ExperimentRunsService),
+        'dispatchRun',
+      )
+      dispatchSpy.mockClear()
+
+      await service.app
+        .get(MeetingBriefingsService)
+        .onExperimentRunCompleted(stale)
+
+      expect(dispatchSpy).not.toHaveBeenCalled()
+      const hint =
+        await service.prisma.meetingResourceLocation.findUniqueOrThrow({
+          where: {
+            electedOfficeId_type: {
+              electedOfficeId: office.id,
+              type: MeetingResourceLocationType.SCHEDULE,
+            },
+          },
+        })
+      expect(hint.description).toBe('https://city.gov/agendas')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('does not let an ingest that ran beside another write the older schedule', async () => {
+    // Two completions land together. Both would read the same empty row if the
+    // comparison were a separate statement, and the one that committed last
+    // would win whether or not it was newer. The comparison is in the write, so
+    // the older run loses no matter the order.
+    const orgSlug = `sched-concurrent-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-concurrent' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'City Council',
+      isServeIcp: true,
+    })
+    const older = await scheduleRun(
+      office.id,
+      orgSlug,
+      'concurrent-older.json',
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+    const newer = await scheduleRun(
+      office.id,
+      orgSlug,
+      'concurrent-newer.json',
+      new Date('2026-06-03T00:00:00.000Z'),
+    )
+    mockS3({
+      'concurrent-older.json': scheduleBody('Village Board'),
+      'concurrent-newer.json': scheduleBody('City Council'),
+    })
+
+    const briefings = service.app.get(MeetingBriefingsService)
+    await Promise.all([
+      briefings.onExperimentRunCompleted(older),
+      briefings.onExperimentRunCompleted(newer),
+    ])
+
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(row.sourceRunId).toBe(newer.runId)
+    expect(
+      (await briefings.loadLatestScheduleForOrg(orgSlug))?.meeting_name,
+    ).toBe('City Council')
+  })
+
+  it('logs and skips a schedule artifact that is not valid JSON', async () => {
+    // The queue consumer swallows a throw without retrying, so a malformed
+    // object would be an unhandled error with no run context. It is one
+    // office's schedule, not the job's failure.
+    const orgSlug = `sched-bad-json-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-bad-json' })
+    const office = await service.prisma.electedOffice.create({
+      data: {
+        onboardingCompletedAt: new Date(),
+        organizationSlug: orgSlug,
+        userId: service.user.id,
+      },
+    })
+    const run = await scheduleRun(
+      office.id,
+      orgSlug,
+      'bad-json.json',
+      new Date('2026-06-01T00:00:00.000Z'),
+    )
+    mockS3({ 'bad-json.json': '{not json' })
+
+    await expect(
+      service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run),
+    ).resolves.toBeUndefined()
+
+    expect(
+      await service.prisma.meetingSchedule.findUnique({
+        where: { electedOfficeId: office.id },
+      }),
+    ).toBeNull()
+  })
+
+  it('falls back to the run tables for an office with no row yet', async () => {
+    // TEMPORARY (rolling deploy): before the backfill runs, an office whose
+    // schedule only ever ran on the PMF Engine has no row. Dropping it to
+    // scheduleless would empty its meetings list and stop its briefings.
+    const orgSlug = `sched-fallback-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-fallback' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_schedule',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'schedule-bucket',
+        artifactKey: 'fallback-schedule.json',
+        params: { elected_office_id: office.id },
+      },
+    })
+    mockS3({ 'fallback-schedule.json': scheduleBody('City Council') })
+
+    const schedule = await service.app
+      .get(MeetingBriefingsService)
+      .loadLatestScheduleForOrg(orgSlug)
+
+    expect(schedule?.meeting_name).toBe('City Council')
+    expect(
+      await service.prisma.meetingSchedule.findUnique({
+        where: { electedOfficeId: office.id },
+      }),
+    ).toBeNull()
   })
 
   it('keeps serving a stored schedule with a legacy field the current schema rejects', async () => {

@@ -11,12 +11,21 @@
  * Idempotent: it upserts only a schedule newer than the row's, so a second run
  * writes nothing. Safe to re-run after either engine has finished more runs.
  *
+ * MUST run with --apply immediately after this release rolls out in every
+ * environment, before that environment's next 07:00 UTC briefing cron. The
+ * schedule readers keep a temporary fallback to the old run tables until this
+ * has run and the backfill PR is followed by the runtime PR, which deletes the
+ * fallback; until then an office whose schedule ran on the PMF Engine kept its
+ * schedule only because of that fallback.
+ *
  * Usage (dry run by default, writes nothing):
  *   npx tsx scripts/backfill-meeting-schedules.ts
  *   npx tsx scripts/backfill-meeting-schedules.ts --apply
  */
 import 'dotenv/config'
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { isBefore } from 'date-fns'
+import { v7 as uuidv7 } from 'uuid'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
@@ -27,7 +36,6 @@ import {
   type StoredMeetingSchedule,
   StoredMeetingScheduleSchema,
 } from '../src/meetings/meetingScheduleAgent/meetingSchedule.schema'
-import { isBefore } from 'date-fns'
 
 const SCHEDULE_AGENT = 'meeting_schedule'
 
@@ -56,90 +64,87 @@ export type BackfillReport = {
   written: string[]
 }
 
-export const newestSchedulePerOffice = async (
+/**
+ * Both engines' newest completed schedule run for one office, newest first.
+ * Ordering is by `createdAt`; a tie keeps the native run first, which is the
+ * order the migration seeded in. More than one candidate matters because the
+ * newest artifact can be unreadable while an older one, or the other engine's,
+ * still parses.
+ */
+export const scheduleCandidates = async (
   prisma: PrismaClient,
+  office: { id: string; organizationSlug: string },
 ): Promise<ScheduleSource[]> => {
-  const offices = await prisma.electedOffice.findMany({
-    select: { id: true, organizationSlug: true },
-  })
-  const sources: ScheduleSource[] = []
-  for (const office of offices) {
-    const [native, published] = await Promise.all([
-      prisma.agentRun.findFirst({
-        where: {
-          organizationSlug: office.organizationSlug,
-          agentName: SCHEDULE_AGENT,
-          status: AgentRunStatus.completed,
-          artifact: { not: Prisma.DbNull },
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, createdAt: true, artifact: true },
-      }),
-      prisma.experimentRun.findFirst({
-        where: {
-          organizationSlug: office.organizationSlug,
-          experimentType: SCHEDULE_AGENT,
-          status: ExperimentRunStatus.COMPLETED,
-          artifactBucket: { not: null },
-          artifactKey: { not: null },
-        },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          runId: true,
-          createdAt: true,
-          artifactBucket: true,
-          artifactKey: true,
-        },
-      }),
-    ])
+  const [native, published] = await Promise.all([
+    prisma.agentRun.findFirst({
+      where: {
+        organizationSlug: office.organizationSlug,
+        agentName: SCHEDULE_AGENT,
+        status: AgentRunStatus.completed,
+        artifact: { not: Prisma.DbNull },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, createdAt: true, artifact: true },
+    }),
+    prisma.experimentRun.findFirst({
+      where: {
+        organizationSlug: office.organizationSlug,
+        experimentType: SCHEDULE_AGENT,
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: { not: null },
+        artifactKey: { not: null },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        runId: true,
+        createdAt: true,
+        artifactBucket: true,
+        artifactKey: true,
+      },
+    }),
+  ])
 
-    const nativeSource: ScheduleSource | null = native
+  const nativeSource: ScheduleSource | null = native
+    ? {
+        electedOfficeId: office.id,
+        organizationSlug: office.organizationSlug,
+        runId: native.id,
+        runCreatedAt: native.createdAt,
+        engine: 'gp-api',
+        bucket: null,
+        key: null,
+        // JSONB read back as text so both engines' artifacts take the same
+        // validation path below.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+        artifact: JSON.parse(
+          JSON.stringify(native.artifact),
+        ) as StoredMeetingSchedule,
+      }
+    : null
+  const pmfSource: ScheduleSource | null =
+    published?.artifactBucket && published.artifactKey
       ? {
           electedOfficeId: office.id,
           organizationSlug: office.organizationSlug,
-          runId: native.id,
-          runCreatedAt: native.createdAt,
-          engine: 'gp-api',
-          bucket: null,
-          key: null,
-          // JSONB read back as text so both engines' artifacts take the same
-          // validation path below.
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-          artifact: JSON.parse(
-            JSON.stringify(native.artifact),
-          ) as StoredMeetingSchedule,
+          runId: published.runId,
+          runCreatedAt: published.createdAt,
+          engine: 'pmf',
+          bucket: published.artifactBucket,
+          key: published.artifactKey,
+          artifact: null,
         }
       : null
-    const pmfSource: ScheduleSource | null =
-      published?.artifactBucket && published.artifactKey
-        ? {
-            electedOfficeId: office.id,
-            organizationSlug: office.organizationSlug,
-            runId: published.runId,
-            runCreatedAt: published.createdAt,
-            engine: 'pmf',
-            bucket: published.artifactBucket,
-            key: published.artifactKey,
-            artifact: null,
-          }
-        : null
 
-    if (!nativeSource) {
-      if (pmfSource) sources.push(pmfSource)
-      continue
-    }
-    if (!pmfSource) {
-      sources.push(nativeSource)
-      continue
-    }
-    // Native wins a tie, the same order the migration seeded in.
-    sources.push(
-      isBefore(nativeSource.runCreatedAt, pmfSource.runCreatedAt)
-        ? pmfSource
-        : nativeSource,
-    )
-  }
-  return sources
+  const candidates = [nativeSource, pmfSource].filter(
+    (candidate): candidate is ScheduleSource => candidate !== null,
+  )
+  // Native wins a tie, and the sort is stable, so it stays ahead of the
+  // published run when the two started in the same millisecond.
+  return candidates.sort((a, b) => {
+    if (isBefore(a.runCreatedAt, b.runCreatedAt)) return 1
+    if (isBefore(b.runCreatedAt, a.runCreatedAt)) return -1
+    return 0
+  })
 }
 
 const readArtifact = async (
@@ -175,52 +180,100 @@ export const run = async (
   const officeCount = await prisma.electedOffice.count()
   report.offices = officeCount
 
-  const sources = await newestSchedulePerOffice(prisma)
-  report.noSchedule = officeCount - sources.length
+  const offices = await prisma.electedOffice.findMany({
+    select: { id: true, organizationSlug: true },
+  })
+  for (const office of offices) {
+    const candidates = await scheduleCandidates(prisma, office)
+    if (candidates.length === 0) {
+      report.noSchedule += 1
+      continue
+    }
 
-  for (const source of sources) {
-    const artifact = await readArtifact(source, read)
-    const parsed = artifact
-      ? StoredMeetingScheduleSchema.safeParse(artifact)
-      : null
-    if (!parsed?.success) {
+    // The newest artifact is what should win, but an unreadable one is no
+    // schedule at all: the older run, or the other engine's, may still hold a
+    // usable one. Falling through keeps the office briefable instead of
+    // reporting it unreadable while a readable schedule sits on disk.
+    let winner: {
+      source: ScheduleSource
+      artifact: StoredMeetingSchedule
+    } | null = null
+    for (const source of candidates) {
+      const artifact = await readArtifact(source, read)
+      const parsed = artifact
+        ? StoredMeetingScheduleSchema.safeParse(artifact)
+        : null
+      if (parsed?.success) {
+        winner = { source, artifact: parsed.data }
+        break
+      }
+    }
+    if (!winner) {
+      const [newest] = candidates
       report.unreadable.push({
-        electedOfficeId: source.electedOfficeId,
-        runId: source.runId,
+        electedOfficeId: office.id,
+        runId: newest.runId,
       })
       continue
     }
 
-    const existing = await prisma.meetingSchedule.findUnique({
-      where: { electedOfficeId: source.electedOfficeId },
-      select: { sourceRunCreatedAt: true },
-    })
-    if (
-      existing &&
-      !isBefore(existing.sourceRunCreatedAt, source.runCreatedAt)
-    ) {
-      report.upToDate.push(source.electedOfficeId)
+    const { source, artifact } = winner
+    const written = apply
+      ? await writeScheduleRow(prisma, source, artifact)
+      : !(await rowIsAtLeastAsNew(prisma, source))
+    if (!written) {
+      report.upToDate.push(office.id)
       continue
     }
-    if (apply) {
-      await prisma.meetingSchedule.upsert({
-        where: { electedOfficeId: source.electedOfficeId },
-        create: {
-          electedOfficeId: source.electedOfficeId,
-          artifact: parsed.data,
-          sourceRunId: source.runId,
-          sourceRunCreatedAt: source.runCreatedAt,
-        },
-        update: {
-          artifact: parsed.data,
-          sourceRunId: source.runId,
-          sourceRunCreatedAt: source.runCreatedAt,
-        },
-      })
-    }
-    report.written.push(source.electedOfficeId)
+    report.written.push(office.id)
   }
   return report
+}
+
+const rowIsAtLeastAsNew = async (
+  prisma: PrismaClient,
+  source: ScheduleSource,
+): Promise<boolean> => {
+  const existing = await prisma.meetingSchedule.findUnique({
+    where: { electedOfficeId: source.electedOfficeId },
+    select: { sourceRunCreatedAt: true },
+  })
+  return (
+    !!existing && !isBefore(existing.sourceRunCreatedAt, source.runCreatedAt)
+  )
+}
+
+/**
+ * One statement, like the service's own write: the ordering comparison and the
+ * write happen together, so a backfill running beside live traffic cannot
+ * replace a row a newer run wrote between the two. Returns whether the row was
+ * written (false means a newer one already held it).
+ */
+const writeScheduleRow = async (
+  prisma: PrismaClient,
+  source: ScheduleSource,
+  artifact: StoredMeetingSchedule,
+): Promise<boolean> => {
+  const written = await prisma.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO meeting_schedule (
+      id, elected_office_id, artifact, source_run_id,
+      source_run_created_at, created_at, updated_at
+    )
+    VALUES (
+      ${uuidv7()}, ${source.electedOfficeId},
+      ${JSON.stringify(artifact)}::jsonb, ${source.runId},
+      ${source.runCreatedAt.toISOString()}::timestamp(3), now(), now()
+    )
+    ON CONFLICT (elected_office_id) DO UPDATE
+      SET artifact = EXCLUDED.artifact,
+          source_run_id = EXCLUDED.source_run_id,
+          source_run_created_at = EXCLUDED.source_run_created_at,
+          updated_at = now()
+      WHERE meeting_schedule.source_run_created_at <=
+        EXCLUDED.source_run_created_at
+    RETURNING id
+  `
+  return written.length > 0
 }
 
 export const formatReport = (report: BackfillReport): string => {

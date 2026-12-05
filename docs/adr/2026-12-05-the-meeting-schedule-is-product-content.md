@@ -19,9 +19,9 @@ An office's meeting schedule lives on its own `MeetingSchedule` row, as the
 validated `meeting_schedule` artifact, one per office. Every reader — the
 meetings list's RRULE projection, the imminence gate, briefing dispatch and the
 scheduled jobs' eligibility — reads that row and nothing else. A completed
-schedule run on either engine ingests into it through one private upsert, and
-`sourceRunId` is a bare string with no foreign key: it records provenance, and
-no code may require that run to exist.
+schedule run ingests into it through one private upsert, and `sourceRunId` is a
+bare string with no foreign key: it records provenance, and no code may require
+that run to exist.
 
 ## Context
 
@@ -55,6 +55,14 @@ empty that office's meetings list and its briefings.
   the readers that already take a JSONB copy first would get a second shape.
 - **A foreign key on `sourceRunId`.** It would refuse the backfill for a run
   whose engine is gone, which is exactly the case the row exists to survive.
+
+## Operational steps
+
+`scripts/backfill-meeting-schedules.ts --apply` runs in each environment after
+this release rolls out, before the next 07:00 UTC `meetingBriefingsDaily` run,
+so an office whose last schedule ran on the PMF Engine is not dropped from a
+cron. Dry-run first; it is idempotent. It is a one-shot, not a standing read
+path: nothing in the product reads a run table to find a schedule.
 
 ## Revisit if
 
