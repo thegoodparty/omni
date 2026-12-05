@@ -351,7 +351,14 @@ jobs:
         env:
           CLUSTER: gp-develop-fargateCluster
           SERVICE: gp-api-develop
-        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE" "$IMAGE_URI"
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
+        run: |
+          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
+          if [ ! -f "$script" ]; then
+            echo "::warning::this commit predates deploy backfills; nothing to run"
+            exit 0
+          fi
+          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1009,7 +1016,14 @@ jobs:
         env:
           CLUSTER: gp-master-fargateCluster
           SERVICE: gp-api-master
-        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE" "$IMAGE_URI"
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
+        run: |
+          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
+          if [ ! -f "$script" ]; then
+            echo "::warning::this commit predates deploy backfills; nothing to run"
+            exit 0
+          fi
+          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
