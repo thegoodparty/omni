@@ -135,7 +135,7 @@ const rows = findings
     ${cell('As made', f.now)}
     ${cell('Proposed: ' + esc(f.fix), f.proposed)}
     ${f.source ? cell('Copied from (as it ships)', f.source) : ''}
-    ${f.risk ? `<div class="dc-cell"><div class="dc-label">Risk</div><div class="dc-risk">${esc(f.risk)}${f.riskShow ? `<div class="dc-pane dc-risk-pane">${f.riskShow}</div>` : ''}</div></div>` : ''}
+    ${f.risk ? `<div class="dc-cell"><div class="dc-label">Risk</div><div class="dc-risk"><div class="dc-risk-text">${esc(f.risk)}</div>${f.riskShow ? `<div class="dc-pane dc-risk-pane">${f.riskShow}</div>` : ''}</div></div>` : ''}
   </div>
 </section>`,
   )
@@ -149,7 +149,8 @@ body{margin:0;background:#f4f4f5;font-family:system-ui,sans-serif;color:#18181b}
 .dc-label{font-size:12px;color:#52525b;margin-bottom:6px}
 .dc-pane{border:1px dashed #d4d4d8;border-radius:8px;padding:16px;min-height:64px;background:var(--color-background);overflow:hidden}.dc-pane>*{max-width:100%}
 .dc-risk-pane{margin-top:10px;border-style:solid;border-color:#fcd9b6}
-.dc-risk{border:1px solid #fcd9b6;background:#fff7ed;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.45;color:#18181b}
+.dc-risk{border:1px solid #fcd9b6;background:#fff7ed;border-radius:8px;padding:12px 14px;color:#18181b}
+.dc-risk-text{font-size:13px;line-height:1.45}
 </style></head><body>${rows}</body></html>`
 writeFileSync(path.join(out, 'board.html'), html)
 
