@@ -621,7 +621,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       resetStaleElectionResults?: boolean
       resultChangeSkipsReset?: boolean
     } = {},
-  ) {
+  ): Promise<Campaign | null> {
     const {
       data,
       details,
@@ -789,9 +789,16 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       ? await runUpdate(outerTx)
       : await this.client.$transaction(runUpdate)
 
-    if (!updatedCampaign) {
-      throw new InternalServerErrorException(`Failed to update campaign ${id}`)
-    }
+    // A missing row is the caller's decision, not this method's: it returns
+    // null and stops, exactly as `runUpdate` reports it. WEB-4384 (#804) made
+    // this a 500 because a null return had been *ignored* and callers went on
+    // to track a campaign that was never saved; the null return is what fixes
+    // that, and the 500 additionally turned every vanished-row race into an
+    // internal error with no honest answer. The user-facing campaign-edit
+    // routes already answer their own `NotFoundException` on this null, and
+    // `persistCampaignProCancellation` turns it into the acknowledgement a
+    // Stripe cancellation for a deleted account deserves (ENG-11832).
+    if (!updatedCampaign) return null
 
     // The tracker's ballot-access rows are otherwise reconciled only by the
     // weekly generation, so a candidate who reports filing would keep seeing
@@ -912,8 +919,14 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     return this.model.findUniqueOrThrow({ where: { id: campaignId } })
   }
 
-  async persistCampaignProCancellation(campaign: Campaign) {
-    await this.updateJsonFields(
+  // Returns whether the campaign row still existed and was un-Pro'd. False
+  // means the account (and its campaign) was deleted before this write landed,
+  // which is a cancellation with nothing left to un-Pro rather than a failure:
+  // the caller acknowledges it instead of 500ing a webhook Stripe retries.
+  // Stopping here also keeps `setIsPro` and `patchCampaignDetails` off a row
+  // that is gone — both throw on a missing row.
+  async persistCampaignProCancellation(campaign: Campaign): Promise<boolean> {
+    const updated = await this.updateJsonFields(
       campaign.id,
       {
         details: {
@@ -922,6 +935,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       },
       false,
     )
+    if (!updated) return false
     // A one-time plan outlives a stray subscription on the same campaign, so
     // the subscription ending must not take the plan's Pro with it.
     await this.setIsPro(campaign.id, false, false, (locked) =>
@@ -934,6 +948,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           },
     )
     await this.crm.trackCampaign(campaign.id)
+    return true
   }
 
   // Imported and resolved lazily: FeaturesService sits in an import cycle with
