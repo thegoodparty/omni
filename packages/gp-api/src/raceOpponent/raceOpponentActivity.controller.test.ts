@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
@@ -261,14 +260,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-complete',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: 'opp-run-complete.json',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -303,12 +302,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-running',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -327,12 +328,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-failed',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -356,24 +359,26 @@ describe('GET /opponents/activity', () => {
     // two-query design must report status from the latest (failed) AND
     // lastCompletedAt from the latest COMPLETED — the case the single null seed
     // never exercised.
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-completed-then-failed-c',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: 'c.json',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: completedAt,
         updatedAt: completedAt,
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-completed-then-failed-f',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-02-01T00:00:00Z'),
         updatedAt: new Date('2026-02-01T00:00:00Z'),
       },
@@ -388,34 +393,35 @@ describe('GET /opponents/activity', () => {
     expect(result.data.refresh.lastCompletedAt).toBe(completedAt.toISOString())
   })
 
-  // The envelope reads BOTH engines' tables. A reader that picked one from the
-  // switch reports an org running gp-api's engine as idle, and the feed renders
-  // a live refresh as nothing.
-  it('reads the refresh envelope from a gp-api run', async () => {
+  // The envelope picks the newest run for status and the newest COMPLETED run
+  // (by updatedAt) for the last completion time, so a live refresh cannot hide
+  // the last one that actually landed.
+  it('reports status from the newest run and the last completion separately', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
     const completedAt = new Date('2026-03-01T00:00:00Z')
-    const newerStart = new Date('2026-02-28T00:00:00Z')
-    await service.prisma.experimentRun.create({
-      data: {
-        experimentType: 'opponent_research',
-        organizationSlug: SLUG,
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: newerStart,
-        updatedAt: newerStart,
-      },
-    })
     await service.prisma.agentRun.create({
       data: {
         agentName: 'opponent_research',
         organizationSlug: SLUG,
         status: AgentRunStatus.completed,
         manifest: {},
-        shapeHash: 'shape',
+        shapeHash: 'fixture',
         input: { organizationSlug: SLUG },
         createdAt: new Date('2026-02-27T00:00:00Z'),
         updatedAt: completedAt,
+      },
+    })
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+        createdAt: new Date('2026-03-02T00:00:00Z'),
       },
     })
 
@@ -425,7 +431,7 @@ describe('GET /opponents/activity', () => {
 
     expect(result.status).toBe(200)
     expect(result.data.refresh).toEqual({
-      status: 'completed',
+      status: 'running',
       lastCompletedAt: completedAt.toISOString(),
     })
   })
@@ -447,7 +453,7 @@ describe('GET /opponents/activity', () => {
   it('reports researchStatus from the persisted row, not refresh.status', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
-    // An in-flight (running) opponent row with NO ExperimentRun, so refresh.status
+    // An in-flight (running) opponent row with no run, so refresh.status
     // defaults to 'running' too — but researchStatus must come from the row.
     await seedOpponentResearch(
       campaign.id,

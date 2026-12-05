@@ -4,12 +4,7 @@ import { RaceOpponentPersistService } from '@/raceOpponent/services/raceOpponent
 import { RaceOpponentService } from '@/raceOpponent/services/raceOpponent.service'
 import { StrategicLandscapeParamsService } from '@/campaignStrategy/services/strategicLandscapeParams.service'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
-import {
-  AgentRunStatus,
-  ExperimentRun,
-  ExperimentRunStatus,
-} from '@/generated/prisma'
+import { AgentRunStatus } from '@/generated/prisma'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const service = useTestService()
@@ -96,17 +91,16 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(result.data).toEqual({ runId: 'run-123', status: 'running' })
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
+      'race_opponent_collection',
       expect.objectContaining({
-        type: 'race_opponent_collection',
         organizationSlug: SLUG,
-        params: expect.objectContaining({
-          opponents: [{ full_name: JANE }, { full_name: 'John Foe' }],
-        }),
+        opponents: [{ fullName: JANE }, { fullName: 'John Foe' }],
       }),
     )
     // Plan already has opponents — no discovery run.
     expect(dispatchRun).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'opposition_research' }),
+      'opposition_research',
+      expect.anything(),
     )
   })
 
@@ -117,18 +111,17 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       isPro: true,
     })
     await seedOpponents(campaign.id, [JANE])
-    await service.prisma.experimentRun.create({
+    const inFlight = await service.prisma.agentRun.create({
       data: {
-        runId: 'run-inflight',
+        agentName: 'race_opponent_collection',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_collection',
-        status: ExperimentRunStatus.QUEUED,
+        status: AgentRunStatus.queued,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await service.client.post(
       COLLECT_PATH,
@@ -137,7 +130,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     )
 
     expect(result.status).toBe(201)
-    expect(result.data).toEqual({ runId: 'run-inflight', status: 'running' })
+    expect(result.data).toEqual({ runId: inFlight.id, status: 'running' })
     expect(dispatchRun).not.toHaveBeenCalled()
   })
 
@@ -163,12 +156,14 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(result.data).toEqual({ runId: 'opp-run-1', status: 'discovering' })
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'opposition_research' }),
+      'opposition_research',
+      expect.anything(),
     )
     // No names yet — collection is deferred until discovery completes and the
     // page re-fires collect.
     expect(dispatchRun).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'race_opponent_collection' }),
+      'race_opponent_collection',
+      expect.anything(),
     )
   })
 
@@ -179,26 +174,25 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       isPro: true,
       raceId: RACE_HASH,
     })
-    await service.prisma.experimentRun.create({
+    const inFlight = await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-inflight',
+        agentName: 'opposition_research',
         organizationSlug: SLUG,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
     await service.prisma.campaignStrategy.create({
       data: {
         campaignId: campaign.id,
         raceId: RACE_HASH,
-        oppositionRunId: 'opp-inflight',
+        oppositionRunId: inFlight.id,
       },
     })
     stubDiscoveryDispatch()
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await service.client.post(
       COLLECT_PATH,
@@ -208,7 +202,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
 
     expect(result.status).toBe(201)
     expect(result.data).toEqual({
-      runId: 'opp-inflight',
+      runId: inFlight.id,
       status: 'discovering',
     })
     expect(dispatchRun).not.toHaveBeenCalled()
@@ -220,10 +214,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       ownerId: service.user.id,
       isPro: true,
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await service.client.post(
       COLLECT_PATH,
@@ -252,10 +243,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       },
     })
     stubDiscoveryDispatch()
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await service.client.post(
       COLLECT_PATH,
@@ -291,7 +279,8 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(result.status).toBe(201)
     expect(result.data).toEqual({ runId: 'run-no-self', status: 'running' })
     expect(dispatchRun).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'race_opponent_collection' }),
+      'race_opponent_collection',
+      expect.anything(),
     )
   })
 
@@ -332,11 +321,11 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(result.status).toBe(404)
   })
 
-  // Discovery is opposition_research, so once the switch sends it to gp-api's
-  // agents its run is an AgentRun. A status reader left on the PMF Engine's
-  // table finds no run and settles the page to idle mid-run, so the page stops
+  // Discovery is opposition_research, which now always runs on gp-api's agents,
+  // so its run is an AgentRun. A status reader left on the PMF Engine's table
+  // finds no run and settles the page to idle mid-run, so the page stops
   // polling and never auto-fires collection.
-  it('reads a gp-api discovery run from AgentRun, not the PMF table', async () => {
+  it('reads the discovery run from AgentRun, not the PMF table', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,
       ownerId: service.user.id,
@@ -361,10 +350,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       },
     })
     stubDiscoveryDispatch()
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await service.client.post(
       COLLECT_PATH,
@@ -377,18 +363,18 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(dispatchRun).not.toHaveBeenCalled()
   })
 
-  // A superseded gp-api run can never land: supersede starts a successor under a
-  // new run id that nothing points the plan at. Reading it as 'discovering' left
+  // A superseded run can never land: `supersede` starts a successor under a new
+  // run id that nothing points the plan at. Treating it as in flight would leave
   // the page polling forever, because it only re-fires collect on a
-  // discovering->idle transition.
-  it('settles to idle when the discovery run was superseded', async () => {
+  // discovering->idle transition, so collect re-dispatches discovery instead.
+  it('re-dispatches discovery when the linked run was superseded', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,
       ownerId: service.user.id,
       isPro: true,
       raceId: RACE_HASH,
     })
-    const run = await service.prisma.agentRun.create({
+    const superseded = await service.prisma.agentRun.create({
       data: {
         agentName: 'opposition_research',
         organizationSlug: SLUG,
@@ -402,7 +388,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
       data: {
         campaignId: campaign.id,
         raceId: RACE_HASH,
-        oppositionRunId: run.id,
+        oppositionRunId: superseded.id,
       },
     })
     stubDiscoveryDispatch()
@@ -414,7 +400,8 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     )
 
     expect(result.status).toBe(201)
-    expect(result.data.status).toBe('idle')
+    expect(result.data.status).toBe('discovering')
+    expect(result.data.runId).not.toBe(superseded.id)
   })
 })
 
@@ -429,20 +416,24 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
     // summary run completed after it. collectionStatus only reports 'completed'
     // once the summary phase settles (ENG-10614), so seed both, with the
     // summary run explicitly newer than the collection run.
-    await service.prisma.experimentRun.createMany({
+    await service.prisma.agentRun.createMany({
       data: [
         {
-          runId: 'run-done',
+          agentName: 'race_opponent_collection',
           organizationSlug: SLUG,
-          experimentType: 'race_opponent_collection',
-          status: ExperimentRunStatus.COMPLETED,
+          status: AgentRunStatus.completed,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
           createdAt: new Date('2026-06-30T10:00:00.000Z'),
         },
         {
-          runId: 'summary-done',
+          agentName: 'race_opponent_summary',
           organizationSlug: SLUG,
-          experimentType: 'race_opponent_summary',
-          status: ExperimentRunStatus.COMPLETED,
+          status: AgentRunStatus.completed,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
           createdAt: new Date('2026-06-30T10:05:00.000Z'),
         },
       ],
@@ -629,19 +620,21 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       ownerId: service.user.id,
       isPro: true,
     })
-    await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-running',
+        agentName: 'opposition_research',
         organizationSlug: SLUG,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
     await service.prisma.campaignStrategy.create({
       data: {
         campaignId: campaign.id,
         raceId: RACE_HASH,
-        oppositionRunId: 'opp-running',
+        oppositionRunId: run.id,
       },
     })
 
@@ -659,12 +652,14 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       ownerId: service.user.id,
       isPro: true,
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-unlinked',
+        agentName: 'opposition_research',
         organizationSlug: SLUG,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
     // Plan exists but its oppositionRunId was never linked (e.g. the run is the
@@ -687,19 +682,21 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       ownerId: service.user.id,
       isPro: true,
     })
-    await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-failed',
+        agentName: 'opposition_research',
         organizationSlug: SLUG,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
     await service.prisma.campaignStrategy.create({
       data: {
         campaignId: campaign.id,
         raceId: RACE_HASH,
-        oppositionRunId: 'opp-failed',
+        oppositionRunId: run.id,
       },
     })
 
@@ -717,21 +714,25 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       ownerId: service.user.id,
       isPro: true,
     })
-    await service.prisma.experimentRun.createMany({
-      data: [
-        {
-          runId: 'opp-running-2',
-          organizationSlug: SLUG,
-          experimentType: 'opposition_research',
-          status: ExperimentRunStatus.RUNNING,
-        },
-        {
-          runId: 'collection-done',
-          organizationSlug: SLUG,
-          experimentType: 'race_opponent_collection',
-          status: ExperimentRunStatus.COMPLETED,
-        },
-      ],
+    const oppRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opposition_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_collection',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
     })
     // Link the in-flight opposition run to this campaign's plan so the discovery
     // branch WOULD report 'discovering' — the collection run must override it.
@@ -739,7 +740,7 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       data: {
         campaignId: campaign.id,
         raceId: RACE_HASH,
-        oppositionRunId: 'opp-running-2',
+        oppositionRunId: oppRun.id,
       },
     })
 
@@ -750,44 +751,6 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
     expect(result.status).toBe(200)
     expect(result.data.collectionStatus).toBe('completed')
   })
-})
-
-describe('RaceOpponentPersistService.onExperimentRunCompleted', () => {
-  let campaignId: number
-
-  beforeEach(async () => {
-    const campaign = await seedCampaign({
-      slug: SLUG,
-      ownerId: service.user.id,
-      isPro: true,
-    })
-    campaignId = campaign.id
-  })
-
-  const seedRun = (runId: string) =>
-    service.prisma.experimentRun.create({
-      data: {
-        runId,
-        organizationSlug: SLUG,
-        experimentType: 'race_opponent_collection',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: `${runId}.json`,
-      },
-    })
-
-  const stubArtifact = (items: unknown[]) =>
-    vi
-      .spyOn(service.app.get(S3Service), 'getFile')
-      .mockResolvedValue(JSON.stringify({ items }))
-
-
-
-
-
-
-
-
 })
 
 describe('race_opponent_summary dispatch / persist / read', () => {
@@ -829,23 +792,6 @@ describe('race_opponent_summary dispatch / persist / read', () => {
         content: { text: opts.text ?? 'collected bio' },
       },
     })
-
-  const seedSummaryRun = (runId: string) =>
-    service.prisma.experimentRun.create({
-      data: {
-        runId,
-        organizationSlug: SLUG,
-        experimentType: 'race_opponent_summary',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: `${runId}.json`,
-      },
-    })
-
-  const stubSummaryArtifact = (artifact: unknown) =>
-    vi
-      .spyOn(service.app.get(S3Service), 'getFile')
-      .mockResolvedValue(JSON.stringify(artifact))
 
   // v2 rich source: title/publisher (and optional description) ride along
   // with the url so the persist layer can carry them through unfiltered.
@@ -925,37 +871,32 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
+      'race_opponent_summary',
       expect.objectContaining({
-        type: 'race_opponent_summary',
         organizationSlug: SLUG,
-        params: expect.objectContaining({
-          opponents: [
-            {
-              opponent_name: JANE,
-              sources: [
-                {
-                  source_type: 'ballotpedia',
-                  source_url: BALLOTPEDIA_URL,
-                  text: 'collected bio',
-                },
-                {
-                  source_type: 'opponent_website',
-                  source_url: WEBSITE_URL,
-                  text: 'platform',
-                },
-              ],
-            },
-          ],
-        }),
+        opponents: [
+          {
+            opponentName: JANE,
+            sources: [
+              {
+                sourceType: 'ballotpedia',
+                sourceUrl: BALLOTPEDIA_URL,
+                text: 'collected bio',
+              },
+              {
+                sourceType: 'opponent_website',
+                sourceUrl: WEBSITE_URL,
+                text: 'platform',
+              },
+            ],
+          },
+        ],
       }),
     )
   })
 
   it('dispatchSummary is a no-op when there are no collected rows', async () => {
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.app
       .get(RaceOpponentService)
@@ -966,18 +907,17 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
   it('dispatchSummary skips when a summary run is already in flight', async () => {
     await seedCollectedRow()
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'summary-inflight',
+        agentName: 'race_opponent_summary',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_summary',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.app
       .get(RaceOpponentService)
@@ -1157,6 +1097,417 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       data: { campaignId, vanityPath: `${SLUG}-site`, content: { about } },
     })
 
+  // A collection link's artifact replaces the campaign's collected rows, so the
+  // analysis built from the replaced text is cleared in the same transaction —
+  // otherwise GET pairs fresh items with stale structured analysis, forever if
+  // the chained summary run fails.
+  it('clears stale summaries, field analysis, and stand-out actions when a collection artifact lands', async () => {
+    await seedCollectedRow()
+    await service.prisma.raceOpponentSummary.create({
+      data: {
+        campaignId,
+        runId: 'summary-stale',
+        opponentName: JANE,
+        sections: {
+          opponentName: JANE,
+          overview: null,
+          background: null,
+          keyPositions: [],
+          generatedAt: '2026-06-28T00:00:00.000Z',
+        },
+      },
+    })
+    await service.prisma.raceOpponentFieldAnalysis.create({
+      data: { campaignId, runId: 'summary-stale', sections: {} },
+    })
+    await seedStaleCard()
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_collection',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    // Stub the chained dispatch at the engine, not on the service instance: a
+    // spy on the instance outlives clearMocks and would neuter every later test
+    // that drives dispatchSummary itself.
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-summary',
+    })
+
+    await service.app.get(RaceOpponentPersistService).onCollectionArtifact({
+      runId: run.id,
+      artifact: {
+        generated_at: '2026-06-28T00:00:00.000Z',
+        items: [
+          {
+            opponent_name: JANE,
+            source_type: 'ballotpedia',
+            source_url: BALLOTPEDIA_URL,
+            content: { text: 'refreshed bio' },
+          },
+        ],
+      },
+    })
+
+    expect(
+      await service.prisma.raceOpponentSummary.count({ where: { campaignId } }),
+    ).toBe(0)
+    expect(
+      await service.prisma.raceOpponentFieldAnalysis.count({
+        where: { campaignId },
+      }),
+    ).toBe(0)
+    expect(
+      await service.prisma.raceOpponentStandoutAction.count({
+        where: { campaignId },
+      }),
+    ).toBe(0)
+  })
+
+  // The cards derive from the summaries, so a summary artifact that replaces
+  // them clears the cards too; the chained actions run repopulates.
+  it('clears stale stand-out actions when a summary artifact lands', async () => {
+    await seedCollectedRow()
+    await seedStaleCard()
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_summary',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+
+    await service.app.get(RaceOpponentPersistService).onSummaryArtifact({
+      runId: run.id,
+      artifact: summaryArtifact() as never,
+    })
+
+    expect(
+      await service.prisma.raceOpponentSummary.count({ where: { campaignId } }),
+    ).toBe(1)
+    expect(
+      await service.prisma.raceOpponentStandoutAction.count({
+        where: { campaignId },
+      }),
+    ).toBe(0)
+  })
+
+  it('persists a v2 artifact end to end: rich sources, whyTheyreRunning, issuesThatMatter, field_analysis, and websiteUrl', async () => {
+    await seedCollectedRow({
+      sourceType: 'ballotpedia',
+      sourceUrl: BALLOTPEDIA_URL,
+    })
+    await seedCollectedRow({
+      sourceType: 'opponent_website',
+      sourceUrl: WEBSITE_URL,
+    })
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_summary',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+
+    // background sourced from the website row to verify per-URL type
+    // resolution across both collected source types.
+    await service.app.get(RaceOpponentPersistService).onSummaryArtifact({
+      runId: run.id,
+      artifact: summaryArtifact(
+        {
+          background: {
+            text: 'career',
+            sources: [richSource(WEBSITE_URL, { publisher: 'janerival.com' })],
+          },
+          why_theyre_running: { text: 'to protect the incumbent agenda' },
+          issues_that_matter: {
+            items: ['Housing'],
+            sources: [richSource(BALLOTPEDIA_URL)],
+          },
+        },
+        { field_analysis: fieldAnalysisArtifact() },
+      ) as never,
+    })
+
+    const storedSummaries = await service.prisma.raceOpponentSummary.findMany({
+      where: { campaignId },
+    })
+    expect(storedSummaries).toHaveLength(1)
+    expect(storedSummaries[0]?.opponentName).toBe(JANE)
+    expect(storedSummaries[0]?.runId).toBe(run.id)
+    const storedAnalysis =
+      await service.prisma.raceOpponentFieldAnalysis.findUniqueOrThrow({
+        where: { campaignId },
+      })
+    expect(storedAnalysis.runId).toBe(run.id)
+
+    const result = await service.client.get(GET_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+    expect(result.status).toBe(200)
+    const opponent = result.data.opponents.find(
+      (o: { opponentName: string }) => o.opponentName === JANE,
+    )
+    expect(opponent.summary.threatTier).toBe('watch_closely')
+    expect(opponent.summary.overview.sources).toEqual([
+      expectedSource(BALLOTPEDIA_URL, 'ballotpedia'),
+    ])
+    expect(opponent.summary.background.sources).toEqual([
+      expectedSource(WEBSITE_URL, 'opponent_website', {
+        publisher: 'janerival.com',
+      }),
+    ])
+    expect(opponent.summary.whyTheyreRunning).toEqual({
+      text: 'to protect the incumbent agenda',
+    })
+    expect(opponent.summary.issuesThatMatter).toEqual({
+      items: ['Housing'],
+      sources: [expectedSource(BALLOTPEDIA_URL, 'ballotpedia')],
+    })
+    // Transitional: the deployed webapp reads keyPositions.length unguarded,
+    // so a freshly regenerated summary must still carry the (empty) key until
+    // ENG-10635 migrates the UI off it.
+    expect(opponent.summary.keyPositions).toEqual([])
+    expect(opponent.websiteUrl).toBe(WEBSITE_URL)
+    // field_analysis sources use the plain contract shape (no sourceType/
+    // sourceUrl passthrough): unlike per-opponent summary sources, no pre-v2 UI
+    // ever read field-analysis sources off the wire.
+    expect(result.data.fieldAnalysis).toEqual({
+      strengths: ['Strong fundraising'],
+      weaknesses: ['Low name recognition'],
+      opportunities: ['Opponent has no published water position'],
+      threats: [],
+      sources: [richSource(BALLOTPEDIA_URL)],
+      generatedAt: '2026-06-28T00:00:00.000Z',
+    })
+  })
+
+  it('field-analysis upsert: a second run leaves one row with the latest content', async () => {
+    await seedCollectedRow({
+      sourceType: 'ballotpedia',
+      sourceUrl: BALLOTPEDIA_URL,
+    })
+    const persist = () => service.app.get(RaceOpponentPersistService)
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+    const seedSummary = () =>
+      service.prisma.agentRun.create({
+        data: {
+          agentName: 'race_opponent_summary',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.running,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
+        },
+      })
+
+    const first = await seedSummary()
+    await persist().onSummaryArtifact({
+      runId: first.id,
+      artifact: summaryArtifact(
+        {},
+        { field_analysis: fieldAnalysisArtifact() },
+      ) as never,
+    })
+
+    const second = await seedSummary()
+    await persist().onSummaryArtifact({
+      runId: second.id,
+      artifact: summaryArtifact(
+        {},
+        {
+          field_analysis: fieldAnalysisArtifact({
+            strengths: ['Updated strength'],
+          }),
+        },
+      ) as never,
+    })
+
+    const rows = await service.prisma.raceOpponentFieldAnalysis.findMany({
+      where: { campaignId },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.runId).toBe(second.id)
+    expect((rows[0]?.sections as { strengths: string[] }).strengths).toEqual([
+      'Updated strength',
+    ])
+
+    // A later run with field_analysis: null (e.g. the campaign lost its
+    // candidate_platform) deletes the existing row rather than leaving the
+    // stale SWOT behind.
+    const third = await seedSummary()
+    await persist().onSummaryArtifact({
+      runId: third.id,
+      artifact: summaryArtifact({}, { field_analysis: null }) as never,
+    })
+
+    expect(
+      await service.prisma.raceOpponentFieldAnalysis.findMany({
+        where: { campaignId },
+      }),
+    ).toHaveLength(0)
+  })
+
+  it('idempotently replaces summaries on re-run (no dupes)', async () => {
+    await seedCollectedRow()
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+    const persist = () => service.app.get(RaceOpponentPersistService)
+    const seedSummary = () =>
+      service.prisma.agentRun.create({
+        data: {
+          agentName: 'race_opponent_summary',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.running,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
+        },
+      })
+
+    const first = await seedSummary()
+    await persist().onSummaryArtifact({
+      runId: first.id,
+      artifact: summaryArtifact() as never,
+    })
+
+    const second = await seedSummary()
+    await persist().onSummaryArtifact({
+      runId: second.id,
+      artifact: summaryArtifact({
+        overview: {
+          text: 'updated overview',
+          sources: [richSource(BALLOTPEDIA_URL)],
+        },
+      }) as never,
+    })
+
+    const stored = await service.prisma.raceOpponentSummary.findMany({
+      where: { campaignId },
+    })
+    expect(stored).toHaveLength(1)
+    expect(stored[0]?.runId).toBe(second.id)
+  })
+
+  // The agent is given only collected URLs, so one it invents was never
+  // fetched and cannot be a real source: it is dropped, not admitted.
+  it('drops an uncollected (hallucinated) source URL rather than admitting it', async () => {
+    await seedCollectedRow({
+      sourceType: 'ballotpedia',
+      sourceUrl: BALLOTPEDIA_URL,
+    })
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_summary',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+
+    await service.app.get(RaceOpponentPersistService).onSummaryArtifact({
+      runId: run.id,
+      artifact: summaryArtifact({
+        overview: {
+          text: 'who they are',
+          sources: [
+            richSource(BALLOTPEDIA_URL),
+            richSource('https://invented.example/fake', {
+              title: 'Invented',
+              publisher: 'invented.example',
+            }),
+          ],
+        },
+        background: null,
+      }) as never,
+    })
+
+    const result = await service.client.get(GET_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+    const opponent = result.data.opponents.find(
+      (o: { opponentName: string }) => o.opponentName === JANE,
+    )
+    expect(opponent.summary.overview.sources).toEqual([
+      expectedSource(BALLOTPEDIA_URL, 'ballotpedia'),
+    ])
+  })
+
+  it('nulls a descriptive section when every cited source is uncollected', async () => {
+    await seedCollectedRow({
+      sourceType: 'ballotpedia',
+      sourceUrl: BALLOTPEDIA_URL,
+    })
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'race_opponent_summary',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'chained-actions',
+    })
+
+    await service.app.get(RaceOpponentPersistService).onSummaryArtifact({
+      runId: run.id,
+      artifact: summaryArtifact({
+        overview: {
+          text: 'who they are',
+          sources: [
+            richSource('https://invented.example/fake', {
+              title: 'Invented',
+              publisher: 'invented.example',
+            }),
+          ],
+        },
+        background: null,
+      }) as never,
+    })
+
+    expect(
+      await service.prisma.agentRun.findUniqueOrThrow({
+        where: { id: run.id },
+        select: { status: true },
+      }),
+    ).toEqual({ status: AgentRunStatus.running })
+
+    const result = await service.client.get(GET_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+    const opponent = result.data.opponents.find(
+      (o: { opponentName: string }) => o.opponentName === JANE,
+    )
+    expect(opponent.summary.overview).toBeNull()
+  })
+
   it('dispatchSummary includes candidate_platform from Website.content.about', async () => {
     await seedCollectedRow()
     await seedWebsite({
@@ -1176,18 +1527,14 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       .dispatchSummary(await loadCampaign())
 
     expect(dispatchRun).toHaveBeenCalledWith(
+      'race_opponent_summary',
       expect.objectContaining({
-        params: expect.objectContaining({
-          candidate_platform: {
-            bio: 'A lifelong resident running for council.',
-            issues: [
-              {
-                title: 'Water security',
-                description: 'Publish a 50-year plan.',
-              },
-            ],
-          },
-        }),
+        candidatePlatform: {
+          bio: 'A lifelong resident running for council.',
+          issues: [
+            { title: 'Water security', description: 'Publish a 50-year plan.' },
+          ],
+        },
       }),
     )
   })
@@ -1202,10 +1549,10 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       .get(RaceOpponentService)
       .dispatchSummary(await loadCampaign())
 
-    const params = dispatchRun.mock.calls[0]?.[0].params as {
-      candidate_platform?: unknown
+    const input = dispatchRun.mock.calls[0]?.[1] as {
+      candidatePlatform?: unknown
     }
-    expect(params.candidate_platform).toBeUndefined()
+    expect(input.candidatePlatform).toBeUndefined()
   })
 
 
@@ -1304,17 +1651,14 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       .dispatchActions(await loadCampaign())
 
     expect(dispatchRun).toHaveBeenCalledTimes(1)
-    const params = dispatchRun.mock.calls[0]?.[0].params
-    expect(params).not.toHaveProperty('state')
-    expect(params).not.toHaveProperty('l2_district_type')
-    expect(params).not.toHaveProperty('l2_district_name')
+    const input = dispatchRun.mock.calls[0]?.[1]
+    expect(input).not.toHaveProperty('state')
+    expect(input).not.toHaveProperty('l2DistrictType')
+    expect(input).not.toHaveProperty('l2DistrictName')
   })
 
   it('dispatchActions is a no-op when no summaries are persisted', async () => {
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.app
       .get(RaceOpponentService)
@@ -1325,18 +1669,17 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
   it('dispatchActions skips when an actions run is already in flight', async () => {
     await seedTieredSummary(JANE, 'watch_closely')
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'actions-inflight',
+        agentName: 'race_opponent_actions',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_actions',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(AgentsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.app
       .get(RaceOpponentService)
@@ -1374,38 +1717,44 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       .get(RaceOpponentService)
       .dispatchActions(await loadCampaign())
 
-    const params = dispatchRun.mock.calls[0]?.[0].params as {
-      opponents: { overview_text: string | null }[]
+    const input = dispatchRun.mock.calls[0]?.[1] as {
+      opponents: { overviewText: string | null }[]
     }
-    expect(params.opponents[0]?.overview_text).toBe('x'.repeat(4000))
+    expect(input.opponents[0]?.overviewText).toBe('x'.repeat(4000))
   })
 
   it("GET collectionStatus stays 'completed' while an actions run is RUNNING", async () => {
     await seedCollectedRow()
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'collect-cycle',
+        agentName: 'race_opponent_collection',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_collection',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:00:00.000Z'),
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'summary-cycle',
+        agentName: 'race_opponent_summary',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_summary',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:05:00.000Z'),
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'actions-running',
+        agentName: 'race_opponent_actions',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_actions',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:10:00.000Z'),
       },
     })
@@ -1420,30 +1769,36 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
   it("GET collectionStatus stays 'completed' when an actions run FAILED", async () => {
     await seedCollectedRow()
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'collect-cycle-2',
+        agentName: 'race_opponent_collection',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_collection',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:00:00.000Z'),
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'summary-cycle-2',
+        agentName: 'race_opponent_summary',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_summary',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:05:00.000Z'),
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'actions-failed-status',
+        agentName: 'race_opponent_actions',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_actions',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-07-01T10:10:00.000Z'),
       },
     })

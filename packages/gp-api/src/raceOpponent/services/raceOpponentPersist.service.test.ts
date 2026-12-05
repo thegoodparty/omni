@@ -1,8 +1,6 @@
 import { PinoLogger } from 'nestjs-pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
-import { ExperimentRunStatus } from '@/generated/prisma'
 import {
   RACE_OPPONENT_ACTIONS,
   RACE_OPPONENT_COLLECTION,
@@ -15,7 +13,6 @@ import type { RaceOpponentActionsOutput } from '../raceOpponentActionsAgent/race
 const service = useTestService()
 
 const SLUG = 'test-org-standout'
-const BUCKET = 'gp-agent-artifacts-dev'
 
 const seedCampaign = async (slug = SLUG) => {
   await service.prisma.organization.create({
@@ -30,34 +27,6 @@ const seedCampaign = async (slug = SLUG) => {
     },
   })
 }
-
-const seedRun = async (
-  artifactKey: string,
-  overrides: {
-    artifactBucket?: string | null
-    artifactKey?: string | null
-  } = {},
-) =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: SLUG,
-      experimentType: RACE_OPPONENT_ACTIONS,
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket:
-        overrides.artifactBucket === undefined
-          ? BUCKET
-          : overrides.artifactBucket,
-      artifactKey:
-        overrides.artifactKey === undefined
-          ? artifactKey
-          : overrides.artifactKey,
-    },
-  })
-
-const mockS3 = (responses: Record<string, string | undefined>) =>
-  vi
-    .spyOn(service.app.get(S3Service), 'getFile')
-    .mockImplementation(async (_bucket, key) => responses[key])
 
 // Snake_case Haystaq block as the actions agent emits it in the artifact.
 const validHaystaq = {
@@ -110,15 +79,112 @@ afterEach(() => {
 })
 
 describe('RaceOpponentPersistService haystaq persistence', () => {
-  let campaignId: number
+  let campaign: { id: number }
 
   beforeEach(async () => {
-    campaignId = (await seedCampaign()).id
+    campaign = await seedCampaign()
   })
 
+  const persistCards = async (
+    actions: RaceOpponentActionsOutput['actions'],
+    haystaqStatus: RaceOpponentActionsOutput['haystaq_status'] =
+      'district_scoped',
+  ) => {
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: RACE_OPPONENT_ACTIONS,
+        organizationSlug: SLUG,
+        status: 'running',
+        manifest: {},
+        shapeHash: 'test',
+        input: { organizationSlug: SLUG },
+      },
+    })
+    await persist().onActionsArtifact({
+      runId: run.id,
+      artifact: {
+        generated_at: '2026-11-25T00:00:00Z',
+        haystaq_status: haystaqStatus,
+        actions,
+      },
+    })
+    return rows(campaign.id)
+  }
 
+  it('persists all eight haystaq columns from a full snake_case block', async () => {
+    const persisted = await persistCards([
+      { ...card(), haystaq: validHaystaq } as never,
+    ])
 
+    expect(persisted[0]).toMatchObject({
+      title: 'Knock the north precinct',
+      issue: 'infrastructure',
+      hsColumn: 'hs_infrastructure_support',
+      positionPhrase: 'funding infrastructure more',
+      positionDir: 'high',
+      haystaqTotalActive: 12000,
+      haystaqCountGe50: 6400,
+      haystaqPctGe50: 53.3,
+      haystaqCountGe70: 3100,
+      haystaqPctGe70: 25.8,
+    })
+  })
 
+  it('persists null haystaq columns when haystaq is null', async () => {
+    const persisted = await persistCards(
+      [{ ...card(), haystaq: null } as never],
+      'no_district',
+    )
+
+    expect(persisted[0]).toMatchObject({
+      title: 'Knock the north precinct',
+      hsColumn: null,
+      positionPhrase: null,
+      positionDir: null,
+      haystaqTotalActive: null,
+      haystaqCountGe50: null,
+      haystaqPctGe50: null,
+      haystaqCountGe70: null,
+      haystaqPctGe70: null,
+    })
+  })
+
+  // An absent key and an explicit null both round-trip to null columns, so a
+  // legacy card without the block writes the same row.
+  it('persists null haystaq columns for a legacy card without the key', async () => {
+    const legacy: Record<string, unknown> = { ...card() }
+    delete legacy.haystaq
+    const persisted = await persistCards([legacy as never], 'no_district')
+
+    expect(persisted[0]).toMatchObject({
+      title: 'Knock the north precinct',
+      hsColumn: null,
+      haystaqTotalActive: null,
+      haystaqPctGe70: null,
+    })
+  })
+
+  it('keeps the card and nulls haystaq columns when the block is malformed', async () => {
+    const warn = vi.spyOn(PinoLogger.prototype, 'warn')
+    const persisted = await persistCards([
+      {
+        ...card(),
+        haystaq: { ...validHaystaq, hs_column: '' },
+      } as never,
+    ])
+
+    expect(persisted).toHaveLength(1)
+    expect(persisted[0]).toMatchObject({
+      title: 'Knock the north precinct',
+      issue: 'infrastructure',
+      hsColumn: null,
+      positionPhrase: null,
+      haystaqTotalActive: null,
+    })
+    expect(
+      warn.mock.calls.some((call) => JSON.stringify(call).includes('haystaq')),
+    ).toBe(true)
+  })
 })
 
 // The gp-api completion hooks: the engine hands them the run's already-validated
@@ -372,6 +438,73 @@ describe('the shared persist bodies separate no-data from a bad artifact', () =>
         },
       }),
     ).rejects.toThrow('every artifact item failed per-item validation')
+  })
+
+  // The throw happens before any replace, so a defect run leaves what the last
+  // good collection wrote exactly where it was.
+  it('leaves prior rows untouched when every item is invalid', async () => {
+    await service.prisma.raceOpponent.create({
+      data: {
+        campaignId: campaign.id,
+        runId: 'prior-run',
+        opponentName: 'Prior Rival',
+        sourceType: 'ballotpedia',
+        sourceUrl: 'https://ballotpedia.org/Prior_Rival',
+        content: { text: 'prior bio' },
+      },
+    })
+    const run = await seedAgentRun(RACE_OPPONENT_COLLECTION)
+
+    await expect(
+      persist().onCollectionArtifact({
+        runId: run.id,
+        artifact: {
+          generated_at: '2026-11-25T00:00:00Z',
+          items: [{ opponent_name: 'John Foe' }] as never,
+        },
+      }),
+    ).rejects.toThrow()
+
+    const persisted = await service.prisma.raceOpponent.findMany({
+      where: { campaignId: campaign.id },
+    })
+    expect(persisted).toHaveLength(1)
+    expect(persisted[0]).toMatchObject({
+      runId: 'prior-run',
+      opponentName: 'Prior Rival',
+    })
+  })
+
+  // Sourced-or-silent: an item with no source_url is dropped while the valid
+  // ones persist, so one unsourced item cannot fail the whole collection.
+  it('drops an item with no source_url but keeps the valid ones', async () => {
+    const run = await seedAgentRun(RACE_OPPONENT_COLLECTION)
+
+    await persist().onCollectionArtifact({
+      runId: run.id,
+      artifact: {
+        generated_at: '2026-11-25T00:00:00Z',
+        items: [
+          {
+            opponent_name: 'Jane Rival',
+            source_type: 'ballotpedia',
+            source_url: 'https://ballotpedia.org/Jane_Rival',
+            content: { text: 'bio' },
+          },
+          {
+            opponent_name: 'John Foe',
+            source_type: 'opponent_website',
+            content: { text: 'unsourced' },
+          },
+        ] as never,
+      },
+    })
+
+    const persisted = await service.prisma.raceOpponent.findMany({
+      where: { campaignId: campaign.id },
+    })
+    expect(persisted).toHaveLength(1)
+    expect(persisted[0]).toMatchObject({ opponentName: 'Jane Rival' })
   })
 
   // A validly-empty actions artifact is the agent's answer "no grounded

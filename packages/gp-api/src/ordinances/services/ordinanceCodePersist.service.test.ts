@@ -1,19 +1,17 @@
 import { subHours, subMinutes } from 'date-fns'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
 } from '../../generated/prisma'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
+import type { FindExistingOrdinancesOutput } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
 import { OrdinanceCodePersistService } from './ordinanceCodePersist.service'
 
 const service = useTestService()
 
 const ORG = 'test-org-ordinances'
-const BUCKET = 'gp-agent-artifacts-dev'
 
 const seedOrg = async (slug = ORG) => {
   await service.prisma.organization.upsert({
@@ -23,44 +21,29 @@ const seedOrg = async (slug = ORG) => {
   })
 }
 
-const seedRun = async (overrides: {
-  experimentType?: string
-  status?: ExperimentRunStatus
-  artifactKey?: string | null
-  artifactBucket?: string | null
+const seedAgentRun = (overrides: {
+  id?: string
+  organizationSlug?: string
   createdAt?: Date
 }) =>
-  service.prisma.experimentRun.create({
+  service.prisma.agentRun.create({
     data: {
-      organizationSlug: ORG,
-      experimentType: overrides.experimentType ?? 'find_existing_ordinances',
-      status: overrides.status ?? ExperimentRunStatus.COMPLETED,
-      artifactBucket:
-        overrides.artifactBucket === undefined
-          ? BUCKET
-          : overrides.artifactBucket,
-      artifactKey:
-        overrides.artifactKey === undefined
-          ? `find_existing_ordinances/run/artifact.json`
-          : overrides.artifactKey,
+      ...(overrides.id ? { id: overrides.id } : {}),
+      agentName: 'find_existing_ordinances',
+      organizationSlug: overrides.organizationSlug ?? ORG,
+      status: 'running',
+      manifest: {},
+      shapeHash: 'hash',
+      input: { organizationSlug: overrides.organizationSlug ?? ORG },
       ...(overrides.createdAt ? { createdAt: overrides.createdAt } : {}),
     },
   })
 
-const mockS3 = (responses: Record<string, string | undefined>) =>
-  vi
-    .spyOn(service.app.get(S3Service), 'getFile')
-    .mockImplementation(async (_bucket, key) => responses[key])
-
 // Fixtures mirror real recorded dev runs of find_existing_ordinances.
 const municodeArtifact = (
-  runId: string,
-  overrides: Record<string, unknown> = {},
-) => ({
+  overrides: Partial<FindExistingOrdinancesOutput> = {},
+): FindExistingOrdinancesOutput => ({
   schema_version: 1,
-  organization_slug: ORG,
-  generated_for_run_id: runId,
-  generated_at: '2026-07-01T12:00:00Z',
   jurisdiction: {
     state: 'CO',
     place: 'Leadville',
@@ -82,16 +65,9 @@ const municodeArtifact = (
     { title: 'Zoning', number: '17' },
   ],
   code_capture: {
-    saved: true,
-    files: [
-      {
-        path: 'code/municipal_code.html',
-        byte_size: 482133,
-        content_type: 'text/html',
-        source_url:
-          'https://library.municode.com/co/leadville/codes/municipal_code',
-      },
-    ],
+    saved: false,
+    files: [],
+    note: 'No files could be saved: this run reads the code in place.',
   },
   ...overrides,
 })
@@ -99,13 +75,9 @@ const municodeArtifact = (
 // found:false but the run still located WHERE ordinances live — the pointer
 // url is real data and must persist, not be forced null.
 const uncodifiedArtifact = (
-  runId: string,
-  overrides: Record<string, unknown> = {},
-) => ({
+  overrides: Partial<FindExistingOrdinancesOutput> = {},
+): FindExistingOrdinancesOutput => ({
   schema_version: 1,
-  organization_slug: ORG,
-  generated_for_run_id: runId,
-  generated_at: '2026-07-02T13:00:00Z',
   jurisdiction: {
     state: 'CO',
     place: 'Leadville',
@@ -128,13 +100,9 @@ const uncodifiedArtifact = (
 })
 
 const notFoundArtifact = (
-  runId: string,
-  overrides: Record<string, unknown> = {},
-) => ({
+  overrides: Partial<FindExistingOrdinancesOutput> = {},
+): FindExistingOrdinancesOutput => ({
   schema_version: 1,
-  organization_slug: ORG,
-  generated_for_run_id: runId,
-  generated_at: '2026-07-02T13:00:00Z',
   jurisdiction: {
     state: 'CO',
     place: 'Leadville',
@@ -164,126 +132,237 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('OrdinanceCodePersistService.onExperimentRunCompleted', () => {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-})
-
 describe('OrdinanceCodePersistService.onAgentArtifact', () => {
-  const AGENT_OUTPUT = {
-    schema_version: 1 as const,
-    jurisdiction: {
-      state: 'MA',
-      place: 'Amherst',
-      verified_evidence:
-        'Read the General Bylaws of the Town of Amherst, effective June 15 2026',
-    },
-    code_found: true,
-    code_source: {
-      host_type: 'city_gov' as const,
-      url: 'https://www.amherstma.gov/DocumentCenter/View/87221/general-bylaws',
-      edition_or_date: 'Effective June 15, 2026',
-    },
-    confidence: 'high' as const,
-    data_quality: 'ok' as const,
-    toc: [{ number: 'Article 3', title: 'Town Meetings' }],
-    code_capture: { saved: false as const, files: [] as never[], note: null },
-  }
-
-  const seedAgentRun = async (id: string) =>
-    service.prisma.agentRun.create({
-      data: {
-        id,
-        agentName: 'find_existing_ordinances',
-        organizationSlug: ORG,
-        status: 'running',
-        manifest: {},
-        shapeHash: 'hash',
-        input: {
-          organizationSlug: ORG,
-          state: 'MA',
-          office: 'Amherst Town Council',
-        },
-      },
-    })
-
-  const readRecord = () =>
-    service.prisma.ordinanceCodeRecord.findUnique({
-      where: { organizationSlug: ORG },
-    })
-
-  beforeEach(() => seedOrg())
+  const write = (
+    run: { id: string; organizationSlug: string },
+    output: FindExistingOrdinancesOutput,
+  ) => persist().onAgentArtifact({ runId: run.id, organizationSlug: ORG }, output)
 
   it('writes the record with the agent run as its provenance and no S3 pointer', async () => {
-    const run = await seedAgentRun('agent-run-persist-1')
+    const run = await seedAgentRun({ id: 'agent-run-persist-1' })
 
-    await persist().onAgentArtifact(
-      { runId: run.id, organizationSlug: ORG },
-      AGENT_OUTPUT,
-    )
+    await write(run, municodeArtifact())
 
-    expect(await readRecord()).toMatchObject({
+    expect(await findRecord()).toMatchObject({
+      organizationSlug: ORG,
       codeFound: true,
       dataQuality: OrdinanceDataQuality.OK,
       confidence: OrdinanceConfidence.HIGH,
-      hostType: OrdinanceHostType.CITY_GOV,
-      url: 'https://www.amherstma.gov/DocumentCenter/View/87221/general-bylaws',
-      editionOrDate: 'Effective June 15, 2026',
-      place: 'Amherst',
-      state: 'MA',
+      hostType: OrdinanceHostType.MUNICODE,
+      url: 'https://library.municode.com/co/leadville',
+      editionOrDate: 'Current through Ordinance 2026-04',
+      clientId: '12345',
+      productId: '67890',
+      place: 'Leadville',
+      state: 'CO',
+      verifiedEvidence:
+        'Municode TOC lists Chapter 6 Business Licenses and Chapter 17 Zoning',
       artifactBucket: null,
       artifactKey: null,
       agentRunId: run.id,
       experimentRunId: null,
+      supersededNote: null,
+    })
+  })
+
+  it('persists an uncodified found:false artifact keeping its pointer url', async () => {
+    const run = await seedAgentRun({ id: 'agent-run-persist-uncodified' })
+
+    await write(run, uncodifiedArtifact())
+
+    expect(await findRecord()).toMatchObject({
+      codeFound: false,
+      dataQuality: OrdinanceDataQuality.UNCODIFIED,
+      confidence: OrdinanceConfidence.MEDIUM,
+      hostType: OrdinanceHostType.CITY_GOV,
+      url: 'https://www.leadville-co.gov/ordinances',
+      clientId: null,
+      productId: null,
+      agentRunId: run.id,
+    })
+  })
+
+  it('persists a not_found artifact with a null code source', async () => {
+    const run = await seedAgentRun({ id: 'agent-run-persist-notfound' })
+
+    await write(run, notFoundArtifact())
+
+    expect(await findRecord()).toMatchObject({
+      codeFound: false,
+      dataQuality: OrdinanceDataQuality.NOT_FOUND,
+      confidence: OrdinanceConfidence.LOW,
+      hostType: null,
+      url: null,
+      editionOrDate: null,
+      clientId: null,
+      productId: null,
+      agentRunId: run.id,
+    })
+  })
+
+  it('retains found data when a newer run concludes found:false, noting why', async () => {
+    const foundRun = await seedAgentRun({
+      id: 'agent-run-found',
+      createdAt: new Date('2026-07-01T11:00:00Z'),
+    })
+    await write(foundRun, municodeArtifact())
+
+    const regressRun = await seedAgentRun({
+      id: 'agent-run-regress',
+      createdAt: new Date('2026-07-02T11:00:00Z'),
+    })
+    await write(regressRun, uncodifiedArtifact())
+
+    const record = await findRecord()
+    expect(record).toMatchObject({
+      codeFound: true,
+      hostType: OrdinanceHostType.MUNICODE,
+      url: 'https://library.municode.com/co/leadville',
+      dataQuality: OrdinanceDataQuality.OK,
+      agentRunId: foundRun.id,
+    })
+    expect(record?.supersededNote).toContain(regressRun.id)
+    expect(record?.supersededNote).toContain('uncodified')
+  })
+
+  it('replaying the same run result changes nothing', async () => {
+    const run = await seedAgentRun({ id: 'agent-run-replay' })
+    await write(run, municodeArtifact())
+    const first = await findRecord()
+
+    await write(run, municodeArtifact())
+
+    expect(await findRecord()).toEqual(first)
+  })
+
+  it('replaying the superseding found:false run leaves the record unchanged', async () => {
+    const foundRun = await seedAgentRun({
+      id: 'agent-run-replay-found',
+      createdAt: new Date('2026-07-01T11:00:00Z'),
+    })
+    await write(foundRun, municodeArtifact())
+
+    const regressRun = await seedAgentRun({
+      id: 'agent-run-replay-regress',
+      createdAt: new Date('2026-07-02T11:00:00Z'),
+    })
+    await write(regressRun, uncodifiedArtifact())
+    const afterFirstReplay = await findRecord()
+
+    await write(regressRun, uncodifiedArtifact())
+
+    expect(await findRecord()).toEqual(afterFirstReplay)
+  })
+
+  it('ignores a run older than what the record already reflects', async () => {
+    const newerRun = await seedAgentRun({
+      id: 'agent-run-newer',
+      createdAt: new Date('2026-07-05T11:00:00Z'),
+    })
+    await write(newerRun, municodeArtifact())
+
+    const olderRun = await seedAgentRun({
+      id: 'agent-run-older',
+      createdAt: new Date('2026-07-01T00:00:00Z'),
+    })
+    await write(
+      olderRun,
+      municodeArtifact({
+        code_source: {
+          host_type: 'ecode360',
+          url: 'https://ecode360.com/LE1234',
+        },
+      }),
+    )
+
+    expect(await findRecord()).toMatchObject({
+      hostType: OrdinanceHostType.MUNICODE,
+      url: 'https://library.municode.com/co/leadville',
+      agentRunId: newerRun.id,
+    })
+  })
+
+  it('upgrades a not_found record when a later run finds the code', async () => {
+    const firstRun = await seedAgentRun({
+      id: 'agent-run-neg',
+      createdAt: subHours(new Date(), 2),
+    })
+    await write(
+      firstRun,
+      municodeArtifact({
+        code_found: false,
+        code_source: null,
+        data_quality: 'not_found',
+        confidence: 'low',
+      }),
+    )
+    expect(await findRecord()).toMatchObject({ codeFound: false })
+
+    const secondRun = await seedAgentRun({ id: 'agent-run-pos' })
+    await write(secondRun, municodeArtifact())
+
+    expect(await findRecord()).toMatchObject({
+      codeFound: true,
+      dataQuality: OrdinanceDataQuality.OK,
+      agentRunId: secondRun.id,
+    })
+  })
+
+  it('serializes concurrent results so the newer run always wins', async () => {
+    const newerRun = await seedAgentRun({
+      id: 'agent-run-conc-new',
+      createdAt: subMinutes(new Date(), 5),
+    })
+    const olderRun = await seedAgentRun({
+      id: 'agent-run-conc-old',
+      createdAt: subHours(new Date(), 2),
+    })
+
+    await Promise.all([
+      write(newerRun, municodeArtifact()),
+      write(
+        olderRun,
+        municodeArtifact({
+          code_source: {
+            host_type: 'city_gov',
+            url: 'https://stale.example.gov/old-code',
+          },
+        }),
+      ),
+    ])
+
+    expect(await findRecord()).toMatchObject({
+      agentRunId: newerRun.id,
+      hostType: OrdinanceHostType.MUNICODE,
     })
   })
 
   it('is a no-op on the second call for the same run, so a replay cannot rewrite it', async () => {
-    const run = await seedAgentRun('agent-run-persist-2')
+    const run = await seedAgentRun({ id: 'agent-run-persist-2' })
     const subject = persist()
 
     await subject.onAgentArtifact(
       { runId: run.id, organizationSlug: ORG },
-      AGENT_OUTPUT,
+      municodeArtifact(),
     )
-    const first = await readRecord()
+    const first = await findRecord()
     await subject.onAgentArtifact(
       { runId: run.id, organizationSlug: ORG },
-      AGENT_OUTPUT,
+      municodeArtifact(),
     )
 
-    expect(await readRecord()).toEqual(first)
+    expect(await findRecord()).toEqual(first)
   })
 
-
   it('refuses a run whose org is not the one it was handed', async () => {
-    const run = await seedAgentRun('agent-run-persist-4')
+    const run = await seedAgentRun({ id: 'agent-run-persist-4' })
 
     await expect(
       persist().onAgentArtifact(
         { runId: run.id, organizationSlug: 'some-other-org' },
-        AGENT_OUTPUT,
+        municodeArtifact(),
       ),
     ).rejects.toThrow(/belongs to org/)
-    expect(await readRecord()).toBeNull()
+    expect(await findRecord()).toBeNull()
   })
 })
