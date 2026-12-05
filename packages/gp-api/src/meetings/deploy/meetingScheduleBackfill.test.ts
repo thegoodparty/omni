@@ -75,7 +75,7 @@ const seedPmfRun = (
     },
   })
 
-describe('backfill-meeting-schedules', () => {
+describe('meeting schedule deploy backfill', () => {
   it('writes a schedule whose only run was on the PMF Engine', async () => {
     const office = await seedOffice()
     const pmfRun = await seedPmfRun(office.organizationSlug, 'pmf.json')
