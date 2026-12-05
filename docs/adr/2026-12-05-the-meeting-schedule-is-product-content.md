@@ -27,7 +27,7 @@ The row is the end state. During the rollout it is compared against the latest
 completed run on either engine, because a run can finish after the row was
 written — on a pod still serving the previous release, or after a failed ingest.
 The follow-up runtime PR removes that comparison and reads the row only, once
-`scripts/backfill-meeting-schedules.ts --apply` has run in every environment.
+the deploy backfill has run in every environment.
 
 ## Context
 
@@ -61,24 +61,27 @@ empty that office's meetings list and its briefings.
   the readers that already take a JSONB copy first would get a second shape.
 - **A foreign key on `sourceRunId`.** It would refuse the backfill for a run
   whose engine is gone, which is exactly the case the row exists to survive.
-- **No fallback, backfill immediately after rollout.** The migration can only
+- **No fallback, rely on the deploy backfill.** The migration can only
   seed offices whose schedule ran on gp-api's engine, so offices whose schedule
   ran on the PMF Engine, plus anything that finished mid-rollout on a pod
-  serving the previous release, have no row until the backfill runs. Nothing
-  orders a deploy finishing against an operator running a script, and the daily
-  briefing cron runs at 07:00 UTC, so a row-only reader can drop those offices
-  from the cron for a day. The comparison costs one extra read per schedule read,
+  serving the previous release, have no row until the deploy backfill runs. The
+  release workflow runs that backfill as a one-off ECS task after the service is
+  healthy, but a task serving the previous release can still finish a schedule
+  run after the new task's backfill; the comparison covers that window, and the
+  daily briefing cron runs at 07:00 UTC. The comparison costs one extra read per schedule read,
   and it is temporary: the runtime PR deletes it after the backfill.
 
 ## Operational steps
 
-1. `scripts/backfill-meeting-schedules.ts --apply` runs in each environment
-   immediately after this release rolls out, before the next 07:00 UTC
-   `meetingBriefingsDaily` run. Dry-run first; it is idempotent.
+1. `release.yml` runs `runDeployBackfills` as a one-off ECS task in each
+   environment after the gp-api service is healthy. It records a
+   `deploy_backfill` marker and is guarded by an advisory lock, so a repeated
+   train is a no-op. An unreadable artifact fails the job rather than leaving
+   an office with no schedule. The run is idempotent.
 2. The follow-up runtime PR deletes the comparison (the run-table candidates
    in `loadLatestScheduleForOrg`, the run-table prongs in `fanOutDailyBriefings`,
    and the `heldSince` null fallback in `publishToSlot`). It is gated on step 1
-   having completed in every environment and the backfill's report showing no
+   having completed in every environment and the deploy logs showing no
    unreadable artifacts left.
 
 Until both are done, an office whose schedule ran on the PMF Engine keeps its

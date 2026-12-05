@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { AgentRunStatus, ExperimentRunStatus } from '../src/generated/prisma'
-import { useTestService } from '../src/test-service'
+import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
+import { useTestService } from '@/test-service'
 import {
   formatReport,
-  run,
+  runMeetingScheduleBackfill,
   scheduleCandidates,
   type ArtifactReader,
-} from './backfill-meeting-schedules'
+} from './meetingScheduleBackfill'
 
 const service = useTestService()
 
@@ -76,38 +76,13 @@ const seedPmfRun = (
   })
 
 describe('backfill-meeting-schedules', () => {
-  it('writes nothing on a dry run but counts what it would write', async () => {
-    const office = await seedOffice()
-    const pmfRun = await seedPmfRun(office.organizationSlug, 'pmf.json')
-
-    const report = await run(
-      service.prisma,
-      reader({ 'pmf.json': JSON.stringify(SCHEDULE('City Council')) }),
-      { apply: false },
-    )
-
-    expect(report.written).toContain(office.id)
-    expect(formatReport(report)).toContain('DRY RUN')
-    expect(
-      await service.prisma.meetingSchedule.findUnique({
-        where: { electedOfficeId: office.id },
-      }),
-    ).toBeNull()
-    expect(
-      await service.prisma.meetingSchedule.findFirst({
-        where: { sourceRunId: pmfRun.runId },
-      }),
-    ).toBeNull()
-  })
-
   it('writes a schedule whose only run was on the PMF Engine', async () => {
     const office = await seedOffice()
     const pmfRun = await seedPmfRun(office.organizationSlug, 'pmf.json')
 
-    const report = await run(
+    const report = await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'pmf.json': JSON.stringify(SCHEDULE('City Council')) }),
-      { apply: true },
     )
 
     expect(report.written).toEqual([office.id])
@@ -132,10 +107,9 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-02T00:00:00.000Z'),
     )
 
-    await run(
+    await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'newer.json': JSON.stringify(SCHEDULE('City Council')) }),
-      { apply: true },
     )
 
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
@@ -177,15 +151,13 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-01T00:00:00.000Z'),
     )
 
-    const first = await run(
+    const first = await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'stale.json': JSON.stringify(SCHEDULE('Stale schedule')) }),
-      { apply: true },
     )
-    const second = await run(
+    const second = await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'stale.json': JSON.stringify(SCHEDULE('Stale schedule')) }),
-      { apply: true },
     )
 
     expect(first.upToDate).toEqual([office.id])
@@ -208,11 +180,11 @@ describe('backfill-meeting-schedules', () => {
       'pmf.json': JSON.stringify(SCHEDULE('City Council')),
     })
 
-    const first = await run(service.prisma, read, { apply: true })
+    const first = await runMeetingScheduleBackfill(service.prisma, read)
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
       where: { electedOfficeId: office.id },
     })
-    const second = await run(service.prisma, read, { apply: true })
+    const second = await runMeetingScheduleBackfill(service.prisma, read)
 
     expect(first.written).toEqual([office.id])
     expect(second.written).toEqual([])
@@ -233,10 +205,9 @@ describe('backfill-meeting-schedules', () => {
       cadence: 'monthly',
     }
 
-    const report = await run(
+    const report = await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'legacy.json': JSON.stringify(legacy) }),
-      { apply: true },
     )
 
     expect(report.written).toEqual([office.id])
@@ -247,7 +218,7 @@ describe('backfill-meeting-schedules', () => {
     const office = await seedOffice()
     const pmfRun = await seedPmfRun(office.organizationSlug, 'broken.json')
 
-    const report = await run(service.prisma, reader({}), { apply: true })
+    const report = await runMeetingScheduleBackfill(service.prisma, reader({}))
 
     expect(report.unreadable).toEqual([
       { electedOfficeId: office.id, runId: pmfRun.runId },
@@ -273,7 +244,7 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-01T00:00:00.000Z'),
     )
 
-    const report = await run(service.prisma, reader({}), { apply: true })
+    const report = await runMeetingScheduleBackfill(service.prisma, reader({}))
 
     expect(report.unreadable).toEqual([])
     expect(report.written).toEqual([office.id])
@@ -298,7 +269,7 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-01T00:00:00.000Z'),
     )
 
-    const report = await run(service.prisma, reader({}), { apply: true })
+    const report = await runMeetingScheduleBackfill(service.prisma, reader({}))
 
     expect(report.unreadable).toEqual([
       { electedOfficeId: office.id, runId: newest.runId },
@@ -325,10 +296,9 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-01T00:00:00.000Z'),
     )
 
-    const report = await run(
+    const report = await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'older.json': JSON.stringify(SCHEDULE('Older schedule')) }),
-      { apply: true },
     )
 
     expect(report.written).toEqual([])
@@ -353,10 +323,9 @@ describe('backfill-meeting-schedules', () => {
       new Date('2026-06-03T00:00:00.000Z'),
     )
 
-    await run(
+    await runMeetingScheduleBackfill(
       service.prisma,
       reader({ 'newer.json': JSON.stringify(SCHEDULE('City Council')) }),
-      { apply: true },
     )
 
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
@@ -374,7 +343,7 @@ describe('backfill-meeting-schedules', () => {
     }
 
     await expect(
-      run(service.prisma, failingReader, { apply: true }),
+      runMeetingScheduleBackfill(service.prisma, failingReader),
     ).rejects.toThrow('AccessDenied')
     expect(
       await service.prisma.meetingSchedule.findUnique({
@@ -386,7 +355,7 @@ describe('backfill-meeting-schedules', () => {
   it('counts an office that never ran a schedule', async () => {
     const office = await seedOffice()
 
-    const report = await run(service.prisma, reader({}), { apply: true })
+    const report = await runMeetingScheduleBackfill(service.prisma, reader({}))
 
     expect(report.noSchedule).toBe(1)
     expect(report.written).toEqual([])
