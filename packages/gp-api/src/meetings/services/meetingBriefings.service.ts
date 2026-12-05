@@ -682,9 +682,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     return this.agents.run(BRIEFING_EXPERIMENT_TYPE, prepared.input, { tx })
   }
 
-  // The PMF Engine's `dispatchRun` is the one place that refuses a test-user or
-  // test-mode org; `AgentsService.run` does not, so the check is here — and it
-  // runs before a transaction opens, not inside one.
+  // `AgentsService.run` does not refuse a test-user or test-mode org, so the
+  // check is here — and it runs before a transaction opens, not inside one.
   private async isDispatchAllowedForOrg(
     organizationSlug: string,
   ): Promise<boolean> {

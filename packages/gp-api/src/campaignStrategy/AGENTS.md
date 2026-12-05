@@ -49,21 +49,19 @@ artifact instead.
 
 ## opposition_research
 
-- `oppositionResearch/oppositionResearch.prompt.ts` is
-  `packages/runbooks/experiments/opposition_research/instruction.md` (manifest
-  version 10) with the runtime swapped: input in the first message,
-  `webSearch` / `fetchPage` / `renderPage` for the web, `submitOutput` in place of
-  the file, the validator, the assembler and TodoWrite.
+- `oppositionResearch/oppositionResearch.prompt.ts` is the native instruction
+  for this agent, with `webSearch` / `fetchPage` / `renderPage` for the web and
+  `submitOutput` in place of a file, plus the validator, the assembler and
+  TodoWrite.
 - The old prompt forbade reading any page, because its only tool was WebSearch
   and a snippet cannot confirm a filer. The copy here allows exactly one bounded
   read (at most two a run) to check that an authoritative roster states this
   race's office, jurisdiction and election date; a page that does not state all
   three confirms nothing and the name is dropped. A roster that already names
   opponents is complete, so the search runs only when it is thin or empty.
-- **The output schema is the manifest's, unchanged**: the plan's Opposition
+- **The output schema is the agent's own**, unchanged: the plan's Opposition
   Research section is rendered from `{ opponents: [{ full_name,
-party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
-  publishes the manifest's artifact. The assembler's mapping
+party_affiliation, incumbent }] }` and the persister reads it. The assembler's mapping
   (parties normalized to `Nonpartisan` in a nonpartisan race, incumbency to a
   boolean or null, dedup by normalized name) lives in the prompt because gp-api
   publishes what the model submits.
@@ -79,13 +77,10 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
 
 ## opportunities_and_challenges
 
-- `opportunitiesAndChallengesAgent/opportunitiesAndChallenges.prompt.ts` is
-  `packages/runbooks/experiments/opportunities_and_challenges/instruction.md`
-  (manifest version 8) with the runtime swapped, as the opposition prompt is.
-- The input carries `today`, the run's date, which the manifest's fields do not:
-  the old runner stated it in the system prompt and every runway is counted from
-  it. The dispatcher fills it and the judge's run route fills it. It is the only
-  agent that takes one.
+- `opportunitiesAndChallengesAgent/opportunitiesAndChallenges.prompt.ts` is the
+  native instruction for that agent.
+- The input carries `today`, the run's date. The dispatcher fills
+  it, and so does the judge's run route. It is the only agent that takes one.
 - The prompt is the instruction's rules as written, with one exception, because
   the Universal Judge said so four times over. A straight port lost on sourcing
   and precision rather than on arithmetic, so the ported rules are stated as
@@ -108,7 +103,7 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
   input fields: report it, do not reconcile it. The Universal Judge then scored
   the agent BETTER than the experiment it came from, so treat these rules as the
   agent's contract rather than as scaffolding to relax.
-- **The output schema is the manifest's, unchanged**: the two lists ARE the
+- **The output schema is the agent's own, unchanged**: the two lists ARE the
   section, so `parseOpportunitiesChallengesArtifact` reads the same shape from
   the run and the persister did not change.
 - `onArtifact` resolves `CampaignStrategyService` lazily, for the same import

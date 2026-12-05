@@ -5,7 +5,7 @@ export type ExistingOrdinancesArtifact = {
   [k: string]: unknown
 }
 /**
- * v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.
+ * v2 artifact schema for the native meeting_briefing agent.
  */
 export type MeetingBriefingOutput =
   | MeetingBriefingFull

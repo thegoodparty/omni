@@ -119,9 +119,9 @@ const PEERLY_SUBMISSION_CLAIM_TTL_MINUTES = 5
 const CV_VALIDATION_TRANSIENT_HOLD_THRESHOLD = 3
 
 // Agentic dispatch claim TTL: a claim older than this is treated as stale
-// (worker crashed between claim and dispatchRun completion) and re-claimable.
-// Bounds dispatchRun's normal duration (SQS sendMessage + tcr_compliance write)
-// plus a comfortable margin.
+// (worker crashed between claim and `AgentsService.run` completing) and
+// re-claimable. Bounds `run`'s normal duration (one pg-boss job insert and a
+// `tcr_compliance` write) plus a comfortable margin.
 const AGENTIC_DISPATCH_CLAIM_TTL_MINUTES = 5
 
 // How long to hold off re-submitting to Peerly after a billing/account failure
@@ -2430,7 +2430,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       }
     }
 
-    // Atomic claim before dispatchRun to prevent duplicate dispatches under
+    // Atomic claim before the run starts, to prevent duplicate dispatches under
     // at-least-once job delivery (worker crashes, retries, concurrent
     // workers). Pattern mirrors the Peerly submission claim above. The claim
     // is keyed by agenticRunId being null (no successful dispatch yet) and
@@ -2446,10 +2446,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     if (!claimed) {
       // Idempotency branches intentionally exclude FAILED from the skip path.
       // Per gp-api/CLAUDE.md "Idempotency check breadth", FAILED runs must
-      // remain eligible for re-dispatch — dispatchRun writes RUNNING then
-      // flips to FAILED on SQS-send failure, and a dead Fargate task is
-      // reconciled to FAILED by the gp-ai ECS task-reaper; including
-      // FAILED here would permanently strand both.
+      // remain eligible for re-dispatch — the run is created RUNNING and a
+      // failed `agentRun` job settles it FAILED, so including
+      // FAILED here would permanently strand it.
       const current = await this.model.findUnique({
         where: { id: tcrComplianceId },
       })

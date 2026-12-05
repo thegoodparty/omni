@@ -173,7 +173,7 @@ This regenerates the enum definitions in `packages/contracts/src/generated/enums
 
 ## Agent Job Contracts
 
-`src/generated/agent-job-contracts.ts` holds the `Input` and `Output` TypeScript types for every background agent, keyed by agent name. The types describe the snake_case shapes the judge's eval suites and the CLI write; the run route converts them to the agent's camelCase input. Each type mirrors an agent's `output_schema` in `packages/runbooks/experiments/`. Nothing dispatches from these types — a run starts through `AgentsService.run`. See `src/agents/AGENTS.md` for how a run works.
+`src/generated/agent-job-contracts.ts` holds the `Input` and `Output` TypeScript types for every background agent, keyed by agent name. The types describe the snake_case shapes the judge's eval suites and the CLI write; the run route converts them to the agent's camelCase input. The file is a static contract now — each type mirrors an agent's native input and output schema beside its agent definition in `src/`. Nothing dispatches from these types — a run starts through `AgentsService.run`. See `src/agents/AGENTS.md` for how a run works.
 
 ## Deployment
 

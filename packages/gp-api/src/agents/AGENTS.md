@@ -215,7 +215,8 @@ list.
    a dispatch and a separate bind leave a window in which a worker persists an
    artifact for a row that does not name its run yet — and a persist that then
    falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
-   `dispatchRun` is the pattern.
+   `dispatchRun`, which binds the row inside `AgentsService.run`'s transaction, is
+   the pattern.
 8. An agent whose instruction fans out to researcher subagents has no
    equivalent here: a run is one long conversation
    ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),

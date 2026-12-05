@@ -88,9 +88,9 @@ The dispatch message (what gp-api actually sends today):
 > the gp-api side — uploads ride inside `params._input_files`.
 
 `dispatchRun` is generic over `keyof AgentJobContracts`, and `params` is typed
-against `src/generated/agent-job-contracts.ts` — **generated from the per-experiment
-`manifest.json` files** in the `agent-experiment-metadata-dev` S3 bucket via
-`tsx scripts/generate-agent-job-types.ts`. The `experimentType` DB column is just a
+against `src/generated/agent-job-contracts.ts` — a static contract with no
+generator behind it; each type mirrors an agent's native input and output schema
+beside its agent definition. The `experimentType` DB column is just a
 `String`; the typing is a compile-time guard, not a DB constraint.
 
 ### Data model (Prisma, `packages/gp-api/prisma/schema/`)

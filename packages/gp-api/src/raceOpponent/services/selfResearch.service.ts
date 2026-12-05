@@ -306,7 +306,8 @@ export class SelfResearchService extends createPrismaBase(
 
   // Returns the claimed row with its run bound, or undefined when dispatch
   // declined. Invariant after this: the row is either queued-with-runId-bound or
-  // failed (the caller rolls back), never queued-with-null-runId.
+  // failed (the caller rolls back), never queued-with-null-runId. The name is
+  // historical; the run itself starts through `AgentsService.run` below.
   private async dispatchRun(
     campaign: CampaignWith<'user'>,
     params: PmfSelfResearchInput,

@@ -1,10 +1,12 @@
 # Runbooks
 
-Reusable runbooks, the scripts behind omni's ClickUp skills, and PMF experiment manifests for AI agents.
-Lives in omni as `packages/runbooks`. `books/` is still written
-to be portable (clone-anywhere, no paths outside this package); `experiments/` is
-coupled to omni — its `manifest.json` schemas drive TS codegen in `gp-api` and
-`gp-webapp` (`scripts/generate-agent-job-types.ts`).
+Reusable runbooks and the scripts behind omni's ClickUp skills.
+Lives in omni as `packages/runbooks`. `books/` is written
+to be portable (clone-anywhere, no paths outside this package).
+
+The background agents themselves live in `packages/gp-api/src/` now: each agent's
+prompt and schemas sit beside its definition, and `packages/gp-api/src/agents/`
+runs them.
 
 ## Project Structure
 
@@ -28,12 +30,9 @@ runbooks/
 
 When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to books and to the runbooks skills.
 
-## CAP agent skills (authoring + cost)
+## CAP agent authoring
 
-Two top-level Claude Code skills (auto-discovered, in `.claude/skills/`) own the CAP experiment workflows that used to be books. Reach for these, not `books/INDEX.md`, for:
-
-- **`build-cap-agent`** — author or port a runbook into a deployed experiment (`experiments/<id>/{manifest.json, instruction.md}`): the instruction skeleton, the broker-quirk CRITICAL RULES, manifest/schema discipline, cloud Databricks querying, and publish + SQS dispatch testing in dev.
-- **`analyze-cap-agent-costs`** — cohort cost analysis of deployed experiment runs: a scope resolver over `experiment_run`, the invoice-validated `costUsd`, per-turn cost curves and a population heatmap, hot-region detection, and per-job profiles.
+One top-level Claude Code skill (auto-discovered, in `.claude/skills/`) owns the CAP agent authoring workflow: **`build-cap-agent`** — write and port an agent prompt, its input/output schemas, and its eval suite in gp-api's agent engine. Start from a runbook here and end with a native agent under `packages/gp-api/src/`.
 
 ## Analytics governance surfaces
 

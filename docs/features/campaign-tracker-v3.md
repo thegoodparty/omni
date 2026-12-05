@@ -148,7 +148,7 @@ holding a runId with no stamp has a generation on the wire whose output is
 still coming. If **any** section is in that state the align stands aside
 without claiming, including the partial case where opposition has landed and
 opportunities is still running: wiping nulls both runIds, which is how
-`onExperimentRunCompleted` finds the plan, so the live run finishes into a
+`onArtifact` finds the plan, so the live run finishes into a
 plan that no longer references it and its output is dropped. Claiming would
 be wrong the other way, flagging a plan story-aware whose in-flight params
 predate the story, which the one-shot claim then makes permanent. Otherwise
@@ -302,8 +302,8 @@ tasks the tracker ever surfaces. They are **not** agent-selected: they are the
 catalog's `channel ∈ {text, robocall}` entries, materialized at bootstrap with
 `isDefaultTask = true` and dated `electionRelative` to the **general** election
 (intro 4 weeks out, persuasion 2 weeks out, plus the GOTV early-vote and
-election-day sends). Because they are deterministic, the catalog attachment the
-agent sees **excludes** them, and `onExperimentRunCompleted` also drops any
+election-day sends). Because they are deterministic, the catalog the
+agent sees **excludes** them, and `onArtifact` also drops any
 `text`/`robocall` rows the model emits anyway (defense in depth).
 
 A campaign that **loses its primary** has no general election to run, so the
@@ -315,22 +315,23 @@ date / existence comes from BallotReady. The weekly cron checks
 the run. The check lives in the weekly dispatcher, not bootstrap, because the
 loss is usually recorded after the tracker (and its outreach) already exists.
 
-### The CAP experiment
+### The CAP agent
 
-`packages/runbooks/experiments/campaign_tracker_tasks/` (`manifest.json` +
-`instruction.md`). Inputs (dispatched as params): `race_id`, `user_full_name`,
-`mode`, `today`, `election_date` (falls back to `primaryElectionDate`), `state`,
-`city`, and `campaign_plan` / `campaign_story` summaries assembled from the DB.
+The `campaign_tracker_tasks` agent runs natively: its prompt is
+`campaignTrackerTasksAgent/campaignTrackerTasks.prompt.ts`, its schemas sit
+beside it, and it is registered as `campaign_tracker_tasks`. Inputs (dispatched
+as params): `race_id`, `user_full_name`, `mode`, `today`, `election_date` (falls
+back to `primaryElectionDate`), `state`, `city`, and `campaign_plan` /
+`campaign_story` summaries assembled from the DB.
 
 Two things deliberately do **not** ride in params, to stay under the 6 KB SQS
 dispatch limit:
 
-- The **task catalog** (the menu the agent selects from) ships as an experiment
-  **attachment** (`attachments/task_catalog.json`, generated from
-  `@goodparty_org/contracts` by `scripts/generate-tracker-catalog.ts`). The
-  generator emits only the ~20 agent-selectable dynamic tasks: it filters to
-  `type === 'dynamic'` **and excludes** the `text`/`robocall` outreach (those
-  are deterministic). The runner drops it at `/workspace/task_catalog.json`.
+- The **task catalog** (the menu the agent selects from) is carried inline in
+  the agent's prompt, filtered from `CAMPAIGN_TASK_CATALOG` in
+  `@goodparty_org/contracts`. The filter keeps only the ~20
+  agent-selectable dynamic tasks: `type === 'dynamic'` **and**
+  not the `text`/`robocall` outreach (those are deterministic).
 - **Prior tasks + completion** are fetched live (weekly mode) via the MCP tool
   `GET /v1/campaigns/tracker-tasks` (`@McpTool` on the tracker controller), so
   the agent sees what it generated before and what the candidate finished.
@@ -346,23 +347,14 @@ licence to relabel persuasion work as `gotv`), and the list is dated to the
 coming Monday-Sunday week on or after `today`, which the server enforces anyway
 by dating anything left null.
 
-The experiment runs on whichever engine `deploy/agentsOnGpApi.ts` names. On
-gp-api's own agents (`campaignTrackerTasksAgent/`) there is no attachment
-channel, so the prompt carries the same filtered menu inline, and
-`listCampaignTrackerTasks` replaces the MCP tool. Both engines read the same
-rows and append through the same code, so the switch changes where the run
-executes and nothing about what the candidate sees.
-
-`onExperimentRunCompleted` loads the artifact, drops any `text`/`robocall` rows
+`onArtifact` loads the artifact, drops any `text`/`robocall` rows
 (those are deterministic), computes the next generation index, and **appends**
 the rest (events keep their real date; dateless tasks dated across the upcoming
-week). Fail-closed: a bad artifact marks the run failed and rethrows. On
-gp-api's engine the same append is reached through the agent's `onArtifact`
-(`onTrackerArtifact`), from the run's validated output instead of S3.
+week). Fail-closed: a bad artifact marks the run failed and rethrows. The append
+is `onTrackerArtifact`, fed the run's validated output.
 
-A run appends once. Both engines' completion deliveries are at-least-once (an
-SQS redelivery, a retried consumer, `onArtifact` re-running from the stored
-artifact), so the append takes a per-campaign advisory lock and skips when any
+A run appends once. `onArtifact` can re-run from the stored
+artifact, so the append takes a per-campaign advisory lock and skips when any
 row already carries that run's `source_run_id`. The stamp is what makes the
 replay a no-op; the lock is what makes a concurrent replay wait instead of
 reading the same latest week and inserting a second generation.
@@ -435,9 +427,7 @@ The table below is the cross-package file index:
 | Bootstrap trigger                                                        | `gp-api/src/campaignStrategy/services/campaignStrategy.service.ts`                          |
 | Digest                                                                   | `gp-api/src/campaigns/tasks/services/weeklyTasksDigestHandler.service.ts`                   |
 | Shared week-start helper                                                 | `gp-api/src/shared/util/date.util.ts` (`nextMondayUtcMidnight`)                             |
-| Catalog generator                                                        | `gp-api/scripts/generate-tracker-catalog.ts`                                                |
-| CAP experiment                                                           | `packages/runbooks/experiments/campaign_tracker_tasks/`                                     |
-| The same agent on gp-api's own engine                                    | `gp-api/src/campaigns/campaignTracker/campaignTrackerTasksAgent/`                           |
+| Agent prompt + schemas                                                   | `gp-api/src/campaigns/campaignTracker/campaignTrackerTasksAgent/`                           |
 | Task catalog (source of truth)                                           | `@goodparty_org/contracts` (`CampaignTaskCatalog`)                                          |
 | Frontend rendering                                                       | `gp-webapp/app/dashboard/campaign-plan/components/campaignStrategy/buildTrackerStrategy.ts` |
 | Frontend data hook                                                       | `…/campaignStrategy/useTrackerTasks.ts`                                                     |

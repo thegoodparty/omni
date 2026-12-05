@@ -63,7 +63,7 @@ type ChainAgentInput = {
 }
 
 // Producer-side bound on the summary section text forwarded to the actions
-// dispatch — every dispatchRun caller with variable-length text bounds it
+// dispatch — every `AgentsService.run` caller with variable-length text bounds it
 // (the fitPlatform precedent in opponentResearch.service.ts). Summary text is
 // LLM-emitted and usually short; a per-field char cap is enough headroom.
 const MAX_ACTIONS_TEXT_CHARS = 4000
@@ -1035,7 +1035,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
           run.createdAt,
         )
       }
-      // The PMF Engine's `awaiting_resume` is still live work; gp-api's
+      // `awaiting_resume` on a legacy `experiment_run` row is still live work;
       // `superseded` is not, and can never land, so re-dispatching is what
       // recovers it. Neither one is 'completed', so both fall to the default
       // unless they settled as failed.

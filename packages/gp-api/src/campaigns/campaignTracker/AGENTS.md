@@ -173,8 +173,8 @@ overview: `docs/features/campaign-tracker-v3.md`.
   sends are the catalog's `channel ∈ {text, robocall}` entries, materialized at
   bootstrap by `buildOutreachTrackerTaskRows` (`isDefaultTask: true`,
   `electionRelative` dates off the **general** election). Belt and suspenders:
-  the catalog attachment excludes them (see the generator) and
-  `onExperimentRunCompleted` drops any `text`/`robocall` rows the agent emits.
+  the prompt's inline catalog excludes them (see the generator) and
+  `onArtifact` drops any `text`/`robocall` rows the agent emits.
 - **No text sends once texting is closed.** When `smsComplianceWindow`
   (`campaigns/util/eligibility.util.ts`) reads `closed` for the campaign (it
   did not file and pay before the cutoff, 19 days before the general), each
@@ -225,7 +225,7 @@ overview: `docs/features/campaign-tracker-v3.md`.
   before the date/dedup checks; if lost it calls `removeOutreachTasks` (deletes
   the default text/robocall rows) and returns without dispatching. Checked in the
   dispatcher, not bootstrap, because the loss is recorded after outreach exists.
-- **Generation posts to Slack (Pro only).** After `onExperimentRunCompleted`
+- **Generation posts to Slack (Pro only).** After `onArtifact`
   commits the rows, `notifyTasksGenerated` posts the upcoming Mon-Sun week to
   `casClickupTasks` for **Pro** candidates, for both the initial bootstrap
   (generation 1, "first week" title) and weekly regens. Best-effort: wrapped in a

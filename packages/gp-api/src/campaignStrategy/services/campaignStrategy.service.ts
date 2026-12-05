@@ -389,7 +389,7 @@ export class CampaignStrategyService extends createPrismaBase(
       return { disposition: 'unavailable', oppositionRunId: null }
     }
     // attemptOpposition swallows a transient fault on the run-id link and still
-    // returns 'inflight'. An unlinked run is orphaned: onExperimentRunCompleted
+    // returns 'inflight'. An unlinked run is orphaned: onArtifact
     // looks the plan up by oppositionRunId and finds nothing, so opponents never
     // persist. Report 'unavailable' so collect() settles to idle instead of
     // returning a 'discovering' the page can never advance past.
@@ -912,9 +912,9 @@ export class CampaignStrategyService extends createPrismaBase(
   //              gate (hasCampaignStrategy / the exists endpoint) stays open
   //              and the user sees skeletons instead of a vanished plan.
   //              Attempt counters deliberately survive — they bound lifetime
-  //              Fargate spend per campaign, not per race. Clearing the run
+  //              agent-run spend per campaign, not per race. Clearing the run
   //              ids orphans any in-flight run for the old race:
-  //              onExperimentRunCompleted looks the plan up by run id and
+  //              onArtifact looks the plan up by run id and
   //              finds nothing.
   private async alignPlanWithRace(
     plan: CampaignStrategy,
@@ -1059,8 +1059,8 @@ export class CampaignStrategyService extends createPrismaBase(
 
     // Any section still on the wire means stand aside without taking the
     // claim, because neither other branch is safe. The wipe nulls both runIds
-    // and onExperimentRunCompleted looks the plan up by them, so a live
-    // Fargate run finishes into a plan that no longer references it and its
+    // and onArtifact looks the plan up by them, so a live
+    // run finishes into a plan that no longer references it and its
     // output is silently dropped. Stamping the claim instead would mark a plan
     // story-aware whose in-flight params predate the story, and since the flag
     // IS the one-shot claim, nothing would ever regenerate it.

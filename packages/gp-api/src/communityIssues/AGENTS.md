@@ -16,11 +16,11 @@ renamed onto this clean name once the dead module was removed.
 | `communityIssues.module.ts`                    | NestJS module; exports nothing (consumers import the module)   |
 | `controllers/communityIssues.controller.ts`    | HTTP routes under `/v1/community-issues`                       |
 | `schemas/communityIssues.schema.ts`            | Zod DTOs and response schemas                                  |
-| `services/communityIssue.service.ts`           | Root service; handles `onExperimentRunCompleted`               |
+| `services/communityIssue.service.ts`           | Root service; owns the artifacts' persist path (`onArtifact`)    |
 | `services/communityIssueUpsert.service.ts`     | Upsert logic for artifact rows                                 |
 | `services/communityIssueRead.service.ts`       | Read queries (list, detail)                                    |
 | `services/communityIssuePrioritize.service.ts` | Prioritize / de-prioritize an issue                            |
-| `services/communityIssueDispatch.service.ts`   | Dispatch AI experiment runs per org slug (cohort + self-serve) |
+| `services/communityIssueDispatch.service.ts`   | Dispatch AI agent runs per org slug (cohort + self-serve)       |
 | `services/communityIssueSeed.service.ts`       | Preview/dev-only deterministic seeding for e2e tests           |
 | `services/communityIssueStarter.service.ts`    | Quick starter top list for Serve onboarding (Gemini + search)  |
 | `communityIssueBucketing.ts`                   | FNV-1a bucket assignment (deterministic slug → list)           |
@@ -155,7 +155,7 @@ fallback measures what the user actually sees, so it is deleted with the
   by it in a namesake city is how the same rule produced three Fayetteville,
   **Arkansas** issues against a `state: 'NC'` run. Reach for this rule before
   changing either half.
-- `trendingIssues.schema.ts` is the manifest's schemas. The model does not
+- `trendingIssues.schema.ts` is the agent's schema. The model does not
   write `organization_slug` or `generated_for_run_id`; `trendingIssuesArtifact`
   adds them, so `onArtifact` hands `ingestAgentArtifact` the artifact shape the
   product renders, and the same validation and upsert run.

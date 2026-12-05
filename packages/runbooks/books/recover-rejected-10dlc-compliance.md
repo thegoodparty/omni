@@ -28,7 +28,7 @@ Three layers disagree about whether `rejected` is recoverable:
 | ---------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------- |
 | gp-api `createAgentic`                               | retryable                  | `error`/`rejected` → delete + recreate the row                                  |
 | Admin retry `POST /v1/admin/agent-runs/:runId/retry` | retryable, until it wasn't | queued a real billable run that could never succeed; now 409s at `tcr_rejected` |
-| The `compliance_setup` agent                         | terminal                   | `experiments/compliance_setup/instruction.md` Step 1, `tcr_rejected`            |
+| The `compliance_setup` agent                         | terminal                   | `complianceSetupAgent/complianceSetup.prompt.ts` Step 1, `tcr_rejected`        |
 
 The agent is following its instructions correctly, and the instruction is right in
 the general case: resubmitting an uncorrected record just re-fails and spams the
@@ -258,5 +258,6 @@ the app.
 
 - `packages/gp-api/src/campaigns/tcrCompliance/AGENTS.md` — the compliance flow,
   stage derivation, sweeps, and the Peerly submit invariants.
-- `packages/runbooks/experiments/compliance_setup/instruction.md` — the agent's own
-  Step 1 stage table, including why it refuses at `tcr_rejected`.
+- `packages/gp-api/src/campaigns/tcrCompliance/complianceSetupAgent/complianceSetup.prompt.ts`
+  — the agent's own Step 1 stage table, including why it refuses at
+  `tcr_rejected`.

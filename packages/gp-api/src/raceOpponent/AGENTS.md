@@ -70,15 +70,15 @@ that:
   skips owner scope — it acts on one contrast across campaigns and needs a reviewer
   identity (no pure-M2M caller).
 
-## Experiments it dispatches (CAP / agentExperiments)
+## Agents it runs
 
 `race_opponent_collection`, `race_opponent_summary`, `race_opponent_actions`,
-`self_research`, `opponent_research` — manifests in
-`packages/runbooks/experiments/<id>/`. In-flight
+`self_research`, `opponent_research` — each native, defined in its own agent
+directory under `src/raceOpponent/`. In-flight
 dedup on the run table keyed by type+status prevents double paid runs; the
 auto-dispatch trigger (Pro upgrade) and the daily cron reuse the same guard. Per-row
 lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) surface
-`retry` instead of looping paid Fargate runs.
+`retry` instead of looping paid runs.
 
 **The relaxed chain runs in gp-api, per link.** `dispatchChain` calls
 `AgentsService.run`. Every reader goes through `services/raceOpponentRun.ts`'s
@@ -145,7 +145,7 @@ Three pieces hold it together:
   `ingestAgentArtifact` makes the same adoption for the same reason: a
   replacement can finish before any read settles the row, and dropping its
   findings would throw away a paid run.
-- **No subagent fan-out.** The original experiment has six researcher
+- **No subagent fan-out.** The original experiment had six researcher
   subagents; a run is one conversation, so the prompt works the six categories in
   sequence.
 
@@ -211,7 +211,7 @@ self|opponent) · `RaceOpponentFinding` (sourced, `source_url` required) ·
   (ClickUp `86aj9z8g4`) that ships only after the expand reaches prod. Don't `select`
   `campaign_story.issues` as a research input.
 - **The daily refresh cron dispatches `opponent_research`, not
-  `race_opponent_collection`** — they are different experiments and never double-fire the
+  `race_opponent_collection`** — they are different agents and never double-fire the
   relaxed collection.
 - **DI cycle**: importing `RaceOpponentService` into `CampaignsService`/`PaymentsModule`
   closes a module cycle. The Pro-upgrade auto-dispatch trigger resolves the service
