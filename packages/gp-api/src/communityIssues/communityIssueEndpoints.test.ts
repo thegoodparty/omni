@@ -1,10 +1,10 @@
+import { AgentsService } from '@/agents/agents.service'
 import { useTestService } from '@/test-service'
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { v7 as uuidv7 } from 'uuid'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
   AgentRunStatus,
@@ -175,11 +175,14 @@ describe('GET /v1/community-issues', () => {
   it('reports a stale non-terminal run as failed, not running', async () => {
     await seedIssue()
 
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: eoOrgSlug,
-        experimentType: 'top_community_issues',
-        status: ExperimentRunStatus.RUNNING,
+        agentName: 'top_community_issues',
+        status: AgentRunStatus.running,
         artifactBucket: 'bucket',
         artifactKey: `key-${Date.now()}.json`,
         createdAt: new Date('2020-01-01'),
@@ -482,7 +485,7 @@ describe('GET /v1/community-issues/:id', () => {
               'top_community_issues',
               ExperimentRunStatus.COMPLETED,
             )
-          ).runId,
+          ).id,
           artifactBucket: 'bucket',
           artifactKey: 'key.json',
           artifact: {
@@ -566,7 +569,7 @@ describe('GET /v1/community-issues/:id', () => {
               'top_community_issues',
               ExperimentRunStatus.COMPLETED,
             )
-          ).runId,
+          ).id,
           artifactBucket: 'bucket',
           artifactKey: 'key2.json',
           artifact: {
@@ -652,8 +655,8 @@ describe('POST /v1/community-issues/self-dispatch', () => {
 
   const mockDispatchRun = () =>
     vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
   it('dispatches a single run for an org owned by a goodparty user', async () => {
     const serveSpy = mockServeContext()
@@ -943,11 +946,14 @@ describe('POST /v1/community-issues/seed', () => {
     artifactBucket: string,
     artifactKey: string,
   ) => {
-    const run = await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: eoOrgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
         artifactBucket,
         artifactKey,
       },
@@ -958,7 +964,7 @@ describe('POST /v1/community-issues/seed', () => {
         meetingDate: new Date('2026-07-01'),
         meetingTime: '18:00',
         meetingTimezone: 'America/New_York',
-        experimentRunId: run.runId,
+        experimentRunId: run.id,
         artifactBucket,
         artifactKey,
         artifact: { executive_summary: { items: [] } },

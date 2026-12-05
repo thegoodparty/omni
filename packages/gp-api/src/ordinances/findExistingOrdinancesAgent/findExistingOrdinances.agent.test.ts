@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentModels } from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AGENTS } from '@/agents/agents.registry'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { OrdinanceDataQuality, OrdinanceHostType } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
@@ -95,14 +94,11 @@ afterEach(() => {
 })
 
 describe('find_existing_ordinances on gp-api agents', () => {
-  it('is the agent every environment lists, so a preview never compares PMF with itself', () => {
+  it('is a registered agent', () => {
     expect(Object.keys(AGENTS)).toContain(FIND_EXISTING_ORDINANCES)
   })
 
-  it('runs on gp-api when switched on and writes the record the product reads', async () => {
-    const pmf = vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-    spies.push(pmf)
-
+  it('runs and writes the record the product reads', async () => {
     const { runId } = await service.app
       .get(AgentsService)
       .run(FIND_EXISTING_ORDINANCES, {

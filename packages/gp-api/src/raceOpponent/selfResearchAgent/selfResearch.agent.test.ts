@@ -1,3 +1,4 @@
+import { AgentsService } from '@/agents/agents.service'
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
@@ -7,7 +8,6 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import {
@@ -159,7 +159,7 @@ describe('self_research on gp-api agents', () => {
     stubReachability()
     spies.push(
       vi
-        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+        .spyOn(service.app.get(AgentsService), 'run')
         .mockResolvedValue(undefined),
       vi.spyOn(service.app.get(AgentWebService), 'request').mockResolvedValue({
         status: 200,
@@ -229,7 +229,7 @@ describe('self_research on gp-api agents', () => {
     stubRaceContext()
     spies.push(
       vi.spyOn(service.app.get(AgentWebService), 'request'),
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     )
     await service.prisma.organization.update({
       where: { slug: orgSlug },
@@ -257,7 +257,7 @@ describe('self_research on gp-api agents', () => {
   it('reads a failed run as a failed pass, so the candidate can retry', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const run = await service.prisma.agentRun.create({
       data: {
         agentName: 'self_research',
@@ -292,7 +292,7 @@ describe('self_research on gp-api agents', () => {
   it('settles a run the row is bound to with the switch off', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const run = await service.prisma.agentRun.create({
       data: {
         agentName: 'self_research',
@@ -330,7 +330,7 @@ describe('self_research on gp-api agents', () => {
   it('follows a superseded gp-api run to its successor', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const superseded = await service.prisma.agentRun.create({
       data: {
         agentName: 'self_research',
@@ -376,7 +376,7 @@ describe('self_research on gp-api agents', () => {
   it('follows a chain of supersedes to the live run', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const first = await service.prisma.agentRun.create({
       data: {
         agentName: 'self_research',
@@ -430,7 +430,7 @@ describe('self_research on gp-api agents', () => {
         await service.prisma.raceOpponentResearch.findFirstOrThrow({
           where: { id: row.id },
         })
-      ).runId,
+      ).id,
     ).toBe(live.id)
     expect(second.id).not.toBe(live.id)
   })
@@ -440,7 +440,7 @@ describe('self_research on gp-api agents', () => {
   it('settles a superseded gp-api run as failed when nothing superseded it', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const superseded = await service.prisma.agentRun.create({
       data: {
         agentName: 'self_research',
@@ -477,7 +477,7 @@ describe('self_research on gp-api agents', () => {
   it('settles an ExperimentRun-bound row from the other table', async () => {
     await seedCampaign()
     stubRaceContext()
-    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    spies.push(vi.spyOn(service.app.get(AgentsService), 'run'))
     const run = await service.prisma.experimentRun.create({
       data: {
         runId: 'pmf-run-1',
@@ -494,7 +494,7 @@ describe('self_research on gp-api agents', () => {
         campaignId: campaign.id,
         kind: 'self',
         status: RaceOpponentResearchStatus.running,
-        runId: run.runId,
+        runId: run.id,
       },
     })
 
@@ -529,7 +529,7 @@ describe('self_research on gp-api agents', () => {
         contentType: 'text/html',
         body: Buffer.from(PAGE_TEXT),
       }),
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     )
     scriptedModel()
 

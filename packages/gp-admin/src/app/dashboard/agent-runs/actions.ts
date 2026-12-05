@@ -24,14 +24,3 @@ export const searchAgentRuns = async (
     }
   })
 }
-
-export const retryAgentRun = async (runId: string): Promise<string> => {
-  const { has } = await auth()
-  if (!has({ permission: PERMISSIONS.WRITE_AGENT_RUNS })) {
-    throw new Error('Missing write_agent_runs permission')
-  }
-  return gpAction(async (client) => {
-    const run = await client.adminAgentRuns.retry(runId)
-    return run.runId
-  })
-}

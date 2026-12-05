@@ -1,9 +1,11 @@
+import { AgentsService } from '@/agents/agents.service'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus, UserAgendaSource } from '../../generated/prisma'
+import { ExperimentRunStatus, UserAgendaSource,
+  AgentRunStatus,
+} from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 
 const service = useTestService()
@@ -63,7 +65,7 @@ const mockResolveServeContext = () => {
 }
 
 const mockDispatchRun = () => {
-  const runs = service.app.get(ExperimentRunsService)
+  const runs = service.app.get(AgentsService)
   return vi.spyOn(runs, 'dispatchRun').mockImplementation(
     // dispatchRun normally creates the row, enqueues to SQS, returns the row.
     // We bypass SQS by creating the row directly and returning it.
@@ -434,11 +436,14 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     const orgSlug = `gm-no-upload-${Date.now()}`
     await seedOrgAndElectedOffice(orgSlug)
     // Seed a schedule so the date appears in the meetings list at all.
-    const scheduleRun = await service.prisma.experimentRun.create({
+    const scheduleRun = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.completed,
         artifactBucket: 'schedule-bucket',
         artifactKey: 'schedule.json',
       },
@@ -470,11 +475,14 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     const orgSlug = `gm-statuses-${Date.now()}`
     const eo = await seedOrgAndElectedOffice(orgSlug)
     // Schedule (FREQ=DAILY so several dates are projected)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.completed,
         artifactBucket: 'schedule-bucket',
         artifactKey: 'schedule.json',
       },
@@ -503,10 +511,13 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       return d
     }
     const seedUpload = async (date: Date, runStatus: ExperimentRunStatus) => {
-      const run = await service.prisma.experimentRun.create({
+      const run = await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType: 'meeting_briefing',
+          agentName: 'meeting_briefing',
           status: runStatus,
         },
       })
@@ -518,10 +529,10 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
           uploadBucket: 'gp-agent-run-inputs-test',
           uploadKey: `agendas/${eo.id}/x.pdf`,
           uploadedByUserId: service.user.id,
-          experimentRunId: run.runId,
+          experimentRunId: run.id,
         },
       })
-      return run.runId
+      return run.id
     }
     await seedUpload(inDays(1), ExperimentRunStatus.RUNNING)
     await seedUpload(inDays(2), ExperimentRunStatus.FAILED)
@@ -543,11 +554,14 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
   it('surfaces rejected with the reason when gp-api declined the finished run', async () => {
     const orgSlug = `gm-rejected-${Date.now()}`
     const eo = await seedOrgAndElectedOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.completed,
         artifactBucket: 'schedule-bucket',
         artifactKey: 'schedule.json',
       },
@@ -569,11 +583,14 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     const date = new Date()
     date.setUTCDate(date.getUTCDate() + 1)
     date.setUTCHours(0, 0, 0, 0)
-    const run = await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
       },
     })
     await service.prisma.userAgendaUpload.create({
@@ -583,7 +600,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         source: UserAgendaSource.URL,
         sourceUrl: 'https://example.gov/other-meeting.pdf',
         uploadedByUserId: service.user.id,
-        experimentRunId: run.runId,
+        experimentRunId: run.id,
         refusalReason: `packet_date_mismatch:2026-05-25:${date.toISOString().slice(0, 10)}`,
       },
     })

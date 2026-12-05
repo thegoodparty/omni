@@ -7,10 +7,9 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
-import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
+import { AgentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain and must not be the first app-graph module evaluated.
@@ -158,11 +157,7 @@ afterEach(() => {
 })
 
 describe('opportunities_and_challenges on gp-api agents', () => {
-  it('runs on gp-api when switched on and writes both lists the plan reads', async () => {
-    const pmfDispatch = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
-    spies.push(pmfDispatch)
+  it('writes both lists the plan reads', async () => {
     const prompts = scriptedModel()
 
     const res = await service.client.post(GENERATE, undefined, {
@@ -170,11 +165,6 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     })
     expect(res.status).toBe(HttpStatus.ACCEPTED)
     await service.jobs.settle()
-
-    // The PMF Engine is never asked for this section.
-    expect(pmfDispatch.mock.calls.map((call) => call[0].type)).not.toContain(
-      'opportunities_and_challenges',
-    )
 
     const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: orgSlug },
@@ -216,12 +206,7 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     expect(challenges.map((c) => c.content)).toEqual(OUTPUT.challenges)
   })
 
-  it('fires the completion event with the gp-api engine name', async () => {
-    spies.push(
-      vi
-        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-        .mockResolvedValue(undefined),
-    )
+  it('fires the completion event', async () => {
     const track = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({} as never)
@@ -240,17 +225,11 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     )
     expect(completed?.[2]).toMatchObject({
       campaignId,
-      generationEngine: 'gp-api',
       outcome: 'COMPLETED',
     })
   })
 
   it('a second onArtifact for the same run writes nothing new', async () => {
-    spies.push(
-      vi
-        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-        .mockResolvedValue(undefined),
-    )
     scriptedModel()
 
     await service.client.post(GENERATE, undefined, {
@@ -287,47 +266,14 @@ describe('opportunities_and_challenges on gp-api agents', () => {
     )
   })
 
-  it('leaves the section to the PMF Engine when the switch is off', async () => {
-    const pmfDispatch = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockImplementation(async ({ type, organizationSlug }) =>
-        service.prisma.experimentRun.create({
-          data: {
-            organizationSlug,
-            experimentType: type,
-            status: ExperimentRunStatus.RUNNING,
-          },
-        }),
-      )
-    spies.push(pmfDispatch)
-
-    await service.client.post(GENERATE, undefined, {
-      headers: { 'x-organization-slug': orgSlug },
-    })
-    await service.jobs.settle()
-
-    expect(pmfDispatch.mock.calls.map((call) => call[0].type)).toContain(
-      'opportunities_and_challenges',
-    )
-    expect(
-      await service.prisma.agentRun.count({
-        where: { organizationSlug: orgSlug },
-      }),
-    ).toBe(0)
-  })
-
   it('starts no agent run for an organization in test mode', async () => {
     // The campaign's user is real, so this is not the product's test-campaign
-    // short circuit above it: it is the guard the PMF Engine's dispatchRun
-    // makes for a test-mode org, which AgentsService.run does not.
+    // short circuit above it: it is the guard `AgentsService.run` does not
+    // make, applied by the campaign-strategy dispatch path.
     await service.prisma.organization.update({
       where: { slug: orgSlug },
       data: { testModeCreatedAt: new Date() },
     })
-    const pmfDispatch = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
-    spies.push(pmfDispatch)
 
     const res = await service.client.post(GENERATE, undefined, {
       headers: { 'x-organization-slug': orgSlug },
@@ -339,10 +285,5 @@ describe('opportunities_and_challenges on gp-api agents', () => {
         where: { organizationSlug: orgSlug },
       }),
     ).toBe(0)
-    // The opposition section is still the PMF Engine's and still dispatched;
-    // only this section is refused.
-    expect(pmfDispatch.mock.calls.map((call) => call[0].type)).toEqual([
-      'opposition_research',
-    ])
   })
 })

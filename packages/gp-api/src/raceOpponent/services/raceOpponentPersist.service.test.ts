@@ -116,94 +116,9 @@ describe('RaceOpponentPersistService haystaq persistence', () => {
     campaignId = (await seedCampaign()).id
   })
 
-  it('persists all eight haystaq columns from a full snake_case block', async () => {
-    const key = 'race_opponent_actions/run-full/artifact.json'
-    const run = await seedRun(key)
-    mockS3({
-      [key]: JSON.stringify({ actions: [card({ haystaq: validHaystaq })] }),
-    })
 
-    await persist().onExperimentRunCompleted(run)
 
-    const [row] = await rows(campaignId)
-    expect(row).toMatchObject({
-      title: 'Knock the north precinct',
-      issue: 'infrastructure',
-      hsColumn: 'hs_infrastructure_support',
-      positionPhrase: 'funding infrastructure more',
-      positionDir: 'high',
-      haystaqTotalActive: 12000,
-      haystaqCountGe50: 6400,
-      haystaqPctGe50: 53.3,
-      haystaqCountGe70: 3100,
-      haystaqPctGe70: 25.8,
-    })
-  })
 
-  it('persists null haystaq columns when haystaq is null', async () => {
-    const key = 'race_opponent_actions/run-null/artifact.json'
-    const run = await seedRun(key)
-    mockS3({
-      [key]: JSON.stringify({ actions: [card({ haystaq: null })] }),
-    })
-
-    await persist().onExperimentRunCompleted(run)
-
-    const [row] = await rows(campaignId)
-    expect(row).toMatchObject({
-      title: 'Knock the north precinct',
-      hsColumn: null,
-      positionPhrase: null,
-      positionDir: null,
-      haystaqTotalActive: null,
-      haystaqCountGe50: null,
-      haystaqPctGe50: null,
-      haystaqCountGe70: null,
-      haystaqPctGe70: null,
-    })
-  })
-
-  it('persists null haystaq columns for a legacy card without the key', async () => {
-    const key = 'race_opponent_actions/run-legacy/artifact.json'
-    const run = await seedRun(key)
-    mockS3({ [key]: JSON.stringify({ actions: [card()] }) })
-
-    await persist().onExperimentRunCompleted(run)
-
-    const [row] = await rows(campaignId)
-    expect(row).toMatchObject({
-      title: 'Knock the north precinct',
-      hsColumn: null,
-      haystaqTotalActive: null,
-      haystaqPctGe70: null,
-    })
-  })
-
-  it('keeps the card and nulls haystaq columns when the block is malformed', async () => {
-    const warn = vi.spyOn(PinoLogger.prototype, 'warn')
-    const key = 'race_opponent_actions/run-bad/artifact.json'
-    const run = await seedRun(key)
-    mockS3({
-      [key]: JSON.stringify({
-        actions: [card({ haystaq: { ...validHaystaq, hs_column: '' } })],
-      }),
-    })
-
-    await persist().onExperimentRunCompleted(run)
-
-    const persisted = await rows(campaignId)
-    expect(persisted).toHaveLength(1)
-    expect(persisted[0]).toMatchObject({
-      title: 'Knock the north precinct',
-      issue: 'infrastructure',
-      hsColumn: null,
-      positionPhrase: null,
-      haystaqTotalActive: null,
-    })
-    expect(
-      warn.mock.calls.some((call) => JSON.stringify(call).includes('haystaq')),
-    ).toBe(true)
-  })
 })
 
 // The gp-api completion hooks: the engine hands them the run's already-validated

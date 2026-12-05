@@ -917,6 +917,50 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
   }
 
+  // A staff resubmit of a campaign's 10DLC registration, on gp-api's engine.
+  // It goes through the same kickoff job the candidate's own submit and the
+  // stranded sweep use, so every guard that job already enforces applies: the
+  // atomic claim, the live-run and newest-run duplicate gates, and the
+  // FAILED/SUPERSEDED retake with its `isRecovery` flag. Nothing here reads or
+  // writes a run row, so a record whose pointer still names a retired-engine
+  // run retakes exactly like one pointing at a native failure.
+  //
+  // Returns the record it queued for, so the caller can report which campaign
+  // was resubmitted. 404 when the campaign has no compliance record, because a
+  // resubmit with nothing to resubmit is a wrong-campaign mistake, not a race.
+  async resubmitAgenticCompliance(campaignId: number): Promise<{
+    tcrComplianceId: string
+  }> {
+    const record = await this.fetchByCampaignId(campaignId)
+    if (!record) {
+      throw new NotFoundException(
+        `TCR Compliance record not found for campaignId=${campaignId}`,
+      )
+    }
+    const campaign = await this.campaignsService.findUnique({
+      where: { id: campaignId },
+      include: { user: true },
+    })
+    const clerkUserId = campaign?.user?.clerkId
+    if (!clerkUserId) {
+      throw new ConflictException(
+        'The campaign owner has no signed-in account, so no agent run can ' +
+          'be started for it.',
+      )
+    }
+
+    // `kickoffSentAt` is left as it is. The kickoff worker never reads it —
+    // its claim is on `agenticRunId` and `agenticDispatchAttemptedAt` — and a
+    // record that already kicked off should stay out of the stranded sweep's
+    // candidate set while this resubmit runs.
+    await this.jobs.send(
+      'agenticComplianceKickoff',
+      { campaignId, tcrComplianceId: record.id, clerkUserId },
+      { group: String(campaignId) },
+    )
+    return { tcrComplianceId: record.id }
+  }
+
   // Staff rename after a committee files an amendment (ENG-11169). The name
   // lives in two copies that must move together: this row (what the SMS
   // "Paid for by" footer, checkSmsStandards, and Peerly submission read) and
@@ -2340,6 +2384,26 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           data: { kickoffSentAt: null },
         })
         return
+      }
+    }
+
+    // The claim below requires `agenticRunId` to be null. A record whose
+    // pointer names a run the retired engine wrote can never satisfy that —
+    // the run is gone and cannot act on the record again — so the kickoff
+    // would skip every time and the record could never be resubmitted. Clear
+    // it here and let the retake decide normally: its newest-run gate still
+    // refuses to re-buy work a successor already finished, and its live-run
+    // gate still skips a run of this agent already in flight.
+    if (record.agenticRunId) {
+      const existingRun = await this.findComplianceSetupRunById(
+        record.agenticRunId,
+      )
+      if (!existingRun) {
+        await this.model.updateMany({
+          where: { id: tcrComplianceId, agenticRunId: record.agenticRunId },
+          data: { agenticRunId: null },
+        })
+        record.agenticRunId = null
       }
     }
 

@@ -22,7 +22,6 @@ import {
   parseComplianceSummary,
 } from '../complianceSummary'
 import { useAgentRun } from '../context/AgentRunContext'
-import { RetryRunButton } from './RetryRunButton'
 
 function ComplianceSummaryCard({
   artifact,
@@ -77,17 +76,14 @@ export function AgentRunDetailView() {
 
   return (
     <Flex direction="column" gap="5">
-      <Flex justify="between" align="start" gap="4" wrap="wrap">
-        <Box>
-          <Heading size="6" mb="2">
-            {run.experimentType}
-          </Heading>
-          <Code variant="ghost" size="2">
-            {run.runId}
-          </Code>
-        </Box>
-        <RetryRunButton runId={run.runId} />
-      </Flex>
+      <Box>
+        <Heading size="6" mb="2">
+          {run.experimentType}
+        </Heading>
+        <Code variant="ghost" size="2">
+          {run.runId}
+        </Code>
+      </Box>
 
       <Card>
         <DataList.Root>

@@ -1,6 +1,6 @@
+import { AgentsService } from '@/agents/agents.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/raceOpponentResearchPersist.service'
 import { OpponentResearchService } from '@/raceOpponent/services/opponentResearch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -112,7 +112,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'r1',
     )
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'r2' } as never)
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
@@ -143,13 +143,13 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     await seedOpponentRow(campA.id, RaceOpponentResearchStatus.completed, 'a1')
     await seedOpponentRow(campB.id, RaceOpponentResearchStatus.completed, 'b1')
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'fresh' } as never)
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     const slugs = dispatchRun.mock.calls
-      .map((c) => c[0].organizationSlug)
+      .map((c) => c[1].organizationSlug)
       .sort()
     expect(slugs).toEqual(['sched-a', 'sched-b'])
   })
@@ -171,7 +171,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'Bob Other',
     )
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'fresh' } as never)
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
@@ -195,7 +195,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'Bob Other',
     )
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'fresh' } as never)
 
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
@@ -230,7 +230,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       },
     })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -258,7 +258,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       )
       await seedRun('inflight', status)
       const dispatchRun = vi.spyOn(
-        service.app.get(ExperimentRunsService),
+        service.app.get(AgentsService),
         'dispatchRun',
       )
 
@@ -296,7 +296,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       },
     })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -317,7 +317,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       data: { testModeCreatedAt: new Date() },
     })
     const dispatch = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -344,7 +344,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'r1',
     )
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -370,7 +370,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     // its row must be handed back to failed rather than sit queued forever,
     // and the second org must still be dispatched.
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockImplementation(({ organizationSlug }) =>
         organizationSlug === 'sched-fail-a'
           ? Promise.reject(new Error('SQS down'))
@@ -414,7 +414,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'r1',
     )
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockRejectedValueOnce(new Error('SQS down'))
       .mockResolvedValue({ runId: 'r2' } as never)
     // The rollback fails, leaving the row queued with no run.
@@ -454,7 +454,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     // dispatchRun returns nothing on a deploy without the agent queue or for
     // a test-user org.
     vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     ).mockResolvedValue(undefined)
 
@@ -467,57 +467,6 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     expect(after.attempts).toBe(0)
   })
 
-  it('does not duplicate findings when the re-dispatched run persists an overlapping set', async () => {
-    const campaign = await seedCampaign()
-    const row = await seedOpponentRow(
-      campaign.id,
-      RaceOpponentResearchStatus.completed,
-      'r1',
-    )
-    // The row already carries a finding from its first pass.
-    await service.prisma.raceOpponentFinding.create({
-      data: {
-        researchId: row.id,
-        claim: 'Voted to raise property taxes in 2021',
-        sourceUrl: REACHABLE,
-        sourceExtract: 'extract',
-        category: 'record',
-        occurredAt: new Date('2021-06-01'),
-        sourceReachableAt: new Date(),
-      },
-    })
-
-    vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    ).mockResolvedValue({ runId: 'r2' } as never)
-
-    await service.jobs.runSchedule('opponentResearchRefreshDaily')
-
-    // The re-dispatched run completes with the same finding plus a new one.
-    const run = await seedRun('r2', ExperimentRunStatus.COMPLETED)
-    stubArtifact([
-      opponentFinding('Voted to raise property taxes in 2021'),
-      opponentFinding('Missed 12 council votes in 2022'),
-    ])
-    stubReachability()
-
-    await service.app
-      .get(RaceOpponentResearchPersistService)
-      .onExperimentRunCompleted(run)
-
-    // Replace-on-persist keyed by the research row: exactly the run's findings,
-    // no carryover duplicate of the overlapping claim.
-    const findings = await service.prisma.raceOpponentFinding.findMany({
-      where: { research: { campaignId: campaign.id } },
-    })
-    expect(findings).toHaveLength(2)
-    const claims = findings.map((f) => f.claim).sort()
-    expect(claims).toEqual([
-      'Missed 12 council votes in 2022',
-      'Voted to raise property taxes in 2021',
-    ])
-  })
 
   it('does nothing when automation is disabled', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'false')
@@ -528,7 +477,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       'r1',
     )
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 

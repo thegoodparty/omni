@@ -768,6 +768,11 @@ export {
 } from './campaigns/UpdateFilingUrl.schema'
 
 export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
+
+export {
   RaceListItemSchema,
   RaceListItemArraySchema,
   type RaceListItem,

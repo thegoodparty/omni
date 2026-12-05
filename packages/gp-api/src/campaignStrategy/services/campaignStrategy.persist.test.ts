@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  CampaignStrategy,
-  ExperimentRun,
-  ExperimentRunStatus,
-} from '@/generated/prisma'
+import { CampaignStrategy } from '@/generated/prisma'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { CampaignStrategyService } from './campaignStrategy.service'
 
@@ -13,8 +8,6 @@ const service = useTestService()
 
 const SLUG = 'opposition-persist'
 const RACE_ID = 'br-persist'
-const ARTIFACT_BUCKET = 'agent-artifacts'
-const ARTIFACT_KEY = 'opposition/artifact.json'
 
 const spies: { mockRestore: () => void }[] = []
 const stub = <T extends { mockRestore: () => void }>(spy: T): T => {
@@ -53,28 +46,6 @@ const seedPlan = (
 const planOf = (campaignId: number) =>
   service.prisma.campaignStrategy.findFirstOrThrow({ where: { campaignId } })
 
-// A COMPLETED PMF Engine run carrying an artifact in S3, which is what the
-// result consumer hands onExperimentRunCompleted.
-const seedCompletedRun = (
-  overrides: Record<string, unknown> = {},
-): Promise<ExperimentRun> =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: SLUG,
-      experimentType: 'opposition_research',
-      status: ExperimentRunStatus.COMPLETED,
-      params: { race_id: RACE_ID },
-      artifactBucket: ARTIFACT_BUCKET,
-      artifactKey: ARTIFACT_KEY,
-      ...overrides,
-    },
-  })
-
-const stubArtifact = (artifact: unknown) =>
-  stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockResolvedValue(
-    JSON.stringify(artifact),
-  )
-
 afterEach(() => {
   spies.splice(0).forEach((spy) => spy.mockRestore())
   vi.unstubAllEnvs()
@@ -87,109 +58,6 @@ const completionEventOf = (
   track.mock.calls.find((call) => call[1] === event)?.[2] as
     | { generationEngine: string }
     | undefined
-
-describe('CampaignStrategyService.onExperimentRunCompleted', () => {
-  it('persists the section the completed run generated', async () => {
-    const campaign = await seedCampaign()
-    const run = await seedCompletedRun()
-    await seedPlan(campaign.id, { oppositionRunId: run.runId })
-    stubArtifact({ opponents: [RIVAL] })
-
-    await service.app.get(CampaignStrategyService).onExperimentRunCompleted(run)
-
-    expect(
-      await service.prisma.campaignStrategyOpponent.findMany({
-        where: { campaignStrategyId: campaign.id },
-      }),
-    ).toEqual([
-      expect.objectContaining({
-        fullName: RIVAL.full_name,
-        partyAffiliation: 'Nonpartisan',
-        incumbent: true,
-      }),
-    ])
-    expect((await planOf(campaign.id)).oppositionPersistedAt).not.toBeNull()
-  })
-
-  // The event's user lookup and the bootstrap's reads run after the rows
-  // commit. A transient fault there must not report a section that already
-  // landed as failed: marking the run FAILED is the lie, not a retry.
-  it('leaves a run COMPLETED when a read after the commit faults', async () => {
-    const campaign = await seedCampaign()
-    const run = await seedCompletedRun()
-    await seedPlan(campaign.id, {
-      oppositionRunId: run.runId,
-      opportunitiesPersistedAt: new Date(),
-    })
-    stubArtifact({ opponents: [RIVAL] })
-    stub(vi.spyOn(service.prisma.campaign, 'findUnique')).mockRejectedValue(
-      new Error('db down'),
-    )
-
-    await service.app.get(CampaignStrategyService).onExperimentRunCompleted(run)
-
-    expect(
-      (
-        await service.prisma.experimentRun.findUniqueOrThrow({
-          where: { runId: run.runId },
-        })
-      ).status,
-    ).toBe(ExperimentRunStatus.COMPLETED)
-    expect(
-      await service.prisma.campaignStrategyOpponent.count({
-        where: { campaignStrategyId: campaign.id },
-      }),
-    ).toBe(1)
-    expect((await planOf(campaign.id)).trackerBootstrapped).toBe(false)
-  })
-
-  it('marks the run FAILED when its artifact is empty', async () => {
-    const campaign = await seedCampaign()
-    const run = await seedCompletedRun()
-    await seedPlan(campaign.id, { oppositionRunId: run.runId })
-    stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockResolvedValue(
-      undefined,
-    )
-
-    await expect(
-      service.app.get(CampaignStrategyService).onExperimentRunCompleted(run),
-    ).rejects.toThrow('artifact is missing or empty')
-
-    expect(
-      (
-        await service.prisma.experimentRun.findUniqueOrThrow({
-          where: { runId: run.runId },
-        })
-      ).status,
-    ).toBe(ExperimentRunStatus.FAILED)
-  })
-
-  // The label names the engine that ran the section, so a funnel joining
-  // Started to Completed does not split one run in two. This run was dispatched
-  // to the PMF Engine; a deploy that turns the switch on mid-run must not
-  // relabel its completion as gp-api's.
-  it('labels the completion with the engine that ran it, not the live switch', async () => {
-    const campaign = await seedCampaign()
-    const run = await seedCompletedRun()
-    await seedPlan(campaign.id, {
-      oppositionRunId: run.runId,
-      opportunitiesPersistedAt: new Date(),
-    })
-    stubArtifact({ opponents: [RIVAL] })
-    const track = stub(
-      vi.spyOn(service.app.get(AnalyticsService), 'track'),
-    ).mockResolvedValue({} as never)
-
-    await service.app.get(CampaignStrategyService).onExperimentRunCompleted(run)
-
-    expect(
-      completionEventOf(
-        track,
-        'Campaign Plan V2 - Opposition Research Generation Completed',
-      ),
-    ).toMatchObject({ generationEngine: 'cap' })
-  })
-})
 
 // onArtifact runs before a gp-api run is stamped finished and can run again
 // after a crash. The persister writes the rows and sets the section's marker in

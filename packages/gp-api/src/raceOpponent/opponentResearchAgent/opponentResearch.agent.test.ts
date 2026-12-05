@@ -1,9 +1,9 @@
+import { AgentsService } from '@/agents/agents.service'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { HttpStatus } from '@nestjs/common'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
@@ -301,7 +301,7 @@ describe('opponent_research on gp-api agents', () => {
       return { state: 'NC', candidates: [] } as never
     })
     const dispatch = scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     ).mockResolvedValue({ runId: 'winning-run' } as never)
 
     const responses = await Promise.all([start(), start()])
@@ -324,7 +324,7 @@ describe('opponent_research on gp-api agents', () => {
   it('leaves a bound run alone when an earlier dispatch fails late', async () => {
     const campaign = await seedCampaign()
     scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     ).mockImplementationOnce(async () => {
       await service.prisma.raceOpponentResearch.updateMany({
         where: { campaignId: campaign.id, opponentName: OPPONENT },
@@ -443,7 +443,7 @@ describe('opponent_research on gp-api agents', () => {
   it('dispatches PMF when switched off and binds its run', async () => {
     await seedCampaign()
     const dispatch = scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     ).mockResolvedValue({ runId: 'pmf-run' } as never)
 
     expect((await start()).status).toBe(HttpStatus.CREATED)
@@ -480,9 +480,9 @@ describe('opponent_research on gp-api agents', () => {
           : (
               await service.prisma.experimentRun.create({
                 data: {
-                  experimentType: 'opponent_research',
+                  agentName: 'opponent_research',
                   organizationSlug: SLUG,
-                  status: ExperimentRunStatus.FAILED,
+                  status: AgentRunStatus.failed,
                   runId: 'pmf-failed',
                 },
               })

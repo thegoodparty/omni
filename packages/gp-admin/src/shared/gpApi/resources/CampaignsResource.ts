@@ -9,6 +9,7 @@ import type {
   ListCampaignsPagination,
   PaginatedList,
   ReadCampaignOutput,
+  ResubmitComplianceOutput,
   SetDistrictOutput,
   TenDlcStatusSnapshot,
   UpdateCampaignM2MInput,
@@ -68,6 +69,15 @@ export class CampaignsResource extends BaseResource {
     this.postRequest<void>(
       `${this.resourceBasePath}/tcr-compliance/admin/${campaignId}` +
         '/override-cv-validation',
+      {}
+    )
+
+  resubmitAgenticCompliance = (
+    campaignId: number
+  ): Promise<ResubmitComplianceOutput> =>
+    this.postRequest<ResubmitComplianceOutput>(
+      `${this.resourceBasePath}/tcr-compliance/admin/${campaignId}` +
+        '/resubmit-agentic',
       {}
     )
 

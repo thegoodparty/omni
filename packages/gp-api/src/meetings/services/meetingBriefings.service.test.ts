@@ -9,7 +9,6 @@ import { addMinutes, subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { AgentsService } from '@/agents/agents.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
@@ -131,7 +130,7 @@ const seedScheduleForOrg = async (
     data: {
       electedOfficeId: office.id,
       artifact: body,
-      sourceRunId: run.runId,
+      sourceRunId: run.id,
       sourceRunCreatedAt: run.createdAt,
     },
   })
@@ -166,8 +165,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-gate' })
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const res = await service.client.post(
       '/v1/elected-office',
@@ -189,8 +188,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const res = await service.client.post(
       '/v1/elected-office',
@@ -221,8 +220,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     await seedOrgAndCampaign(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const res = await service.client.post(
       '/v1/elected-office',
@@ -249,8 +248,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     await seedScheduleForOrg(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -271,17 +270,20 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: owner.id },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.QUEUED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.queued,
       },
     })
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -323,8 +325,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     const runSpy = vi
       .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'agent-run' })
@@ -395,11 +397,14 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: owner.id },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.FAILED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.failed,
       },
     })
 
@@ -409,8 +414,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -428,911 +433,22 @@ describe('MeetingBriefingsService.onExperimentRunCompleted', () => {
     vi.unstubAllEnvs()
   })
 
-  it('chains a briefing dispatch when schedule completion shows a meeting inside the 3-day window', async () => {
-    const orgSlug = `eo-chain-imminent-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-chain-imminent' })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const artifactKey = await seedScheduleForOrg(orgSlug) // FREQ=DAILY → always inside window
-    const scheduleRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(scheduleRun)
 
-    expect(dispatchSpy).toHaveBeenCalledTimes(1)
-    expect(dispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'meeting_briefing',
-        params: expect.objectContaining({
-          meetingDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as string,
-          meetingTime: '23:59',
-          meetingTimezone: 'America/Chicago',
-        }),
-      }),
-    )
-  })
 
-  it('does not chain a briefing for an office still in Serve onboarding', async () => {
-    const orgSlug = `eo-chain-unfinished-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-chain-unfinished' })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const artifactKey = await seedScheduleForOrg(orgSlug)
-    const scheduleRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(scheduleRun)
 
-    expect(dispatchSpy).not.toHaveBeenCalled()
-  })
 
-  it('chains a briefing even when the office user has never visited (activity gate skipped)', async () => {
-    // This hook exists to guarantee a newly onboarded office gets its first
-    // briefing. A sales-provisioned office's user may have no lastVisited at
-    // all yet -- that must not be treated as "inactive" and silently drop
-    // the very first briefing (see dispatchBriefingIfDue's identical
-    // skipActivityGate reasoning: reaching this point already proves the
-    // office is real and eligible, independent of the user's own activity).
-    const orgSlug = `eo-chain-never-visited-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, {
-      positionId: 'br-pos-chain-never-visited',
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { metaData: {} },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const artifactKey = await seedScheduleForOrg(orgSlug) // FREQ=DAILY → always inside window
-    const scheduleRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(scheduleRun)
 
-    expect(dispatchSpy).toHaveBeenCalledTimes(1)
-    expect(dispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'meeting_briefing' }),
-    )
-  })
 
-  it('does not chain a briefing when schedule completion shows no meeting inside the 3-day window', async () => {
-    // Pin the clock to mid-year so Jan 1 (the next YEARLY occurrence) is
-    // far outside the 3-day window. Without this, runs between roughly
-    // Dec 27 and Jan 1 would see Jan 1 INSIDE the window and the test
-    // would flake.
-    vi.useFakeTimers({
-      toFake: ['Date'],
-      now: new Date('2026-06-15T12:00:00Z'),
-    })
-    try {
-      const orgSlug = `eo-chain-far-${Date.now()}`
-      await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-chain-far' })
-      const eo = await service.prisma.electedOffice.create({
-        data: {
-          onboardingCompletedAt: new Date(),
-          organizationSlug: orgSlug,
-          userId: service.user.id,
-        },
-      })
-      mockResolveServeContext({
-        state: 'MN',
-        positionName: 'City Council',
-        isServeIcp: true,
-      })
-      const artifactKey = await seedScheduleForOrg(orgSlug, {
-        rrule: 'FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1',
-      })
-      const scheduleRun = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: orgSlug,
-          experimentType: 'meeting_schedule',
-          status: ExperimentRunStatus.COMPLETED,
-          artifactBucket: 'schedule-bucket',
-          artifactKey,
-          params: { elected_office_id: eo.id },
-        },
-      })
-      const dispatchSpy = vi
-        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-        .mockResolvedValue(undefined)
 
-      await service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(scheduleRun)
 
-      expect(dispatchSpy).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
 
-  it('does not chain a briefing when schedule completion has status not_found', async () => {
-    const orgSlug = `eo-chain-not-found-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-chain-not-found' })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const artifactKey = await seedScheduleForOrg(orgSlug, {
-      status: 'not_found',
-    })
-    const scheduleRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(scheduleRun)
 
-    expect(dispatchSpy).not.toHaveBeenCalled()
-  })
 
-  it('upserts MeetingBriefing row on briefing completion (time + tz from artifact, no schedule needed)', async () => {
-    const orgSlug = `eo-upsert-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-08',
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-      }),
-    })
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).not.toBeNull()
-    expect(row?.meetingTime).toBe('19:00')
-    expect(row?.meetingTimezone).toBe('America/Chicago')
-    expect(row?.artifactBucket).toBe('briefing-bucket')
-    expect(row?.artifactKey).toBe('briefing.json')
-    expect(row?.experimentRunId).toBe(briefingRun.runId)
-    expect(row?.artifact?.meeting_name).toBe('City Council')
-    expect(row?.artifact?.location).toBe('Council Chambers')
-    // The slot's ordering input, kept on the row so two runs that finish out
-    // of order are compared without reading either engine's run table.
-    expect(row?.sourceRunCreatedAt).toEqual(briefingRun.createdAt)
-  })
-
-  it('orders a row with no sourceRunCreatedAt by the run it names', async () => {
-    // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout has
-    // no sourceRunCreatedAt, and the migration only backfilled the rows that
-    // existed when it ran. Ordering from the joined run's createdAt keeps the
-    // slot from becoming first-come-first-served. The fallback goes with the
-    // runtime PR.
-    const orgSlug = `eo-null-source-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const held = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'held.json',
-        params: { elected_office_id: eo.id },
-        createdAt: new Date('2026-06-05T12:00:00.000Z'),
-      },
-    })
-    const heldRow = await service.prisma.meetingBriefing.create({
-      data: {
-        electedOfficeId: eo.id,
-        meetingDate: new Date('2026-06-08'),
-        meetingTime: '19:00',
-        meetingTimezone: 'America/Chicago',
-        experimentRunId: held.runId,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'held.json',
-        sourceRunCreatedAt: null,
-      },
-    })
-    const lateRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'late.json',
-        params: { elected_office_id: eo.id },
-        createdAt: new Date('2026-06-01T12:00:00.000Z'),
-      },
-    })
-    mockS3({
-      'late.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-08',
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'Village Board',
-        location: 'Council Chambers',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(lateRun)
-
-    const after = await service.prisma.meetingBriefing.findUniqueOrThrow({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(after.id).toBe(heldRow.id)
-    expect(after.experimentRunId).toBe(held.runId)
-    expect(after.artifact?.meeting_name).not.toBe('Village Board')
-  })
-
-  it('replaces a native row on PMF completion, clearing the AgentRun it named', async () => {
-    // The rollback path: a row a gp-api run wrote, then a PMF run lands on the
-    // same (office, date) after the engine line is reverted. The row is the
-    // slot, so it keeps its id; its pointers and provenance become the PMF
-    // run's, and the run that produced neither must not still be named.
-    const orgSlug = `eo-native-then-pmf-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const nativeRun = await service.prisma.agentRun.create({
-      data: {
-        agentName: 'meeting_briefing',
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.completed,
-        manifest: {},
-        shapeHash: 'a-shape-hash',
-        input: { organizationSlug: orgSlug, meetingDate: '2026-06-08' },
-        artifact: {
-          briefing_status: 'briefing_ready',
-          meeting_date: '2026-06-08',
-          meeting_time: '19:00',
-          meeting_timezone: 'America/Chicago',
-          meeting_name: 'City Council',
-          location: 'Council Chambers',
-        },
-      },
-    })
-    const nativeRow = await service.prisma.meetingBriefing.create({
-      data: {
-        electedOfficeId: eo.id,
-        meetingDate: new Date('2026-06-08'),
-        meetingTime: '19:00',
-        meetingTimezone: 'America/Chicago',
-        agentRunId: nativeRun.id,
-        artifactBucket: null,
-        artifactKey: null,
-        artifact: {
-          briefing_status: 'briefing_ready',
-          meeting_date: '2026-06-08',
-        },
-      },
-    })
-    const pmfRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-08',
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(pmfRun)
-
-    const rows = await service.prisma.meetingBriefing.findMany({
-      where: { electedOfficeId: eo.id },
-    })
-    expect(rows).toHaveLength(1)
-    const row = rows[0]!
-    expect(row.id).toBe(nativeRow.id)
-    // Exactly one provenance: the run that wrote what the row holds.
-    expect(row.experimentRunId).toBe(pmfRun.runId)
-    expect(row.agentRunId).toBeNull()
-    expect(row.artifactBucket).toBe('briefing-bucket')
-    expect(row.artifactKey).toBe('briefing.json')
-  })
-
-  it('does not write a row when meeting_time is missing or malformed', async () => {
-    const orgSlug = `eo-bad-time-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-08',
-        meeting_time: '7pm',
-        meeting_timezone: 'America/Chicago',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).toBeNull()
-  })
-
-  it('does not write a row when meeting_timezone is missing', async () => {
-    const orgSlug = `eo-no-tz-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-08',
-        meeting_time: '19:00',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).toBeNull()
-  })
-
-  it('writes the row for agenda_provided_by_user even when meeting_time is empty', async () => {
-    const orgSlug = `eo-user-agenda-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    await service.prisma.userAgendaUpload.create({
-      data: {
-        electedOfficeId: eo.id,
-        meetingDate: new Date('2026-06-08'),
-        source: 'URL',
-        sourceUrl: 'https://example.gov/special-session.pdf',
-        uploadedByUserId: service.user.id,
-        experimentRunId: briefingRun.runId,
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        briefing_status: 'agenda_provided_by_user',
-        meeting_date: '2026-06-08',
-        meeting_time: '',
-        meeting_timezone: '',
-        meeting_name: 'Special Session',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).not.toBeNull()
-    expect(row?.meetingTime).toBe('')
-    expect(row?.meetingTimezone).toBe('')
-    expect(row?.experimentRunId).toBe(briefingRun.runId)
-    expect(row?.artifact?.meeting_name).toBe('Special Session')
-  })
-
-  it('does not write a MeetingBriefing row for placeholder briefing_status (awaiting_agenda)', async () => {
-    const orgSlug = `eo-awaiting-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'schedule.json': JSON.stringify({
-        status: 'known',
-        rrule: 'FREQ=WEEKLY;BYDAY=MO',
-        time: '19:00',
-        timezone: 'America/Chicago',
-        duration_minutes: 60,
-      }),
-      'briefing.json': JSON.stringify({
-        briefing_status: 'awaiting_agenda',
-        meeting_date: '2026-06-08',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).toBeNull()
-  })
-
-  it('tracks Briefing Assistant - Agenda Not Created with daysUntilMeeting on a placeholder briefing', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'))
-    try {
-      const orgSlug = `eo-track-awaiting-${Date.now()}`
-      await service.prisma.organization.create({
-        data: { slug: orgSlug, ownerId: service.user.id },
-      })
-      const eo = await service.prisma.electedOffice.create({
-        data: {
-          onboardingCompletedAt: new Date(),
-          organizationSlug: orgSlug,
-          userId: service.user.id,
-        },
-      })
-      const briefingRun = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: orgSlug,
-          experimentType: 'meeting_briefing',
-          status: ExperimentRunStatus.COMPLETED,
-          artifactBucket: 'briefing-bucket',
-          artifactKey: 'briefing-track.json',
-          params: { elected_office_id: eo.id, meetingDate: '2026-06-08' },
-        },
-      })
-      mockS3({
-        'briefing-track.json': JSON.stringify({
-          briefing_status: 'awaiting_agenda',
-          meeting_date: '2026-06-08',
-          meeting_name: 'City Council',
-        }),
-      })
-      const trackSpy = vi
-        .spyOn(service.app.get(AnalyticsService), 'track')
-        .mockResolvedValue({ event: 'stub', userId: 'stub' })
-
-      await service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(briefingRun)
-
-      expect(trackSpy).toHaveBeenCalledWith(
-        service.user.id,
-        'Briefing Assistant - Agenda Not Created',
-        {
-          electedOfficeId: eo.id,
-          experimentRunId: briefingRun.runId,
-          briefingStatus: 'awaiting_agenda',
-          meetingDate: new Date('2026-06-08').getTime(),
-          daysUntilMeeting: 3,
-        },
-      )
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('tracks Briefing Assistant - Agenda Not Created without date fields when no target date is known', async () => {
-    const orgSlug = `eo-track-no-meeting-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing-track-no-meeting.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'briefing-track-no-meeting.json': JSON.stringify({
-        briefing_status: 'no_meeting_found',
-      }),
-    })
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    expect(trackSpy).toHaveBeenCalledWith(
-      service.user.id,
-      'Briefing Assistant - Agenda Not Created',
-      {
-        electedOfficeId: eo.id,
-        experimentRunId: briefingRun.runId,
-        briefingStatus: 'no_meeting_found',
-      },
-    )
-  })
-
-  it('does not write a MeetingBriefing row when briefing_status is error', async () => {
-    const orgSlug = `eo-error-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'schedule.json': JSON.stringify({
-        status: 'known',
-        rrule: 'FREQ=WEEKLY;BYDAY=MO',
-        time: '19:00',
-        timezone: 'America/Chicago',
-        duration_minutes: 60,
-      }),
-      'briefing.json': JSON.stringify({
-        briefing_status: 'error',
-        meeting_date: '2026-06-08',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).toBeNull()
-  })
-
-  it('does not write a MeetingBriefing row when briefing_status is missing from the artifact', async () => {
-    const orgSlug = `eo-missing-status-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      'schedule.json': JSON.stringify({
-        status: 'known',
-        rrule: 'FREQ=WEEKLY;BYDAY=MO',
-        time: '19:00',
-        timezone: 'America/Chicago',
-        duration_minutes: 60,
-      }),
-      'briefing.json': JSON.stringify({
-        meeting_date: '2026-06-08',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).toBeNull()
-  })
-
-  it('skips when run is not COMPLETED', async () => {
-    const orgSlug = `eo-running-${Date.now()}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const runningRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.RUNNING,
-      },
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(runningRun)
-
-    expect(dispatchSpy).not.toHaveBeenCalled()
-  })
 })
 
 describe('MeetingBriefingsService Agenda Created event', () => {
@@ -1347,11 +463,14 @@ describe('MeetingBriefingsService Agenda Created event', () => {
         userId: service.user.id,
       },
     })
-    const briefingRun = await service.prisma.experimentRun.create({
+    const briefingRun = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
         artifactBucket: 'briefing-bucket',
         artifactKey: `${orgSlug}.json`,
         params: { elected_office_id: eo.id },
@@ -1379,11 +498,14 @@ describe('MeetingBriefingsService Agenda Created event', () => {
   let laterRuns = 0
   const briefedAgain = (first: ExperimentRun) => {
     laterRuns += 1
-    return service.prisma.experimentRun.create({
+    return service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: first.organizationSlug,
-        experimentType: first.experimentType,
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: first.experimentType,
+        status: AgentRunStatus.completed,
         artifactBucket: first.artifactBucket,
         artifactKey: first.artifactKey,
         params: first.params ?? undefined,
@@ -1392,176 +514,11 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     })
   }
 
-  it('fires the Agenda Created Segment event and creates the briefing row', async () => {
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-agenda-created-${Date.now()}`,
-    )
 
-    await expect(
-      service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(briefingRun),
-    ).resolves.toBeUndefined()
 
-    const row = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-08'),
-        },
-      },
-    })
-    expect(row).not.toBeNull()
-    expect(trackSpy).toHaveBeenCalledWith(
-      service.user.id,
-      'Briefing Assistant - Agenda Created',
-      expect.objectContaining({
-        meetingPlace: 'Council Chambers',
-        textReminder: false,
-      }),
-    )
-  })
 
-  it('carries the text reminder on the first briefing after the yes, and only that one', async () => {
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-text-reminder-${Date.now()}`,
-    )
-    const saidYes = await service.client.put(`/v1/elected-office/${eo.id}`, {
-      briefingTextReminder: true,
-    })
-    expect(saidYes.status).toBe(200)
-    const briefings = service.app.get(MeetingBriefingsService)
-    const textReminders = () =>
-      trackSpy.mock.calls
-        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
-        .map(([, , properties]) => properties?.textReminder)
 
-    await briefings.onExperimentRunCompleted(briefingRun)
-    expect(textReminders()).toEqual([true])
 
-    // The same meeting is briefed again on its day, and later meetings follow.
-    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
-    expect(textReminders()).toEqual([true, false])
-    const office = await service.client.get('/v1/elected-office/mine')
-    expect(office.data[0].briefingTextReminderAt).toBe(
-      saidYes.data.briefingTextReminderAt,
-    )
-  })
-
-  it('gives the yes back when the event that carried it could not be sent', async () => {
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockRejectedValueOnce(new Error('Segment is down'))
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-text-reminder-lost-${Date.now()}`,
-    )
-    await service.client.put(`/v1/elected-office/${eo.id}`, {
-      briefingTextReminder: true,
-    })
-    const briefings = service.app.get(MeetingBriefingsService)
-    const textReminders = () =>
-      trackSpy.mock.calls
-        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
-        .map(([, , properties]) => properties?.textReminder)
-
-    // The first event fails on its way out, so HubSpot never saw the yes.
-    await briefings.onExperimentRunCompleted(briefingRun)
-    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
-    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
-
-    expect(textReminders()).toEqual([true, true, false])
-  })
-
-  it('finishes the briefing and keeps the yes when the reminder cannot be claimed', async () => {
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-text-reminder-claim-fails-${Date.now()}`,
-    )
-    await service.client.put(`/v1/elected-office/${eo.id}`, {
-      briefingTextReminder: true,
-    })
-    const briefings = service.app.get(MeetingBriefingsService)
-    const cardSync = vi.spyOn(
-      service.app.get(DashboardCardsService),
-      'syncFromBriefing',
-    )
-    const textReminders = () =>
-      trackSpy.mock.calls
-        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
-        .map(([, , properties]) => properties?.textReminder)
-
-    vi.spyOn(service.prisma.electedOffice, 'updateMany').mockRejectedValueOnce(
-      new Error('database is away'),
-    )
-    await expect(
-      briefings.onExperimentRunCompleted(briefingRun),
-    ).resolves.toBeUndefined()
-    expect(textReminders()).toEqual([false])
-    expect(cardSync).toHaveBeenCalledTimes(1)
-
-    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
-    expect(textReminders()).toEqual([false, true])
-  })
-
-  it('finishes the briefing when the yes cannot be given back', async () => {
-    vi.spyOn(service.app.get(AnalyticsService), 'track').mockRejectedValueOnce(
-      new Error('Segment is down'),
-    )
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-text-reminder-release-fails-${Date.now()}`,
-    )
-    await service.client.put(`/v1/elected-office/${eo.id}`, {
-      briefingTextReminder: true,
-    })
-    const cardSync = vi.spyOn(
-      service.app.get(DashboardCardsService),
-      'syncFromBriefing',
-    )
-    // The claim goes through; the write that gives the yes back does not.
-    vi.spyOn(service.prisma.electedOffice, 'updateMany')
-      .mockResolvedValueOnce({ count: 1 })
-      .mockRejectedValueOnce(new Error('database is away'))
-
-    await expect(
-      service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(briefingRun),
-    ).resolves.toBeUndefined()
-    expect(cardSync).toHaveBeenCalledTimes(1)
-  })
-
-  it('carries no text reminder after the official took the yes back', async () => {
-    const trackSpy = vi
-      .spyOn(service.app.get(AnalyticsService), 'track')
-      .mockResolvedValue({ event: 'stub', userId: 'stub' })
-    const { eo, briefingRun } = await createBriefingReadyRun(
-      `eo-briefing-text-reminder-off-${Date.now()}`,
-    )
-    for (const briefingTextReminder of [true, false]) {
-      await service.client.put(`/v1/elected-office/${eo.id}`, {
-        briefingTextReminder,
-      })
-    }
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    expect(trackSpy).toHaveBeenCalledWith(
-      service.user.id,
-      'Briefing Assistant - Agenda Created',
-      expect.objectContaining({ textReminder: false }),
-    )
-  })
 })
 
 describe('the meetingBriefingsDaily schedule', () => {
@@ -1576,8 +533,8 @@ describe('the meetingBriefingsDaily schedule', () => {
   it('skips entirely when MEETINGS_AUTOMATION_ENABLED is unset', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', '')
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     await service.jobs.runSchedule('meetingBriefingsDaily')
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
@@ -1607,8 +564,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     expect(await service.jobs.runSchedule('meetingBriefingsDaily')).toEqual({
       deadLetters: [],
@@ -1681,11 +638,14 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlugA)
     await seedScheduleForOrg(orgSlugB)
 
-    const existingBriefingRun = await service.prisma.experimentRun.create({
+    const existingBriefingRun = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlugA,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
       },
     })
     await service.prisma.meetingBriefing.create({
@@ -1694,15 +654,15 @@ describe('the meetingBriefingsDaily schedule', () => {
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: existingBriefingRun.runId,
+        experimentRunId: existingBriefingRun.id,
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
     })
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -1741,8 +701,8 @@ describe('the meetingBriefingsDaily schedule', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -1780,7 +740,7 @@ describe('the meetingBriefingsDaily schedule', () => {
         rrule: 'FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1',
       })
       const dispatchSpy = vi
-        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+        .spyOn(service.app.get(AgentsService), 'run')
         .mockResolvedValue(undefined)
 
       await service.jobs.runSchedule('meetingBriefingsDaily')
@@ -1823,7 +783,7 @@ describe('the meetingBriefingsDaily schedule', () => {
           data: { metaData: { lastVisited: Date.now() } },
         })
         const dispatchSpy = vi
-          .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+          .spyOn(service.app.get(AgentsService), 'run')
           .mockResolvedValue(undefined)
         dispatchSpy.mockClear()
         await service.jobs.runSchedule('meetingBriefingsDaily')
@@ -1884,7 +844,7 @@ describe('the meetingBriefingsDaily schedule', () => {
         ...bad,
       })
       vi.spyOn(
-        service.app.get(ExperimentRunsService),
+        service.app.get(AgentsService),
         'dispatchRun',
       ).mockResolvedValue(undefined)
 
@@ -1892,7 +852,7 @@ describe('the meetingBriefingsDaily schedule', () => {
         deadLetters: [],
       })
       expect(
-        service.app.get(ExperimentRunsService).dispatchRun,
+        service.app.get(AgentsService).dispatchRun,
       ).not.toHaveBeenCalled()
     })
 
@@ -1990,8 +950,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2017,8 +977,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2048,8 +1008,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2084,8 +1044,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlug)
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2180,11 +1140,14 @@ describe('the meetingBriefingsDaily schedule', () => {
       [orgC, keyC, eoC, 'found'],
       [orgD, keyD, eoD, 'not_found'],
     ] as const) {
-      const run = await service.prisma.experimentRun.create({
+      const run = await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: slug,
-          experimentType: 'meeting_schedule',
-          status: ExperimentRunStatus.COMPLETED,
+          agentName: 'meeting_schedule',
+          status: AgentRunStatus.completed,
           artifactBucket: 'schedule-bucket',
           artifactKey: key,
         },
@@ -2195,17 +1158,20 @@ describe('the meetingBriefingsDaily schedule', () => {
         data: {
           electedOfficeId: office.id,
           artifact: JSON.parse(scheduleBody(status)),
-          sourceRunId: run.runId,
+          sourceRunId: run.id,
           sourceRunCreatedAt: run.createdAt,
         },
       })
     }
 
-    const cBriefingRun = await service.prisma.experimentRun.create({
+    const cBriefingRun = await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgC,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
       },
     })
     await service.prisma.meetingBriefing.create({
@@ -2214,7 +1180,7 @@ describe('the meetingBriefingsDaily schedule', () => {
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: cBriefingRun.runId,
+        experimentRunId: cBriefingRun.id,
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
@@ -2227,8 +1193,8 @@ describe('the meetingBriefingsDaily schedule', () => {
     })
 
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     // Spy (without mocking) on the cron's candidate query so we can assert the
     // pre-filter itself excludes C — not just the per-office coverage guard,
     // which would also skip C and make the outcome assertion tautological.
@@ -2355,8 +1321,8 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
       data: { metaData: { lastVisited: Date.now() } },
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2375,8 +1341,8 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
       data: { metaData: { lastVisited: staleLastVisited } },
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     const trackSpy = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
@@ -2407,8 +1373,8 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
       data: { metaData: { lastVisited: staleLastVisited } },
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2421,17 +1387,20 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
   it('does not double-dispatch when a briefing run is already in flight (cron path)', async () => {
     const orgSlug = `eo-inflight-cron-${Date.now()}`
     await seedEligibleOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.QUEUED,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.queued,
         params: { meetingDate: '2099-01-01' },
       },
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.jobs.runSchedule('meetingBriefingsDaily')
 
@@ -2441,17 +1410,20 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
   it('does not double-dispatch when a briefing run is already in flight (on-demand path)', async () => {
     const orgSlug = `eo-inflight-ondemand-${Date.now()}`
     const eo = await seedEligibleOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.RUNNING,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.running,
         params: { meetingDate: '2099-01-01' },
       },
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2482,8 +1454,8 @@ describe('MeetingBriefingsService.dispatchManual', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2509,7 +1481,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2542,7 +1514,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     await service.app
@@ -2566,8 +1538,8 @@ describe('MeetingBriefingsService.dispatchManual', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -2590,8 +1562,8 @@ describe('MeetingBriefingsService.dispatchManual', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2614,7 +1586,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2640,7 +1612,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2666,7 +1638,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2692,7 +1664,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2707,8 +1679,8 @@ describe('MeetingBriefingsService.dispatchManual', () => {
 
   it('returns dispatched:false for unknown electedOfficeId', async () => {
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     const result = await service.app
       .get(MeetingBriefingsService)
       .dispatchManual('not-a-real-id', 'schedule')
@@ -2734,7 +1706,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2775,7 +1747,7 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
 
     const result = await service.app
@@ -2805,8 +1777,8 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     })
     mockResolveServeContext(null)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2814,337 +1786,6 @@ describe('MeetingBriefingsService.dispatchManual', () => {
 
     expect(result.dispatched).toBe(false)
     expect(dispatchSpy).not.toHaveBeenCalled()
-  })
-})
-
-describe('the meeting schedule as a product row', () => {
-  beforeEach(() => {
-    mockResolveServeContext(null)
-  })
-
-  const scheduleRun = async (
-    electedOfficeId: string,
-    orgSlug: string,
-    artifactKey: string,
-    runAt: Date,
-  ) =>
-    service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: electedOfficeId },
-        createdAt: runAt,
-      },
-    })
-
-  const scheduleBody = (meetingName: string) =>
-    JSON.stringify({
-      status: 'found',
-      rrule: 'FREQ=DAILY',
-      time: '19:00',
-      timezone: 'America/Chicago',
-      duration_minutes: 120,
-      meeting_name: meetingName,
-      location: 'Council Chambers',
-      sources: [],
-      generated_at: new Date().toISOString(),
-      human: 'Daily',
-      discovered_schedule_location: null,
-    })
-
-  it('a PMF schedule is written by its completion and served without a run read', async () => {
-    const orgSlug = `sched-pmf-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-pmf' })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const office = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    const run = await scheduleRun(
-      office.id,
-      orgSlug,
-      'pmf-schedule.json',
-      new Date('2026-06-01T00:00:00.000Z'),
-    )
-    mockS3({ 'pmf-schedule.json': scheduleBody('City Council') })
-
-    await service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run)
-
-    const experimentRunRead = vi.spyOn(
-      service.prisma.experimentRun,
-      'findFirst',
-    )
-    const agentRunRead = vi.spyOn(service.prisma.agentRun, 'findFirst')
-
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
-
-    expect(schedule?.meeting_name).toBe('City Council')
-    expect(experimentRunRead).not.toHaveBeenCalled()
-    expect(agentRunRead).not.toHaveBeenCalled()
-    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
-      where: { electedOfficeId: office.id },
-    })
-    expect(row.sourceRunId).toBe(run.runId)
-  })
-
-  it('a late older schedule cannot overwrite a newer one', async () => {
-    const orgSlug = `sched-older-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-older' })
-    const office = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const current = await service.prisma.meetingSchedule.create({
-      data: {
-        electedOfficeId: office.id,
-        artifact: JSON.parse(scheduleBody('City Council')),
-        sourceRunId: 'newer-run',
-        sourceRunCreatedAt: new Date('2026-06-05T00:00:00.000Z'),
-      },
-    })
-    const late = await scheduleRun(
-      office.id,
-      orgSlug,
-      'late-schedule.json',
-      new Date('2026-06-01T00:00:00.000Z'),
-    )
-    mockS3({ 'late-schedule.json': scheduleBody('Village Board') })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(late)
-
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
-    expect(schedule?.meeting_name).toBe('City Council')
-    const after = await service.prisma.meetingSchedule.findUniqueOrThrow({
-      where: { electedOfficeId: office.id },
-    })
-    expect(after.id).toBe(current.id)
-    expect(after.sourceRunId).toBe('newer-run')
-  })
-
-  it('an older schedule that lands late does not chain a briefing or move the hint', async () => {
-    // The row is newer, so this run's schedule is not the office's. Building a
-    // briefing from it would brief a meeting the office is not reading, and
-    // its hint would point the next schedule run at the older source.
-    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
-    try {
-      const orgSlug = `sched-stale-chain-${Date.now()}`
-      await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-stale-chain' })
-      const office = await service.prisma.electedOffice.create({
-        data: {
-          onboardingCompletedAt: new Date(),
-          organizationSlug: orgSlug,
-          userId: service.user.id,
-        },
-      })
-      mockResolveServeContext({
-        state: 'MN',
-        positionName: 'City Council',
-        isServeIcp: true,
-      })
-      await service.prisma.meetingSchedule.create({
-        data: {
-          electedOfficeId: office.id,
-          artifact: JSON.parse(scheduleBody('City Council')),
-          sourceRunId: 'newer-run',
-          sourceRunCreatedAt: new Date('2026-06-05T00:00:00.000Z'),
-        },
-      })
-      await service.prisma.meetingResourceLocation.create({
-        data: {
-          electedOfficeId: office.id,
-          type: MeetingResourceLocationType.SCHEDULE,
-          description: 'https://city.gov/agendas',
-        },
-      })
-      const stale = await scheduleRun(
-        office.id,
-        orgSlug,
-        'stale-schedule.json',
-        new Date('2026-06-01T00:00:00.000Z'),
-      )
-      mockS3({
-        'stale-schedule.json': JSON.stringify({
-          ...JSON.parse(scheduleBody('Village Board')),
-          discovered_schedule_location: 'https://village.gov/agendas',
-        }),
-      })
-      const dispatchSpy = vi.spyOn(
-        service.app.get(ExperimentRunsService),
-        'dispatchRun',
-      )
-      dispatchSpy.mockClear()
-
-      await service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(stale)
-
-      expect(dispatchSpy).not.toHaveBeenCalled()
-      const hint =
-        await service.prisma.meetingResourceLocation.findUniqueOrThrow({
-          where: {
-            electedOfficeId_type: {
-              electedOfficeId: office.id,
-              type: MeetingResourceLocationType.SCHEDULE,
-            },
-          },
-        })
-      expect(hint.description).toBe('https://city.gov/agendas')
-    } finally {
-      vi.unstubAllEnvs()
-    }
-  })
-
-  it('does not let an ingest that ran beside another write the older schedule', async () => {
-    // Two completions land together. Both would read the same empty row if the
-    // comparison were a separate statement, and the one that committed last
-    // would win whether or not it was newer. The comparison is in the write, so
-    // the older run loses no matter the order.
-    const orgSlug = `sched-concurrent-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-concurrent' })
-    const office = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const older = await scheduleRun(
-      office.id,
-      orgSlug,
-      'concurrent-older.json',
-      new Date('2026-06-01T00:00:00.000Z'),
-    )
-    const newer = await scheduleRun(
-      office.id,
-      orgSlug,
-      'concurrent-newer.json',
-      new Date('2026-06-03T00:00:00.000Z'),
-    )
-    mockS3({
-      'concurrent-older.json': scheduleBody('Village Board'),
-      'concurrent-newer.json': scheduleBody('City Council'),
-    })
-
-    const briefings = service.app.get(MeetingBriefingsService)
-    await Promise.all([
-      briefings.onExperimentRunCompleted(older),
-      briefings.onExperimentRunCompleted(newer),
-    ])
-
-    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
-      where: { electedOfficeId: office.id },
-    })
-    expect(row.sourceRunId).toBe(newer.runId)
-    expect(
-      (await briefings.loadLatestScheduleForOrg(orgSlug))?.meeting_name,
-    ).toBe('City Council')
-  })
-
-  it('logs and skips a schedule artifact that is not valid JSON', async () => {
-    // The queue consumer swallows a throw without retrying, so a malformed
-    // object would be an unhandled error with no run context. It is one
-    // office's schedule, not the job's failure.
-    const orgSlug = `sched-bad-json-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-bad-json' })
-    const office = await service.prisma.electedOffice.create({
-      data: {
-        onboardingCompletedAt: new Date(),
-        organizationSlug: orgSlug,
-        userId: service.user.id,
-      },
-    })
-    const run = await scheduleRun(
-      office.id,
-      orgSlug,
-      'bad-json.json',
-      new Date('2026-06-01T00:00:00.000Z'),
-    )
-    mockS3({ 'bad-json.json': '{not json' })
-
-    await expect(
-      service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run),
-    ).resolves.toBeUndefined()
-
-    expect(
-      await service.prisma.meetingSchedule.findUnique({
-        where: { electedOfficeId: office.id },
-      }),
-    ).toBeNull()
-  })
-
-  it('falls back to the run tables for an office with no row yet', async () => {
-    // TEMPORARY (rolling deploy): before the backfill runs, an office whose
-    // schedule only ever ran on the PMF Engine has no row. Dropping it to
-    // scheduleless would empty its meetings list and stop its briefings.
-    const orgSlug = `sched-fallback-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-fallback' })
-    const office = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'fallback-schedule.json',
-        params: { elected_office_id: office.id },
-      },
-    })
-    mockS3({ 'fallback-schedule.json': scheduleBody('City Council') })
-
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
-
-    expect(schedule?.meeting_name).toBe('City Council')
-    expect(
-      await service.prisma.meetingSchedule.findUnique({
-        where: { electedOfficeId: office.id },
-      }),
-    ).toBeNull()
-  })
-
-  it('keeps serving a stored schedule with a legacy field the current schema rejects', async () => {
-    const orgSlug = `sched-legacy-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-legacy' })
-    const office = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    await service.prisma.meetingSchedule.create({
-      data: {
-        electedOfficeId: office.id,
-        artifact: {
-          ...JSON.parse(scheduleBody('City Council')),
-          cadence: 'monthly',
-        },
-        sourceRunId: 'a-run',
-        sourceRunCreatedAt: new Date(),
-      },
-    })
-
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
-
-    expect(schedule?.meeting_name).toBe('City Council')
   })
 })
 
@@ -3175,8 +1816,8 @@ describe('MeetingBriefingsService location hints', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -3204,8 +1845,8 @@ describe('MeetingBriefingsService location hints', () => {
       isServeIcp: true,
     })
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
 
     await service.app
       .get(MeetingBriefingsService)
@@ -3238,787 +1879,21 @@ describe('MeetingBriefingsService location hints', () => {
     })
     await seedScheduleForOrg(orgSlug)
     const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue({ runId: 'manual-dispatch-run' } as ExperimentRun)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'manual-dispatch-run' })
 
     await service.app
       .get(MeetingBriefingsService)
       .dispatchManual(eo.id, 'briefing')
 
     expect(dispatchSpy).toHaveBeenCalledWith(
+      'meeting_briefing',
       expect.objectContaining({
-        type: 'meeting_briefing',
-        params: expect.objectContaining({
-          knownAgendaLocation:
-            'https://city.granicus.com/ViewPublisher.php?view_id=5',
-        }),
+        knownAgendaLocation:
+          'https://city.granicus.com/ViewPublisher.php?view_id=5',
       }),
+      expect.anything(),
     )
-  })
-
-  it('upserts a SCHEDULE location row when the schedule artifact carries discovered_schedule_location', async () => {
-    const orgSlug = `loc-sched-persist-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-persist' })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const artifactKey = `schedule-loc-${orgSlug}.json`
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      [artifactKey]: JSON.stringify({
-        status: 'found',
-        rrule: 'FREQ=DAILY',
-        time: '19:00',
-        timezone: 'America/Chicago',
-        duration_minutes: 120,
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-        sources: [],
-        generated_at: new Date().toISOString(),
-        human: 'Daily',
-        discovered_schedule_location:
-          'https://example.gov/government/city-council/',
-      }),
-    })
-    const scheduleRun = await service.prisma.experimentRun.findFirstOrThrow({
-      where: { artifactKey },
-    })
-    vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    ).mockResolvedValue(undefined)
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(scheduleRun)
-
-    const row = await service.prisma.meetingResourceLocation.findUnique({
-      where: {
-        electedOfficeId_type: {
-          electedOfficeId: eo.id,
-          type: MeetingResourceLocationType.SCHEDULE,
-        },
-      },
-    })
-    expect(row).not.toBeNull()
-    expect(row?.description).toBe(
-      'https://example.gov/government/city-council/',
-    )
-    expect(row?.experimentRunId).toBe(scheduleRun.runId)
-  })
-
-  it('upserts an AGENDA location row on a placeholder briefing when discovered_agenda_location is set', async () => {
-    const orgSlug = `loc-agenda-placeholder-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, {
-      positionId: 'br-pos-agenda-placeholder',
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing-placeholder.json',
-        params: {},
-      },
-    })
-    mockS3({
-      'briefing-placeholder.json': JSON.stringify({
-        briefing_status: 'awaiting_agenda',
-        meeting_date: '2026-06-10',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location:
-            'https://city.granicus.com/ViewPublisher.php?view_id=5',
-        },
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    // No briefing row written for placeholder status (existing behavior),
-    // but the location hint persists so the next run can use it.
-    const briefingRow = await service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date('2026-06-10'),
-        },
-      },
-    })
-    expect(briefingRow).toBeNull()
-
-    const locationRow = await service.prisma.meetingResourceLocation.findUnique(
-      {
-        where: {
-          electedOfficeId_type: {
-            electedOfficeId: eo.id,
-            type: MeetingResourceLocationType.AGENDA,
-          },
-        },
-      },
-    )
-    expect(locationRow).not.toBeNull()
-    expect(locationRow?.description).toBe(
-      'https://city.granicus.com/ViewPublisher.php?view_id=5',
-    )
-    expect(locationRow?.experimentRunId).toBe(briefingRun.runId)
-  })
-
-  it('overwrites an existing location row on the next run', async () => {
-    const orgSlug = `loc-overwrite-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-overwrite' })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    await service.prisma.meetingResourceLocation.create({
-      data: {
-        electedOfficeId: eo.id,
-        type: MeetingResourceLocationType.AGENDA,
-        description: 'https://old.example.gov/meetings',
-      },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing-overwrite.json',
-        params: {},
-      },
-    })
-    mockS3({
-      'briefing-overwrite.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-10',
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-        run_metadata: {
-          agenda_packet_url:
-            'https://new.example.gov/meetings/2026-06-10/packet.pdf',
-          discovered_agenda_location: 'https://new.example.gov/meetings',
-        },
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingResourceLocation.findUnique({
-      where: {
-        electedOfficeId_type: {
-          electedOfficeId: eo.id,
-          type: MeetingResourceLocationType.AGENDA,
-        },
-      },
-    })
-    expect(row?.description).toBe('https://new.example.gov/meetings')
-    expect(row?.experimentRunId).toBe(briefingRun.runId)
-  })
-
-  it('does not write a location row when discovered_agenda_location is absent', async () => {
-    const orgSlug = `loc-absent-${Date.now()}`
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-absent' })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing-no-loc.json',
-        params: {},
-      },
-    })
-    mockS3({
-      'briefing-no-loc.json': JSON.stringify({
-        briefing_status: 'briefing_ready',
-        meeting_date: '2026-06-10',
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(briefingRun)
-
-    const row = await service.prisma.meetingResourceLocation.findUnique({
-      where: {
-        electedOfficeId_type: {
-          electedOfficeId: eo.id,
-          type: MeetingResourceLocationType.AGENDA,
-        },
-      },
-    })
-    expect(row).toBeNull()
   })
 })
 
-describe('publication gate: ready briefings must show an available agenda', () => {
-  const MEETING_DATE = '2026-06-08'
-
-  const agendaSource = (overrides: Record<string, unknown> = {}) => ({
-    id: 'src_001',
-    name: 'Council Agenda',
-    url: 'https://example.gov/agenda.pdf',
-    source_type: 'agenda_packet',
-    retrieved_text_or_snapshot: 'Agenda for the June 8, 2026 regular meeting.',
-    ...overrides,
-  })
-
-  const setupRun = async (artifact: Record<string, unknown>) => {
-    const orgSlug = `eo-gate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: service.user.id },
-    })
-    const eo = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: service.user.id },
-    })
-    const briefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'briefing.json',
-        params: { elected_office_id: eo.id, meetingDate: MEETING_DATE },
-      },
-    })
-    mockS3({
-      'briefing.json': JSON.stringify({
-        meeting_date: MEETING_DATE,
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-        sources: [agendaSource()],
-        ...artifact,
-      }),
-    })
-    return { eo, briefingRun }
-  }
-
-  const complete = (run: ExperimentRun) =>
-    service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run)
-
-  const rowFor = (electedOfficeId: string) =>
-    service.prisma.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId,
-          meetingDate: new Date(MEETING_DATE),
-        },
-      },
-    })
-
-  const readyWith = (runMetadata: Record<string, unknown>) => ({
-    briefing_status: 'briefing_ready',
-    run_metadata: {
-      agenda_packet_url: 'https://example.gov/agenda.pdf',
-      discovered_agenda_location: 'https://example.gov/agendas',
-      ...runMetadata,
-    },
-  })
-
-  it.each(['partial', 'not_published', 'inferred_from_prior'])(
-    'writes no row when a ready artifact reports agenda_availability=%s',
-    async (availability) => {
-      const { eo, briefingRun } = await setupRun(
-        readyWith({ agenda_availability: availability }),
-      )
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-    },
-  )
-
-  it.each(['full_packet', 'html_agenda'])(
-    'writes the row when a ready artifact reports agenda_availability=%s',
-    async (availability) => {
-      const { eo, briefingRun } = await setupRun(
-        readyWith({ agenda_availability: availability }),
-      )
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).not.toBeNull()
-    },
-  )
-
-  it('writes the row when agenda_availability is absent (artifact predates the field)', async () => {
-    const { eo, briefingRun } = await setupRun(readyWith({}))
-    await complete(briefingRun)
-    expect(await rowFor(eo.id)).not.toBeNull()
-  })
-
-  it('leaves an existing briefing and its item links alone when the replacement is refused', async () => {
-    // First run: a good briefing lands.
-    const { eo, briefingRun } = await setupRun(
-      readyWith({ agenda_availability: 'full_packet' }),
-    )
-    await complete(briefingRun)
-    const before = await rowFor(eo.id)
-    expect(before).not.toBeNull()
-
-    // Second run for the same meeting: refused. Its artifact must not become
-    // the row, and the projections must not be rebuilt from it.
-    const linksSpy = vi.spyOn(
-      service.app.get(BriefingItemLinksService),
-      'syncLinksFromArtifact',
-    )
-    const replacement = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: (
-          await service.prisma.electedOffice.findUniqueOrThrow({
-            where: { id: eo.id },
-          })
-        ).organizationSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'replacement.json',
-        params: { elected_office_id: eo.id, meetingDate: MEETING_DATE },
-      },
-    })
-    mockS3({
-      'replacement.json': JSON.stringify({
-        meeting_date: MEETING_DATE,
-        meeting_time: '19:00',
-        meeting_timezone: 'America/Chicago',
-        meeting_name: 'City Council',
-        location: 'Council Chambers',
-        sources: [agendaSource()],
-        ...readyWith({ agenda_availability: 'inferred_from_prior' }),
-      }),
-    })
-    await complete(replacement)
-
-    const after = await rowFor(eo.id)
-    expect(after?.experimentRunId).toBe(briefingRun.runId)
-    expect(after?.experimentRunId).not.toBe(replacement.runId)
-    expect(linksSpy).not.toHaveBeenCalled()
-  })
-
-  it('still persists the discovered agenda hint when the row is refused', async () => {
-    const { eo, briefingRun } = await setupRun(
-      readyWith({
-        agenda_availability: 'not_published',
-        discovered_agenda_location: 'https://example.gov/agendas',
-      }),
-    )
-    await complete(briefingRun)
-    expect(await rowFor(eo.id)).toBeNull()
-    const hint = await service.prisma.meetingResourceLocation.findUnique({
-      where: {
-        electedOfficeId_type: {
-          electedOfficeId: eo.id,
-          type: MeetingResourceLocationType.AGENDA,
-        },
-      },
-    })
-    expect(hint?.description).toBe('https://example.gov/agendas')
-  })
-
-  it('still writes the row when a discovered agenda states another date (warning only for now)', async () => {
-    const { eo, briefingRun } = await setupRun(
-      readyWith({
-        agenda_availability: 'full_packet',
-        packet_stated_meeting_date: '2026-05-25',
-        packet_date_verification: 'mismatched',
-      }),
-    )
-    await complete(briefingRun)
-    expect(await rowFor(eo.id)).not.toBeNull()
-  })
-
-  describe('user-provided agendas', () => {
-    const userProvided = (runMetadata: Record<string, unknown>) => ({
-      briefing_status: 'agenda_provided_by_user',
-      run_metadata: {
-        agenda_packet_url: 'https://example.gov/pasted.pdf',
-        discovered_agenda_location: null,
-        agenda_availability: 'full_packet',
-        ...runMetadata,
-      },
-    })
-
-    const uploadRowFor = (
-      electedOfficeId: string,
-      experimentRunId: string | null,
-    ) =>
-      service.prisma.userAgendaUpload.create({
-        data: {
-          electedOfficeId,
-          meetingDate: new Date(MEETING_DATE),
-          source: 'URL',
-          sourceUrl: 'https://example.gov/pasted.pdf',
-          uploadedByUserId: service.user.id,
-          experimentRunId,
-        },
-      })
-
-    it('finds the upload row by the dispatch date even when the artifact echoes a different day', async () => {
-      // Holiday shift: the official pasted into the Monday slot, the packet
-      // and the artifact say Tuesday. The upload row lives under Monday.
-      const { eo, briefingRun } = await setupRun({
-        ...userProvided({
-          packet_stated_meeting_date: '2026-06-09',
-          packet_date_verification: 'matched',
-        }),
-        meeting_date: '2026-06-09',
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      const row = await service.prisma.meetingBriefing.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date('2026-06-09'),
-          },
-        },
-      })
-      expect(row).not.toBeNull()
-    })
-
-    it('refuses a packet for another meeting even when the artifact echoes the packet date', async () => {
-      // The official pasted into the June 8 slot. The packet is for May 25,
-      // and the agent copied that date into meeting_date and called it a
-      // match, so only the dispatch target can show the packet is wrong.
-      const { eo, briefingRun } = await setupRun({
-        ...userProvided({
-          packet_stated_meeting_date: '2026-05-25',
-          packet_date_verification: 'matched',
-        }),
-        meeting_date: '2026-05-25',
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(
-        await service.prisma.meetingBriefing.findFirst({
-          where: { electedOfficeId: eo.id },
-        }),
-      ).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:2026-05-25:${MEETING_DATE}`,
-      )
-    })
-
-    it('tells the official why when a pasted packet for a past meeting ends as no_meeting_found', async () => {
-      const { eo, briefingRun } = await setupRun({
-        briefing_status: 'no_meeting_found',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location: null,
-          packet_stated_meeting_date: '2026-03-02',
-          packet_date_verification: 'mismatched',
-        },
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:2026-03-02:${MEETING_DATE}`,
-      )
-    })
-
-    it('records the placeholder status when a pasted packet ends awaiting_agenda with no date read', async () => {
-      const { eo, briefingRun } = await setupRun({
-        briefing_status: 'awaiting_agenda',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location: null,
-          packet_stated_meeting_date: null,
-          packet_date_verification: 'unavailable',
-        },
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      const trackSpy = vi
-        .spyOn(service.app.get(AnalyticsService), 'track')
-        .mockResolvedValue({ event: 'stub', userId: 'stub' })
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe('no_briefing:awaiting_agenda')
-      expect(trackSpy).toHaveBeenCalledWith(
-        service.user.id,
-        'Briefing Assistant - Agenda Not Created',
-        expect.objectContaining({
-          briefingStatus: 'awaiting_agenda',
-          refusalReason: 'no_briefing:awaiting_agenda',
-        }),
-      )
-    })
-
-    it('carries only the status when a placeholder packet states a date that matches', async () => {
-      const { eo, briefingRun } = await setupRun({
-        briefing_status: 'no_meeting_found',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location: null,
-          packet_stated_meeting_date: '2026-06-09',
-          packet_date_verification: 'matched',
-        },
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe('no_briefing:no_meeting_found')
-    })
-
-    it('names the mismatch without a date when the run flagged one but read none', async () => {
-      const { eo, briefingRun } = await setupRun({
-        briefing_status: 'awaiting_agenda',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location: null,
-          packet_stated_meeting_date: null,
-          packet_date_verification: 'mismatched',
-        },
-      })
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:unknown:${MEETING_DATE}`,
-      )
-    })
-
-    it('leaves an upload row for another run untouched when a placeholder run completes', async () => {
-      const { eo, briefingRun } = await setupRun({
-        briefing_status: 'no_meeting_found',
-        run_metadata: {
-          agenda_packet_url: null,
-          discovered_agenda_location: null,
-          packet_stated_meeting_date: '2026-03-02',
-          packet_date_verification: 'mismatched',
-        },
-      })
-      await uploadRowFor(eo.id, null)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBeNull()
-    })
-
-    it('writes the row when an upload row for this run exists', async () => {
-      const { eo, briefingRun } = await setupRun(userProvided({}))
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).not.toBeNull()
-    })
-
-    it('writes no row when no upload row exists for the meeting', async () => {
-      const { eo, briefingRun } = await setupRun(userProvided({}))
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-    })
-
-    it('writes no row when the upload row belongs to a different run', async () => {
-      const { eo, briefingRun } = await setupRun(userProvided({}))
-      await uploadRowFor(eo.id, null)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-    })
-
-    it('writes no row when the packet states a date two weeks from the target, and records why on the upload', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: '2026-05-25',
-          packet_date_verification: 'mismatched',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:2026-05-25:${MEETING_DATE}`,
-      )
-    })
-
-    it('records an availability refusal on the upload row too', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({ agenda_availability: 'inferred_from_prior' }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        'agenda_unavailable:inferred_from_prior',
-      )
-    })
-
-    it('writes no row on a stated-date mismatch even when the agent called it matched', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: '2026-05-25',
-          packet_date_verification: 'matched',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-    })
-
-    it('writes the row when the packet states a date one day off (holiday shift)', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: '2026-06-09',
-          packet_date_verification: 'matched',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).not.toBeNull()
-    })
-
-    it('treats a malformed stated date as unread and writes the row', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: 'June 1',
-          packet_date_verification: 'matched',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).not.toBeNull()
-    })
-
-    it('writes no row when the agent reports a mismatch without a readable date', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: null,
-          packet_date_verification: 'mismatched',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-      const upload = await service.prisma.userAgendaUpload.findUnique({
-        where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date(MEETING_DATE),
-          },
-        },
-      })
-      expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:unknown:${MEETING_DATE}`,
-      )
-    })
-
-    it('writes no row when the upload row carries neither a link nor a file', async () => {
-      const { eo, briefingRun } = await setupRun(userProvided({}))
-      await service.prisma.userAgendaUpload.create({
-        data: {
-          electedOfficeId: eo.id,
-          meetingDate: new Date(MEETING_DATE),
-          source: 'URL',
-          sourceUrl: null,
-          uploadedByUserId: service.user.id,
-          experimentRunId: briefingRun.runId,
-        },
-      })
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).toBeNull()
-    })
-
-    it('writes the row when the packet date could not be read', async () => {
-      const { eo, briefingRun } = await setupRun(
-        userProvided({
-          packet_stated_meeting_date: null,
-          packet_date_verification: 'unavailable',
-        }),
-      )
-      await uploadRowFor(eo.id, briefingRun.runId)
-      await complete(briefingRun)
-      expect(await rowFor(eo.id)).not.toBeNull()
-    })
-  })
-})

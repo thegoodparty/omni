@@ -42,6 +42,7 @@ import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import {
   ComplianceStateOutputSchema,
+  ResubmitComplianceOutputSchema,
   SubmitToPeerlyOutputSchema,
   TenDlcStatusSnapshotSchema,
   UpdateCommitteeNameOutputSchema,
@@ -174,6 +175,23 @@ export class CampaignTcrComplianceController {
       where: { id: campaignId },
     })
     await this.tcrComplianceService.overrideCvValidation(campaignId)
+  }
+
+  // Staff resubmit of a campaign's 10DLC registration after a failed agent run.
+  // Queues the same kickoff job the candidate's submit does, so every guard
+  // that job owns (claim, live run, newest run, FAILED/SUPERSEDED retake)
+  // applies.
+  @Post('admin/:campaignId/resubmit-agentic')
+  @UseGuards(AdminOrM2MGuard)
+  @UseInterceptors(ZodResponseInterceptor)
+  @ResponseSchema(ResubmitComplianceOutputSchema)
+  async resubmitAgenticComplianceForCampaign(
+    @Param('campaignId', ParseIntPipe) campaignId: number,
+  ) {
+    await this.campaignsService.findUniqueOrThrow({
+      where: { id: campaignId },
+    })
+    return this.tcrComplianceService.resubmitAgenticCompliance(campaignId)
   }
 
   // Staff committee rename (ENG-11169): updates both persisted copies of the

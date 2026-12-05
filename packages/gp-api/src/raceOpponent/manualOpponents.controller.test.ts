@@ -1,5 +1,5 @@
+import { AgentsService } from '@/agents/agents.service'
 import { useTestService } from '@/test-service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { ExperimentRunStatus } from '@/generated/prisma'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -34,7 +34,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('dispatches race_opponent_collection with names + URL hints in params', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'run-manual' } as never)
 
     const result = await post({
@@ -73,7 +73,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('persists manual opponents so a later read resolves the same roster', async () => {
     const campaign = await seedCampaign({ isPro: true })
     vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     ).mockResolvedValue({ runId: 'run-manual' } as never)
 
@@ -111,7 +111,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('round-trips persisted URL hints into a later collect() re-dispatch', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'run-manual' } as never)
 
     await post({
@@ -165,7 +165,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
       },
     })
     vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     ).mockResolvedValue({ runId: 'run-manual' } as never)
 
@@ -191,7 +191,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
       },
     })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -205,7 +205,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('403s when the campaign is not Pro', async () => {
     await seedCampaign({ isPro: false })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -218,7 +218,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('400s an empty opponents list', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -231,7 +231,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('400s a blank name', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 
@@ -244,7 +244,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('400s a non-https URL', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
+      service.app.get(AgentsService),
       'dispatchRun',
     )
 

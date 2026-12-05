@@ -1,3 +1,4 @@
+import { AgentsService } from '@/agents/agents.service'
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
@@ -7,7 +8,6 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import { agentManifest, manifestShapeHash } from '@/agents/manifest'
@@ -281,8 +281,8 @@ describe('top_community_issues on gp-api agents', () => {
       },
     })
     const pmfDispatch = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
       .mockImplementation(async ({ sql }) => ({
@@ -876,8 +876,8 @@ describe('top_community_issues on gp-api agents', () => {
 
   it('dispatches to the PMF Engine when the switch is off', async () => {
     const pmfDispatch = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
     spies.push(pmfDispatch)
 
     const res = await service.client.post<{ dispatched: number }>(

@@ -12,11 +12,9 @@ import type {
   GoodPartyClient,
   CampaignWithPositionName,
   ComplianceStateOutput,
-  ExperimentRunStatus,
   PaginatedList,
   UpdateCampaignInput,
 } from '@/shared/gpApi'
-import { COMPLIANCE_SETUP_EXPERIMENT } from '@/app/dashboard/agent-runs/[runId]/complianceSummary'
 
 export type EnrichedCampaign = CampaignWithLiveContext
 
@@ -122,22 +120,19 @@ export interface OverrideCvValidationResult {
 // reported via retryError rather than thrown: by the time this runs the
 // hold-clearing write has already committed, so the caller must refresh to
 // the cleared state instead of treating the whole call as failed.
+//
+// It asks gp-api to resubmit, which queues the same compliance kickoff job the
+// candidate's own submit does. gp-api owns every guard on whether a run may
+// start (its claim, the live-run and newest-run checks, the failed-run retake),
+// so this needs no knowledge of which engine wrote the previous run.
 const retryNewestFailedComplianceRun = async (
   client: GoodPartyClient,
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
   try {
-    const { data } = await client.adminAgentRuns.list({
-      organizationSlug: `campaign-${campaignId}`,
-      experimentType: COMPLIANCE_SETUP_EXPERIMENT,
-      status: 'FAILED' satisfies ExperimentRunStatus,
-      limit: 1,
-      offset: 0,
-    })
-    const failedRun = data?.[0]
-    if (!failedRun) return { retriedRunId: null, retryError: null }
-    const retried = await client.adminAgentRuns.retry(failedRun.runId)
-    return { retriedRunId: retried.runId, retryError: null }
+    const { tcrComplianceId } =
+      await client.campaigns.resubmitAgenticCompliance(campaignId)
+    return { retriedRunId: tcrComplianceId, retryError: null }
   } catch (error) {
     return {
       retriedRunId: null,
