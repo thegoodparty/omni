@@ -3,7 +3,7 @@ import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { v7 as uuidv7 } from 'uuid'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { AgentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus, ExperimentRunStatus } from '../../generated/prisma'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
 import { SEED_BUCKET } from '../util/seedBucket'
 
@@ -196,6 +196,57 @@ describe('POST /v1/meetings/briefings/seed', () => {
     })
     expect(runs).toHaveLength(1)
   })
+
+  it.each([true, false])(
+    'only reseeds a legacy briefing with its deterministic key (seed: %s)',
+    async (isSeed) => {
+      const objects = stubS3()
+      const artifactKey = isSeed
+        ? `briefing-seed/${eoId}/${MEETING_DATE}.json`
+        : 'real/legacy/artifact.json'
+      const run = await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          experimentType: 'meeting_briefing',
+          status: ExperimentRunStatus.COMPLETED,
+          artifactBucket: SEED_BUCKET,
+          artifactKey,
+        },
+      })
+      const briefing = await service.prisma.meetingBriefing.create({
+        data: {
+          electedOfficeId: eoId,
+          meetingDate: parseIsoDateAsUTC(MEETING_DATE),
+          meetingTime: '18:00',
+          meetingTimezone: 'America/New_York',
+          experimentRunId: run.runId,
+          artifactBucket: SEED_BUCKET,
+          artifactKey,
+        },
+      })
+
+      const res = await service.client.post<{ briefingId: string }>(
+        `${BASE}/briefings/seed`,
+        seedBody(),
+        eoHeaders(),
+      )
+      const row = await service.prisma.meetingBriefing.findUniqueOrThrow({
+        where: { id: briefing.id },
+      })
+      if (isSeed) {
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(res.data.briefingId).toBe(briefing.id)
+        expect(row.experimentRunId).toBeNull()
+        expect(row.agentRunId).not.toBeNull()
+        expect(row.artifact?.meeting_name).toBe(seedBody().meetingName)
+        expect(objects.has(`${SEED_BUCKET}/${artifactKey}`)).toBe(true)
+      } else {
+        expect(res.status).toBe(HttpStatus.CONFLICT)
+        expect(row).toEqual(briefing)
+        expect(objects.size).toBe(0)
+      }
+    },
+  )
 
   it('refuses to seed over a briefing that belongs to a real agent run', async () => {
     const objects = stubS3()

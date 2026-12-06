@@ -75,15 +75,11 @@ export class BriefingSeedService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(body.meetingDate),
         },
       },
-      select: { agentRunId: true },
+      select: { agentRunId: true, experimentRunId: true, artifactKey: true },
     })
 
-    // Recycle only a run this endpoint created — matched on the seed's own
-    // deterministic artifactKey. Two failure modes bound this: minting a run
-    // every re-seed leaves the previous one dereferenced forever, while
-    // blindly reusing whatever run is attached would overwrite a REAL agent
-    // run's artifact pointer with the seed's, orphaning the real artifact in S3
-    // and serving dummy data for that briefing from then on.
+    // Recycle only a run this endpoint created. The deterministic key lives
+    // on the run's input now and on the briefing itself for legacy seeds.
     const priorSeedRun = existing?.agentRunId
       ? await this.client.agentRun.findFirst({
           where: {
@@ -95,41 +91,14 @@ export class BriefingSeedService extends createPrismaBase(
         })
       : null
 
-    // An existing row whose run is not one of ours belongs to a real agent
-    // briefing, and the recycling guard above only keeps the seed off that
-    // run's own row — it does nothing about the briefing row, which the update
-    // branch below would repoint wholesale (agentRunId, both pointer columns,
-    // the JSONB cache). That strands the agent's own run, which survives only
-    // as a row nothing references, and serves dummy data for that (office,
-    // date) from then on.
-    //
-    // Refusing outright rather than quietly leaving the row alone, which is the
-    // shape CommunityIssueSeedService uses for its `update: {}`: there the
-    // briefing row is incidental (it needs only `briefing.id` to anchor a
-    // MeetingBriefingItemLink), whereas here the briefing is the entire product
-    // of the call. A no-op would still answer 201 with a briefingId and
-    // seed-item-N ids that appear nowhere in the artifact readers get back, so
-    // the caller — always an e2e test — would fail on a missing-content
-    // timeout several steps later instead of on the actual reason.
-    //
-    // The pre-fix bucket/key = "seed" signature is deliberately not
-    // special-cased here: only CommunityIssueSeedService ever wrote that pair
-    // and it repairs rows carrying it against this same unique constraint, so
-    // the dev row heals there, on the post-merge run of the community-issues
-    // suite, without this endpoint being involved.
-    //
-    // A row that seed owns does stay refused here, and that is the intended
-    // outcome rather than a gap. The two seeds write disjoint item-id
-    // namespaces into the artifact -- seed-item-N here, caller-supplied
-    // briefingItemIds there -- and CommunityIssueService drops any
-    // MeetingBriefingItemLink whose briefingItemId is absent from the current
-    // artifact. Repointing the row at this endpoint's artifact would therefore
-    // delete the other seed's related-briefing links from every reader with
-    // nothing logged, which is the same silent failure grouping the writes by
-    // date in that service exists to prevent. One (office, date) can only
-    // carry one seed's artifact, so the collision has to surface as an error;
-    // e2e suites avoid it by using distinct meeting dates.
-    if (existing && !priorSeedRun) {
+    const isLegacySeed =
+      existing?.agentRunId === null &&
+      existing.experimentRunId !== null &&
+      existing.artifactKey === artifactKey
+
+    // Refuse real briefings and CommunityIssueSeedService's separate seed
+    // namespace. A no-op would report item IDs that the saved artifact lacks.
+    if (existing && !priorSeedRun && !isLegacySeed) {
       throw new ConflictException(
         'A briefing already exists for this meeting date and was not created by this endpoint',
       )
@@ -204,6 +173,7 @@ export class BriefingSeedService extends createPrismaBase(
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
           agentRunId: run.id,
+          experimentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,

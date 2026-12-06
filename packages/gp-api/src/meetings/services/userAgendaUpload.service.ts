@@ -333,7 +333,15 @@ export class UserAgendaUploadService extends createPrismaBase(
     for (const row of rows) {
       const date = row.meetingDate.toISOString().slice(0, 10)
       if (row.agentRunId === null && row.experimentRunId !== null) {
-        set(date, ...(await this.legacyRowStatus(electedOfficeId, row)))
+        const { experimentRunId, refusalReason } = row
+        set(
+          date,
+          ...(await this.legacyRowStatus(
+            electedOfficeId,
+            experimentRunId,
+            refusalReason,
+          )),
+        )
         continue
       }
       let runStatus = row.agentRun?.status
@@ -385,20 +393,16 @@ export class UserAgendaUploadService extends createPrismaBase(
   // A row dispatched before the engine moved to gp-api names an
   // `ExperimentRun`, whose table is read-only history now. Its run's own status
   // is not a live signal, so the row is settled from the product's side: a
-  // refusal is terminal, and a briefing row for the office and date is the
-  // success the run would have written. Anything else never finished.
+  // refusal is terminal, and only a briefing produced by this run counts as
+  // success. The artifact can have a different date than the upload.
   private async legacyRowStatus(
     electedOfficeId: string,
-    row: { meetingDate: Date; refusalReason: string | null },
+    experimentRunId: string,
+    refusalReason: string | null,
   ): Promise<[UserAgendaStatus, string | null]> {
-    if (row.refusalReason) return ['rejected', row.refusalReason]
-    const published = await this.client.meetingBriefing.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId,
-          meetingDate: row.meetingDate,
-        },
-      },
+    if (refusalReason) return ['rejected', refusalReason]
+    const published = await this.client.meetingBriefing.findFirst({
+      where: { electedOfficeId, experimentRunId, agentRunId: null },
       select: { id: true },
     })
     return published ? ['completed', null] : ['failed', null]
