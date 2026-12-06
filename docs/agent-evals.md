@@ -261,29 +261,25 @@ run:
 
 | File                   | Holds                                                                                                                                                |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run-NN.replies.md`    | Every attempt's whole output from both arms (a chat suite's `User:` / `Assistant:` transcript), then the grader's reading of that pair               |
+| `run-NN.replies.md`    | With `--replies` only: every attempt's whole output from both arms (a chat suite's `User:` / `Assistant:` transcript), then the grader's reading     |
 | `run-NN.results.json`  | The reporter's results file: the verdict, and both grading orders' reasoning and `handledWhen` answers for each attempt                              |
 | `run-NN.verdicts.json` | The label and the commits each arm served, which decide whether the run counts                                                                       |
 | `run-NN.log`           | Vitest's output and the verdict table. No replies: the default reporter prints annotations only for a failed test, and a passing run is most of them |
 
-To audit a flaky verdict, read the run's `replies.md`: it puts what each arm
-said next to why the grader read a difference, so no arm's logs are needed.
-Only this check writes it (`JUDGE_REPLIES_FILE`); the eval and guard artifacts
-carry no replies. The logic is `packages/judge/src/stability/`.
+To audit a flaky verdict, rerun the case locally with `--replies` and read the
+run's `replies.md`: it puts what each arm said next to why the grader read a
+difference, so no arm's logs are needed. Only this check writes it
+(`JUDGE_REPLIES_FILE`); the eval and guard artifacts carry no replies. The logic
+is `packages/judge/src/stability/`.
 
-**The replies are public, so they must hold no private person's data.** Omni is
-a public repository: any signed-in GitHub user can download a run's artifact
-for its 14 days, and nothing on the judge side scrubs a reply. No private
-person's name, address, phone number or email, and no individual voter record,
-may reach a reply. Aggregate counts from voter data are fine, and so are public
-officials, candidates and agencies, including their public work contacts. This
-holds today because the agents see people only in aggregate
-(`query_constituent_data` answers only with aggregates over cells of at least
-100; the CRM, list and map tools give the model counts and filter definitions,
-and the webapp fetches the people itself), and every attempt runs as a new test
-user with no contacts. Before a tool or suite that could put one person's record
-into a reply runs through this check, keep its replies out of the upload. A
-case should not send an agent to search the web for a private person.
+**Replies stay off anything public.** A reply can carry individual voter
+records: the Campaign Assistant and Chief of Staff read names, home addresses
+and phone numbers through `query_people_data`, scoped to the test user's real
+district ([the people-data ADR](adr/2026-12-03-agents-share-scoped-people-data-tools.md)).
+Omni is public, so any signed-in GitHub user can download a CI run's artifact
+for its 14 days, and nothing on the judge side scrubs a reply. So the CI
+workflow never passes `--replies`. Keep a local `replies.md` on your machine:
+never paste one into a PR, an issue or a public channel.
 
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not

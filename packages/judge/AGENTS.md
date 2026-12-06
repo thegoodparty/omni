@@ -176,7 +176,8 @@ finished WORSE.
 5. Full per-run records are the `pairwise-run` annotations. Vitest's default
    reporter prints them only for a failed test (`--reporter=verbose` prints
    them for every test), and CI keeps none of them. Their `output` is an
-   excerpt; the whole replies are in a stability run's `run-NN.replies.md`.
+   excerpt; the whole replies are in a local stability run's
+   `run-NN.replies.md` (`--replies`).
 6. The **Re-check** column explains why a re-check did not run or did not count.
    A base or candidate change between passes is fixed by running again; pass 2's
    failed attempts are in the not-judged table as attempts 4 to 6.
@@ -266,8 +267,9 @@ shadow run keeps the same evidence a requested run does. Read either with
 both arms, next to the grader's reading of that pair, rendered from the
 `pairwiseReplies` each case test leaves in its Vitest meta. Test meta rather
 than an annotation, because the default reporter prints a failed test's
-annotations into the log. Only the case stability check sets it, so the eval
-and guard artifacts carry no replies.
+annotations into the log. Only the case stability check sets it, and only
+with `--replies`, so no CI artifact carries replies: a reply can hold the
+voter records `query_people_data` reads, and the artifacts are public.
 
 ## The case stability check
 
@@ -281,10 +283,10 @@ guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
 `.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
 with dev on both arms: the case is in the eval file the runner executes, so
-neither arm needs the PR's code. Each run keeps its verdicts, results file and
-replies file (`run-NN.replies.md`), so a flaky verdict is audited from the
-artifact alone. The artifact is public, so a reply must hold no private
-person's data; the rule, and why it holds today, are in the docs. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+neither arm needs the PR's code. Each run keeps its verdicts and results file.
+A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
+is audited without the arms' logs; CI never passes it, because the artifact is
+public and a reply can carry voter records. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 

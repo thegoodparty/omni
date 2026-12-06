@@ -127,9 +127,10 @@ jobs:
             cat /tmp/case-stability/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Every run's verdicts, results (both grading orders' reasoning), replies
-      # (both arms' whole output for every attempt) and Vitest log, for reading
-      # a flaky case.
+      # Every run's verdicts, results (both grading orders' reasoning) and
+      # Vitest log, for reading a flaky case. No replies: the run above leaves
+      # off --replies because this artifact is public and a reply can carry
+      # individual voter records.
       - name: Upload the runs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
