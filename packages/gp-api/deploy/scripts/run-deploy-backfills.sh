@@ -6,6 +6,12 @@ set -euo pipefail
 # the new image, so the backfill never sits on a container's startup path and
 # lands before the new code serves. It is not a manual script: the marker and
 # advisory lock in runDeployBackfills make it safe to run on every train.
+#
+# ECS containerOverrides carry only name/command/environment/cpu/memory — no
+# image and no entryPoint — so the new image and a bypass of the entrypoint
+# have to come from a task definition. This registers a temporary revision
+# that copies the service's current one, swaps in the new image, and runs the
+# backfill CLI directly instead of the API.
 
 if [ "$#" -ne 3 ]; then
   echo "usage: $0 <cluster> <service> <image-uri>" >&2
@@ -15,6 +21,15 @@ fi
 CLUSTER="$1"
 SERVICE="$2"
 IMAGE_URI="$3"
+
+TEMP_TASK_DEFINITION=""
+cleanup() {
+  if [ -n "$TEMP_TASK_DEFINITION" ]; then
+    aws ecs deregister-task-definition \
+      --task-definition "$TEMP_TASK_DEFINITION" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
 
 SERVICE_JSON="$(aws ecs describe-services \
   --cluster "$CLUSTER" \
@@ -29,21 +44,46 @@ NETWORK_CONFIGURATION="$(jq -c '{
     assignPublicIp: (.networkConfiguration.awsvpcConfiguration.assignPublicIp // "DISABLED")
   }
 }' <<<"$SERVICE_JSON")"
-CONTAINER_NAME="$(aws ecs describe-task-definition \
+TASK_DEF_JSON="$(aws ecs describe-task-definition \
   --task-definition "$TASK_DEFINITION" \
-  --query 'taskDefinition.containerDefinitions[0].name' \
-  --output text)"
-OVERRIDES="$(jq -nc \
+  --query 'taskDefinition' \
+  --output json)"
+CONTAINER_NAME="$(jq -r '.containerDefinitions[0].name' <<<"$TASK_DEF_JSON")"
+LOG_GROUP="$(jq -r \
+  '.containerDefinitions[0].logConfiguration.options."awslogs-group" // empty' \
+  <<<"$TASK_DEF_JSON")"
+
+REGISTRATION="$(jq \
   --arg name "$CONTAINER_NAME" \
   --arg image "$IMAGE_URI" \
-  '{containerOverrides: [{name: $name, image: $image, command: ["node", "dist/deployBackfills/runDeployBackfills.cli.js"]}]}')"
+  'del(
+     .taskDefinitionArn, .revision, .status, .requiresAttributes,
+     .compatibilities, .registeredAt, .registeredBy, .deregisteredAt, .tags
+   )
+   | .containerDefinitions |= map(
+       if .name == $name then
+         .image = $image
+         | .entryPoint = ["node"]
+         | .command = ["dist/deployBackfills/runDeployBackfills.cli.js"]
+       else . end
+     )
+   | with_entries(select(.value != null))' <<<"$TASK_DEF_JSON")"
+
+TEMP_TASK_DEFINITION="$(aws ecs register-task-definition \
+  --cli-input-json "$REGISTRATION" \
+  --query 'taskDefinition.taskDefinitionArn' \
+  --output text)"
+if [ -z "$TEMP_TASK_DEFINITION" ] || [ "$TEMP_TASK_DEFINITION" = "None" ]; then
+  echo "Failed to register the deploy-backfill task definition" >&2
+  exit 1
+fi
+echo "Deploy-backfill task definition: $TEMP_TASK_DEFINITION"
 
 RUN_JSON="$(aws ecs run-task \
   --cluster "$CLUSTER" \
-  --task-definition "$TASK_DEFINITION" \
+  --task-definition "$TEMP_TASK_DEFINITION" \
   --launch-type FARGATE \
   --network-configuration "$NETWORK_CONFIGURATION" \
-  --overrides "$OVERRIDES" \
   --output json)"
 TASK_ARN="$(jq -r '.tasks[0].taskArn // empty' <<<"$RUN_JSON")"
 if [ -z "$TASK_ARN" ]; then
@@ -63,13 +103,9 @@ EXIT_CODE="$(jq -r \
   '.tasks[0].containers[] | select(.name == $name) | .exitCode // empty' \
   <<<"$TASK_JSON")"
 STOPPED_REASON="$(jq -r '.tasks[0].stoppedReason // empty' <<<"$TASK_JSON")"
-LOG_GROUP="$(aws ecs describe-task-definition \
-  --task-definition "$TASK_DEFINITION" \
-  --query 'taskDefinition.containerDefinitions[0].logConfiguration.options."awslogs-group"' \
-  --output text)"
 
 echo "Deploy-backfill task stopped: ${STOPPED_REASON:-no reason} (exit ${EXIT_CODE:-unknown})"
-if [ -n "$LOG_GROUP" ] && [ "$LOG_GROUP" != "None" ]; then
+if [ -n "$LOG_GROUP" ]; then
   aws logs tail "$LOG_GROUP" --since 15m --format short 2>/dev/null | tail -80 || true
 fi
 if [ "$EXIT_CODE" != "0" ]; then
