@@ -10,7 +10,6 @@ import {
   agentStatusesFor,
   findComplianceRun,
   findComplianceRunStatuses,
-  isFinishedRunStatus,
   toExperimentRun,
   type ComplianceRunReads,
 } from './complianceRuns.util'
@@ -187,14 +186,6 @@ describe('complianceRuns.util', () => {
 
     it('maps AWAITING_RESUME to no gp-api status at all', () => {
       expect(agentStatusesFor(ExperimentRunStatus.AWAITING_RESUME)).toEqual([])
-    })
-
-    it('treats only the terminal statuses as finished', () => {
-      expect(isFinishedRunStatus(ExperimentRunStatus.FAILED)).toBe(true)
-      expect(isFinishedRunStatus(ExperimentRunStatus.AWAITING_RESUME)).toBe(
-        false,
-      )
-      expect(isFinishedRunStatus(ExperimentRunStatus.RUNNING)).toBe(false)
     })
   })
 })

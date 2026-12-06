@@ -1,7 +1,6 @@
 import {
   AgentRunStatus,
   ExperimentRunStatus,
-  Prisma,
   type AgentRun,
   type ExperimentRun,
   type PrismaClient,
@@ -50,17 +49,13 @@ export const agentStatusesFor = (
   return agentStatus ? [agentStatus] : []
 }
 
-// Everything terminal. Any other status is one a dispatcher would race.
-export const isFinishedRunStatus = (status: ExperimentRunStatus): boolean =>
-  status === ExperimentRunStatus.COMPLETED ||
-  status === ExperimentRunStatus.FAILED
-
 export type ComplianceRunRef =
   | { engine: 'pmf'; run: ExperimentRun }
   | { engine: 'gp-api'; run: AgentRun }
 
 // A run id is a bare UUID on both tables (`TcrCompliance.agenticRunId` holds
-// whichever engine minted it), so a by-id read falls through to the other.
+// whichever engine minted it), so a by-id read falls through to the other. Staff
+// admin is the only caller: no live product gate reads a compliance run.
 export const findComplianceRun = async (
   reads: ComplianceRunReads,
   runId: string,
@@ -75,8 +70,8 @@ export const findComplianceRun = async (
 }
 
 // `TcrCompliance.agenticRunId` may point at either table — a run started before
-// the migration named the other one — and the nightly report prints the run's
-// status beside it.
+// the migration named the other one — and the nightly staff report prints the
+// run's status beside it as read-only history. No live product gate uses this.
 export const findComplianceRunStatuses = async (
   reads: ComplianceRunReads,
   runIds: string[],
@@ -100,43 +95,6 @@ export const findComplianceRunStatuses = async (
     statuses.set(run.id, PMF_STATUS_BY_AGENT_STATUS[run.status]),
   )
   return statuses
-}
-
-// A later run that already finished the registration makes a retry of an older
-// run a replay of paid work the campaign no longer needs.
-export const findLaterFinishedComplianceRun = async (
-  reads: ComplianceRunReads,
-  organizationSlug: string,
-  campaignId: number,
-  createdAt: Date,
-): Promise<string | null> => {
-  const [onPmf, onGpApi] = await Promise.all([
-    reads.experimentRun.findFirst({
-      where: {
-        organizationSlug,
-        experimentType: COMPLIANCE_SETUP_AGENT,
-        status: ExperimentRunStatus.COMPLETED,
-        params: { path: ['campaign_id'], equals: campaignId },
-        createdAt: { gt: createdAt },
-      },
-      orderBy: { createdAt: Prisma.SortOrder.desc },
-    }),
-    reads.agentRun.findFirst({
-      where: {
-        organizationSlug,
-        agentName: COMPLIANCE_SETUP_AGENT,
-        status: AgentRunStatus.completed,
-        input: { path: ['campaignId'], equals: campaignId },
-        createdAt: { gt: createdAt },
-      },
-      orderBy: { createdAt: Prisma.SortOrder.desc },
-    }),
-  ])
-
-  if (onGpApi && (!onPmf || onGpApi.createdAt > onPmf.createdAt)) {
-    return onGpApi.id
-  }
-  return onPmf?.runId ?? null
 }
 
 const resumeAttemptsOf = (input: unknown): number => {

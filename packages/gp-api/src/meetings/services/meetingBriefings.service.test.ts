@@ -687,13 +687,10 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
     expect(row?.sourceRunCreatedAt).toEqual(briefingRun.createdAt)
   })
 
-  it('orders a row with no sourceRunCreatedAt by the run it names', async () => {
-    // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout has
-    // no sourceRunCreatedAt, and the migration only backfilled the rows that
-    // existed when it ran. Ordering from the joined run's createdAt keeps the
-    // slot from becoming first-come-first-served. The fallback goes with the
-    // PMF tables.
-    const orgSlug = `eo-null-source-${Date.now()}`
+  it('keeps a newer slot when an older run finishes late', async () => {
+    // The row owns the ordering, so a run that started before the slot's
+    // producer cannot take the slot even though it finishes after it.
+    const orgSlug = `eo-late-older-${Date.now()}`
     await service.prisma.organization.create({
       data: { slug: orgSlug, ownerId: service.user.id },
     })
@@ -704,27 +701,25 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
         userId: service.user.id,
       },
     })
-    const held = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'held.json',
-        params: { elected_office_id: eo.id },
-        createdAt: new Date('2026-06-05T12:00:00.000Z'),
-      },
-    })
+    const heldRun = await seedBriefingCompletion(
+      orgSlug,
+      new Date('2026-06-05T12:00:00.000Z'),
+    )
     const heldRow = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eo.id,
         meetingDate: new Date('2026-06-08'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Chicago',
-        experimentRunId: held.runId,
-        artifactBucket: 'briefing-bucket',
-        artifactKey: 'held.json',
-        sourceRunCreatedAt: null,
+        agentRunId: heldRun.id,
+        artifactBucket: null,
+        artifactKey: null,
+        artifact: {
+          briefing_status: 'briefing_ready',
+          meeting_date: '2026-06-08',
+          meeting_name: 'City Council',
+        },
+        sourceRunCreatedAt: heldRun.createdAt,
       },
     })
     const lateRun = await seedBriefingCompletion(
@@ -751,9 +746,8 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
       },
     })
     expect(after.id).toBe(heldRow.id)
-    expect(after.experimentRunId).toBe(held.runId)
-    expect(after.agentRunId).toBeNull()
-    expect(after.artifact?.meeting_name).not.toBe('Village Board')
+    expect(after.agentRunId).toBe(heldRun.id)
+    expect(after.artifact?.meeting_name).toBe('City Council')
   })
 
   it('replaces a native row with a newer run, moving the provenance with it', async () => {

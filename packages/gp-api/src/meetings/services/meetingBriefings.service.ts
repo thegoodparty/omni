@@ -1721,26 +1721,17 @@ export class MeetingBriefingsService extends createPrismaBase(
       const held = await tx.meetingBriefing.findUnique({
         where: { electedOfficeId_meetingDate: slotKey },
         select: {
-          experimentRunId: true,
           agentRunId: true,
           sourceRunCreatedAt: true,
-          experimentRun: { select: { createdAt: true } },
-          agentRun: { select: { createdAt: true } },
         },
       })
       if (held && held.agentRunId === provenance.agentRunId) return 'retry'
-      // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout
-      // has no sourceRunCreatedAt. Order it by the run it names so a late run
-      // cannot take the slot first-come-first-served. Removed with the PMF
-      // tables, once no row can be missing the column.
-      const heldSince =
-        held === null
-          ? null
-          : (held.sourceRunCreatedAt ??
-            held.experimentRun?.createdAt ??
-            held.agentRun?.createdAt ??
-            null)
-      if (held && heldSince && isBefore(run.createdAt, heldSince)) {
+      // Ordering is entirely on the row: the migration backfilled every slot
+      // written before the column existed, so nothing here reads a run table.
+      if (
+        held?.sourceRunCreatedAt &&
+        isBefore(run.createdAt, held.sourceRunCreatedAt)
+      ) {
         return 'lost_slot'
       }
 
