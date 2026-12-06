@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { OpponentResearchService } from '@/raceOpponent/services/opponentResearch.service'
+import { MAX_OPPONENT_RESEARCH_ATTEMPTS } from '../raceOpponent.constants'
 import {
   AgentRunStatus,
   RaceOpponentFindingKind,
@@ -149,6 +150,49 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     expect(dispatchRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips older exhausted rows before picking one report per campaign', async () => {
+    const campaign = await seedCampaign()
+    await service.prisma.raceOpponentResearch.createMany({
+      data: [
+        {
+          opponentName: 'At Cap',
+          status: RaceOpponentResearchStatus.completed,
+          attempts: MAX_OPPONENT_RESEARCH_ATTEMPTS,
+          updatedAt: new Date('2026-06-30T10:00:00Z'),
+        },
+        {
+          opponentName: 'Over Cap',
+          status: RaceOpponentResearchStatus.failed,
+          attempts: MAX_OPPONENT_RESEARCH_ATTEMPTS + 1,
+          updatedAt: new Date('2026-06-30T10:05:00Z'),
+        },
+        {
+          opponentName: OPPONENT,
+          status: RaceOpponentResearchStatus.completed,
+          attempts: MAX_OPPONENT_RESEARCH_ATTEMPTS - 1,
+          updatedAt: new Date('2026-06-30T10:10:00Z'),
+        },
+      ].map((row) => ({
+        ...row,
+        campaignId: campaign.id,
+        kind: RaceOpponentFindingKind.opponent,
+      })),
+    })
+    const dispatchRun = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'fresh' })
+
+    await service.jobs.runSchedule('opponentResearchRefreshDaily')
+
+    expect(dispatchRun).toHaveBeenCalledExactlyOnceWith(
+      'opponent_research',
+      expect.objectContaining({
+        opponent: expect.objectContaining({ fullName: OPPONENT }),
+      }),
+      expect.objectContaining({ tx: expect.anything() }),
+    )
   })
 
   it('does not re-dispatch a row already moved to queued by a concurrent path', async () => {

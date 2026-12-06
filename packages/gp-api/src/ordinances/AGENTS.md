@@ -116,10 +116,10 @@ run keeps its output on the `AgentRun` row and publishes nothing to S3
   stale-result rejection, never-regress and `verifiedAt` clamp live in
   `persistRecord`. It compares the incoming run to the record's
   `source_run_created_at`. The `ordinance_code_record_source_run_created_at`
-  trigger keeps that timestamp aligned with both provenance links during mixed
-  deploys, including for workers that do not write the column. Drop the trigger
-  and its function before dropping `experiment_run`; native writes already set
-  the timestamp.
+  trigger stamps that timestamp when a provenance link is written during
+  mixed deploys, including for workers that do not write the column. Deleting
+  a linked run leaves the timestamp intact. Drop the trigger and its function
+  before dropping `experiment_run`; native writes already set the timestamp.
 
 ## Two state machines — do not conflate them
 

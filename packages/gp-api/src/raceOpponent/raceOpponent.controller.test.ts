@@ -105,35 +105,87 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     )
   })
 
-  it('reuses an in-flight run instead of dispatching a duplicate', async () => {
+  it('reuses a retired empty collection but allows manual collection', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,
       ownerId: service.user.id,
       isPro: true,
     })
     await seedOpponents(campaign.id, [JANE])
-    const inFlight = await service.prisma.agentRun.create({
+    await service.prisma.raceOpponentRetiredOutcome.create({
       data: {
-        agentName: 'race_opponent_collection',
-        organizationSlug: SLUG,
-        status: AgentRunStatus.queued,
-        manifest: {},
-        shapeHash: 'fixture',
-        input: { organizationSlug: SLUG },
+        campaignId: campaign.id,
+        collectionStatus: RaceOpponentRetiredStatus.completed,
+        collectionStartedAt: new Date('2026-06-30T10:00:00Z'),
       },
     })
-    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
+    const dispatchRun = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'manual-run' })
+    const headers = { [ORG_SLUG_HEADER]: SLUG }
 
-    const result = await service.client.post(
-      COLLECT_PATH,
-      {},
-      { headers: { [ORG_SLUG_HEADER]: SLUG } },
+    const ordinary = await service.client.post(COLLECT_PATH, {}, { headers })
+
+    expect(ordinary.status).toBe(201)
+    expect(ordinary.data).toEqual({ runId: null, status: 'completed' })
+    expect(dispatchRun).not.toHaveBeenCalled()
+
+    const manual = await service.client.post(
+      `${GET_PATH}/opponents/manual`,
+      { opponents: [{ name: 'John Foe' }] },
+      { headers },
     )
 
-    expect(result.status).toBe(201)
-    expect(result.data).toEqual({ runId: inFlight.id, status: 'running' })
-    expect(dispatchRun).not.toHaveBeenCalled()
+    expect(manual.status).toBe(201)
+    expect(manual.data).toEqual({ runId: 'manual-run', status: 'running' })
+    expect(dispatchRun).toHaveBeenCalledExactlyOnceWith(
+      'race_opponent_collection',
+      expect.objectContaining({ opponents: [{ fullName: 'John Foe' }] }),
+    )
   })
+
+  it.each([false, true])(
+    'reuses a native run in flight instead of dispatching (retired collection: %s)',
+    async (hasRetiredCollection) => {
+      const campaign = await seedCampaign({
+        slug: SLUG,
+        ownerId: service.user.id,
+        isPro: true,
+      })
+      await seedOpponents(campaign.id, [JANE])
+      if (hasRetiredCollection) {
+        await service.prisma.raceOpponentRetiredOutcome.create({
+          data: {
+            campaignId: campaign.id,
+            collectionStatus: RaceOpponentRetiredStatus.completed,
+            collectionStartedAt: new Date('2026-06-30T10:00:00Z'),
+          },
+        })
+      }
+      const inFlight = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'race_opponent_collection',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.queued,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
+          createdAt: new Date('2026-06-30T10:05:00Z'),
+        },
+      })
+      const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+      const result = await service.client.post(
+        COLLECT_PATH,
+        {},
+        { headers: { [ORG_SLUG_HEADER]: SLUG } },
+      )
+
+      expect(result.status).toBe(201)
+      expect(result.data).toEqual({ runId: inFlight.id, status: 'running' })
+      expect(dispatchRun).not.toHaveBeenCalled()
+    },
+  )
 
   it('dispatches opposition_research (not a 400) when there are no plan opponents but a resolvable race', async () => {
     await seedCampaign({
