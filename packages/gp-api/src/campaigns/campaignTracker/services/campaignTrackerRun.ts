@@ -1,17 +1,21 @@
+import { isBefore, subDays } from 'date-fns'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
+  type Campaign,
   type PrismaClient,
 } from '@/generated/prisma'
 
 // The campaign_tracker_tasks experiment's name, which is also its gp-api agent
 // name: one string addresses the run on either engine.
 const TRACKER_AGENT = 'campaign_tracker_tasks'
+const TRACKER_COVERAGE_DAYS = 6
 
 // Has any run that is not failed fired for this org since `since`? The weekly
 // coverage gate, read from BOTH engines' tables.
 //
 // The reader is deliberately two-way rather than switching on `runsOnGpApi`.
+// PMF drop: remove the ExperimentRun lookup after PMF results have drained.
 // This migration's rollback is reverting its `deploy/agentsOnGpApi.ts` list
 // entry, and that only restores the PMF Engine if the readers can still see the
 // runs gp-api wrote across the flip. A gate that picks one table makes the flip
@@ -48,4 +52,16 @@ export const hasRecentTrackerRun = async (
     }),
   ])
   return Boolean(onGpApi ?? onPmf)
+}
+
+export const hasTrackerCoverage = (
+  prisma: PrismaClient,
+  campaign: Pick<Campaign, 'legacyTrackerRunCreatedAt' | 'organizationSlug'>,
+  now: Date,
+): Promise<boolean> => {
+  const since = subDays(now, TRACKER_COVERAGE_DAYS)
+  const legacy = campaign.legacyTrackerRunCreatedAt
+  return legacy && !isBefore(legacy, since)
+    ? Promise.resolve(true)
+    : hasRecentTrackerRun(prisma, campaign.organizationSlug, since)
 }

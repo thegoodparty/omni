@@ -322,9 +322,20 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       const plan = await tx.campaignStrategy.upsert({
         where: { campaignId },
         create: { campaignId, oppositionPersistedAt: new Date() },
-        update: { oppositionPersistedAt: new Date() },
+        update: { updatedAt: new Date() },
         include: { opponents: true },
       })
+      if (
+        !plan.oppositionPersistedAt &&
+        !plan.oppositionRunId &&
+        plan.oppositionCandidateCount === null &&
+        !plan.oppositionRegenerationClaimedAt
+      ) {
+        await tx.campaignStrategy.update({
+          where: { id: plan.id },
+          data: { oppositionPersistedAt: new Date() },
+        })
+      }
       const existing = new Set(
         plan.opponents.map((opponent) =>
           opponent.fullName.trim().toLowerCase(),

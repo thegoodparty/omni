@@ -36,7 +36,10 @@ const makeService = () => {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       update: vi.fn().mockResolvedValue({ id: 't1' }),
     },
+    agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
+    experimentRun: { findFirst: vi.fn().mockResolvedValue(null) },
     campaign: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findFirst: vi.fn().mockResolvedValue({ id: 42 }),
       findUnique: vi
         .fn()

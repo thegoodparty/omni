@@ -9,8 +9,9 @@ import {
   CampaignStrategy,
   ExperimentRun,
   ExperimentRunStatus,
+  type Prisma,
 } from '../../generated/prisma'
-import { format, isBefore, subMinutes } from 'date-fns'
+import { format, isBefore, isEqual, subMinutes } from 'date-fns'
 import { z } from 'zod'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { runsOnGpApi } from '@/agents/agents.registry'
@@ -34,6 +35,7 @@ import { StrategicLandscapeParamsService } from './strategicLandscapeParams.serv
 import { StrategicLandscapePersister } from './strategicLandscape.persister'
 import {
   type SectionRun,
+  candidateCountIn,
   sectionRunIsInFlight,
   sectionRunFrom,
 } from './sectionRun'
@@ -72,6 +74,7 @@ const raceIdOf = (params: unknown): string | null => {
 // reads as in-flight so a poll between a run being marked COMPLETED and its
 // rows landing can't trigger a spurious re-dispatch.
 const PERSIST_GRACE_MINUTES = 5
+const OPPOSITION_REGENERATION_LEASE_MINUTES = 5
 
 // Max dispatches per section over a plan's lifetime. A failed or stuck section
 // is re-dispatched when the endpoint is called again, so a user who hit a
@@ -101,6 +104,15 @@ type StoryAlignment = {
   lostClaim: boolean
 }
 
+type RosterAlignment = StoryAlignment & { claimedAt?: Date }
+
+const hasOppositionClaim = (plan: CampaignStrategy): boolean =>
+  !!plan.oppositionRegenerationClaimedAt &&
+  !isBefore(
+    plan.oppositionRegenerationClaimedAt,
+    subMinutes(new Date(), OPPOSITION_REGENERATION_LEASE_MINUTES),
+  )
+
 type DispatchBase = {
   organizationSlug: string
   clerkUserId: string
@@ -120,6 +132,7 @@ type SectionWrite = {
   artifact: unknown
   durationSeconds: number | null
   costUsd: number | null
+  candidateCount?: number | null
 }
 
 type NowPersisted = {
@@ -249,12 +262,18 @@ export class CampaignStrategyService extends createPrismaBase(
     // Resolve raceId synchronously so a 400 surfaces to this call rather than
     // a dispatch with no race.
     const brHashId = resolveRaceId(campaign.details)
-    const story = await this.alignPlanWithStory(
-      await this.alignPlanWithRace(
-        await this.upsertForCampaign(campaign.id, brHashId),
-        brHashId,
-      ),
+    const aligned = await this.alignPlanWithRace(
+      await this.upsertForCampaign(campaign.id, brHashId),
+      brHashId,
     )
+    if (hasOppositionClaim(aligned)) return { status: 'generating' }
+
+    const repaired = await this.persister.repairOpposition(aligned, () =>
+      this.runFor(OPPOSITION, aligned.oppositionRunId),
+    )
+    if (hasOppositionClaim(repaired)) return { status: 'generating' }
+
+    const story = await this.alignPlanWithStory(repaired)
 
     // Another request won the story claim and is dispatching for this plan
     // right now. Joining in would double the Fargate spend and burn two of the
@@ -265,7 +284,7 @@ export class CampaignStrategyService extends createPrismaBase(
     if (story.lostClaim) return { status: 'generating' }
 
     // Same stand-down for the roster claim.
-    const { plan, lostClaim } = await this.alignPlanWithRoster(
+    const { plan, lostClaim, claimedAt } = await this.alignPlanWithRoster(
       story.plan,
       brHashId,
     )
@@ -313,13 +332,29 @@ export class CampaignStrategyService extends createPrismaBase(
     // A failed or stuck section is re-dispatched (subject to the attempt cap),
     // not reported terminally — so a transient error is recoverable by calling
     // the endpoint again.
-    return this.dispatchPending(campaign, plan, brHashId, {
-      opposition: this.sectionState(opposition, plan.oppositionPersistedAt),
-      opportunities: this.sectionState(
-        opportunities,
-        plan.opportunitiesPersistedAt,
-      ),
-    })
+    try {
+      return await this.dispatchPending(
+        campaign,
+        plan,
+        brHashId,
+        {
+          opposition: this.sectionState(opposition, plan.oppositionPersistedAt),
+          opportunities: this.sectionState(
+            opportunities,
+            plan.opportunitiesPersistedAt,
+          ),
+        },
+        claimedAt,
+      )
+    } finally {
+      if (claimedAt) {
+        await this.releaseOppositionClaim(
+          plan.id,
+          claimedAt,
+          plan.oppositionAttempts,
+        )
+      }
+    }
   }
 
   // Dispatch port for the race-opponent flow: ensure opposition_research has
@@ -357,6 +392,9 @@ export class CampaignStrategyService extends createPrismaBase(
       await this.upsertForCampaign(campaign.id, brHashId),
       brHashId,
     )
+    if (hasOppositionClaim(plan)) {
+      return { disposition: 'inflight', oppositionRunId: null }
+    }
 
     const [opposition, opportunities] = await Promise.all([
       this.runFor(OPPOSITION, plan.oppositionRunId),
@@ -458,6 +496,14 @@ export class CampaignStrategyService extends createPrismaBase(
     // would be an S3 read with nowhere to put the result.
     const plan = await this.planForSection(section, run.runId)
     if (!plan) return
+    const alreadyPersisted =
+      section === 'opposition'
+        ? plan.oppositionPersistedAt
+        : plan.opportunitiesPersistedAt
+    if (alreadyPersisted) {
+      await this.bootstrapTrackerIfPlanComplete(plan.id, plan.campaignId)
+      return
+    }
 
     // If loading, parsing, or persisting the artifact fails, the run was
     // marked COMPLETED upstream but its section never landed. Flip it to
@@ -478,6 +524,7 @@ export class CampaignStrategyService extends createPrismaBase(
         // compares against this value at write time.
         raceId: raceIdOf(run.params),
         artifact: JSON.parse(raw),
+        candidateCount: candidateCountIn(run.params),
         durationSeconds: run.durationSeconds,
         costUsd: run.costUsd,
       })
@@ -498,6 +545,7 @@ export class CampaignStrategyService extends createPrismaBase(
   async onOppositionResearchArtifact(run: {
     runId: string
     raceId: string
+    candidateCount: number
     artifact: unknown
   }): Promise<void> {
     const plan = await this.planForSection('opposition', run.runId)
@@ -524,6 +572,7 @@ export class CampaignStrategyService extends createPrismaBase(
       runId: run.runId,
       raceId: run.raceId,
       artifact: run.artifact,
+      candidateCount: run.candidateCount,
       // gp-api's agents store tokens and no price, and onArtifact runs before
       // the run is stamped finished.
       durationSeconds: null,
@@ -590,24 +639,28 @@ export class CampaignStrategyService extends createPrismaBase(
     plan: CampaignStrategy,
     section: SectionWrite,
   ): Promise<void> {
+    let persisted: boolean
     if (section.section === 'opposition') {
-      await this.persister.persistOpponents(
+      persisted = await this.persister.persistOpponents(
         plan.id,
         section.raceId,
         parseOpponentsArtifact(section.artifact),
+        section.runId,
+        section.candidateCount ?? null,
       )
     } else {
       const { opportunities, challenges } =
         parseOpportunitiesChallengesArtifact(section.artifact)
-      await this.persister.persistOpportunitiesAndChallenges(
+      persisted = await this.persister.persistOpportunitiesAndChallenges(
         plan.id,
         section.raceId,
         opportunities,
         challenges,
+        section.runId,
       )
     }
 
-    await this.afterSectionPersisted(plan, section)
+    if (persisted) await this.afterSectionPersisted(plan, section)
   }
 
   // The side effects that follow a section's rows. Separated from the write so
@@ -688,7 +741,13 @@ export class CampaignStrategyService extends createPrismaBase(
     campaignId: number,
   ): Promise<void> {
     const plan = await this.findFirst({ where: { id: planId } })
-    if (!plan?.oppositionPersistedAt || !plan.opportunitiesPersistedAt) return
+    if (
+      !plan?.oppositionPersistedAt ||
+      !plan.opportunitiesPersistedAt ||
+      plan.trackerBootstrapped
+    ) {
+      return
+    }
 
     const campaign = await this.client.campaign.findUnique({
       where: { id: campaignId },
@@ -754,6 +813,7 @@ export class CampaignStrategyService extends createPrismaBase(
     plan: CampaignStrategy,
     brHashId: string,
     states: { opposition: SectionState; opportunities: SectionState },
+    rosterClaimedAt?: Date,
   ): Promise<StrategicLandscapeResponse> {
     const dispatchOpposition = states.opposition === 'redispatch'
     const dispatchOpportunities = states.opportunities === 'redispatch'
@@ -802,7 +862,13 @@ export class CampaignStrategyService extends createPrismaBase(
       states.opposition !== 'inflight' && states.opportunities !== 'inflight'
 
     const opposition = dispatchOpposition
-      ? await this.attemptOpposition(campaign.userId, plan, base, freshStart)
+      ? await this.attemptOpposition(
+          campaign.userId,
+          plan,
+          base,
+          freshStart,
+          rosterClaimedAt,
+        )
       : states.opposition
     const opportunities = dispatchOpportunities
       ? await this.attemptOpportunities(campaign.userId, plan, base, freshStart)
@@ -811,24 +877,93 @@ export class CampaignStrategyService extends createPrismaBase(
     return this.statusFrom(opposition, opportunities)
   }
 
-  // Claim a lifetime attempt slot for the opposition section, then dispatch.
-  // The conditional increment is atomic, so a concurrent burst can claim at
-  // most MAX_SECTION_ATTEMPTS slots in total — bounding the Fargate runs a
-  // failing-and-retried (or maliciously hammered) section can spawn.
   private async attemptOpposition(
     userId: number,
     plan: CampaignStrategy,
     base: DispatchBase,
     freshStart: boolean,
+    rosterClaimedAt?: Date,
   ): Promise<SectionState> {
-    const claimed = await this.client.campaignStrategy.updateMany({
-      where: { id: plan.id, oppositionAttempts: { lt: MAX_SECTION_ATTEMPTS } },
-      data: { oppositionAttempts: { increment: 1 } },
-    })
-    if (claimed.count === 0) return 'dead'
+    if (plan.oppositionAttempts >= MAX_SECTION_ATTEMPTS) return 'dead'
+    if (!rosterClaimedAt && hasOppositionClaim(plan)) return 'inflight'
 
-    const runId = await this.tryDispatch(OPPOSITION, base)
-    if (!runId) return 'stalled'
+    const claimedAt = new Date()
+    const attempt = plan.oppositionAttempts + 1
+    const scope = {
+      id: plan.id,
+      raceId: plan.raceId,
+      storyFingerprint: plan.storyFingerprint,
+      oppositionPersistedAt: null,
+    }
+    const claimed = await this.model.updateMany({
+      where: {
+        ...scope,
+        oppositionRunId: plan.oppositionRunId,
+        oppositionAttempts: plan.oppositionAttempts,
+        oppositionRegenerationClaimedAt:
+          rosterClaimedAt ?? plan.oppositionRegenerationClaimedAt,
+      },
+      data: {
+        oppositionRunId: null,
+        oppositionAttempts: { increment: 1 },
+        oppositionRegenerationClaimedAt: claimedAt,
+      },
+    })
+    if (claimed.count === 0) return 'inflight'
+
+    const where = {
+      ...scope,
+      oppositionRunId: null,
+      oppositionAttempts: attempt,
+      oppositionRegenerationClaimedAt: claimedAt,
+    }
+    const link = (runId: string) => ({
+      oppositionRunId: runId,
+      oppositionRegenerationClaimedAt: null,
+      ...(freshStart ? { generationStartedAt: new Date() } : {}),
+    })
+    const onGpApi = runsOnGpApi(OPPOSITION)
+    let runId: string | undefined
+    try {
+      if (onGpApi) {
+        runId = await this.client.$transaction(async (tx) => {
+          const owned = await tx.campaignStrategy.updateMany({
+            where,
+            data: { oppositionRegenerationClaimedAt: claimedAt },
+          })
+          if (owned.count === 0) return undefined
+          const id = await this.tryDispatch(OPPOSITION, base, tx)
+          if (!id) return undefined
+          await tx.campaignStrategy.update({
+            where: { id: plan.id },
+            data: link(id),
+          })
+          return id
+        })
+      } else {
+        // PMF drop: SQS and the plan link cannot commit together. Only the
+        // current lease owner may link a run once the send returns.
+        runId = await this.tryDispatch(OPPOSITION, base)
+        if (runId) {
+          const linked = await this.model.updateMany({
+            where,
+            data: link(runId),
+          })
+          if (linked.count === 0) return 'inflight'
+        }
+      }
+    } catch (err) {
+      this.logger.error(
+        { err, planId: plan.id, runId },
+        'failed to dispatch or link opposition run',
+      )
+      // If the send succeeded but the link failed, keep the lease until expiry.
+      if (runId) return 'inflight'
+    }
+    if (!runId) {
+      await this.releaseOppositionClaim(plan.id, claimedAt, attempt)
+      return 'stalled'
+    }
 
     if (freshStart) {
       void this.analytics
@@ -838,32 +973,31 @@ export class CampaignStrategyService extends createPrismaBase(
           {
             campaignId: plan.campaignId,
             planId: plan.id,
-            generationEngine: runsOnGpApi(OPPOSITION) ? 'gp-api' : 'cap',
+            generationEngine: onGpApi ? 'gp-api' : 'cap',
             runId,
-            attempt: plan.oppositionAttempts + 1,
+            attempt,
           },
         )
         .catch(() => undefined)
     }
-
-    try {
-      await this.client.campaignStrategy.update({
-        where: { id: plan.id },
-        data: {
-          oppositionRunId: runId,
-          ...(freshStart ? { generationStartedAt: new Date() } : {}),
-        },
-      })
-    } catch (error) {
-      // A transient DB fault linking the run must not 500 the call: the run is
-      // dispatched and RUNNING, the unlinked row is reclaimed by the stale
-      // sweep, and the next call re-dispatches (a slot was already consumed).
-      this.logger.error(
-        { error, planId: plan.id, runId },
-        'Failed to link oppositionRunId to plan',
-      )
-    }
     return 'inflight'
+  }
+
+  private async releaseOppositionClaim(
+    planId: number,
+    claimedAt: Date,
+    attempt: number,
+  ) {
+    await this.model.updateMany({
+      where: {
+        id: planId,
+        oppositionAttempts: attempt,
+        oppositionRegenerationClaimedAt: claimedAt,
+        oppositionRunId: null,
+        oppositionPersistedAt: null,
+      },
+      data: { oppositionRegenerationClaimedAt: null },
+    })
   }
 
   private async attemptOpportunities(
@@ -872,14 +1006,19 @@ export class CampaignStrategyService extends createPrismaBase(
     base: DispatchBase,
     freshStart: boolean,
   ): Promise<SectionState> {
+    if (plan.opportunitiesAttempts >= MAX_SECTION_ATTEMPTS) return 'dead'
+    const scope = {
+      id: plan.id,
+      raceId: plan.raceId,
+      storyFingerprint: plan.storyFingerprint,
+      opportunitiesRunId: plan.opportunitiesRunId,
+      opportunitiesPersistedAt: null,
+    }
     const claimed = await this.client.campaignStrategy.updateMany({
-      where: {
-        id: plan.id,
-        opportunitiesAttempts: { lt: MAX_SECTION_ATTEMPTS },
-      },
+      where: { ...scope, opportunitiesAttempts: plan.opportunitiesAttempts },
       data: { opportunitiesAttempts: { increment: 1 } },
     })
-    if (claimed.count === 0) return 'dead'
+    if (claimed.count === 0) return 'inflight'
 
     const runId = await this.tryDispatch(OPPORTUNITIES, base)
     if (!runId) return 'stalled'
@@ -901,8 +1040,11 @@ export class CampaignStrategyService extends createPrismaBase(
     }
 
     try {
-      await this.client.campaignStrategy.update({
-        where: { id: plan.id },
+      await this.client.campaignStrategy.updateMany({
+        where: {
+          ...scope,
+          opportunitiesAttempts: plan.opportunitiesAttempts + 1,
+        },
         data: {
           opportunitiesRunId: runId,
           ...(freshStart ? { generationStartedAt: new Date() } : {}),
@@ -948,10 +1090,11 @@ export class CampaignStrategyService extends createPrismaBase(
   private async tryDispatch(
     type: typeof OPPOSITION | typeof OPPORTUNITIES,
     base: DispatchBase,
+    tx?: Prisma.TransactionClient,
   ): Promise<string | undefined> {
     try {
-      if (runsOnGpApi(type)) {
-        const organization = await this.client.organization.findUnique({
+      if (tx || runsOnGpApi(type)) {
+        const organization = await (tx ?? this.client).organization.findUnique({
           where: { slug: base.organizationSlug },
           select: {
             owner: { select: { email: true } },
@@ -970,7 +1113,7 @@ export class CampaignStrategyService extends createPrismaBase(
         // same fields in camelCase and owns its run through organizationSlug.
         const input = snakeToCamelKeys(base.params)
         if (!isJsonObject(input)) return undefined
-        const run = await this.agents.run(type, {
+        const agentInput = {
           ...input,
           organizationSlug: base.organizationSlug,
           // The PMF Engine's runner stated the date in its system prompt; here
@@ -979,12 +1122,16 @@ export class CampaignStrategyService extends createPrismaBase(
           ...(type === OPPORTUNITIES
             ? { today: format(new Date(), 'yyyy-MM-dd') }
             : {}),
-        })
+        }
+        const run = tx
+          ? await this.agents.run(type, agentInput, { tx })
+          : await this.agents.run(type, agentInput)
         return run.runId
       }
       const run = await this.experimentRuns.dispatchRun({ type, ...base })
       return run?.runId
     } catch (error) {
+      if (tx) throw error
       // A gp-api dispatch runs the agent's own Zod input parse and an org
       // lookup, neither of which existed on the PMF Engine's path. A schema
       // mismatch here fails identically on every attempt, so a retry only
@@ -1046,10 +1193,11 @@ export class CampaignStrategyService extends createPrismaBase(
     if (plan.raceId === raceId) return plan
 
     if (plan.raceId === null) {
-      return this.model.update({
-        where: { id: plan.id },
+      await this.model.updateMany({
+        where: { id: plan.id, raceId: null },
         data: { raceId },
       })
+      return this.model.findUniqueOrThrow({ where: { id: plan.id } })
     }
     const previousRaceId = plan.raceId
 
@@ -1070,14 +1218,16 @@ export class CampaignStrategyService extends createPrismaBase(
           oppositionRunId: null,
           opportunitiesRunId: null,
           oppositionPersistedAt: null,
+          oppositionCandidateCount: null,
+          oppositionProvenancePersistedAt: null,
+          oppositionRegenerationClaimedAt: null,
           opportunitiesPersistedAt: null,
           generationStartedAt: null,
           // The tracker's tasks are built from the plan, which is built from
           // the race, so a race change makes them stale too. Releasing the
           // one-shot bootstrap claim lets the completion handler dispatch a
-          // fresh task generation once the regenerated sections persist;
-          // without it the campaign carries the old race's tasks until the
-          // weekly cron happens to come round.
+          // fresh task generation once both sections persist if the current
+          // week is not already covered.
           trackerBootstrapped: false,
         },
       })
@@ -1213,7 +1363,14 @@ export class CampaignStrategyService extends createPrismaBase(
     // follows picks the story up as params, which is the whole point.
     if (nothingPersisted) {
       const { count } = await this.model.updateMany({
-        where: { id: plan.id, storyFingerprint: plan.storyFingerprint },
+        where: {
+          id: plan.id,
+          raceId: plan.raceId,
+          storyFingerprint: plan.storyFingerprint,
+          oppositionRunId: plan.oppositionRunId,
+          opportunitiesRunId: plan.opportunitiesRunId,
+          oppositionRegenerationClaimedAt: plan.oppositionRegenerationClaimedAt,
+        },
         data: { storyFingerprint: fingerprint, generatedWithStory: true },
       })
       // The loser yields here too. No content was wiped, but that is not what
@@ -1233,19 +1390,30 @@ export class CampaignStrategyService extends createPrismaBase(
     let claimed = false
     await this.client.$transaction(async (tx) => {
       const { count } = await tx.campaignStrategy.updateMany({
-        where: { id: plan.id, storyFingerprint: plan.storyFingerprint },
+        where: {
+          id: plan.id,
+          raceId: plan.raceId,
+          storyFingerprint: plan.storyFingerprint,
+          oppositionRunId: plan.oppositionRunId,
+          opportunitiesRunId: plan.opportunitiesRunId,
+          oppositionPersistedAt: plan.oppositionPersistedAt,
+          opportunitiesPersistedAt: plan.opportunitiesPersistedAt,
+          oppositionRegenerationClaimedAt: plan.oppositionRegenerationClaimedAt,
+        },
         data: {
           storyFingerprint: fingerprint,
           generatedWithStory: true,
           oppositionRunId: null,
           opportunitiesRunId: null,
           oppositionPersistedAt: null,
+          oppositionCandidateCount: null,
+          oppositionProvenancePersistedAt: null,
+          oppositionRegenerationClaimedAt: null,
           opportunitiesPersistedAt: null,
           generationStartedAt: null,
           // Release the tracker's one-shot bootstrap claim so the completion
-          // handler dispatches a fresh task generation once the regenerated
-          // sections persist. Dispatching one here instead would build the
-          // agent's params from the plan we are in the middle of wiping.
+          // handler can dispatch once both sections persist if the current
+          // week is not already covered.
           trackerBootstrapped: false,
         },
       })
@@ -1258,7 +1426,7 @@ export class CampaignStrategyService extends createPrismaBase(
         where: { campaignStrategyId: plan.id },
       })
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId: plan.id },
+        where: { campaignStrategyId: plan.id, generated: true },
       })
     })
 
@@ -1281,11 +1449,17 @@ export class CampaignStrategyService extends createPrismaBase(
   private async alignPlanWithRoster(
     plan: CampaignStrategy,
     raceId: string,
-  ): Promise<StoryAlignment> {
-    if (!plan.oppositionPersistedAt) return { plan, lostClaim: false }
-    const run = await this.runFor(OPPOSITION, plan.oppositionRunId)
-    const seen = run?.candidateCountSeen ?? null
-    if (!run || seen === null) return { plan, lostClaim: false }
+  ): Promise<RosterAlignment> {
+    if (hasOppositionClaim(plan)) return { plan, lostClaim: true }
+    const seen = plan.oppositionCandidateCount
+    if (
+      seen === null ||
+      !plan.oppositionPersistedAt ||
+      !plan.oppositionProvenancePersistedAt ||
+      !isEqual(plan.oppositionProvenancePersistedAt, plan.oppositionPersistedAt)
+    ) {
+      return { plan, lostClaim: false }
+    }
 
     let rosterSize: number
     try {
@@ -1300,54 +1474,33 @@ export class CampaignStrategyService extends createPrismaBase(
     }
     if (rosterSize <= seen) return { plan, lostClaim: false }
 
-    // A manual add on the race-opponent page inserts names into the rows the
-    // run persisted, so a stored name the run's own output lacks was typed in
-    // by the candidate, and a reset would delete it. An unreadable artifact
-    // skips the rebuild: keeping a stale list is the safe failure.
-    let generated: string[] | null = null
-    try {
-      const artifact = await run.readArtifact()
-      generated =
-        artifact === null
-          ? null
-          : parseOpponentsArtifact(artifact).map((o) => o.fullName)
-    } catch (err) {
-      this.logger.warn(
-        { err, planId: plan.id, runId: run.runId },
-        'opposition artifact unreadable; skipping the roster rebuild',
-      )
-    }
-    if (generated === null) return { plan, lostClaim: false }
-    const fromRun = new Set(generated.map((n) => n.trim().toLowerCase()))
-    const stored = await this.client.campaignStrategyOpponent.findMany({
-      where: { campaignStrategyId: plan.id },
-      select: { fullName: true },
-    })
-    if (stored.some((o) => !fromRun.has(o.fullName.trim().toLowerCase()))) {
-      return { plan, lostClaim: false }
-    }
-
-    // Compare-and-swap on everything read above, so concurrent polls or a
-    // manual add landing in between can't double-reset. The candidate didn't
-    // cause this rebuild, so the section gets back the attempt slot
+    // The candidate didn't cause this rebuild, so refund the attempt slot
     // dispatchPending is about to claim.
+    const claimedAt = new Date()
     const claimed = await this.client.$transaction(async (tx) => {
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           id: plan.id,
+          raceId: plan.raceId,
+          storyFingerprint: plan.storyFingerprint,
           oppositionRunId: plan.oppositionRunId,
           oppositionPersistedAt: plan.oppositionPersistedAt,
+          oppositionCandidateCount: seen,
+          oppositionProvenancePersistedAt: plan.oppositionProvenancePersistedAt,
+          oppositionRegenerationClaimedAt: plan.oppositionRegenerationClaimedAt,
           oppositionAttempts: plan.oppositionAttempts,
         },
         data: {
           oppositionRunId: null,
           oppositionPersistedAt: null,
+          oppositionProvenancePersistedAt: null,
+          oppositionRegenerationClaimedAt: claimedAt,
           oppositionAttempts: Math.max(plan.oppositionAttempts - 1, 0),
         },
       })
       if (count === 0) return false
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId: plan.id },
+        where: { campaignStrategyId: plan.id, generated: true },
       })
       return true
     })
@@ -1361,6 +1514,7 @@ export class CampaignStrategyService extends createPrismaBase(
     return {
       plan: await this.model.findUniqueOrThrow({ where: { id: plan.id } }),
       lostClaim: !claimed,
+      ...(claimed ? { claimedAt } : {}),
     }
   }
 
@@ -1400,9 +1554,8 @@ export class CampaignStrategyService extends createPrismaBase(
       // The tracker is NOT dispatched here. Its params are built from the plan
       // in the database, which align has just wiped, so a run started now
       // would cost a full generation against a null plan. Releasing the
-      // bootstrap claim (in alignPlanWithStory) is what refreshes it: the
-      // sections re-persist, the completion handler sees an unclaimed tracker
-      // and dispatches a run against the finished plan.
+      // bootstrap claim (in alignPlanWithStory) lets the completion handler
+      // dispatch against the finished plan if the current week is uncovered.
       await this.getOrGenerateStrategicLandscape(campaign)
     } catch (err) {
       this.logger.error(

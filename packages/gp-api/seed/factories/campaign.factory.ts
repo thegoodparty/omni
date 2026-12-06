@@ -85,6 +85,7 @@ export const campaignFactory = generateFactory<Campaign>(() => {
     planEndsAtOverride: null,
     planEndedAt: null,
     outreachCreditCents: 0,
+    legacyTrackerRunCreatedAt: null,
   }
 
   return campaign as Omit<Campaign, 'id' | 'userId'>

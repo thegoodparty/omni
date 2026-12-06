@@ -1,3 +1,4 @@
+import { subDays } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CampaignStrategy,
@@ -7,6 +8,7 @@ import {
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
+import { runDeployBackfills } from '@/deployBackfills/runDeployBackfills'
 import { CampaignStrategyService } from './campaignStrategy.service'
 
 const service = useTestService()
@@ -63,7 +65,10 @@ const seedCompletedRun = (
       organizationSlug: SLUG,
       experimentType: 'opposition_research',
       status: ExperimentRunStatus.COMPLETED,
-      params: { race_id: RACE_ID },
+      params: {
+        race_id: RACE_ID,
+        campaign_strategy_context: { candidate_count: 2 },
+      },
       artifactBucket: ARTIFACT_BUCKET,
       artifactKey: ARTIFACT_KEY,
       ...overrides,
@@ -80,6 +85,54 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+it('backfills a legacy roster from S3 and recovers a late PMF tracker completion', async () => {
+  const campaign = await seedCampaign()
+  const run = await seedCompletedRun()
+  const persistedAt = subDays(new Date(), 2)
+  const plan = await seedPlan(campaign.id, {
+    oppositionRunId: run.runId,
+    oppositionPersistedAt: persistedAt,
+    oppositionProvenancePersistedAt: subDays(persistedAt, 1),
+  })
+  const rival = await service.prisma.campaignStrategyOpponent.create({
+    data: {
+      campaignStrategyId: plan.id,
+      createdAt: persistedAt,
+      fullName: RIVAL.full_name,
+      partyAffiliation: RIVAL.party_affiliation,
+      incumbent: RIVAL.incumbent,
+    },
+  })
+  const tracker = await seedCompletedRun({
+    experimentType: 'campaign_tracker_tasks',
+    createdAt: subDays(new Date(), 1),
+  })
+
+  const read = vi.fn().mockResolvedValue(JSON.stringify({ opponents: [RIVAL] }))
+  await runDeployBackfills({
+    prisma: service.prisma,
+    read,
+    lock: { acquire: vi.fn(), release: vi.fn() },
+    backfillName: 'campaign-compatibility-test',
+  })
+
+  expect(read).toHaveBeenCalledExactlyOnceWith(ARTIFACT_BUCKET, ARTIFACT_KEY)
+  expect(await planOf(campaign.id)).toMatchObject({
+    oppositionCandidateCount: 2,
+    oppositionProvenancePersistedAt: persistedAt,
+  })
+  expect(
+    await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({
+      where: { id: rival.id },
+    }),
+  ).toMatchObject({ generated: true })
+  expect(
+    await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaign.id },
+    }),
+  ).toMatchObject({ legacyTrackerRunCreatedAt: tracker.createdAt })
+})
+
 const completionEventOf = (
   track: { mock: { calls: unknown[][] } },
   event: string,
@@ -92,23 +145,48 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
   it('persists the section the completed run generated', async () => {
     const campaign = await seedCampaign()
     const run = await seedCompletedRun()
-    await seedPlan(campaign.id, { oppositionRunId: run.runId })
-    stubArtifact({ opponents: [RIVAL] })
+    const plan = await seedPlan(campaign.id, { oppositionRunId: run.runId })
+    await service.prisma.campaignStrategyOpponent.createMany({
+      data: [
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Manual rival',
+          partyAffiliation: 'Unknown',
+          websiteUrl: 'https://manual.example',
+        },
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Stale generated rival',
+          partyAffiliation: 'Nonpartisan',
+          generated: true,
+        },
+      ],
+    })
+    stubArtifact({
+      opponents: [RIVAL, { ...RIVAL, full_name: ' manual rival ' }],
+    })
 
     await service.app.get(CampaignStrategyService).onExperimentRunCompleted(run)
 
     expect(
       await service.prisma.campaignStrategyOpponent.findMany({
-        where: { campaignStrategyId: campaign.id },
+        where: { campaignStrategyId: plan.id },
+        orderBy: { id: 'asc' },
       }),
     ).toEqual([
       expect.objectContaining({
-        fullName: RIVAL.full_name,
-        partyAffiliation: 'Nonpartisan',
-        incumbent: true,
+        fullName: 'Manual rival',
+        generated: false,
+        websiteUrl: 'https://manual.example',
       }),
+      expect.objectContaining({ fullName: RIVAL.full_name, generated: true }),
     ])
-    expect((await planOf(campaign.id)).oppositionPersistedAt).not.toBeNull()
+    const saved = await planOf(campaign.id)
+    expect(saved.oppositionPersistedAt).not.toBeNull()
+    expect(saved.oppositionProvenancePersistedAt).toEqual(
+      saved.oppositionPersistedAt,
+    )
+    expect(saved.oppositionCandidateCount).toBe(2)
   })
 
   // The event's user lookup and the bootstrap's reads run after the rows
@@ -141,6 +219,49 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
       }),
     ).toBe(1)
     expect((await planOf(campaign.id)).trackerBootstrapped).toBe(false)
+  })
+
+  it('drops a result after its plan links a different run on the same race', async () => {
+    const campaign = await seedCampaign()
+    const run = await seedCompletedRun()
+    const plan = await seedPlan(campaign.id, { oppositionRunId: run.runId })
+    const reading = Promise.withResolvers<void>()
+    const artifact = Promise.withResolvers<string>()
+    stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockImplementation(
+      () => {
+        reading.resolve()
+        return artifact.promise
+      },
+    )
+
+    const completion = service.app
+      .get(CampaignStrategyService)
+      .onExperimentRunCompleted(run)
+    await Promise.race([
+      reading.promise,
+      completion.then(() => {
+        throw new Error('completion returned before reading the artifact')
+      }),
+    ])
+    try {
+      await service.prisma.campaignStrategy.update({
+        where: { id: plan.id },
+        data: { oppositionRunId: 'new-id' },
+      })
+    } finally {
+      artifact.resolve(JSON.stringify({ opponents: [RIVAL] }))
+      await completion
+    }
+
+    expect(await planOf(campaign.id)).toMatchObject({
+      oppositionRunId: 'new-id',
+      oppositionPersistedAt: null,
+    })
+    expect(
+      await service.prisma.campaignStrategyOpponent.count({
+        where: { campaignStrategyId: plan.id },
+      }),
+    ).toBe(0)
   })
 
   it('marks the run FAILED when its artifact is empty', async () => {
@@ -210,6 +331,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       .onOppositionResearchArtifact({
         runId: 'a-run-whose-rows-are-in',
         raceId: RACE_ID,
+        candidateCount: 2,
         artifact: { opponents: [RIVAL] },
       })
 
@@ -222,11 +344,19 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     expect((await planOf(campaign.id)).trackerBootstrapped).toBe(true)
   })
 
-  it('persists the section when no rows have landed yet', async () => {
+  it('persists a native artifact alongside opponents added manually during the run', async () => {
     const campaign = await seedCampaign()
     const plan = await seedPlan(campaign.id, {
       oppositionRunId: 'a-fresh-run',
       opportunitiesPersistedAt: new Date(),
+    })
+    const retained = await service.prisma.campaignStrategyOpponent.create({
+      data: {
+        campaignStrategyId: plan.id,
+        fullName: 'Manual rival',
+        partyAffiliation: 'Unknown',
+        websiteUrl: 'https://manual.example',
+      },
     })
 
     await service.app
@@ -234,18 +364,29 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       .onOppositionResearchArtifact({
         runId: 'a-fresh-run',
         raceId: RACE_ID,
+        candidateCount: 2,
         artifact: { opponents: [RIVAL] },
       })
 
     expect(
       await service.prisma.campaignStrategyOpponent.findMany({
         where: { campaignStrategyId: plan.id },
+        orderBy: { id: 'asc' },
       }),
     ).toEqual([
-      expect.objectContaining({ fullName: RIVAL.full_name, incumbent: true }),
+      retained,
+      expect.objectContaining({
+        fullName: RIVAL.full_name,
+        incumbent: true,
+        generated: true,
+      }),
     ])
     const read = await planOf(campaign.id)
     expect(read.oppositionPersistedAt).not.toBeNull()
+    expect(read.oppositionProvenancePersistedAt).toEqual(
+      read.oppositionPersistedAt,
+    )
+    expect(read.oppositionCandidateCount).toBe(2)
     expect(read.trackerBootstrapped).toBe(true)
   })
 
@@ -267,6 +408,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       .onOppositionResearchArtifact({
         runId: 'a-gp-api-run',
         raceId: RACE_ID,
+        candidateCount: 2,
         artifact: { opponents: [RIVAL] },
       })
 

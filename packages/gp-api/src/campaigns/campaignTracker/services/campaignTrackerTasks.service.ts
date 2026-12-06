@@ -81,6 +81,7 @@ import {
   CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
   CHANNEL_TO_FLOW_TYPE,
 } from '../campaignTracker.consts'
+import { hasTrackerCoverage } from './campaignTrackerRun'
 
 type TrackerParams = AgentJobContracts['campaign_tracker_tasks']['Input']
 
@@ -753,6 +754,8 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   // double-dispatch. A run that later fails is retried by the weekly cron
   // (the campaign is in its cohort once static rows exist).
   async bootstrapForCampaign(campaign: CampaignWith<'user'>): Promise<void> {
+    if (await hasTrackerCoverage(this.client, campaign, new Date())) return
+
     const { count } = await this.client.campaignStrategy.updateMany({
       where: { campaignId: campaign.id, trackerBootstrapped: false },
       data: { trackerBootstrapped: true },
@@ -875,7 +878,13 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       // windowStart when the run completes after UTC-midnight on Monday.
       const weekStart = nextMondayUtcMidnight(new Date(), CENTRAL_TIMEZONE)
 
-      await this.persistArtifact(campaign.id, run.runId, weekStart, tasks)
+      await this.persistArtifact(
+        campaign.id,
+        run.runId,
+        weekStart,
+        tasks,
+        run.createdAt,
+      )
     } catch (error) {
       await this.experimentRuns.markFailed(
         run.runId,
@@ -931,12 +940,14 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     runId: string,
     weekStart: Date,
     tasks: z.infer<typeof trackerArtifactSchema>['tasks'],
+    legacyRunCreatedAt?: Date,
   ): Promise<void> {
     const generation = await this.appendGeneration(
       campaignId,
       runId,
       weekStart,
       tasks,
+      legacyRunCreatedAt,
     )
     // A run appends once. Nothing landed, so nothing to announce: this is the
     // second delivery of a run whose rows the first one already committed.
@@ -971,9 +982,24 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     runId: string,
     weekStart: Date,
     tasks: z.infer<typeof trackerArtifactSchema>['tasks'],
+    legacyRunCreatedAt?: Date,
   ): Promise<number | null> {
     return this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TRACKER_GENERATION_ADVISORY_LOCK_KEY}::integer, ${campaignId}::integer)`
+
+      // PMF drop: keep the stamp, but remove this writer with the PMF consumer.
+      if (legacyRunCreatedAt) {
+        await tx.campaign.updateMany({
+          where: {
+            id: campaignId,
+            OR: [
+              { legacyTrackerRunCreatedAt: null },
+              { legacyTrackerRunCreatedAt: { lt: legacyRunCreatedAt } },
+            ],
+          },
+          data: { legacyTrackerRunCreatedAt: legacyRunCreatedAt },
+        })
+      }
 
       const already = await tx.campaignTrackerTask.count({
         where: { campaignId, sourceRunId: runId },

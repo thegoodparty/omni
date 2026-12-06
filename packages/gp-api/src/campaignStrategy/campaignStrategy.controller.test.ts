@@ -48,6 +48,7 @@ const sampleCampaign = {
   planEndsAtOverride: null,
   planEndedAt: null,
   outreachCreditCents: 0,
+  legacyTrackerRunCreatedAt: null,
   user: sampleUser,
 } as Campaign & { user: User }
 

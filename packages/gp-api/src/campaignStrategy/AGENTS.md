@@ -24,6 +24,22 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 | `opportunitiesAndChallengesAgent/`                                    | The `opportunities_and_challenges` agent: prompt, schemas, definition and its test                         |
 | `opportunities_and_challenges.eval.ts`, `opposition_research.eval.ts` | The two sections' Universal Judge suites                                                                   |
 
+## Opposition provenance and dispatch ownership
+
+Both writers stamp the run's roster size and mark only their own rows as
+generated (`generated: true`). Story and roster refreshes delete only generated rows,
+and new results never insert a name that a retained row already holds. The
+deploy backfill uses the linked run and artifact, and the poll can repair an
+older writer's unstamped result before either reset. Missing artifacts and
+ambiguous matches never prove generation.
+
+The roster reset grants an `oppositionRegenerationClaimedAt` lease before releasing
+the plan row. Polls and the opponent discovery path stand down while it is
+active. Dispatch rechecks the lease and pending section under the row lock
+before queuing and linking a native run; the PMF link rechecks ownership after
+sending to SQS. Results are fenced on the section's linked run under the same
+row lock. See [the generation evidence ADR](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
+
 ## The engine switch
 
 `runsOnGpApi(OPPOSITION)` is per agent, and every path that touches a section's run
@@ -87,13 +103,10 @@ party_affiliation, incumbent }] }` and the persister reads it, so a gp-api run
 - `onArtifact` resolves `CampaignStrategyService` lazily. The service imports the
   agent registry, so a static import back would close a cycle and leave one side
   undefined whichever module loaded first.
-- Persisted by the plan's own `oppositionRunId`: the dispatcher links the run id
-  right after it dispatches, so the run the agent finishes is normally the one
-  the plan points at. A run that finishes before that link lands persists
-  nothing, the same way it already worked on the PMF Engine, and the stale sweep
-  reclaims it. `onOppositionResearchArtifact` re-runs the bootstrap when the
-  marker is set but the side effects did not finish, because `onArtifact` can
-  run twice for one run.
+- Persisted by the plan's own `oppositionRunId`. The native launcher binds the
+  run before its job is visible; PMF results still need the link written after
+  SQS dispatch. An unlinked run cannot persist a section. A replay can still
+  retry the tracker bootstrap after the section rows have landed.
 
 ## opportunities_and_challenges
 
