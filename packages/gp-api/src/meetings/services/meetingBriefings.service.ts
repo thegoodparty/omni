@@ -438,17 +438,15 @@ export class MeetingBriefingsService extends createPrismaBase(
 
     // The elected-office create returns the existing row on retry / concurrent
     // race and re-invokes this hook. A dispatch is not idempotent, so skip
-    // when an active or successful schedule run already exists — otherwise a
-    // retry spawns a duplicate live run. A FAILED-only run is
-    // not blocking: the first attempt did not succeed and nothing else
-    // re-dispatches it.
-    const existingScheduleRun = await this.existingScheduleRunForOrg(
-      electedOffice.organizationSlug,
-    )
-    if (existingScheduleRun) {
+    // when the office already has a schedule or an active/successful run.
+    // A failed run alone must not block a retry.
+    if (
+      (await this.loadLatestScheduleForOrg(electedOffice.organizationSlug)) ||
+      (await this.existingScheduleRunForOrg(electedOffice.organizationSlug))
+    ) {
       this.logger.info(
         { electedOfficeId: electedOffice.id },
-        'schedule run already exists for org; skipping re-dispatch',
+        'schedule or schedule run already exists for org; skipping re-dispatch',
       )
       return
     }
@@ -1724,8 +1722,8 @@ export class MeetingBriefingsService extends createPrismaBase(
         },
       })
       if (held && held.agentRunId === provenance.agentRunId) return 'retry'
-      // Ordering is entirely on the row: the migration backfilled every slot
-      // written before the column existed, so nothing here reads a run table.
+      // The migration reconciles old stamps from existing run links so
+      // ordering no longer needs to look up the run behind a slot.
       if (
         held?.sourceRunCreatedAt &&
         isBefore(run.createdAt, held.sourceRunCreatedAt)
@@ -1749,6 +1747,9 @@ export class MeetingBriefingsService extends createPrismaBase(
           meetingTime,
           meetingTimezone,
           ...provenance,
+          experimentRunId: null,
+          artifactBucket: null,
+          artifactKey: null,
           artifact,
           sourceRunCreatedAt,
         },

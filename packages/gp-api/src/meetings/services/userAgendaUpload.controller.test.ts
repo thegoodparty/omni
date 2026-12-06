@@ -1,5 +1,8 @@
 import { AgentsService } from '@/agents/agents.service'
 import { randomUUID } from 'node:crypto'
+import { addDays } from 'date-fns'
+import { formatInTimeZone } from 'date-fns-tz'
+import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
@@ -461,7 +464,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     }
   })
 
-  it('surfaces processing/failed/completed from the linked ExperimentRun', async () => {
+  it('surfaces processing/failed/completed from the linked AgentRun', async () => {
     const orgSlug = `gm-statuses-${Date.now()}`
     const eo = await seedOrgAndElectedOffice(orgSlug)
     // Schedule (FREQ=DAILY so several dates are projected)
@@ -514,6 +517,62 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     expect(byDate.get(iso(inDays(1)))).toBe('processing')
     expect(byDate.get(iso(inDays(2)))).toBe('failed')
     expect(byDate.get(iso(inDays(3)))).toBe('completed')
+  })
+
+  it.each([
+    ['a failed replacement with an older briefing in its slot', false],
+    ['a successful publication with a shifted artifact date', true],
+  ])('checks legacy publication provenance for %s', async (_, published) => {
+    const orgSlug = 'gm-legacy-provenance'
+    const eo = await seedOrgAndElectedOffice(orgSlug)
+    const selectedDate = formatInTimeZone(
+      addDays(new Date(), 1),
+      'UTC',
+      'yyyy-MM-dd',
+    )
+    const meetingDate = parseIsoDateAsUTC(selectedDate)
+    const oldRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+      },
+    })
+    const replacement = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: published
+          ? ExperimentRunStatus.COMPLETED
+          : ExperimentRunStatus.FAILED,
+      },
+    })
+    await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: published ? addDays(meetingDate, 1) : meetingDate,
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+        experimentRunId: published ? replacement.runId : oldRun.runId,
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate,
+        source: UserAgendaSource.URL,
+        sourceUrl: 'https://example.gov/agendas/replacement.pdf',
+        uploadedByUserId: service.user.id,
+        experimentRunId: replacement.runId,
+      },
+    })
+
+    const result = await service.client.get('/v1/meetings', orgHeader(orgSlug))
+    expect(result.status).toBe(200)
+    const meeting = result.data.meetings.find(
+      (m: { meetingDate: string }) => m.meetingDate === selectedDate,
+    )
+    expect(meeting?.userAgendaStatus).toBe(published ? 'completed' : 'failed')
   })
 
   it('surfaces rejected with the reason when gp-api declined the finished run', async () => {

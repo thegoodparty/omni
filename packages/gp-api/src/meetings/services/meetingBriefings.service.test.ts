@@ -280,35 +280,41 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
-  it('skips schedule dispatch when a schedule run already exists for the org', async () => {
-    const suffix = Date.now()
-    const owner = await service.prisma.user.create({
-      data: { email: `dedup-${suffix}@example.com` },
-    })
-    const orgSlug = `eo-dedup-${suffix}`
-    await service.prisma.organization.create({
-      data: { slug: orgSlug, ownerId: owner.id },
-    })
-    const electedOffice = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: owner.id },
-    })
-    await seedScheduleForOrg(orgSlug)
-
+  it('does not redispatch on create retry when only the product schedule exists', async () => {
+    const orgSlug = 'eo-dedup-product-schedule'
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-dedup' })
+    const headers = { 'x-organization-slug': orgSlug }
     const dispatchSpy = vi
       .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'agent-run' })
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onElectedOfficeCreated(electedOffice)
+    const first = await service.client.post(
+      '/v1/elected-office',
+      FINISHED_OFFICE,
+      { headers },
+    )
+    expect(first.status).toBe(200)
+    await seedScheduleForOrg(orgSlug)
+    mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
 
+    const retry = await service.client.post(
+      '/v1/elected-office',
+      FINISHED_OFFICE,
+      { headers },
+    )
+
+    expect(retry.status).toBe(200)
+    expect(retry.data.id).toBe(first.data.id)
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
   it('skips schedule dispatch when a QUEUED schedule run already exists for the org', async () => {
     const suffix = Date.now()
     const owner = await service.prisma.user.create({
-      data: { email: `dedup-queued-${suffix}@example.com` },
+      data: {
+        email: `dedup-queued-${suffix}@example.com`,
+        clerkId: `clerk-queued-${suffix}`,
+      },
     })
     const orgSlug = `eo-dedup-queued-${suffix}`
     await service.prisma.organization.create({
@@ -317,14 +323,18 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: owner.id },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.QUEUED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.queued,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: orgSlug },
       },
     })
 
+    mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = vi
       .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'agent-run' })
@@ -444,11 +454,14 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: owner.id },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.FAILED,
+        agentName: 'meeting_schedule',
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: orgSlug },
       },
     })
 
@@ -2254,13 +2267,14 @@ describe('MeetingBriefingsService.dispatchManual', () => {
     mockResolveServeContext(null)
   })
 
-  it('dispatches a schedule run regardless of the env gate', async () => {
+  it('refreshes an existing schedule regardless of the env gate', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', '')
     const orgSlug = `eo-manual-schedule-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-manual-s' })
     const eo = await service.prisma.electedOffice.create({
       data: { organizationSlug: orgSlug, userId: service.user.id },
     })
+    await seedScheduleForOrg(orgSlug)
     mockResolveServeContext({
       state: 'MN',
       positionName: 'City Council',

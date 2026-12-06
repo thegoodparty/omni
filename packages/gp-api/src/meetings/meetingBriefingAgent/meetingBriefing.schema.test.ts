@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { agentManifest } from '@/agents/manifest'
 import {
   MeetingBriefingInputSchema,
   MeetingBriefingOutputSchema,
@@ -8,6 +9,18 @@ import {
 // MeetingBriefing row already takes, copied into
 // meetingBriefing.artifact.schema.ts. These are its own behaviour tests.
 describe('meeting_briefing artifact schema', () => {
+  it('keeps the output description that saved run fingerprints include', () => {
+    const { output } = agentManifest({
+      input: MeetingBriefingInputSchema,
+      output: MeetingBriefingOutputSchema,
+      tools: {},
+    })
+    expect(output).toHaveProperty(
+      'description',
+      "v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.",
+    )
+  })
+
   // A placeholder is the artifact a run submits when it found no agenda, and
   // the schema's own bounds are what refuse a briefing-shaped one.
   const placeholder = {

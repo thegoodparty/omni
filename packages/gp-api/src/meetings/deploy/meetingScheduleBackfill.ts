@@ -166,11 +166,17 @@ export const runMeetingScheduleBackfill = async (
     select: { id: true, organizationSlug: true },
   })
   for (const office of offices) {
+    const existing = await prisma.meetingSchedule.findUnique({
+      where: { electedOfficeId: office.id },
+      select: {
+        artifact: true,
+        sourceRunCreatedAt: true,
+        sourceRunId: true,
+        updatedAt: true,
+      },
+    })
+    const current = StoredMeetingScheduleSchema.safeParse(existing?.artifact)
     const candidates = await scheduleCandidates(prisma, office)
-    if (candidates.length === 0) {
-      report.noSchedule += 1
-      continue
-    }
 
     // The newest artifact is what should win, but an unreadable one is no
     // schedule at all: the older run, or the other engine's, may still hold a
@@ -181,6 +187,13 @@ export const runMeetingScheduleBackfill = async (
       artifact: StoredMeetingSchedule
     } | null = null
     for (const source of candidates) {
+      if (
+        current.success &&
+        existing &&
+        !isBefore(existing.sourceRunCreatedAt, source.runCreatedAt)
+      ) {
+        break
+      }
       const artifact = await readArtifact(source, read)
       const parsed = artifact
         ? StoredMeetingScheduleSchema.safeParse(artifact)
@@ -191,12 +204,13 @@ export const runMeetingScheduleBackfill = async (
       }
     }
     if (!winner) {
-      const newest = candidates[0]
-      if (newest) {
-        report.unreadable.push({
-          electedOfficeId: office.id,
-          runId: newest.runId,
-        })
+      const runId = candidates[0]?.runId ?? existing?.sourceRunId
+      if (current.success) {
+        report.upToDate.push(office.id)
+      } else if (runId) {
+        report.unreadable.push({ electedOfficeId: office.id, runId })
+      } else {
+        report.noSchedule += 1
       }
       continue
     }
@@ -205,9 +219,25 @@ export const runMeetingScheduleBackfill = async (
       prisma,
       winner.source,
       winner.artifact,
+      current.success ? null : existing,
     )
-    if (written) report.written.push(office.id)
-    else report.upToDate.push(office.id)
+    if (written) {
+      report.written.push(office.id)
+      continue
+    }
+
+    const held = await prisma.meetingSchedule.findUnique({
+      where: { electedOfficeId: office.id },
+      select: { artifact: true, sourceRunId: true },
+    })
+    if (StoredMeetingScheduleSchema.safeParse(held?.artifact).success) {
+      report.upToDate.push(office.id)
+    } else {
+      report.unreadable.push({
+        electedOfficeId: office.id,
+        runId: held?.sourceRunId ?? winner.source.runId,
+      })
+    }
   }
   return report
 }
@@ -215,14 +245,30 @@ export const runMeetingScheduleBackfill = async (
 /**
  * One statement, like the service's own write: the ordering comparison and the
  * write happen together, so a backfill running beside live traffic cannot
- * replace a row a newer run wrote between the two. Returns whether the row was
- * written (false means a newer or identical one already held it).
+ * replace a row a newer run wrote between the two. An older candidate can
+ * repair a row only while it still matches the invalid version we read.
  */
 const writeScheduleRow = async (
   prisma: PrismaClient,
   source: ScheduleSource,
   artifact: StoredMeetingSchedule,
+  invalidRow: {
+    artifact: Prisma.JsonValue
+    sourceRunId: string
+    updatedAt: Date
+  } | null,
 ): Promise<boolean> => {
+  const repair = invalidRow
+    ? Prisma.sql`
+        OR (
+          meeting_schedule.source_run_id = ${invalidRow.sourceRunId}
+          AND meeting_schedule.updated_at =
+            ${invalidRow.updatedAt.toISOString()}::timestamp(3)
+          AND meeting_schedule.artifact =
+            ${JSON.stringify(invalidRow.artifact)}::jsonb
+        )
+      `
+    : Prisma.empty
   const written = await prisma.$queryRaw<Array<{ id: string }>>`
     INSERT INTO meeting_schedule (
       id, elected_office_id, artifact, source_run_id,
@@ -240,6 +286,7 @@ const writeScheduleRow = async (
           updated_at = now()
       WHERE meeting_schedule.source_run_created_at <
         EXCLUDED.source_run_created_at
+        ${repair}
     RETURNING id
   `
   return written.length > 0
