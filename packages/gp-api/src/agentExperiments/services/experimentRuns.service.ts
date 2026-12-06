@@ -22,9 +22,14 @@ const sqs = new SQS({})
 
 export type DispatchPriority = 'HIGH' | 'DEFAULT'
 
+type RunCreationOptions = {
+  runId?: string
+  onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
+}
+
 export type ExperimentRunDispatchInput<
   ExperimentType extends keyof AgentJobContracts,
-> = {
+> = RunCreationOptions & {
   type: ExperimentType
   organizationSlug: string
   clerkUserId: string | undefined
@@ -123,16 +128,18 @@ export class ExperimentRunsService extends createPrismaBase(
     })
   }
 
-  private async createAndEnqueueRun(input: {
-    experimentType: string
-    organizationSlug: string
-    clerkUserId: string | undefined
-    params: Prisma.InputJsonValue
-    priority?: DispatchPriority
-    resumeAttempts?: number
-    stage?: string | null
-    allowTestUser?: boolean
-  }): Promise<ExperimentRun | undefined> {
+  private async createAndEnqueueRun(
+    input: RunCreationOptions & {
+      experimentType: string
+      organizationSlug: string
+      clerkUserId: string | undefined
+      params: Prisma.InputJsonValue
+      priority?: DispatchPriority
+      resumeAttempts?: number
+      stage?: string | null
+      allowTestUser?: boolean
+    },
+  ): Promise<ExperimentRun | undefined> {
     const queueUrl = await this.resolveQueueUrl()
     if (!queueUrl) {
       this.logger.warn(
@@ -161,18 +168,23 @@ export class ExperimentRunsService extends createPrismaBase(
       )
       return
     }
-    const runId = uuidv7()
-    const result = await this.model.create({
-      data: {
-        runId,
-        experimentType: input.experimentType,
-        organizationSlug: input.organizationSlug,
-        status: ExperimentRunStatus.QUEUED,
-        priority: input.priority ?? 'DEFAULT',
-        params: input.params,
-        resumeAttempts: input.resumeAttempts ?? 0,
-        stage: input.stage ?? null,
-      },
+    const runId = input.runId ?? uuidv7()
+    const result = await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      const run = await tx.experimentRun.create({
+        data: {
+          runId,
+          experimentType: input.experimentType,
+          organizationSlug: input.organizationSlug,
+          status: ExperimentRunStatus.QUEUED,
+          priority: input.priority ?? 'DEFAULT',
+          params: input.params,
+          resumeAttempts: input.resumeAttempts ?? 0,
+          stage: input.stage ?? null,
+        },
+      })
+      await input.onCreated?.(tx, runId)
+      return run
     })
     try {
       await this.enqueueDispatch(queueUrl, {
@@ -226,6 +238,8 @@ export class ExperimentRunsService extends createPrismaBase(
     input: ExperimentRunDispatchInput<ExperimentType>,
   ) {
     return this.createAndEnqueueRun({
+      runId: input.runId,
+      onCreated: input.onCreated,
       experimentType: input.type,
       organizationSlug: input.organizationSlug,
       clerkUserId: input.clerkUserId,

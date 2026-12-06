@@ -13,9 +13,13 @@ export const MEETING_SCHEDULE_BACKFILL = '2026-12-05-meeting-schedule'
 // backfill, while the next commit's train picks up any run that finished in
 // between. The runtime PR's own train therefore copies a schedule that landed
 // after the schedule PR's backfill and before it removes the fallback.
+// Runtime must require the :compat marker of the currently serving image,
+// not the old main marker or runtime's own strict marker.
 export const deployBackfillName = (
   backfill: string = MEETING_SCHEDULE_BACKFILL,
-): string => `${backfill}:${process.env.GIT_SHA ?? 'unknown'}`
+  mode?: 'compat',
+): string =>
+  `${backfill}:${process.env.GIT_SHA ?? 'unknown'}${mode ? `:${mode}` : ''}`
 
 export type DeployBackfillLock = {
   acquire: () => Promise<void>
@@ -31,7 +35,7 @@ export const runDeployBackfills = async ({
   prisma,
   read,
   lock,
-  backfillName = deployBackfillName(),
+  backfillName = deployBackfillName(MEETING_SCHEDULE_BACKFILL, 'compat'),
   requireComplete = false,
 }: {
   prisma: PrismaClient

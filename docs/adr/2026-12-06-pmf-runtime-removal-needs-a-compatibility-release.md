@@ -5,6 +5,9 @@ decided_by: [agent]
 date: 2026-12-06
 code: ['#4300', '#4303']
 scope:
+  - packages/gp-api/src/agentExperiments/**
+  - packages/gp-api/src/agents/**
+  - packages/gp-api/src/jobs/jobs.registry.ts
   - packages/gp-api/src/deployBackfills/**
   - packages/gp-api/src/meetings/**
   - packages/gp-api/src/campaignStrategy/**
@@ -22,8 +25,11 @@ supersedes: []
 Deploy product-side provenance and forward-compatible writers before removing
 PMF readers. The compatibility release keeps PMF dispatch and read fallbacks,
 but writes the columns, outcomes, and leases that the native-only release will
-read. A strict release backfill catches up anything written while old workers
-were still serving.
+read. New native work goes to `agentRunCompat` so old workers cannot claim
+it; compat still drains legacy work from `agentRun`. The runtime release
+requires the serving compatibility image's `:compat` backfill marker, then
+runs a strict backfill to catch up anything written while old workers were
+still serving.
 
 ## Context
 
@@ -42,4 +48,4 @@ cost of API and worker downtime, and still leaves queued PMF results to drain.
 
 ## Revisit if
 
-Agent jobs become version-isolated so an old worker cannot consume a new job.
+Product writes no longer need to tolerate overlap with a pre-compat release.

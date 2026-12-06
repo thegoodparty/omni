@@ -44,7 +44,7 @@ case "$args" in
     echo "Waiting for tasks to be stopped..."
     ;;
   *"ecs describe-tasks"*)
-    echo '{"tasks":[{"containers":[{"name":"gp-api","exitCode":0}],"stoppedReason":"Essential container in task exited"}]}'
+    printf '{"tasks":[{"containers":[{"name":"gp-api","exitCode":%s}],"stoppedReason":"Essential container in task exited"}]}\n' "${FAKE_EXIT_CODE:-0}"
     ;;
   *"ecs deregister-task-definition"*)
     printf '%s' "$args" >"$FAKE_DIR/deregister.args"
@@ -164,6 +164,11 @@ fi
 
 grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
   fail "the temporary task definition was not deregistered"
+
+if FAKE_EXIT_CODE=1 bash "$run_backfills" cluster svc \
+  "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" >/dev/null 2>&1; then
+  fail "the script allowed rollout after the backfill task failed"
+fi
 
 echo
 if [ "$failures" -ne 0 ]; then
