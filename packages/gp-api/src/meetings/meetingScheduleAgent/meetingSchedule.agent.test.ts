@@ -453,6 +453,12 @@ describe('the stored schedule shape', () => {
       { ...FOUND, rrule: '' },
       { ...FOUND, rrule: 'FREQ=BOGUS' },
       { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=-1' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=-1' },
+      { ...FOUND, rrule: 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30' },
+      { ...FOUND, rrule: 'FREQ=DAILY;COUNT=0\nRDATE:20000102T235900' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
       { ...FOUND, timezone: 'Mars/Olympus_Mons' },
@@ -462,10 +468,14 @@ describe('the stored schedule shape', () => {
     }
   })
 
-  it('keeps a usable stored schedule found', () => {
-    expect(isUsableFoundSchedule(FOUND)).toBe(true)
-    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
-  })
+  it.each([FOUND.rrule, 'FREQ=WEEKLY;INTERVAL=2;COUNT=1'])(
+    'keeps a usable stored schedule found with %s',
+    (rrule) => {
+      const schedule = { ...FOUND, rrule }
+      expect(isUsableFoundSchedule(schedule)).toBe(true)
+      expect(StoredMeetingScheduleSchema.parse(schedule).status).toBe('found')
+    },
+  )
 })
 
 describe('the schedule the product serves', () => {
@@ -575,11 +585,16 @@ describe('the schedule the product serves', () => {
     expect(row.sourceRunId).not.toBe(staleRun.runId)
   })
 
-  it.each(['native', 'PMF'] as const)(
-    'keeps serving the product row after an invalid newer %s artifact',
-    async (engine) => {
+  it.each([
+    ['native', 'BYDAY=BOGUS'],
+    ['PMF', 'BYDAY=BOGUS'],
+    ['native', 'INTERVAL=0'],
+    ['PMF', 'COUNT=0'],
+  ] as const)(
+    'keeps serving the product row after a newer %s artifact with %s',
+    async (engine, rulePart) => {
       const existing = await seedScheduleRow(new Date('2026-06-01'))
-      const broken = { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' }
+      const broken = { ...FOUND, rrule: `FREQ=WEEKLY;${rulePart}` }
       if (engine === 'native') {
         vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
         scriptedModel(broken)

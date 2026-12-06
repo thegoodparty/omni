@@ -16,7 +16,7 @@ const found = {
   time: '19:00',
   timezone: 'America/Chicago',
 }
-const invalid = { ...found, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' }
+const invalid = { ...found, rrule: 'FREQ=WEEKLY;INTERVAL=0' }
 
 const seedNative = (createdAt: string, artifact: typeof found) =>
   service.prisma.agentRun.create({
@@ -85,7 +85,9 @@ describe('runMeetingScheduleBackfill', () => {
         artifactBucket !== bucket
           ? undefined
           : JSON.stringify(
-              key === 'invalid.json' ? { status: 'found' } : found,
+              key === 'invalid.json'
+                ? { ...found, rrule: 'FREQ=WEEKLY;COUNT=0' }
+                : found,
             ),
       )
 
