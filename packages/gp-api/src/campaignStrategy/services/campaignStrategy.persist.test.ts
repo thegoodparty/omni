@@ -236,6 +236,9 @@ it('does not record the compat marker if the last backfill fails', async () => {
   vi.stubEnv('GIT_SHA', 'compat-image')
   await seedCampaign()
   await seedCompletedRun({ experimentType: 'campaign_tracker_tasks' })
+  await service.prisma.campaign.updateMany({
+    data: { legacyTrackerRunCreatedAt: null },
+  })
   await service.prisma.$executeRaw`
     ALTER TABLE campaign ADD CONSTRAINT test_fail_compat_tracker_backfill
     CHECK (legacy_tracker_run_created_at IS NULL)`
@@ -277,6 +280,7 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
           fullName: 'Manual rival',
           partyAffiliation: 'Unknown',
           websiteUrl: 'https://manual.example',
+          generated: false,
         },
         {
           campaignStrategyId: plan.id,
@@ -480,6 +484,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
         fullName: 'Manual rival',
         partyAffiliation: 'Unknown',
         websiteUrl: 'https://manual.example',
+        generated: false,
       },
     })
 

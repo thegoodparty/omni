@@ -849,6 +849,15 @@ describe('RaceOpponentPersistService.onExperimentRunCompleted', () => {
       .get(RaceOpponentPersistService)
       .onExperimentRunCompleted(first)
 
+    await service.prisma.experimentRun.update({
+      where: { runId: first.runId },
+      data: { status: ExperimentRunStatus.RUNNING },
+    })
+    await service.prisma.experimentRun.update({
+      where: { runId: first.runId },
+      data: { status: ExperimentRunStatus.COMPLETED },
+    })
+
     const second = await seedRun('run-b')
     stubArtifact([
       {

@@ -150,6 +150,7 @@ describe('the campaignTrackerWeekly schedule', () => {
             input: {},
             manifest: {},
             shapeHash: 'tracker',
+            status: 'queued',
           },
         })
       },

@@ -484,5 +484,7 @@ function createMockCampaign(
     planEndedAt: null,
     outreachCreditCents: 0,
     legacyTrackerRunCreatedAt: null,
+    raceOpponentCollectionClaimedAt: null,
+    raceOpponentCollectionRunId: null,
   }
 }

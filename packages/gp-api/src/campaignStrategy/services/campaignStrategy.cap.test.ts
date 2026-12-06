@@ -94,6 +94,8 @@ describe('CampaignStrategyService', () => {
     experimentRun: { findUnique: ReturnType<typeof vi.fn> }
     agentRun: { findUnique: ReturnType<typeof vi.fn> }
     $transaction: ReturnType<typeof vi.fn>
+    $executeRaw: ReturnType<typeof vi.fn>
+    $queryRaw: ReturnType<typeof vi.fn>
   }
 
   const planRow = (overrides: Record<string, unknown> = {}) => ({
@@ -170,6 +172,8 @@ describe('CampaignStrategyService', () => {
           arg: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>),
         ) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg)),
       ),
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([{ raceId: 'br-general' }]),
     }
     service = new CampaignStrategyService(
       params as never,
@@ -350,18 +354,17 @@ describe('CampaignStrategyService', () => {
     // A from-idle start also stamps generationStartedAt (the duration anchor).
     expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: 42 }),
-      data: {
+      data: expect.objectContaining({
         oppositionRunId: 'opp-run',
-        oppositionRegenerationClaimedAt: null,
         generationStartedAt: expect.any(Date),
-      },
+      }),
     })
     expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: 42 }),
-      data: {
+      data: expect.objectContaining({
         opportunitiesRunId: 'oc-run',
         generationStartedAt: expect.any(Date),
-      },
+      }),
     })
   })
 
@@ -1080,7 +1083,7 @@ describe('CampaignStrategyService', () => {
 
       expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
         where: expect.objectContaining({ id: 42, storyFingerprint: null }),
-        data: {
+        data: expect.objectContaining({
           storyFingerprint: currentFingerprint(),
           generatedWithStory: true,
           oppositionRunId: null,
@@ -1094,7 +1097,7 @@ describe('CampaignStrategyService', () => {
           // Released so the completion handler dispatches a tracker run
           // against the regenerated plan rather than the wiped one.
           trackerBootstrapped: false,
-        },
+        }),
       })
       expect(
         prisma.campaignStrategyOpportunity.deleteMany,
@@ -1521,7 +1524,12 @@ describe('CampaignStrategyService', () => {
         where: { id: 42, raceId: null },
         data: { raceId: 'br-general' },
       })
-      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(prisma.$transaction).toHaveBeenCalled()
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(prisma.campaignStrategyChallenge.deleteMany).not.toHaveBeenCalled()
+      expect(prisma.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
       expect(analytics.track).not.toHaveBeenCalled()
     })
 

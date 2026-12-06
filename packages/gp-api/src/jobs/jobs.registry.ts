@@ -84,7 +84,6 @@ import { RunIdSchema } from '@/caseScout/schemas/caseScoutBucket.schema'
 import { CaseScoutDraftService } from '@/caseScout/services/caseScoutDraft.service'
 import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.service'
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
-import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import { AgentsService } from '@/agents/agents.service'
 
 // A judge sweep queues 42 runs for one suite. Keep room for that on the
@@ -356,7 +355,7 @@ export const JOBS = {
     concurrency: LEGACY_AGENT_RUN_MAX_CONCURRENT,
     maxConcurrent: LEGACY_AGENT_RUN_MAX_CONCURRENT,
   },
-  [AGENT_RUN_QUEUE]: {
+  agentRunCompat: {
     ...agentRunJob,
     concurrency: COMPAT_AGENT_RUN_MAX_CONCURRENT,
     maxConcurrent: COMPAT_AGENT_RUN_MAX_CONCURRENT,

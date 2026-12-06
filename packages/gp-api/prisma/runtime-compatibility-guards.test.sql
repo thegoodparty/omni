@@ -117,7 +117,7 @@ BEGIN
         VALUES ('compat-compliance-blocked', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), test_time);
         RAISE EXCEPTION 'Expected Peerly submission conflict';
     EXCEPTION WHEN raise_exception THEN
-        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup%';
+        ASSERT SQLERRM LIKE 'A Peerly submission is in progress%';
     END;
     UPDATE "tcr_compliance" SET "peerly_submission_started_at" = test_time - INTERVAL '6 minutes' WHERE "id" = 'compat-filing';
     INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "created_at", "updated_at")

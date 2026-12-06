@@ -90,7 +90,10 @@ const scheduleCandidates = async (
     electedOfficeId: office.id,
     runId: run.id,
     runCreatedAt: run.createdAt,
-    artifact: run.artifact,
+    // JSONB read back as text so both engines' artifacts take the same
+    // validation path below.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    artifact: run.artifact as Prisma.JsonValue,
   }))
   for (const run of published) {
     if (!run.artifactBucket || !run.artifactKey) continue

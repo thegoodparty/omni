@@ -41,10 +41,6 @@ DECLARE
     filing_id TEXT;
     identity_id TEXT;
 BEGIN
-    IF current_setting('app.compat_dispatch', true) = 'on' THEN
-        RETURN NEW;
-    END IF;
-
     IF TG_TABLE_NAME = 'agent_run' THEN
         run_type := NEW."agent_name";
         dispatch_owner := NEW."id";
@@ -53,6 +49,31 @@ BEGIN
         run_type := NEW."experiment_type";
         dispatch_owner := NEW."run_id";
         payload := NEW."params";
+    END IF;
+
+    -- This is the last line of defence against a Peerly submission that
+    -- starts after the application check but before the run insert. It must
+    -- run for compatibility/native writers too, not just old workers.
+    IF run_type = 'compliance_setup' THEN
+        filing_id := COALESCE(payload ->> 'tcrComplianceId', payload ->> 'tcr_compliance_id');
+        SELECT t."peerly_submission_started_at", t."peerly_identity_id"
+        INTO claimed_at, identity_id
+        FROM "tcr_compliance" t
+        JOIN "campaign" c ON c."id" = t."campaign_id"
+        WHERE c."organization_slug" = NEW."organization_slug"
+          AND CASE WHEN filing_id IS NOT NULL THEN t."id" = filing_id
+              ELSE c."id"::TEXT = COALESCE(payload ->> 'campaignId', payload ->> 'campaign_id')
+          END
+        FOR UPDATE OF t;
+
+        IF identity_id IS NULL
+            AND claimed_at >= (clock_timestamp() AT TIME ZONE 'UTC') - INTERVAL '5 minutes' THEN
+            RAISE EXCEPTION 'A Peerly submission is in progress. Wait for it to finish or retry after 5 minutes.';
+        END IF;
+    END IF;
+
+    IF current_setting('app.compat_dispatch', true) = 'on' THEN
+        RETURN NEW;
     END IF;
 
     IF run_type IN ('opposition_research', 'opportunities_and_challenges', 'race_opponent_collection') THEN
@@ -124,23 +145,6 @@ BEGIN
               AND er."created_at" >= coverage_since
         ) THEN
             RAISE EXCEPTION 'Compatibility dispatch rejected: campaign_tracker_tasks already covers organization %',
-                NEW."organization_slug";
-        END IF;
-    ELSIF run_type = 'compliance_setup' THEN
-        filing_id := COALESCE(payload ->> 'tcrComplianceId', payload ->> 'tcr_compliance_id');
-        SELECT t."peerly_submission_started_at", t."peerly_identity_id"
-        INTO claimed_at, identity_id
-        FROM "tcr_compliance" t
-        JOIN "campaign" c ON c."id" = t."campaign_id"
-        WHERE c."organization_slug" = NEW."organization_slug"
-          AND CASE WHEN filing_id IS NOT NULL THEN t."id" = filing_id
-              ELSE c."id"::TEXT = COALESCE(payload ->> 'campaignId', payload ->> 'campaign_id')
-          END
-        FOR UPDATE OF t;
-
-        IF identity_id IS NULL
-            AND claimed_at >= (clock_timestamp() AT TIME ZONE 'UTC') - INTERVAL '5 minutes' THEN
-            RAISE EXCEPTION 'Compatibility dispatch rejected: compliance_setup Peerly submission is in progress for organization %',
                 NEW."organization_slug";
         END IF;
     END IF;
