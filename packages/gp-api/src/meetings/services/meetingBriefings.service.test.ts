@@ -294,7 +294,26 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       { headers },
     )
     expect(first.status).toBe(200)
-    await seedScheduleForOrg(orgSlug)
+    await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: first.data.id as string,
+        artifact: {
+          status: 'found',
+          rrule: 'FREQ=DAILY',
+          time: '23:59',
+          timezone: 'America/Chicago',
+          duration_minutes: 120,
+          meeting_name: 'City Council',
+          location: 'Council Chambers',
+          sources: [],
+          generated_at: new Date().toISOString(),
+          human: 'Daily test schedule',
+          discovered_schedule_location: null,
+        },
+        sourceRunId: 'seed-schedule',
+        sourceRunCreatedAt: new Date(),
+      },
+    })
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
 
     const retry = await service.client.post(
