@@ -3031,11 +3031,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           claimTimestamp,
         )
       } else if (
-        (isPrismaError(err, 'P2002') &&
-          err.meta?.modelName === 'AgentRun' &&
-          err.meta.target === null) ||
-        (err instanceof Error &&
-          err.message.includes('Peerly submission is in progress'))
+        isPrismaError(err, 'P2002') &&
+        err.meta?.modelName === 'AgentRun' &&
+        err.meta.target === null
+      ) {
+        const message = err instanceof Error ? err.message : ''
+        if (message.includes('Peerly submission is in progress')) {
+          throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
+        }
+        throw new ConflictException(
+          'A Peerly submission is in progress or this campaign is not Pro. ' +
+            'Refresh compliance status and try again.',
+        )
+      } else if (
+        err instanceof Error &&
+        err.message.includes('Peerly submission is in progress')
       ) {
         throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
       }

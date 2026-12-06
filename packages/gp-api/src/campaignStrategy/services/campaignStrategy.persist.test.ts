@@ -345,6 +345,26 @@ it('only allows a permissive marker after an opposition artifact read fails', as
   expect((await planOf(campaign.id)).oppositionProvenancePersistedAt).toBeNull()
 })
 
+it('does not record the compat marker when a referenced artifact is missing', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  const campaign = await seedCampaign()
+  const run = await seedCompletedRun()
+  await seedPlan(campaign.id, {
+    oppositionRunId: run.runId,
+    oppositionPersistedAt: subDays(new Date(), 2),
+  })
+
+  await expect(
+    runDeployBackfills({
+      prisma: service.prisma,
+      read: vi.fn().mockResolvedValue(undefined),
+      lock: { acquire: vi.fn(), release: vi.fn() },
+      requireComplete: true,
+    }),
+  ).rejects.toThrow('Opposition artifact missing')
+  await expect(service.prisma.deployBackfill.count()).resolves.toBe(0)
+})
+
 it('does not record the compat marker if the last backfill fails', async () => {
   vi.stubEnv('GIT_SHA', 'compat-image')
   await seedCampaign()
