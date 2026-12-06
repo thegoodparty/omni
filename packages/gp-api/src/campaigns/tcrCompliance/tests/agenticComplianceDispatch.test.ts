@@ -1,6 +1,7 @@
 import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
@@ -15,7 +16,7 @@ import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.
 // rollback and a mocked `updateMany` decides its own winner
 // (docs/writing-tests.md § Atomicity, locks, and races). No workers here (no
 // `{ jobs: true }`), so a dispatched job stays queued where a test can see
-// whether it was rolled back, and a real `agentRun` worker can never pick it up
+// whether it was rolled back, and a real agent worker can never pick it up
 // and call a model.
 const service = useTestService()
 
@@ -101,7 +102,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+    SELECT data FROM pgboss.job WHERE name = ${AGENT_RUN_QUEUE}`
 
 // Postgres, not a test-only branch, decides the pointer write fails: the run,
 // its queued job and the pointer all roll back with it.
@@ -557,7 +558,8 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     await service.prisma.$executeRaw`
       INSERT INTO pgboss.job (name, data, start_after)
-      VALUES ('agentRun', ${JSON.stringify({ runId: successor.id })}::jsonb,
+      VALUES (${AGENT_RUN_QUEUE},
+        ${JSON.stringify({ runId: successor.id })}::jsonb,
         now() + interval '30 minutes')`
     await service.prisma.tcrCompliance.update({
       where: { id: record.id },

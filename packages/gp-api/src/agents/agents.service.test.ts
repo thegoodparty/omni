@@ -20,6 +20,7 @@ import { AgentMessageRole, AgentRunStatus, Prisma } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
 import { AgentModels } from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
 import { defineAgent } from './defineAgent'
@@ -190,7 +191,7 @@ describe('AgentsService', () => {
       const calls = scriptedModel()
       const agents = service.app.get(AgentsService)
       const { runId } = await agents.run('testAgent', input)
-      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+      service.app.get(JobsService).wakeWorkersForTest([AGENT_RUN_QUEUE])
       await vi.waitFor(
         async () => {
           const runs = await service.prisma.agentRun.findMany({
@@ -457,7 +458,7 @@ describe('AgentsService', () => {
       })
       const error = 'Failed to persist background agent messages (P2000)'
       expect(deadLetters).toEqual([
-        { name: 'agentRun', data: { runId }, error },
+        { name: AGENT_RUN_QUEUE, data: { runId }, error },
       ])
       expect(
         await service.prisma.agentRun.findUniqueOrThrow({
@@ -719,7 +720,7 @@ describe('AgentsService', () => {
       where: { id: runId },
       data: { status: AgentRunStatus.running, finishedAt: null },
     })
-    await service.app.get(JobsService).send('agentRun', { runId })
+    await service.app.get(JobsService).send(AGENT_RUN_QUEUE, { runId })
     await service.jobs.settle()
 
     expect(calls).toEqual([0, 1, 2])
@@ -816,7 +817,10 @@ describe('AgentsService', () => {
     })
 
     expect(deadLetters).toEqual([
-      expect.objectContaining({ name: 'agentRun', error: 'provider down' }),
+      expect.objectContaining({
+        name: AGENT_RUN_QUEUE,
+        error: 'provider down',
+      }),
     ])
     expect(
       await service.prisma.agentRun.findUniqueOrThrow({ where: { id: runId } }),
