@@ -170,8 +170,11 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     await service.prisma.experimentRun.delete({
       where: { runId: legacy.runId },
     })
+    const campaignStrategy = service.app.get(CampaignStrategyService) as unknown as {
+      raceContext: RaceContextService
+    }
     const context = stub(
-      vi.spyOn(service.app.get(RaceContextService), 'getStrategyContext'),
+      vi.spyOn(campaignStrategy.raceContext, 'getStrategyContext'),
     )
     context.mockResolvedValue({ candidate_count: 3 } as never)
     stub(
