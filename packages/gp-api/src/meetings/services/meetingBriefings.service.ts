@@ -46,6 +46,7 @@ import { isTestUser } from '@/users/util/users.util'
 import {
   type MeetingScheduleOutput,
   type StoredMeetingSchedule,
+  isUsableFoundSchedule,
   StoredMeetingScheduleSchema,
   toMeetingSchedule,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
@@ -742,7 +743,10 @@ export class MeetingBriefingsService extends createPrismaBase(
   ): Promise<MeetingPlan | null> {
     const schedule =
       knownSchedule ?? (await this.loadLatestScheduleForOrg(organizationSlug))
-    const found = schedule?.status === 'found' ? schedule : null
+    const found =
+      schedule?.status === 'found' && isUsableFoundSchedule(schedule)
+        ? schedule
+        : null
     const stated = await this.statedFirstMeetings.forOffice(electedOfficeId)
     if (!found && !stated) {
       this.logger.info(
@@ -1716,13 +1720,27 @@ export class MeetingBriefingsService extends createPrismaBase(
       const slotKey = uploadRowKey(electedOfficeId, dateString)
       const held = await tx.meetingBriefing.findUnique({
         where: { electedOfficeId_meetingDate: slotKey },
-        select: { agentRunId: true, sourceRunCreatedAt: true },
+        select: {
+          experimentRunId: true,
+          agentRunId: true,
+          sourceRunCreatedAt: true,
+          experimentRun: { select: { createdAt: true } },
+          agentRun: { select: { createdAt: true } },
+        },
       })
       if (held && held.agentRunId === provenance.agentRunId) return 'retry'
-      if (
-        held?.sourceRunCreatedAt &&
-        isBefore(run.createdAt, held.sourceRunCreatedAt)
-      ) {
+      // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout
+      // has no sourceRunCreatedAt. Order it by the run it names so a late run
+      // cannot take the slot first-come-first-served. Removed with the PMF
+      // tables, once no row can be missing the column.
+      const heldSince =
+        held === null
+          ? null
+          : (held.sourceRunCreatedAt ??
+            held.experimentRun?.createdAt ??
+            held.agentRun?.createdAt ??
+            null)
+      if (held && heldSince && isBefore(run.createdAt, heldSince)) {
         return 'lost_slot'
       }
 

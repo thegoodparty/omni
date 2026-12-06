@@ -687,10 +687,12 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
     expect(row?.sourceRunCreatedAt).toEqual(briefingRun.createdAt)
   })
 
-  it('replaces a row that carries no sourceRunCreatedAt', async () => {
-    // The column is what orders a slot. A row without one cannot claim to be
-    // newer than any run, so the next briefing to land takes the slot rather
-    // than being refused by a comparison it never entered.
+  it('orders a row with no sourceRunCreatedAt by the run it names', async () => {
+    // TEMPORARY (rolling deploy): a row an old pod wrote during the rollout has
+    // no sourceRunCreatedAt, and the migration only backfilled the rows that
+    // existed when it ran. Ordering from the joined run's createdAt keeps the
+    // slot from becoming first-come-first-served. The fallback goes with the
+    // PMF tables.
     const orgSlug = `eo-null-source-${Date.now()}`
     await service.prisma.organization.create({
       data: { slug: orgSlug, ownerId: service.user.id },
@@ -749,8 +751,9 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
       },
     })
     expect(after.id).toBe(heldRow.id)
-    expect(after.agentRunId).toBe(lateRun.id)
-    expect(after.artifact?.meeting_name).toBe('Village Board')
+    expect(after.experimentRunId).toBe(held.runId)
+    expect(after.agentRunId).toBeNull()
+    expect(after.artifact?.meeting_name).not.toBe('Village Board')
   })
 
   it('replaces a native row with a newer run, moving the provenance with it', async () => {
@@ -1712,6 +1715,29 @@ describe('the meetingBriefingsDaily schedule', () => {
           meetingDate: '2027-01-12',
           meetingTime: '18:30',
           meetingTimezone: 'America/New_York',
+        }),
+      ])
+    })
+
+    it('briefs the stated first meeting when the stored schedule is unusable', async () => {
+      const orgSlug = `eo-cron-broken-schedule-${Date.now()}`
+      const office = await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'Mars/Olympus_Mons',
+      })
+      await service.prisma.statedFirstMeeting.create({
+        data: {
+          electedOfficeId: office.id,
+          meetingDate: new Date('2027-01-07'),
+          meetingTime: '19:00',
+        },
+      })
+
+      expect(await runDailyJobOn('2027-01-04')).toEqual([
+        expect.objectContaining({
+          meetingDate: '2027-01-07',
+          meetingTime: '19:00',
         }),
       ])
     })
