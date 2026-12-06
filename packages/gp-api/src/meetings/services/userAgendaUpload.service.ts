@@ -296,6 +296,8 @@ export class UserAgendaUploadService extends createPrismaBase(
       experimentRunId: null,
       agentRunId: null,
       refusalReason: null,
+      publishedAt: null,
+      publishedMeetingDate: null,
     }
   }
 
@@ -321,6 +323,7 @@ export class UserAgendaUploadService extends createPrismaBase(
         agentRunId: true,
         submissionId: true,
         refusalReason: true,
+        publishedAt: true,
         agentRun: { select: { status: true, organizationSlug: true } },
       },
     })
@@ -333,15 +336,7 @@ export class UserAgendaUploadService extends createPrismaBase(
     for (const row of rows) {
       const date = row.meetingDate.toISOString().slice(0, 10)
       if (row.agentRunId === null && row.experimentRunId !== null) {
-        const { experimentRunId, refusalReason } = row
-        set(
-          date,
-          ...(await this.legacyRowStatus(
-            electedOfficeId,
-            experimentRunId,
-            refusalReason,
-          )),
-        )
+        set(date, ...this.legacyRowStatus(row))
         continue
       }
       let runStatus = row.agentRun?.status
@@ -395,16 +390,11 @@ export class UserAgendaUploadService extends createPrismaBase(
   // is not a live signal, so the row is settled from the product's side: a
   // refusal is terminal, and only a briefing produced by this run counts as
   // success. The artifact can have a different date than the upload.
-  private async legacyRowStatus(
-    electedOfficeId: string,
-    experimentRunId: string,
-    refusalReason: string | null,
-  ): Promise<[UserAgendaStatus, string | null]> {
-    if (refusalReason) return ['rejected', refusalReason]
-    const published = await this.client.meetingBriefing.findFirst({
-      where: { electedOfficeId, experimentRunId, agentRunId: null },
-      select: { id: true },
-    })
-    return published ? ['completed', null] : ['failed', null]
+  private legacyRowStatus(row: {
+    refusalReason: string | null
+    publishedAt: Date | null
+  }): [UserAgendaStatus, string | null] {
+    if (row.refusalReason) return ['rejected', row.refusalReason]
+    return row.publishedAt ? ['completed', null] : ['failed', null]
   }
 }

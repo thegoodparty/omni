@@ -1735,8 +1735,7 @@ export class MeetingBriefingsService extends createPrismaBase(
       await tx.meetingBriefing.upsert({
         where: { electedOfficeId_meetingDate: slotKey },
         create: {
-          electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
+          ...slotKey,
           meetingTime,
           meetingTimezone,
           ...provenance,
@@ -1754,6 +1753,18 @@ export class MeetingBriefingsService extends createPrismaBase(
           sourceRunCreatedAt,
         },
       })
+      if (submissionId !== null) {
+        await tx.userAgendaUpload.updateMany({
+          where: {
+            ...uploadRowKey(electedOfficeId, targetDateFor(run, dateString)),
+            submissionId,
+          },
+          data: {
+            publishedAt: new Date(),
+            publishedMeetingDate: slotKey.meetingDate,
+          },
+        })
+      }
       return 'written'
     })
   }

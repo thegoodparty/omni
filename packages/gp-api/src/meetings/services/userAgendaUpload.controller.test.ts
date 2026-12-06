@@ -336,6 +336,18 @@ describe('POST /v1/meetings/:date/briefing/agenda — UPLOAD source', () => {
       orgHeader(orgSlug),
     )
     expect(first.status).toBe(201)
+    await service.prisma.userAgendaUpload.update({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: parseIsoDateAsUTC('2026-07-15'),
+        },
+      },
+      data: {
+        publishedAt: new Date(),
+        publishedMeetingDate: parseIsoDateAsUTC('2026-07-16'),
+      },
+    })
 
     const second = await service.client.post(
       '/v1/meetings/2026-07-15/briefing/agenda',
@@ -352,8 +364,12 @@ describe('POST /v1/meetings/:date/briefing/agenda — UPLOAD source', () => {
     expect(rows[0]?.uploadKey).toBe(
       `agendas/${eo.id}/2026-07-15/${secondId}.pdf`,
     )
-    expect(rows[0]?.agentRunId).toBe(second.data.runId)
-    expect(rows[0]?.experimentRunId).toBeNull()
+    expect(rows[0]).toMatchObject({
+      agentRunId: second.data.runId,
+      experimentRunId: null,
+      publishedAt: null,
+      publishedMeetingDate: null,
+    })
   })
 })
 
@@ -520,9 +536,26 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
   })
 
   it.each([
-    ['a failed replacement with an older briefing in its slot', false],
-    ['a successful publication with a shifted artifact date', true],
-  ])('checks legacy publication provenance for %s', async (_, published) => {
+    {
+      scenario: 'an unpublished replacement with an older briefing in its slot',
+      published: false,
+      refusalReason: null,
+      status: 'failed',
+    },
+    {
+      scenario: 'a publication with a shifted artifact date',
+      published: true,
+      refusalReason: null,
+      status: 'completed',
+    },
+    {
+      scenario: 'a refusal even when publication evidence exists',
+      published: true,
+      refusalReason: 'no_briefing:awaiting_agenda',
+      status: 'rejected',
+    },
+  ])('reports $status for $scenario', async (testCase) => {
+    const { published, refusalReason, status } = testCase
     const orgSlug = 'gm-legacy-provenance'
     const eo = await seedOrgAndElectedOffice(orgSlug)
     const selectedDate = formatInTimeZone(
@@ -542,12 +575,10 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       data: {
         organizationSlug: orgSlug,
         experimentType: 'meeting_briefing',
-        status: published
-          ? ExperimentRunStatus.COMPLETED
-          : ExperimentRunStatus.FAILED,
+        status: ExperimentRunStatus.COMPLETED,
       },
     })
-    await service.prisma.meetingBriefing.create({
+    const briefing = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eo.id,
         meetingDate: published ? addDays(meetingDate, 1) : meetingDate,
@@ -564,6 +595,9 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         sourceUrl: 'https://example.gov/agendas/replacement.pdf',
         uploadedByUserId: service.user.id,
         experimentRunId: replacement.runId,
+        publishedAt: published ? briefing.updatedAt : null,
+        publishedMeetingDate: published ? briefing.meetingDate : null,
+        refusalReason,
       },
     })
 
@@ -572,7 +606,10 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     const meeting = result.data.meetings.find(
       (m: { meetingDate: string }) => m.meetingDate === selectedDate,
     )
-    expect(meeting?.userAgendaStatus).toBe(published ? 'completed' : 'failed')
+    expect(meeting).toMatchObject({
+      userAgendaStatus: status,
+      userAgendaReason: refusalReason,
+    })
   })
 
   it('surfaces rejected with the reason when gp-api declined the finished run', async () => {
