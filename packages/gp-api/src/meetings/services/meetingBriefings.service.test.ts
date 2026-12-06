@@ -329,10 +329,14 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       )
       expect(first.status).toBe(200)
       expect(dispatchSpy).not.toHaveBeenCalled()
+      const office = await service.prisma.electedOffice.findUniqueOrThrow({
+        where: { id: first.data.id as string },
+        select: { organizationSlug: true },
+      })
       const run = runStatus
         ? await service.prisma.agentRun.create({
             data: {
-              organizationSlug: orgSlug,
+              organizationSlug: office.organizationSlug,
               agentName: 'meeting_schedule',
               status: runStatus,
               manifest: {},

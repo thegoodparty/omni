@@ -47,8 +47,8 @@ import {
   type MeetingScheduleOutput,
   type StoredMeetingSchedule,
   isUsableFoundSchedule,
+  StoredMeetingScheduleSchema,
   toMeetingSchedule,
-  UsableStoredMeetingScheduleSchema,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
 import { StatedFirstMeetingService } from './statedFirstMeeting.service'
@@ -352,11 +352,11 @@ export class MeetingBriefingsService extends createPrismaBase(
     })
     if (!row) return null
 
-    const parsed = UsableStoredMeetingScheduleSchema.safeParse(row.artifact)
+    const parsed = StoredMeetingScheduleSchema.safeParse(row.artifact)
     if (!parsed.success) {
       this.logger.error(
         { organizationSlug },
-        'meeting_schedule row artifact is not a usable schedule',
+        'meeting_schedule row artifact is not a schedule',
       )
       return null
     }
@@ -437,11 +437,17 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
 
     // The elected-office create returns the existing row on retry / concurrent
-    // race and re-invokes this hook. A dispatch is not idempotent, so skip
-    // when the office already has a usable result or an active run. A
-    // completed run without a usable result must not block rediscovery.
+    // race and re-invokes this hook. A dispatch is not idempotent, so skip when
+    // the office already has a usable result or an active run. A completed run
+    // whose stored result is unusable must not block rediscovery.
+    const schedule = await this.loadLatestScheduleForOrg(
+      electedOffice.organizationSlug,
+    )
+    const hasUsableSchedule =
+      schedule?.status === 'not_found' ||
+      (schedule?.status === 'found' && isUsableFoundSchedule(schedule))
     if (
-      (await this.loadLatestScheduleForOrg(electedOffice.organizationSlug)) ||
+      hasUsableSchedule ||
       (await this.existingScheduleRunForOrg(electedOffice.organizationSlug))
     ) {
       this.logger.info(

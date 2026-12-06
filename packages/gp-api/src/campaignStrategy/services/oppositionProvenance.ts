@@ -1,4 +1,4 @@
-import type { CampaignStrategy, Prisma, PrismaClient } from '@/generated/prisma'
+import type { CampaignStrategy, PrismaClient } from '@/generated/prisma'
 import { z } from 'zod'
 import type { Opponent } from '../schemas/strategicLandscape.schema'
 
@@ -21,11 +21,12 @@ type OppositionState = Pick<
 export const recoverOppositionProvenance = async (
   prisma: PrismaClient,
   plan: OppositionState,
-  input: Prisma.JsonValue | undefined,
+  input: unknown,
   opponents: Opponent[] | null,
 ): Promise<void> => {
   const parsed = RosterInput.safeParse(input)
   if (!parsed.success || !plan.oppositionPersistedAt) return
+  const persistedAt = plan.oppositionPersistedAt
   const count =
     parsed.data.campaignStrategyContext?.candidateCount ??
     parsed.data.campaign_strategy_context?.candidate_count
@@ -36,12 +37,12 @@ export const recoverOppositionProvenance = async (
       where: {
         id: plan.id,
         oppositionRunId: plan.oppositionRunId,
-        oppositionPersistedAt: plan.oppositionPersistedAt,
+        oppositionPersistedAt: persistedAt,
         oppositionProvenancePersistedAt: plan.oppositionProvenancePersistedAt,
       },
       data: {
         oppositionCandidateCount: count,
-        oppositionProvenancePersistedAt: plan.oppositionPersistedAt,
+        oppositionProvenancePersistedAt: persistedAt,
       },
     })
     if (claimed.count === 0 || !opponents?.length) return
@@ -49,7 +50,7 @@ export const recoverOppositionProvenance = async (
     const matches = await tx.campaignStrategyOpponent.findMany({
       where: {
         campaignStrategyId: plan.id,
-        createdAt: { lte: plan.oppositionPersistedAt },
+        createdAt: { lte: persistedAt },
         ballotpediaUrl: null,
         websiteUrl: null,
         // The old manual writer could advance the plan's persist timestamp.

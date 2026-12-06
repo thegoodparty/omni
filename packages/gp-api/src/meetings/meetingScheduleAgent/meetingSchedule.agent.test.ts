@@ -450,10 +450,12 @@ describe('the schedule the product serves', () => {
     expect(getFile).not.toHaveBeenCalled()
   })
 
-  it('does not serve a found schedule whose recurrence cannot be parsed', async () => {
+  it('keeps a stored recurrence that cannot be parsed out of the usable set', async () => {
     await seedScheduleRow({ ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=INVALID' })
 
-    expect(await load()).toBeNull()
+    const schedule = await load()
+    expect(schedule).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=INVALID' })
+    expect(isUsableFoundSchedule(schedule!)).toBe(false)
   })
 
   it('serves a stored not_found result as terminal', async () => {
