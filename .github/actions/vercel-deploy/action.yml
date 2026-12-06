@@ -85,6 +85,7 @@ runs:
         ALIAS_DOMAIN: ${{ inputs.alias-domain }}
         API_BASE: ${{ inputs.api-base }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        GP_PREVIEW_BUILD: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
         # next build peaks near Node's default ~4GB heap and OOMs
         # intermittently on the 16GB runners (first seen 2026-06-12, exit
         # 134 in `vercel build`). The cap is per process and NODE_OPTIONS

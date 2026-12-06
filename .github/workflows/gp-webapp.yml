@@ -234,6 +234,15 @@ jobs:
             echo "alias=dev.goodparty.org" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            gp-webapp-next-cache-v1-${{ runner.os }}-
+
       - name: Deploy to Vercel
         id: vercel
         uses: ./.github/actions/vercel-deploy
@@ -246,6 +255,16 @@ jobs:
           alias-domain: ${{ steps.ctx.outputs.alias }}
           preview-name: gp-webapp
           api-base: ${{ steps.ctx.outputs.api_base }}
+
+      - name: Save Next build cache
+        if: >-
+          success()
+          && steps.next-cache.outputs.cache-hit != 'true'
+          && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
   # Run the Playwright suite against the freshly deployed preview, sharded
   # across runners to cut wall-clock. Three jobs:
