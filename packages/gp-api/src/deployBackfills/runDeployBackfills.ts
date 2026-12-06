@@ -1,3 +1,7 @@
+import {
+  type GetQueueAttributesCommandOutput,
+  QueueAttributeName,
+} from '@aws-sdk/client-sqs'
 import { ExperimentRunStatus, type PrismaClient } from '@/generated/prisma'
 import { backfillCampaignOpposition } from '@/campaignStrategy/deploy/campaignOppositionBackfill'
 import {
@@ -9,13 +13,26 @@ import {
 
 export const MEETING_SCHEDULE_BACKFILL = '2026-12-05-meeting-schedule'
 
+export const PMF_INBOX_ATTRIBUTES = [
+  QueueAttributeName.ApproximateNumberOfMessages,
+  QueueAttributeName.ApproximateNumberOfMessagesNotVisible,
+  QueueAttributeName.ApproximateNumberOfMessagesDelayed,
+] as const
+
+type InboxAttributeReader = () => Promise<
+  GetQueueAttributesCommandOutput['Attributes']
+>
+
 export const deployBackfillName = (
   imageTag: string,
   mode: 'legacy' | 'permissive' | 'strict',
 ): string =>
   `${MEETING_SCHEDULE_BACKFILL}:${imageTag}${mode === 'legacy' ? '' : `:${mode}`}`
 
-const assertPmfDrained = async (prisma: PrismaClient): Promise<void> => {
+const assertPmfDrained = async (
+  prisma: PrismaClient,
+  readInboxAttributes: InboxAttributeReader,
+): Promise<void> => {
   const active = await prisma.experimentRun.findFirst({
     where: {
       status: {
@@ -33,6 +50,33 @@ const assertPmfDrained = async (prisma: PrismaClient): Promise<void> => {
       `PMF is not drained: experiment_run ${active.runId} is ${active.status}`,
     )
   }
+
+  const attributes = await readInboxAttributes()
+  for (const attribute of PMF_INBOX_ATTRIBUTES) {
+    const count = attributes?.[attribute]
+    if (count === undefined) {
+      throw new Error(`Cannot verify PMF inbox drain: SQS omitted ${attribute}`)
+    }
+    if (count !== '0') {
+      throw new Error(
+        `PMF is not drained: gp-api SQS inbox reports ${attribute}=${count}`,
+      )
+    }
+  }
+
+  // The inbox consumer inserts the job before acknowledging the message.
+  const [job] = await prisma.$queryRaw<Array<{ id: string; state: string }>>`
+    SELECT id::text, state::text
+    FROM pgboss.job
+    WHERE name = 'agentExperimentResult'
+      AND state IN ('created', 'retry', 'active', 'failed')
+    LIMIT 1
+  `
+  if (job) {
+    throw new Error(
+      `PMF is not drained: pg-boss agentExperimentResult job ${job.id} is ${job.state}`,
+    )
+  }
 }
 
 export type DeployBackfillLock = {
@@ -48,6 +92,7 @@ export type DeployBackfillLock = {
 export const runDeployBackfills = async ({
   prisma,
   read,
+  readInboxAttributes,
   lock,
   migrate,
   imageTag,
@@ -56,6 +101,7 @@ export const runDeployBackfills = async ({
 }: {
   prisma: PrismaClient
   read: ArtifactReader
+  readInboxAttributes: InboxAttributeReader
   lock: DeployBackfillLock
   migrate: () => void
   imageTag: string
@@ -88,15 +134,15 @@ export const runDeployBackfills = async ({
           `No successful backfill marker for serving image ${previousImageTag}; deploy and backfill the compatibility release first`,
         )
       }
-      await assertPmfDrained(prisma)
+      await assertPmfDrained(prisma, readInboxAttributes)
     }
 
     migrate()
     const applied = await prisma.deployBackfill.findUnique({
       where: { name: backfillName },
     })
+    if (requireComplete) await assertPmfDrained(prisma, readInboxAttributes)
     if (applied) {
-      if (requireComplete) await assertPmfDrained(prisma)
       process.stdout.write(
         `[deploy-backfills] ${backfillName} already applied at ${applied.appliedAt.toISOString()}\n`,
       )
@@ -126,7 +172,7 @@ export const runDeployBackfills = async ({
     }
 
     await backfillCampaignOpposition(prisma, read)
-    if (requireComplete) await assertPmfDrained(prisma)
+    if (requireComplete) await assertPmfDrained(prisma, readInboxAttributes)
     await prisma.deployBackfill.create({
       data: { name: backfillName },
     })

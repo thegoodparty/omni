@@ -280,52 +280,89 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
-  it('does not redispatch on create retry when only the product schedule exists', async () => {
-    const orgSlug = 'eo-dedup-product-schedule'
-    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-dedup' })
-    const headers = { 'x-organization-slug': orgSlug }
-    const dispatchSpy = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run' })
+  const usableSchedule = {
+    status: 'found',
+    rrule: 'FREQ=DAILY',
+    time: '23:59',
+    timezone: 'America/Chicago',
+  }
+  const unusableSchedule = {
+    ...usableSchedule,
+    rrule: 'FREQ=WEEKLY;BYDAY=INVALID',
+  }
 
-    const first = await service.client.post(
-      '/v1/elected-office',
-      FINISHED_OFFICE,
-      { headers },
-    )
-    expect(first.status).toBe(200)
-    await service.prisma.meetingSchedule.create({
-      data: {
-        electedOfficeId: first.data.id as string,
-        artifact: {
-          status: 'found',
-          rrule: 'FREQ=DAILY',
-          time: '23:59',
-          timezone: 'America/Chicago',
-          duration_minutes: 120,
-          meeting_name: 'City Council',
-          location: 'Council Chambers',
-          sources: [],
-          generated_at: new Date().toISOString(),
-          human: 'Daily test schedule',
-          discovered_schedule_location: null,
+  it.each([
+    ['a usable schedule', usableSchedule, null, false],
+    ['a not_found result', { status: 'not_found' }, null, false],
+    [
+      'an unusable schedule and a completed run',
+      unusableSchedule,
+      AgentRunStatus.completed,
+      true,
+    ],
+    [
+      'an unusable schedule and a queued run',
+      unusableSchedule,
+      AgentRunStatus.queued,
+      false,
+    ],
+    [
+      'an unusable schedule and a running run',
+      unusableSchedule,
+      AgentRunStatus.running,
+      false,
+    ],
+  ] as const)(
+    'on create retry with %s, applies the schedule dedupe',
+    async (_, artifact, runStatus, shouldDispatch) => {
+      const orgSlug = 'eo-dedup-product-schedule'
+      await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-dedup' })
+      const headers = { 'x-organization-slug': orgSlug }
+      const dispatchSpy = vi
+        .spyOn(service.app.get(AgentsService), 'run')
+        .mockResolvedValue({ runId: 'agent-run' })
+
+      const first = await service.client.post(
+        '/v1/elected-office',
+        FINISHED_OFFICE,
+        { headers },
+      )
+      expect(first.status).toBe(200)
+      expect(dispatchSpy).not.toHaveBeenCalled()
+      const run = runStatus
+        ? await service.prisma.agentRun.create({
+            data: {
+              organizationSlug: orgSlug,
+              agentName: 'meeting_schedule',
+              status: runStatus,
+              manifest: {},
+              shapeHash: 'fixture',
+              input: { organizationSlug: orgSlug },
+              ...(runStatus === AgentRunStatus.completed ? { artifact } : {}),
+            },
+          })
+        : null
+      await service.prisma.meetingSchedule.create({
+        data: {
+          electedOfficeId: first.data.id as string,
+          artifact,
+          sourceRunId: run?.id ?? 'seed-schedule',
+          sourceRunCreatedAt: run?.createdAt ?? new Date(),
         },
-        sourceRunId: 'seed-schedule',
-        sourceRunCreatedAt: new Date(),
-      },
-    })
-    mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
+      })
+      mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
 
-    const retry = await service.client.post(
-      '/v1/elected-office',
-      FINISHED_OFFICE,
-      { headers },
-    )
+      const retry = await service.client.post(
+        '/v1/elected-office',
+        FINISHED_OFFICE,
+        { headers },
+      )
 
-    expect(retry.status).toBe(200)
-    expect(retry.data.id).toBe(first.data.id)
-    expect(dispatchSpy).not.toHaveBeenCalled()
-  })
+      expect(retry.status).toBe(200)
+      expect(retry.data.id).toBe(first.data.id)
+      expect(dispatchSpy).toHaveBeenCalledTimes(shouldDispatch ? 1 : 0)
+    },
+  )
 
   it('skips schedule dispatch when a QUEUED schedule run already exists for the org', async () => {
     const suffix = Date.now()
@@ -365,9 +402,8 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
-  // A run is what the dedupe reads, so an office whose schedule run already
-  // completed does not get a second paid one.
-  it('skips schedule dispatch when the org already has a schedule run', async () => {
+  // A completed run without product content may predate the schedule row.
+  it('re-dispatches when the only existing run completed without a schedule row', async () => {
     const suffix = Date.now()
     const owner = await service.prisma.user.create({
       data: {
@@ -412,12 +448,11 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       .get(MeetingBriefingsService)
       .onElectedOfficeCreated(electedOffice)
 
-    expect(dispatchSpy).not.toHaveBeenCalled()
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
   })
 
-  // Control for the test above: the same setup with the schedule removed does
-  // dispatch, so the assertions there can fail. Without this, a gate-less
-  // implementation would pass the dedup test by never resolving a context.
+  // A new office without a product result or an in-flight run can dispatch
+  // as soon as its context is available.
   it('dispatches the same office when no schedule exists to dedupe on', async () => {
     const suffix = Date.now()
     const owner = await service.prisma.user.create({

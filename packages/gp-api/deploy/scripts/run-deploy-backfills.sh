@@ -39,12 +39,12 @@ SERVICE_JSON="$(aws ecs describe-services \
   --output json)"
 # The configured revision can be ahead of what is serving after a stalled deploy.
 SERVING_TASK_DEFINITION="$(jq -r '
-  [.deployments[]? | select(.runningCount > 0)]
-  | select(length == 1 and .[0].rolloutState == "COMPLETED")
+  (.deployments // [])
+  | select(length == 1 and .[0].rolloutState == "COMPLETED" and .[0].runningCount > 0)
   | .[0].taskDefinition // empty
 ' <<<"$SERVICE_JSON")"
 if [ "$REQUIRE_COMPLETE" = "true" ] && [ -z "$SERVING_TASK_DEFINITION" ]; then
-  echo "Cannot identify one completed, serving deployment for $CLUSTER/$SERVICE" >&2
+  echo "$CLUSTER/$SERVICE must have exactly one COMPLETED deployment with running tasks" >&2
   exit 1
 fi
 TASK_DEFINITION="${SERVING_TASK_DEFINITION:-$(jq -r '.taskDefinition' <<<"$SERVICE_JSON")}"

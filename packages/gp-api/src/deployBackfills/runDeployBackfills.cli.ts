@@ -1,10 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { GetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs'
 import { Client } from 'pg'
 import { PrismaClient } from '../generated/prisma'
 import { ArtifactReadError } from '../meetings/deploy/meetingScheduleBackfill'
+import { queueConfig } from '../queue/queue.config'
 import {
   type DeployBackfillLock,
+  PMF_INBOX_ATTRIBUTES,
   runDeployBackfills,
 } from './runDeployBackfills'
 
@@ -46,6 +49,7 @@ const main = async (): Promise<void> => {
   }
 
   const prisma = new PrismaClient()
+  const sqs = new SQSClient({ region: queueConfig.region })
   const lockClient = new Client({
     connectionString: process.env.DATABASE_URL,
   })
@@ -67,6 +71,20 @@ const main = async (): Promise<void> => {
     await runDeployBackfills({
       prisma,
       read: s3Read(new S3Client({})),
+      readInboxAttributes: async () => {
+        if (!queueConfig.name || !process.env.SQS_QUEUE_BASE_URL) {
+          throw new Error(
+            'Cannot verify PMF inbox drain: SQS queue not configured',
+          )
+        }
+        const { Attributes } = await sqs.send(
+          new GetQueueAttributesCommand({
+            QueueUrl: queueConfig.queueUrl,
+            AttributeNames: [...PMF_INBOX_ATTRIBUTES],
+          }),
+        )
+        return Attributes
+      },
       lock,
       // The service entrypoint repeats this as a no-op. Strict mode must
       // check the prior release and drain before any runtime migration runs.

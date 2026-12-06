@@ -70,7 +70,6 @@ serving_tag=0123456789abcdef0123456789abcdef01234567
 cat >"$tmp/service.json" <<'JSON'
 {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258",
  "deployments":[
-   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258","rolloutState":"IN_PROGRESS","runningCount":0},
    {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257","rolloutState":"COMPLETED","runningCount":4}
  ],
  "networkConfiguration":{"awsvpcConfiguration":{"subnets":["subnet-a","subnet-b"],"securityGroups":["sg-1"],"assignPublicIp":"DISABLED"}}}
@@ -193,21 +192,30 @@ fi
 grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
   fail "the temporary task definition was not deregistered after failure"
 
-jq '.deployments[0].runningCount = 1' "$tmp/service.json" >"$tmp/overlap.json"
-mv "$tmp/overlap.json" "$tmp/service.json"
-rm -f "$reg" "$tmp/run-task.args"
-if DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
-  bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
-  fail "the strict runner accepted overlapping deployments"
-fi
-if [ -f "$reg" ] || [ -f "$tmp/run-task.args" ]; then
-  fail "the strict runner launched a task without a single serving deployment"
-fi
+cp "$tmp/service.json" "$tmp/steady.json"
+for deployments in \
+  '.deployments[0].rolloutState = "IN_PROGRESS"' \
+  '.deployments[0].runningCount = 0' \
+  '.deployments += [{taskDefinition: .taskDefinition, rolloutState: "IN_PROGRESS", runningCount: 1}]' \
+  '.deployments += [{taskDefinition: .taskDefinition, rolloutState: "IN_PROGRESS", runningCount: 0}]'; do
+  jq "$deployments" "$tmp/steady.json" >"$tmp/service.json"
+  rm -f "$reg" "$tmp/run-task.args"
+  if DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
+    bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+    fail "the strict runner accepted $deployments"
+  fi
+  if [ -f "$reg" ] || [ -f "$tmp/run-task.args" ]; then
+    fail "the strict runner launched a task without a single completed, serving deployment"
+  fi
+done
 
 if ! DEPLOY_BACKFILL_REQUIRE_COMPLETE='' \
   bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
   fail "the permissive runner did not fall back to the configured task definition"
 fi
+grep -qF -- "--task-definition arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258" \
+  "$tmp/describe-definition.args" 2>/dev/null ||
+  fail "the permissive runner did not copy the configured revision"
 jq -e '.containerDefinitions[0].environment == [
   {name: "NODE_ENV", value: "production"},
   {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: "false"},

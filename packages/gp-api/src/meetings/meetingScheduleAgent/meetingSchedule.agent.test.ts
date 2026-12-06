@@ -327,20 +327,13 @@ describe('meeting_schedule on gp-api agents', () => {
     ).toHaveLength(0)
   })
 
-  it('started no run the second time a schedule already exists for the org', async () => {
+  it('starts no run the second time a schedule already exists for the org', async () => {
     // Automation on, so the duplicate-run guard is the only thing between this
     // hook and a second run.
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
-    await service.prisma.agentRun.create({
-      data: {
-        agentName: 'meeting_schedule',
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.completed,
-        manifest: {},
-        shapeHash: 'a-shape',
-        input: { organizationSlug: orgSlug },
-      },
-    })
+    scriptedModel()
+    await dispatchSchedule()
+    await service.jobs.settle()
 
     await service.app
       .get(MeetingBriefingsService)
@@ -408,6 +401,7 @@ describe('the stored schedule shape', () => {
     for (const broken of [
       { ...FOUND, rrule: '' },
       { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=INVALID' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
       { ...FOUND, timezone: 'Mars/Olympus_Mons' },
@@ -427,11 +421,11 @@ describe('the schedule the product serves', () => {
   const load = () =>
     service.app.get(MeetingBriefingsService).loadLatestScheduleForOrg(orgSlug)
 
-  const seedScheduleRow = async () => {
+  const seedScheduleRow = async (artifact = FOUND) => {
     await service.prisma.meetingSchedule.create({
       data: {
         electedOfficeId: electedOffice.id,
-        artifact: FOUND,
+        artifact,
         sourceRunId: 'a-run-that-no-longer-exists',
         sourceRunCreatedAt: new Date(),
       },
@@ -454,6 +448,18 @@ describe('the schedule the product serves', () => {
     expect(experimentRunRead).not.toHaveBeenCalled()
     expect(agentRunRead).not.toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('does not serve a found schedule whose recurrence cannot be parsed', async () => {
+    await seedScheduleRow({ ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=INVALID' })
+
+    expect(await load()).toBeNull()
+  })
+
+  it('serves a stored not_found result as terminal', async () => {
+    await seedScheduleRow({ ...FOUND, status: 'not_found', rrule: '' })
+
+    expect(await load()).toMatchObject({ status: 'not_found' })
   })
 
   // The row names the run that wrote it, and the run goes away with the engine

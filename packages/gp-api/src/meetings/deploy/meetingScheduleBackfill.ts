@@ -8,7 +8,7 @@ import {
 } from '@/generated/prisma'
 import {
   type StoredMeetingSchedule,
-  StoredMeetingScheduleSchema,
+  UsableStoredMeetingScheduleSchema,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
 
 const SCHEDULE_AGENT = 'meeting_schedule'
@@ -175,7 +175,9 @@ export const runMeetingScheduleBackfill = async (
         updatedAt: true,
       },
     })
-    const current = StoredMeetingScheduleSchema.safeParse(existing?.artifact)
+    const current = UsableStoredMeetingScheduleSchema.safeParse(
+      existing?.artifact,
+    )
     const candidates = await scheduleCandidates(prisma, office)
 
     // The newest artifact is what should win, but an unreadable one is no
@@ -196,7 +198,7 @@ export const runMeetingScheduleBackfill = async (
       }
       const artifact = await readArtifact(source, read)
       const parsed = artifact
-        ? StoredMeetingScheduleSchema.safeParse(artifact)
+        ? UsableStoredMeetingScheduleSchema.safeParse(artifact)
         : null
       if (parsed?.success) {
         winner = { source, artifact: parsed.data }
@@ -236,7 +238,7 @@ export const runMeetingScheduleBackfill = async (
       where: { electedOfficeId: office.id },
       select: { artifact: true, sourceRunId: true },
     })
-    if (StoredMeetingScheduleSchema.safeParse(held?.artifact).success) {
+    if (UsableStoredMeetingScheduleSchema.safeParse(held?.artifact).success) {
       report.upToDate.push(office.id)
     } else {
       report.unreadable.push({

@@ -1,7 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
-import { deployBackfillName, runDeployBackfills } from './runDeployBackfills'
+import {
+  deployBackfillName,
+  PMF_INBOX_ATTRIBUTES,
+  runDeployBackfills,
+} from './runDeployBackfills'
+
+const emptyInbox = {
+  ApproximateNumberOfMessages: '0',
+  ApproximateNumberOfMessagesNotVisible: '0',
+  ApproximateNumberOfMessagesDelayed: '0',
+}
 
 const compatibilityTag = 'a'.repeat(40)
 const runtimeTag = 'b'.repeat(40)
@@ -24,13 +34,14 @@ describe('strict deploy backfill', () => {
     overrides: Partial<
       Pick<
         Parameters<typeof runDeployBackfills>[0],
-        'previousImageTag' | 'read' | 'requireComplete'
+        'previousImageTag' | 'read' | 'readInboxAttributes' | 'requireComplete'
       >
     > = {},
   ) =>
     runDeployBackfills({
       prisma: service.prisma,
       read: async () => undefined,
+      readInboxAttributes: async () => emptyInbox,
       lock: {
         acquire: async () => undefined,
         release: async () => undefined,
@@ -127,6 +138,73 @@ describe('strict deploy backfill', () => {
       expect(await strictMarker()).not.toBeNull()
     },
   )
+
+  it.each(['created', 'retry', 'active', 'failed'])(
+    'blocks a %s PMF result job even if the run is terminal',
+    async (state) => {
+      await seedMarker(compatibilityTag, 'legacy')
+      await seedPmfRun(ExperimentRunStatus.COMPLETED)
+      const sql = vi
+        .spyOn(service.prisma, '$queryRaw')
+        .mockResolvedValueOnce([{ id: 'result-job', state }])
+      try {
+        await expect(run()).rejects.toThrow(
+          `pg-boss agentExperimentResult job result-job is ${state}`,
+        )
+        expect(sql).toHaveBeenCalledOnce()
+        expect(migrate).not.toHaveBeenCalled()
+        expect(await strictMarker()).toBeNull()
+      } finally {
+        sql.mockRestore()
+      }
+    },
+  )
+
+  it('rechecks result publication after migration and before reading the snapshot', async () => {
+    await seedMarker(compatibilityTag, 'legacy')
+    const { organizationSlug } = await seedPmfRun(ExperimentRunStatus.COMPLETED)
+    await service.prisma.electedOffice.create({
+      data: { organizationSlug, userId: service.user.id },
+    })
+    const read = vi.fn(async () => '{"status":"not_found"}')
+    const sql = vi.spyOn(service.prisma, '$queryRaw')
+    migrate.mockImplementationOnce(() => {
+      sql.mockResolvedValueOnce([{ id: 'late-result', state: 'active' }])
+    })
+    try {
+      await expect(run({ read })).rejects.toThrow(/late-result is active/)
+      expect(read).not.toHaveBeenCalled()
+      expect(await strictMarker()).toBeNull()
+    } finally {
+      sql.mockRestore()
+    }
+  })
+
+  it.each(PMF_INBOX_ATTRIBUTES)(
+    'blocks a nonempty SQS inbox (%s)',
+    async (attribute) => {
+      await seedMarker(compatibilityTag, 'legacy')
+      await expect(
+        run({
+          readInboxAttributes: async () => ({
+            ...emptyInbox,
+            [attribute]: '1',
+          }),
+        }),
+      ).rejects.toThrow(`SQS inbox reports ${attribute}=1`)
+      expect(migrate).not.toHaveBeenCalled()
+      expect(await strictMarker()).toBeNull()
+    },
+  )
+
+  it('fails closed when SQS does not return inbox depth', async () => {
+    await seedMarker(compatibilityTag, 'legacy')
+    await expect(
+      run({ readInboxAttributes: async () => ({}) }),
+    ).rejects.toThrow(/SQS omitted ApproximateNumberOfMessages/)
+    expect(migrate).not.toHaveBeenCalled()
+    expect(await strictMarker()).toBeNull()
+  })
 
   it('still checks drain on a retry with a strict marker', async () => {
     await seedMarker(runtimeTag, 'strict')

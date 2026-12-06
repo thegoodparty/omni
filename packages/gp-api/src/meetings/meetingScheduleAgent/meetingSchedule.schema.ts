@@ -1,4 +1,5 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
+import { rrulestr } from 'rrule'
 import { z } from 'zod'
 
 // The original input contract, in gp-api's names, plus the run's date.
@@ -77,23 +78,27 @@ const StoredScheduleSourceSchema = z
   .object({ url: z.string(), note: z.string() })
   .passthrough()
 
-const isRealTimeZone = (timeZone: string): boolean => {
+export const isUsableFoundSchedule = (schedule: {
+  rrule: string
+  time: string
+  timezone: string
+}): boolean => {
+  if (
+    !/^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) ||
+    !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time)
+  ) {
+    return false
+  }
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
+    rrulestr(
+      `DTSTART:20000101T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
+    )
+    new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone })
     return true
   } catch {
     return false
   }
 }
-
-export const isUsableFoundSchedule = (schedule: {
-  rrule: string
-  time: string
-  timezone: string
-}): boolean =>
-  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
-  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
-  isRealTimeZone(schedule.timezone)
 
 export const StoredMeetingScheduleSchema = z
   .object({
@@ -111,6 +116,12 @@ export const StoredMeetingScheduleSchema = z
   })
   .passthrough()
 export type StoredMeetingSchedule = z.infer<typeof StoredMeetingScheduleSchema>
+
+export const UsableStoredMeetingScheduleSchema =
+  StoredMeetingScheduleSchema.refine(
+    (schedule) =>
+      schedule.status === 'not_found' || isUsableFoundSchedule(schedule),
+  )
 
 // The artifact's readers take the generated contract's shape, whose `sources`
 // is a 1-to-20 tuple. The schema above has already held the output to the same
