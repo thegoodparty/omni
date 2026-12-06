@@ -271,7 +271,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     expect(refreshed.opportunitiesPersistedAt).toEqual(
       plan.opportunitiesPersistedAt,
     )
-    expect(refreshed.oppositionRegenerationClaimedAt).not.toBeNull()
+    expect(refreshed.oppositionRegenerationClaimedAt).toBeNull()
     const runId = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: SLUG, agentName: 'opposition_research' },
       select: { id: true },

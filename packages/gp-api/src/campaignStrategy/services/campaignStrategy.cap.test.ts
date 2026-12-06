@@ -121,8 +121,8 @@ describe('CampaignStrategyService', () => {
     agents = { run: vi.fn().mockResolvedValue({ runId: 'section-run' }) }
     persister = {
       repairNativeOpposition: vi.fn((plan) => Promise.resolve(plan)),
-      persistOpponents: vi.fn().mockResolvedValue(undefined),
-      persistOpportunitiesAndChallenges: vi.fn().mockResolvedValue(undefined),
+      persistOpponents: vi.fn().mockResolvedValue(true),
+      persistOpportunitiesAndChallenges: vi.fn().mockResolvedValue(true),
     }
     analytics = { track: vi.fn().mockResolvedValue(undefined) }
     trackerTasks = {
@@ -340,24 +340,23 @@ describe('CampaignStrategyService', () => {
       'opposition_research',
       'opportunities_and_challenges',
     ]) {
-      expect(agents.run).toHaveBeenCalledWith(
-        type,
-        expect.objectContaining({
-          organizationSlug: 'org-99',
-          raceId: 'br-general',
-        }),
-      )
+      const call = agents.run.mock.calls.find(([name]) => name === type)
+      expect(call?.[1]).toMatchObject({
+        organizationSlug: 'org-99',
+        raceId: 'br-general',
+      })
     }
     // A from-idle start also stamps generationStartedAt (the duration anchor).
     expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
       where: { id: 42 },
       data: {
         oppositionRunId: 'opp-run',
+        oppositionRegenerationClaimedAt: null,
         generationStartedAt: expect.any(Date),
       },
     })
-    expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
-      where: { id: 42 },
+    expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 42, opportunitiesAttempts: 1 }),
       data: {
         opportunitiesRunId: 'oc-run',
         generationStartedAt: expect.any(Date),
@@ -402,6 +401,7 @@ describe('CampaignStrategyService', () => {
       where: { id: 42 },
       data: {
         oppositionRunId: 'opp-run',
+        oppositionRegenerationClaimedAt: null,
         generationStartedAt: expect.any(Date),
       },
     })
@@ -523,6 +523,7 @@ describe('CampaignStrategyService', () => {
     expect(agents.run).toHaveBeenCalledWith(
       'opposition_research',
       expect.anything(),
+      { tx: prisma },
     )
     // Nothing else was in flight (opportunities already persisted), so this
     // retry is a fresh start and re-stamps the duration anchor.
@@ -530,6 +531,7 @@ describe('CampaignStrategyService', () => {
       where: { id: 42 },
       data: {
         oppositionRunId: 'opp-retry',
+        oppositionRegenerationClaimedAt: null,
         generationStartedAt: expect.any(Date),
       },
     })
@@ -667,8 +669,8 @@ describe('CampaignStrategyService', () => {
       'opportunities_and_challenges',
       expect.anything(),
     )
-    expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
-      where: { id: 42 },
+    expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 42, opportunitiesAttempts: 1 }),
       data: { opportunitiesRunId: 'oc-retry' },
     })
   })
@@ -694,12 +696,16 @@ describe('CampaignStrategyService', () => {
     expect(agents.run).toHaveBeenCalledWith(
       'opposition_research',
       expect.anything(),
+      { tx: prisma },
     )
     // The opportunities run is still in flight, so this retry joins the
     // existing generation and must NOT re-stamp the duration anchor.
     expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
       where: { id: 42 },
-      data: { oppositionRunId: 'opp-retry' },
+      data: {
+        oppositionRunId: 'opp-retry',
+        oppositionRegenerationClaimedAt: null,
+      },
     })
   })
 
@@ -722,17 +728,28 @@ describe('CampaignStrategyService', () => {
     expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
       where: {
         id: 42,
-        oppositionAttempts: { lt: 10 },
+        raceId: 'br-general',
+        storyFingerprint: null,
+        oppositionAttempts: 0,
         oppositionPersistedAt: null,
-        oppositionCandidateCount: null,
+        oppositionRunId: 'opp-run',
+        oppositionRegenerationClaimedAt: null,
       },
-      data: { oppositionAttempts: { increment: 1 } },
+      data: {
+        oppositionAttempts: { increment: 1 },
+        oppositionRegenerationClaimedAt: expect.any(Date),
+        oppositionRunId: null,
+      },
     })
   })
 
   it('reports failed (terminal) once a section hits the attempt cap', async () => {
     prisma.campaignStrategy.upsert.mockResolvedValue(
-      planRow({ oppositionRunId: 'opp-run', opportunitiesRunId: 'oc-run' }),
+      planRow({
+        oppositionRunId: 'opp-run',
+        opportunitiesRunId: 'oc-run',
+        oppositionAttempts: 10,
+      }),
     )
     const runsById: Record<string, unknown> = {
       'opp-run': run({ id: 'opp-run', status: AgentRunStatus.failed }),
@@ -742,9 +759,6 @@ describe('CampaignStrategyService', () => {
       (args: { where: { id: string } }) =>
         Promise.resolve(runsById[args.where.id] ?? null),
     )
-    // The atomic claim finds no remaining slots -> cap reached, no new run.
-    prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
-
     const res = await service.getOrGenerateStrategicLandscape(campaign())
 
     expect(res).toEqual({ status: 'failed', reason: 'attempts_exhausted' })
@@ -887,7 +901,14 @@ describe('CampaignStrategyService', () => {
       // The claim is a compare-and-swap on the fingerprint the call read, not
       // a one-way flag, so a concurrent writer that moved it loses this write.
       expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
-        where: { id: 42, storyFingerprint: null },
+        where: {
+          id: 42,
+          raceId: 'br-general',
+          storyFingerprint: null,
+          oppositionRunId: null,
+          opportunitiesRunId: null,
+          oppositionRegenerationClaimedAt: null,
+        },
         data: {
           storyFingerprint: currentFingerprint(),
           generatedWithStory: true,
@@ -1338,7 +1359,7 @@ describe('CampaignStrategyService', () => {
           opportunitiesPersistedAt: new Date(),
         }),
       )
-      prisma.campaignStrategy.update.mockResolvedValueOnce(
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValueOnce(
         planRow({
           raceId: 'br-general',
           oppositionPersistedAt: new Date(),
@@ -1354,8 +1375,8 @@ describe('CampaignStrategyService', () => {
       const res = await service.getOrGenerateStrategicLandscape(campaign())
 
       expect(res.status).toBe('ready')
-      expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
-        where: { id: 42 },
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: { id: 42, raceId: null },
         data: { raceId: 'br-general' },
       })
       expect(prisma.$transaction).not.toHaveBeenCalled()
@@ -1404,6 +1425,7 @@ describe('CampaignStrategyService', () => {
         oppositionRunId: 'opp-run',
         opportunitiesRunId: 'oc-run',
         oppositionPersistedAt: researchedAt,
+        oppositionProvenancePersistedAt: researchedAt,
         opportunitiesPersistedAt: researchedAt,
         oppositionCandidateCount: 0,
         oppositionAttempts: 1,
@@ -1437,8 +1459,12 @@ describe('CampaignStrategyService', () => {
       expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
         where: {
           id: 42,
+          raceId: 'br-general',
+          storyFingerprint: null,
           oppositionRunId: 'opp-run',
           oppositionPersistedAt: researchedAt,
+          oppositionProvenancePersistedAt: researchedAt,
+          oppositionRegenerationClaimedAt: null,
           oppositionCandidateCount: 0,
           oppositionAttempts: 1,
         },

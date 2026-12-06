@@ -55,17 +55,17 @@ model OrdinanceCodeRecord {
   // current record was kept over the newer run's result.
   supersededNote String? @map("superseded_note")
 
-  // Provenance: the run that produced this record. `experimentRunId` names a
-  // run of the retired engine and stays only until that table is dropped;
-  // nothing writes it.
+  // Provenance: the run that produced this record, on either engine. Both are
+  // nullable so a pruned run leaves the record's content intact, and both
+  // exist at once so a rollback of the engine switch can read either
+  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
   agentRunId String?   @map("agent_run_id")
   agentRun   AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
 
   experimentRunId String?        @map("experiment_run_id")
   experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: SetNull)
 
-  /// When the run that produced this record started, kept here so the
-  /// older-run guard compares run-to-run without reading a run table.
+  /// The producing run's creation time, retained when the run FK is cleared.
   sourceRunCreatedAt DateTime? @map("source_run_created_at")
 
   verifiedAt DateTime @map("verified_at")

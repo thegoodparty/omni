@@ -84,8 +84,10 @@ lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) s
 `AgentsService.run`. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
-strict passes dispatch the same way (see below). The retirement migration saves
-PMF discovery and collection separately on `RaceOpponentRetiredOutcome`, so
+strict passes dispatch the same way (see below). After the final PMF drain
+check, the strict deploy backfill refreshes the compatibility snapshot of
+PMF discovery and collection on `RaceOpponentRetiredOutcome` and marks queued
+or running research still bound to PMF runs failed. This means
 a completed empty collection stays completed even on ordinary `collect`, and a
 failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
 native collection wins by dispatch time, and manual entry can still start a

@@ -20,6 +20,24 @@ Postgres schema, migrations, and the Prisma client surface. Schema is split per-
 - **Pending-migration check** runs on every `npm run start:dev` via `scripts/check-pending-migrations.ts`. If you see the yellow warning banner, run `migrate:dev` before continuing.
 - **`prisma-json-types-generator`** turns `Json` columns into typed fields if you have a matching `<model>.jsonTypes.d.ts` and a `///` comment annotation in the `.prisma` file (e.g. `/// [CampaignData]`). The generator is run as part of `npm run generate`.
 
+## PMF runtime compatibility
+
+The runtime compatibility migrations add product-side evidence without
+stopping PMF dispatch or settling in-flight research. The SQL backfills
+tracker coverage, retired research outcomes, agenda publication, and briefing
+and ordinance run timestamps. The strict runtime deploy backfill refreshes
+retired research outcomes from current PMF runs after the final drain check
+and fails queued or running product research still bound to a PMF run before
+recording its strict marker. The SQL opposition backfill can recover a roster
+count from either engine's input; it only stamps opponent provenance from
+valid inline native artifacts. The app backfill handles S3 artifacts, and
+ambiguous opponent rows remain unmarked.
+
+Before a later migration drops `experiment_run`, drop
+`ordinance_code_record_source_run_created_at` on `ordinance_code_record`, then
+`set_ordinance_source_run_created_at()`. The trigger keeps legacy ordinance
+writers compatible and retains the stamp when the run FK is cleared.
+
 ## Gotchas
 
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.

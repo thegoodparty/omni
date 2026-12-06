@@ -22,7 +22,7 @@ export const recoverOppositionProvenance = async (
   prisma: PrismaClient,
   plan: OppositionState,
   input: unknown,
-  opponents: Opponent[] | null,
+  opponents: Opponent[],
 ): Promise<void> => {
   const parsed = RosterInput.safeParse(input)
   if (!parsed.success || !plan.oppositionPersistedAt) return
@@ -45,7 +45,7 @@ export const recoverOppositionProvenance = async (
         oppositionProvenancePersistedAt: persistedAt,
       },
     })
-    if (claimed.count === 0 || !opponents?.length) return
+    if (claimed.count === 0 || !opponents.length) return
 
     const matches = await tx.campaignStrategyOpponent.findMany({
       where: {

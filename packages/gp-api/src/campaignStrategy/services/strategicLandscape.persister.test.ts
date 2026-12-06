@@ -95,6 +95,7 @@ describe('StrategicLandscapePersister', () => {
       'br-stale',
       ['o1'],
       ['c1'],
+      'opportunities-run',
     )
 
     expect(tx.campaignStrategyOpportunity.deleteMany).not.toHaveBeenCalled()
@@ -108,10 +109,16 @@ describe('StrategicLandscapePersister', () => {
       'br-general',
       ['o1'],
       ['c1'],
+      'opportunities-run',
     )
 
     expect(tx.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: { id: 42, OR: [{ raceId: 'br-general' }, { raceId: null }] },
+      where: {
+        id: 42,
+        OR: [{ raceId: 'br-general' }, { raceId: null }],
+        opportunitiesRunId: 'opportunities-run',
+        opportunitiesPersistedAt: null,
+      },
       data: { opportunitiesPersistedAt: expect.any(Date) },
     })
     expect(tx.campaignStrategyOpportunity.deleteMany).toHaveBeenCalled()
@@ -121,11 +128,21 @@ describe('StrategicLandscapePersister', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  it('claims unconditionally when the run carries no race', async () => {
-    await persister.persistOpportunitiesAndChallenges(42, null, ['o1'], ['c1'])
+  it('still checks the pending run ID when the run carries no race', async () => {
+    await persister.persistOpportunitiesAndChallenges(
+      42,
+      null,
+      ['o1'],
+      ['c1'],
+      'opportunities-run',
+    )
 
     expect(tx.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: { id: 42 },
+      where: {
+        id: 42,
+        opportunitiesRunId: 'opportunities-run',
+        opportunitiesPersistedAt: null,
+      },
       data: { opportunitiesPersistedAt: expect.any(Date) },
     })
     expect(tx.campaignStrategyOpportunity.deleteMany).toHaveBeenCalled()

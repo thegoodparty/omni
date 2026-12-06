@@ -20,9 +20,8 @@ Only staff history and the product rows that still name a run of it:
 - `src/shared/util/complianceRuns.util.ts` — the nightly 10DLC report and the
   staff status surface resolve `TcrCompliance.agenticRunId` in both tables,
   because a pointer set before the migration names the old one.
-- `src/meetings/services/userAgendaUpload.service.ts` — an upload row that names
-  an `experiment_run` settles from its own refusal reason and the briefing row
-  for that office and date, not from the run.
+The [strict deploy backfill](../../prisma/AGENTS.md#pmf-runtime-compatibility)
+reads this table to finalize product evidence after the PMF drain check.
 
 Every write path is gone. `deploy/index.ts` no longer configures a dispatch
 queue, and the SQS consumer has no result inbox for this table.

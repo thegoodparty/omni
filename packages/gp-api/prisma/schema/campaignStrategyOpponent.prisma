@@ -8,7 +8,7 @@ model CampaignStrategyOpponent {
   fullName         String   @map("full_name")
   partyAffiliation String   @map("party_affiliation")
   incumbent        Boolean?
-  generated        Boolean @default(false)
+  generated        Boolean  @default(false)
 
   // Candidate-supplied discovery hints, set only on the manual-entry path
   // (null for discovery-seeded opponents). Persisted so a later collect()

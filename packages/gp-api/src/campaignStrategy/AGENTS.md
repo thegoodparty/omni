@@ -33,10 +33,10 @@ status reads the same run the dispatcher wrote to. There is no engine choice.
 Opposition writes the roster count it saw onto the plan and marks its generated
 opponents in the same transaction. Roster growth re-dispatches opposition only,
 replaces generated rows, and preserves and deduplicates candidate-entered names.
-The reset takes a five-minute plan lease before clearing the section. Concurrent
-polls stand down; the winning dispatcher queues and binds the native run in one
-transaction. A failed dispatch releases the lease, a linked run uses the usual
-run-status checks, and persisting opposition clears the lease.
+Roster reset takes a five-minute plan lease before clearing the section, and
+every opposition dispatch claims an attempt and a lease. The winner queues
+and binds the native run in one transaction. The lease clears on link or on
+failure; a linked run uses the usual run-status checks.
 
 The deploy backfill only marks an exact artifact match generated if it was
 created by the persist timestamp, has no manual URL hints, and does not have the
@@ -85,9 +85,8 @@ party_affiliation, incumbent }] }` and the persister reads it. The assembler's m
 - `onArtifact` resolves `CampaignStrategyService` lazily. The service imports the
   agent registry, so a static import back would close a cycle and leave one side
   undefined whichever module loaded first.
-- Persisted by the plan's own `oppositionRunId`. Roster refresh binds the run id
-  atomically at dispatch. On the other paths, a run that finishes before the link
-  lands persists nothing, and the stale sweep reclaims it.
+- Each section only persists while the plan still names its pending run.
+  Opposition binds the run ID atomically at dispatch.
   `onOppositionResearchArtifact` re-runs the bootstrap when the marker is set
   but the side effects did not finish, because `onArtifact` can run twice for one
   run.

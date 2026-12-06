@@ -67,6 +67,11 @@ export type AgentDefinition<
     artifact: z.infer<O>,
     input: z.infer<I>,
   ) => AgentCompletion<z.infer<I>> | undefined
+  onContinuation?: (
+    runId: string,
+    continuationId: string,
+    tx: Prisma.TransactionClient,
+  ) => Promise<void>
   // Rebind product rows before a replacement job can start.
   onSuperseded?: (
     runId: string,

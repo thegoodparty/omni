@@ -1,4 +1,4 @@
-import { ExperimentRunStatus, PrismaClient } from '@/generated/prisma'
+import { ExperimentRunStatus, type PrismaClient } from '@/generated/prisma'
 import {
   parseOpponents,
   parseOpponentsArtifact,
@@ -15,7 +15,16 @@ export const backfillCampaignOpposition = async (
     where: {
       oppositionRunId: { not: null },
       oppositionPersistedAt: { not: null },
-      oppositionProvenancePersistedAt: null,
+      OR: [
+        { oppositionProvenancePersistedAt: null },
+        {
+          NOT: {
+            oppositionProvenancePersistedAt: {
+              equals: prisma.campaignStrategy.fields.oppositionPersistedAt,
+            },
+          },
+        },
+      ],
     },
     select: {
       id: true,
@@ -76,6 +85,7 @@ export const backfillCampaignOpposition = async (
       process.stdout.write(
         `[deploy-backfills] Keeping unattributed opponents on plan ${plan.id}\n`,
       )
+      continue
     }
     await recoverOppositionProvenance(
       prisma,

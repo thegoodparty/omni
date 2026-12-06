@@ -275,7 +275,7 @@ describe('GET /v1/meetings', () => {
   it('returns an empty meeting list when the schedule artifact has a garbage rrule', async () => {
     const orgSlug = 'eo-bad-rrule'
     await seedElectedOffice(orgSlug)
-    const artifact = { ...foundSchedule, rrule: 'NOT A VALID RRULE STRING' }
+    const artifact = { ...foundSchedule, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' }
     await seedScheduleRun(orgSlug, { artifact })
     mockS3({ 'schedule-key.json': JSON.stringify(artifact) })
 

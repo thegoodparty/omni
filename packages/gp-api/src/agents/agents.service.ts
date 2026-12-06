@@ -190,13 +190,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
             },
           })
           if (claim.count === 0) return
-          await this.createRun(tx, {
+          const continuationId = await this.createRun(tx, {
             name: run.agentName,
             organizationSlug: run.organizationSlug,
             input: nextInput,
             manifest,
             startAfter: completion.startAfter,
           })
+          await definition.onContinuation?.(run.id, continuationId, tx)
         })
         return
       }

@@ -21,7 +21,7 @@ model CampaignStrategy {
   // marked COMPLETED and its rows landing can't return a hollow 'ready'.
   oppositionPersistedAt           DateTime? @map("opposition_persisted_at")
   oppositionCandidateCount        Int?      @map("opposition_candidate_count")
-  oppositionProvenancePersistedAt  DateTime? @map("opposition_provenance_persisted_at")
+  oppositionProvenancePersistedAt DateTime? @map("opposition_provenance_persisted_at")
   oppositionRegenerationClaimedAt DateTime? @map("opposition_regeneration_claimed_at")
   opportunitiesPersistedAt        DateTime? @map("opportunities_persisted_at")
 

@@ -211,6 +211,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(dispatchRun).toHaveBeenCalledWith(
       'opposition_research',
       expect.anything(),
+      { tx: expect.anything() },
     )
     // No names yet — collection is deferred until discovery completes and the
     // page re-fires collect.

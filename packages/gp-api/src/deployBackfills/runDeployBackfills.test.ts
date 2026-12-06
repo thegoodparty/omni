@@ -1,3 +1,4 @@
+import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
@@ -99,8 +100,9 @@ describe('strict deploy backfill', () => {
     expect(await strictMarker()).not.toBeNull()
   })
 
-  it('does not count the runtime image itself as a legacy release', async () => {
+  it('rejects legacy and permissive markers for the current runtime image', async () => {
     await seedMarker(runtimeTag, 'legacy')
+    await seedMarker(runtimeTag, 'permissive')
     await expect(run({ previousImageTag: runtimeTag })).rejects.toThrow(
       runtimeTag,
     )
@@ -225,6 +227,131 @@ describe('strict deploy backfill', () => {
       sql.mockRestore()
     }
   })
+
+  it.each(['insert', 'update'])(
+    'reconciles retired research through %s only after the final strict drain check',
+    async (operation) => {
+      await seedMarker(compatibilityTag, 'legacy')
+      const { organizationSlug } = await seedPmfRun(
+        ExperimentRunStatus.COMPLETED,
+      )
+      const { id: campaignId } = await service.prisma.campaign.create({
+        data: {
+          slug: 'legacy-research',
+          userId: service.user.id,
+          organizationSlug,
+        },
+      })
+      const latestStart = parseISO('2026-12-06T12:00:00Z')
+      const earlierStart = parseISO('2026-12-05T12:00:00Z')
+      const runData = {
+        organizationSlug,
+        status: ExperimentRunStatus.COMPLETED,
+      }
+      const discovery = await service.prisma.experimentRun.create({
+        data: { ...runData, experimentType: 'opposition_research' },
+      })
+      const collection = await service.prisma.experimentRun.create({
+        data: {
+          ...runData,
+          experimentType: 'race_opponent_collection',
+          createdAt: latestStart,
+        },
+      })
+      await service.prisma.experimentRun.create({
+        data: {
+          ...runData,
+          experimentType: 'race_opponent_collection',
+          status: ExperimentRunStatus.FAILED,
+          createdAt: earlierStart,
+        },
+      })
+      await service.prisma.campaignStrategy.create({
+        data: {
+          campaignId,
+          oppositionRunId: discovery.runId,
+          oppositionPersistedAt: latestStart,
+        },
+      })
+      const snapshot =
+        operation === 'update'
+          ? await service.prisma.raceOpponentRetiredOutcome.create({
+              data: {
+                campaignId,
+                discoveryRunId: 'old-discovery',
+                discoveryStatus: 'failed',
+                collectionStartedAt: earlierStart,
+                collectionStatus: 'failed',
+              },
+            })
+          : null
+      const lookUpOutcome = () =>
+        service.prisma.raceOpponentRetiredOutcome.findUnique({
+          where: { campaignId },
+        })
+      const pendingResearch = [
+        'queued',
+        'running',
+        'completed',
+        'running',
+      ] as const
+      const researchRuns = [
+        discovery.runId,
+        collection.runId,
+        discovery.runId,
+        'native-run',
+      ]
+      await service.prisma.raceOpponentResearch.createMany({
+        data: researchRuns.map((runId, i) => ({
+          campaignId,
+          kind: 'opponent',
+          opponentName: `Opponent ${i}`,
+          runId,
+          status: pendingResearch[i],
+        })),
+      })
+      const researchStatuses = async () =>
+        (
+          await service.prisma.raceOpponentResearch.findMany({
+            where: { campaignId },
+            orderBy: { opponentName: 'asc' },
+            select: { status: true },
+          })
+        ).map(({ status }) => status)
+      const readInboxAttributes = vi
+        .fn(async () => emptyInbox)
+        .mockResolvedValueOnce(emptyInbox)
+        .mockResolvedValueOnce(emptyInbox)
+        .mockResolvedValueOnce({
+          ...emptyInbox,
+          ApproximateNumberOfMessages: '1',
+        })
+
+      await run({ requireComplete: false })
+      expect(await lookUpOutcome()).toEqual(snapshot)
+      expect(await researchStatuses()).toEqual(pendingResearch)
+      await expect(run({ readInboxAttributes })).rejects.toThrow(/not drained/)
+      expect(readInboxAttributes).toHaveBeenCalledTimes(3)
+      expect(await lookUpOutcome()).toEqual(snapshot)
+      expect(await researchStatuses()).toEqual(pendingResearch)
+      expect(await strictMarker()).toBeNull()
+
+      await run()
+      expect(await lookUpOutcome()).toMatchObject({
+        discoveryRunId: discovery.runId,
+        discoveryStatus: 'completed',
+        collectionStartedAt: latestStart,
+        collectionStatus: 'completed',
+      })
+      expect(await researchStatuses()).toEqual([
+        'failed',
+        'failed',
+        'completed',
+        'running',
+      ])
+      expect(await strictMarker()).not.toBeNull()
+    },
+  )
 
   it.each(PMF_INBOX_ATTRIBUTES)(
     'blocks a nonempty SQS inbox (%s)',

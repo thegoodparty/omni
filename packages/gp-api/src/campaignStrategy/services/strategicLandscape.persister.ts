@@ -28,8 +28,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
   // existing invariant: 'ready' can't observe rows mid-write.
   //
   // raceId null = the run's params carried no race (shouldn't happen, but
-  // Json is untyped at runtime) — claim unconditionally, the pre-stamp
-  // behavior.
+  // Json is untyped at runtime) — still require the pending run ID.
   private claimWhere(campaignStrategyId: number, raceId: string | null) {
     return raceId === null
       ? { id: campaignStrategyId }
@@ -79,8 +78,8 @@ export class StrategicLandscapePersister extends createPrismaBase(
     opponents: Opponent[],
     runId: string,
     candidateCount: number | null,
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+  ): Promise<boolean> {
+    return this.client.$transaction(async (tx) => {
       const persistedAt = new Date()
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
@@ -98,10 +97,10 @@ export class StrategicLandscapePersister extends createPrismaBase(
       })
       if (count === 0) {
         this.logger.warn(
-          { campaignStrategyId, raceId },
-          'dropped opposition result — row is no longer on this race',
+          { campaignStrategyId, raceId, runId },
+          'dropped opposition result — no longer the pending run',
         )
-        return
+        return false
       }
       await tx.campaignStrategyOpponent.deleteMany({
         where: { campaignStrategyId, generated: true },
@@ -130,6 +129,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
           })),
         })
       }
+      return true
     })
   }
 
@@ -138,18 +138,23 @@ export class StrategicLandscapePersister extends createPrismaBase(
     raceId: string | null,
     opportunities: string[],
     challenges: string[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+    runId: string,
+  ): Promise<boolean> {
+    return this.client.$transaction(async (tx) => {
       const { count } = await tx.campaignStrategy.updateMany({
-        where: this.claimWhere(campaignStrategyId, raceId),
+        where: {
+          ...this.claimWhere(campaignStrategyId, raceId),
+          opportunitiesRunId: runId,
+          opportunitiesPersistedAt: null,
+        },
         data: { opportunitiesPersistedAt: new Date() },
       })
       if (count === 0) {
         this.logger.warn(
-          { campaignStrategyId, raceId },
-          'dropped opportunities/challenges result — row is no longer on this race',
+          { campaignStrategyId, raceId, runId },
+          'dropped opportunities/challenges result — no longer the pending run',
         )
-        return
+        return false
       }
       await tx.campaignStrategyOpportunity.deleteMany({
         where: { campaignStrategyId },
@@ -171,6 +176,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
           content,
         })),
       })
+      return true
     })
   }
 }

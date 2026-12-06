@@ -84,13 +84,74 @@ const assertPmfDrained = async (
   }
 }
 
+const reconcileRetiredPmfResearch = async (
+  prisma: PrismaClient,
+): Promise<void> => {
+  await prisma.$executeRaw`
+    INSERT INTO "race_opponent_retired_outcome" AS outcome (
+      "campaign_id", "discovery_run_id", "discovery_status",
+      "collection_started_at", "collection_status"
+    )
+    SELECT c."id", discovery."run_id",
+      CASE
+        WHEN discovery."run_id" IS NULL THEN NULL
+        WHEN discovery."status" = 'COMPLETED'
+          AND cs."opposition_persisted_at" IS NOT NULL THEN 'completed'
+        ELSE 'failed'
+      END::"RaceOpponentRetiredStatus",
+      collection."created_at",
+      CASE
+        WHEN collection."run_id" IS NULL THEN NULL
+        WHEN collection."status" = 'COMPLETED' THEN 'completed'
+        ELSE 'failed'
+      END::"RaceOpponentRetiredStatus"
+    FROM "campaign" c
+    LEFT JOIN "campaign_strategy" cs ON cs."campaign_id" = c."id"
+    LEFT JOIN "experiment_run" discovery
+      ON discovery."run_id" = cs."opposition_run_id"
+      AND discovery."organization_slug" = c."organization_slug"
+      AND discovery."experiment_type" = 'opposition_research'
+    LEFT JOIN LATERAL (
+      SELECT er."run_id", er."status", er."created_at"
+      FROM "experiment_run" er
+      WHERE er."organization_slug" = c."organization_slug"
+        AND er."experiment_type" = 'race_opponent_collection'
+      ORDER BY er."created_at" DESC, er."run_id" DESC
+      LIMIT 1
+    ) collection ON true
+    WHERE discovery."run_id" IS NOT NULL OR collection."run_id" IS NOT NULL
+    ON CONFLICT ("campaign_id") DO UPDATE SET
+      "discovery_run_id" = EXCLUDED."discovery_run_id",
+      "discovery_status" = EXCLUDED."discovery_status",
+      "collection_started_at" = EXCLUDED."collection_started_at",
+      "collection_status" = EXCLUDED."collection_status"
+    WHERE (
+      outcome."discovery_run_id", outcome."discovery_status",
+      outcome."collection_started_at", outcome."collection_status"
+    ) IS DISTINCT FROM (
+      EXCLUDED."discovery_run_id", EXCLUDED."discovery_status",
+      EXCLUDED."collection_started_at", EXCLUDED."collection_status"
+    )
+  `
+
+  await prisma.$executeRaw`
+    UPDATE "race_opponent_research" ror
+    SET "status" = 'failed'
+    WHERE ror."status" IN ('queued', 'running')
+      AND ror."run_id" IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM "experiment_run" er WHERE er."run_id" = ror."run_id"
+      )
+  `
+}
+
 export type DeployBackfillLock = {
   acquire: () => Promise<void>
   release: () => Promise<void>
 }
 
 /**
- * Runs the backfills a release cannot do in SQL. The marker row is written only
+ * Runs backfills that cannot run during migration. The marker is written only
  * after the backfill completes, and the advisory lock makes a concurrent train
  * wait and then skip the already-marked work. A failure leaves no new marker.
  */
@@ -126,8 +187,8 @@ export const runDeployBackfills = async ({
         )
       }
       const previousMarkers = [deployBackfillName(previousImageTag, 'strict')]
-      // #4293 and its hotfixes wrote unsuffixed markers. This release cannot
-      // count an unsuffixed marker for its own SHA as proof of a prior release.
+      // The compatibility release writes an unsuffixed marker. An unsuffixed
+      // marker for this image cannot prove a prior release served.
       if (previousImageTag !== imageTag) {
         previousMarkers.push(deployBackfillName(previousImageTag, 'legacy'))
       }
@@ -177,7 +238,27 @@ export const runDeployBackfills = async ({
     }
 
     await backfillCampaignOpposition(prisma, read)
-    if (requireComplete) await assertPmfDrained(prisma, readInboxAttributes)
+    // A pre-compatibility worker can finish after the migration's snapshot.
+    // PMF drop: run this once after draining, before dropping experiment_run.
+    await prisma.$executeRaw`
+      UPDATE campaign
+      SET legacy_tracker_run_created_at = tracker.created_at
+      FROM (
+        SELECT organization_slug, MAX(created_at) AS created_at
+        FROM experiment_run
+        WHERE experiment_type = 'campaign_tracker_tasks' AND status = 'COMPLETED'
+        GROUP BY organization_slug
+      ) tracker
+      WHERE campaign.organization_slug = tracker.organization_slug
+        AND (
+          campaign.legacy_tracker_run_created_at IS NULL
+          OR campaign.legacy_tracker_run_created_at < tracker.created_at
+        )
+    `
+    if (requireComplete) {
+      await assertPmfDrained(prisma, readInboxAttributes)
+      await reconcileRetiredPmfResearch(prisma)
+    }
     await prisma.deployBackfill.create({
       data: { name: backfillName },
     })

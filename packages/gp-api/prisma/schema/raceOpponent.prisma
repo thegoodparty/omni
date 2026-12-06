@@ -78,22 +78,6 @@ model RaceOpponentStandoutAction {
   @@map("race_opponent_standout_action")
 }
 
-enum RaceOpponentRetiredStatus {
-  completed
-  failed
-}
-
-model RaceOpponentRetiredOutcome {
-  campaignId          Int                        @id @map("campaign_id")
-  campaign            Campaign                   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  discoveryRunId      String?                    @map("discovery_run_id")
-  discoveryStatus     RaceOpponentRetiredStatus? @map("discovery_status")
-  collectionStartedAt DateTime?                  @map("collection_started_at")
-  collectionStatus    RaceOpponentRetiredStatus? @map("collection_status")
-
-  @@map("race_opponent_retired_outcome")
-}
-
 enum RaceOpponentResearchStatus {
   not_started
   queued
