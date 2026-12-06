@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common'
-import { subDays } from 'date-fns'
 import { Prisma } from '../../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isDateTodayOrFuture } from 'src/shared/util/date.util'
@@ -7,16 +6,13 @@ import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
-import { hasRecentTrackerRun } from './campaignTrackerRun'
+import { hasTrackerCoverage, lockTrackerDispatch } from './campaignTrackerRun'
 
 // Global cron-automation guard (matches meeting_briefing). This is an env gate,
 // not a per-cohort flag: who gets generated for is decided by eligibility (a
 // campaign is on the new tracker only after story + plan + launch/pre-launch).
 const isAutomationEnabled = () =>
   process.env.CAMPAIGN_TRACKER_AUTOMATION_ENABLED === 'true'
-
-// How recently a run must have fired for a campaign to skip it this week.
-const WEEKLY_COVERAGE_DAYS = 6
 
 const ON_NEW_TRACKER = {
   isActive: true,
@@ -99,16 +95,11 @@ export class CampaignTrackerDispatchService extends createPrismaBase(
     // no tasks), instead of being blocked until the window expires. Both
     // engines answer, because the run may have been stored by the one this
     // deploy no longer dispatches to (campaignTrackerRun.ts).
-    if (
-      await hasRecentTrackerRun(
-        this.client,
-        campaign.organizationSlug,
-        subDays(now, WEEKLY_COVERAGE_DAYS),
-      )
-    ) {
-      return
-    }
+    await this.client.$transaction(async (tx) => {
+      await lockTrackerDispatch(tx, campaign.organizationSlug)
+      if (await hasTrackerCoverage(tx, campaign, now)) return
 
-    await this.trackerTasks.dispatchGeneration(campaign, 'weekly')
+      await this.trackerTasks.dispatchGeneration(campaign, 'weekly', tx)
+    })
   }
 }

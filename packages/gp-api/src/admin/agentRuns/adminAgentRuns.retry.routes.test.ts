@@ -2,23 +2,26 @@ import { HttpStatus } from '@nestjs/common'
 import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
+import { AgentsService } from '@/agents/agents.service'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
   OfficeLevel,
   Prisma,
+  TcrComplianceStatus,
 } from '@/generated/prisma'
 
 // The staff retry takes the SAME dispatch claim the kickoff worker does, and
 // that claim is the only thing that stops two paid compliance runs starting
 // side by side. A mocked `claimComplianceSetupDispatch` decides its own winner,
 // so the guard is only real against Postgres (docs/writing-tests.md §
-// Atomicity, locks, and races). No `{ jobs: true }`: a queued `agentRun` job
+// Atomicity, locks, and races). No `{ jobs: true }`: a queued agent job
 // has to stay queued for a test to count it, and this file must never reach a
 // model.
 const service = useTestService()
@@ -70,6 +73,19 @@ const seedFailedRun = async () => {
       details: { electionDate: '2027-11-02' },
     },
   })
+  await service.prisma.website.create({
+    data: {
+      campaignId: campaign.id,
+      vanityPath: campaign.slug,
+      content: {
+        about: {
+          bio: `<p>${'a'.repeat(600)}</p>`,
+          issues: [{ title: 'Roads', description: 'Fix the roads' }],
+        },
+        contact: { email: 'candidate@example.com' },
+      },
+    },
+  })
   const record = await service.prisma.tcrCompliance.create({
     data: {
       campaignId: campaign.id,
@@ -105,6 +121,12 @@ const seedFailedRun = async () => {
 
 const retryPath = (runId: string) => `/v1/admin/agent-runs/${runId}/retry`
 
+const staffPath = (campaignId: number, action: string) =>
+  `/v1/campaigns/tcr-compliance/admin/${campaignId}/${action}`
+
+const asStaff = (path: string) =>
+  service.client.post(path, {}, { headers: MACHINE_HEADERS })
+
 const complianceService = () => service.app.get(CampaignTcrComplianceService)
 
 const recordOf = (id: string) =>
@@ -112,7 +134,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+    SELECT data FROM pgboss.job WHERE name = ${AGENT_RUN_QUEUE}`
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -121,7 +143,7 @@ afterEach(() => {
 
 describe('POST /v1/admin/agent-runs/:runId/retry', () => {
   const prepare = async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+    vi.stubEnv('AGENTS_ON_GP_API', '')
     asMachine()
     return seedFailedRun()
   }
@@ -197,12 +219,15 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
     expect(await service.prisma.agentRun.count()).toBe(0)
 
     parked.releaseParked()
-    expect((await first).status).toBe(HttpStatus.CREATED)
+    const response = await first
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(response.data).toMatchObject({ status: ExperimentRunStatus.QUEUED })
 
     const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: slug },
     })
     expect(runs).toHaveLength(1)
+    expect(response.data).toMatchObject({ runId: runs[0]?.id })
     expect(runs[0]).toMatchObject({
       agentName: 'compliance_setup',
       status: 'queued',
@@ -408,7 +433,7 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
 
     expect(res.status).toBe(HttpStatus.CONFLICT)
     expect(res.data).toMatchObject({
-      message: 'The compliance dispatch claim expired',
+      message: expect.stringContaining('The compliance dispatch claim expired'),
     })
     expect(
       await service.prisma.agentRun.count({
@@ -420,6 +445,43 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
       agenticRunId: null,
       agenticDispatchAttemptedAt: replacement,
     })
+  })
+
+  it.each([
+    ExperimentRunStatus.QUEUED,
+    ExperimentRunStatus.RUNNING,
+    ExperimentRunStatus.AWAITING_RESUME,
+    ExperimentRunStatus.SUPERSEDED,
+    ExperimentRunStatus.COMPLETED,
+  ])('refuses historical runs in %s', async (status) => {
+    const { run } = await prepare()
+    await service.prisma.experimentRun.update({
+      where: { runId: run.runId },
+      data: { status },
+    })
+    expect((await asStaff(retryPath(run.runId))).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it('refuses recovery while another PMF run is awaiting resume', async () => {
+    const { run, record } = await prepare()
+    await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: run.organizationSlug,
+        experimentType: 'compliance_setup',
+        status: ExperimentRunStatus.AWAITING_RESUME,
+        params: { campaign_id: record.campaignId },
+      },
+    })
+    for (const path of [
+      retryPath(run.runId),
+      staffPath(record.campaignId, 'resubmit-agentic'),
+    ]) {
+      expect((await asStaff(path)).status).toBe(HttpStatus.CONFLICT)
+    }
+    expect(await agentRunJobs()).toHaveLength(0)
   })
 
   it('refuses while the kickoff worker holds the claim', async () => {
@@ -451,5 +513,250 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
     expect(after.agenticDispatchAttemptedAt).toEqual(
       kickoffClaim.claimTimestamp,
     )
+  })
+})
+
+describe('campaign-scoped compliance recovery', () => {
+  const seedNativeFailure = async () => {
+    asMachine()
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const fixture = await seedFailedRun()
+    const failed = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug: fixture.slug,
+        status: AgentRunStatus.failed,
+        input: {
+          campaignId: fixture.campaign.id,
+          tcrComplianceId: fixture.record.id,
+        },
+        manifest: {},
+        shapeHash: 'fixture',
+      },
+    })
+    await service.prisma.tcrCompliance.update({
+      where: { id: fixture.record.id },
+      data: { agenticRunId: failed.id },
+    })
+    return { ...fixture, failed }
+  }
+
+  it('returns the actual queued run ID without starting PMF', async () => {
+    const { campaign, record, failed } = await seedNativeFailure()
+    const response = await asStaff(
+      staffPath(campaign.id, `agent-runs/${failed.id}/retry`),
+    )
+    expect(response.status).toBe(HttpStatus.CREATED)
+    const current = await recordOf(record.id)
+    expect(current.agenticRunId).not.toBeNull()
+    expect(response.data).toEqual({
+      status: 'queued',
+      runId: current.agenticRunId,
+    })
+    expect(await agentRunJobs()).toEqual([
+      { data: { runId: current.agenticRunId } },
+    ])
+    expect(await service.prisma.experimentRun.count()).toBe(1)
+  })
+
+  it('can resubmit without a native run but only via the unscoped recovery action', async () => {
+    asMachine()
+    const { campaign, run, record } = await seedFailedRun()
+    const retry = await asStaff(
+      staffPath(campaign.id, `agent-runs/${run.runId}/retry`),
+    )
+    expect(retry.status).toBe(HttpStatus.CONFLICT)
+    expect(await agentRunJobs()).toHaveLength(0)
+
+    const resubmit = await asStaff(staffPath(campaign.id, 'resubmit-agentic'))
+    expect(resubmit.status).toBe(HttpStatus.CREATED)
+    expect(resubmit.data).toEqual({
+      status: 'queued',
+      runId: (await recordOf(record.id)).agenticRunId,
+    })
+    expect(await agentRunJobs()).toHaveLength(1)
+  })
+
+  it('refuses retry for another campaign or a replaced filing', async () => {
+    const { campaign, record, failed } = await seedNativeFailure()
+    const other = await seedFailedRun()
+    const action = `agent-runs/${failed.id}/retry`
+    expect((await asStaff(staffPath(other.campaign.id, action))).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    await service.prisma.agentRun.update({
+      where: { id: failed.id },
+      data: {
+        input: { campaignId: campaign.id, tcrComplianceId: other.record.id },
+      },
+    })
+    expect((await asStaff(staffPath(campaign.id, action))).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect((await recordOf(record.id)).agenticRunId).toBe(failed.id)
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it.each([
+    { status: TcrComplianceStatus.rejected, reason: 'unresolved' },
+    { status: TcrComplianceStatus.error, reason: 'unresolved' },
+    { cvValidationFailedAt: new Date(), reason: 'validation hold' },
+  ])('refuses to queue after a filing gate fails: $reason', async (fixture) => {
+    const { campaign, record, run, failed } = await seedNativeFailure()
+    const { reason, ...filing } = fixture
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: filing,
+    })
+    for (const path of [
+      staffPath(campaign.id, 'resubmit-agentic'),
+      staffPath(campaign.id, `agent-runs/${failed.id}/retry`),
+      retryPath(run.runId),
+    ]) {
+      const response = await asStaff(path)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data).toMatchObject({
+        message: expect.stringContaining(reason),
+      })
+    }
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it('refuses a fresh Peerly submission claim without changing it or queuing work', async () => {
+    const { campaign, record, run, failed } = await seedNativeFailure()
+    const claimedAt = new Date()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt: claimedAt },
+    })
+
+    for (const path of [
+      staffPath(campaign.id, 'resubmit-agentic'),
+      staffPath(campaign.id, `agent-runs/${failed.id}/retry`),
+      retryPath(run.runId),
+    ]) {
+      const response = await asStaff(path)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data).toMatchObject({
+        message: expect.stringContaining('A Peerly submission is in progress'),
+      })
+    }
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      peerlySubmissionStartedAt: claimedAt,
+      agenticRunId: failed.id,
+      agenticDispatchAttemptedAt: null,
+    })
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt: subMinutes(claimedAt, 6) },
+    })
+    expect(
+      (await asStaff(staffPath(campaign.id, 'resubmit-agentic'))).status,
+    ).toBe(HttpStatus.CREATED)
+    expect(await agentRunJobs()).toHaveLength(1)
+  })
+
+  it('refuses a Peerly submission that starts during retry validation', async () => {
+    const { campaign, record, failed } = await seedNativeFailure()
+    const compliance = complianceService()
+    const realFindLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    const claimedAt = new Date()
+    track(
+      vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+    ).mockImplementationOnce(async (args) => {
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { peerlySubmissionStartedAt: claimedAt },
+      })
+      return realFindLive(args)
+    })
+
+    const response = await asStaff(staffPath(campaign.id, 'resubmit-agentic'))
+    expect(response.status).toBe(HttpStatus.CONFLICT)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      peerlySubmissionStartedAt: claimedAt,
+      agenticRunId: failed.id,
+      agenticDispatchAttemptedAt: null,
+    })
+  })
+
+  it.each(['resubmit', 'native retry', 'legacy retry'])(
+    'returns the Peerly 409 when the database refuses a race during %s',
+    async (action) => {
+      const { campaign, record, failed } = await seedNativeFailure()
+      const agents = service.app.get(AgentsService)
+      const realRun = agents.run.bind(agents)
+      track(vi.spyOn(agents, 'run')).mockImplementationOnce(
+        async (name, input, options) => {
+          await options?.tx?.tcrCompliance.update({
+            where: { id: record.id },
+            data: { peerlySubmissionStartedAt: new Date() },
+          })
+          return realRun(name, input, options)
+        },
+      )
+
+      const path =
+        action === 'resubmit'
+          ? staffPath(campaign.id, 'resubmit-agentic')
+          : action === 'native retry'
+            ? staffPath(campaign.id, `agent-runs/${failed.id}/retry`)
+            : retryPath(failed.id)
+      const response = await asStaff(path)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data).toMatchObject({
+        message: expect.stringContaining('A Peerly submission is in progress'),
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect(await service.prisma.agentRun.count()).toBe(1)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: failed.id,
+        agenticDispatchAttemptedAt: null,
+        peerlySubmissionStartedAt: null,
+      })
+    },
+  )
+
+  it('returns 409 for a late Pro lapse on the legacy retry route', async () => {
+    const { campaign, record, failed } = await seedNativeFailure()
+    const agents = service.app.get(AgentsService)
+    const realRun = agents.run.bind(agents)
+    track(vi.spyOn(agents, 'run')).mockImplementationOnce(
+      async (name, input, options) => {
+        await options?.tx?.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro: false },
+        })
+        return realRun(name, input, options)
+      },
+    )
+
+    const response = await asStaff(retryPath(failed.id))
+    expect(response.status).toBe(HttpStatus.CONFLICT)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await service.prisma.agentRun.count()).toBe(1)
+    expect(await recordOf(record.id)).toMatchObject({
+      agenticRunId: failed.id,
+      agenticDispatchAttemptedAt: null,
+    })
+  })
+
+  it('refuses to queue after Pro lapses', async () => {
+    const { campaign, failed } = await seedNativeFailure()
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { isPro: false },
+    })
+    const response = await asStaff(
+      staffPath(campaign.id, `agent-runs/${failed.id}/retry`),
+    )
+    expect(response.status).toBe(HttpStatus.CONFLICT)
+    expect(response.data).toMatchObject({
+      message: expect.stringContaining('not Pro'),
+    })
+    expect(await agentRunJobs()).toHaveLength(0)
   })
 })

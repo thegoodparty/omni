@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { ExperimentRunStatus, Prisma } from '../../../generated/prisma'
 import { CAMPAIGN_TRACKER_EXPERIMENT_TYPE } from '../campaignTracker.consts'
+import { CampaignTrackerDispatchService } from './campaignTrackerDispatch.service'
 import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 
 // Runs the real campaignTrackerWeekly schedule and its campaignTrackerRegen
@@ -129,6 +131,63 @@ describe('the campaignTrackerWeekly schedule', () => {
     expect(generatedFor(generation)).toEqual([[failed.id, 'weekly']])
   })
 
+  it('serializes bootstrap and weekly coverage checks for the same organization', async () => {
+    const campaign = await seedCampaign()
+    await service.prisma.campaignStrategy.create({
+      data: { campaignId: campaign.id },
+    })
+    const enteringDispatch = Promise.withResolvers<void>()
+    const allowInsert = Promise.withResolvers<void>()
+    const generation = spyGeneration().mockImplementation(
+      async (_campaign, _mode, tx) => {
+        if (!tx) throw new Error('missing coverage transaction')
+        enteringDispatch.resolve()
+        await allowInsert.promise
+        await tx.agentRun.create({
+          data: {
+            organizationSlug: campaign.organizationSlug,
+            agentName: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+            input: {},
+            manifest: {},
+            shapeHash: 'tracker',
+            status: 'queued',
+          },
+        })
+      },
+    )
+    const withUser = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaign.id },
+      include: { user: true },
+    })
+    const bootstrap = service.app
+      .get(CampaignTrackerTasksService)
+      .bootstrapForCampaign(withUser)
+    await Promise.race([enteringDispatch.promise, bootstrap])
+    const weekly = service.app.get(CampaignTrackerDispatchService).regenerate({
+      data: { campaignId: campaign.id },
+    } as never)
+    allowInsert.resolve()
+    await Promise.all([bootstrap, weekly])
+    expect(generatedFor(generation)).toEqual([[campaign.id, 'initial']])
+  })
+
+  it('honors the legacy stamp only inside the six-day window', async () => {
+    const covered = await seedCampaign({
+      legacyTrackerRunCreatedAt: subDays(new Date(), 5),
+    })
+    const expired = await seedCampaign({
+      legacyTrackerRunCreatedAt: subDays(new Date(), 7),
+    })
+    await service.prisma.campaignStrategy.create({
+      data: { campaignId: covered.id, trackerBootstrapped: false },
+    })
+    const generation = spyGeneration()
+
+    await service.jobs.runSchedule('campaignTrackerWeekly')
+
+    expect(generatedFor(generation)).toEqual([[expired.id, 'weekly']])
+  })
+
   it('dead-letters one campaign whose generation fails and still regenerates the rest', async () => {
     const failing = await seedCampaign()
     const ok = await seedCampaign()
@@ -151,6 +210,7 @@ describe('the campaignTrackerWeekly schedule', () => {
     expect(generation).toHaveBeenCalledWith(
       expect.objectContaining({ id: ok.id }),
       'weekly',
+      expect.anything(),
     )
   })
 })

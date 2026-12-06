@@ -44,7 +44,7 @@ case "$args" in
     echo "Waiting for tasks to be stopped..."
     ;;
   *"ecs describe-tasks"*)
-    echo '{"tasks":[{"containers":[{"name":"gp-api","exitCode":0}],"stoppedReason":"Essential container in task exited"}]}'
+    printf '{"tasks":[{"containers":[{"name":"gp-api","exitCode":%s}],"stoppedReason":"Essential container in task exited"}]}\n' "${FAKE_EXIT_CODE:-0}"
     ;;
   *"ecs deregister-task-definition"*)
     printf '%s' "$args" >"$FAKE_DIR/deregister.args"
@@ -90,6 +90,8 @@ cat >"$tmp/task-definition.json" <<'JSON'
    {"name":"gp-api","image":"1.dkr.ecr.us-west-2.amazonaws.com/gp-api:old",
     "essential":true,"cpu":0,"memory":8192,
     "entryPoint":["./docker-entrypoint.sh"],"command":[],
+    "environment":[{"name":"NODE_ENV","value":"production"},
+                   {"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"stale"}],
     "portMappings":[{"containerPort":80,"protocol":"tcp"}],
     "logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"/ecs/gp-api-prod","awslogs-region":"us-west-2"}}}
  ]}
@@ -105,7 +107,8 @@ if ! bash -n "$run_backfills"; then
   fail "run-deploy-backfills.sh does not parse"
 fi
 
-out=$(bash "$run_backfills" cluster svc "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" 2>&1)
+out=$(DEPLOY_BACKFILL_REQUIRE_COMPLETE=true bash "$run_backfills" cluster svc \
+  "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" 2>&1)
 status=$?
 if [ "$status" -ne 0 ]; then
   fail "script exited $status on a successful run"
@@ -126,6 +129,9 @@ else
   [ "$(jq -c '.containerDefinitions[0].command' "$reg")" = \
     '["dist/deployBackfills/runDeployBackfills.cli.js"]' ] ||
     fail "registration did not set command to the backfill CLI"
+  [ "$(jq -c '.containerDefinitions[0].environment' "$reg")" = \
+    '[{"name":"NODE_ENV","value":"production"},{"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"true"},{"name":"GIT_SHA","value":"new"}]' ] ||
+    fail "registration did not forward strict mode, the new image SHA, and other environment variables"
 
   # Everything the runtime needs must survive the copy, or the task cannot start.
   for f in taskRoleArn executionRoleArn networkMode requiresCompatibilities \
@@ -164,6 +170,15 @@ fi
 
 grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
   fail "the temporary task definition was not deregistered"
+
+if DEPLOY_BACKFILL_REQUIRE_COMPLETE='' FAKE_EXIT_CODE=1 \
+  bash "$run_backfills" cluster svc \
+  "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" >/dev/null 2>&1; then
+  fail "the script allowed rollout after the backfill task failed"
+fi
+[ "$(jq -r '.containerDefinitions[0].environment[]
+  | select(.name == "DEPLOY_BACKFILL_REQUIRE_COMPLETE") | .value' "$reg")" = false ] ||
+  fail "registration did not default to permissive mode"
 
 echo
 if [ "$failures" -ne 0 ]; then

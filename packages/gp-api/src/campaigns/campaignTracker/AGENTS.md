@@ -274,13 +274,13 @@ overview: `docs/features/campaign-tracker-v3.md`.
   free-form (a saved `toISOString()`, an empty string) and the PMF manifest
   declares a bare string, so a date check refuses campaigns the PMF Engine
   ran. `tests/dispatch-engine-switch.test.ts` drives the real app for both.
-- **The weekly coverage gate reads both engines.** `dispatchIfNeeded` asks
-  `hasRecentTrackerRun` (`services/campaignTrackerRun.ts`), which queries
-  `AgentRun` and `ExperimentRun` and ignores a FAILED run on either. A one-table
-  gate would make this migration's rollback unsafe: after a revert the run this
-  week lives in the other engine's table, so the gate finds nothing and
-  dispatches a duplicate paid run.
-  (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+- **Bootstrap and weekly dispatch use the same six-day coverage check.**
+  `hasTrackerCoverage` checks `Campaign.legacyTrackerRunCreatedAt`, even when
+  `trackerBootstrapped` is false. The migration seeds it from completed PMF
+  runs, the deploy backfill catches late completions from older workers, and
+  new PMF results advance it in the append transaction. Coverage also checks `AgentRun` and, until PMF is removed, `ExperimentRun` so
+  in-flight runs and results from a draining worker still count. Failed runs
+  do not count. Manual generation remains an explicit override.
 - **The tracker read is one read, for two readers.** `readTrackerTasks` on the
   service runs the three reconciles above (`completeCampaignStoryTaskIfDone`,
   `completeTasksWithScheduledOutreach`, `alignTrackerTaskDates`, each

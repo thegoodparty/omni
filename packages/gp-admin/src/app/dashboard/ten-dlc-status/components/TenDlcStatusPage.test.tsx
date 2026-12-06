@@ -352,7 +352,7 @@ describe('TenDlcStatusPage', () => {
       expect(mockOverrideCvValidationAndResubmit).toHaveBeenCalledWith(7)
     )
     expect(mockShowToast).toHaveBeenCalledWith(
-      'Hold cleared — registration resubmitted'
+      'Hold cleared. Compliance run run-9 queued.'
     )
   })
 
@@ -431,7 +431,7 @@ describe('TenDlcStatusPage', () => {
       )
     )
     expect(mockShowToast).toHaveBeenCalledWith(
-      'Filing link updated — registration resubmitted'
+      'Filing link updated. Compliance run run-3 queued.'
     )
     // The snapshot isn't refetched here, so the trigger must go dead — a
     // second save from the stale row would resubmit against the old URL.

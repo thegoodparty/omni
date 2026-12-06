@@ -445,17 +445,22 @@ export class MeetingBriefingsService extends createPrismaBase(
     if (onGpApi) candidates.push(onGpApi)
     if (onPmf) candidates.push(onPmf)
 
-    // Newest readable first, and the row wins a tie because it is already the
-    // product's own copy. A newer run whose artifact cannot be read must not
-    // hide a valid row: that is exactly the failed ingest the row exists to
-    // survive. The run candidates are only here until the backfill has written
-    // every office's row and the runtime PR deletes them.
+    // Newest usable first, and the row wins a tie because it is already the
+    // product's own copy. If none project dates, keep the newest recognizable
+    // answer so the list can still show that discovery returned a schedule.
+    // The run candidates are only here until the backfill has written every
+    // office's row and the runtime PR deletes them.
     candidates.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    let knownButUnusable: MeetingSchedule | null = null
     for (const candidate of candidates) {
       const schedule = await candidate.read()
-      if (schedule) return schedule
+      if (!schedule) continue
+      if (schedule.status === 'not_found' || isUsableFoundSchedule(schedule)) {
+        return schedule
+      }
+      knownButUnusable ??= schedule
     }
-    return null
+    return knownButUnusable
   }
 
   // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
@@ -558,14 +563,25 @@ export class MeetingBriefingsService extends createPrismaBase(
   // from. The ordering comparison and the write are one statement, because two
   // completions that land together would otherwise both read the row they mean
   // to replace and the older one could commit last. True means this run's
-  // schedule is the row's; false means a newer run already wrote it, and the
-  // caller must not chain a briefing or move the location hint off the loser.
+  // schedule is the row's; false means the artifact was unusable or a newer
+  // run already wrote it, and the caller must not chain a briefing or move the
+  // location hint.
   private async upsertMeetingSchedule(args: {
     electedOfficeId: string
     artifact: StoredMeetingSchedule
     sourceRunId: string
     sourceRunCreatedAt: Date
   }): Promise<boolean> {
+    if (
+      args.artifact.status === 'found' &&
+      !isUsableFoundSchedule(args.artifact)
+    ) {
+      this.logger.error(
+        { runId: args.sourceRunId },
+        'meeting_schedule artifact cannot be projected; not writing',
+      )
+      return false
+    }
     const written = await this.client.$queryRaw<Array<{ id: string }>>`
       INSERT INTO meeting_schedule (
         id, elected_office_id, artifact, source_run_id,
@@ -627,24 +643,22 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
 
     // The elected-office create returns the existing row on retry / concurrent
-    // race and re-invokes this hook. A dispatch is not idempotent, so skip
-    // when an active or successful schedule run already exists — otherwise a
-    // retry spawns a duplicate live run. A FAILED-only run is
-    // not blocking: the first attempt did not succeed and nothing else
-    // re-dispatches it (a dead run is only marked FAILED by the gp-ai
-    // ECS task-reaper, which does not re-dispatch).
-    //
-    // Both engines' tables answer, not the switch's: an office whose schedule
-    // already ran on the PMF Engine has an `ExperimentRun`, and after the flip
-    // reads only `AgentRun` it would look like it never ran. A run dispatched
-    // before the flip is the same case an in-flight one is.
-    const existingScheduleRun = await this.existingScheduleRunForOrg(
-      electedOffice.organizationSlug,
-    )
-    if (existingScheduleRun) {
+    // race and re-invokes this hook. A dispatch is not idempotent: an active
+    // run on either engine blocks a retry, but a completed run without a
+    // usable answer must not block rediscovery.
+    const { organizationSlug } = electedOffice
+    const activeRun = await this.findInFlightScheduleRun(organizationSlug)
+    const schedule = activeRun
+      ? null
+      : await this.loadLatestScheduleForOrg(organizationSlug)
+    if (
+      activeRun ||
+      schedule?.status === 'not_found' ||
+      (schedule?.status === 'found' && isUsableFoundSchedule(schedule))
+    ) {
       this.logger.info(
         { electedOfficeId: electedOffice.id },
-        'schedule run already exists for org; skipping re-dispatch',
+        'usable schedule or active schedule run already exists for org; skipping re-dispatch',
       )
       return
     }
@@ -659,20 +673,14 @@ export class MeetingBriefingsService extends createPrismaBase(
     await this.dispatchSchedule(ctx)
   }
 
-  private async existingScheduleRunForOrg(
+  private async findInFlightScheduleRun(
     organizationSlug: string,
   ): Promise<{ id: string } | null> {
     const onGpApi = await this.client.agentRun.findFirst({
       where: {
         organizationSlug,
         agentName: SCHEDULE_EXPERIMENT_TYPE,
-        status: {
-          in: [
-            AgentRunStatus.queued,
-            AgentRunStatus.running,
-            AgentRunStatus.completed,
-          ],
-        },
+        status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
       },
       select: { id: true },
     })
@@ -686,7 +694,6 @@ export class MeetingBriefingsService extends createPrismaBase(
             ExperimentRunStatus.QUEUED,
             ExperimentRunStatus.RUNNING,
             ExperimentRunStatus.AWAITING_RESUME,
-            ExperimentRunStatus.COMPLETED,
           ],
         },
       },
@@ -1584,7 +1591,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     if (!written) {
       this.logger.info(
         { runId: run.runId, electedOfficeId: eo.id },
-        'meeting_schedule lost its row to a newer run; skipping the briefing chain and location hint',
+        'meeting_schedule did not write its row; skipping the briefing chain and location hint',
       )
       return
     }
@@ -1613,8 +1620,8 @@ export class MeetingBriefingsService extends createPrismaBase(
   // A completed PMF Engine schedule run: read its published artifact, write it
   // to the office's product row, and resolve the office so the two steps that
   // follow don't each re-derive it. Null means there was nothing usable, and
-  // the caller does nothing further. `written` is false when a newer run
-  // already owns the row.
+  // the caller does nothing further. `written` is false when the artifact is
+  // unusable or a newer run already owns the row.
   private async ingestScheduleRun(run: ExperimentRun): Promise<{
     eo: { id: string; organizationSlug: string; userId: number }
     schedule: StoredMeetingSchedule
@@ -2249,19 +2256,35 @@ export class MeetingBriefingsService extends createPrismaBase(
     } = args
 
     return this.client.$transaction(async (tx) => {
-      if (submissionId !== null) {
-        const upload = await tx.$queryRaw<Array<{ id: string }>>`
+      const slotLockKey = `briefing-slot:${electedOfficeId}:${dateString}`
+      const lockSlot = () =>
+        tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotLockKey}))`
+      // Match the old writers' lock order while both versions are live:
+      // native submissions lock the upload explicitly before the slot lock;
+      // legacy runs take the slot lock before the publication trigger runs.
+      if (submissionId === null) await lockSlot()
+
+      let uploadId: string | undefined
+      if (artifact.briefing_status === 'agenda_provided_by_user') {
+        const ownership =
+          submissionId !== null
+            ? Prisma.sql`submission_id = ${submissionId}`
+            : provenance.agentRunId !== null
+              ? Prisma.sql`agent_run_id = ${provenance.agentRunId}`
+              : Prisma.sql`experiment_run_id = ${provenance.experimentRunId}`
+        const [upload] = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM user_agenda_upload
           WHERE elected_office_id = ${electedOfficeId}
             AND meeting_date = ${targetDateFor(run, dateString)}::date
-            AND submission_id = ${submissionId}
+            AND ${ownership}
+            AND (source_url <> '' OR upload_key <> '')
           FOR UPDATE
         `
-        if (upload.length === 0) return 'lost_slot'
+        if (!upload) return 'lost_slot'
+        uploadId = upload.id
       }
 
-      const slotLockKey = `briefing-slot:${electedOfficeId}:${dateString}`
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotLockKey}))`
+      if (submissionId !== null) await lockSlot()
       const binding = run.authorizedOfficeBinding
       if (binding) {
         const authorized = await tx.$queryRaw<Array<{ slug: string }>>`
@@ -2321,8 +2344,7 @@ export class MeetingBriefingsService extends createPrismaBase(
       await tx.meetingBriefing.upsert({
         where: { electedOfficeId_meetingDate: slotKey },
         create: {
-          electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
+          ...slotKey,
           meetingTime,
           meetingTimezone,
           ...provenance,
@@ -2344,6 +2366,16 @@ export class MeetingBriefingsService extends createPrismaBase(
           sourceRunCreatedAt,
         },
       })
+      if (uploadId) {
+        await tx.userAgendaUpload.update({
+          where: { id: uploadId },
+          data: {
+            refusalReason: null,
+            publishedAt: new Date(),
+            publishedMeetingDate: slotKey.meetingDate,
+          },
+        })
+      }
       return 'written'
     })
   }

@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common'
-import { subMinutes } from 'date-fns'
+import { subDays, subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
@@ -8,7 +8,12 @@ import {
   ExperimentRunStatus,
   OrganizationRole,
 } from '@/generated/prisma'
+import { CampaignTrackerTasksService } from '@/campaigns/campaignTracker/services/campaignTrackerTasks.service'
+import { CampaignStoryStateService } from '@/campaignStory/services/campaignStoryState.service'
 import { useTestService } from '@/test-service'
+import { S3Service } from '@/vendors/aws/services/s3.service'
+import { RaceContextService } from './services/raceContext.service'
+import { CampaignStrategyService } from './services/campaignStrategy.service'
 import { StrategicLandscapeParamsService } from './services/strategicLandscapeParams.service'
 
 const service = useTestService()
@@ -349,6 +354,307 @@ describe('POST /v1/campaignStrategy/mine/strategic-landscape, engine switch', ()
   })
 })
 
+describe('campaign opposition regeneration during rollout', () => {
+  it('repairs a legacy roster and holds its claim while a PMF send overlaps a native poll', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign()
+    const old = subMinutes(new Date(), 20)
+    const legacyRun = await service.prisma.experimentRun.create({
+      data: {
+        experimentType: 'opposition_research',
+        organizationSlug: SLUG,
+        status: ExperimentRunStatus.COMPLETED,
+        params: builtParams(),
+        artifactBucket: 'artifacts',
+        artifactKey: 'opposition.json',
+      },
+    })
+    const plan = await seedPlan(campaign.id, {
+      oppositionRunId: legacyRun.runId,
+      oppositionAttempts: 1,
+      oppositionPersistedAt: old,
+      opportunitiesPersistedAt: old,
+    })
+    await service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      await tx.campaignStrategyOpponent.createMany({
+        data: ['Old generated', 'Ambiguous', 'Ambiguous', 'Manual'].map(
+          (fullName) => ({
+            campaignStrategyId: plan.id,
+            createdAt: old,
+            fullName,
+            partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
+            incumbent: fullName === 'Manual' ? null : false,
+            generated: false,
+          }),
+        ),
+      })
+    })
+    stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockResolvedValue(
+      JSON.stringify({
+        opponents: ['Old generated', 'Ambiguous', 'Manual'].map((fullName) => ({
+          full_name: fullName,
+          party_affiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
+          incumbent: fullName === 'Manual' ? null : false,
+        })),
+      }),
+    )
+    stub(
+      vi.spyOn(RaceContextService.prototype, 'getStrategyContext'),
+    ).mockResolvedValue({ candidate_count: 3 } as never)
+    stubParams(builtParams())
+    const sending = Promise.withResolvers<void>()
+    const sent = Promise.withResolvers<void>()
+    const pmf = stubPmfDispatch().mockImplementation(async () => {
+      sending.resolve()
+      await sent.promise
+      return { runId: 'next-pmf-run' } as never
+    })
+
+    const winner = poll()
+    await Promise.race([
+      sending.promise,
+      winner.then(() => {
+        throw new Error('plan poll returned before dispatching opposition')
+      }),
+    ])
+    try {
+      const claimed = await planOf(campaign.id)
+      expect(claimed).toMatchObject({
+        oppositionCandidateCount: 2,
+        oppositionRunId: null,
+      })
+      expect(claimed.oppositionRegenerationClaimedAt).not.toBeNull()
+      vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
+      expect((await poll()).data).toEqual({ status: 'generating' })
+    } finally {
+      sent.resolve()
+      await winner
+    }
+    expect(pmf).toHaveBeenCalledTimes(1)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await planOf(campaign.id)).toMatchObject({
+      oppositionAttempts: 1,
+      oppositionRunId: 'next-pmf-run',
+      oppositionRegenerationClaimedAt: null,
+    })
+    expect(
+      await service.prisma.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId: plan.id },
+        orderBy: { id: 'asc' },
+        select: { fullName: true, generated: true },
+      }),
+    ).toEqual([
+      { fullName: 'Ambiguous', generated: false },
+      { fullName: 'Ambiguous', generated: false },
+      { fullName: 'Manual', generated: false },
+    ])
+  })
+
+  it('repairs a newer native write before a story reset, preserving manual rows', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
+    const campaign = await seedCampaign()
+    const old = subMinutes(new Date(), 20)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opposition_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'opposition-shape',
+        input: { campaignStrategyContext: { candidateCount: 2 } },
+        artifact: {
+          opponents: [
+            {
+              full_name: 'Old generated',
+              party_affiliation: 'Independent',
+              incumbent: false,
+            },
+          ],
+        },
+      },
+    })
+    const plan = await seedPlan(campaign.id, {
+      oppositionRunId: run.id,
+      oppositionPersistedAt: old,
+      oppositionProvenancePersistedAt: subMinutes(old, 10),
+      opportunitiesPersistedAt: old,
+      storyFingerprint: 'old-story',
+    })
+    await service.prisma.campaignStrategyOpponent.createMany({
+      data: [
+        {
+          campaignStrategyId: plan.id,
+          createdAt: old,
+          fullName: 'Old generated',
+          partyAffiliation: 'Independent',
+          incumbent: false,
+        },
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Manual rival',
+          partyAffiliation: 'Unknown',
+          generated: false,
+          websiteUrl: 'https://manual.example',
+        },
+      ],
+    })
+    stub(
+      vi.spyOn(CampaignStoryStateService.prototype, 'read'),
+    ).mockResolvedValue({
+      complete: true,
+      why: 'My reason',
+      background: 'My background',
+      positions: [{ title: 'Schools', description: 'Class sizes' }],
+      missing: [],
+    })
+    stubParams(builtParams())
+    stubPmfDispatch()
+
+    expect((await poll()).data.status).toBe('generating')
+    expect(await planOf(campaign.id)).toMatchObject({
+      oppositionCandidateCount: null,
+      oppositionPersistedAt: null,
+      oppositionProvenancePersistedAt: null,
+    })
+    expect(
+      await service.prisma.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId: plan.id },
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        fullName: 'Manual rival',
+        websiteUrl: 'https://manual.example',
+      }),
+    ])
+  })
+
+  it.each(['opposition', 'opportunities'])(
+    'reuses an ordinary %s dispatch claim while its run is not linked',
+    async (section) => {
+      vi.stubEnv('AGENTS_ON_GP_API', '')
+      const campaign = await seedCampaign()
+      const persistedAt = subMinutes(new Date(), 20)
+      await seedPlan(campaign.id, {
+        oppositionPersistedAt: section === 'opportunities' ? persistedAt : null,
+        opportunitiesPersistedAt: section === 'opposition' ? persistedAt : null,
+      })
+      const building = Promise.withResolvers<void>()
+      const resumeBuild = Promise.withResolvers<void>()
+      stubParams(builtParams()).mockImplementationOnce(async () => {
+        building.resolve()
+        await resumeBuild.promise
+        return builtParams() as never
+      })
+      const sending = Promise.withResolvers<void>()
+      const resumeSend = Promise.withResolvers<void>()
+      const dispatch = stubPmfDispatch().mockImplementation(async () => {
+        sending.resolve()
+        await resumeSend.promise
+        return { runId: 'claimed-run' } as never
+      })
+
+      const stale = poll()
+      await building.promise
+      const winner = poll()
+      await sending.promise
+      try {
+        resumeBuild.resolve()
+        expect((await stale).data.status).toBe('generating')
+        expect((await poll()).data.status).toBe('generating')
+        expect(dispatch).toHaveBeenCalledTimes(1)
+      } finally {
+        resumeSend.resolve()
+        await winner
+      }
+      expect(await planOf(campaign.id)).toMatchObject({
+        [`${section}RunId`]: 'claimed-run',
+        [`${section}Attempts`]: 1,
+        [`${section}RegenerationClaimedAt`]: null,
+      })
+    },
+  )
+
+  it('keeps manual rows when the current campaign race changes', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const stale = await seedCampaign({ details: { raceId: 'stale-race' } })
+    const previous = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opposition_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        dispatchGeneration: 'compat',
+        manifest: {},
+        shapeHash: 'opposition-shape',
+        input: {},
+      },
+    })
+    const plan = await seedPlan(stale.id, {
+      oppositionRunId: previous.id,
+      oppositionPersistedAt: subMinutes(new Date(), 20),
+    })
+    await service.prisma.campaignStrategyOpponent.createMany({
+      data: [
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Manual rival',
+          partyAffiliation: 'Unknown',
+          generated: false,
+        },
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Generated rival',
+          partyAffiliation: 'Nonpartisan',
+          generated: true,
+          sourceRunId: previous.id,
+        },
+      ],
+    })
+    const current = await service.prisma.campaign.update({
+      where: { id: stale.id },
+      data: { details: { raceId: 'new-race' } },
+      include: { user: true },
+    })
+    const strategy = service.app.get(CampaignStrategyService)
+    await strategy.getOrGenerateStrategicLandscape({
+      ...current,
+      details: stale.details,
+    })
+    expect((await planOf(stale.id)).raceId).toBe(RACE_ID)
+    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(2)
+
+    stubParams(builtParams({ race_id: 'new-race' }))
+    stubPmfDispatch()
+    await poll()
+    expect((await planOf(stale.id)).raceId).toBe('new-race')
+    expect(await service.prisma.campaignStrategyOpponent.findMany()).toEqual([
+      expect.objectContaining({ fullName: 'Manual rival', generated: false }),
+    ])
+  })
+
+  it('does not let a late PMF send replace a newer link', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign()
+    const plan = await seedPlan(campaign.id, {
+      opportunitiesPersistedAt: subMinutes(new Date(), 20),
+    })
+    stubParams(builtParams())
+    stubPmfDispatch().mockImplementation(async () => {
+      await service.prisma.campaignStrategy.update({
+        where: { id: plan.id },
+        data: {
+          oppositionRunId: 'new-link',
+          oppositionRegenerationClaimedAt: null,
+        },
+      })
+      return { runId: 'stale-link' } as never
+    })
+
+    expect((await poll()).data.status).toBe('generating')
+    expect((await planOf(campaign.id)).oppositionRunId).toBe('new-link')
+  })
+})
+
 // The bootstrap is the one step after a section's last persist that can fail
 // without failing the run, so the ready poll is the only path that retries it:
 // the bootstrap claims trackerBootstrapped atomically, which makes a repeat a
@@ -372,6 +678,43 @@ describe('POST /v1/campaignStrategy/mine/strategic-landscape, tracker bootstrap'
   // would start a paid initial tracker generation for each of them on its next
   // page load; only a section persisted inside the grace window can be one whose
   // bootstrap just failed.
+  it.each(['legacy', 'native'])(
+    'skips bootstrap for a covered %s run even when the plan is unbootstrapped',
+    async (engine) => {
+      const campaign = await seedCampaign({
+        legacyTrackerRunCreatedAt:
+          engine === 'legacy' ? subDays(new Date(), 5) : null,
+      })
+      await seedPlan(campaign.id, {
+        oppositionPersistedAt: new Date(),
+        opportunitiesPersistedAt: new Date(),
+        trackerBootstrapped: false,
+      })
+      if (engine === 'native') {
+        await service.prisma.agentRun.create({
+          data: {
+            agentName: 'campaign_tracker_tasks',
+            organizationSlug: SLUG,
+            status: AgentRunStatus.completed,
+            manifest: {},
+            shapeHash: 'tracker-shape',
+            input: {},
+          },
+        })
+      }
+      const dispatch = stub(
+        vi.spyOn(
+          service.app.get(CampaignTrackerTasksService),
+          'dispatchGeneration',
+        ),
+      ).mockResolvedValue(undefined)
+
+      expect((await poll()).data.status).toBe('ready')
+      expect((await planOf(campaign.id)).trackerBootstrapped).toBe(false)
+      expect(dispatch).not.toHaveBeenCalled()
+    },
+  )
+
   it('leaves a plan alone whose sections persisted outside the grace window', async () => {
     const campaign = await seedCampaign()
     const old = subMinutes(new Date(), 30)

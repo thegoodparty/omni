@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
 } from '@nestjs/common'
-import { format, isAfter } from 'date-fns'
+import { format, isAfter, isBefore, subMinutes } from 'date-fns'
 import { z } from 'zod'
 import {
   RaceOpponent,
@@ -22,6 +23,7 @@ import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   Prisma,
   RaceOpponent as RaceOpponentRow,
+  RaceOpponentRetiredStatus,
   RaceOpponentSourceType,
 } from '@/generated/prisma'
 import { runsOnGpApi } from '@/agents/agents.registry'
@@ -58,6 +60,8 @@ import { ManualOpponentsRequest } from '../schemas/manualOpponents.schema'
 type CollectionInput = AgentJobContracts['race_opponent_collection']['Input']
 type SummaryInput = AgentJobContracts['race_opponent_summary']['Input']
 type ActionsInput = AgentJobContracts['race_opponent_actions']['Input']
+
+const COLLECTION_DISPATCH_LEASE_MINUTES = 5
 
 // The chain's gp-api inputs, keyed by link. Every link's Zod schema names the
 // same fields the manifest does, in camelCase, plus the run's owner.
@@ -205,6 +209,25 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       )
     }
 
+    const retired = await this.client.raceOpponentRetiredOutcome.findUnique({
+      where: {
+        campaignId: campaign.id,
+        collectionStatus: RaceOpponentRetiredStatus.completed,
+        campaign: { raceOpponents: { none: {} } },
+      },
+      select: { collectionStartedAt: true },
+    })
+    if (retired?.collectionStartedAt) {
+      const latest = await latestChainRun(
+        this.client,
+        RACE_OPPONENT_COLLECTION,
+        campaign.organizationSlug,
+      )
+      if (!latest || !isAfter(latest.createdAt, retired.collectionStartedAt)) {
+        return { runId: null, status: 'completed' }
+      }
+    }
+
     const { opponents, oppositionPersistedAt } = await this.loadOpposition(
       campaign.id,
     )
@@ -297,7 +320,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       }),
     )
 
-    return this.dispatchCollection(campaign, clerkUserId, params)
+    return this.dispatchCollection(campaign, clerkUserId, params, {
+      allowRetiredCollectionRecheck: true,
+    })
   }
 
   // Reconcile the candidate-supplied opponents into the same
@@ -322,9 +347,20 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       const plan = await tx.campaignStrategy.upsert({
         where: { campaignId },
         create: { campaignId, oppositionPersistedAt: new Date() },
-        update: { oppositionPersistedAt: new Date() },
+        update: { updatedAt: new Date() },
         include: { opponents: true },
       })
+      if (
+        !plan.oppositionPersistedAt &&
+        !plan.oppositionRunId &&
+        plan.oppositionCandidateCount === null &&
+        !plan.oppositionRegenerationClaimedAt
+      ) {
+        await tx.campaignStrategy.update({
+          where: { id: plan.id },
+          data: { oppositionPersistedAt: new Date() },
+        })
+      }
       const existing = new Set(
         plan.opponents.map((opponent) =>
           opponent.fullName.trim().toLowerCase(),
@@ -342,6 +378,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
             campaignStrategyId: plan.id,
             fullName: opponent.fullName,
             partyAffiliation: 'Unknown',
+            generated: false,
             ballotpediaUrl: opponent.ballotpediaUrl,
             websiteUrl: opponent.websiteUrl,
           })),
@@ -361,11 +398,18 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     clerkUserId: string,
     agentInput: ChainAgentInput[ChainLink],
     pmfParams: () => Promise<AgentJobContracts[ChainLink]['Input']>,
+    options?: {
+      tx?: Prisma.TransactionClient
+      beforeCreate?: (tx: Prisma.TransactionClient) => Promise<void>
+      onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
+    },
   ): Promise<{ runId: string } | null> {
     if (runsOnGpApi(link)) {
       // The PMF Engine's dispatchRun makes this check and `run` does not: a
       // synthetic org must not spend a paid run on either engine.
-      const organization = await this.client.organization.findUnique({
+      const organization = await (
+        options?.tx ?? this.client
+      ).organization.findUnique({
         where: { slug: organizationSlug },
         select: { owner: { select: { email: true } }, testModeCreatedAt: true },
       })
@@ -379,7 +423,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
         )
         return null
       }
-      return this.agents.run(link, agentInput)
+      return options?.tx
+        ? this.agents.run(link, agentInput, { tx: options.tx })
+        : this.agents.run(link, agentInput)
     }
 
     const dispatched = await this.experimentRuns.dispatchRun({
@@ -387,6 +433,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       organizationSlug,
       clerkUserId,
       params: await pmfParams(),
+      ...(options?.beforeCreate && { beforeCreate: options.beforeCreate }),
+      ...(options?.onCreated && { onCreated: options.onCreated }),
     })
     return dispatched ?? null
   }
@@ -414,62 +462,121 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     )
   }
 
-  // The in-flight dedup + race_opponent_collection dispatch. Reached from
-  // collect() once opponent names exist (from the plan, or from a discovery run
-  // the page re-fired collect after), and from collectManual() with candidate-
-  // supplied names + optional URL hints. The dedup is unchanged from the
-  // original. opponents is the collection contract's per-opponent element type
-  // so the manual path's optional ballotpedia_url/website_url hints pass through
-  // to the agent; the discovery path simply omits them.
   private async dispatchCollection(
     campaign: CampaignWith<'user'>,
     clerkUserId: string,
     opponents: CollectionInput['opponents'][number][],
+    { allowRetiredCollectionRecheck = false } = {},
   ): Promise<RaceOpponentCollectResponse> {
-    // Reuse an already-in-flight run instead of dispatching a duplicate: a
-    // double-click or client retry would otherwise spawn a second paid run
-    // whose persist would later wipe the first's rows on completion. Not a hard
-    // claim — a tight concurrent race can still slip a second through — but it
-    // closes the common retry/double-submit case.
-    const inFlight = await this.findInFlightChainRun(
-      RACE_OPPONENT_COLLECTION,
-      campaign.organizationSlug,
-    )
-    if (inFlight) {
-      return { runId: inFlight, status: 'running' }
-    }
-
     const raceContext = await this.buildRaceContext(campaign)
-    const run = await this.dispatchChain(
-      RACE_OPPONENT_COLLECTION,
-      campaign.organizationSlug,
-      clerkUserId,
-      {
-        organizationSlug: campaign.organizationSlug,
-        opponents: opponents.map((opponent) => ({
-          fullName: opponent.full_name,
-          ...(opponent.ballotpedia_url
-            ? { ballotpediaUrl: opponent.ballotpedia_url }
-            : {}),
-          ...(opponent.website_url ? { websiteUrl: opponent.website_url } : {}),
-        })),
-        raceContext: toGpApiRaceContext(raceContext),
-      },
-      async () => ({
-        // The contract types opponents as a non-empty tuple; the caller only
-        // passes non-empty arrays, but the type can't prove it.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        opponents: opponents as CollectionInput['opponents'],
-        race_context: await this.buildRaceContext(campaign),
-      }),
-    )
-    if (!run) {
-      throw new BadRequestException(
-        'Opponent collection is not available in this environment.',
-      )
+    const organizationSlug = campaign.organizationSlug
+    const onGpApi = runsOnGpApi(RACE_OPPONENT_COLLECTION)
+    const claimedAt = new Date()
+    const beforeCreate = allowRetiredCollectionRecheck
+      ? async (tx: Prisma.TransactionClient) => {
+          await tx.$executeRaw`SET LOCAL app.allow_retired_collection_recheck = 'on'`
+        }
+      : undefined
+    const bind = async (tx: Prisma.TransactionClient, runId: string) => {
+      const { count } = await tx.campaign.updateMany({
+        where: { id: campaign.id, raceOpponentCollectionClaimedAt: claimedAt },
+        data: { raceOpponentCollectionRunId: runId },
+      })
+      if (count === 0) throw new ConflictException('Collection claim expired.')
     }
+    const dispatch = (
+      options: NonNullable<Parameters<typeof this.dispatchChain>[5]>,
+    ) =>
+      this.dispatchChain(
+        RACE_OPPONENT_COLLECTION,
+        organizationSlug,
+        clerkUserId,
+        {
+          organizationSlug,
+          opponents: opponents.map((opponent) => ({
+            fullName: opponent.full_name,
+            ...(opponent.ballotpedia_url
+              ? { ballotpediaUrl: opponent.ballotpedia_url }
+              : {}),
+            ...(opponent.website_url
+              ? { websiteUrl: opponent.website_url }
+              : {}),
+          })),
+          raceContext: toGpApiRaceContext(raceContext),
+        },
+        async () => ({
+          // The contract types opponents as a non-empty tuple; the caller only
+          // passes non-empty arrays, but the type can't prove it.
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+          opponents: opponents as CollectionInput['opponents'],
+          race_context: raceContext,
+        }),
+        options,
+      )
 
-    return { runId: run.runId, status: 'running' }
+    const result = await this.client.$transaction(async (tx) => {
+      const [current] = await tx.$queryRaw<
+        Pick<
+          CampaignWith<'user'>,
+          'raceOpponentCollectionClaimedAt' | 'raceOpponentCollectionRunId'
+        >[]
+      >`
+        SELECT "race_opponent_collection_claimed_at" AS "raceOpponentCollectionClaimedAt",
+               "race_opponent_collection_run_id" AS "raceOpponentCollectionRunId"
+        FROM "campaign" WHERE "id" = ${campaign.id} FOR NO KEY UPDATE
+      `
+      const inFlight = await findInFlightChainRun(
+        tx,
+        RACE_OPPONENT_COLLECTION,
+        organizationSlug,
+      )
+      if (inFlight) return { runId: inFlight }
+      if (
+        current?.raceOpponentCollectionClaimedAt &&
+        !isBefore(
+          current.raceOpponentCollectionClaimedAt,
+          subMinutes(claimedAt, COLLECTION_DISPATCH_LEASE_MINUTES),
+        )
+      ) {
+        return { runId: current.raceOpponentCollectionRunId }
+      }
+
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        data: {
+          raceOpponentCollectionClaimedAt: claimedAt,
+          raceOpponentCollectionRunId: null,
+        },
+      })
+      if (!onGpApi) return null
+
+      await beforeCreate?.(tx)
+      const run = await dispatch({ tx })
+      if (!run) {
+        throw new BadRequestException(
+          'Opponent collection is not available in this environment.',
+        )
+      }
+      await bind(tx, run.runId)
+      return run
+    })
+    if (result) return { runId: result.runId, status: 'running' }
+
+    try {
+      const run = await dispatch({ beforeCreate, onCreated: bind })
+      if (!run) {
+        throw new BadRequestException(
+          'Opponent collection is not available in this environment.',
+        )
+      }
+      return { runId: run.runId, status: 'running' }
+    } catch (error) {
+      await this.client.campaign.updateMany({
+        where: { id: campaign.id, raceOpponentCollectionClaimedAt: claimedAt },
+        data: { raceOpponentCollectionClaimedAt: null },
+      })
+      throw error
+    }
   }
 
   // Chain the structuring run off a completed collection (called from
@@ -1130,11 +1237,19 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   ): Promise<RaceOpponentCollectionStatus> {
     // The latest collection run from EITHER engine, so a revert that flips the
     // dispatch switch back still sees the runs the other engine wrote.
-    const run = await latestChainRun(
-      this.client,
-      RACE_OPPONENT_COLLECTION,
-      organizationSlug,
-    )
+    const [run, retired] = await Promise.all([
+      latestChainRun(this.client, RACE_OPPONENT_COLLECTION, organizationSlug),
+      this.client.raceOpponentRetiredOutcome.findUnique({
+        where: { campaignId },
+      }),
+    ])
+    if (
+      retired?.collectionStatus &&
+      retired.collectionStartedAt &&
+      (!run || !isAfter(run.createdAt, retired.collectionStartedAt))
+    ) {
+      return retired.collectionStatus
+    }
     if (run) {
       if (run.status === 'completed') {
         return this.postCollectionStatus(

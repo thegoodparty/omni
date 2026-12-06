@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { searchAgentRuns, retryAgentRun } from './actions'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { SdkError } from '@/shared/gpApi'
+import { searchAgentRuns, retryComplianceRun } from './actions'
 import { SEARCH_PARAMS } from './types'
 import { PERMISSIONS } from '@/lib/permissions'
 
@@ -13,9 +14,13 @@ vi.mock('@clerk/nextjs/server', () => ({
 // --- GP API client ---
 const mockList = vi.fn()
 const mockRetry = vi.fn()
+const mockLegacyRetry = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
-    fn({ adminAgentRuns: { list: mockList, retry: mockRetry } })
+    fn({
+      adminAgentRuns: { list: mockList, retry: mockLegacyRetry },
+      campaigns: { retryComplianceRun: mockRetry },
+    })
   ),
 }))
 
@@ -89,37 +94,74 @@ describe('searchAgentRuns', () => {
   })
 })
 
-describe('retryAgentRun', () => {
+describe('retryComplianceRun', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockHas.mockReturnValue(true)
     mockAuth.mockReturnValue(makeAuthResult())
-    mockRetry.mockResolvedValue({ runId: 'run_new' })
+    mockRetry.mockResolvedValue({ status: 'queued', runId: 'run_new' })
   })
 
-  it('throws when the caller lacks WRITE_AGENT_RUNS', async () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('does not call the API without WRITE_AGENT_RUNS', async () => {
     mockHas.mockReturnValue(false)
-    await expect(retryAgentRun('run_1')).rejects.toThrow(
-      'Missing write_agent_runs permission'
-    )
-    expect(mockRetry).not.toHaveBeenCalled()
-  })
-
-  it('checks the WRITE_AGENT_RUNS permission', async () => {
-    await retryAgentRun('run_1')
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
+      error: 'Missing write_agent_runs permission',
+    })
     expect(mockHas).toHaveBeenCalledWith({
       permission: PERMISSIONS.WRITE_AGENT_RUNS,
     })
+    expect(mockRetry).not.toHaveBeenCalled()
   })
 
-  it('calls the SDK with the run id and returns the new run id', async () => {
-    const newRunId = await retryAgentRun('run_1')
-    expect(mockRetry).toHaveBeenCalledWith('run_1')
-    expect(newRunId).toBe('run_new')
+  it('returns only a confirmed queued run for the campaign', async () => {
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
+      runId: 'run_new',
+    })
+    expect(mockRetry).toHaveBeenCalledWith(7, 'run_1')
+    expect(mockLegacyRetry).not.toHaveBeenCalled()
   })
 
-  it('propagates SDK errors', async () => {
-    mockRetry.mockRejectedValue(new Error('SDK error'))
-    await expect(retryAgentRun('run_1')).rejects.toThrow('SDK error')
+  it.each([
+    { env: 'preview', absent: true, fallsBack: true },
+    { env: 'preview', absent: false, fallsBack: false },
+    { env: 'production', absent: true, fallsBack: false },
+  ])('falls back only on a missing preview route: %o', async (fixture) => {
+    vi.stubEnv('VERCEL_ENV', fixture.env)
+    const path = '/v1/campaigns/tcr-compliance/admin/7/agent-runs/run_1/retry'
+    const response = new Response(null, { status: 404 })
+    Object.defineProperty(response, 'url', { value: `https://api.test${path}` })
+    const message = fixture.absent ? `Cannot POST ${path}` : 'Run not found'
+    mockRetry.mockRejectedValue(
+      new SdkError(404, message, response, { message })
+    )
+    mockLegacyRetry.mockResolvedValue({
+      status: 'RUNNING',
+      runId: 'legacy-new',
+    })
+
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual(
+      fixture.fallsBack ? { runId: 'legacy-new' } : { error: message }
+    )
+    if (fixture.fallsBack) {
+      expect(mockLegacyRetry).toHaveBeenCalledExactlyOnceWith('run_1')
+    } else {
+      expect(mockLegacyRetry).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not confirm an ID without a queued status', async () => {
+    mockRetry.mockResolvedValue({ runId: 'run_new' })
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
+      error: 'No run was confirmed. Check the compliance run list.',
+    })
+  })
+
+  it('returns a refusal without a run ID', async () => {
+    mockRetry.mockRejectedValue(new Error('Compliance run is already active'))
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
+      error: 'Compliance run is already active',
+    })
   })
 })

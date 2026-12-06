@@ -81,6 +81,7 @@ import {
   CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
   CHANNEL_TO_FLOW_TYPE,
 } from '../campaignTracker.consts'
+import { hasTrackerCoverage, lockTrackerDispatch } from './campaignTrackerRun'
 
 type TrackerParams = AgentJobContracts['campaign_tracker_tasks']['Input']
 
@@ -611,6 +612,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   async dispatchGeneration(
     campaign: CampaignWith<'user'>,
     mode: 'initial' | 'weekly',
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     // Before the missing-params bail-out: these rows are ours to fix
     // regardless of whether this campaign can dispatch a CAP run.
@@ -654,7 +656,13 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       campaign_story: campaignStory,
     }
 
-    await this.dispatchRun(campaign.organizationSlug, clerkUserId, params, mode)
+    await this.dispatchRun(
+      campaign.organizationSlug,
+      clerkUserId,
+      params,
+      mode,
+      tx,
+    )
   }
 
   // The run's engine, chosen the way every other migrated agent chooses it:
@@ -667,6 +675,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     clerkUserId: string,
     params: TrackerParams,
     mode: 'initial' | 'weekly',
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     // Both resolved at call time, not imported statically at module load:
     // the agents registry imports this module's product agents (campaign
@@ -676,7 +685,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     if (runsOnGpApi(CAMPAIGN_TRACKER_EXPERIMENT_TYPE)) {
       // The PMF Engine's dispatchRun makes this check and `run` does not: a
       // synthetic org must not spend a paid run on either engine.
-      const organization = await this.client.organization.findUnique({
+      const organization = await (tx ?? this.client).organization.findUnique({
         where: { slug: organizationSlug },
         select: { owner: { select: { email: true } }, testModeCreatedAt: true },
       })
@@ -695,20 +704,21 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       // Loose lookup: this service is provided in CampaignsModule, which does
       // not import AgentsModule, so a strict lookup only searches a module that
       // cannot hold it and throws.
-      await this.moduleRef
-        .get(AgentsService, { strict: false })
-        .run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, {
-          organizationSlug,
-          raceId: params.race_id,
-          userFullName: params.user_full_name,
-          mode,
-          today: params.today,
-          electionDate: params.election_date,
-          state: params.state,
-          city: params.city,
-          campaignPlan: params.campaign_plan,
-          campaignStory: params.campaign_story,
-        })
+      const agents = this.moduleRef.get(AgentsService, { strict: false })
+      const input = {
+        organizationSlug,
+        raceId: params.race_id,
+        userFullName: params.user_full_name,
+        mode,
+        today: params.today,
+        electionDate: params.election_date,
+        state: params.state,
+        city: params.city,
+        campaignPlan: params.campaign_plan,
+        campaignStory: params.campaign_story,
+      }
+      if (tx) await agents.run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, input, { tx })
+      else await agents.run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, input)
       return
     }
 
@@ -753,26 +763,19 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   // double-dispatch. A run that later fails is retried by the weekly cron
   // (the campaign is in its cohort once static rows exist).
   async bootstrapForCampaign(campaign: CampaignWith<'user'>): Promise<void> {
-    const { count } = await this.client.campaignStrategy.updateMany({
-      where: { campaignId: campaign.id, trackerBootstrapped: false },
-      data: { trackerBootstrapped: true },
-    })
-    if (count === 0) return
+    await this.client.$transaction(async (tx) => {
+      await lockTrackerDispatch(tx, campaign.organizationSlug)
+      if (await hasTrackerCoverage(tx, campaign, new Date())) return
 
-    // The flag is claimed before the work, so a failure here would otherwise
-    // leave the campaign bootstrapped-but-empty: no static rows means it's
-    // outside the weekly cron's cohort, and the flag blocks a re-bootstrap.
-    // Release the claim on failure so the next trigger can retry.
-    try {
-      await this.materializeStaticTasks(campaign)
-      await this.dispatchGeneration(campaign, 'initial')
-    } catch (error) {
-      await this.client.campaignStrategy.updateMany({
-        where: { campaignId: campaign.id },
-        data: { trackerBootstrapped: false },
+      const { count } = await tx.campaignStrategy.updateMany({
+        where: { campaignId: campaign.id, trackerBootstrapped: false },
+        data: { trackerBootstrapped: true },
       })
-      throw error
-    }
+      if (count === 0) return
+
+      await this.materializeStaticTasks(campaign)
+      await this.dispatchGeneration(campaign, 'initial', tx)
+    })
   }
 
   // Assemble the plan + story summary strings the CAP run uses as
@@ -875,7 +878,13 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       // windowStart when the run completes after UTC-midnight on Monday.
       const weekStart = nextMondayUtcMidnight(new Date(), CENTRAL_TIMEZONE)
 
-      await this.persistArtifact(campaign.id, run.runId, weekStart, tasks)
+      await this.persistArtifact(
+        campaign.id,
+        run.runId,
+        weekStart,
+        tasks,
+        run.createdAt,
+      )
     } catch (error) {
       await this.experimentRuns.markFailed(
         run.runId,
@@ -931,12 +940,14 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     runId: string,
     weekStart: Date,
     tasks: z.infer<typeof trackerArtifactSchema>['tasks'],
+    legacyRunCreatedAt?: Date,
   ): Promise<void> {
     const generation = await this.appendGeneration(
       campaignId,
       runId,
       weekStart,
       tasks,
+      legacyRunCreatedAt,
     )
     // A run appends once. Nothing landed, so nothing to announce: this is the
     // second delivery of a run whose rows the first one already committed.
@@ -971,9 +982,24 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     runId: string,
     weekStart: Date,
     tasks: z.infer<typeof trackerArtifactSchema>['tasks'],
+    legacyRunCreatedAt?: Date,
   ): Promise<number | null> {
     return this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TRACKER_GENERATION_ADVISORY_LOCK_KEY}::integer, ${campaignId}::integer)`
+
+      // PMF drop: keep the stamp, but remove this writer with the PMF consumer.
+      if (legacyRunCreatedAt) {
+        await tx.campaign.updateMany({
+          where: {
+            id: campaignId,
+            OR: [
+              { legacyTrackerRunCreatedAt: null },
+              { legacyTrackerRunCreatedAt: { lt: legacyRunCreatedAt } },
+            ],
+          },
+          data: { legacyTrackerRunCreatedAt: legacyRunCreatedAt },
+        })
+      }
 
       const already = await tx.campaignTrackerTask.count({
         where: { campaignId, sourceRunId: runId },

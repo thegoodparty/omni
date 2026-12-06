@@ -60,23 +60,36 @@ const buildWith = (
   return service
 }
 
-const basePrisma = () => ({
-  raceOpponent: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn() },
-  campaignStrategy: { findUnique: vi.fn().mockResolvedValue(null) },
-  raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
-  raceOpponentFieldAnalysis: { findUnique: vi.fn().mockResolvedValue(null) },
-  raceOpponentStandoutAction: { findMany: vi.fn().mockResolvedValue([]) },
-  organization: {
-    findUnique: vi.fn().mockResolvedValue({
-      owner: { email: 'real@example.com' },
-      testModeCreatedAt: null,
-    }),
-  },
-  experimentRun: { findFirst: vi.fn().mockResolvedValue(null) },
-  agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
-  website: { findUnique: vi.fn().mockResolvedValue(null) },
-  campaignDetails: { findUnique: vi.fn().mockResolvedValue(null) },
-})
+const basePrisma = () => {
+  const prisma = {
+    campaign: {
+      update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    raceOpponentRetiredOutcome: { findUnique: vi.fn().mockResolvedValue(null) },
+    raceOpponent: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn() },
+    campaignStrategy: { findUnique: vi.fn().mockResolvedValue(null) },
+    raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
+    raceOpponentFieldAnalysis: { findUnique: vi.fn().mockResolvedValue(null) },
+    raceOpponentStandoutAction: { findMany: vi.fn().mockResolvedValue([]) },
+    organization: {
+      findUnique: vi.fn().mockResolvedValue({
+        owner: { email: 'real@example.com' },
+        testModeCreatedAt: null,
+      }),
+    },
+    experimentRun: { findFirst: vi.fn().mockResolvedValue(null) },
+    agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
+    website: { findUnique: vi.fn().mockResolvedValue(null) },
+    campaignDetails: { findUnique: vi.fn().mockResolvedValue(null) },
+  }
+  return {
+    ...prisma,
+    $transaction: async <T>(operation: (tx: typeof prisma) => Promise<T>) =>
+      operation(prisma),
+  }
+}
 
 beforeEach(() => {
   vi.unstubAllEnvs()
@@ -243,6 +256,7 @@ describe('race opponent chain engine switch', () => {
         organizationSlug: 'org-1',
         opponents: [expect.objectContaining({ fullName: 'Jane Rival' })],
       }),
+      { tx: expect.anything() },
     )
     expect(dispatchRun).not.toHaveBeenCalled()
   })

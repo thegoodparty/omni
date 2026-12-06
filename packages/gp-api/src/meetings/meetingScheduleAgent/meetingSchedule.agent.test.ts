@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
+import { AgentsService } from '@/agents/agents.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import {
   AgentRunStatus,
@@ -348,32 +349,51 @@ describe('meeting_schedule on gp-api agents', () => {
     ).toBe(0)
   })
 
-  it('started no run the second time a schedule already exists for the org', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
-    // Automation on, so the duplicate-run guard is the only thing between this
-    // hook and a second run.
-    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
-    await service.prisma.agentRun.create({
-      data: {
-        agentName: 'meeting_schedule',
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.completed,
-        manifest: {},
-        shapeHash: 'a-shape',
-        input: { organizationSlug: orgSlug },
-      },
-    })
+  it.each([
+    { status: AgentRunStatus.queued, artifact: undefined, dispatch: false },
+    { status: AgentRunStatus.running, artifact: undefined, dispatch: false },
+    { status: AgentRunStatus.completed, artifact: FOUND, dispatch: false },
+    {
+      status: AgentRunStatus.completed,
+      artifact: { status: 'not_found' },
+      dispatch: false,
+    },
+    {
+      status: AgentRunStatus.completed,
+      artifact: { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' },
+      dispatch: true,
+    },
+    { status: AgentRunStatus.completed, artifact: undefined, dispatch: true },
+  ])(
+    'dispatches=$dispatch on office-create retry with a $status native run and artifact $artifact',
+    async ({ status, artifact, dispatch }) => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+      // Automation on, so the duplicate-run guard is the only thing between
+      // this hook and a second run.
+      vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+      await service.prisma.agentRun.create({
+        data: {
+          agentName: 'meeting_schedule',
+          organizationSlug: orgSlug,
+          status,
+          artifact,
+          manifest: {},
+          shapeHash: 'a-shape',
+          input: { organizationSlug: orgSlug },
+        },
+      })
+      const run = vi
+        .spyOn(service.app.get(AgentsService), 'run')
+        .mockResolvedValue({ runId: 'rediscovery' })
+      spies.push(run)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onElectedOfficeCreated(electedOffice)
+      await service.app
+        .get(MeetingBriefingsService)
+        .onElectedOfficeCreated(electedOffice)
 
-    expect(
-      await service.prisma.agentRun.count({
-        where: { organizationSlug: orgSlug },
-      }),
-    ).toBe(1)
-  })
+      expect(run).toHaveBeenCalledTimes(dispatch ? 1 : 0)
+    },
+  )
 
   it('starts no run for an organization in test mode', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
@@ -432,6 +452,13 @@ describe('the stored schedule shape', () => {
     for (const broken of [
       { ...FOUND, rrule: '' },
       { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=-1' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=-1' },
+      { ...FOUND, rrule: 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30' },
+      { ...FOUND, rrule: 'FREQ=DAILY;COUNT=0\nRDATE:20000102T235900' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
       { ...FOUND, timezone: 'Mars/Olympus_Mons' },
@@ -441,10 +468,14 @@ describe('the stored schedule shape', () => {
     }
   })
 
-  it('keeps a usable stored schedule found', () => {
-    expect(isUsableFoundSchedule(FOUND)).toBe(true)
-    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
-  })
+  it.each([FOUND.rrule, 'FREQ=WEEKLY;INTERVAL=2;COUNT=1'])(
+    'keeps a usable stored schedule found with %s',
+    (rrule) => {
+      const schedule = { ...FOUND, rrule }
+      expect(isUsableFoundSchedule(schedule)).toBe(true)
+      expect(StoredMeetingScheduleSchema.parse(schedule).status).toBe('found')
+    },
+  )
 })
 
 describe('the schedule the product serves', () => {
@@ -553,6 +584,51 @@ describe('the schedule the product serves', () => {
     expect(row.sourceRunCreatedAt).toEqual(newer)
     expect(row.sourceRunId).not.toBe(staleRun.runId)
   })
+
+  it.each([
+    ['native', 'BYDAY=BOGUS'],
+    ['PMF', 'BYDAY=BOGUS'],
+    ['native', 'INTERVAL=0'],
+    ['PMF', 'COUNT=0'],
+  ] as const)(
+    'keeps serving the product row after a newer %s artifact with %s',
+    async (engine, rulePart) => {
+      const existing = await seedScheduleRow(new Date('2026-06-01'))
+      const broken = { ...FOUND, rrule: `FREQ=WEEKLY;${rulePart}` }
+      if (engine === 'native') {
+        vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+        scriptedModel(broken)
+        await dispatchSchedule()
+        await service.jobs.settle()
+      } else {
+        const run = await service.prisma.experimentRun.create({
+          data: {
+            organizationSlug: orgSlug,
+            experimentType: 'meeting_schedule',
+            status: ExperimentRunStatus.COMPLETED,
+            artifactBucket: 'schedule-bucket',
+            artifactKey: 'invalid-schedule.json',
+            params: { elected_office_id: electedOffice.id },
+          },
+        })
+        spies.push(
+          vi
+            .spyOn(service.app.get(S3Service), 'getFile')
+            .mockResolvedValue(JSON.stringify(broken)),
+        )
+        await service.app
+          .get(MeetingBriefingsService)
+          .onExperimentRunCompleted(run)
+      }
+
+      expect(await load()).toEqual(FOUND)
+      expect(
+        await service.prisma.meetingSchedule.findUniqueOrThrow({
+          where: { electedOfficeId: electedOffice.id },
+        }),
+      ).toMatchObject({ sourceRunId: existing.runId, artifact: FOUND })
+    },
+  )
 
   it('writes the product row when a PMF schedule run completes', async () => {
     const pmfRun = await service.prisma.experimentRun.create({

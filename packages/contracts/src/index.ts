@@ -729,6 +729,10 @@ export {
   ComplianceStateOutputSchema,
   type ComplianceStateOutput,
 } from './campaigns/ComplianceStateOutput.schema'
+export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
 
 export {
   SubmitToPeerlyPinDeliveryChannelsSchema,

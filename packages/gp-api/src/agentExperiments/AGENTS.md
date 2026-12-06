@@ -45,6 +45,14 @@ RUNNING ──► COMPLETED         (result.status = "success")
                               reaper in gp-ai on a silent task death)
 ```
 
+During the compatibility release, dispatch (including resume) sets
+`app.compat_dispatch` and writes `dispatchGeneration: 'compat'` in the
+transaction that creates the run, then sends the SQS message after commit.
+`dispatchRun` accepts a caller-supplied `runId`, `beforeCreate(tx)` for
+transaction-local settings, and `onCreated(tx, runId)` to bind a product lease.
+If either callback throws, neither the row nor the lease commits, and no
+dispatch message is sent.
+
 Runs are created `QUEUED` and advance to `RUNNING` only when the scheduler emits the `started` callback. `COMPLETED`/`FAILED` are the two terminal states. `contract_violation` at the queue boundary collapses to `FAILED` — the distinction belongs (if anywhere) in the `error` column, not the enum. There is no time-based stale sweeper: a `RUNNING` run whose Fargate task dies without reporting (OOM/SIGKILL/eviction) is reconciled by an ECS task-state-change reaper in gp-ai, which sends a `failed` callback keyed on the task's `startedBy=run_id`. A run enqueued but never dispatched (`QUEUED` forever — a rare ingest-DLQ / scheduler-drop) is **not** auto-reclaimed; it needs manual cleanup.
 
 ### Callback idempotency
@@ -136,6 +144,10 @@ There is no time-based stale sweeper. A `RUNNING` run whose Fargate task dies wi
 
 Runs of gp-api's own agents do not use this table: they live in `AgentRun` and
 `AgentMessage` (`src/agents/AGENTS.md`).
+
+The [runtime compatibility migrations](../../prisma/AGENTS.md#pmf-runtime-compatibility)
+backfill product evidence without changing this runtime. They also install an
+ordinance provenance trigger that must be dropped before `experiment_run`.
 
 ## Testing
 

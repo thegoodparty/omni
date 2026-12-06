@@ -32,4 +32,10 @@ export const raceOpponentCollectionAgent = defineAgent({
       .get(RaceOpponentPersistService)
       .onCollectionArtifact({ runId: run.runId, artifact: output })
   },
+  onSuperseded: async (oldRunId, newRunId, tx) => {
+    await tx.campaign.updateMany({
+      where: { raceOpponentCollectionRunId: oldRunId },
+      data: { raceOpponentCollectionRunId: newRunId },
+    })
+  },
 })

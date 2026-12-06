@@ -294,49 +294,58 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
   // that an office's schedule already ran on the other one. Reading only the
   // switched-to table found no run and started a second paid schedule the
   // office did not need.
-  it('skips schedule dispatch when the org’s schedule ran on the PMF Engine before the switch flipped', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
-    const suffix = Date.now()
-    const owner = await service.prisma.user.create({
-      data: {
-        email: `dedup-flip-${suffix}@example.com`,
-        clerkId: `clerk-${suffix}`,
-        firstName: 'Test',
-        lastName: 'Official',
-      },
-    })
-    const orgSlug = `eo-dedup-flip-${suffix}`
-    await service.prisma.organization.create({
-      data: {
-        slug: orgSlug,
-        ownerId: owner.id,
-        positionId: `br-pos-dedup-flip-${suffix}`,
-      },
-    })
-    const electedOffice = await service.prisma.electedOffice.create({
-      data: { organizationSlug: orgSlug, userId: owner.id },
-    })
-    await seedScheduleForOrg(orgSlug)
+  it.each([
+    { rrule: 'FREQ=DAILY', dispatch: false },
+    { rrule: 'FREQ=WEEKLY;BYDAY=BOGUS', dispatch: true },
+  ])(
+    'dispatches=$dispatch after switching from PMF with stored $rrule',
+    async ({ rrule, dispatch }) => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+      const suffix = Date.now()
+      const owner = await service.prisma.user.create({
+        data: {
+          email: `dedup-flip-${suffix}@example.com`,
+          clerkId: `clerk-${suffix}`,
+          firstName: 'Test',
+          lastName: 'Official',
+        },
+      })
+      const orgSlug = `eo-dedup-flip-${suffix}`
+      await service.prisma.organization.create({
+        data: {
+          slug: orgSlug,
+          ownerId: owner.id,
+          positionId: `br-pos-dedup-flip-${suffix}`,
+        },
+      })
+      const electedOffice = await service.prisma.electedOffice.create({
+        data: { organizationSlug: orgSlug, userId: owner.id },
+      })
+      await seedScheduleForOrg(orgSlug, { rrule })
+      await service.prisma.meetingSchedule.delete({
+        where: { electedOfficeId: electedOffice.id },
+      })
 
-    mockResolveServeContext({
-      state: 'MN',
-      positionName: 'City Council',
-      isServeIcp: true,
-    })
-    const dispatchSpy = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
-    const runSpy = vi
-      .spyOn(service.app.get(AgentsService), 'run')
-      .mockResolvedValue({ runId: 'agent-run' })
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'City Council',
+        isServeIcp: true,
+      })
+      const dispatchSpy = vi
+        .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+        .mockResolvedValue(undefined)
+      const runSpy = vi
+        .spyOn(service.app.get(AgentsService), 'run')
+        .mockResolvedValue({ runId: 'agent-run' })
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onElectedOfficeCreated(electedOffice)
+      await service.app
+        .get(MeetingBriefingsService)
+        .onElectedOfficeCreated(electedOffice)
 
-    expect(runSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy).not.toHaveBeenCalled()
-  })
+      expect(runSpy).toHaveBeenCalledTimes(dispatch ? 1 : 0)
+      expect(dispatchSpy).not.toHaveBeenCalled()
+    },
+  )
 
   // Control for the test above: the same setup with the PMF run removed does
   // dispatch, so the assertions there can fail. Without this, a gate-less

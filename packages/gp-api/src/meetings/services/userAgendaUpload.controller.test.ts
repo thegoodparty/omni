@@ -466,7 +466,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     }
   })
 
-  it('surfaces processing/failed/completed from the linked ExperimentRun', async () => {
+  it('reads live PMF status and persisted terminal publication outcomes', async () => {
     const orgSlug = `gm-statuses-${Date.now()}`
     const eo = await seedOrgAndElectedOffice(orgSlug)
     // Schedule (FREQ=DAILY so several dates are projected)
@@ -494,7 +494,6 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       }),
     )
 
-    // Three upload rows linked to runs at three different statuses.
     const today = new Date()
     const inDays = (n: number) => {
       const d = new Date(today)
@@ -502,14 +501,20 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       d.setUTCHours(0, 0, 0, 0)
       return d
     }
-    const seedUpload = async (date: Date, runStatus: ExperimentRunStatus) => {
-      const run = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: orgSlug,
-          experimentType: 'meeting_briefing',
-          status: runStatus,
-        },
-      })
+    const seedUpload = async (
+      date: Date,
+      runStatus?: ExperimentRunStatus,
+      published = false,
+    ) => {
+      const run = runStatus
+        ? await service.prisma.experimentRun.create({
+            data: {
+              organizationSlug: orgSlug,
+              experimentType: 'meeting_briefing',
+              status: runStatus,
+            },
+          })
+        : null
       await service.prisma.userAgendaUpload.create({
         data: {
           electedOfficeId: eo.id,
@@ -518,14 +523,19 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
           uploadBucket: 'gp-agent-run-inputs-test',
           uploadKey: `agendas/${eo.id}/x.pdf`,
           uploadedByUserId: service.user.id,
-          experimentRunId: run.runId,
+          experimentRunId: run?.runId,
+          ...(published && { publishedAt: today, publishedMeetingDate: date }),
         },
       })
-      return run.runId
     }
     await seedUpload(inDays(1), ExperimentRunStatus.RUNNING)
     await seedUpload(inDays(2), ExperimentRunStatus.FAILED)
-    await seedUpload(inDays(3), ExperimentRunStatus.COMPLETED)
+    await seedUpload(inDays(3), ExperimentRunStatus.COMPLETED, true)
+    await seedUpload(inDays(4), ExperimentRunStatus.COMPLETED)
+    await seedUpload(inDays(5), ExperimentRunStatus.AWAITING_RESUME)
+    await seedUpload(inDays(6), ExperimentRunStatus.QUEUED)
+    await seedUpload(inDays(7))
+    await seedUpload(inDays(8), undefined, true)
 
     const result = await service.client.get('/v1/meetings', orgHeader(orgSlug))
     expect(result.status).toBe(200)
@@ -538,9 +548,14 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     expect(byDate.get(iso(inDays(1)))).toBe('processing')
     expect(byDate.get(iso(inDays(2)))).toBe('failed')
     expect(byDate.get(iso(inDays(3)))).toBe('completed')
+    expect(byDate.get(iso(inDays(4)))).toBe('unknown')
+    expect(byDate.get(iso(inDays(5)))).toBe('processing')
+    expect(byDate.get(iso(inDays(6)))).toBe('processing')
+    expect(byDate.get(iso(inDays(7)))).toBe('unknown')
+    expect(byDate.get(iso(inDays(8)))).toBe('completed')
   })
 
-  it('surfaces rejected with the reason when gp-api declined the finished run', async () => {
+  it('reports a persisted refusal even if the PMF upload previously published', async () => {
     const orgSlug = `gm-rejected-${Date.now()}`
     const eo = await seedOrgAndElectedOffice(orgSlug)
     await service.prisma.experimentRun.create({
@@ -584,6 +599,8 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         sourceUrl: 'https://example.gov/other-meeting.pdf',
         uploadedByUserId: service.user.id,
         experimentRunId: run.runId,
+        publishedAt: new Date(),
+        publishedMeetingDate: date,
         refusalReason: `packet_date_mismatch:2026-05-25:${date.toISOString().slice(0, 10)}`,
       },
     })

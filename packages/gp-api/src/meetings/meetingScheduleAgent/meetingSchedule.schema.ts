@@ -1,4 +1,6 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
+import { isValid } from 'date-fns'
+import { RRuleSet, rrulestr } from 'rrule'
 import { z } from 'zod'
 
 // The manifest's input_schema, in gp-api's names, plus the run's date.
@@ -77,23 +79,44 @@ const StoredScheduleSourceSchema = z
   .object({ url: z.string(), note: z.string() })
   .passthrough()
 
-const isRealTimeZone = (timeZone: string): boolean => {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
-    return true
-  } catch {
-    return false
-  }
-}
-
 export const isUsableFoundSchedule = (schedule: {
   rrule: string
   time: string
   timezone: string
-}): boolean =>
-  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
-  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
-  isRealTimeZone(schedule.timezone)
+}): boolean => {
+  if (
+    !/^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) ||
+    !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time)
+  ) {
+    return false
+  }
+  try {
+    const rule = rrulestr(
+      `DTSTART:20000101T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
+    )
+    const rules =
+      rule instanceof RRuleSet ? [...rule.rrules(), ...rule.exrules()] : [rule]
+    if (
+      rules.some(
+        ({ options: { interval, count } }) =>
+          !Number.isInteger(interval) ||
+          interval <= 0 ||
+          (count !== null && (!Number.isInteger(count) || count <= 0)),
+      )
+    ) {
+      return false
+    }
+    new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone })
+    let hasOccurrence = false
+    rule.all((occurrence) => {
+      hasOccurrence ||= isValid(occurrence)
+      return false
+    })
+    return hasOccurrence
+  } catch {
+    return false
+  }
+}
 
 export const StoredMeetingScheduleSchema = z
   .object({
@@ -111,6 +134,12 @@ export const StoredMeetingScheduleSchema = z
   })
   .passthrough()
 export type StoredMeetingSchedule = z.infer<typeof StoredMeetingScheduleSchema>
+
+export const UsableStoredMeetingScheduleSchema =
+  StoredMeetingScheduleSchema.refine(
+    (schedule) =>
+      schedule.status === 'not_found' || isUsableFoundSchedule(schedule),
+  )
 
 // The artifact's readers take the generated contract's shape, whose `sources`
 // is a 1-to-20 tuple. The schema above has already held the output to the same

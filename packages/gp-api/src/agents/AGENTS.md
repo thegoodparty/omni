@@ -10,7 +10,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                                 |
 | `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
-| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
+| `agents.service.ts`             | `AgentsService.run(name, input)` and the native agent worker                                                       |
 | `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
 | `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
 | `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
@@ -82,9 +82,16 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
+- Optional `validateRun` receives the run id and phase: `before` just before
+  the loop, `after` before artifact persistence and when resuming from an
+  already saved artifact. Compliance uses the distinction to refuse a new
+  attempt on a held filing but keep the rejection artifact of the run that
+  owns the filing.
 - An agent can return a `completion` directive to mark an accepted output as a
   product failure or start a delayed successor. The runner marks the predecessor
-  superseded and queues the successor in one transaction. The successor starts
+  superseded and queues the successor in one transaction. Use `onContinuation`
+  to rebind product rows in that transaction, as `onSuperseded` does on a
+  shape change. The successor starts
   a new conversation from its input and reads product state again. This is for
   waits on external state, not multiple stages within one agent run.
 - `onFailure` is optional and runs only when the run ends `failed` after a
@@ -264,10 +271,13 @@ without the payload. Chat SSE and chat history still use receipts.
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the `agentRun` job.
-- The `agentRun` job (one queue for every agent, capped at 100 running
-  runs fleet-wide, with this many slots on every task too, so the cap alone
-  decides; 120-minute attempts, 5 attempts) loads the run's messages and
+  row, then sends the job to `agentRunCompat`. The transaction sets
+  `app.compat_dispatch` and stamps `dispatchGeneration: 'compat'` so the
+  rollout guards can distinguish older writers and runs.
+- The compat queue keeps new work away from old tasks. Compat tasks still
+  drain `agentRun`, capped at 10, and run `agentRunCompat`, capped at 50.
+  Both have as many slots per task as their fleet cap. The shared worker
+  (120-minute attempts, 5 attempts) loads the run's messages and
   calls the loop. Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,
   the tool message holding their results. Only assistant rows carry the model
@@ -295,7 +305,7 @@ without the payload. Chat SSE and chat history still use receipts.
 - The step budget is 120 steps per run across all attempts.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on a
   final attempt error, an explicit failed completion, or incompatible stored
-  input. Errors thrown by the worker surface in the `agentRun` queue's
+  input. Errors thrown by the worker surface in the job queue's
   dead-letter and backed-up alerts; there is no separate output-failure metric.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.

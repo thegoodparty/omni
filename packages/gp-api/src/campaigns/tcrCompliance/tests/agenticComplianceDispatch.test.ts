@@ -1,6 +1,7 @@
 import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
@@ -15,7 +16,7 @@ import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.
 // rollback and a mocked `updateMany` decides its own winner
 // (docs/writing-tests.md § Atomicity, locks, and races). No workers here (no
 // `{ jobs: true }`), so a dispatched job stays queued where a test can see
-// whether it was rolled back, and a real `agentRun` worker can never pick it up
+// whether it was rolled back, and a real agent worker can never pick it up
 // and call a model.
 const service = useTestService()
 
@@ -101,7 +102,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+    SELECT data FROM pgboss.job WHERE name = ${AGENT_RUN_QUEUE}`
 
 // Postgres, not a test-only branch, decides the pointer write fails: the run,
 // its queued job and the pointer all roll back with it.
@@ -211,6 +212,81 @@ describe('compliance_setup dispatch claim', () => {
 })
 
 describe('compliance_setup dispatch on gp-api’s engine', () => {
+  it.each(['before kickoff', 'before dispatch'])(
+    'recovers after payment lapses %s',
+    async (when) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      const compliance = complianceService()
+      const downgrade = () =>
+        service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro: false },
+        })
+      if (when === 'before kickoff') {
+        await downgrade()
+      } else {
+        const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+        track(
+          vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+        ).mockImplementationOnce(async (scope) => {
+          await downgrade()
+          return findLive(scope)
+        })
+      }
+
+      await compliance.handleAgenticKickoff(kickoff)
+
+      expect(await recordOf(record.id)).toMatchObject({
+        kickoffSentAt: null,
+        agenticRunId: null,
+        agenticDispatchAttemptedAt: null,
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro: true },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { createdAt: subMinutes(new Date(), 20) },
+      })
+      await compliance.sweepStrandedAgenticKickoffs()
+      expect((await recordOf(record.id)).kickoffSentAt).not.toBeNull()
+      await compliance.handleAgenticKickoff(kickoff)
+      expect(await agentRunJobs()).toHaveLength(1)
+    },
+  )
+
+  it('leaves the newer dispatch claim and kickoff intact if payment lapses during a race', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    const compliance = complianceService()
+    const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    const newerClaim = addMinutes(new Date(), 1)
+    track(
+      vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+    ).mockImplementationOnce(async (scope) => {
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro: false },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticDispatchAttemptedAt: newerClaim },
+      })
+      return findLive(scope)
+    })
+
+    await compliance.handleAgenticKickoff(kickoff)
+
+    expect(await recordOf(record.id)).toMatchObject({
+      kickoffSentAt: record.kickoffSentAt,
+      agenticDispatchAttemptedAt: newerClaim,
+      agenticRunId: null,
+    })
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
   it.each([null, '', '  '])(
     'marks a campaign owner with last name %j as needing a correction',
     async (lastName) => {
@@ -321,6 +397,83 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     expect(after.agenticRunId).toBeNull()
     // The re-claimant's slot is untouched: nothing rolled it back.
     expect(after.agenticDispatchAttemptedAt).not.toBeNull()
+  })
+})
+
+describe('legacy PMF compliance dispatch guard', () => {
+  it('rejects an unpaid PMF insert before it can queue a run', async () => {
+    const { campaign, record } = await seedKickoff()
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { isPro: false },
+    })
+
+    await expect(
+      service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: campaign.organizationSlug,
+          experimentType: 'compliance_setup',
+          status: ExperimentRunStatus.QUEUED,
+          params: { campaign_id: campaign.id, trigger: 'initial' },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' })
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+    expect((await recordOf(record.id)).agenticRunId).toBeNull()
+  })
+
+  it('allows only the current parked PMF owner to hand off the filing', async () => {
+    const { campaign, record, kickoff } = await seedKickoff()
+    const params = {
+      campaign_id: campaign.id,
+      clerk_user_id: kickoff.clerkUserId,
+      trigger: 'initial',
+    }
+    const parked = {
+      organizationSlug: campaign.organizationSlug,
+      experimentType: 'compliance_setup',
+      status: ExperimentRunStatus.AWAITING_RESUME,
+      createdAt: subMinutes(new Date(), 1),
+    }
+    const predecessor = await service.prisma.experimentRun.create({
+      data: { ...parked, params },
+    })
+    const unrelated = await service.prisma.experimentRun.create({
+      data: {
+        ...parked,
+        params: { ...params, clerk_user_id: 'user_other' },
+      },
+    })
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: predecessor.runId },
+    })
+    const resume = {
+      organizationSlug: campaign.organizationSlug,
+      experimentType: 'compliance_setup',
+      status: ExperimentRunStatus.QUEUED,
+      resumeAttempts: 1,
+      params: {
+        ...params,
+        clerk_user_id: 'user_other',
+        trigger: 'recovery_resume',
+      },
+    }
+
+    await expect(
+      service.prisma.experimentRun.create({ data: resume }),
+    ).rejects.toMatchObject({ code: 'P2002' })
+    expect(await service.prisma.experimentRun.count()).toBe(2)
+    expect((await recordOf(record.id)).agenticRunId).toBe(predecessor.runId)
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: unrelated.runId },
+    })
+    const successor = await service.prisma.experimentRun.create({
+      data: resume,
+    })
+    expect((await recordOf(record.id)).agenticRunId).toBe(successor.runId)
   })
 })
 
@@ -482,7 +635,8 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     await service.prisma.$executeRaw`
       INSERT INTO pgboss.job (name, data, start_after)
-      VALUES ('agentRun', ${JSON.stringify({ runId: successor.id })}::jsonb,
+      VALUES (${AGENT_RUN_QUEUE},
+        ${JSON.stringify({ runId: successor.id })}::jsonb,
         now() + interval '30 minutes')`
     await service.prisma.tcrCompliance.update({
       where: { id: record.id },

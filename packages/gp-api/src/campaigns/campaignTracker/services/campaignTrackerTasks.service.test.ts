@@ -36,7 +36,10 @@ const makeService = () => {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       update: vi.fn().mockResolvedValue({ id: 't1' }),
     },
+    agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
+    experimentRun: { findFirst: vi.fn().mockResolvedValue(null) },
     campaign: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findFirst: vi.fn().mockResolvedValue({ id: 42 }),
       findUnique: vi
         .fn()
@@ -540,12 +543,8 @@ describe('CampaignTrackerTasksService.bootstrapForCampaign', () => {
     await expect(h.service.bootstrapForCampaign(campaign())).rejects.toThrow(
       'db down',
     )
-    // claim flips false->true, then the failure resets it back to false
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledTimes(2)
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenLastCalledWith({
-      where: { campaignId: 42 },
-      data: { trackerBootstrapped: false },
-    })
+    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledOnce()
+    expect(h.experimentRuns.dispatchRun).not.toHaveBeenCalled()
   })
 })
 

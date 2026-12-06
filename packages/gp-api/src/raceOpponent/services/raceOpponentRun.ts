@@ -1,10 +1,5 @@
 import { isAfter } from 'date-fns'
-import {
-  AgentRunStatus,
-  ExperimentRunStatus,
-  Prisma,
-  type PrismaClient,
-} from '@/generated/prisma'
+import { AgentRunStatus, ExperimentRunStatus, Prisma } from '@/generated/prisma'
 import { runsOnGpApi } from '@/agents/agents.registry'
 import type { OPPONENT_RESEARCH } from '../raceOpponent.constants'
 
@@ -76,7 +71,7 @@ const agentStatus = (status: AgentRunStatus): ChainRunStatus => {
 // `onlyCompleted` is for the re-chain checks, which ask which upstream run last
 // SUCCEEDED and never care about a live or failed one.
 export const latestChainRun = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   options: {
@@ -145,7 +140,7 @@ export const latestChainRun = async (
 // both tables: an id cannot collide across them, but passing it to both keeps
 // the exclusion unconditional.
 export const findInFlightChainRun = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   exceptRunId?: string,

@@ -93,6 +93,10 @@ migration's `deploy/agentsOnGpApi.ts` lines a safe rollback
 (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
 The strict passes also dispatch on gp-api (see below).
 
+Ordinary `collect` reuses an empty retired collection outcome. `collectManual`
+sets `app.allow_retired_collection_recheck` only in the transaction that inserts
+its run, on either engine, so users can explicitly retry with supplied names.
+
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
 campaign's, then `dispatchSummary` reads those rows back into the summary input; a
@@ -107,6 +111,8 @@ card, but a non-empty artifact whose EVERY card fails is malformed and fails the
 run without touching prior rows — while a validly-empty `actions: []` clears
 them and stays completed). `get()` serves the cards as `standoutActions`,
 ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
+Replacement transactions set `app.compat_dispatch` locally so they can clean
+up rows the rollout's delete guard protects from older writers.
 
 The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 `raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary

@@ -22,9 +22,15 @@ const sqs = new SQS({})
 
 export type DispatchPriority = 'HIGH' | 'DEFAULT'
 
+type RunCreationOptions = {
+  runId?: string
+  beforeCreate?: (tx: Prisma.TransactionClient) => Promise<void>
+  onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
+}
+
 export type ExperimentRunDispatchInput<
   ExperimentType extends keyof AgentJobContracts,
-> = {
+> = RunCreationOptions & {
   type: ExperimentType
   organizationSlug: string
   clerkUserId: string | undefined
@@ -123,16 +129,19 @@ export class ExperimentRunsService extends createPrismaBase(
     })
   }
 
-  private async createAndEnqueueRun(input: {
-    experimentType: string
-    organizationSlug: string
-    clerkUserId: string | undefined
-    params: Prisma.InputJsonValue
-    priority?: DispatchPriority
-    resumeAttempts?: number
-    stage?: string | null
-    allowTestUser?: boolean
-  }): Promise<ExperimentRun | undefined> {
+  private async createAndEnqueueRun(
+    input: RunCreationOptions & {
+      experimentType: string
+      organizationSlug: string
+      clerkUserId: string | undefined
+      params: Prisma.InputJsonValue
+      priority?: DispatchPriority
+      resumeAttempts?: number
+      resumePredecessorRunId?: string
+      stage?: string | null
+      allowTestUser?: boolean
+    },
+  ): Promise<ExperimentRun | undefined> {
     const queueUrl = await this.resolveQueueUrl()
     if (!queueUrl) {
       this.logger.warn(
@@ -161,18 +170,32 @@ export class ExperimentRunsService extends createPrismaBase(
       )
       return
     }
-    const runId = uuidv7()
-    const result = await this.model.create({
-      data: {
-        runId,
-        experimentType: input.experimentType,
-        organizationSlug: input.organizationSlug,
-        status: ExperimentRunStatus.QUEUED,
-        priority: input.priority ?? 'DEFAULT',
-        params: input.params,
-        resumeAttempts: input.resumeAttempts ?? 0,
-        stage: input.stage ?? null,
-      },
+    const runId = input.runId ?? uuidv7()
+    const result = await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      if (input.resumePredecessorRunId) {
+        await tx.$executeRaw`
+          SELECT set_config(
+            'app.compat_resume_predecessor', ${input.resumePredecessorRunId}, true
+          )
+        `
+      }
+      await input.beforeCreate?.(tx)
+      const run = await tx.experimentRun.create({
+        data: {
+          runId,
+          experimentType: input.experimentType,
+          organizationSlug: input.organizationSlug,
+          status: ExperimentRunStatus.QUEUED,
+          dispatchGeneration: 'compat',
+          priority: input.priority ?? 'DEFAULT',
+          params: input.params,
+          resumeAttempts: input.resumeAttempts ?? 0,
+          stage: input.stage ?? null,
+        },
+      })
+      await input.onCreated?.(tx, runId)
+      return run
     })
     try {
       await this.enqueueDispatch(queueUrl, {
@@ -194,12 +217,20 @@ export class ExperimentRunsService extends createPrismaBase(
         'Failed to send dispatch message to SQS',
       )
       try {
-        await this.model.update({
-          where: { runId },
-          data: {
-            status: ExperimentRunStatus.FAILED,
-            error: SQS_DISPATCH_FAILED,
-          },
+        await this.client.$transaction(async (tx) => {
+          await tx.experimentRun.update({
+            where: { runId },
+            data: {
+              status: ExperimentRunStatus.FAILED,
+              error: SQS_DISPATCH_FAILED,
+            },
+          })
+          if (input.resumePredecessorRunId) {
+            await tx.tcrCompliance.updateMany({
+              where: { agenticRunId: runId },
+              data: { agenticRunId: input.resumePredecessorRunId },
+            })
+          }
         })
       } catch (updateError) {
         this.logger.error(
@@ -226,6 +257,9 @@ export class ExperimentRunsService extends createPrismaBase(
     input: ExperimentRunDispatchInput<ExperimentType>,
   ) {
     return this.createAndEnqueueRun({
+      runId: input.runId,
+      beforeCreate: input.beforeCreate,
+      onCreated: input.onCreated,
       experimentType: input.type,
       organizationSlug: input.organizationSlug,
       clerkUserId: input.clerkUserId,
@@ -293,6 +327,7 @@ export class ExperimentRunsService extends createPrismaBase(
         priority: run.priority === 'HIGH' ? 'HIGH' : 'DEFAULT',
         params: resumeParams,
         resumeAttempts: run.resumeAttempts + 1,
+        resumePredecessorRunId: run.runId,
         stage: run.stage,
       })
     } catch (error) {

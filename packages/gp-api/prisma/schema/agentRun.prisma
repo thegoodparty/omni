@@ -17,7 +17,8 @@ model AgentRun {
   organizationSlug String       @map("organization_slug")
   organization     Organization @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
 
-  status AgentRunStatus
+  status             AgentRunStatus
+  dispatchGeneration String         @default("legacy") @map("dispatch_generation")
 
   /// The agent's input and output schemas, serialized, as they were when the
   /// run started.
