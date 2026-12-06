@@ -1277,6 +1277,7 @@ export class CampaignStrategyService extends createPrismaBase(
         })
         return false
       }
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: { id: plan.id, raceId: previousRaceId },
         data: {
@@ -1464,6 +1465,7 @@ export class CampaignStrategyService extends createPrismaBase(
 
     let claimed = false
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           id: plan.id,
@@ -1560,6 +1562,7 @@ export class CampaignStrategyService extends createPrismaBase(
     // dispatchPending is about to claim.
     const claimedAt = new Date()
     const claimed = await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           id: plan.id,

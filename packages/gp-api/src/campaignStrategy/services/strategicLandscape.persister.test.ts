@@ -4,6 +4,7 @@ import { StrategicLandscapePersister } from './strategicLandscape.persister'
 describe('StrategicLandscapePersister', () => {
   let persister: StrategicLandscapePersister
   let tx: {
+    $executeRaw: ReturnType<typeof vi.fn>
     campaignStrategy: { updateMany: ReturnType<typeof vi.fn> }
     campaignStrategyOpponent: Record<string, ReturnType<typeof vi.fn>>
     campaignStrategyOpportunity: Record<string, ReturnType<typeof vi.fn>>
@@ -14,6 +15,7 @@ describe('StrategicLandscapePersister', () => {
   beforeEach(() => {
     persister = new StrategicLandscapePersister()
     tx = {
+      $executeRaw: vi.fn().mockResolvedValue(0),
       campaignStrategy: {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -67,7 +69,18 @@ describe('StrategicLandscapePersister', () => {
         oppositionRegenerationClaimedAt: null,
       },
     })
-    expect(tx.campaignStrategyOpponent.createMany).toHaveBeenCalled()
+    expect(tx.campaignStrategyOpponent.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          campaignStrategyId: 42,
+          fullName: 'Rival',
+          partyAffiliation: 'Nonpartisan',
+          incumbent: true,
+          generated: true,
+          sourceRunId: 'opposition-run',
+        },
+      ],
+    })
     expect(warn).not.toHaveBeenCalled()
   })
 

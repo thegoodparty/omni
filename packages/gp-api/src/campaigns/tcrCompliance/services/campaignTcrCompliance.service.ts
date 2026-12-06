@@ -1026,15 +1026,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const dispatch = await this.kickoffComplianceSetup(
       { campaignId, tcrComplianceId: record.id },
       { retry },
-    ).catch((error: unknown) => {
-      if (
-        error instanceof Error &&
-        error.message.includes('A Peerly submission is in progress')
-      ) {
-        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
-      }
-      throw error
-    })
+    )
     if (!dispatch) {
       throw new ConflictException(
         'No compliance run was queued. Refresh compliance status and try again.',
@@ -3038,13 +3030,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           tcrComplianceId,
           claimTimestamp,
         )
-      } else if (
-        err instanceof Error &&
-        err.message.includes(
-          'Compatibility dispatch rejected: compliance_setup Peerly submission is in progress',
-        )
-      ) {
-        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
       }
       throw err
     }
