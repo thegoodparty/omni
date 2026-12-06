@@ -683,28 +683,64 @@ describe('campaign-scoped compliance recovery', () => {
     })
   })
 
-  it('returns a 409 when the database refuses a Peerly submission race', async () => {
+  it.each(['resubmit', 'native retry', 'legacy retry'])(
+    'returns the Peerly 409 when the database refuses a race during %s',
+    async (action) => {
+      const { campaign, record, failed } = await seedNativeFailure()
+      const agents = service.app.get(AgentsService)
+      const realRun = agents.run.bind(agents)
+      track(vi.spyOn(agents, 'run')).mockImplementationOnce(
+        async (name, input, options) => {
+          await options?.tx?.tcrCompliance.update({
+            where: { id: record.id },
+            data: { peerlySubmissionStartedAt: new Date() },
+          })
+          return realRun(name, input, options)
+        },
+      )
+
+      const path =
+        action === 'resubmit'
+          ? staffPath(campaign.id, 'resubmit-agentic')
+          : action === 'native retry'
+            ? staffPath(campaign.id, `agent-runs/${failed.id}/retry`)
+            : retryPath(failed.id)
+      const response = await asStaff(path)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data).toMatchObject({
+        message: expect.stringContaining('A Peerly submission is in progress'),
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect(await service.prisma.agentRun.count()).toBe(1)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: failed.id,
+        agenticDispatchAttemptedAt: null,
+        peerlySubmissionStartedAt: null,
+      })
+    },
+  )
+
+  it('returns 409 for a late Pro lapse on the legacy retry route', async () => {
     const { campaign, record, failed } = await seedNativeFailure()
     const agents = service.app.get(AgentsService)
     const realRun = agents.run.bind(agents)
     track(vi.spyOn(agents, 'run')).mockImplementationOnce(
       async (name, input, options) => {
-        await options?.tx?.tcrCompliance.update({
-          where: { id: record.id },
-          data: { peerlySubmissionStartedAt: new Date() },
+        await options?.tx?.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro: false },
         })
         return realRun(name, input, options)
       },
     )
 
-    const response = await asStaff(staffPath(campaign.id, 'resubmit-agentic'))
+    const response = await asStaff(retryPath(failed.id))
     expect(response.status).toBe(HttpStatus.CONFLICT)
     expect(await agentRunJobs()).toHaveLength(0)
     expect(await service.prisma.agentRun.count()).toBe(1)
     expect(await recordOf(record.id)).toMatchObject({
       agenticRunId: failed.id,
       agenticDispatchAttemptedAt: null,
-      peerlySubmissionStartedAt: null,
     })
   })
 
