@@ -3,7 +3,7 @@ title: A BETTER makes a new eval case flaky only when it holds in all three pair
 status: active
 decided_by: [dealvz]
 date: 2026-12-06
-code: []
+code: ['#4304']
 scope:
   - packages/judge/src/stability/**
   - .github/workflows/judge-case-stability.yml
