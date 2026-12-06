@@ -878,6 +878,30 @@ describe('<RaceOpponentList>', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('lets the candidate retry a failed collection while keeping the previous report', async () => {
+    const collectHandler = vi.fn(() => ({
+      status: 200 as const,
+      data: { runId: 'retry-1', status: 'running' as const },
+    }))
+    api.mock('POST /v1/campaigns/mine/race-opponent/collect', collectHandler)
+    const user = userEvent.setup()
+
+    render(
+      <RaceOpponentList
+        initialData={{ ...withSummary, collectionStatus: 'failed' }}
+      />,
+    )
+
+    expect(screen.getByText('Collection failed')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Jane Rival/i }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /try again/i }))
+
+    expect(await screen.findByText('Researching your opponents')).toBeVisible()
+    expect(collectHandler).toHaveBeenCalledTimes(1)
+  })
+
   it('does not double-dispatch collect when "Try again" on a failed mount settles to idle', async () => {
     // Mounting on 'failed' arms the auto-start guard (a failed run means a run
     // already ran). So when the manual "Try again" collect resolves to a terminal

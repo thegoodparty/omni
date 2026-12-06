@@ -22,7 +22,8 @@ INSERT INTO "race_opponent_retired_outcome" (
 SELECT c."id", discovery."run_id",
     CASE
         WHEN discovery."run_id" IS NULL THEN NULL
-        WHEN discovery."status" = 'COMPLETED' THEN 'completed'
+        WHEN discovery."status" = 'COMPLETED'
+            AND cs."opposition_persisted_at" IS NOT NULL THEN 'completed'
         ELSE 'failed'
     END::"RaceOpponentRetiredStatus",
     collection."created_at",
@@ -52,9 +53,13 @@ WHERE discovery."run_id" IS NOT NULL OR collection."run_id" IS NOT NULL;
 CREATE FUNCTION "set_ordinance_source_run_created_at"() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF NEW."agent_run_id" IS NULL AND NEW."experiment_run_id" IS NULL THEN
+        RETURN NEW;
+    END IF;
+
     IF TG_OP = 'UPDATE' THEN
-        IF NEW."agent_run_id" IS NOT DISTINCT FROM OLD."agent_run_id"
-            AND NEW."experiment_run_id" IS NOT DISTINCT FROM OLD."experiment_run_id" THEN
+        IF (NEW."agent_run_id" IS NULL OR NEW."agent_run_id" IS NOT DISTINCT FROM OLD."agent_run_id")
+            AND (NEW."experiment_run_id" IS NULL OR NEW."experiment_run_id" IS NOT DISTINCT FROM OLD."experiment_run_id") THEN
             RETURN NEW;
         END IF;
     END IF;
@@ -78,6 +83,7 @@ FROM "ordinance_code_record" src
 LEFT JOIN "agent_run" ar ON ar."id" = src."agent_run_id"
 LEFT JOIN "experiment_run" er ON er."run_id" = src."experiment_run_id"
 WHERE ocr."id" = src."id"
+  AND (ar."id" IS NOT NULL OR er."run_id" IS NOT NULL)
   AND ocr."source_run_created_at" IS DISTINCT FROM GREATEST(ar."created_at", er."created_at");
 
 COMMIT;

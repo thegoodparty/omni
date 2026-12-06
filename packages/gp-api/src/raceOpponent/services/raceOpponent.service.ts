@@ -22,6 +22,7 @@ import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   Prisma,
   RaceOpponent as RaceOpponentRow,
+  RaceOpponentRetiredStatus,
   RaceOpponentSourceType,
 } from '@/generated/prisma'
 import { AgentsService } from '@/agents/agents.service'
@@ -190,6 +191,25 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaign: CampaignWith<'user'>,
   ): Promise<RaceOpponentCollectResponse> {
     await this.assertAccess(campaign)
+
+    const retired = await this.client.raceOpponentRetiredOutcome.findUnique({
+      where: {
+        campaignId: campaign.id,
+        collectionStatus: RaceOpponentRetiredStatus.completed,
+        campaign: { raceOpponents: { none: {} } },
+      },
+      select: { collectionStartedAt: true },
+    })
+    if (retired?.collectionStartedAt) {
+      const run = await latestChainRun(
+        this.client,
+        RACE_OPPONENT_COLLECTION,
+        campaign.organizationSlug,
+      )
+      if (!run || !isAfter(run.createdAt, retired.collectionStartedAt)) {
+        return { runId: null, status: 'completed' }
+      }
+    }
 
     const { opponents, oppositionPersistedAt } = await this.loadOpposition(
       campaign.id,
@@ -959,10 +979,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     // opponent whose collected rows just differ in casing/whitespace from the
     // roster still deduplicates onto their collected entry.
     //
-    // A 'failed' collection is exempt. RaceOpponentList gates its "Collection
-    // failed / Try again" card on an empty opponents[], so seeding roster names
-    // into a failed response replaces the candidate's only retry path with a
-    // report of names carrying no research (ENG-10893 review follow-up).
+    // After a failure, keep the last collected results but don't present
+    // roster-only names as research results.
     if (collectionStatus !== 'failed') {
       const collectedNormalized = new Set<string>()
       for (const opponentName of byName.keys()) {
