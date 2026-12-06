@@ -42,8 +42,11 @@ exact run ID without an engine prefix. A legacy PMF compliance resume can bind
 the filing by campaign when the matching predecessor is still awaiting resume.
 Writers may use transaction-local `app.compat_dispatch = 'on'` only when they
 enforce their own dispatch checks. The bypass does not disable the run outcome
-triggers. An agenda replacement clears an unchanged publication stamp;
-unlinking the producing run without a replacement preserves the outcome.
+triggers. The agenda publication trigger and deploy backfill match a native
+run by its submission ID when present, or by the run pointers for older native
+runs and PMF runs. A new submission or replacement run clears an unchanged
+publication stamp; unlinking the producing run without a replacement
+preserves the outcome.
 
 Before a later migration drops `experiment_run`, remove or narrow the runtime
 compatibility dispatch and compliance triggers that read it. Drop

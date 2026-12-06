@@ -351,6 +351,7 @@ jobs:
         env:
           CLUSTER: gp-develop-fargateCluster
           SERVICE: gp-api-develop
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
         run: |
           script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
           if [ ! -f "$script" ]; then
@@ -1015,6 +1016,7 @@ jobs:
         env:
           CLUSTER: gp-master-fargateCluster
           SERVICE: gp-api-master
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
         run: |
           script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
           if [ ! -f "$script" ]; then

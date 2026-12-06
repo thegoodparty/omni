@@ -177,6 +177,20 @@ BEGIN
     UPDATE "user_agenda_upload" SET "experiment_run_id" = 'compat-briefing-pmf', "published_at" = test_time + INTERVAL '1 minute' WHERE "id" = 'compat-upload';
     ASSERT (SELECT "published_at" FROM "user_agenda_upload" WHERE "id" = 'compat-upload') = test_time + INTERVAL '1 minute';
 
+    INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at") VALUES
+        ('compat-briefing-predecessor', org, 'meeting_briefing', 'superseded', '{"submissionId":"original"}', '{}', '', test_time),
+        ('compat-briefing-successor', org, 'meeting_briefing', 'completed', '{"submissionId":"original"}', '{}', '', test_time);
+    UPDATE "user_agenda_upload" SET "experiment_run_id" = NULL, "agent_run_id" = 'compat-briefing-predecessor', "submission_id" = 'original'
+    WHERE "id" = 'compat-upload';
+    INSERT INTO "meeting_briefing" ("id", "elected_office_id", "meeting_date", "meeting_time", "meeting_timezone", "agent_run_id", "updated_at")
+    VALUES ('compat-native-briefing', 'compat-office', DATE '2099-01-04', '19:00', 'UTC', 'compat-briefing-successor', test_time);
+    ASSERT (SELECT ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-04') FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+    UPDATE "user_agenda_upload" SET "submission_id" = 'replacement' WHERE "id" = 'compat-upload';
+    ASSERT (SELECT "published_at" IS NULL AND "published_meeting_date" IS NULL FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+    UPDATE "meeting_briefing" SET "agent_run_id" = 'compat-briefing-predecessor', "updated_at" = test_time + INTERVAL '1 minute'
+    WHERE "id" = 'compat-native-briefing';
+    ASSERT (SELECT "published_at" IS NULL AND "published_meeting_date" IS NULL FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+
     INSERT INTO "campaign_strategy_opponent" ("campaign_strategy_id", "full_name", "party_affiliation", "generated")
     VALUES (strategy_id, 'Manual', 'Unknown', false);
     DELETE FROM "campaign_strategy" WHERE "id" = strategy_id;

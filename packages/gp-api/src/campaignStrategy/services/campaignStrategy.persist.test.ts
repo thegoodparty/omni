@@ -1,6 +1,7 @@
-import { subDays } from 'date-fns'
+import { parseISO, subDays } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  AgentRunStatus,
   CampaignStrategy,
   ExperimentRun,
   ExperimentRunStatus,
@@ -16,6 +17,7 @@ import {
   MEETING_SCHEDULE_BACKFILL,
   runDeployBackfills,
 } from '@/deployBackfills/runDeployBackfills'
+import { ArtifactReadError } from '@/meetings/deploy/meetingScheduleBackfill'
 import { CampaignStrategyService } from './campaignStrategy.service'
 
 const service = useTestService()
@@ -114,6 +116,7 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
       fullName: RIVAL.full_name,
       partyAffiliation: RIVAL.party_affiliation,
       incumbent: RIVAL.incumbent,
+      generated: false,
     },
   })
   const tracker = await seedCompletedRun({
@@ -126,6 +129,7 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
     prisma: service.prisma,
     read,
     lock: { acquire: vi.fn(), release: vi.fn() },
+    requireComplete: true,
   }
   await runDeployBackfills(backfill)
   await runDeployBackfills(backfill)
@@ -162,16 +166,6 @@ it('reconciles evidence left by pre-compat meeting and ordinance writers', async
   const briefingRun = await seedCompletedRun({
     experimentType: 'meeting_briefing',
   })
-  const upload = await service.prisma.userAgendaUpload.create({
-    data: {
-      electedOfficeId: office.id,
-      uploadedByUserId: service.user.id,
-      meetingDate: new Date('2026-12-07'),
-      source: UserAgendaSource.URL,
-      sourceUrl: 'https://example.test/agenda.pdf',
-      experimentRunId: briefingRun.runId,
-    },
-  })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: office.id,
@@ -182,6 +176,16 @@ it('reconciles evidence left by pre-compat meeting and ordinance writers', async
       artifactBucket: ARTIFACT_BUCKET,
       artifactKey: ARTIFACT_KEY,
       sourceRunCreatedAt: subDays(briefingRun.createdAt, 1),
+    },
+  })
+  const upload = await service.prisma.userAgendaUpload.create({
+    data: {
+      electedOfficeId: office.id,
+      uploadedByUserId: service.user.id,
+      meetingDate: new Date('2026-12-07'),
+      source: UserAgendaSource.URL,
+      sourceUrl: 'https://example.test/agenda.pdf',
+      experimentRunId: briefingRun.runId,
     },
   })
   const ordinanceRun = await seedCompletedRun({
@@ -210,6 +214,7 @@ it('reconciles evidence left by pre-compat meeting and ordinance writers', async
     prisma: service.prisma,
     read: vi.fn(),
     lock: { acquire: vi.fn(), release: vi.fn() },
+    requireComplete: true,
   })
 
   expect(
@@ -232,6 +237,114 @@ it('reconciles evidence left by pre-compat meeting and ordinance writers', async
   ).toMatchObject({ sourceRunCreatedAt: ordinanceRun.createdAt })
 })
 
+it.each([
+  {
+    scenario: 'by run id for an older upload',
+    runSubmissionId: undefined,
+    uploadSubmissionId: null,
+  },
+  {
+    scenario: 'by submission id for a successor run',
+    runSubmissionId: 'original-submission',
+    uploadSubmissionId: 'original-submission',
+  },
+  {
+    scenario: 'without restoring a replaced submission',
+    runSubmissionId: 'original-submission',
+    uploadSubmissionId: 'replaced-submission',
+  },
+])('reconciles native agenda publication $scenario', async (fixture) => {
+  const { runSubmissionId, uploadSubmissionId } = fixture
+  await seedCampaign()
+  const office = await service.prisma.electedOffice.create({
+    data: { organizationSlug: SLUG, userId: service.user.id },
+  })
+  const runData = {
+    organizationSlug: SLUG,
+    agentName: 'meeting_briefing',
+    input: { ...(runSubmissionId && { submissionId: runSubmissionId }) },
+    manifest: {},
+    shapeHash: 'hash',
+  }
+  const matches = runSubmissionId === (uploadSubmissionId ?? undefined)
+  const predecessor =
+    runSubmissionId && matches
+      ? await service.prisma.agentRun.create({
+          data: { ...runData, status: AgentRunStatus.superseded },
+        })
+      : null
+  const run = await service.prisma.agentRun.create({
+    data: { ...runData, status: AgentRunStatus.completed },
+  })
+  const briefing = await service.prisma.meetingBriefing.create({
+    data: {
+      electedOfficeId: office.id,
+      meetingDate: parseISO('2026-12-08T00:00:00Z'),
+      meetingTime: '19:00',
+      meetingTimezone: 'America/New_York',
+      agentRunId: run.id,
+    },
+  })
+  const upload = await service.prisma.userAgendaUpload.create({
+    data: {
+      electedOfficeId: office.id,
+      uploadedByUserId: service.user.id,
+      meetingDate: parseISO('2026-12-07T00:00:00Z'),
+      source: UserAgendaSource.URL,
+      sourceUrl: 'https://example.test/agenda.pdf',
+      agentRunId: predecessor?.id ?? run.id,
+      submissionId: uploadSubmissionId,
+    },
+  })
+
+  await runDeployBackfills({
+    prisma: service.prisma,
+    read: vi.fn(),
+    lock: { acquire: vi.fn(), release: vi.fn() },
+    requireComplete: true,
+  })
+
+  await expect(
+    service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: { id: upload.id },
+    }),
+  ).resolves.toMatchObject({
+    publishedAt: matches ? briefing.updatedAt : null,
+    publishedMeetingDate: matches ? briefing.meetingDate : null,
+  })
+})
+
+it('only allows a permissive marker after an opposition artifact read fails', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  const campaign = await seedCampaign()
+  const run = await seedCompletedRun()
+  await seedPlan(campaign.id, {
+    oppositionRunId: run.runId,
+    oppositionPersistedAt: subDays(new Date(), 2),
+  })
+  const error = new ArtifactReadError(
+    ARTIFACT_BUCKET,
+    ARTIFACT_KEY,
+    new Error('artifact store unavailable'),
+  )
+  const backfill = {
+    prisma: service.prisma,
+    read: vi.fn().mockRejectedValue(error),
+    lock: { acquire: vi.fn(), release: vi.fn() },
+  }
+
+  await expect(
+    runDeployBackfills({ ...backfill, requireComplete: true }),
+  ).rejects.toThrow(error)
+  await expect(service.prisma.deployBackfill.count()).resolves.toBe(0)
+
+  await runDeployBackfills(backfill)
+  await expect(
+    service.prisma.deployBackfill.findMany({ select: { name: true } }),
+  ).resolves.toEqual([{ name: deployBackfillName() }])
+  expect((await planOf(campaign.id)).oppositionProvenancePersistedAt).toBeNull()
+})
+
 it('does not record the compat marker if the last backfill fails', async () => {
   vi.stubEnv('GIT_SHA', 'compat-image')
   await seedCampaign()
@@ -248,6 +361,7 @@ it('does not record the compat marker if the last backfill fails', async () => {
         prisma: service.prisma,
         read: vi.fn(),
         lock: { acquire: vi.fn(), release: vi.fn() },
+        requireComplete: true,
       }),
     ).rejects.toThrow('test_fail_compat_tracker_backfill')
     const name = deployBackfillName(MEETING_SCHEDULE_BACKFILL, 'compat')

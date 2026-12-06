@@ -11,6 +11,7 @@ const AGENT_NAME = 'opposition_research'
 export const backfillCampaignOpposition = async (
   prisma: PrismaClient,
   read: (bucket: string, key: string) => Promise<string | undefined>,
+  requireComplete: boolean,
 ): Promise<void> => {
   const plans = await prisma.campaignStrategy.findMany({
     where: {
@@ -70,6 +71,7 @@ export const backfillCampaignOpposition = async (
         if (raw) opponents = parseOpponents(raw)
       }
     } catch (err) {
+      if (requireComplete) throw err
       const reason = err instanceof Error ? ` (${err.name})` : ''
       process.stderr.write(
         `[deploy-backfills] WARNING: could not read opposition artifact on plan ${plan.id}${reason}; skipping plan\n`,
