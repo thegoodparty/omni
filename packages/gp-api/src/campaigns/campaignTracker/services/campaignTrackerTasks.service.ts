@@ -78,6 +78,8 @@ import {
   CHANNEL_TO_FLOW_TYPE,
 } from '../campaignTracker.consts'
 
+import { hasTrackerCoverage, lockTrackerDispatch } from './campaignTrackerRun'
+
 type TrackerParams = AgentJobContracts['campaign_tracker_tasks']['Input']
 
 // Outreach in these states hasn't been scheduled, so it completes no task.
@@ -604,6 +606,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   async dispatchGeneration(
     campaign: CampaignWith<'user'>,
     mode: 'initial' | 'weekly',
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     // Before the missing-params bail-out: these rows are ours to fix
     // regardless of whether this campaign can dispatch a CAP run.
@@ -647,7 +650,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       campaign_story: campaignStory,
     }
 
-    await this.dispatchRun(campaign.organizationSlug, params, mode)
+    await this.dispatchRun(campaign.organizationSlug, params, mode, tx)
   }
 
   // The run's input, in the agent's camelCase. Resolved at call time, not
@@ -659,10 +662,11 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     organizationSlug: string,
     params: TrackerParams,
     mode: 'initial' | 'weekly',
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     // `run` does not refuse a synthetic org, so the check is here: it must not
     // spend a paid run.
-    const organization = await this.client.organization.findUnique({
+    const organization = await (tx ?? this.client).organization.findUnique({
       where: { slug: organizationSlug },
       select: { owner: { select: { email: true } }, testModeCreatedAt: true },
     })
@@ -681,20 +685,21 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     // Loose lookup: this service is provided in CampaignsModule, which does
     // not import AgentsModule, so a strict lookup only searches a module that
     // cannot hold it and throws.
-    await this.moduleRef
-      .get(AgentsService, { strict: false })
-      .run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, {
-        organizationSlug,
-        raceId: params.race_id,
-        userFullName: params.user_full_name,
-        mode,
-        today: params.today,
-        electionDate: params.election_date,
-        state: params.state,
-        city: params.city,
-        campaignPlan: params.campaign_plan,
-        campaignStory: params.campaign_story,
-      })
+    const agents = this.moduleRef.get(AgentsService, { strict: false })
+    const input = {
+      organizationSlug,
+      raceId: params.race_id,
+      userFullName: params.user_full_name,
+      mode,
+      today: params.today,
+      electionDate: params.election_date,
+      state: params.state,
+      city: params.city,
+      campaignPlan: params.campaign_plan,
+      campaignStory: params.campaign_story,
+    }
+    if (tx) await agents.run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, input, { tx })
+    else await agents.run(CAMPAIGN_TRACKER_EXPERIMENT_TYPE, input)
   }
 
   // Manual generation override for non-prod (see the controller's env gate).
@@ -730,26 +735,19 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   // double-dispatch. A run that later fails is retried by the weekly cron
   // (the campaign is in its cohort once static rows exist).
   async bootstrapForCampaign(campaign: CampaignWith<'user'>): Promise<void> {
-    const { count } = await this.client.campaignStrategy.updateMany({
-      where: { campaignId: campaign.id, trackerBootstrapped: false },
-      data: { trackerBootstrapped: true },
-    })
-    if (count === 0) return
+    await this.client.$transaction(async (tx) => {
+      await lockTrackerDispatch(tx, campaign.organizationSlug)
+      if (await hasTrackerCoverage(tx, campaign, new Date())) return
 
-    // The flag is claimed before the work, so a failure here would otherwise
-    // leave the campaign bootstrapped-but-empty: no static rows means it's
-    // outside the weekly cron's cohort, and the flag blocks a re-bootstrap.
-    // Release the claim on failure so the next trigger can retry.
-    try {
-      await this.materializeStaticTasks(campaign)
-      await this.dispatchGeneration(campaign, 'initial')
-    } catch (error) {
-      await this.client.campaignStrategy.updateMany({
-        where: { campaignId: campaign.id },
-        data: { trackerBootstrapped: false },
+      const { count } = await tx.campaignStrategy.updateMany({
+        where: { campaignId: campaign.id, trackerBootstrapped: false },
+        data: { trackerBootstrapped: true },
       })
-      throw error
-    }
+      if (count === 0) return
+
+      await this.materializeStaticTasks(campaign)
+      await this.dispatchGeneration(campaign, 'initial', tx)
+    })
   }
 
   // Assemble the plan + story summary strings the CAP run uses as

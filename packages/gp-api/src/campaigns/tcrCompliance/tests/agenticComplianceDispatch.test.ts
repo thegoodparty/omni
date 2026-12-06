@@ -106,7 +106,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+    SELECT data FROM pgboss.job WHERE name = 'agentRunCompat'`
 
 // Postgres, not a test-only branch, decides the pointer write fails: the run,
 // its queued job and the pointer all roll back with it.
@@ -634,7 +634,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     await service.prisma.$executeRaw`
       INSERT INTO pgboss.job (name, data, start_after)
-      VALUES ('agentRun', ${JSON.stringify({ runId: successor.id })}::jsonb,
+      VALUES ('agentRunCompat', ${JSON.stringify({ runId: successor.id })}::jsonb,
         now() + interval '30 minutes')`
     await service.prisma.tcrCompliance.update({
       where: { id: record.id },
@@ -934,7 +934,7 @@ describe('staff compliance dispatch routes', () => {
     expect(await recordOf(record.id)).toMatchObject({
       ...change,
       agenticDispatchAttemptedAt: null,
-      agenticRunId: null,
+      agenticRunId: failed.id,
     })
   })
 

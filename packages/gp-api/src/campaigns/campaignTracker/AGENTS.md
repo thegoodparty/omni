@@ -271,6 +271,9 @@ overview: `docs/features/campaign-tracker-v3.md`.
   `z.string().nullable()`, not `z.iso.date()`: `details.electionDate` is
   free-form (a saved `toISOString()`, an empty string), so a date check would
   refuse campaigns that carry one.
+Bootstrap and weekly dispatch share an advisory lock per organization. The
+coverage check and native job enqueue run in the same transaction.
+
 - **Weekly generation has a six-day coverage gate.** `dispatchIfNeeded` skips
   a campaign covered by a native non-failed run or by its backfilled timestamp
   of the last completed legacy tracker run. The schedule does not read legacy

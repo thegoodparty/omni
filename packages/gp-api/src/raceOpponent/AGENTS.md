@@ -81,7 +81,9 @@ lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) s
 `retry` instead of looping paid runs.
 
 **The relaxed chain runs in gp-api, per link.** `dispatchChain` calls
-`AgentsService.run`. Every reader goes through `services/raceOpponentRun.ts`'s
+`AgentsService.run`. Collection locks the campaign while it checks and binds
+its exact run ID. The persister uses that binding to reject an older run's
+results, and the terminal-run trigger clears the matching lease. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
 strict passes dispatch the same way (see below). After the final PMF drain

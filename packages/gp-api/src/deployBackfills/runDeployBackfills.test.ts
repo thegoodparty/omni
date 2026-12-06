@@ -4,6 +4,7 @@ import { ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import {
   deployBackfillName,
+  MEETING_SCHEDULE_BACKFILL,
   PMF_INBOX_ATTRIBUTES,
   runDeployBackfills,
 } from './runDeployBackfills'
@@ -17,14 +18,16 @@ const emptyInbox = {
 const compatibilityTag = 'a'.repeat(40)
 const runtimeTag = 'b'.repeat(40)
 
-it('names markers by image tag and mode and can address a legacy marker', () => {
-  const legacy = `2026-12-05-meeting-schedule:${compatibilityTag}`
-  expect(deployBackfillName(compatibilityTag, 'legacy')).toBe(legacy)
+it('names markers by image tag and mode', () => {
+  const prefix = `${MEETING_SCHEDULE_BACKFILL}:${compatibilityTag}`
+  expect(deployBackfillName(compatibilityTag, 'compat')).toBe(
+    `${prefix}:compat`,
+  )
   expect(deployBackfillName(compatibilityTag, 'permissive')).toBe(
-    `${legacy}:permissive`,
+    `${prefix}:permissive`,
   )
   expect(deployBackfillName(compatibilityTag, 'strict')).toBe(
-    `${legacy}:strict`,
+    `${prefix}:strict`,
   )
 })
 
@@ -61,6 +64,10 @@ describe('strict deploy backfill', () => {
     service.prisma.deployBackfill.create({
       data: { name: deployBackfillName(tag, mode) },
     })
+  const seedLegacyMarker = (tag: string) =>
+    service.prisma.deployBackfill.create({
+      data: { name: `${MEETING_SCHEDULE_BACKFILL}:${tag}` },
+    })
   const strictMarker = () =>
     service.prisma.deployBackfill.findUnique({
       where: { name: deployBackfillName(runtimeTag, 'strict') },
@@ -86,23 +93,25 @@ describe('strict deploy backfill', () => {
 
   it('rejects a missing marker for the image that is actually serving', async () => {
     await seedMarker(compatibilityTag, 'permissive')
-    await seedMarker('c'.repeat(40), 'legacy')
+    await seedMarker('c'.repeat(40), 'compat')
+    await seedLegacyMarker(compatibilityTag)
     await expect(run()).rejects.toThrow(compatibilityTag)
     expect(migrate).not.toHaveBeenCalled()
     expect(await strictMarker()).toBeNull()
   })
 
-  it('accepts a legacy compatibility marker but does not skip strict work', async () => {
-    await seedMarker(compatibilityTag, 'legacy')
-    await seedMarker(runtimeTag, 'legacy')
+  it('accepts an explicit compatibility marker but does not skip strict work', async () => {
+    await seedMarker(compatibilityTag, 'compat')
+    await seedLegacyMarker(runtimeTag)
     await seedMarker(runtimeTag, 'permissive')
     await run()
     expect(await strictMarker()).not.toBeNull()
   })
 
-  it('rejects legacy and permissive markers for the current runtime image', async () => {
-    await seedMarker(runtimeTag, 'legacy')
+  it('requires a strict marker to retry the currently serving runtime image', async () => {
+    await seedLegacyMarker(runtimeTag)
     await seedMarker(runtimeTag, 'permissive')
+    await seedMarker(runtimeTag, 'compat')
     await expect(run({ previousImageTag: runtimeTag })).rejects.toThrow(
       runtimeTag,
     )
@@ -126,7 +135,7 @@ describe('strict deploy backfill', () => {
   ])(
     'blocks %s PMF runs before migration and allows a retry after drain',
     async (status) => {
-      await seedMarker(compatibilityTag, 'legacy')
+      await seedMarker(compatibilityTag, 'compat')
       const { runId } = await seedPmfRun(status)
       await expect(run()).rejects.toThrow(/PMF is not drained/)
       expect(migrate).not.toHaveBeenCalled()
@@ -144,7 +153,7 @@ describe('strict deploy backfill', () => {
   it.each(['created', 'retry', 'active', 'failed'])(
     'blocks a %s PMF result job even if the run is terminal',
     async (state) => {
-      await seedMarker(compatibilityTag, 'legacy')
+      await seedMarker(compatibilityTag, 'compat')
       await seedPmfRun(ExperimentRunStatus.COMPLETED)
       const sql = vi
         .spyOn(service.prisma, '$queryRaw')
@@ -172,7 +181,7 @@ describe('strict deploy backfill', () => {
   ])(
     'blocks %s with source %s in state %s until reconciled',
     async (queue, source, state) => {
-      await seedMarker(compatibilityTag, 'legacy')
+      await seedMarker(compatibilityTag, 'compat')
       await seedPmfRun(ExperimentRunStatus.COMPLETED)
       await service.prisma.$executeRaw`
         SELECT pgboss.create_queue(${queue}, '{"policy":"standard"}'::jsonb)
@@ -201,7 +210,7 @@ describe('strict deploy backfill', () => {
   )
 
   it('rechecks result publication after migration and before reading the snapshot', async () => {
-    await seedMarker(compatibilityTag, 'legacy')
+    await seedMarker(compatibilityTag, 'compat')
     const { organizationSlug } = await seedPmfRun(ExperimentRunStatus.COMPLETED)
     await service.prisma.electedOffice.create({
       data: { organizationSlug, userId: service.user.id },
@@ -231,7 +240,7 @@ describe('strict deploy backfill', () => {
   it.each(['insert', 'update'])(
     'reconciles retired research through %s only after the final strict drain check',
     async (operation) => {
-      await seedMarker(compatibilityTag, 'legacy')
+      await seedMarker(compatibilityTag, 'compat')
       const { organizationSlug } = await seedPmfRun(
         ExperimentRunStatus.COMPLETED,
       )
@@ -251,19 +260,23 @@ describe('strict deploy backfill', () => {
       const discovery = await service.prisma.experimentRun.create({
         data: { ...runData, experimentType: 'opposition_research' },
       })
+      const earlier = await service.prisma.experimentRun.create({
+        data: {
+          ...runData,
+          experimentType: 'race_opponent_collection',
+          status: ExperimentRunStatus.RUNNING,
+          createdAt: earlierStart,
+        },
+      })
+      await service.prisma.experimentRun.update({
+        where: { runId: earlier.runId },
+        data: { status: ExperimentRunStatus.FAILED },
+      })
       const collection = await service.prisma.experimentRun.create({
         data: {
           ...runData,
           experimentType: 'race_opponent_collection',
           createdAt: latestStart,
-        },
-      })
-      await service.prisma.experimentRun.create({
-        data: {
-          ...runData,
-          experimentType: 'race_opponent_collection',
-          status: ExperimentRunStatus.FAILED,
-          createdAt: earlierStart,
         },
       })
       await service.prisma.campaignStrategy.create({
@@ -353,10 +366,108 @@ describe('strict deploy backfill', () => {
     },
   )
 
+  it('reconciles product evidence written after the compatibility snapshot', async () => {
+    await seedMarker(compatibilityTag, 'compat')
+    const organizationSlug = 'late-pmf-publication'
+    const runStart = parseISO('2026-12-06T12:00:00Z')
+    const targetDate = parseISO('2026-12-10T00:00:00Z')
+    const publishedDate = parseISO('2026-12-11T00:00:00Z')
+    await service.prisma.organization.create({
+      data: { slug: organizationSlug, ownerId: service.user.id },
+    })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug, userId: service.user.id },
+    })
+    const campaign = await service.prisma.campaign.create({
+      data: {
+        organizationSlug,
+        userId: service.user.id,
+        slug: organizationSlug,
+      },
+    })
+    const legacyRun = (experimentType: string) =>
+      service.prisma.experimentRun.create({
+        data: {
+          organizationSlug,
+          experimentType,
+          status: ExperimentRunStatus.COMPLETED,
+          createdAt: runStart,
+        },
+      })
+    const briefingRun = await legacyRun('meeting_briefing')
+    const ordinanceRun = await legacyRun('find_existing_ordinances')
+    await legacyRun('campaign_tracker_tasks')
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { legacyTrackerRunCreatedAt: null },
+    })
+    const briefing = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: office.id,
+        experimentRunId: briefingRun.runId,
+        meetingDate: publishedDate,
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+        sourceRunCreatedAt: targetDate,
+      },
+    })
+    const upload = await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: office.id,
+        experimentRunId: briefingRun.runId,
+        meetingDate: targetDate,
+        source: 'URL',
+        uploadedByUserId: service.user.id,
+      },
+    })
+    const ordinance = await service.prisma.ordinanceCodeRecord.create({
+      data: {
+        organizationSlug,
+        experimentRunId: ordinanceRun.runId,
+        codeFound: false,
+        dataQuality: 'NOT_FOUND',
+        confidence: 'LOW',
+        place: 'Fixture',
+        state: 'NC',
+        verifiedEvidence: 'Fixture evidence',
+        verifiedAt: runStart,
+      },
+    })
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { id: ordinance.id },
+      data: { sourceRunCreatedAt: null },
+    })
+
+    await run()
+
+    expect(await strictMarker()).not.toBeNull()
+    expect(
+      await service.prisma.userAgendaUpload.findUnique({
+        where: { id: upload.id },
+      }),
+    ).toMatchObject({
+      publishedAt: briefing.updatedAt,
+      publishedMeetingDate: publishedDate,
+    })
+    expect(
+      await service.prisma.meetingBriefing.findUnique({
+        where: { id: briefing.id },
+      }),
+    ).toMatchObject({ sourceRunCreatedAt: runStart })
+    expect(
+      await service.prisma.ordinanceCodeRecord.findUnique({
+        where: { id: ordinance.id },
+      }),
+    ).toMatchObject({ sourceRunCreatedAt: runStart })
+    expect(
+      await service.prisma.campaign.findUnique({ where: { id: campaign.id } }),
+    ).toMatchObject({ legacyTrackerRunCreatedAt: runStart })
+  })
+
   it.each(PMF_INBOX_ATTRIBUTES)(
     'blocks a nonempty SQS inbox (%s)',
     async (attribute) => {
-      await seedMarker(compatibilityTag, 'legacy')
+      await seedMarker(compatibilityTag, 'compat')
       await expect(
         run({
           readInboxAttributes: async () => ({
@@ -371,7 +482,7 @@ describe('strict deploy backfill', () => {
   )
 
   it('fails closed when SQS does not return inbox depth', async () => {
-    await seedMarker(compatibilityTag, 'legacy')
+    await seedMarker(compatibilityTag, 'compat')
     await expect(
       run({ readInboxAttributes: async () => ({}) }),
     ).rejects.toThrow(/SQS omitted ApproximateNumberOfMessages/)
@@ -389,7 +500,7 @@ describe('strict deploy backfill', () => {
   })
 
   it('leaves no strict marker for an unreadable schedule and retries the same image', async () => {
-    await seedMarker(compatibilityTag, 'legacy')
+    await seedMarker(compatibilityTag, 'compat')
     const { organizationSlug } = await seedPmfRun(ExperimentRunStatus.COMPLETED)
     await service.prisma.electedOffice.create({
       data: { organizationSlug, userId: service.user.id },

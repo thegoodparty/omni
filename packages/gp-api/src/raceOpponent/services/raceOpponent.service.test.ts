@@ -128,10 +128,10 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
               ),
           ),
         },
-        campaignStrategy: { findUnique: vi.fn().mockResolvedValue(null) },
         raceOpponentRetiredOutcome: {
           findUnique: vi.fn().mockResolvedValue(null),
         },
+        campaignStrategy: { findUnique: vi.fn().mockResolvedValue(null) },
         raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
         raceOpponentFieldAnalysis: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -360,11 +360,11 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
           findMany: vi.fn().mockResolvedValue(rows),
           count: vi.fn().mockResolvedValue(rows.length),
         },
-        campaignStrategy: {
-          findUnique: vi.fn().mockResolvedValue({ opponents: rosterOpponents }),
-        },
         raceOpponentRetiredOutcome: {
           findUnique: vi.fn().mockResolvedValue(null),
+        },
+        campaignStrategy: {
+          findUnique: vi.fn().mockResolvedValue({ opponents: rosterOpponents }),
         },
         raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
         raceOpponentFieldAnalysis: {

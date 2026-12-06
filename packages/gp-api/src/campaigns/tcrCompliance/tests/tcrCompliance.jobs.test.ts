@@ -498,7 +498,10 @@ describe('the compliance agent worker', () => {
     'does not call a model when a queued run is no longer eligible: %j',
     async ({ isPro, status }) => {
       const campaign = await seedCampaign({ isPro }, service.user)
-      const record = await seedRecord(campaign.id, { status })
+      const record = await seedRecord(campaign.id, {
+        status,
+        kickoffSentAt: new Date(),
+      })
       const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
       try {
         const { runId } = await queueOwnedRun(
@@ -512,6 +515,10 @@ describe('the compliance agent worker', () => {
         expect(
           await service.prisma.agentRun.findUnique({ where: { id: runId } }),
         ).toMatchObject({ status: AgentRunStatus.failed })
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticRunId: runId,
+          kickoffSentAt: isPro ? record.kickoffSentAt : null,
+        })
       } finally {
         model.mockRestore()
       }

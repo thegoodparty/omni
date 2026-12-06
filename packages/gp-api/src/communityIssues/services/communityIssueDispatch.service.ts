@@ -152,34 +152,12 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     if (!ctx) return
 
     for (const experimentType of EXPERIMENT_TYPES) {
-      // A superseded run is left out because its replacement is created with
-      // it, so the replacement is the row to find.
-      const existing = await this.client.agentRun.findFirst({
-        where: {
-          organizationSlug: electedOffice.organizationSlug,
-          agentName: experimentType,
-          status: {
-            in: [
-              AgentRunStatus.queued,
-              AgentRunStatus.running,
-              AgentRunStatus.completed,
-            ],
-          },
-        },
-        select: { id: true },
-      })
-      if (existing) {
-        this.logger.info(
-          {
-            electedOfficeId: electedOffice.id,
-            experimentType,
-          },
-          'community-issue run already exists; skipping signup dispatch',
-        )
-        continue
-      }
-
-      await this.startRun(electedOffice.organizationSlug, experimentType, ctx)
+      await this.dispatchTypeForOrg(
+        electedOffice.organizationSlug,
+        experimentType,
+        ctx,
+        { signup: true },
+      )
     }
   }
 
@@ -295,67 +273,86 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     {
       skipActivityGate = true,
       freshnessWindowDays,
-    }: { skipActivityGate?: boolean; freshnessWindowDays?: number } = {},
+      signup = false,
+    }: {
+      skipActivityGate?: boolean
+      freshnessWindowDays?: number
+      signup?: boolean
+    } = {},
   ): Promise<boolean> {
-    const inFlightRunId = (
-      await this.client.agentRun.findFirst({
-        where: {
-          organizationSlug: orgSlug,
-          agentName: experimentType,
-          status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
-        },
-        select: { id: true },
-      })
-    )?.id
-    if (inFlightRunId) {
-      this.logger.info(
-        { orgSlug, experimentType, runId: inFlightRunId },
-        'dispatchTypeForOrg: skipping org with in-flight run',
-      )
-      return false
-    }
-
-    // Freshness gate (on-demand landing path only): skip if a completed run is
-    // newer than the window. Same measure isInactiveUser applies to a user's
-    // lastVisited, so "issues are still fresh" and "user is still active" stay
-    // one concept. Cron/admin/staff paths omit the window and never skip here.
-    if (freshnessWindowDays !== undefined) {
-      const lastCompletedAt = await this.lastRefreshAt(orgSlug, experimentType)
-      if (
-        lastCompletedAt &&
-        differenceInCalendarDays(new Date(), lastCompletedAt) <=
-          freshnessWindowDays
-      ) {
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('community-issue:' || ${orgSlug} || ':' || ${experimentType}))`
+      const inFlightRunId = (
+        await tx.agentRun.findFirst({
+          where: {
+            organizationSlug: orgSlug,
+            agentName: experimentType,
+            status: {
+              in: [
+                AgentRunStatus.queued,
+                AgentRunStatus.running,
+                ...(signup ? [AgentRunStatus.completed] : []),
+              ],
+            },
+          },
+          select: { id: true },
+        })
+      )?.id
+      if (inFlightRunId) {
         this.logger.info(
-          { orgSlug, experimentType, lastCompletedAt },
-          'dispatchTypeForOrg: skipping org with fresh completed run',
+          { orgSlug, experimentType, runId: inFlightRunId },
+          'dispatchTypeForOrg: skipping org with in-flight run',
         )
         return false
       }
-    }
 
-    // Activity gate: skip on the cron path when the user hasn't opened the
-    // product within INACTIVITY_THRESHOLD_DAYS, firing a re-engagement
-    // signal instead. Admin/staff dispatch paths (dispatchForCohort,
-    // dispatchSelfServe) never set skipActivityGate, so they keep their
-    // existing unconditional-dispatch behavior.
-    if (!skipActivityGate && isInactiveUser(ctx.lastVisitedMs, new Date())) {
-      await this.trackDispatchSkippedInactive(orgSlug, experimentType, ctx)
-      return false
-    }
+      // Freshness gate (on-demand landing path only): skip if a completed run is
+      // newer than the window. Same measure isInactiveUser applies to a user's
+      // lastVisited, so "issues are still fresh" and "user is still active" stay
+      // one concept. Cron/admin/staff paths omit the window and never skip here.
+      if (freshnessWindowDays !== undefined) {
+        const lastCompletedAt = await this.lastRefreshAt(
+          tx,
+          orgSlug,
+          experimentType,
+        )
+        if (
+          lastCompletedAt &&
+          differenceInCalendarDays(new Date(), lastCompletedAt) <=
+            freshnessWindowDays
+        ) {
+          this.logger.info(
+            { orgSlug, experimentType, lastCompletedAt },
+            'dispatchTypeForOrg: skipping org with fresh completed run',
+          )
+          return false
+        }
+      }
 
-    await this.startRun(orgSlug, experimentType, ctx)
-    return true
+      // Activity gate: skip on the cron path when the user hasn't opened the
+      // product within INACTIVITY_THRESHOLD_DAYS, firing a re-engagement
+      // signal instead. Admin/staff dispatch paths (dispatchForCohort,
+      // dispatchSelfServe) never set skipActivityGate, so they keep their
+      // existing unconditional-dispatch behavior.
+      if (!skipActivityGate && isInactiveUser(ctx.lastVisitedMs, new Date())) {
+        await this.trackDispatchSkippedInactive(orgSlug, experimentType, ctx)
+        return false
+      }
+
+      await this.startRun(tx, orgSlug, experimentType, ctx)
+      return true
+    })
   }
 
   // The agent run for one type. `AgentsService.run` does not refuse a
   // test-user or test-mode org, so the check is here.
   private async startRun(
+    tx: Prisma.TransactionClient,
     organizationSlug: string,
     experimentType: CommunityIssueExperimentType,
     ctx: ResolvedDispatchContext,
   ): Promise<void> {
-    const organization = await this.client.organization.findUnique({
+    const organization = await tx.organization.findUnique({
       where: { slug: organizationSlug },
       select: {
         owner: { select: { email: true } },
@@ -385,7 +382,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         },
       }),
     }
-    await this.agents.run(experimentType, input)
+    await this.agents.run(experimentType, input, { tx })
   }
 
   // When the org's list last refreshed. A run is the first answer; an org whose
@@ -393,15 +390,16 @@ export class CommunityIssueDispatchService extends createPrismaBase(
   // what the user actually sees. A starter row (communityIssueStarter) is not a
   // run and does not count.
   private async lastRefreshAt(
+    tx: Prisma.TransactionClient,
     organizationSlug: string,
     experimentType: CommunityIssueExperimentType,
   ): Promise<Date | undefined> {
     const [anyRun, latestCompletedRun] = await Promise.all([
-      this.client.agentRun.findFirst({
+      tx.agentRun.findFirst({
         where: { organizationSlug, agentName: experimentType },
         select: { id: true },
       }),
-      this.client.agentRun.findFirst({
+      tx.agentRun.findFirst({
         where: {
           organizationSlug,
           agentName: experimentType,
@@ -412,7 +410,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       }),
     ])
     if (anyRun === null) {
-      const newestOrgRow = await this.client.communityIssue.findFirst({
+      const newestOrgRow = await tx.communityIssue.findFirst({
         where: {
           organizationSlug,
           list: LIST_FOR_EXPERIMENT_TYPE[experimentType],

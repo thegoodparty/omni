@@ -3,7 +3,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common'
-import { format, isAfter } from 'date-fns'
+import { format, isAfter, isBefore, subMinutes } from 'date-fns'
 import { z } from 'zod'
 import {
   RaceOpponent,
@@ -57,6 +57,8 @@ type ActionsInput = AgentJobContracts['race_opponent_actions']['Input']
 
 // The chain's gp-api inputs, keyed by link. Every link's Zod schema names the
 // same fields the original contract does, in camelCase, plus the run's owner.
+const COLLECTION_DISPATCH_LEASE_MINUTES = 5
+
 type ChainAgentInput = {
   race_opponent_collection: RaceOpponentCollectionInput
   race_opponent_summary: RaceOpponentSummaryInput
@@ -341,6 +343,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
             campaignStrategyId: plan.id,
             fullName: opponent.fullName,
             partyAffiliation: 'Unknown',
+            generated: false,
             ballotpediaUrl: opponent.ballotpediaUrl,
             websiteUrl: opponent.websiteUrl,
           })),
@@ -355,9 +358,10 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     link: ChainLink,
     organizationSlug: string,
     agentInput: ChainAgentInput[ChainLink],
+    tx?: Prisma.TransactionClient,
   ): Promise<{ runId: string } | null> {
     // `run` does not refuse a synthetic org, and one must not spend a paid run.
-    const organization = await this.client.organization.findUnique({
+    const organization = await (tx ?? this.client).organization.findUnique({
       where: { slug: organizationSlug },
       select: { owner: { select: { email: true } }, testModeCreatedAt: true },
     })
@@ -371,7 +375,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       )
       return null
     }
-    return this.agents.run(link, agentInput)
+    return tx
+      ? this.agents.run(link, agentInput, { tx })
+      : this.agents.run(link, agentInput)
   }
 
   // The in-flight dedup every link shares: a second dispatch while a run of this
@@ -394,53 +400,76 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     )
   }
 
-  // The in-flight dedup + race_opponent_collection dispatch. Reached from
-  // collect() once opponent names exist (from the plan, or from a discovery run
-  // the page re-fired collect after), and from collectManual() with candidate-
-  // supplied names + optional URL hints. The dedup is unchanged from the
-  // original. opponents is the collection contract's per-opponent element type
-  // so the manual path's optional ballotpedia_url/website_url hints pass through
-  // to the agent; the discovery path simply omits them.
   private async dispatchCollection(
     campaign: CampaignWith<'user'>,
     opponents: RaceOpponentCollectionInput['opponents'][number][],
   ): Promise<RaceOpponentCollectResponse> {
-    // Reuse an already-in-flight run instead of dispatching a duplicate: a
-    // double-click or client retry would otherwise spawn a second paid run
-    // whose persist would later wipe the first's rows on completion. Not a hard
-    // claim — a tight concurrent race can still slip a second through — but it
-    // closes the common retry/double-submit case.
-    const inFlight = await this.findInFlightChainRun(
+    const organizationSlug = campaign.organizationSlug
+    const running = await this.findInFlightChainRun(
       RACE_OPPONENT_COLLECTION,
-      campaign.organizationSlug,
+      organizationSlug,
     )
-    if (inFlight) {
-      return { runId: inFlight, status: 'running' }
-    }
+    if (running) return { runId: running, status: 'running' }
 
     const raceContext = await this.buildRaceContext(campaign)
-    const run = await this.dispatchChain(
-      RACE_OPPONENT_COLLECTION,
-      campaign.organizationSlug,
-      {
-        organizationSlug: campaign.organizationSlug,
-        opponents: opponents.map((opponent) => ({
-          fullName: opponent.fullName,
-          ...(opponent.ballotpediaUrl
-            ? { ballotpediaUrl: opponent.ballotpediaUrl }
-            : {}),
-          ...(opponent.websiteUrl ? { websiteUrl: opponent.websiteUrl } : {}),
-        })),
-        raceContext,
-      },
-    )
-    if (!run) {
-      throw new BadRequestException(
-        'Opponent collection is not available in this environment.',
+    const claimedAt = new Date()
+    return this.client.$transaction(async (tx) => {
+      const [current] = await tx.$queryRaw<
+        Pick<
+          CampaignWith<'user'>,
+          'raceOpponentCollectionClaimedAt' | 'raceOpponentCollectionRunId'
+        >[]
+      >`
+        SELECT "race_opponent_collection_claimed_at" AS "raceOpponentCollectionClaimedAt",
+               "race_opponent_collection_run_id" AS "raceOpponentCollectionRunId"
+        FROM "campaign" WHERE "id" = ${campaign.id} FOR NO KEY UPDATE
+      `
+      const inFlight = await findInFlightChainRun(
+        tx,
+        RACE_OPPONENT_COLLECTION,
+        organizationSlug,
       )
-    }
+      if (inFlight) return { runId: inFlight, status: 'running' }
+      if (
+        current?.raceOpponentCollectionClaimedAt &&
+        !isBefore(
+          current.raceOpponentCollectionClaimedAt,
+          subMinutes(claimedAt, COLLECTION_DISPATCH_LEASE_MINUTES),
+        )
+      ) {
+        return { runId: current.raceOpponentCollectionRunId, status: 'running' }
+      }
 
-    return { runId: run.runId, status: 'running' }
+      const run = await this.dispatchChain(
+        RACE_OPPONENT_COLLECTION,
+        organizationSlug,
+        {
+          organizationSlug: campaign.organizationSlug,
+          opponents: opponents.map((opponent) => ({
+            fullName: opponent.fullName,
+            ...(opponent.ballotpediaUrl
+              ? { ballotpediaUrl: opponent.ballotpediaUrl }
+              : {}),
+            ...(opponent.websiteUrl ? { websiteUrl: opponent.websiteUrl } : {}),
+          })),
+          raceContext,
+        },
+        tx,
+      )
+      if (!run) {
+        throw new BadRequestException(
+          'Opponent collection is not available in this environment.',
+        )
+      }
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        data: {
+          raceOpponentCollectionClaimedAt: claimedAt,
+          raceOpponentCollectionRunId: run.runId,
+        },
+      })
+      return { runId: run.runId, status: 'running' }
+    })
   }
 
   // Chain the structuring run off a completed collection (called from

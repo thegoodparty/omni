@@ -22,6 +22,7 @@ import { SlackChannel } from 'src/vendors/slack/slackService.types'
 
 const makeService = () => {
   const prisma = {
+    agentRun: { findFirst: vi.fn().mockResolvedValue(null) },
     campaignTrackerTask: {
       count: vi.fn().mockResolvedValue(0),
       createMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -526,19 +527,15 @@ describe('CampaignTrackerTasksService.bootstrapForCampaign', () => {
     )
   })
 
-  it('releases the claim and rethrows when bootstrap work fails', async () => {
+  it('propagates a bootstrap failure without dispatching', async () => {
     h.prisma.campaignTrackerTask.createMany.mockRejectedValueOnce(
       new Error('db down'),
     )
     await expect(h.service.bootstrapForCampaign(campaign())).rejects.toThrow(
       'db down',
     )
-    // claim flips false->true, then the failure resets it back to false
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledTimes(2)
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenLastCalledWith({
-      where: { campaignId: 42 },
-      data: { trackerBootstrapped: false },
-    })
+    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledOnce()
+    expect(h.agents.run).not.toHaveBeenCalled()
   })
 })
 

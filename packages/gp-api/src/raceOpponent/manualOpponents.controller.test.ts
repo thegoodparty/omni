@@ -51,18 +51,49 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
     expect(result.status).toBe(201)
     expect(result.data).toEqual({ runId: 'run-manual', status: 'running' })
     expect(dispatchRun).toHaveBeenCalledTimes(1)
-    expect(dispatchRun).toHaveBeenCalledWith('race_opponent_collection', {
-      organizationSlug: SLUG,
-      opponents: [
-        {
-          fullName: JANE,
-          ballotpediaUrl: 'https://ballotpedia.org/Jane_Rival',
-          // website is reduced to its apex domain (scheme + www. stripped).
-          websiteUrl: 'janerival.com',
-        },
-        { fullName: 'John Foe' },
-      ],
-      raceContext: expect.anything(),
+    expect(dispatchRun).toHaveBeenCalledWith(
+      'race_opponent_collection',
+      {
+        organizationSlug: SLUG,
+        opponents: [
+          {
+            fullName: JANE,
+            ballotpediaUrl: 'https://ballotpedia.org/Jane_Rival',
+            // website is reduced to its apex domain (scheme + www. stripped).
+            websiteUrl: 'janerival.com',
+          },
+          { fullName: 'John Foe' },
+        ],
+        raceContext: expect.anything(),
+      },
+      { tx: expect.anything() },
+    )
+  })
+
+  it('settles a retired empty collection unless the candidate submits opponents', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await service.prisma.raceOpponentRetiredOutcome.create({
+      data: {
+        campaignId: campaign.id,
+        collectionStartedAt: new Date('2026-01-01T00:00:00Z'),
+        collectionStatus: 'completed',
+      },
+    })
+    const dispatch = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'explicit-retry' } as never)
+    const ordinary = await service.client.post(
+      COLLECT_PATH,
+      {},
+      {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      },
+    )
+    expect(ordinary.data).toEqual({ runId: null, status: 'completed' })
+    expect(dispatch).not.toHaveBeenCalled()
+    expect((await post({ opponents: [{ name: JANE }] })).data).toEqual({
+      runId: 'explicit-retry',
+      status: 'running',
     })
   })
 
@@ -104,7 +135,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   })
 
   it('round-trips persisted URL hints into a later collect() re-dispatch', async () => {
-    await seedCampaign({ isPro: true })
+    const campaign = await seedCampaign({ isPro: true })
     const dispatchRun = vi
       .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'run-manual' } as never)
@@ -119,6 +150,10 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
       ],
     })
     dispatchRun.mockClear()
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { raceOpponentCollectionClaimedAt: null },
+    })
 
     // A retry after a FAILED run hits collect(), which reads the persisted
     // roster via loadOpposition() — the URL hints must survive the round-trip.
@@ -141,6 +176,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
           },
         ],
       }),
+      { tx: expect.anything() },
     )
   })
 

@@ -1,4 +1,4 @@
-import { isBefore } from 'date-fns'
+import { compareDesc } from 'date-fns'
 import { v7 as uuidv7 } from 'uuid'
 import {
   AgentRunStatus,
@@ -13,16 +13,11 @@ import {
 
 const SCHEDULE_AGENT = 'meeting_schedule'
 
-export type ScheduleSource = {
+type ScheduleSource = {
   electedOfficeId: string
-  organizationSlug: string
   runId: string
   runCreatedAt: Date
-  engine: 'gp-api' | 'pmf'
-  bucket: string | null
-  key: string | null
-  artifact: StoredMeetingSchedule | null
-}
+} & ({ artifact: Prisma.JsonValue } | { bucket: string; key: string })
 
 export type ArtifactReader = (
   bucket: string,
@@ -50,36 +45,38 @@ export type BackfillReport = {
 }
 
 /**
- * Both engines' newest completed schedule run for one office, newest first.
- * Ordering is by `createdAt`; a tie keeps the native run first, which is the
- * order the migration seeded in. More than one candidate matters because the
- * newest artifact can be unreadable while an older one, or the other engine's,
- * still parses.
+ * Both engines' completed schedule runs for one office, newest first.
+ * More than one candidate matters because the newest artifact can be
+ * unreadable while an older one, or the other engine's, still parses.
  */
-export const scheduleCandidates = async (
+const scheduleCandidates = async (
   prisma: PrismaClient,
   office: { id: string; organizationSlug: string },
+  newerThan: Date | undefined,
 ): Promise<ScheduleSource[]> => {
+  const createdAt = newerThan ? { gt: newerThan } : undefined
   const [native, published] = await Promise.all([
-    prisma.agentRun.findFirst({
+    prisma.agentRun.findMany({
       where: {
         organizationSlug: office.organizationSlug,
         agentName: SCHEDULE_AGENT,
         status: AgentRunStatus.completed,
         artifact: { not: Prisma.DbNull },
+        createdAt,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { id: Prisma.SortOrder.desc },
       select: { id: true, createdAt: true, artifact: true },
     }),
-    prisma.experimentRun.findFirst({
+    prisma.experimentRun.findMany({
       where: {
         organizationSlug: office.organizationSlug,
         experimentType: SCHEDULE_AGENT,
         status: ExperimentRunStatus.COMPLETED,
         artifactBucket: { not: null },
         artifactKey: { not: null },
+        createdAt,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { runId: Prisma.SortOrder.desc },
       select: {
         runId: true,
         createdAt: true,
@@ -89,61 +86,44 @@ export const scheduleCandidates = async (
     }),
   ])
 
-  const nativeSource: ScheduleSource | null = native
-    ? {
-        electedOfficeId: office.id,
-        organizationSlug: office.organizationSlug,
-        runId: native.id,
-        runCreatedAt: native.createdAt,
-        engine: 'gp-api',
-        bucket: null,
-        key: null,
-        // JSONB read back as text so both engines' artifacts take the same
-        // validation path below.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        artifact: JSON.parse(
-          JSON.stringify(native.artifact),
-        ) as StoredMeetingSchedule,
-      }
-    : null
-  const pmfSource: ScheduleSource | null =
-    published?.artifactBucket && published.artifactKey
-      ? {
-          electedOfficeId: office.id,
-          organizationSlug: office.organizationSlug,
-          runId: published.runId,
-          runCreatedAt: published.createdAt,
-          engine: 'pmf',
-          bucket: published.artifactBucket,
-          key: published.artifactKey,
-          artifact: null,
-        }
-      : null
-
-  const candidates = [nativeSource, pmfSource].filter(
-    (candidate): candidate is ScheduleSource => candidate !== null,
-  )
-  // Native wins a tie, and the sort is stable, so it stays ahead of the
-  // published run when the two started in the same millisecond.
-  return candidates.sort((a, b) => {
-    if (isBefore(a.runCreatedAt, b.runCreatedAt)) return 1
-    if (isBefore(b.runCreatedAt, a.runCreatedAt)) return -1
-    return 0
-  })
+  const candidates: ScheduleSource[] = native.map((run) => ({
+    electedOfficeId: office.id,
+    runId: run.id,
+    runCreatedAt: run.createdAt,
+    // JSONB read back as text so both engines' artifacts take the same
+    // validation path below.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    artifact: run.artifact as Prisma.JsonValue,
+  }))
+  for (const run of published) {
+    if (!run.artifactBucket || !run.artifactKey) continue
+    candidates.push({
+      electedOfficeId: office.id,
+      runId: run.runId,
+      runCreatedAt: run.createdAt,
+      bucket: run.artifactBucket,
+      key: run.artifactKey,
+    })
+  }
+  // Native wins a tie, as in the schema migration.
+  return candidates.sort((a, b) => compareDesc(a.runCreatedAt, b.runCreatedAt))
 }
 
 const readArtifact = async (
   source: ScheduleSource,
   read: ArtifactReader,
 ): Promise<StoredMeetingSchedule | null> => {
-  if (source.artifact) return source.artifact
-  if (!source.bucket || !source.key) return null
+  if ('artifact' in source) {
+    return (
+      UsableStoredMeetingScheduleSchema.safeParse(source.artifact).data ?? null
+    )
+  }
   const raw = await read(source.bucket, source.key)
   if (!raw) return null
   try {
-    // JSON.parse returns unknown — the stored schema below decides its shape.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    return JSON.parse(raw) as StoredMeetingSchedule
+    return (
+      UsableStoredMeetingScheduleSchema.safeParse(JSON.parse(raw)).data ?? null
+    )
   } catch {
     return null
   }
@@ -178,7 +158,11 @@ export const runMeetingScheduleBackfill = async (
     const current = UsableStoredMeetingScheduleSchema.safeParse(
       existing?.artifact,
     )
-    const candidates = await scheduleCandidates(prisma, office)
+    const candidates = await scheduleCandidates(
+      prisma,
+      office,
+      current.success ? existing?.sourceRunCreatedAt : undefined,
+    )
 
     // The newest artifact is what should win, but an unreadable one is no
     // schedule at all: the older run, or the other engine's, may still hold a
@@ -189,19 +173,9 @@ export const runMeetingScheduleBackfill = async (
       artifact: StoredMeetingSchedule
     } | null = null
     for (const source of candidates) {
-      if (
-        current.success &&
-        existing &&
-        !isBefore(existing.sourceRunCreatedAt, source.runCreatedAt)
-      ) {
-        break
-      }
       const artifact = await readArtifact(source, read)
-      const parsed = artifact
-        ? UsableStoredMeetingScheduleSchema.safeParse(artifact)
-        : null
-      if (parsed?.success) {
-        winner = { source, artifact: parsed.data }
+      if (artifact) {
+        winner = { source, artifact }
         break
       }
     }
@@ -221,7 +195,7 @@ export const runMeetingScheduleBackfill = async (
       prisma,
       winner.source,
       winner.artifact,
-      !current.success && existing
+      existing && !current.success
         ? {
             artifactJson: JSON.stringify(existing.artifact),
             sourceRunId: existing.sourceRunId,
@@ -272,8 +246,7 @@ const writeScheduleRow = async (
           meeting_schedule.source_run_id = ${invalidRow.sourceRunId}
           AND meeting_schedule.updated_at =
             ${invalidRow.updatedAt.toISOString()}::timestamp(3)
-          AND meeting_schedule.artifact =
-            ${invalidRow.artifactJson}::jsonb
+          AND meeting_schedule.artifact = ${invalidRow.artifactJson}::jsonb
         )
       `
     : Prisma.empty

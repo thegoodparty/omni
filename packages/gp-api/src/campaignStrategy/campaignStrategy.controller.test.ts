@@ -49,6 +49,8 @@ const sampleCampaign = {
   planEndedAt: null,
   outreachCreditCents: 0,
   legacyTrackerRunCreatedAt: null,
+  raceOpponentCollectionClaimedAt: null,
+  raceOpponentCollectionRunId: null,
   user: sampleUser,
 } as Campaign & { user: User }
 

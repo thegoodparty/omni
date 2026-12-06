@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { SdkError } from '@/shared/gpApi'
 import {
   listCampaigns,
   getCampaign,
@@ -20,6 +21,8 @@ const mockGet = vi.fn()
 const mockUpdate = vi.fn()
 const mockOverrideCvValidation = vi.fn()
 const mockResubmit = vi.fn()
+const mockListLegacyRuns = vi.fn()
+const mockLegacyRetry = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
     fn({
@@ -30,6 +33,7 @@ vi.mock('@/shared/util/gpClient.util', () => ({
         overrideCvValidation: mockOverrideCvValidation,
         resubmitAgenticCompliance: mockResubmit,
       },
+      adminAgentRuns: { list: mockListLegacyRuns, retry: mockLegacyRetry },
     })
   ),
 }))
@@ -128,6 +132,8 @@ describe('overrideCvValidationAndResubmit', () => {
     mockResubmit.mockResolvedValue({ status: 'queued', runId: 'native-run' })
   })
 
+  afterEach(() => vi.unstubAllEnvs())
+
   it('throws when the caller lacks WRITE_CAMPAIGNS', async () => {
     mockHas.mockReturnValue(false)
     await expect(overrideCvValidationAndResubmit(7)).rejects.toThrow(
@@ -145,12 +151,75 @@ describe('overrideCvValidationAndResubmit', () => {
 
     expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
     expect(mockResubmit).toHaveBeenCalledWith(7)
+    expect(mockListLegacyRuns).not.toHaveBeenCalled()
     expect(result).toEqual({ retriedRunId: 'native-run', retryError: null })
     // The hold must be cleared before the run re-walks the gate, or the
     // resubmitted run holds again on the same stored failure.
     expect(mockOverrideCvValidation.mock.invocationCallOrder[0]).toBeLessThan(
       mockResubmit.mock.invocationCallOrder[0]
     )
+  })
+
+  it.each(['failed-run', null])(
+    'on older preview APIs, retries only if the legacy list has a run (%s)',
+    async (runId) => {
+      vi.stubEnv('VERCEL_ENV', 'preview')
+      const path = '/v1/campaigns/tcr-compliance/admin/7/resubmit-agentic'
+      const response = new Response(null, { status: 404 })
+      Object.defineProperty(response, 'url', {
+        value: `https://api.test${path}`,
+      })
+      const message = `Cannot POST ${path}`
+      mockResubmit.mockRejectedValue(
+        new SdkError(404, message, response, { message })
+      )
+      mockListLegacyRuns.mockResolvedValue({ data: runId ? [{ runId }] : [] })
+      mockLegacyRetry.mockResolvedValue({
+        status: 'RUNNING',
+        runId: 'legacy-new',
+      })
+
+      await expect(overrideCvValidationAndResubmit(7)).resolves.toEqual(
+        runId
+          ? { retriedRunId: 'legacy-new', retryError: null }
+          : {
+              retriedRunId: null,
+              retryError: 'No failed run was found to retry.',
+            }
+      )
+      expect(mockListLegacyRuns).toHaveBeenCalledExactlyOnceWith({
+        organizationSlug: 'campaign-7',
+        experimentType: 'compliance_setup',
+        status: 'FAILED',
+        limit: 1,
+        offset: 0,
+      })
+      if (runId) {
+        expect(mockLegacyRetry).toHaveBeenCalledExactlyOnceWith(runId)
+      } else {
+        expect(mockLegacyRetry).not.toHaveBeenCalled()
+      }
+    }
+  )
+
+  it('does not fall back on a filing-specific 404 in preview', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    const response = new Response(null, { status: 404 })
+    Object.defineProperty(response, 'url', {
+      value:
+        'https://api.test/v1/campaigns/tcr-compliance/admin/7/resubmit-agentic',
+    })
+    const message = 'TCR Compliance record not found for campaignId=7'
+    mockResubmit.mockRejectedValue(
+      new SdkError(404, message, response, { message })
+    )
+
+    await expect(overrideCvValidationAndResubmit(7)).resolves.toEqual({
+      retriedRunId: null,
+      retryError: message,
+    })
+    expect(mockListLegacyRuns).not.toHaveBeenCalled()
+    expect(mockLegacyRetry).not.toHaveBeenCalled()
   })
 
   it('does not mistake an old API response with a filing ID for a run', async () => {

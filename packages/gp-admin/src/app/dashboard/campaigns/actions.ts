@@ -5,7 +5,11 @@ import { revalidatePath } from 'next/cache'
 import { ResubmitComplianceOutputSchema } from '@goodparty_org/contracts'
 import { PERMISSIONS } from '@/lib/permissions'
 import { gpAction } from '@/shared/util/gpClient.util'
-import { extractApiErrorMessage } from '@/lib/utils/sdkError'
+import {
+  extractApiErrorMessage,
+  isPreviewMissingPostRoute,
+} from '@/lib/utils/sdkError'
+import { COMPLIANCE_SETUP_EXPERIMENT } from '@/app/dashboard/agent-runs/[runId]/complianceSummary'
 import { SdkError } from '@/shared/gpApi'
 import type {
   Campaign,
@@ -127,9 +131,32 @@ const resubmitCompliance = async (
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
   try {
-    const result = ResubmitComplianceOutputSchema.safeParse(
-      await client.campaigns.resubmitAgenticCompliance(campaignId)
-    )
+    const result = await client.campaigns
+      .resubmitAgenticCompliance(campaignId)
+      .then((response) => ResubmitComplianceOutputSchema.safeParse(response))
+      .catch(async (error: Error) => {
+        if (!(error instanceof SdkError) || !isPreviewMissingPostRoute(error)) {
+          throw error
+        }
+        const { data } = await client.adminAgentRuns.list({
+          organizationSlug: `campaign-${campaignId}`,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT,
+          status: 'FAILED',
+          limit: 1,
+          offset: 0,
+        })
+        const runId = data?.[0]?.runId
+        if (!runId) return null
+        return ResubmitComplianceOutputSchema.pick({ runId: true }).safeParse(
+          await client.adminAgentRuns.retry(runId)
+        )
+      })
+    if (!result) {
+      return {
+        retriedRunId: null,
+        retryError: 'No failed run was found to retry.',
+      }
+    }
     return result.success
       ? { retriedRunId: result.data.runId, retryError: null }
       : {

@@ -238,11 +238,11 @@ list.
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the `agentRun` job.
-- The `agentRun` job (one queue for every agent, capped at 100 running
-  runs fleet-wide, with this many slots on every task too, so the cap alone
-  decides; 120-minute attempts, 5 attempts) loads the run's messages and
-  calls the loop. Every message the loop writes is one `AgentMessage` row, in
+  row, then sends the job to `agentRunCompat`. The `agentRun` worker remains
+  to drain legacy jobs. The queues cap concurrent runs at 50 and 10,
+  respectively, both per task and fleet-wide.
+- The worker loads the run's messages and calls the loop (120-minute
+  attempts, five attempts). Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,
   the tool message holding their results. Only assistant rows carry the model
   and its four token counts, because only they are a model call.
@@ -269,8 +269,8 @@ list.
 - The step budget is 120 steps per run across all attempts.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on a
   final attempt error, an explicit failed completion, or incompatible stored
-  input. Errors thrown by the worker surface in the `agentRun` queue's
-  dead-letter and backed-up alerts; there is no separate output-failure metric.
+  input. Errors thrown by the worker surface in the queues' dead-letter and
+  backed-up alerts; there is no separate output-failure metric.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 

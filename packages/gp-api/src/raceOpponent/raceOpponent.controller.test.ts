@@ -97,6 +97,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
         organizationSlug: SLUG,
         opponents: [{ fullName: JANE }, { fullName: 'John Foe' }],
       }),
+      { tx: expect.anything() },
     )
     // Plan already has opponents — no discovery run.
     expect(dispatchRun).not.toHaveBeenCalledWith(
@@ -141,6 +142,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(dispatchRun).toHaveBeenCalledExactlyOnceWith(
       'race_opponent_collection',
       expect.objectContaining({ opponents: [{ fullName: 'John Foe' }] }),
+      { tx: expect.anything() },
     )
   })
 
@@ -335,6 +337,7 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(dispatchRun).toHaveBeenCalledWith(
       'race_opponent_collection',
       expect.anything(),
+      { tx: expect.anything() },
     )
   })
 
@@ -817,11 +820,17 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
       shapeHash: 'fixture',
       input: { organizationSlug: SLUG },
     }
-    await service.prisma.agentRun.create({
+    const older = await service.prisma.agentRun.create({
       data: {
         ...nativeCollection,
-        status: AgentRunStatus.completed,
+        status: AgentRunStatus.queued,
         createdAt: new Date('2026-06-30T10:00:00Z'),
+      },
+    })
+    await service.prisma.agentRun.update({
+      where: { id: older.id },
+      data: {
+        status: AgentRunStatus.completed,
         updatedAt: new Date('2026-06-30T10:10:00Z'),
       },
     })

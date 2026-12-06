@@ -111,6 +111,8 @@ const USECASE_SUBMIT_CLAIM_TTL_MINUTES = 10
 // without rollback) and re-claimable. Bounds the Peerly call's normal duration
 // plus a comfortable margin; tune if Peerly latency drifts.
 const PEERLY_SUBMISSION_CLAIM_TTL_MINUTES = 5
+const PEERLY_SUBMISSION_IN_PROGRESS =
+  'A Peerly submission is in progress. Wait for it to finish or retry after 5 minutes.'
 
 // A deterministic non-2xx (404/403) holds immediately (ENG-10998), but a
 // string of transient fetch/LLM blips never resolves on its own either — it
@@ -972,7 +974,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const dispatch = await this.kickoffComplianceSetup(
       { campaignId, tcrComplianceId: record.id },
       { retryRunId },
-    )
+    ).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        error.message.includes('A Peerly submission is in progress')
+      ) {
+        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
+      }
+      throw error
+    })
     if (!dispatch) {
       throw new ConflictException(
         'No compliance run was queued. Refresh compliance status and try again.',
@@ -1006,6 +1016,19 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       phase === 'after' && record.agenticRunId === runId,
     )
     if (refusal) throw new ConflictException(refusal)
+  }
+
+  async clearFailedUnpaidKickoff(
+    input: { campaignId: number; tcrComplianceId: string },
+    runId: string,
+  ): Promise<void> {
+    await this.clearUnpaidKickoff({
+      id: input.tcrComplianceId,
+      campaignId: input.campaignId,
+      agenticRunId: runId,
+      campaign: { isPro: false },
+      kickoffSentAt: { not: null },
+    })
   }
 
   // Staff rename after a committee files an amendment (ENG-11169). The name
@@ -2334,10 +2357,12 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const refusal = complianceDispatchRefusal(campaign, record)
     if (refusal) {
       if (staff) throw new ConflictException(refusal)
-      if (!campaign.isPro && record.kickoffSentAt) {
+      if (!campaign.isPro && record.kickoffSentAt && !record.agenticRunId) {
         await this.clearUnpaidKickoff({
           id: tcrComplianceId,
-          agenticRunId: record.agenticRunId,
+          agenticRunId: null,
+          agenticDispatchAttemptedAt: record.agenticDispatchAttemptedAt,
+          campaign: { isPro: false },
           kickoffSentAt: record.kickoffSentAt,
         })
       }
@@ -2788,6 +2813,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'This filing is no longer awaiting submission. Check its 10DLC status.',
         )
       }
+      if (
+        record.peerlySubmissionStartedAt &&
+        !isAfter(
+          subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+          record.peerlySubmissionStartedAt,
+        )
+      ) {
+        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
+      }
       if (record.cvValidationFailedAt && !record.cvValidationOverriddenAt) {
         throw new ConflictException(
           'Correct the filing link or override the validation hold ' +
@@ -2903,6 +2937,19 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               ? {
                   status: TcrComplianceStatus.submitted,
                   peerlyIdentityId: null,
+                  AND: {
+                    OR: [
+                      { peerlySubmissionStartedAt: null },
+                      {
+                        peerlySubmissionStartedAt: {
+                          lt: subMinutes(
+                            new Date(),
+                            PEERLY_SUBMISSION_CLAIM_TTL_MINUTES,
+                          ),
+                        },
+                      },
+                    ],
+                  },
                   OR: [
                     { cvValidationFailedAt: null },
                     { cvValidationOverriddenAt: { not: null } },

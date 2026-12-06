@@ -283,10 +283,10 @@ The stages:
 For the [PMF runtime cutover](adr/2026-12-06-pmf-runtime-removal-needs-a-compatibility-release.md),
 ship the compatibility release through dev and prod first. The runtime train
 runs a strict gp-api backfill before either rollout. The serving SHA must have
-an unsuffixed compatibility marker or a strict marker; a retry on the runtime
-SHA requires that SHA's strict marker. A permissive marker is not sufficient.
-The final drain check must pass before the research snapshot is refreshed and
-the runtime SHA is marked strict.
+an explicit `:compat` marker or a `:strict` marker; a retry on the runtime SHA
+requires that SHA's `:strict` marker. Unsuffixed and permissive markers do not
+qualify. The final drain check must pass before the compatibility snapshot
+and retired research are reconciled and the runtime SHA is marked strict.
 
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state

@@ -368,14 +368,25 @@ export class MeetingBriefingsService extends createPrismaBase(
   // from. The ordering comparison and the write are one statement, because two
   // completions that land together would otherwise both read the row they mean
   // to replace and the older one could commit last. True means this run's
-  // schedule is the row's; false means a newer run already wrote it, and the
-  // caller must not chain a briefing or move the location hint off the loser.
+  // schedule is the row's; false means the artifact was unusable or a newer
+  // run already wrote it, and the caller must not chain a briefing or move the
+  // location hint.
   private async upsertMeetingSchedule(args: {
     electedOfficeId: string
     artifact: StoredMeetingSchedule
     sourceRunId: string
     sourceRunCreatedAt: Date
   }): Promise<boolean> {
+    if (
+      args.artifact.status === 'found' &&
+      !isUsableFoundSchedule(args.artifact)
+    ) {
+      this.logger.error(
+        { runId: args.sourceRunId },
+        'meeting_schedule artifact cannot be projected; not writing',
+      )
+      return false
+    }
     const written = await this.client.$queryRaw<Array<{ id: string }>>`
       INSERT INTO meeting_schedule (
         id, elected_office_id, artifact, source_run_id,
@@ -1193,7 +1204,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     if (!written) {
       this.logger.info(
         { runId: run.runId, electedOfficeId: eo.id },
-        'meeting_schedule lost its row to a newer run; skipping the briefing chain and location hint',
+        'meeting_schedule did not write its row; skipping the briefing chain and location hint',
       )
       return
     }
@@ -1682,19 +1693,33 @@ export class MeetingBriefingsService extends createPrismaBase(
     } = args
 
     return this.client.$transaction(async (tx) => {
-      if (submissionId !== null) {
-        const upload = await tx.$queryRaw<Array<{ id: string }>>`
+      const slotLockKey = `briefing-slot:${electedOfficeId}:${dateString}`
+      const lockSlot = () =>
+        tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotLockKey}))`
+      // Match the old writers' lock order while both versions are live:
+      // native submissions lock the upload explicitly before the slot lock;
+      // legacy runs take the slot lock before the publication trigger runs.
+      if (submissionId === null) await lockSlot()
+
+      let uploadId: string | undefined
+      if (artifact.briefing_status === 'agenda_provided_by_user') {
+        const ownership =
+          submissionId !== null
+            ? Prisma.sql`submission_id = ${submissionId}`
+            : Prisma.sql`agent_run_id = ${provenance.agentRunId}`
+        const [upload] = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM user_agenda_upload
           WHERE elected_office_id = ${electedOfficeId}
             AND meeting_date = ${targetDateFor(run, dateString)}::date
-            AND submission_id = ${submissionId}
+            AND ${ownership}
+            AND (source_url <> '' OR upload_key <> '')
           FOR UPDATE
         `
-        if (upload.length === 0) return 'lost_slot'
+        if (!upload) return 'lost_slot'
+        uploadId = upload.id
       }
 
-      const slotLockKey = `briefing-slot:${electedOfficeId}:${dateString}`
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotLockKey}))`
+      if (submissionId !== null) await lockSlot()
       const binding = run.authorizedOfficeBinding
       if (binding) {
         const authorized = await tx.$queryRaw<Array<{ slug: string }>>`
@@ -1755,13 +1780,11 @@ export class MeetingBriefingsService extends createPrismaBase(
           sourceRunCreatedAt,
         },
       })
-      if (submissionId !== null) {
-        await tx.userAgendaUpload.updateMany({
-          where: {
-            ...uploadRowKey(electedOfficeId, targetDateFor(run, dateString)),
-            submissionId,
-          },
+      if (uploadId) {
+        await tx.userAgendaUpload.update({
+          where: { id: uploadId },
           data: {
+            refusalReason: null,
             publishedAt: new Date(),
             publishedMeetingDate: slotKey.meetingDate,
           },

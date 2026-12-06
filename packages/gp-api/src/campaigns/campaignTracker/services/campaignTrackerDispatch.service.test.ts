@@ -166,6 +166,7 @@ describe('the campaignTrackerWeekly schedule', () => {
     expect(generation).toHaveBeenCalledWith(
       expect.objectContaining({ id: ok.id }),
       'weekly',
+      expect.anything(),
     )
   })
 })

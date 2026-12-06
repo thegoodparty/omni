@@ -119,7 +119,10 @@ describe('StrategicLandscapePersister', () => {
         opportunitiesRunId: 'opportunities-run',
         opportunitiesPersistedAt: null,
       },
-      data: { opportunitiesPersistedAt: expect.any(Date) },
+      data: {
+        opportunitiesPersistedAt: expect.any(Date),
+        opportunitiesRegenerationClaimedAt: null,
+      },
     })
     expect(tx.campaignStrategyOpportunity.deleteMany).toHaveBeenCalled()
     expect(tx.campaignStrategyChallenge.deleteMany).toHaveBeenCalled()
@@ -143,7 +146,10 @@ describe('StrategicLandscapePersister', () => {
         opportunitiesRunId: 'opportunities-run',
         opportunitiesPersistedAt: null,
       },
-      data: { opportunitiesPersistedAt: expect.any(Date) },
+      data: {
+        opportunitiesPersistedAt: expect.any(Date),
+        opportunitiesRegenerationClaimedAt: null,
+      },
     })
     expect(tx.campaignStrategyOpportunity.deleteMany).toHaveBeenCalled()
     expect(tx.campaignStrategyChallenge.deleteMany).toHaveBeenCalled()

@@ -1,14 +1,16 @@
 import { isBefore, subDays } from 'date-fns'
-import {
-  AgentRunStatus,
-  type Campaign,
-  type PrismaClient,
-} from '@/generated/prisma'
+import { AgentRunStatus, type Campaign, type Prisma } from '@/generated/prisma'
 
 const TRACKER_COVERAGE_DAYS = 6
 
 // The campaign_tracker_tasks agent's name.
 const TRACKER_AGENT = 'campaign_tracker_tasks'
+
+export const lockTrackerDispatch = (
+  tx: Prisma.TransactionClient,
+  organizationSlug: string,
+) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tracker:' || ${organizationSlug}))`
 
 // Has any run that is not failed fired for this org since `since`? The weekly
 // coverage gate.
@@ -16,7 +18,7 @@ const TRACKER_AGENT = 'campaign_tracker_tasks'
 // A failed run is ignored: a stuck week produced no tasks, so it must still
 // retry rather than be blocked until the coverage window expires.
 export const hasRecentTrackerRun = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   organizationSlug: string,
   since: Date,
 ): Promise<boolean> => {
@@ -33,7 +35,7 @@ export const hasRecentTrackerRun = async (
 }
 
 export const hasTrackerCoverage = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   campaign: Pick<Campaign, 'legacyTrackerRunCreatedAt' | 'organizationSlug'>,
   now: Date,
 ): Promise<boolean> => {

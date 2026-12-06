@@ -97,6 +97,8 @@ describe('CampaignStrategyService', () => {
       findFirst: ReturnType<typeof vi.fn>
     }
     organization: { findUnique: ReturnType<typeof vi.fn> }
+    $queryRaw: ReturnType<typeof vi.fn>
+    $executeRaw: ReturnType<typeof vi.fn>
     $transaction: ReturnType<typeof vi.fn>
   }
 
@@ -105,6 +107,9 @@ describe('CampaignStrategyService', () => {
     campaignId: 99,
     oppositionCandidateCount: null,
     oppositionRegenerationClaimedAt: null,
+    oppositionDispatchRunId: null,
+    opportunitiesRegenerationClaimedAt: null,
+    opportunitiesDispatchRunId: null,
     oppositionRunId: null,
     opportunitiesRunId: null,
     oppositionAttempts: 0,
@@ -168,6 +173,8 @@ describe('CampaignStrategyService', () => {
           testModeCreatedAt: null,
         }),
       },
+      $queryRaw: vi.fn().mockResolvedValue([{ raceId: 'br-general' }]),
+      $executeRaw: vi.fn().mockResolvedValue(1),
       // Supports both the array form and the interactive (callback) form,
       // handing the same mock delegates in as the tx client.
       $transaction: vi.fn(
@@ -355,10 +362,11 @@ describe('CampaignStrategyService', () => {
         generationStartedAt: expect.any(Date),
       },
     })
-    expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: 42, opportunitiesAttempts: 1 }),
+    expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
+      where: { id: 42 },
       data: {
         opportunitiesRunId: 'oc-run',
+        opportunitiesRegenerationClaimedAt: null,
         generationStartedAt: expect.any(Date),
       },
     })
@@ -668,10 +676,14 @@ describe('CampaignStrategyService', () => {
     expect(agents.run).toHaveBeenCalledWith(
       'opportunities_and_challenges',
       expect.anything(),
+      { tx: prisma },
     )
-    expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: 42, opportunitiesAttempts: 1 }),
-      data: { opportunitiesRunId: 'oc-retry' },
+    expect(prisma.campaignStrategy.update).toHaveBeenCalledWith({
+      where: { id: 42 },
+      data: {
+        opportunitiesRunId: 'oc-retry',
+        opportunitiesRegenerationClaimedAt: null,
+      },
     })
   })
 
@@ -733,12 +745,14 @@ describe('CampaignStrategyService', () => {
         oppositionAttempts: 0,
         oppositionPersistedAt: null,
         oppositionRunId: 'opp-run',
+        oppositionDispatchRunId: null,
         oppositionRegenerationClaimedAt: null,
       },
       data: {
         oppositionAttempts: { increment: 1 },
         oppositionRegenerationClaimedAt: expect.any(Date),
         oppositionRunId: null,
+        oppositionDispatchRunId: null,
       },
     })
   })
@@ -908,6 +922,7 @@ describe('CampaignStrategyService', () => {
           oppositionRunId: null,
           opportunitiesRunId: null,
           oppositionRegenerationClaimedAt: null,
+          opportunitiesRegenerationClaimedAt: null,
         },
         data: {
           storyFingerprint: currentFingerprint(),
@@ -1379,7 +1394,7 @@ describe('CampaignStrategyService', () => {
         where: { id: 42, raceId: null },
         data: { raceId: 'br-general' },
       })
-      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(prisma.$transaction).toHaveBeenCalledOnce()
       expect(analytics.track).not.toHaveBeenCalled()
     })
 
@@ -1467,9 +1482,11 @@ describe('CampaignStrategyService', () => {
           oppositionRegenerationClaimedAt: null,
           oppositionCandidateCount: 0,
           oppositionAttempts: 1,
+          oppositionDispatchRunId: null,
         },
         data: {
           oppositionRunId: null,
+          oppositionDispatchRunId: null,
           oppositionPersistedAt: null,
           oppositionProvenancePersistedAt: null,
           oppositionRegenerationClaimedAt: expect.any(Date),

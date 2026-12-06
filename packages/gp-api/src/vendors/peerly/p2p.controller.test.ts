@@ -46,6 +46,8 @@ const mockCampaign: Campaign = {
   planEndedAt: null,
   outreachCreditCents: 0,
   legacyTrackerRunCreatedAt: null,
+  raceOpponentCollectionClaimedAt: null,
+  raceOpponentCollectionRunId: null,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
   data: {},

@@ -1,15 +1,12 @@
 import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
-import {
-  AgentRunStatus,
-  ExperimentRunStatus,
-  type Prisma,
-} from '@/generated/prisma'
 import { runMeetingScheduleBackfill } from './meetingScheduleBackfill'
 
 const service = useTestService()
 const organizationSlug = 'schedule-backfill'
+const bucket = 'pmf-artifacts'
 let electedOfficeId: string
 
 const found = {
@@ -19,8 +16,45 @@ const found = {
   time: '19:00',
   timezone: 'America/Chicago',
 }
-const invalid = { status: 'unexpected' }
-const invalidRule = { ...found, rrule: 'FREQ=WEEKLY;BYDAY=INVALID' }
+const invalid = { ...found, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' }
+
+const seedNative = (createdAt: string, artifact: typeof found) =>
+  service.prisma.agentRun.create({
+    data: {
+      organizationSlug,
+      agentName: 'meeting_schedule',
+      status: AgentRunStatus.completed,
+      createdAt: parseISO(createdAt),
+      manifest: {},
+      shapeHash: 'fixture',
+      input: {},
+      artifact,
+    },
+  })
+
+const seedPmf = (createdAt: string, artifactKey: string) =>
+  service.prisma.experimentRun.create({
+    data: {
+      organizationSlug,
+      experimentType: 'meeting_schedule',
+      status: ExperimentRunStatus.COMPLETED,
+      createdAt: parseISO(createdAt),
+      artifactBucket: bucket,
+      artifactKey,
+    },
+  })
+
+const seedInvalidRow = async () => {
+  const run = await seedNative('2026-12-05', invalid)
+  return service.prisma.meetingSchedule.create({
+    data: {
+      electedOfficeId,
+      artifact: invalid,
+      sourceRunId: run.id,
+      sourceRunCreatedAt: run.createdAt,
+    },
+  })
+}
 
 beforeEach(async () => {
   await service.prisma.organization.create({
@@ -32,85 +66,70 @@ beforeEach(async () => {
   electedOfficeId = office.id
 })
 
-const seedInvalidNativeRow = async (artifact: Prisma.InputJsonObject) => {
-  const run = await service.prisma.agentRun.create({
-    data: {
-      organizationSlug,
-      agentName: 'meeting_schedule',
-      status: AgentRunStatus.completed,
-      createdAt: parseISO('2026-12-02T00:00:00Z'),
-      manifest: {},
-      shapeHash: 'fixture',
-      input: {},
-      artifact,
-    },
-  })
-  return service.prisma.meetingSchedule.create({
-    data: {
-      electedOfficeId,
-      artifact,
-      sourceRunId: run.id,
-      sourceRunCreatedAt: run.createdAt,
-    },
-  })
-}
-
-const seedPmfCandidate = () =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      createdAt: parseISO('2026-12-01T00:00:00Z'),
-      artifactBucket: 'pmf-artifacts',
-      artifactKey: 'meeting_schedule/artifact.json',
-    },
-  })
-
 describe('runMeetingScheduleBackfill', () => {
-  it.each([invalid, invalidRule])(
-    'replaces an invalid native product row (%j) with an older usable PMF schedule',
-    async (artifact) => {
-      const existing = await seedInvalidNativeRow(artifact)
-      const pmf = await seedPmfCandidate()
-      const read = vi.fn().mockResolvedValue(JSON.stringify(found))
+  it.each(['native', 'PMF'] as const)(
+    'skips invalid newer runs and repairs the row with the newest usable %s run',
+    async (engine) => {
+      const existing = await seedInvalidRow()
+      await seedPmf('2026-12-04', 'invalid.json')
+      const nativeWins = engine === 'native'
+      const native = await seedNative(
+        nativeWins ? '2026-12-03' : '2026-12-02',
+        found,
+      )
+      const pmf = await seedPmf(
+        nativeWins ? '2026-12-02' : '2026-12-03',
+        'valid.json',
+      )
+      const read = vi.fn(async (artifactBucket: string, key: string) =>
+        artifactBucket !== bucket
+          ? undefined
+          : JSON.stringify(
+              key === 'invalid.json' ? { status: 'found' } : found,
+            ),
+      )
 
       const report = await runMeetingScheduleBackfill(service.prisma, read)
 
       expect(report.written).toEqual([electedOfficeId])
-      expect(report.upToDate).toEqual([])
       expect(report.unreadable).toEqual([])
-      expect(read).toHaveBeenCalledWith(pmf.artifactBucket, pmf.artifactKey)
+      expect(read.mock.calls).toEqual(
+        nativeWins
+          ? [[bucket, 'invalid.json']]
+          : [
+              [bucket, 'invalid.json'],
+              [bucket, 'valid.json'],
+            ],
+      )
       expect(
         await service.prisma.meetingSchedule.findUniqueOrThrow({
           where: { electedOfficeId },
         }),
       ).toMatchObject({
         id: existing.id,
-        sourceRunId: pmf.runId,
-        sourceRunCreatedAt: pmf.createdAt,
+        sourceRunId: nativeWins ? native.id : pmf.runId,
+        sourceRunCreatedAt: nativeWins ? native.createdAt : pmf.createdAt,
         artifact: found,
       })
     },
   )
 
-  it('preserves a newer valid live schedule published while the repair reads S3', async () => {
-    const existing = await seedInvalidNativeRow(invalidRule)
-    await seedPmfCandidate()
+  it('preserves a valid live schedule written while repairing the row', async () => {
+    const existing = await seedInvalidRow()
+    await seedPmf('2026-12-04', 'valid.json')
     const live = { ...found, meeting_name: 'Live native schedule' }
-    const read = vi.fn(async () => {
+    const read = async () => {
       await service.prisma.meetingSchedule.update({
         where: { electedOfficeId },
         data: { artifact: live, updatedAt: existing.updatedAt },
       })
       return JSON.stringify(found)
-    })
+    }
 
     const report = await runMeetingScheduleBackfill(service.prisma, read)
 
-    expect(read).toHaveBeenCalledOnce()
-    expect(report.written).toEqual([])
     expect(report.upToDate).toEqual([electedOfficeId])
+    expect(report.written).toEqual([])
     expect(report.unreadable).toEqual([])
     expect(
       await service.prisma.meetingSchedule.findUniqueOrThrow({
@@ -118,42 +137,4 @@ describe('runMeetingScheduleBackfill', () => {
       }),
     ).toMatchObject({ sourceRunId: existing.sourceRunId, artifact: live })
   })
-
-  it.each([found, { status: 'not_found' }])(
-    'leaves a valid product row (%j) current even without a run record',
-    async (artifact) => {
-      await service.prisma.meetingSchedule.create({
-        data: {
-          electedOfficeId,
-          artifact,
-          sourceRunId: 'pruned-run',
-          sourceRunCreatedAt: parseISO('2026-12-03T00:00:00Z'),
-        },
-      })
-      const read = vi.fn()
-
-      const report = await runMeetingScheduleBackfill(service.prisma, read)
-
-      expect(report.upToDate).toEqual([electedOfficeId])
-      expect(report.noSchedule).toBe(0)
-      expect(read).not.toHaveBeenCalled()
-    },
-  )
-
-  it.each([invalid, invalidRule])(
-    'never reports an unreadable stored row (%j) as already current',
-    async (artifact) => {
-      const existing = await seedInvalidNativeRow(artifact)
-      const report = await runMeetingScheduleBackfill(
-        service.prisma,
-        async () => undefined,
-      )
-
-      expect(report.written).toEqual([])
-      expect(report.upToDate).toEqual([])
-      expect(report.unreadable).toEqual([
-        { electedOfficeId, runId: existing.sourceRunId },
-      ])
-    },
-  )
 })

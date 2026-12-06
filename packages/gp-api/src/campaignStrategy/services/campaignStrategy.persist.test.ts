@@ -206,13 +206,14 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       data: { ...rival, createdAt: persistTime },
     })
     const addedLater = await service.prisma.campaignStrategyOpponent.create({
-      data: { ...rival, createdAt: new Date() },
+      data: { ...rival, createdAt: new Date(), generated: false },
     })
     const withHint = await service.prisma.campaignStrategyOpponent.create({
       data: {
         ...rival,
         createdAt: persistTime,
         ballotpediaUrl: 'https://ballotpedia.org/Candidate',
+        generated: false,
       },
     })
     const manual = await service.prisma.campaignStrategyOpponent.create({
@@ -220,6 +221,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
         campaignStrategyId: plan.id,
         fullName: 'Typed In',
         partyAffiliation: 'Unknown',
+        generated: false,
         websiteUrl: 'candidate.example.com',
       },
     })
@@ -228,6 +230,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
         campaignStrategyId: plan.id,
         fullName: 'Manual defaults',
         partyAffiliation: 'Unknown',
+        generated: false,
         createdAt: persistTime,
       },
     })
@@ -487,6 +490,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       partyAffiliation: RIVAL.party_affiliation,
       incumbent: RIVAL.incumbent,
       createdAt: persistedAt,
+      generated: false,
     }
     const manual = await service.prisma.campaignStrategyOpponent.create({
       data: { ...rival, websiteUrl: 'https://candidate.example.com' },

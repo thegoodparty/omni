@@ -1,4 +1,4 @@
-import { AgentRunStatus, Prisma, type PrismaClient } from '@/generated/prisma'
+import { AgentRunStatus, Prisma } from '@/generated/prisma'
 import type { OPPONENT_RESEARCH } from '../raceOpponent.constants'
 
 // One link of the relaxed opponent chain: `race_opponent_collection` ->
@@ -39,7 +39,7 @@ const statusOf = (status: AgentRunStatus): ChainRunStatus => {
 // `onlyCompleted` is for the re-chain checks, which ask which upstream run last
 // SUCCEEDED and never care about a live or failed one.
 export const latestChainRun = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   options: {
@@ -76,7 +76,7 @@ export const latestChainRun = async (
 // the deferred re-chain would otherwise find itself in flight and dispatch
 // nothing.
 export const findInFlightChainRun = async (
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   exceptRunId?: string,

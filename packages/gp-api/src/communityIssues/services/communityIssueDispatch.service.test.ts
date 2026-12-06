@@ -1155,14 +1155,18 @@ describe('top_community_issues on the gp-api engine', () => {
       'top_community_issues',
       'trending_issues',
     ])
-    expect(dispatchSpy).toHaveBeenCalledWith('top_community_issues', {
-      organizationSlug: orgSlug,
-      state: 'NC',
-      office: 'City Council Member',
-      districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      districtBinding: { districtId: null, positionId: null },
-      today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    })
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      'top_community_issues',
+      {
+        organizationSlug: orgSlug,
+        state: 'NC',
+        office: 'City Council Member',
+        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
+        districtBinding: { districtId: null, positionId: null },
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
+      { tx: expect.anything() },
+    )
   })
 
   it('the signup check skips top_community_issues when its completed AgentRun exists', async () => {

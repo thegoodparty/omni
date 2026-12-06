@@ -25,9 +25,8 @@ type InboxAttributeReader = () => Promise<
 
 export const deployBackfillName = (
   imageTag: string,
-  mode: 'legacy' | 'permissive' | 'strict',
-): string =>
-  `${MEETING_SCHEDULE_BACKFILL}:${imageTag}${mode === 'legacy' ? '' : `:${mode}`}`
+  mode: 'compat' | 'permissive' | 'strict',
+): string => `${MEETING_SCHEDULE_BACKFILL}:${imageTag}:${mode}`
 
 const assertPmfDrained = async (
   prisma: PrismaClient,
@@ -82,6 +81,68 @@ const assertPmfDrained = async (
         'reconcile PMF results before cutover',
     )
   }
+}
+
+const reconcileCompatibilitySnapshot = async (
+  prisma: PrismaClient,
+): Promise<void> => {
+  await prisma.$executeRaw`
+    UPDATE user_agenda_upload upload
+    SET published_at = briefing.updated_at,
+        published_meeting_date = briefing.meeting_date
+    FROM (
+      SELECT DISTINCT ON (elected_office_id, experiment_run_id)
+        elected_office_id, experiment_run_id, updated_at, meeting_date
+      FROM meeting_briefing
+      WHERE experiment_run_id IS NOT NULL AND agent_run_id IS NULL
+      ORDER BY elected_office_id, experiment_run_id, updated_at DESC,
+        meeting_date DESC
+    ) briefing
+    WHERE upload.elected_office_id = briefing.elected_office_id
+      AND upload.experiment_run_id = briefing.experiment_run_id
+      AND upload.agent_run_id IS NULL
+      AND upload.published_at IS NULL
+  `
+  await prisma.$executeRaw`
+    UPDATE meeting_briefing mb
+    SET source_run_created_at = GREATEST(ar.created_at, er.created_at)
+    FROM meeting_briefing src
+    LEFT JOIN agent_run ar ON ar.id = src.agent_run_id
+    LEFT JOIN experiment_run er ON er.run_id = src.experiment_run_id
+    WHERE mb.id = src.id
+      AND mb.agent_run_id IS NOT DISTINCT FROM src.agent_run_id
+      AND mb.experiment_run_id IS NOT DISTINCT FROM src.experiment_run_id
+      AND GREATEST(ar.created_at, er.created_at) IS NOT NULL
+      AND mb.source_run_created_at IS DISTINCT FROM
+        GREATEST(ar.created_at, er.created_at)
+  `
+  await prisma.$executeRaw`
+    UPDATE ordinance_code_record ocr
+    SET source_run_created_at = GREATEST(ar.created_at, er.created_at)
+    FROM ordinance_code_record src
+    LEFT JOIN agent_run ar ON ar.id = src.agent_run_id
+    LEFT JOIN experiment_run er ON er.run_id = src.experiment_run_id
+    WHERE ocr.id = src.id
+      AND ocr.agent_run_id IS NOT DISTINCT FROM src.agent_run_id
+      AND ocr.experiment_run_id IS NOT DISTINCT FROM src.experiment_run_id
+      AND GREATEST(ar.created_at, er.created_at) IS NOT NULL
+      AND ocr.source_run_created_at IS NULL
+  `
+  await prisma.$executeRaw`
+    UPDATE campaign
+    SET legacy_tracker_run_created_at = tracker.created_at
+    FROM (
+      SELECT organization_slug, MAX(created_at) AS created_at
+      FROM experiment_run
+      WHERE experiment_type = 'campaign_tracker_tasks' AND status = 'COMPLETED'
+      GROUP BY organization_slug
+    ) tracker
+    WHERE campaign.organization_slug = tracker.organization_slug
+      AND (
+        campaign.legacy_tracker_run_created_at IS NULL
+        OR campaign.legacy_tracker_run_created_at < tracker.created_at
+      )
+  `
 }
 
 const reconcileRetiredPmfResearch = async (
@@ -187,10 +248,8 @@ export const runDeployBackfills = async ({
         )
       }
       const previousMarkers = [deployBackfillName(previousImageTag, 'strict')]
-      // The compatibility release writes an unsuffixed marker. An unsuffixed
-      // marker for this image cannot prove a prior release served.
       if (previousImageTag !== imageTag) {
-        previousMarkers.push(deployBackfillName(previousImageTag, 'legacy'))
+        previousMarkers.push(deployBackfillName(previousImageTag, 'compat'))
       }
       const previous = await prisma.deployBackfill.findFirst({
         where: { name: { in: previousMarkers } },
@@ -238,25 +297,9 @@ export const runDeployBackfills = async ({
     }
 
     await backfillCampaignOpposition(prisma, read)
-    // A pre-compatibility worker can finish after the migration's snapshot.
-    // PMF drop: run this once after draining, before dropping experiment_run.
-    await prisma.$executeRaw`
-      UPDATE campaign
-      SET legacy_tracker_run_created_at = tracker.created_at
-      FROM (
-        SELECT organization_slug, MAX(created_at) AS created_at
-        FROM experiment_run
-        WHERE experiment_type = 'campaign_tracker_tasks' AND status = 'COMPLETED'
-        GROUP BY organization_slug
-      ) tracker
-      WHERE campaign.organization_slug = tracker.organization_slug
-        AND (
-          campaign.legacy_tracker_run_created_at IS NULL
-          OR campaign.legacy_tracker_run_created_at < tracker.created_at
-        )
-    `
     if (requireComplete) {
       await assertPmfDrained(prisma, readInboxAttributes)
+      await reconcileCompatibilitySnapshot(prisma)
       await reconcileRetiredPmfResearch(prisma)
     }
     await prisma.deployBackfill.create({

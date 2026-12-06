@@ -701,7 +701,11 @@ export class JobsService
             },
             'job started',
           )
-          const held = { id: job.id, name, retryCount: job.retryCount }
+          const held: {
+            id: string
+            name: QueueName
+            retryCount: number
+          } = { id: job.id, name, retryCount: job.retryCount }
           this.running.set(job.id, held)
           const finished = new AbortController()
           const graceEnded = new Promise<'grace ended'>((resolve) => {
