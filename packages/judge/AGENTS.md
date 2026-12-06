@@ -285,8 +285,9 @@ guard's base check to the commits they serve before every run;
 with dev on both arms: the case is in the eval file the runner executes, so
 neither arm needs the PR's code. Each run keeps its verdicts and results file.
 A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
-is audited without the arms' logs; CI never passes it, because the artifact is
-public and a reply can carry voter records. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+is audited without the arms' logs. The artifact is public and a reply can
+carry voter records, so CI never passes `--replies` and does not upload
+`run-NN.log`, which prints a failed case's reply excerpts. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 
