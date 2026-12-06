@@ -169,13 +169,38 @@ BEGIN
     ASSERT (SELECT "published_at" IS NULL AND "published_meeting_date" IS NULL FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
     UPDATE "meeting_briefing" SET "experiment_run_id" = NULL, "agent_run_id" = 'compat-briefing-agent', "updated_at" = test_time WHERE "id" = 'compat-briefing';
     ASSERT (SELECT ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03') FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
-    UPDATE "user_agenda_upload" SET "agent_run_id" = NULL, "published_at" = test_time + INTERVAL '1 minute' WHERE "id" = 'compat-upload';
+    DELETE FROM "meeting_briefing" WHERE "id" = 'compat-briefing';
+    DELETE FROM "agent_run" WHERE "id" = 'compat-briefing-agent';
+    ASSERT (SELECT "agent_run_id" IS NULL AND "experiment_run_id" IS NULL
+        AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03')
+        FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+    UPDATE "user_agenda_upload" SET "experiment_run_id" = 'compat-briefing-pmf', "published_at" = test_time + INTERVAL '1 minute' WHERE "id" = 'compat-upload';
     ASSERT (SELECT "published_at" FROM "user_agenda_upload" WHERE "id" = 'compat-upload') = test_time + INTERVAL '1 minute';
 
     INSERT INTO "campaign_strategy_opponent" ("campaign_strategy_id", "full_name", "party_affiliation", "generated")
     VALUES (strategy_id, 'Manual', 'Unknown', false);
     DELETE FROM "campaign_strategy" WHERE "id" = strategy_id;
     ASSERT NOT EXISTS (SELECT 1 FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id);
+
+    INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "artifact", "updated_at")
+    VALUES ('compat-opposition-backfill', org, 'opposition_research', 'completed',
+        '{"raceId":"race","campaignStrategyContext":{"candidateCount":2}}', '{}', '',
+        '{"opponents":[{"full_name":"Inside grace","party_affiliation":"Independent","incumbent":false},{"full_name":"Outside grace","party_affiliation":"Independent","incumbent":false}]}', test_time);
+    INSERT INTO "campaign_strategy" ("campaign_id", "race_id", "opposition_run_id", "opposition_persisted_at", "updated_at")
+    VALUES (campaign_id, 'race', 'compat-opposition-backfill', test_time, test_time) RETURNING "id" INTO strategy_id;
+    INSERT INTO "campaign_strategy_opponent" ("campaign_strategy_id", "full_name", "party_affiliation", "incumbent", "generated", "created_at") VALUES
+        (strategy_id, 'Inside grace', 'Independent', false, false, test_time + INTERVAL '5 seconds'),
+        (strategy_id, 'Outside grace', 'Independent', false, false, test_time + INTERVAL '5.001 seconds');
+END;
+$$;
+
+\ir schema/migrations/20261206180100_backfill_runtime_compatibility/migration.sql
+
+DO $$
+BEGIN
+    ASSERT (SELECT array_agg(o."full_name" ORDER BY o."full_name")
+        FROM "campaign_strategy_opponent" o JOIN "campaign_strategy" cs ON cs."id" = o."campaign_strategy_id"
+        WHERE cs."opposition_run_id" = 'compat-opposition-backfill' AND o."generated") = ARRAY['Inside grace'];
 END;
 $$;
 

@@ -152,7 +152,7 @@ WITH runs AS (
     FROM claimed c
     JOIN "campaign_strategy_opponent" o ON o."campaign_strategy_id" = c."id"
     WHERE c."opposition_provenance_persisted_at" IS NOT NULL
-      AND o."created_at" <= c."opposition_provenance_persisted_at"
+      AND o."created_at" <= c."opposition_provenance_persisted_at" + INTERVAL '5 seconds'
       AND o."ballotpedia_url" IS NULL AND o."website_url" IS NULL
       AND NOT (o."party_affiliation" = 'Unknown' AND o."incumbent" IS NULL)
       AND EXISTS (
