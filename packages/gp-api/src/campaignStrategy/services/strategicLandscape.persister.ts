@@ -34,12 +34,21 @@ export class StrategicLandscapePersister extends createPrismaBase(
     campaignStrategyId: number,
     raceId: string | null,
     opponents: Opponent[],
+    runId: string,
+    candidateCount: number | null,
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
       const { count } = await tx.campaignStrategy.updateMany({
-        where: this.claimWhere(campaignStrategyId, raceId),
+        where: {
+          ...this.claimWhere(campaignStrategyId, raceId),
+          oppositionRunId: runId,
+          oppositionPersistedAt: null,
+        },
         // Set even for an uncontested race (zero opponents is a real result).
-        data: { oppositionPersistedAt: new Date() },
+        data: {
+          oppositionPersistedAt: new Date(),
+          oppositionCandidateCount: candidateCount,
+        },
       })
       if (count === 0) {
         this.logger.warn(
@@ -49,15 +58,29 @@ export class StrategicLandscapePersister extends createPrismaBase(
         return
       }
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId },
+        where: { campaignStrategyId, generated: true },
       })
-      if (opponents.length > 0) {
+      const retained = await tx.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId },
+        select: { fullName: true },
+      })
+      const names = new Set(
+        retained.map((o) => o.fullName.trim().toLowerCase()),
+      )
+      const generated = opponents.filter((opponent) => {
+        const name = opponent.fullName.trim().toLowerCase()
+        if (names.has(name)) return false
+        names.add(name)
+        return true
+      })
+      if (generated.length > 0) {
         await tx.campaignStrategyOpponent.createMany({
-          data: opponents.map((o) => ({
+          data: generated.map((o) => ({
             campaignStrategyId,
             fullName: o.fullName,
             partyAffiliation: o.partyAffiliation,
             incumbent: o.incumbent,
+            generated: true,
           })),
         })
       }

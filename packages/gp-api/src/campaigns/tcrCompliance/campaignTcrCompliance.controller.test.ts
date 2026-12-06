@@ -94,7 +94,7 @@ describe('CampaignTcrComplianceController', () => {
       overrideCvValidation: vi.fn().mockResolvedValue(undefined),
       resubmitAgenticCompliance: vi
         .fn()
-        .mockResolvedValue({ tcrComplianceId: mockTcrCompliance.id }),
+        .mockResolvedValue({ status: 'queued', runId: 'native-run' }),
       updateFilingUrl: vi.fn().mockResolvedValue(mockTcrCompliance),
       model: { update: vi.fn().mockResolvedValue(mockTcrCompliance) },
     }
@@ -654,7 +654,7 @@ describe('CampaignTcrComplianceController', () => {
       expect(mockTcrService.resubmitAgenticCompliance).toHaveBeenCalledWith(
         mockCampaign.id,
       )
-      expect(result).toEqual({ tcrComplianceId: mockTcrCompliance.id })
+      expect(result).toEqual({ status: 'queued', runId: 'native-run' })
     })
 
     it('does not resubmit when the campaign does not exist', async () => {

@@ -99,6 +99,7 @@ describe('CampaignStrategyService', () => {
   const planRow = (overrides: Record<string, unknown> = {}) => ({
     id: 42,
     campaignId: 99,
+    oppositionCandidateCount: null,
     oppositionRunId: null,
     opportunitiesRunId: null,
     oppositionAttempts: 0,
@@ -927,7 +928,7 @@ describe('CampaignStrategyService', () => {
         where: { campaignStrategyId: 42 },
       })
       expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalledWith({
-        where: { campaignStrategyId: 42 },
+        where: { campaignStrategyId: 42, generated: true },
       })
       expect(res).toEqual({ status: 'generating' })
     })
@@ -1384,46 +1385,17 @@ describe('CampaignStrategyService', () => {
 
   describe('race roster alignment', () => {
     const researchedAt = subHours(new Date(), 1)
-    const sawRoster = (candidateCount: number) => ({
-      raceId: 'br-general',
-      campaignStrategyContext: { candidateCount },
-    })
     const persistedPlan = (overrides: Record<string, unknown> = {}) =>
       planRow({
         oppositionRunId: 'opp-run',
         opportunitiesRunId: 'oc-run',
         oppositionPersistedAt: researchedAt,
         opportunitiesPersistedAt: researchedAt,
+        oppositionCandidateCount: 0,
         oppositionAttempts: 1,
         opportunitiesAttempts: 1,
         ...overrides,
       })
-    // The stored name the run itself produced. A name the rows hold and this
-    // artifact lacks is a manual add, which blocks the rebuild.
-    const OPPONENT = {
-      full_name: 'Rival',
-      party_affiliation: 'Nonpartisan',
-      incumbent: false,
-    }
-    const runsSaw = (opposition: number, opportunities: number) =>
-      prisma.agentRun.findUnique.mockImplementation(
-        ({ where }: { where: { id: string } }) =>
-          Promise.resolve(
-            where.id === 'opp-run'
-              ? run({
-                  id: 'opp-run',
-                  updatedAt: researchedAt,
-                  input: sawRoster(opposition),
-                  artifact: { opponents: [OPPONENT] },
-                })
-              : run({
-                  id: 'oc-run',
-                  agentName: 'opportunities_and_challenges',
-                  updatedAt: researchedAt,
-                  input: sawRoster(opportunities),
-                }),
-          ),
-      )
 
     beforeEach(() => {
       prisma.campaignStrategy.upsert.mockResolvedValue(persistedPlan())
@@ -1433,13 +1405,9 @@ describe('CampaignStrategyService', () => {
         opponents: [],
       })
       raceContext.getStrategyContext.mockResolvedValue({ candidate_count: 5 })
-      prisma.campaignStrategyOpponent.findMany.mockResolvedValue([
-        { fullName: 'Rival' },
-      ])
     })
 
     it('regenerates opposition researched against a smaller roster, refunding its attempt', async () => {
-      runsSaw(0, 5)
       prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
         persistedPlan({
           oppositionRunId: null,
@@ -1457,6 +1425,7 @@ describe('CampaignStrategyService', () => {
           id: 42,
           oppositionRunId: 'opp-run',
           oppositionPersistedAt: researchedAt,
+          oppositionCandidateCount: 0,
           oppositionAttempts: 1,
         },
         data: {
@@ -1465,7 +1434,9 @@ describe('CampaignStrategyService', () => {
           oppositionAttempts: 0,
         },
       })
-      expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalled()
+      expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalledWith({
+        where: { campaignStrategyId: 42, generated: true },
+      })
       expect(
         prisma.campaignStrategyOpportunity.deleteMany,
       ).not.toHaveBeenCalled()
@@ -1477,7 +1448,9 @@ describe('CampaignStrategyService', () => {
     })
 
     it('serves the stored plan when opposition research saw the whole roster', async () => {
-      runsSaw(5, 0)
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        persistedPlan({ oppositionCandidateCount: 5 }),
+      )
 
       const res = await service.getOrGenerateStrategicLandscape(campaign())
 
@@ -1486,22 +1459,7 @@ describe('CampaignStrategyService', () => {
       expect(agents.run).not.toHaveBeenCalled()
     })
 
-    it('keeps opponents the candidate typed in, however soon after the research landed', async () => {
-      runsSaw(0, 5)
-      prisma.campaignStrategyOpponent.findMany.mockResolvedValue([
-        { fullName: 'Rival' },
-        { fullName: 'Typed In' },
-      ])
-
-      const res = await service.getOrGenerateStrategicLandscape(campaign())
-
-      expect(res.status).toBe('ready')
-      expect(prisma.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
-      expect(agents.run).not.toHaveBeenCalled()
-    })
-
     it('serves the stored plan when election data is unavailable', async () => {
-      runsSaw(0, 0)
       raceContext.getStrategyContext.mockRejectedValue(
         new RaceContextNotFoundError('br-general'),
       )
@@ -1513,7 +1471,6 @@ describe('CampaignStrategyService', () => {
     })
 
     it('stands down without dispatching when another request won the reset', async () => {
-      runsSaw(0, 0)
       prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
 
       const res = await service.getOrGenerateStrategicLandscape(campaign())

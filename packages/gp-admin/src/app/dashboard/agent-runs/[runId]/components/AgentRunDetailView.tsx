@@ -22,6 +22,7 @@ import {
   parseComplianceSummary,
 } from '../complianceSummary'
 import { useAgentRun } from '../context/AgentRunContext'
+import { RetryComplianceRunButton } from './RetryComplianceRunButton'
 
 function ComplianceSummaryCard({
   artifact,
@@ -71,19 +72,30 @@ function ComplianceSummaryCard({
 export function AgentRunDetailView() {
   const { run, artifact, conversationLog } = useAgentRun()
 
-  const showComplianceSummary =
-    run.experimentType === COMPLIANCE_SETUP_EXPERIMENT && artifact !== null
+  const isComplianceRun = run.experimentType === COMPLIANCE_SETUP_EXPERIMENT
+  const showComplianceSummary = isComplianceRun && artifact !== null
+  const campaignId = run.params['campaignId']
 
   return (
     <Flex direction="column" gap="5">
-      <Box>
-        <Heading size="6" mb="2">
-          {run.experimentType}
-        </Heading>
-        <Code variant="ghost" size="2">
-          {run.runId}
-        </Code>
-      </Box>
+      <Flex justify="between" align="start" gap="4" wrap="wrap">
+        <Box>
+          <Heading size="6" mb="2">
+            {run.experimentType}
+          </Heading>
+          <Code variant="ghost" size="2">
+            {run.runId}
+          </Code>
+        </Box>
+        {isComplianceRun &&
+          run.status === 'FAILED' &&
+          typeof campaignId === 'number' && (
+            <RetryComplianceRunButton
+              campaignId={campaignId}
+              runId={run.runId}
+            />
+          )}
+      </Flex>
 
       <Card>
         <DataList.Root>

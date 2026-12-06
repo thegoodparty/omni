@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { subDays } from 'date-fns'
+import { isBefore, subDays } from 'date-fns'
 import { Prisma } from '../../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isDateTodayOrFuture } from 'src/shared/util/date.util'
@@ -94,17 +94,15 @@ export class CampaignTrackerDispatchService extends createPrismaBase(
       campaign.details?.electionDate ?? campaign.details?.primaryElectionDate
     if (!isDateTodayOrFuture(effectiveDate, now)) return
 
-    // Coverage dedup: skip if a non-failed run already fired for this org this
-    // week. A FAILED run is ignored so a stuck week still retries (it produced
-    // no tasks), instead of being blocked until the window expires. Both
-    // engines answer, because the run may have been stored by the one this
-    // deploy no longer dispatches to (campaignTrackerRun.ts).
+    const coverageStart = subDays(now, WEEKLY_COVERAGE_DAYS)
     if (
-      await hasRecentTrackerRun(
+      (campaign.legacyTrackerRunCreatedAt &&
+        !isBefore(campaign.legacyTrackerRunCreatedAt, coverageStart)) ||
+      (await hasRecentTrackerRun(
         this.client,
         campaign.organizationSlug,
-        subDays(now, WEEKLY_COVERAGE_DAYS),
-      )
+        coverageStart,
+      ))
     ) {
       return
     }

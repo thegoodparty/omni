@@ -128,6 +128,7 @@ describe('PurchaseService', () => {
     planEndsAtOverride: null,
     planEndedAt: null,
     outreachCreditCents: 0,
+    legacyTrackerRunCreatedAt: null,
   }
 
   // Defaults OFF (pre-feature behavior, matching the old env var's default);

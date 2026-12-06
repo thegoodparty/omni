@@ -1,4 +1,9 @@
 import { addMinutes, subMinutes } from 'date-fns'
+import { HttpStatus } from '@nestjs/common'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
@@ -640,5 +645,127 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     expect(await agentRunJobs()).toHaveLength(1)
     expect((await recordOf(record.id)).agenticRunId).toBe(started?.id)
+  })
+})
+
+describe('staff compliance dispatch routes', () => {
+  const resubmit = (campaignId: number, runId?: string) => {
+    track(
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ),
+    ).mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
+    const path = runId ? `agent-runs/${runId}/retry` : 'resubmit-agentic'
+    return service.client.post<{
+      status?: string
+      runId?: string
+      message?: string
+    }>(
+      `/v1/campaigns/tcr-compliance/admin/${campaignId}/${path}`,
+      {},
+      { headers: { Authorization: 'Bearer mt_test' } },
+    )
+  }
+
+  const seedFailedRun = async (campaignId: number, filingId: string) => {
+    const campaign = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaignId },
+    })
+    return service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug: campaign.organizationSlug,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { campaignId, tcrComplianceId: filingId },
+      },
+    })
+  }
+
+  it.each([
+    { isPro: false, status: TcrComplianceStatus.submitted, reason: 'not Pro' },
+    { isPro: true, status: TcrComplianceStatus.rejected, reason: 'unresolved' },
+    { isPro: true, status: TcrComplianceStatus.error, reason: 'unresolved' },
+  ])(
+    'refuses both entry points before creating a run: %j',
+    async ({ isPro, status, reason }) => {
+      const { campaign, record } = await seedKickoff()
+      const failed = await seedFailedRun(campaign.id, record.id)
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { status },
+      })
+
+      for (const runId of [undefined, failed.id]) {
+        const response = await resubmit(campaign.id, runId)
+        expect(response.status).toBe(HttpStatus.CONFLICT)
+        expect(response.data.message).toContain(reason)
+      }
+      expect(await service.prisma.agentRun.count()).toBe(1)
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
+  it('returns 409 for a fresh failed-run claim, then returns the actual queued ID once stale', async () => {
+    const { campaign, record } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, record.id)
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: failed.id, agenticDispatchAttemptedAt: new Date() },
+    })
+
+    const refused = await resubmit(campaign.id)
+    expect(refused.status).toBe(HttpStatus.CONFLICT)
+    expect(refused.data.message).toContain('retry after 5 minutes')
+    expect(await agentRunJobs()).toHaveLength(0)
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticDispatchAttemptedAt: subMinutes(new Date(), 6) },
+    })
+    const queued = await resubmit(campaign.id, failed.id)
+    expect(queued.status).toBe(HttpStatus.CREATED)
+    const { runId } = queued.data
+    expect(runId).toBeDefined()
+    expect(runId).not.toBe(failed.id)
+    expect(queued.data).toEqual({ status: 'queued', runId })
+    expect(await agentRunJobs()).toEqual([{ data: { runId } }])
+    expect((await recordOf(record.id)).agenticRunId).toBe(runId)
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await service.prisma.agentRun.count()).toBe(2)
+  })
+
+  it('refuses retry from a replaced filing', async () => {
+    const { campaign } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, 'old-filing')
+
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it('can resubmit a filing whose pointer names a retired run', async () => {
+    const { campaign, record } = await seedKickoff()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: 'retired-run' },
+    })
+
+    const response = await resubmit(campaign.id)
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(response.data.runId).toBeTruthy()
+    expect(response.data.runId).not.toBe(record.id)
+    expect(await agentRunJobs()).toEqual([
+      { data: { runId: response.data.runId } },
+    ])
   })
 })

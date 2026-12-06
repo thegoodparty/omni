@@ -15,7 +15,7 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 | Path                                                                  | What                                                                                                       |
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `campaignStrategy.service.ts`                                         | The polling endpoint, the two sections' dispatch and write path, and the race/story/roster reset machinery |
-| `services/sectionRun.ts`                                              | One section's run: status, roster seen, artifact                                                           |
+| `services/sectionRun.ts`                                              | One native section run: status and timestamps                                                           |
 | `services/strategicLandscapeParams.service.ts`                        | Builds the agent input and fits it to the dispatch budget                                                  |
 | `services/strategicLandscape.persister.ts`                            | The two sections' rows, claimed against the race the run generated for                                     |
 | `services/raceContext.service.ts`                                     | The election database's campaign-strategy context                                                          |
@@ -29,6 +29,14 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 plan's run id names, and each agent's `onArtifact` writes its section through
 `persistSection`. `sectionRunFor` is public so the race-opponent page's discovery
 status reads the same run the dispatcher wrote to. There is no engine choice.
+
+Opposition writes the roster count it saw onto the plan and marks its generated
+opponents in the same transaction. Roster growth re-dispatches opposition only,
+replaces generated rows, and preserves and deduplicates candidate-entered names.
+The deploy backfill copies counts and matches generated rows against historical
+opposition artifacts. Rows without readable provenance are retained rather than
+mistaken for generated content. The product does not read retired runs or S3.
+See [the decision record](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
 
 `superseded` is not in flight. `supersede` starts a successor under a new run id
 that nothing points the plan at, so that run can never land: it has to read as

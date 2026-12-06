@@ -31,6 +31,19 @@ calls; the wizard calls the same controller methods over HTTP.
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/committee-name`                      | `updateCommitteeNameForCampaign`                                 | gp-admin (M2M)               | Staff committee rename (ENG-11169), e.g. after a filing amendment. Updates the two persisted copies in one transaction: `TcrCompliance.committeeName` (what the SMS "Paid for by" footer, `checkSmsStandards`, and Peerly submission read) and `campaign.details.campaignCommittee` (the filing-form prefill). 404 when no compliance record exists. Deliberately does NOT resubmit the Peerly brand — resubmitting a finalized identity risks re-triggering carrier review; the brand copy is carrier-facing only. Texts already composed keep the old footer (editable in the CAS SMS console). Surfaced in gp-admin's user-page 10DLC widget (`CvPinStatus`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/filing-url`                          | `updateFilingUrlForCampaign`                                     | gp-admin (M2M)               | Staff filing-link correction. Validates the new URL against the same guards the submit path re-applies (`submitToPeerlyFilingSchema`: host allowlist, path required, office-level FEC rules, own-site check) and, when the URL actually changes, clears the hold **and** override columns in the same write — the createAgentic-update-branch semantics; a bare `filingUrl` write leaves `cvValidationFailedAt` set and the retried run short-circuits back to FAILED. 400 on a URL CampaignVerify would reject, 404 with no compliance record, 409 once `peerlyIdentityId` is set (the URL was already consumed by CampaignVerify — a local swap would never reach them). Surfaced in gp-admin's hold widget (`CvValidationHold`) as an Edit dialog next to the filing link, and in the 10DLC status page's actions column (`BucketSection`, rows with a filing URL and no Peerly identity); the save then retries the newest FAILED `compliance_setup` run, same as the override button, so the new URL is validated fresh. The shared dialog lives in `gp-admin/src/app/dashboard/campaigns/components/EditFilingUrlAction.tsx`. |
 
+## Staff resubmit and retry
+
+After correcting a filing, staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic`. After fixing a
+non-filing blocker (such as DNS), staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/agent-runs/:runId/retry` for the
+latest failed native run of the current filing. Both use `AdminOrM2MGuard` and
+return HTTP 201 with `{ status: 'queued', runId }` only when the native run, job,
+and filing pointer commit. A 409 queues nothing and explains what to do next.
+A recent claim can block a failed run for up to 5 minutes; check for an active
+run before trying again. Unpaid campaigns and unresolved `rejected` or `error`
+filings are blocked both at dispatch and before the worker calls the model.
+
 ## The key correctness change: dispatch decoupled from submission
 
 Before Phase 3, `createAgentic` enqueued the agent kickoff immediately on submit. But

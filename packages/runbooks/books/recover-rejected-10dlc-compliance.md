@@ -27,7 +27,7 @@ Three layers disagree about whether `rejected` is recoverable:
 | Layer                                                | Treats `rejected` as       | Evidence                                                                        |
 | ---------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------- |
 | gp-api `createAgentic`                               | retryable                  | `error`/`rejected` → delete + recreate the row                                  |
-| Admin retry `POST /v1/admin/agent-runs/:runId/retry` | retryable, until it wasn't | queued a real billable run that could never succeed; now 409s at `tcr_rejected` |
+| Staff resubmit / retry                                | blocked                    | 409 until the filing is cleared and the campaign is Pro                         |
 | The `compliance_setup` agent                         | terminal                   | `complianceSetupAgent/complianceSetup.prompt.ts` Step 1, `tcr_rejected`        |
 
 The agent is following its instructions correctly, and the instruction is right in
@@ -43,8 +43,8 @@ The mechanism, in gp-api:
 2. `submitToPeerlyForAgent` refuses with 422 unless the derived stage is
    `ready_to_submit` (or `filing_review_hold`, which it lets through only so the
    pre-submission gate can return the specific hold reasons).
-3. The agent reads the stage first (Step 1) and, on `tcr_rejected`, skips Steps 2-6
-   and writes `stage: "failed"`.
+3. The dispatch and worker gates refuse `rejected` and `error` filings before
+   they can start another paid attempt.
 
 So the record has to leave `rejected` for anything to move. The status is the lock,
 not the filing URL.
@@ -194,37 +194,37 @@ If the record you are resetting **does** have a `peerly_identity_id`, you are in
 the Step 0 second case and should not be resetting it at all — escalate to Peerly
 instead of re-dispatching.
 
-## Step 4 — re-dispatch the agent
+## Step 4 — queue a new compliance run
 
-Easiest path: the **Retry** button on the run detail page in gp-admin
-(`/dashboard/agent-runs/<runId>`), on the most recent FAILED run for that campaign.
-Requires the `write_agent_runs` permission.
+On the latest **Failed** native compliance run in gp-admin
+(`/dashboard/agent-runs/<runId>`), choose **Retry compliance run** after fixing
+its blocker. This also works for non-filing fixes, such as DNS, without editing
+the filing or clearing an unrelated hold. Requires `write_agent_runs`.
 
-Directly:
+For the same action over HTTP, use the staff machine credentials for the target
+environment and send `{}`:
 
 ```
-POST /v1/admin/agent-runs/<runId>/retry
+POST /v1/campaigns/tcr-compliance/admin/<campaignId>/agent-runs/<runId>/retry
 ```
 
-`M2MOnly` — needs an `mt_*` Clerk M2M token for the target environment. **The route
-takes no body, but sending `Content-Type: application/json` with an empty body is
-rejected — send `{}`.** Retry re-dispatches the stored params with `trigger` forced to
-`recovery_resume` (so the agent consults durable gp-api state and skips completed
-steps) and returns the new run.
+If there is only retired run history or no native failed run yet, use
+`POST /v1/campaigns/tcr-compliance/admin/<campaignId>/resubmit-agentic` with
+`{}` after clearing the rejection. Neither route queues while the campaign is
+unpaid, the filing still has status `rejected` or `error`, or a native run is active.
+If the response names a recent dispatch claim but there is no active run, wait
+5 minutes and try again. Do not clear the claim by hand.
 
-It refuses (409) if the run is `QUEUED`, `RUNNING`, `AWAITING_RESUME`, or
-`SUPERSEDED`. To recover a dead resume chain, retry the latest **FAILED** run, not the
-`SUPERSEDED` predecessor.
-
-It also refuses (409, "unresolved CampaignVerify rejection") while the campaign's
-derived stage is still `tcr_rejected` — i.e. if you get here without having done Step
-2, or Step 2 didn't land. That is the safety net, not the check: run Step 3 first
-anyway, because a stage of `pending_domain_purchase` or `pending_website_live` passes
-this guard and still means the run will do more (and cost more) than you expected.
+**Verify the run:** HTTP 201 returns `{ "status": "queued", "runId": "…" }`.
+Gp-admin opens that new run after **Retry compliance run**. For an API call or a
+filing edit, take the returned or displayed ID to
+`/dashboard/agent-runs/<runId>`. Confirm it is a new run for the campaign and
+watch it move from Queued to Running or a terminal outcome. Queued does not mean
+submitted to Peerly. A 409 means this request did not queue a new run.
 
 ## Step 5 — confirm the resubmit actually reached Peerly
 
-A successful run leaves `stage: "tcr_submitted"` on the artifact. On the record:
+A successful native run leaves `outcome: "submitted"` on the artifact. On the record:
 
 ```sql
 SELECT status, peerly_identity_id, peerly_cv_verification_id, peerly_cv_status,

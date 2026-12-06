@@ -269,9 +269,10 @@ overview: `docs/features/campaign-tracker-v3.md`.
   `z.string().nullable()`, not `z.iso.date()`: `details.electionDate` is
   free-form (a saved `toISOString()`, an empty string), so a date check would
   refuse campaigns that carry one.
-- **The weekly coverage gate reads `AgentRun`.** `dispatchIfNeeded` asks
-  `hasRecentTrackerRun` (`services/campaignTrackerRun.ts`), which ignores a
-  failed run.
+- **Weekly generation has a six-day coverage gate.** `dispatchIfNeeded` skips
+  a campaign covered by a native non-failed run or by its backfilled timestamp
+  of the last completed legacy tracker run. The schedule does not read legacy
+  run history.
 - **The tracker read is one read, for two readers.** `readTrackerTasks` on the
   service runs the three reconciles above (`completeCampaignStoryTaskIfDone`,
   `completeTasksWithScheduledOutreach`, `alignTrackerTaskDates`, each

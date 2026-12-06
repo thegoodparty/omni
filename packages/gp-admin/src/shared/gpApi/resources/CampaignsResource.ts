@@ -81,6 +81,16 @@ export class CampaignsResource extends BaseResource {
       {}
     )
 
+  retryComplianceRun = (
+    campaignId: number,
+    runId: string
+  ): Promise<ResubmitComplianceOutput> =>
+    this.postRequest<ResubmitComplianceOutput>(
+      `${this.resourceBasePath}/tcr-compliance/admin/${campaignId}` +
+        `/agent-runs/${encodeURIComponent(runId)}/retry`,
+      {}
+    )
+
   resendCvPin = (campaignId: number): Promise<void> =>
     this.postRequest<void>(
       `${this.resourceBasePath}/tcr-compliance/admin/${campaignId}` +

@@ -26,6 +26,11 @@ export const complianceSetupAgent = defineAgent({
   model: COMPLIANCE_SETUP_MODEL,
   prompt: COMPLIANCE_SETUP_PROMPT,
   tools: complianceSetupTools,
+  validateRun: async (input, { get }) => {
+    const { CampaignTcrComplianceService } =
+      await import('../services/campaignTcrCompliance.service.js')
+    await get(CampaignTcrComplianceService).assertComplianceRunEligible(input)
+  },
   onArtifact: () => Promise.resolve(),
   completion: (artifact, input) => {
     if (artifact.outcome === 'blocked') {
