@@ -272,35 +272,35 @@ export class UserAgendaUploadService extends createPrismaBase(
           : {}),
       })
 
-      // Conditional update: only set our runId if the row's experimentRunId
-      // is still null. A concurrent finalize call (same office + date) would
-      // have raced past us — its upsert ran AFTER ours, then it dispatched
-      // and patched the row first. In that case our run is orphan-but-bounded:
+      // A concurrent finalize may have replaced our submission before this
+      // dispatch returned, including on a pod using the native engine.
+      // In that case our run is orphan-but-bounded:
       // it'll run to completion, FAILED, or AWAITING_RESUME timeout as normal,
       // but won't be tracked by an upload row. We can't kill it from here
       // (the agent's already in flight); log the orphan for observability
       // and return the row's winning runId so the caller polls the right run.
       const claim = await this.client.userAgendaUpload.updateMany({
-        where: { id: upload.id, experimentRunId: null },
+        where: { id: upload.id, submissionId, experimentRunId: null },
         data: { experimentRunId: runId },
       })
       if (claim.count === 0) {
         const winner = await this.client.userAgendaUpload.findUnique({
           where: { id: upload.id },
-          select: { experimentRunId: true },
+          select: { experimentRunId: true, agentRunId: true },
         })
+        const winningRunId = winner?.agentRunId ?? winner?.experimentRunId
         this.logger.warn(
           {
             orphanedRunId: runId,
-            winningRunId: winner?.experimentRunId,
+            winningRunId,
             uploadId: upload.id,
             electedOfficeId: electedOffice.id,
             meetingDate,
           },
           'agenda finalize lost concurrency race; orphan run dispatched',
         )
-        if (winner?.experimentRunId) {
-          return { experimentRunId: winner.experimentRunId }
+        if (winningRunId) {
+          return { experimentRunId: winningRunId }
         }
       }
 
@@ -376,8 +376,8 @@ export class UserAgendaUploadService extends createPrismaBase(
   // them.
   //
   // Both provenance columns go, not just this engine's: the row's document has
-  // been replaced, so the row must stop naming a run that read the old one. The
-  // refusal it carried goes too — the row is new work now, not a rejected one.
+  // been replaced, so the row must stop naming a run that read the old one.
+  // Its refusal and publication go too — the row is new work now.
   // The submission id is replaced rather than cleared, because it is what the
   // new run names.
   private freshSubmissionFields(args: {
@@ -402,6 +402,8 @@ export class UserAgendaUploadService extends createPrismaBase(
       experimentRunId: null,
       agentRunId: null,
       refusalReason: null,
+      publishedAt: null,
+      publishedMeetingDate: null,
     }
   }
 
@@ -423,10 +425,10 @@ export class UserAgendaUploadService extends createPrismaBase(
       },
       select: {
         meetingDate: true,
-        experimentRunId: true,
         agentRunId: true,
         submissionId: true,
         refusalReason: true,
+        publishedAt: true,
         experimentRun: { select: { status: true } },
         agentRun: { select: { status: true, organizationSlug: true } },
       },
@@ -439,12 +441,12 @@ export class UserAgendaUploadService extends createPrismaBase(
     ) => out.set(date, { status, reason })
     for (const row of rows) {
       const date = row.meetingDate.toISOString().slice(0, 10)
-      // The row names the run that read it, on whichever engine ran it, so the
-      // status is that run's whichever engine is switched on.
-      let runStatus =
-        row.agentRunId !== null
-          ? row.agentRun?.status
-          : row.experimentRun?.status
+      // The row names the run that read it, not the engine currently enabled.
+      if (row.agentRunId === null) {
+        set(date, ...this.legacyRowStatus(row))
+        continue
+      }
+      let runStatus = row.agentRun?.status
       if (row.agentRun?.status === AgentRunStatus.superseded) {
         const successor = row.submissionId
           ? await this.client.agentRun.findFirst({
@@ -462,43 +464,42 @@ export class UserAgendaUploadService extends createPrismaBase(
       }
       if (
         runStatus === AgentRunStatus.running ||
-        runStatus === AgentRunStatus.queued ||
-        runStatus === ExperimentRunStatus.RUNNING ||
-        runStatus === ExperimentRunStatus.AWAITING_RESUME
+        runStatus === AgentRunStatus.queued
       ) {
         set(date, 'processing')
-      } else if (
-        runStatus === AgentRunStatus.failed ||
-        runStatus === ExperimentRunStatus.FAILED
-      ) {
+      } else if (runStatus === AgentRunStatus.failed) {
         set(date, 'failed')
-      } else if (
-        (runStatus === AgentRunStatus.completed ||
-          runStatus === ExperimentRunStatus.COMPLETED) &&
-        row.refusalReason
-      ) {
+      } else if (runStatus === AgentRunStatus.completed && row.refusalReason) {
         // The run finished but gp-api declined to publish its artifact (for
         // example the pasted packet was for another meeting). The official
         // sees why and can submit again.
         set(date, 'rejected', row.refusalReason)
-      } else if (
-        runStatus === AgentRunStatus.completed ||
-        runStatus === ExperimentRunStatus.COMPLETED
-      ) {
+      } else if (runStatus === AgentRunStatus.completed) {
         set(date, 'completed')
-      } else if (row.experimentRunId === null && row.agentRunId === null) {
-        // Upload row exists with no run linked: dispatch failed (or is racing
-        // mid-finalize). From the user's POV the upload didn't kick off a
-        // briefing, so surface as `failed` rather than `unknown` — the modal
-        // re-opens for a retry. The brief window between row upsert and run
-        // linkage during a successful finalize is short; users seeing a
-        // momentary `failed` that flips to `processing` on next refresh is
-        // acceptable.
-        set(date, 'failed')
       } else {
         set(date, 'unknown')
       }
     }
     return out
+  }
+
+  private legacyRowStatus(row: {
+    experimentRun: { status: ExperimentRunStatus } | null
+    refusalReason: string | null
+    publishedAt: Date | null
+  }): [UserAgendaStatus, string | null] {
+    const status = row.experimentRun?.status
+    if (
+      status === ExperimentRunStatus.QUEUED ||
+      status === ExperimentRunStatus.RUNNING ||
+      status === ExperimentRunStatus.AWAITING_RESUME
+    ) {
+      return ['processing', null]
+    }
+    if (row.refusalReason) return ['rejected', row.refusalReason]
+    // A later run may now own the slot. Trust the outcome on this upload,
+    // not the one on the current briefing. An upload with no run or outcome
+    // did not dispatch (or is briefly mid-finalize) and is retryable.
+    return row.publishedAt ? ['completed', null] : ['failed', null]
   }
 }

@@ -187,6 +187,41 @@ describe('POST /v1/meetings/briefings/seed', () => {
     expect(runs).toHaveLength(1)
   })
 
+  it('re-seeds an old deterministic seed whose run is no longer linked', async () => {
+    stubS3()
+    const meetingDate = parseIsoDateAsUTC(MEETING_DATE)
+    const artifactKey = `briefing-seed/${eoId}/${MEETING_DATE}.json`
+    const before = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eoId,
+        meetingDate,
+        meetingTime: '18:00',
+        meetingTimezone: 'America/New_York',
+        artifactBucket: SEED_BUCKET,
+        artifactKey,
+      },
+    })
+
+    const result = await service.client.post(
+      `${BASE}/briefings/seed`,
+      seedBody(),
+      eoHeaders(),
+    )
+
+    expect(result.status).toBe(HttpStatus.CREATED)
+    expect(result.data.briefingId).toBe(before.id)
+    const after = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: { id: before.id },
+      include: { experimentRun: true },
+    })
+    expect(after).toMatchObject({
+      artifactKey,
+      agentRunId: null,
+      experimentRun: { status: ExperimentRunStatus.COMPLETED, artifactKey },
+      artifact: { meeting_name: 'Cheyenne City Council' },
+    })
+  })
+
   it('refuses to seed over a briefing that belongs to a real agent run', async () => {
     const objects = stubS3()
 

@@ -627,24 +627,22 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
 
     // The elected-office create returns the existing row on retry / concurrent
-    // race and re-invokes this hook. A dispatch is not idempotent, so skip
-    // when an active or successful schedule run already exists — otherwise a
-    // retry spawns a duplicate live run. A FAILED-only run is
-    // not blocking: the first attempt did not succeed and nothing else
-    // re-dispatches it (a dead run is only marked FAILED by the gp-ai
-    // ECS task-reaper, which does not re-dispatch).
-    //
-    // Both engines' tables answer, not the switch's: an office whose schedule
-    // already ran on the PMF Engine has an `ExperimentRun`, and after the flip
-    // reads only `AgentRun` it would look like it never ran. A run dispatched
-    // before the flip is the same case an in-flight one is.
-    const existingScheduleRun = await this.existingScheduleRunForOrg(
-      electedOffice.organizationSlug,
-    )
-    if (existingScheduleRun) {
+    // race and re-invokes this hook. A dispatch is not idempotent: an active
+    // run on either engine blocks a retry, but a completed run without a
+    // usable answer must not block rediscovery.
+    const { organizationSlug } = electedOffice
+    const activeRun = await this.findInFlightScheduleRun(organizationSlug)
+    const schedule = activeRun
+      ? null
+      : await this.loadLatestScheduleForOrg(organizationSlug)
+    if (
+      activeRun ||
+      schedule?.status === 'not_found' ||
+      (schedule?.status === 'found' && isUsableFoundSchedule(schedule))
+    ) {
       this.logger.info(
         { electedOfficeId: electedOffice.id },
-        'schedule run already exists for org; skipping re-dispatch',
+        'usable schedule or active schedule run already exists for org; skipping re-dispatch',
       )
       return
     }
@@ -659,20 +657,14 @@ export class MeetingBriefingsService extends createPrismaBase(
     await this.dispatchSchedule(ctx)
   }
 
-  private async existingScheduleRunForOrg(
+  private async findInFlightScheduleRun(
     organizationSlug: string,
   ): Promise<{ id: string } | null> {
     const onGpApi = await this.client.agentRun.findFirst({
       where: {
         organizationSlug,
         agentName: SCHEDULE_EXPERIMENT_TYPE,
-        status: {
-          in: [
-            AgentRunStatus.queued,
-            AgentRunStatus.running,
-            AgentRunStatus.completed,
-          ],
-        },
+        status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
       },
       select: { id: true },
     })
@@ -686,7 +678,6 @@ export class MeetingBriefingsService extends createPrismaBase(
             ExperimentRunStatus.QUEUED,
             ExperimentRunStatus.RUNNING,
             ExperimentRunStatus.AWAITING_RESUME,
-            ExperimentRunStatus.COMPLETED,
           ],
         },
       },
@@ -2321,8 +2312,7 @@ export class MeetingBriefingsService extends createPrismaBase(
       await tx.meetingBriefing.upsert({
         where: { electedOfficeId_meetingDate: slotKey },
         create: {
-          electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
+          ...slotKey,
           meetingTime,
           meetingTimezone,
           ...provenance,
@@ -2342,6 +2332,16 @@ export class MeetingBriefingsService extends createPrismaBase(
           ...storage,
           artifact,
           sourceRunCreatedAt,
+        },
+      })
+      await tx.userAgendaUpload.updateMany({
+        where: {
+          ...uploadRowKey(electedOfficeId, targetDateFor(run, dateString)),
+          ...uploadRowMatch(args.identity),
+        },
+        data: {
+          publishedAt: new Date(),
+          publishedMeetingDate: slotKey.meetingDate,
         },
       })
       return 'written'
