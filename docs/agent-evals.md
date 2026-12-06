@@ -273,6 +273,20 @@ said next to why the grader read a difference, so no arm's logs are needed.
 Only this check writes it (`JUDGE_REPLIES_FILE`); the eval and guard artifacts
 carry no replies. The logic is `packages/judge/src/stability/`.
 
+**The replies are public, so they must hold no private person's data.** Omni is
+a public repository: any signed-in GitHub user can download a run's artifact
+for its 14 days, and nothing on the judge side scrubs a reply. No private
+person's name, address, phone number or email, and no individual voter record,
+may reach a reply. Aggregate counts from voter data are fine, and so are public
+officials, candidates and agencies, including their public work contacts. This
+holds today because the agents see people only in aggregate
+(`query_constituent_data` answers only with aggregates over cells of at least
+100; the CRM, list and map tools give the model counts and filter definitions,
+and the webapp fetches the people itself), and every attempt runs as a new test
+user with no contacts. Before a tool or suite that could put one person's record
+into a reply runs through this check, keep its replies out of the upload. A
+case should not send an agent to search the web for a private person.
+
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
 on ready for review, which would pay for every case again), and skips every

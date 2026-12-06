@@ -283,7 +283,8 @@ guard's base check to the commits they serve before every run;
 with dev on both arms: the case is in the eval file the runner executes, so
 neither arm needs the PR's code. Each run keeps its verdicts, results file and
 replies file (`run-NN.replies.md`), so a flaky verdict is audited from the
-artifact alone. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+artifact alone. The artifact is public, so a reply must hold no private
+person's data; the rule, and why it holds today, are in the docs. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 
