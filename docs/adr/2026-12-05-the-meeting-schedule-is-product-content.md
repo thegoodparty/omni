@@ -62,9 +62,13 @@ empty that office's meetings list and its briefings.
 rollout in each environment, using this release's image. The task applies the
 additive migrations and then the backfill, so an office whose last schedule ran
 on the PMF Engine has its row before the new code starts. A `deploy_backfill`
-marker per release and an advisory lock make a repeated train a no-op, and an
-unreadable artifact fails the release job rather than leaving the office
-scheduleless. Nothing in the product reads a run table to find a schedule.
+marker per release and an advisory lock make a repeated train a no-op. An
+unreadable artifact or artifact-store error is logged and left on the rollout
+fallback in #4293's train, so one bad historical object cannot block unrelated
+hotfixes. This release sets `DEPLOY_BACKFILL_REQUIRE_COMPLETE=true`, which turns
+the same condition into a failed rollout: it is the last release that can rely
+on the fallback, so it must not remove the fallback with a schedule still
+unread. Nothing in the product reads a run table to find a schedule.
 
 ## Revisit if
 
