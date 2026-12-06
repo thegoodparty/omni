@@ -211,6 +211,81 @@ describe('compliance_setup dispatch claim', () => {
 })
 
 describe('compliance_setup dispatch on gp-api’s engine', () => {
+  it.each(['before kickoff', 'before dispatch'])(
+    'recovers after payment lapses %s',
+    async (when) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      const compliance = complianceService()
+      const downgrade = () =>
+        service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro: false },
+        })
+      if (when === 'before kickoff') {
+        await downgrade()
+      } else {
+        const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+        track(
+          vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+        ).mockImplementationOnce(async (scope) => {
+          await downgrade()
+          return findLive(scope)
+        })
+      }
+
+      await compliance.handleAgenticKickoff(kickoff)
+
+      expect(await recordOf(record.id)).toMatchObject({
+        kickoffSentAt: null,
+        agenticRunId: null,
+        agenticDispatchAttemptedAt: null,
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro: true },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { createdAt: subMinutes(new Date(), 20) },
+      })
+      await compliance.sweepStrandedAgenticKickoffs()
+      expect((await recordOf(record.id)).kickoffSentAt).not.toBeNull()
+      await compliance.handleAgenticKickoff(kickoff)
+      expect(await agentRunJobs()).toHaveLength(1)
+    },
+  )
+
+  it('leaves the newer dispatch claim and kickoff intact if payment lapses during a race', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    const compliance = complianceService()
+    const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    const newerClaim = addMinutes(new Date(), 1)
+    track(
+      vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+    ).mockImplementationOnce(async (scope) => {
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro: false },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticDispatchAttemptedAt: newerClaim },
+      })
+      return findLive(scope)
+    })
+
+    await compliance.handleAgenticKickoff(kickoff)
+
+    expect(await recordOf(record.id)).toMatchObject({
+      kickoffSentAt: record.kickoffSentAt,
+      agenticDispatchAttemptedAt: newerClaim,
+      agenticRunId: null,
+    })
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
   it.each([null, '', '  '])(
     'marks a campaign owner with last name %j as needing a correction',
     async (lastName) => {

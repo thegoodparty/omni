@@ -1,4 +1,7 @@
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { BadGatewayException } from '@nestjs/common'
+import { simulateReadableStream } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
 import { addDays, format, subDays, subMinutes } from 'date-fns'
 import {
   afterEach,
@@ -10,6 +13,8 @@ import {
   type MockInstance,
 } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AgentModels } from '@/agents/agentModels'
+import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
@@ -24,6 +29,7 @@ import { SlackService } from '@/vendors/slack/services/slack.service'
 import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
+  AgentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -328,6 +334,39 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
+  it.each([
+    { isPro: false, filing: {} },
+    { isPro: true, filing: { status: TcrComplianceStatus.rejected } },
+    { isPro: true, filing: { status: TcrComplianceStatus.error } },
+    { isPro: true, filing: { cvValidationFailedAt: new Date() } },
+  ])(
+    'does not enqueue or dispatch an ineligible PMF kickoff: %j',
+    async (fixture) => {
+      vi.stubEnv('AGENTS_ON_GP_API', '')
+      const campaign = await seedCampaign(
+        { isPro: fixture.isPro },
+        service.user,
+      )
+      const record = await seedRecord(campaign.id, fixture.filing)
+      const jobs = service.app.get(JobsService)
+      const send = vi.spyOn(jobs, 'send')
+      await service.app
+        .get(CampaignTcrComplianceService)
+        .enqueueAgenticKickoffIfNeeded(campaign.id)
+      expect(send).not.toHaveBeenCalled()
+
+      await jobs.send('agenticComplianceKickoff', {
+        campaignId: campaign.id,
+        tcrComplianceId: record.id,
+        clerkUserId: 'test-clerk-owner',
+      })
+      await service.jobs.settle()
+      expect(dispatchRun).not.toHaveBeenCalled()
+      expect((await recordOf(record.id)).kickoffSentAt).toBeNull()
+      expect(await service.prisma.website.count()).toBe(0)
+    },
+  )
+
   it('does not dispatch PMF over a queued SDK run after a switch back', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign({}, service.user)
@@ -442,6 +481,175 @@ describe('agenticComplianceKickoff', () => {
     expect(dispatchRun).not.toHaveBeenCalled()
     expect((await recordOf(record.id)).kickoffSentAt).toEqual(claimedAt)
   })
+})
+
+describe('native compliance worker eligibility and ownership', () => {
+  const enqueue = async (
+    campaign: Awaited<ReturnType<typeof seedCampaign>>,
+    record: Awaited<ReturnType<typeof seedRecord>>,
+    runChanges: Prisma.AgentRunUpdateInput = {},
+  ) =>
+    service.prisma.$transaction(async (tx) => {
+      const { runId } = await service.app.get(AgentsService).run(
+        'compliance_setup',
+        {
+          organizationSlug: campaign.organizationSlug,
+          campaignId: campaign.id,
+          tcrComplianceId: record.id,
+          candidateLastName: 'Doe',
+          electionDate: electionDateIn(60),
+        },
+        { tx },
+      )
+      await tx.agentRun.update({ where: { id: runId }, data: runChanges })
+      await tx.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticRunId: runId },
+      })
+      return runId
+    })
+
+  const runOf = (id: string) =>
+    service.prisma.agentRun.findUniqueOrThrow({ where: { id } })
+
+  const mockOutput = (
+    output: Prisma.InputJsonObject,
+    onModelCall?: () => Promise<void>,
+  ) => {
+    const stream = vi.fn(async () => {
+      await onModelCall?.()
+      return {
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          chunks: [
+            {
+              type: 'tool-call',
+              toolCallId: 'submit',
+              toolName: 'submitOutput',
+              input: JSON.stringify({ output }),
+            },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage: {
+                inputTokens: {
+                  total: 1,
+                  noCache: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 1, text: 1, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }
+    })
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model: new MockLanguageModelV3({ doStream: stream }),
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+    return stream
+  }
+
+  it.each([
+    { campaign: { isPro: false }, filing: {}, reason: 'not Pro' },
+    {
+      campaign: {},
+      filing: { status: TcrComplianceStatus.rejected },
+      reason: 'unresolved',
+    },
+    {
+      campaign: {},
+      filing: { cvValidationFailedAt: new Date() },
+      reason: 'validation hold',
+    },
+  ])(
+    'refuses a queued run before the model when it hits $reason',
+    async (fixture) => {
+      const campaign = await seedCampaign(fixture.campaign)
+      const record = await seedRecord(campaign.id, fixture.filing)
+      const stream = mockOutput({
+        outcome: 'submitted',
+        peerlyIdentityId: null,
+      })
+      const runId = await enqueue(campaign, record)
+
+      await service.jobs.settle({ allowDeadLetters: true })
+
+      expect(stream).not.toHaveBeenCalled()
+      expect(await runOf(runId)).toMatchObject({
+        status: AgentRunStatus.failed,
+        error: expect.stringContaining(fixture.reason),
+        artifact: null,
+      })
+    },
+  )
+
+  it.each([false, true])(
+    'preserves the owner’s rejection artifact (already saved: %s)',
+    async (saved) => {
+      const campaign = await seedCampaign()
+      const record = await seedRecord(campaign.id, {
+        status: saved ? TcrComplianceStatus.rejected : undefined,
+      })
+      const artifact = { outcome: 'blocked', reason: 'peerly_rejection' }
+      const stream = mockOutput(artifact, async () => {
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: { status: TcrComplianceStatus.rejected },
+        })
+      })
+      const runId = await enqueue(campaign, record, saved ? { artifact } : {})
+
+      await service.jobs.settle()
+
+      expect(stream).toHaveBeenCalledTimes(saved ? 0 : 1)
+      expect(await runOf(runId)).toMatchObject({
+        status: AgentRunStatus.failed,
+        error: 'peerly_rejection',
+        artifact,
+      })
+      expect((await recordOf(record.id)).agenticRunId).toBe(runId)
+    },
+  )
+
+  it.each(['wait', 'shape change'] as const)(
+    'moves the filing to the successor on %s',
+    async (reason) => {
+      const campaign = await seedCampaign()
+      const record = await seedRecord(campaign.id)
+      const shouldWait = reason === 'wait'
+      mockOutput(
+        shouldWait
+          ? { outcome: 'wait', reason: 'transient' }
+          : { outcome: 'submitted', peerlyIdentityId: null },
+      )
+      const runId = await enqueue(
+        campaign,
+        record,
+        shouldWait ? {} : { shapeHash: 'old-shape' },
+      )
+      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+
+      await vi.waitFor(
+        async () => {
+          const current = await recordOf(record.id)
+          expect(current.agenticRunId).not.toBe(runId)
+          const next = await runOf(current.agenticRunId ?? '')
+          expect(next.status).toBe(
+            shouldWait ? AgentRunStatus.queued : AgentRunStatus.completed,
+          )
+          expect(next.input).toMatchObject({
+            tcrComplianceId: record.id,
+            resumeAttempts: shouldWait ? 1 : 0,
+          })
+        },
+        { timeout: 5_000 },
+      )
+      expect((await runOf(runId)).status).toBe(AgentRunStatus.superseded)
+    },
+  )
 })
 
 describe('CV status scans', () => {

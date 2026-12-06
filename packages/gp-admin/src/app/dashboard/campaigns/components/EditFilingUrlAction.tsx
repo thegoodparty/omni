@@ -53,8 +53,8 @@ export function EditFilingUrlAction({
         retryError
           ? `Filing link updated, but resubmitting failed: ${retryError}`
           : retriedRunId
-            ? 'Filing link updated — registration resubmitted'
-            : 'Filing link updated — the next sweep will resubmit'
+            ? `Filing link updated. Compliance run ${retriedRunId} queued.`
+            : 'Filing link updated. No compliance run was confirmed.'
       )
       setOpen(false)
       setSaved(true)

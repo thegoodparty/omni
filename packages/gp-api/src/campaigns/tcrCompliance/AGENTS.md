@@ -93,7 +93,12 @@ webhook. Its idempotency guard is an **atomic claim on `TcrCompliance.kickoffSen
 (`jobs.send(..., { tx })`). A webhook replay or a submit→pay→resubmit race finds it
 already set and short-circuits → agent dispatched exactly once. A failed send rolls the
 claim back with it, so `kickoffSentAt` stays null and the stranded-kickoff sweep can
-retry; a set `kickoffSentAt` always has a job.
+retry; a set `kickoffSentAt` always has a job. Enqueue and both kickoff
+engines' dispatch paths require Pro, a submitted real filing with no Peerly
+identity, and no active filing validation hold. A native worker checks again
+before model execution. If Pro lapses before work starts, the worker can clear
+the matching kickoff timestamp for recovery on payment without clearing
+another dispatch claim or changing a rejected filing.
 
 **Profile dispatch gate (ENG-10859).** Before the claim, the method checks
 `wouldBePublishableAfterFallbacks(content, user, campaign)`
@@ -159,14 +164,24 @@ still serve already-started PMF runs and the rollback path. The pairwise
 suite compares both engines on synthetic campaigns using the dev and preview
 vendor mocks.
 
-**FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
-successor. `agenticRunId` can point at the predecessor: do not rely on the
-pointer alone or treat it as the latest run. On PMF, `AWAITING_RESUME` is
-active because the resume sweep owns that run. A live successor found on
-either engine stops the retake before it clears the pointer — gp-api's
-resume queues its successor under an id the pointer never names, so a retake
-there would lose the run for the nightly report and restart the agent from
-step 1 once that successor failed.
+Both a delayed native continuation and a manifest-change replacement move
+`agenticRunId` to the new native run in the same transaction that queues it.
+The current owner can still record an artifact if its work caused a rejection
+or validation hold. Older pointers can lag their successors; a candidate retake
+still checks both run tables and refuses if work is active or a newer run
+completed. On PMF, `AWAITING_RESUME` is active because the resume sweep owns it.
+
+## Staff recovery
+
+`POST /v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic` queues
+against the current filing. `POST .../admin/:campaignId/agent-runs/:runId/retry`
+requires the latest failed native run for that filing. A success returns
+`{ status: 'queued', runId }`, not confirmation of Peerly submission. The M2M
+`POST /v1/admin/agent-runs/:runId/retry` still accepts failed PMF compliance
+history and responds with the old run shape; it calls native recovery, not
+PMF dispatch. Staff recovery and automatic kickoff share the dispatch claim
+and check for live work on both engines. See
+`packages/runbooks/books/recover-rejected-10dlc-compliance.md`.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 

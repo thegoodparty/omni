@@ -72,8 +72,9 @@ function ComplianceSummaryCard({
 export function AgentRunDetailView() {
   const { run, artifact, conversationLog } = useAgentRun()
 
-  const showComplianceSummary =
-    run.experimentType === COMPLIANCE_SETUP_EXPERIMENT && artifact !== null
+  const isComplianceRun = run.experimentType === COMPLIANCE_SETUP_EXPERIMENT
+  const showComplianceSummary = isComplianceRun && artifact !== null
+  const campaignId = run.params['campaignId']
 
   return (
     <Flex direction="column" gap="5">
@@ -86,7 +87,12 @@ export function AgentRunDetailView() {
             {run.runId}
           </Code>
         </Box>
-        <RetryRunButton runId={run.runId} />
+        {isComplianceRun &&
+          run.status === 'FAILED' &&
+          typeof campaignId === 'number' &&
+          typeof run.params['tcrComplianceId'] === 'string' && (
+            <RetryRunButton campaignId={campaignId} runId={run.runId} />
+          )}
       </Flex>
 
       <Card>

@@ -19,8 +19,7 @@ const mockList = vi.fn()
 const mockGet = vi.fn()
 const mockUpdate = vi.fn()
 const mockOverrideCvValidation = vi.fn()
-const mockRunsList = vi.fn()
-const mockRetry = vi.fn()
+const mockResubmit = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
     fn({
@@ -29,8 +28,8 @@ vi.mock('@/shared/util/gpClient.util', () => ({
         get: mockGet,
         update: mockUpdate,
         overrideCvValidation: mockOverrideCvValidation,
+        resubmitAgenticCompliance: mockResubmit,
       },
-      adminAgentRuns: { list: mockRunsList, retry: mockRetry },
     })
   ),
 }))
@@ -126,11 +125,7 @@ describe('updateCampaign', () => {
 describe('overrideCvValidationAndResubmit', () => {
   beforeEach(() => {
     mockOverrideCvValidation.mockResolvedValue(undefined)
-    mockRunsList.mockResolvedValue({
-      data: [{ runId: 'run_failed' }],
-      meta: { total: 1, offset: 0, limit: 1 },
-    })
-    mockRetry.mockResolvedValue({ runId: 'run_new' })
+    mockResubmit.mockResolvedValue({ status: 'queued', runId: 'native-run' })
   })
 
   it('throws when the caller lacks WRITE_CAMPAIGNS', async () => {
@@ -142,60 +137,51 @@ describe('overrideCvValidationAndResubmit', () => {
       permission: PERMISSIONS.WRITE_CAMPAIGNS,
     })
     expect(mockOverrideCvValidation).not.toHaveBeenCalled()
-    expect(mockRetry).not.toHaveBeenCalled()
+    expect(mockResubmit).not.toHaveBeenCalled()
   })
 
-  it('overrides, then retries the newest FAILED compliance_setup run', async () => {
+  it('overrides, then queues a resubmit for the campaign', async () => {
     const result = await overrideCvValidationAndResubmit(7)
 
     expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
-    expect(mockRunsList).toHaveBeenCalledWith({
-      organizationSlug: 'campaign-7',
-      experimentType: 'compliance_setup',
-      status: 'FAILED',
-      limit: 1,
-      offset: 0,
-    })
-    expect(mockRetry).toHaveBeenCalledWith('run_failed')
-    expect(result).toEqual({ retriedRunId: 'run_new', retryError: null })
+    expect(mockResubmit).toHaveBeenCalledWith(7)
+    expect(result).toEqual({ retriedRunId: 'native-run', retryError: null })
     // The hold must be cleared before the run re-walks the gate, or the
-    // retried run holds again on the same stored failure.
+    // resubmitted run holds again on the same stored failure.
     expect(mockOverrideCvValidation.mock.invocationCallOrder[0]).toBeLessThan(
-      mockRetry.mock.invocationCallOrder[0]
+      mockResubmit.mock.invocationCallOrder[0]
     )
   })
 
-  it('returns a null run id and skips the retry when no FAILED run exists', async () => {
-    mockRunsList.mockResolvedValue({
-      data: [],
-      meta: { total: 0, offset: 0, limit: 1 },
-    })
+  it('does not mistake an old API response with a filing ID for a run', async () => {
+    mockResubmit.mockResolvedValue({ tcrComplianceId: 'filing-only' })
 
     const result = await overrideCvValidationAndResubmit(7)
 
-    expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
-    expect(mockRetry).not.toHaveBeenCalled()
-    expect(result).toEqual({ retriedRunId: null, retryError: null })
+    expect(result).toEqual({
+      retriedRunId: null,
+      retryError: 'No run was confirmed. Check the compliance run list.',
+    })
   })
 
-  it('reports a retry failure without masking the committed override', async () => {
-    mockRetry.mockRejectedValue(new Error('No dispatch queue configured'))
+  it('reports a resubmit failure without masking the committed override', async () => {
+    mockResubmit.mockRejectedValue(new Error('No compliance record'))
 
     const result = await overrideCvValidationAndResubmit(7)
 
     expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
     expect(result).toEqual({
       retriedRunId: null,
-      retryError: 'No dispatch queue configured',
+      retryError: 'No compliance record',
     })
   })
 
-  it('propagates an override failure without retrying', async () => {
+  it('propagates an override failure without resubmitting', async () => {
     mockOverrideCvValidation.mockRejectedValue(new Error('SDK error'))
 
     await expect(overrideCvValidationAndResubmit(7)).rejects.toThrow(
       'SDK error'
     )
-    expect(mockRetry).not.toHaveBeenCalled()
+    expect(mockResubmit).not.toHaveBeenCalled()
   })
 })

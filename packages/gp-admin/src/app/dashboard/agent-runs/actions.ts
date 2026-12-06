@@ -1,6 +1,9 @@
 'use server'
 
 import { auth } from '@clerk/nextjs/server'
+import { ResubmitComplianceOutputSchema } from '@goodparty_org/contracts'
+import { extractApiErrorMessage } from '@/lib/utils/sdkError'
+import { SdkError } from '@/shared/gpApi'
 import { PERMISSIONS } from '@/lib/permissions'
 import { gpAction } from '@/shared/util/gpClient.util'
 import {
@@ -25,13 +28,28 @@ export const searchAgentRuns = async (
   })
 }
 
-export const retryAgentRun = async (runId: string): Promise<string> => {
+export const retryComplianceRun = async (campaignId: number, runId: string) => {
   const { has } = await auth()
-  if (!has({ permission: PERMISSIONS.WRITE_AGENT_RUNS })) {
-    throw new Error('Missing write_agent_runs permission')
+  if (!has?.({ permission: PERMISSIONS.WRITE_AGENT_RUNS })) {
+    return { error: 'Missing write_agent_runs permission' }
   }
-  return gpAction(async (client) => {
-    const run = await client.adminAgentRuns.retry(runId)
-    return run.runId
-  })
+  try {
+    const result = ResubmitComplianceOutputSchema.safeParse(
+      await gpAction((client) =>
+        client.campaigns.retryComplianceRun(campaignId, runId)
+      )
+    )
+    return result.success
+      ? { runId: result.data.runId }
+      : { error: 'No run was confirmed. Check the compliance run list.' }
+  } catch (error) {
+    return {
+      error:
+        error instanceof SdkError
+          ? extractApiErrorMessage(error, 'Failed to retry compliance run')
+          : error instanceof Error
+            ? error.message
+            : 'Failed to retry compliance run',
+    }
+  }
 }
