@@ -1019,8 +1019,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaignId: number,
     organizationSlug: string,
   ): Promise<RaceOpponentCollectionStatus> {
-    // The latest collection run from EITHER engine, so a revert that flips the
-    // dispatch switch back still sees the runs the other engine wrote.
+    // The latest collection run. GP-API's `agent_run` is the only table a run
+    // lives in, so there is no second engine's row to reconcile.
     const run = await latestChainRun(
       this.client,
       RACE_OPPONENT_COLLECTION,
@@ -1035,10 +1035,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
           run.createdAt,
         )
       }
-      // `awaiting_resume` on a legacy `experiment_run` row is still live work;
-      // `superseded` is not, and can never land, so re-dispatching is what
-      // recovers it. Neither one is 'completed', so both fall to the default
-      // unless they settled as failed.
+      // A superseded run can never land, so re-dispatching is what recovers
+      // it. It is not 'completed', so it falls to the default unless it settled
+      // as failed.
       return run.status === 'failed' ? 'failed' : 'running'
     }
 

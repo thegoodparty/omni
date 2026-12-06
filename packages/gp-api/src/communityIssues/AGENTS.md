@@ -57,7 +57,7 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   email ends with `@goodparty.org`. Same in-flight gating as the cohort path. Backs the staff-only buttons on the Serve Community Issues page.
 - `POST /seed` — `@UseElectedOffice()`; deterministic test seeding for the
   caller's own org. Persists issues through the real `upsertFromArtifact` path
-  (one COMPLETED `ExperimentRun` + artifact per list) plus optional related
+  (one COMPLETED `AgentRun` + artifact per list) plus optional related
   `MeetingBriefing` links — no S3 / SQS / agent run. **Disabled on qa/prod**
   (`OTEL_SERVICE_ENVIRONMENT`), so it's reachable only on local/test/preview/dev.
   Exists for the gp-webapp Community Issues e2e suite, which runs against the

@@ -255,10 +255,11 @@ overview: `docs/features/campaign-tracker-v3.md`.
 - **The catalog is in the prompt, not an attachment.** There is no attachment
   channel here, so the agent's prompt carries the filtered menu inline
   (`campaignTrackerTasksAgent/campaignTrackerTasks.prompt.ts`, built from
-  `CAMPAIGN_TASK_CATALOG`). The generator filters to `type === 'dynamic'`
-  **and** excludes text/robocall (the outreach is deterministic); see
-  `scripts/generate-tracker-catalog.ts`. Prior tasks come back to the agent via
-  the tracker-tasks tool. The registry holds it as `campaign_tracker_tasks`
+  `CAMPAIGN_TASK_CATALOG` in
+  `contracts/src/campaigns/CampaignTaskCatalog.data.ts`). The prompt filters to
+  `type === 'dynamic'` **and** excludes text/robocall (the outreach is
+  deterministic). Prior tasks come back to the agent via the tracker-tasks
+  tool. The registry holds it as `campaign_tracker_tasks`
   (`campaignTrackerTasksAgent/campaignTrackerTasks.agent.ts`).
 - **The dispatch resolves `AgentsService` loosely, and the input schema takes
   any election date.** `CampaignTrackerTasksService` is provided in

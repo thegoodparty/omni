@@ -194,11 +194,11 @@ export = async () => {
       ? 'robocall-audio-dev'
       : createRobocallAudioBucket({ environment }).bucket.bucket
 
-  // Private bucket for user-supplied inputs to agent experiment runs (first
-  // use: agenda packets uploaded from /briefings). Browser PUTs via presigned
-  // URL; the broker reads on the runner's behalf via /inputs/read. Created
-  // and owned by gp-ai Terraform (modules/agent-run-inputs); gp-api
-  // references by name only. Preview environments share the dev bucket.
+  // Private bucket for user-supplied inputs to agent runs (first use: agenda
+  // packets uploaded from /briefings). Browser PUTs via presigned URL;
+  // gp-api's readAgenda tool reads it back. Created and owned by gp-ai
+  // Terraform (modules/agent-run-inputs); gp-api references by name only.
+  // Preview environments share the dev bucket.
   const agentRunInputsBucketName = `gp-agent-run-inputs-${
     environment === 'preview' ? 'dev' : environment
   }`

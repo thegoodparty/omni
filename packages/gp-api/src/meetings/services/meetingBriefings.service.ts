@@ -1339,10 +1339,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     // above). Without this, calling the on-demand path repeatedly while a
     // cron-dispatched run is still processing would double-dispatch.
     //
-    // Both engines' tables answer, not the switch's. A gate that reads one
-    // table cannot see a run the other engine stored, so a revert would find
-    // nothing and dispatch a duplicate paid run
-    // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+    // `agent_run` is the only table a run lives in, so the gate reads it alone
+    // (docs/adr/2026-12-05-the-pmf-engine-is-retired.md).
     const inFlightRun = await this.findInFlightBriefingRun(eo.organizationSlug)
     if (inFlightRun) {
       return {
