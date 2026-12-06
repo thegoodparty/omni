@@ -144,10 +144,12 @@ const UNRESOLVED_FILING_STATUSES: TcrComplianceStatus[] = [
 const complianceDispatchRefusal = (
   campaign: Campaign,
   record: TcrCompliance,
+  allowOwnRejection = false,
 ) =>
   !campaign.isPro
     ? 'This campaign is not Pro. Complete payment before starting compliance.'
-    : record.status !== null &&
+    : !allowOwnRejection &&
+        record.status !== null &&
         UNRESOLVED_FILING_STATUSES.includes(record.status)
       ? 'This campaign has an unresolved CampaignVerify rejection or filing ' +
         'error. Correct the data and follow recover-rejected-10dlc-compliance ' +
@@ -173,7 +175,7 @@ type ComplianceSetupDispatchTarget = {
   candidateLastName: string
   electionDate: string
   claimTimestamp: Date
-}
+} & ({ source: 'kickoff'; kickoffSentAt: Date | null } | { source: 'staff' })
 
 export type ComplianceSetupRunRef = {
   runId: string
@@ -933,8 +935,36 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   }
 
   async resubmitAgenticCompliance(campaignId: number, retryRunId?: string) {
+    if (retryRunId !== undefined) {
+      const run = await this.client.agentRun.findUnique({
+        where: { id: retryRunId },
+        select: { agentName: true, status: true },
+      })
+      if (!run) {
+        const historical = await this.client.experimentRun.findUnique({
+          where: { runId: retryRunId },
+          select: { runId: true },
+        })
+        if (!historical) {
+          throw new NotFoundException(
+            `No agent run found with id ${retryRunId}`,
+          )
+        }
+      }
+      if (
+        run?.agentName !== COMPLIANCE_SETUP_EXPERIMENT_TYPE ||
+        run.status !== AgentRunStatus.failed
+      ) {
+        throw new ConflictException(
+          'Only failed native compliance runs can be retried here.',
+        )
+      }
+    }
     const record = await this.fetchByCampaignId(campaignId)
     if (!record) {
+      if (retryRunId !== undefined) {
+        throw new ConflictException('The compliance filing has been replaced.')
+      }
       throw new NotFoundException(
         `TCR Compliance record not found for campaignId=${campaignId}`,
       )
@@ -951,11 +981,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return { status: 'queued' as const, runId: dispatch.runId }
   }
 
-  async assertComplianceRunEligible(input: {
-    campaignId: number
-    tcrComplianceId: string
-    organizationSlug: string
-  }): Promise<void> {
+  async assertComplianceRunEligible(
+    input: {
+      campaignId: number
+      tcrComplianceId: string
+      organizationSlug: string
+    },
+    { runId, phase }: { runId: string; phase: 'before' | 'after' },
+  ): Promise<void> {
     const record = await this.model.findUnique({
       where: { id: input.tcrComplianceId },
       include: { campaign: true },
@@ -967,7 +1000,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     ) {
       throw new ConflictException('The compliance filing has been replaced.')
     }
-    const refusal = complianceDispatchRefusal(record.campaign, record)
+    const refusal = complianceDispatchRefusal(
+      record.campaign,
+      record,
+      phase === 'after' && record.agenticRunId === runId,
+    )
     if (refusal) throw new ConflictException(refusal)
   }
 
@@ -2297,6 +2334,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const refusal = complianceDispatchRefusal(campaign, record)
     if (refusal) {
       if (staff) throw new ConflictException(refusal)
+      if (!campaign.isPro && record.kickoffSentAt) {
+        await this.clearUnpaidKickoff({
+          id: tcrComplianceId,
+          agenticRunId: record.agenticRunId,
+          kickoffSentAt: record.kickoffSentAt,
+        })
+      }
       this.logger.info({ campaignId, tcrComplianceId }, refusal)
       return null
     }
@@ -2658,6 +2702,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       candidateLastName,
       electionDate,
       claimTimestamp,
+      source: 'kickoff',
+      kickoffSentAt: record.kickoffSentAt,
     })
 
     if (!dispatch) {
@@ -2774,6 +2820,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         candidateLastName,
         electionDate,
         claimTimestamp,
+        source: 'staff',
       })
       return dispatch
     } finally {
@@ -2783,6 +2830,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         })
       }
     }
+  }
+
+  private async clearUnpaidKickoff(
+    where: Prisma.TcrComplianceWhereInput,
+    tx?: Prisma.TransactionClient,
+  ) {
+    await (tx?.tcrCompliance ?? this.model).updateMany({
+      where: {
+        ...where,
+        status: TcrComplianceStatus.submitted,
+        peerlyIdentityId: null,
+        internalTestingAt: null,
+      },
+      data: { kickoffSentAt: null },
+    })
   }
 
   // Dispatches one run. Returns null when nothing was dispatched and the caller
@@ -2836,12 +2898,34 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             id: tcrComplianceId,
             agenticDispatchAttemptedAt: claimTimestamp,
             campaign: { isPro: true },
-            status: { notIn: UNRESOLVED_FILING_STATUSES },
             internalTestingAt: null,
+            ...(target.source === 'staff'
+              ? {
+                  status: TcrComplianceStatus.submitted,
+                  peerlyIdentityId: null,
+                  OR: [
+                    { cvValidationFailedAt: null },
+                    { cvValidationOverriddenAt: { not: null } },
+                  ],
+                }
+              : { status: { notIn: UNRESOLVED_FILING_STATUSES } }),
           },
           data: { agenticDispatchAttemptedAt: claimTimestamp },
         })
-        if (held.count === 0) return null
+        if (held.count === 0) {
+          if (target.source === 'kickoff' && target.kickoffSentAt) {
+            await this.clearUnpaidKickoff(
+              {
+                id: tcrComplianceId,
+                agenticDispatchAttemptedAt: claimTimestamp,
+                kickoffSentAt: target.kickoffSentAt,
+                campaign: { isPro: false },
+              },
+              tx,
+            )
+          }
+          return null
+        }
         const { runId } = await agents.run(
           COMPLIANCE_SETUP_EXPERIMENT_TYPE,
           input,

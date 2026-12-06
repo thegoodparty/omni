@@ -90,12 +90,14 @@ checkbox or Test mode), not a real registration, and it never reaches `rejected`
 ### Finding the rejection reason
 
 There is **no rejection-reason column**, and `ComplianceStateOutput` carries no
-`rejection_reason` field. Read it from one of:
+`rejection_reason` field. For a synchronous rejection, look for `rejection_reason`
+on the `ComplianceRejected` Segment event (`rejection_source: cv_submit`) or the
+`bot-10dlc-compliance` Slack alert for the failed Peerly request.
 
-- the `ComplianceRejected` Segment event (`rejection_reason`, `rejection_source`) —
-  the authoritative record of _why_;
-- the `bot-10dlc-compliance` Slack alert fired at submit time;
-- the FAILED run's artifact blocker `detail` in gp-admin.
+A late `cv_status_check` event identifies the Peerly identity, not the reason.
+Ask Peerly using that identity. For `status = 'error'`, look up the kickoff logs
+by `campaignId` and `tcrComplianceId` to identify which pre-submit check failed.
+A failed agent run may have no artifact.
 
 Data-fixable reasons look like: `"FEC filing URLs are not allowed."`, a filing URL
 pointing at `goodparty.org` or the candidate's own campaign site, a committee-name or
@@ -250,9 +252,8 @@ the app.
   clause. A `POST /v1/campaigns/tcr-compliance/admin/:campaignId/clear-rejection`
   (M2M-guarded, enforcing the `peerly_identity_id IS NULL` precondition) is the
   obvious fix and does not exist.
-- **The rejection reason isn't stored anywhere queryable.** Step 0 sends you to
-  Segment, Slack, and the run artifact to answer "why was this rejected", which makes
-  the data-fixable-versus-terminal call slower than it should be.
+- **The filing row does not store the rejection reason.** Use the sources in
+  Step 0 to diagnose it.
 
 ## Related
 

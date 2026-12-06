@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common'
+import type { ModuleRef } from '@nestjs/core'
 import {
   AgentRun,
   AgentRunStatus,
@@ -112,7 +113,10 @@ describe('AdminAgentRunsService', () => {
       },
       agentMessage: { findMany: vi.fn().mockResolvedValue([]) },
     }
-    service = new AdminAgentRunsService(s3 as unknown as S3Service)
+    service = new AdminAgentRunsService(
+      s3 as unknown as S3Service,
+      {} as ModuleRef,
+    )
     Object.defineProperty(service, 'model', {
       get: () => mockModel,
       configurable: true,

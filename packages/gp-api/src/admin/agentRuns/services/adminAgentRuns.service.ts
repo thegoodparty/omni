@@ -1,5 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
-import { ExperimentRun, Prisma } from '../../../generated/prisma'
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common'
+import { ModuleRef } from '@nestjs/core'
+import {
+  AgentRunStatus,
+  ExperimentRun,
+  ExperimentRunStatus,
+  Prisma,
+} from '../../../generated/prisma'
 import {
   AgentRunCandidateSummary,
   AgentRunListItem,
@@ -77,13 +87,14 @@ const transcriptOf = (messages: { role: string; parts: unknown }[]): string =>
     })
     .join('\n\n')
 
-// The retired engine's runs, read-only. This surface is staff history: it starts
-// nothing, and a retry would re-dispatch work no engine is listening for.
 @Injectable()
 export class AdminAgentRunsService extends createPrismaBase(
   MODELS.ExperimentRun,
 ) {
-  constructor(private readonly s3: S3Service) {
+  constructor(
+    private readonly s3: S3Service,
+    private readonly moduleRef: ModuleRef,
+  ) {
     super()
   }
 
@@ -162,6 +173,63 @@ export class AdminAgentRunsService extends createPrismaBase(
       ),
       meta: { total: total + agentTotal, offset, limit },
     }
+  }
+
+  async retry(runId: string): Promise<ExperimentRun> {
+    const native = await this.client.agentRun.findUnique({
+      where: { id: runId },
+    })
+    const historical = native
+      ? null
+      : await this.model.findUnique({ where: { runId } })
+    if (!native && !historical) {
+      throw new NotFoundException(`no agent run found with id "${runId}"`)
+    }
+    const retryable = native
+      ? native.agentName === COMPLIANCE_SETUP_AGENT &&
+        native.status === AgentRunStatus.failed
+      : historical?.experimentType === COMPLIANCE_SETUP_AGENT &&
+        historical.status === ExperimentRunStatus.FAILED
+    if (!retryable) {
+      throw new ConflictException('Only failed compliance runs can be retried.')
+    }
+
+    const params = native?.input ?? historical?.params
+    const campaignId = isJsonObject(params)
+      ? native
+        ? params['campaignId']
+        : (params['campaign_id'] ?? params['campaignId'])
+      : null
+    if (typeof campaignId !== 'number' || !Number.isSafeInteger(campaignId)) {
+      throw new ConflictException('The run does not name a campaign.')
+    }
+    if (historical) {
+      const campaign = await this.client.campaign.findUnique({
+        where: {
+          id: campaignId,
+          organizationSlug: historical.organizationSlug,
+        },
+        select: { id: true },
+      })
+      if (!campaign) {
+        throw new ConflictException('The run no longer belongs to a campaign.')
+      }
+    }
+
+    const { CampaignTcrComplianceService } =
+      await import('@/campaigns/tcrCompliance/services/campaignTcrCompliance.service.js')
+    const compliance = this.moduleRef.get(CampaignTcrComplianceService, {
+      strict: false,
+    })
+    const queued = await compliance.resubmitAgenticCompliance(
+      campaignId,
+      native?.id,
+    )
+    return toExperimentRun(
+      await this.client.agentRun.findUniqueOrThrow({
+        where: { id: queued.runId },
+      }),
+    )
   }
 
   async detail(runId: string): Promise<{

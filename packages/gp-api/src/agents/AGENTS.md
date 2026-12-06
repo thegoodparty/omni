@@ -77,6 +77,9 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   exception after schema validation: a packet-grounded briefing can publish if
   it discloses the omission and carries no structured modeled evidence. See
   [Meetings](../meetings/AGENTS.md#modeled-sentiment-in-native-briefings).
+- `validateRun` receives the `runId` and `phase`: `before` entering the model
+  loop, then `after` before saving output. A resumed attempt with a stored
+  artifact validates in the `after` phase before delivering that artifact.
 - `onArtifact` saves the validated output where the product reads it. It
   can run twice for one run (a crash after it, before the run is marked
   complete), so make it an upsert. It also runs BEFORE the run is marked
@@ -303,9 +306,10 @@ and `createdBefore`, paginated with `limit`/`offset`; duration is derived from
 returns the run plus its `AgentMessage` rows in `index` order, each with its
 `parts` and, on assistant rows, the model and its four token counts. There is
 no retry: re-running an agent from here would bypass the dispatcher's gates.
-`admin/agent-runs` next door is the retired engine's read-only `ExperimentRun`
-history and does not read this table. The shapes are in contracts
-`backgroundAgentRuns/`.
+`admin/agent-runs` next door reads both native compliance runs and retired
+`ExperimentRun` history, normalizing them to the historical shape. Its M2M
+retry is a compatibility wrapper for the native compliance dispatcher. The
+background-agent surface's shapes are in contracts `backgroundAgentRuns/`.
 
 ## The judge's run routes
 

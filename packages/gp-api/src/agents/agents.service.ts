@@ -129,7 +129,11 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         },
       })
       const input = definition.input.parse(run.input)
-      await definition.validateRun?.(input, context)
+      const validation = { ...context, runId: run.id }
+      await definition.validateRun?.(input, {
+        ...validation,
+        phase: run.artifact === null ? 'before' : 'after',
+      })
       const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
@@ -158,7 +162,10 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                     abortSignal: timedOut.signal,
                   },
                 )
-                await definition.validateRun?.(input, context)
+                await definition.validateRun?.(input, {
+                  ...validation,
+                  phase: 'after',
+                })
                 timedOut.signal.throwIfAborted()
                 // Inside the span and before onArtifact, so a task that dies
                 // in between finds it here and does not redo the loop.

@@ -39,10 +39,24 @@ non-filing blocker (such as DNS), staff can POST
 `/v1/campaigns/tcr-compliance/admin/:campaignId/agent-runs/:runId/retry` for the
 latest failed native run of the current filing. Both use `AdminOrM2MGuard` and
 return HTTP 201 with `{ status: 'queued', runId }` only when the native run, job,
-and filing pointer commit. A 409 queues nothing and explains what to do next.
-A recent claim can block a failed run for up to 5 minutes; check for an active
-run before trying again. Unpaid campaigns and unresolved `rejected` or `error`
-filings are blocked both at dispatch and before the worker calls the model.
+and filing pointer commit. A nonexistent run ID returns 404; a non-retryable
+run returns 409. The enqueue transaction rechecks that the filing is submitted,
+has no Peerly identity, and has no unresolved CV validation hold. A recent claim
+can block a failed run for up to 5 minutes; check for an active run before trying
+again.
+
+During rollout, the M2M `POST /v1/admin/agent-runs/:runId/retry` returns the
+new native run in `ExperimentRun` shape. It uses the same retry path for native
+runs, and the resubmit path for failed historical PMF compliance runs. It never
+starts PMF work.
+
+Unpaid campaigns and unresolved `rejected` or `error` filings are blocked both
+at dispatch and before the worker calls the model. A non-staff kickoff skipped
+because Pro lapsed clears its `kickoffSentAt` on an unsubmitted filing so payment
+or the sweep can pick it up when Pro is restored. After the model loop, the run
+that owns the filing can preserve its rejection artifact even if the filing just
+moved to `rejected` or `error`. This does not let the model restart or skip the
+replaced-filing check.
 
 ## The key correctness change: dispatch decoupled from submission
 
@@ -693,18 +707,14 @@ is load-bearing — read this before touching a rejected record.
 | Layer                                                  | Treats `rejected` as | Where                                                           |
 | ------------------------------------------------------ | -------------------- | --------------------------------------------------------------- |
 | `createAgentic`                                        | retryable            | `error`/`rejected` → delete + recreate the row                  |
-| Admin retry (`POST /v1/admin/agent-runs/:runId/retry`) | retryable            | queues a real run, 201, costs money                             |
-| The `compliance_setup` agent                           | terminal             | `instruction.md` Step 1 — refuses to resubmit at `tcr_rejected` |
+| Staff resubmit and retry                               | terminal             | refuses to queue until the status is cleared                     |
+| The `compliance_setup` agent                           | terminal             | refuses to start at `tcr_rejected`                               |
 
 The agent is right to refuse: resubmitting an uncorrected record just re-fails and
 spams CampaignVerify. But the record is not necessarily dead — the **operator**
 recovery path is to correct the data and then clear the rejection. Until the
-rejection is cleared there is nothing for a retry to do, so **the admin retry
-endpoint refuses with 409 while the derived stage is `tcr_rejected`**
-(`AdminAgentRunsService.retry`). It keys on the stage, not `status === 'rejected'`,
-so `error` is covered too. Before that guard the retry silently succeeded, queued a
-real run, and billed for it (~$0.43 on campaign 325819, Aug 2026) — the run read the
-state, wrote `stage: "failed"`, and exited indistinguishably from a real failure.
+rejection is cleared there is nothing for a retry to do, so **staff resubmit and
+retry refuse with 409 while the filing has status `rejected` or `error`**.
 
 **Correcting the data is not sufficient.** `deriveComplianceStage` maps both
 `rejected` and `error` to `tcr_rejected` _before_ any domain/website check, and
@@ -723,9 +733,11 @@ All three currently-`rejected` prod rows (Aug 2026) are the second kind. The
 incident that produced this section (campaign 325819) was the first.
 
 **The rejection reason is not on the record.** There is no reason column and
-`ComplianceStateOutput` carries no `rejection_reason`. Read it from the
-`ComplianceRejected` Segment event, the `bot-10dlc-compliance` Slack alert, or the
-FAILED run's blocker `detail`.
+`ComplianceStateOutput` carries no `rejection_reason`. For synchronous failures,
+read it from the `ComplianceRejected` Segment event (`cv_submit`) or the
+`bot-10dlc-compliance` Slack alert. For a late `cv_status_check` rejection, ask
+Peerly using the identity. For kickoff errors, use the kickoff logs; a failed
+run may have no artifact.
 
 **`peerlyCvStatus` reads null while `rejected`.** The CV status scan only
 covers `submitted`/`pending`, and `resolvePeerlyCvState` only fires `retrieve_cv` at
