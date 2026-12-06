@@ -257,10 +257,12 @@ jobs:
           api-base: ${{ steps.ctx.outputs.api_base }}
 
       - name: Save Next build cache
+        # The cache is ~800MB, so only main writes it. PR runs restore the
+        # shared entry and save their own only until main has seeded one.
         if: >-
           success()
           && steps.next-cache.outputs.cache-hit != 'true'
-          && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')
+          && github.ref == 'refs/heads/main'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: packages/gp-webapp/.next/cache
