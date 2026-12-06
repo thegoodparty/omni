@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
+import { AgentsService } from '@/agents/agents.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import {
   AgentRunStatus,
@@ -348,32 +349,51 @@ describe('meeting_schedule on gp-api agents', () => {
     ).toBe(0)
   })
 
-  it('started no run the second time a schedule already exists for the org', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
-    // Automation on, so the duplicate-run guard is the only thing between this
-    // hook and a second run.
-    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
-    await service.prisma.agentRun.create({
-      data: {
-        agentName: 'meeting_schedule',
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.completed,
-        manifest: {},
-        shapeHash: 'a-shape',
-        input: { organizationSlug: orgSlug },
-      },
-    })
+  it.each([
+    { status: AgentRunStatus.queued, artifact: undefined, dispatch: false },
+    { status: AgentRunStatus.running, artifact: undefined, dispatch: false },
+    { status: AgentRunStatus.completed, artifact: FOUND, dispatch: false },
+    {
+      status: AgentRunStatus.completed,
+      artifact: { status: 'not_found' },
+      dispatch: false,
+    },
+    {
+      status: AgentRunStatus.completed,
+      artifact: { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' },
+      dispatch: true,
+    },
+    { status: AgentRunStatus.completed, artifact: undefined, dispatch: true },
+  ])(
+    'dispatches=$dispatch on office-create retry with a $status native run and artifact $artifact',
+    async ({ status, artifact, dispatch }) => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+      // Automation on, so the duplicate-run guard is the only thing between
+      // this hook and a second run.
+      vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+      await service.prisma.agentRun.create({
+        data: {
+          agentName: 'meeting_schedule',
+          organizationSlug: orgSlug,
+          status,
+          artifact,
+          manifest: {},
+          shapeHash: 'a-shape',
+          input: { organizationSlug: orgSlug },
+        },
+      })
+      const run = vi
+        .spyOn(service.app.get(AgentsService), 'run')
+        .mockResolvedValue({ runId: 'rediscovery' })
+      spies.push(run)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onElectedOfficeCreated(electedOffice)
+      await service.app
+        .get(MeetingBriefingsService)
+        .onElectedOfficeCreated(electedOffice)
 
-    expect(
-      await service.prisma.agentRun.count({
-        where: { organizationSlug: orgSlug },
-      }),
-    ).toBe(1)
-  })
+      expect(run).toHaveBeenCalledTimes(dispatch ? 1 : 0)
+    },
+  )
 
   it('starts no run for an organization in test mode', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
@@ -432,6 +452,7 @@ describe('the stored schedule shape', () => {
     for (const broken of [
       { ...FOUND, rrule: '' },
       { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
       { ...FOUND, timezone: 'Mars/Olympus_Mons' },

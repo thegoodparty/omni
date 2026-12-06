@@ -48,7 +48,7 @@ export class BriefingSeedService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(body.meetingDate),
         },
       },
-      select: { experimentRunId: true },
+      select: { experimentRunId: true, agentRunId: true, artifactKey: true },
     })
 
     // Recycle only a run this endpoint created — matched on the seed's own
@@ -58,15 +58,18 @@ export class BriefingSeedService extends createPrismaBase(
     // reusing whatever run is attached would overwrite a REAL agent run's
     // artifact pointer with the seed's, orphaning the real artifact in S3 and
     // serving dummy data for that briefing from then on.
-    const priorSeedRun = existing?.experimentRunId
-      ? await this.client.experimentRun.findFirst({
-          where: { runId: existing.experimentRunId, artifactKey },
-          select: { runId: true },
-        })
-      : null
+    const isLegacySeed =
+      existing?.agentRunId === null && existing.artifactKey === artifactKey
+    const priorSeedRun =
+      existing?.agentRunId === null && existing.experimentRunId
+        ? await this.client.experimentRun.findFirst({
+            where: { runId: existing.experimentRunId, artifactKey },
+            select: { runId: true },
+          })
+        : null
 
-    // An existing row whose run is not one of ours belongs to a real agent
-    // briefing, and the recycling guard above only keeps the seed off that
+    // A row without one of our runs or our deterministic key belongs to
+    // another writer. The recycling guard above only keeps the seed off that
     // run's own row — it does nothing about the briefing row, which the update
     // branch below would repoint wholesale (experimentRunId, both pointer
     // columns, the JSONB cache). That strands the agent's artifact in S3, since
@@ -100,7 +103,7 @@ export class BriefingSeedService extends createPrismaBase(
     // date in that service exists to prevent. One (office, date) can only
     // carry one seed's artifact, so the collision has to surface as an error;
     // e2e suites avoid it by using distinct meeting dates.
-    if (existing && !priorSeedRun) {
+    if (existing && !priorSeedRun && !isLegacySeed) {
       throw new ConflictException(
         'A briefing already exists for this meeting date and was not created by this endpoint',
       )
