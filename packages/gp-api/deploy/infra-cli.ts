@@ -279,12 +279,11 @@ yargs(hideBin(process.argv))
       }
       if (process.env.CI) {
         // A preview stack is throwaway, so the plan-then-apply pass `up`
-        // runs by default only cost it ~15s of a second program run. Its
-        // resources are only ever changed by this workflow, so refreshing
-        // them from AWS first is also wasted time. dev and prod keep both.
+        // runs by default only cost it ~15s of a second program run. dev and
+        // prod keep it.
         run(
           argv.environment === 'preview'
-            ? 'pulumi up --diff --yes --skip-preview --refresh=false'
+            ? 'pulumi up --diff --yes --skip-preview'
             : 'pulumi up --diff --yes',
         )
       } else {
