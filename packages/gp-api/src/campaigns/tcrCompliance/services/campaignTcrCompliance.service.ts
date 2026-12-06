@@ -3030,6 +3030,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           tcrComplianceId,
           claimTimestamp,
         )
+      } else if (
+        (isPrismaError(err, 'P2002') &&
+          err.meta?.modelName === 'AgentRun' &&
+          err.meta.target === null) ||
+        (err instanceof Error &&
+          err.message.includes('Peerly submission is in progress'))
+      ) {
+        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
       }
       throw err
     }

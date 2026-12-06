@@ -168,10 +168,11 @@ Both a delayed native continuation and a manifest-change replacement move
 `agenticRunId` to the new native run in the same transaction that queues it.
 The current owner can still record an artifact if its work caused a rejection
 or validation hold. The compatibility triggers also transfer ownership for
-old native writers and PMF resumes. A failed run reopens kickoff on an unpaid
-filing only while that run still owns it. A candidate retake still checks both
-run tables for active work or a newer completion. On PMF, `AWAITING_RESUME`
-is active because the resume sweep owns it.
+old native writers and PMF resumes. A legacy PMF resume can only advance a Pro
+filing whose current owner is its parked predecessor. A failed run reopens
+kickoff on an unpaid filing only while that run still owns it. A candidate
+retake still checks both run tables for active work or a newer completion. On
+PMF, `AWAITING_RESUME` is active because the resume sweep owns it.
 
 ## Staff recovery
 
@@ -184,8 +185,10 @@ history and responds with the old run shape; it calls native recovery, not
 PMF dispatch. Staff recovery and automatic kickoff share the dispatch claim
 and check for live work on both engines. Staff recovery returns 409 if Peerly
 is already submitting the filing; wait for the submission or for its
-five-minute claim to expire. See
-`packages/runbooks/books/recover-rejected-10dlc-compliance.md`.
+five-minute claim to expire. The DB guard raises a unique violation so old
+staff routes also return 409. Native staff dispatch translates the
+constraintless insert conflict to the Peerly message.
+See `packages/runbooks/books/recover-rejected-10dlc-compliance.md`.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
