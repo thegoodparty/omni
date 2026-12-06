@@ -53,10 +53,11 @@ mark the run's dispatch generation as compat. The bypass does not disable the
 run outcome triggers or the Pro and Peerly compliance gates. A PMF compliance
 resume can move ownership only from the filing's current parked run. An
 unlinked filing stays unlinked. Compat passes the exact predecessor in
-transaction-local `app.compat_resume_predecessor`. Agenda publication is
-reconciled for both engines, using submission identity for native runs that
-carry one. Replacing the submission clears publication; FK unlinking alone
-preserves it.
+transaction-local `app.compat_resume_predecessor`. Legacy resumes instead
+must copy the predecessor's params (except `trigger`) after clearing its
+resume schedule to claim it. Agenda publication is reconciled for both engines,
+using submission identity for native runs that carry one. Replacing the
+submission clears publication; FK unlinking alone preserves it.
 
 Before a later migration drops `experiment_run`, remove or narrow the runtime
 compatibility dispatch and compliance triggers that read it. Drop

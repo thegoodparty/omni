@@ -259,7 +259,8 @@ BEGIN
     ASSERT (SELECT "kickoff_sent_at" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = test_time;
 
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "resume_attempts", "created_at", "updated_at")
-    VALUES ('compat-legacy-kickoff', org, 'compliance_setup', 'AWAITING_RESUME', jsonb_build_object('campaign_id', campaign_id), 0, test_time, test_time);
+    VALUES ('compat-legacy-kickoff', org, 'compliance_setup', 'AWAITING_RESUME',
+        jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'initial'), 0, test_time, test_time);
     BEGIN
         INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
         VALUES ('compat-legacy-unlinked-predecessor', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '1 minute', test_time);
@@ -269,8 +270,9 @@ BEGIN
     END;
     ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-compliance-older';
     UPDATE "tcr_compliance" SET "agentic_run_id" = 'compat-legacy-kickoff' WHERE "id" = 'compat-filing';
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "updated_at")
-    VALUES ('other-parked-run', org, 'compliance_setup', 'AWAITING_RESUME', jsonb_build_object('campaign_id', campaign_id), test_time);
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "resume_attempts", "created_at", "updated_at")
+    VALUES ('other-parked-run', org, 'compliance_setup', 'AWAITING_RESUME',
+        jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'other', 'trigger', 'initial'), 0, test_time, test_time);
     SET LOCAL app.compat_dispatch = 'on';
     SET LOCAL app.compat_resume_predecessor = 'other-parked-run';
     BEGIN
@@ -284,13 +286,34 @@ BEGIN
     SET LOCAL app.compat_dispatch = 'off';
     BEGIN
         INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
-        VALUES ('compat-legacy-wrong-attempt', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 2, test_time + INTERVAL '2 minutes', test_time);
+        VALUES ('compat-legacy-wrong-attempt', org, 'compliance_setup',
+            jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 2, test_time + INTERVAL '2 minutes', test_time);
         RAISE EXCEPTION 'Expected the wrong resume attempt to be rejected';
     EXCEPTION WHEN unique_violation THEN
         ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
     END;
+    BEGIN
+        INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+        VALUES ('compat-legacy-other-resume', org, 'compliance_setup',
+            jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'other', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
+        RAISE EXCEPTION 'Expected a legacy resume with the other parked run''s params to be rejected';
+    EXCEPTION WHEN unique_violation THEN
+        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
+    END;
+    UPDATE "experiment_run" SET "resume_scheduled_for" = test_time WHERE "run_id" = 'compat-legacy-kickoff';
+    BEGIN
+        INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+        VALUES ('compat-legacy-unclaimed-resume', org, 'compliance_setup',
+            jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
+        RAISE EXCEPTION 'Expected a legacy resume without a predecessor claim to be rejected';
+    EXCEPTION WHEN unique_violation THEN
+        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
+    END;
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-legacy-kickoff';
+    UPDATE "experiment_run" SET "resume_scheduled_for" = NULL WHERE "run_id" = 'compat-legacy-kickoff';
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
-    VALUES ('compat-legacy-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '1 minute', test_time);
+    VALUES ('compat-legacy-resume', org, 'compliance_setup',
+        jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
     UPDATE "experiment_run" SET "status" = 'SUPERSEDED' WHERE "run_id" = 'compat-legacy-kickoff';
     ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-legacy-resume';
     UPDATE "campaign" SET "is_pro" = false WHERE "id" = campaign_id;
@@ -327,6 +350,7 @@ BEGIN
         END;
         ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'replacement-filing') = 'replacement-filing-parked';
     END LOOP;
+    UPDATE "experiment_run" SET "resume_scheduled_for" = test_time WHERE "run_id" = 'replacement-filing-parked';
     SET LOCAL app.compat_resume_predecessor = 'replacement-filing-parked';
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
     VALUES ('replacement-filing-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '3 minutes', test_time);
