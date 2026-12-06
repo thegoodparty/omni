@@ -1428,12 +1428,14 @@ describe('CampaignStrategyService', () => {
       for (const delegate of [
         prisma.campaignStrategyOpportunity,
         prisma.campaignStrategyChallenge,
-        prisma.campaignStrategyOpponent,
       ]) {
         expect(delegate.deleteMany).toHaveBeenCalledWith({
           where: { campaignStrategyId: 42 },
         })
       }
+      expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalledWith({
+        where: { campaignStrategyId: 42, generated: true },
+      })
       // The reset is an optimistic claim on the snapshot's race — a
       // concurrent reset that already committed makes it miss.
       expect(prisma.campaignStrategy.updateMany).toHaveBeenNthCalledWith(1, {

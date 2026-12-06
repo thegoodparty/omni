@@ -287,6 +287,7 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
           fullName: 'Stale generated rival',
           partyAffiliation: 'Nonpartisan',
           generated: true,
+          sourceRunId: 'previous-run',
         },
       ],
     })
@@ -307,7 +308,11 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
         generated: false,
         websiteUrl: 'https://manual.example',
       }),
-      expect.objectContaining({ fullName: RIVAL.full_name, generated: true }),
+      expect.objectContaining({
+        fullName: RIVAL.full_name,
+        generated: true,
+        sourceRunId: run.runId,
+      }),
     ])
     const saved = await planOf(campaign.id)
     expect(saved.oppositionPersistedAt).not.toBeNull()
@@ -390,6 +395,47 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
         where: { campaignStrategyId: plan.id },
       }),
     ).toBe(0)
+  })
+
+  it('drops a completion rejected by the compatibility update guard', async () => {
+    const campaign = await seedCampaign()
+    const run = await seedCompletedRun({ dispatchGeneration: 'compat' })
+    const plan = await seedPlan(campaign.id, { oppositionRunId: run.runId })
+    stubArtifact({ opponents: [RIVAL] })
+    await service.prisma.$executeRaw`
+      CREATE FUNCTION force_legacy_publication() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN
+        PERFORM set_config('app.compat_dispatch', 'off', true);
+        RETURN NEW;
+      END; $$
+    `
+    try {
+      await service.prisma.$executeRaw`
+        CREATE TRIGGER aa_force_legacy_publication
+        BEFORE UPDATE OF opposition_persisted_at ON campaign_strategy
+        FOR EACH ROW EXECUTE FUNCTION force_legacy_publication()
+      `
+      await service.app
+        .get(CampaignStrategyService)
+        .onExperimentRunCompleted(run)
+      expect(await planOf(campaign.id)).toMatchObject({
+        oppositionRunId: run.runId,
+        oppositionPersistedAt: null,
+      })
+      expect(
+        await service.prisma.campaignStrategyOpponent.count({
+          where: { campaignStrategyId: plan.id },
+        }),
+      ).toBe(0)
+      expect(
+        await service.prisma.experimentRun.findUniqueOrThrow({
+          where: { runId: run.runId },
+        }),
+      ).toMatchObject({ status: ExperimentRunStatus.COMPLETED })
+    } finally {
+      await service.prisma
+        .$executeRaw`DROP FUNCTION force_legacy_publication() CASCADE`
+    }
   })
 
   it('marks the run FAILED when its artifact is empty', async () => {

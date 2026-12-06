@@ -26,9 +26,10 @@ markers are set; a failed or stuck section re-dispatches on the next poll.
 
 ## Opposition provenance and dispatch ownership
 
-Both writers stamp the run's roster size and mark only their own rows as
-generated (`generated: true`). Story and roster refreshes delete only generated rows,
-and new results never insert a name that a retained row already holds. The
+Both writers stamp the run's roster size and mark their own rows as generated
+with `generated: true` and `sourceRunId`. Race, story, and roster refreshes
+delete only generated rows through transaction-local compatibility settings;
+new results never insert a name that a retained row already holds. The
 deploy backfill uses the linked run and artifact, and the poll can repair an
 older writer's unstamped result before either reset. Missing artifacts and
 ambiguous matches never prove generation.
@@ -38,7 +39,8 @@ the plan row. Polls and the opponent discovery path stand down while it is
 active. Dispatch rechecks the lease and pending section under the row lock
 before queuing and linking a native run; the PMF link rechecks ownership after
 sending to SQS. Results are fenced on the section's linked run under the same
-row lock. See [the generation evidence ADR](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
+row lock. A compatibility guard rejection drops the result without marking the
+run failed. See [the generation evidence ADR](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
 
 ## The engine switch
 

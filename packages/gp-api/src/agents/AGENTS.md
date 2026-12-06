@@ -272,7 +272,8 @@ without the payload. Chat SSE and chat history still use receipts.
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
   row, then sends the job to `agentRunCompat`. The transaction sets
-  `app.compat_dispatch` so the rollout guards only constrain older writers.
+  `app.compat_dispatch` and stamps `dispatchGeneration: 'compat'` so the
+  rollout guards can distinguish older writers and runs.
 - The compat queue keeps new work away from old tasks. Compat tasks still
   drain `agentRun`, capped at 10, and run `agentRunCompat`, capped at 50.
   Both have as many slots per task as their fleet cap. The shared worker

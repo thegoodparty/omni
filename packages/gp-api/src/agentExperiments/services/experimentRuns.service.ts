@@ -24,6 +24,7 @@ export type DispatchPriority = 'HIGH' | 'DEFAULT'
 
 type RunCreationOptions = {
   runId?: string
+  beforeCreate?: (tx: Prisma.TransactionClient) => Promise<void>
   onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
 }
 
@@ -171,12 +172,14 @@ export class ExperimentRunsService extends createPrismaBase(
     const runId = input.runId ?? uuidv7()
     const result = await this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      await input.beforeCreate?.(tx)
       const run = await tx.experimentRun.create({
         data: {
           runId,
           experimentType: input.experimentType,
           organizationSlug: input.organizationSlug,
           status: ExperimentRunStatus.QUEUED,
+          dispatchGeneration: 'compat',
           priority: input.priority ?? 'DEFAULT',
           params: input.params,
           resumeAttempts: input.resumeAttempts ?? 0,
@@ -239,6 +242,7 @@ export class ExperimentRunsService extends createPrismaBase(
   ) {
     return this.createAndEnqueueRun({
       runId: input.runId,
+      beforeCreate: input.beforeCreate,
       onCreated: input.onCreated,
       experimentType: input.type,
       organizationSlug: input.organizationSlug,
