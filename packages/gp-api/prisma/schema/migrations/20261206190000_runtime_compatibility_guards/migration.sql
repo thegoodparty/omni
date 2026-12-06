@@ -47,11 +47,11 @@ BEGIN
 
     IF TG_TABLE_NAME = 'agent_run' THEN
         run_type := NEW."agent_name";
-        dispatch_owner := 'agent:' || NEW."id";
+        dispatch_owner := NEW."id";
         payload := NEW."input";
     ELSE
         run_type := NEW."experiment_type";
-        dispatch_owner := 'pmf:' || NEW."run_id";
+        dispatch_owner := NEW."run_id";
         payload := NEW."params";
     END IF;
 
@@ -162,16 +162,13 @@ LANGUAGE plpgsql AS $$
 DECLARE
     run_type TEXT;
     run_key TEXT;
-    dispatch_owner TEXT;
 BEGIN
     IF TG_TABLE_NAME = 'agent_run' THEN
         run_type := NEW."agent_name";
         run_key := NEW."id";
-        dispatch_owner := 'agent:' || run_key;
     ELSE
         run_type := NEW."experiment_type";
         run_key := NEW."run_id";
-        dispatch_owner := 'pmf:' || run_key;
     END IF;
 
     CASE run_type
@@ -180,18 +177,18 @@ BEGIN
             SET "opposition_regeneration_claimed_at" = NULL, "opposition_dispatch_run_id" = NULL
             FROM "campaign" c
             WHERE c."organization_slug" = NEW."organization_slug" AND c."id" = cs."campaign_id"
-              AND cs."opposition_dispatch_run_id" = dispatch_owner;
+              AND cs."opposition_dispatch_run_id" = run_key;
         WHEN 'opportunities_and_challenges' THEN
             UPDATE "campaign_strategy" cs
             SET "opportunities_regeneration_claimed_at" = NULL, "opportunities_dispatch_run_id" = NULL
             FROM "campaign" c
             WHERE c."organization_slug" = NEW."organization_slug" AND c."id" = cs."campaign_id"
-              AND cs."opportunities_dispatch_run_id" = dispatch_owner;
+              AND cs."opportunities_dispatch_run_id" = run_key;
         WHEN 'race_opponent_collection' THEN
             UPDATE "campaign" c
             SET "race_opponent_collection_claimed_at" = NULL, "race_opponent_collection_run_id" = NULL
             WHERE c."organization_slug" = NEW."organization_slug"
-              AND c."race_opponent_collection_run_id" = dispatch_owner;
+              AND c."race_opponent_collection_run_id" = run_key;
         WHEN 'compliance_setup' THEN
             IF lower(NEW."status"::TEXT) = 'failed' THEN
                 UPDATE "tcr_compliance" t
@@ -224,6 +221,8 @@ CREATE OR REPLACE FUNCTION "sync_runtime_compat_compliance_owner"() RETURNS trig
 LANGUAGE plpgsql AS $$
 DECLARE
     filing_id TEXT;
+    resume_campaign_id TEXT;
+    predecessor_attempt INTEGER;
     prior_run_key TEXT;
     run_key TEXT;
 BEGIN
@@ -233,20 +232,37 @@ BEGIN
     ELSE
         filing_id := COALESCE(NEW."params" ->> 'tcrComplianceId', NEW."params" ->> 'tcr_compliance_id');
         run_key := NEW."run_id";
+        IF filing_id IS NULL AND NEW."resume_attempts" > 0 THEN
+            resume_campaign_id := NEW."params" ->> 'campaign_id';
+            predecessor_attempt := NEW."resume_attempts" - 1;
+        END IF;
     END IF;
 
-    IF filing_id IS NULL THEN
+    IF filing_id IS NULL AND resume_campaign_id IS NULL THEN
         RETURN NEW;
     END IF;
 
     -- Dispatch may already hold the filing row lock before inserting the run.
-    SELECT t."agentic_run_id" INTO prior_run_key
+    SELECT t."id", t."agentic_run_id" INTO filing_id, prior_run_key
     FROM "tcr_compliance" t
     JOIN "campaign" c ON c."id" = t."campaign_id"
-    WHERE t."id" = filing_id AND c."organization_slug" = NEW."organization_slug"
+    WHERE c."organization_slug" = NEW."organization_slug"
+      AND (t."id" = filing_id OR c."id"::TEXT = resume_campaign_id)
     FOR UPDATE OF t;
 
     IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+
+    IF resume_campaign_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM "experiment_run" predecessor
+        WHERE predecessor."organization_slug" = NEW."organization_slug"
+          AND predecessor."experiment_type" = 'compliance_setup'
+          AND predecessor."status" = 'AWAITING_RESUME'
+          AND predecessor."params" ->> 'campaign_id' = resume_campaign_id
+          AND predecessor."resume_attempts" = predecessor_attempt
+          AND predecessor."created_at" <= NEW."created_at"
+    ) THEN
         RETURN NEW;
     END IF;
 

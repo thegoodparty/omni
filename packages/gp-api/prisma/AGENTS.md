@@ -36,9 +36,12 @@ roster deletes; old inserts without `generated` default to generated. Writers
 must set `generated` explicitly and use transaction-local
 `app.allow_manual_opponent_delete = 'on'` for intentional manual deletes.
 It also guards legacy dispatches and stamps terminal lease release, compliance
-ownership, tracker coverage, and agenda publication. Writers may use
-transaction-local `app.compat_dispatch = 'on'` only when they enforce their own
-dispatch checks. The bypass does not disable the run outcome triggers.
+ownership, tracker coverage, and agenda publication. Dispatch leases store the
+exact run ID without an engine prefix. A legacy PMF compliance resume can bind
+the filing by campaign when the matching predecessor is still awaiting resume.
+Writers may use transaction-local `app.compat_dispatch = 'on'` only when they
+enforce their own dispatch checks. The bypass does not disable the run outcome
+triggers.
 
 Before a later migration drops `experiment_run`, remove or narrow the runtime
 compatibility dispatch and compliance triggers that read it, and remove the
