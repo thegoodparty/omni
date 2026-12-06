@@ -79,8 +79,50 @@ export const runDeployBackfills = async ({
     }
 
     await backfillCampaignOpposition(prisma, read)
-    // A pre-compatibility worker can finish after the migration's snapshot.
-    // PMF drop: run this once after draining, before dropping experiment_run.
+    // A pre-compatibility worker can finish after 180100's snapshot.
+    // PMF drop: repeat this after draining, before dropping experiment_run.
+    await prisma.$executeRaw`
+      UPDATE user_agenda_upload upload
+      SET published_at = briefing.updated_at,
+          published_meeting_date = briefing.meeting_date
+      FROM (
+        SELECT DISTINCT ON (elected_office_id, experiment_run_id)
+          elected_office_id, experiment_run_id, updated_at, meeting_date
+        FROM meeting_briefing
+        WHERE experiment_run_id IS NOT NULL AND agent_run_id IS NULL
+        ORDER BY elected_office_id, experiment_run_id, updated_at DESC,
+          meeting_date DESC
+      ) briefing
+      WHERE upload.elected_office_id = briefing.elected_office_id
+        AND upload.experiment_run_id = briefing.experiment_run_id
+        AND upload.agent_run_id IS NULL
+        AND upload.published_at IS NULL
+    `
+    await prisma.$executeRaw`
+      UPDATE meeting_briefing mb
+      SET source_run_created_at = GREATEST(ar.created_at, er.created_at)
+      FROM meeting_briefing src
+      LEFT JOIN agent_run ar ON ar.id = src.agent_run_id
+      LEFT JOIN experiment_run er ON er.run_id = src.experiment_run_id
+      WHERE mb.id = src.id
+        AND mb.agent_run_id IS NOT DISTINCT FROM src.agent_run_id
+        AND mb.experiment_run_id IS NOT DISTINCT FROM src.experiment_run_id
+        AND GREATEST(ar.created_at, er.created_at) IS NOT NULL
+        AND mb.source_run_created_at IS DISTINCT FROM
+          GREATEST(ar.created_at, er.created_at)
+    `
+    await prisma.$executeRaw`
+      UPDATE ordinance_code_record ocr
+      SET source_run_created_at = GREATEST(ar.created_at, er.created_at)
+      FROM ordinance_code_record src
+      LEFT JOIN agent_run ar ON ar.id = src.agent_run_id
+      LEFT JOIN experiment_run er ON er.run_id = src.experiment_run_id
+      WHERE ocr.id = src.id
+        AND ocr.agent_run_id IS NOT DISTINCT FROM src.agent_run_id
+        AND ocr.experiment_run_id IS NOT DISTINCT FROM src.experiment_run_id
+        AND GREATEST(ar.created_at, er.created_at) IS NOT NULL
+        AND ocr.source_run_created_at IS NULL
+    `
     await prisma.$executeRaw`
       UPDATE campaign
       SET legacy_tracker_run_created_at = tracker.created_at

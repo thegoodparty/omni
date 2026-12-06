@@ -4,6 +4,9 @@ import {
   CampaignStrategy,
   ExperimentRun,
   ExperimentRunStatus,
+  OrdinanceConfidence,
+  OrdinanceDataQuality,
+  UserAgendaSource,
 } from '@/generated/prisma'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -148,6 +151,85 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
       where: { id: campaign.id },
     }),
   ).toMatchObject({ legacyTrackerRunCreatedAt: tracker.createdAt })
+})
+
+it('reconciles evidence left by pre-compat meeting and ordinance writers', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  await seedCampaign()
+  const office = await service.prisma.electedOffice.create({
+    data: { organizationSlug: SLUG, userId: service.user.id },
+  })
+  const briefingRun = await seedCompletedRun({
+    experimentType: 'meeting_briefing',
+  })
+  const upload = await service.prisma.userAgendaUpload.create({
+    data: {
+      electedOfficeId: office.id,
+      uploadedByUserId: service.user.id,
+      meetingDate: new Date('2026-12-07'),
+      source: UserAgendaSource.URL,
+      sourceUrl: 'https://example.test/agenda.pdf',
+      experimentRunId: briefingRun.runId,
+    },
+  })
+  const briefing = await service.prisma.meetingBriefing.create({
+    data: {
+      electedOfficeId: office.id,
+      meetingDate: new Date('2026-12-08'),
+      meetingTime: '19:00',
+      meetingTimezone: 'America/New_York',
+      experimentRunId: briefingRun.runId,
+      artifactBucket: ARTIFACT_BUCKET,
+      artifactKey: ARTIFACT_KEY,
+      sourceRunCreatedAt: subDays(briefingRun.createdAt, 1),
+    },
+  })
+  const ordinanceRun = await seedCompletedRun({
+    experimentType: 'find_existing_ordinances',
+  })
+  const ordinance = await service.prisma.ordinanceCodeRecord.create({
+    data: {
+      organizationSlug: SLUG,
+      codeFound: true,
+      dataQuality: OrdinanceDataQuality.OK,
+      confidence: OrdinanceConfidence.HIGH,
+      place: 'Salem',
+      state: 'OR',
+      verifiedEvidence: 'Code source verified',
+      verifiedAt: ordinanceRun.createdAt,
+      experimentRunId: ordinanceRun.runId,
+    },
+  })
+  // Recreate an unstamped row from before the provenance trigger.
+  await service.prisma.ordinanceCodeRecord.update({
+    where: { id: ordinance.id },
+    data: { sourceRunCreatedAt: null },
+  })
+
+  await runDeployBackfills({
+    prisma: service.prisma,
+    read: vi.fn(),
+    lock: { acquire: vi.fn(), release: vi.fn() },
+  })
+
+  expect(
+    await service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: { id: upload.id },
+    }),
+  ).toMatchObject({
+    publishedAt: briefing.updatedAt,
+    publishedMeetingDate: briefing.meetingDate,
+  })
+  expect(
+    await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: { id: briefing.id },
+    }),
+  ).toMatchObject({ sourceRunCreatedAt: briefingRun.createdAt })
+  expect(
+    await service.prisma.ordinanceCodeRecord.findUniqueOrThrow({
+      where: { id: ordinance.id },
+    }),
+  ).toMatchObject({ sourceRunCreatedAt: ordinanceRun.createdAt })
 })
 
 it('does not record the compat marker if the last backfill fails', async () => {
