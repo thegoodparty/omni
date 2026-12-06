@@ -137,6 +137,7 @@ export class ExperimentRunsService extends createPrismaBase(
       params: Prisma.InputJsonValue
       priority?: DispatchPriority
       resumeAttempts?: number
+      resumePredecessorRunId?: string
       stage?: string | null
       allowTestUser?: boolean
     },
@@ -172,6 +173,13 @@ export class ExperimentRunsService extends createPrismaBase(
     const runId = input.runId ?? uuidv7()
     const result = await this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      if (input.resumePredecessorRunId) {
+        await tx.$executeRaw`
+          SELECT set_config(
+            'app.compat_resume_predecessor', ${input.resumePredecessorRunId}, true
+          )
+        `
+      }
       await input.beforeCreate?.(tx)
       const run = await tx.experimentRun.create({
         data: {
@@ -209,12 +217,20 @@ export class ExperimentRunsService extends createPrismaBase(
         'Failed to send dispatch message to SQS',
       )
       try {
-        await this.model.update({
-          where: { runId },
-          data: {
-            status: ExperimentRunStatus.FAILED,
-            error: SQS_DISPATCH_FAILED,
-          },
+        await this.client.$transaction(async (tx) => {
+          await tx.experimentRun.update({
+            where: { runId },
+            data: {
+              status: ExperimentRunStatus.FAILED,
+              error: SQS_DISPATCH_FAILED,
+            },
+          })
+          if (input.resumePredecessorRunId) {
+            await tx.tcrCompliance.updateMany({
+              where: { agenticRunId: runId },
+              data: { agenticRunId: input.resumePredecessorRunId },
+            })
+          }
         })
       } catch (updateError) {
         this.logger.error(
@@ -311,6 +327,7 @@ export class ExperimentRunsService extends createPrismaBase(
         priority: run.priority === 'HIGH' ? 'HIGH' : 'DEFAULT',
         params: resumeParams,
         resumeAttempts: run.resumeAttempts + 1,
+        resumePredecessorRunId: run.runId,
         stage: run.stage,
       })
     } catch (error) {

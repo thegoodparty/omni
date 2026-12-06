@@ -375,17 +375,20 @@ describe('campaign opposition regeneration during rollout', () => {
       oppositionPersistedAt: old,
       opportunitiesPersistedAt: old,
     })
-    await service.prisma.campaignStrategyOpponent.createMany({
-      data: ['Old generated', 'Ambiguous', 'Ambiguous', 'Manual'].map(
-        (fullName) => ({
-          campaignStrategyId: plan.id,
-          createdAt: old,
-          fullName,
-          partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
-          incumbent: fullName === 'Manual' ? null : false,
-          generated: false,
-        }),
-      ),
+    await service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      await tx.campaignStrategyOpponent.createMany({
+        data: ['Old generated', 'Ambiguous', 'Ambiguous', 'Manual'].map(
+          (fullName) => ({
+            campaignStrategyId: plan.id,
+            createdAt: old,
+            fullName,
+            partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
+            incumbent: fullName === 'Manual' ? null : false,
+            generated: false,
+          }),
+        ),
+      })
     })
     stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockResolvedValue(
       JSON.stringify({

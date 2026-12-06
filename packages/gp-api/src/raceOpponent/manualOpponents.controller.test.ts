@@ -35,7 +35,8 @@ const post = (body: unknown) =>
 
 describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   afterEach(() => {
-    vi.restoreAllMocks()
+    const dispatchRun = service.app.get(ExperimentRunsService).dispatchRun
+    if (vi.isMockFunction(dispatchRun)) dispatchRun.mockRestore()
     vi.unstubAllEnvs()
   })
 

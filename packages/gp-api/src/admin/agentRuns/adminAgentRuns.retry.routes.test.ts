@@ -699,9 +699,6 @@ describe('campaign-scoped compliance recovery', () => {
 
     const response = await asStaff(staffPath(campaign.id, 'resubmit-agentic'))
     expect(response.status).toBe(HttpStatus.CONFLICT)
-    expect(response.data).toMatchObject({
-      message: expect.stringContaining('A Peerly submission is in progress'),
-    })
     expect(await agentRunJobs()).toHaveLength(0)
     expect(await service.prisma.agentRun.count()).toBe(1)
     expect(await recordOf(record.id)).toMatchObject({

@@ -3,7 +3,7 @@ import { mockClient } from 'aws-sdk-client-mock'
 import { addMinutes, subMinutes } from 'date-fns'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus, Prisma } from '@/generated/prisma'
+import { ExperimentRunStatus, OfficeLevel, Prisma } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { SlackChannel } from '@/vendors/slack/slackService.types'
@@ -35,7 +35,7 @@ const seedRun = (
   service.prisma.experimentRun.create({
     data: {
       organizationSlug: ORG_SLUG,
-      experimentType: 'compliance_setup',
+      experimentType: 'district_issue_pulse',
       status: ExperimentRunStatus.AWAITING_RESUME,
       params: { trigger: 'initial', clerk_user_id: 'user_resume' },
       stage: 'domain_registration',
@@ -175,6 +175,67 @@ describe('experimentRunResumeSweep', () => {
     ])
   })
 
+  it('restores the filing predecessor after a compliance resume send fails', async () => {
+    const campaign = await service.prisma.campaign.create({
+      data: {
+        slug: ORG_SLUG,
+        organizationSlug: ORG_SLUG,
+        userId: service.user.id,
+        isPro: true,
+      },
+    })
+    const parked = await seedRun({
+      experimentType: 'compliance_setup',
+      params: {
+        campaign_id: campaign.id,
+        clerk_user_id: 'user_resume',
+        trigger: 'initial',
+      },
+    })
+    const filing = await service.prisma.tcrCompliance.create({
+      data: {
+        campaignId: campaign.id,
+        agenticRunId: parked.runId,
+        ein: '',
+        email: '',
+        committeeName: '',
+        filingUrl: '',
+        websiteDomain: '',
+        postalAddress: '',
+        phone: '',
+        officeLevel: OfficeLevel.local,
+      },
+    })
+    sqsMock.on(SendMessageCommand).rejectsOnce(new Error('SQS unavailable'))
+
+    await service.jobs.runSchedule('experimentRunResumeSweep')
+
+    expect(await reload(parked.runId)).toMatchObject({
+      status: ExperimentRunStatus.AWAITING_RESUME,
+      resumeAttempts: 1,
+    })
+    expect(
+      await service.prisma.tcrCompliance.findUniqueOrThrow({
+        where: { id: filing.id },
+      }),
+    ).toMatchObject({ agenticRunId: parked.runId })
+
+    await service.jobs.runSchedule('experimentRunResumeSweep')
+
+    expect(await reload(parked.runId)).toMatchObject({
+      status: ExperimentRunStatus.SUPERSEDED,
+    })
+    const successor = await service.prisma.experimentRun.findFirstOrThrow({
+      where: { status: ExperimentRunStatus.QUEUED },
+    })
+    expect(successor).toMatchObject({ dispatchGeneration: 'compat' })
+    expect(
+      await service.prisma.tcrCompliance.findUniqueOrThrow({
+        where: { id: filing.id },
+      }),
+    ).toMatchObject({ agenticRunId: successor.runId })
+  })
+
   it('leaves runs that are not due, not resumable or not awaiting resume', async () => {
     const notDue = await seedRun({
       resumeScheduledFor: addMinutes(new Date(), 30),
@@ -298,7 +359,7 @@ describe('experimentRunResumeSweep', () => {
         await service.prisma.experimentRun.create({
           data: {
             organizationSlug: ORG_SLUG,
-            experimentType: 'compliance_setup',
+            experimentType: 'district_issue_pulse',
             status: ExperimentRunStatus.QUEUED,
             params: {
               trigger: 'recovery_resume',
@@ -343,7 +404,7 @@ describe('experimentRunResumeSweep', () => {
       await service.prisma.experimentRun.create({
         data: {
           organizationSlug: ORG_SLUG,
-          experimentType: 'compliance_setup',
+          experimentType: 'district_issue_pulse',
           resumeAttempts: run.resumeAttempts + 1,
           ...other,
         },
