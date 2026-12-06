@@ -111,6 +111,8 @@ card, but a non-empty artifact whose EVERY card fails is malformed and fails the
 run without touching prior rows — while a validly-empty `actions: []` clears
 them and stays completed). `get()` serves the cards as `standoutActions`,
 ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
+Replacement transactions set `app.compat_dispatch` locally so they can clean
+up rows the rollout's delete guard protects from older writers.
 
 The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 `raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary

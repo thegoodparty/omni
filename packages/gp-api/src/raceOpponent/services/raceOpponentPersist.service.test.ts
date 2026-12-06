@@ -2,6 +2,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
+import { AgentsService } from '@/agents/agents.service'
 import { ExperimentRunStatus } from '@/generated/prisma'
 import {
   RACE_OPPONENT_ACTIONS,
@@ -255,6 +256,70 @@ describe('the gp-api completion hooks persist where the PMF consumer does', () =
       sourceType: 'ballotpedia',
       sourceUrl: 'https://ballotpedia.org/Jane_Rival',
     })
+  })
+
+  it('lets compat collection replace rows that an old writer cannot delete', async () => {
+    const agents = service.app.get(AgentsService)
+    const previous = await agents.run(RACE_OPPONENT_COLLECTION, {
+      organizationSlug: SLUG,
+      opponents: [{ fullName: 'Previous Rival' }],
+      raceContext: {},
+    })
+    const where = { campaignId: campaign.id }
+    await service.prisma.raceOpponent.createMany({
+      data: [
+        {
+          ...where,
+          runId: previous.runId,
+          opponentName: 'Previous Rival',
+          sourceType: 'ballotpedia',
+          content: { text: 'prior compat collection' },
+        },
+        {
+          ...where,
+          opponentName: 'Legacy Rival',
+          sourceType: 'ballotpedia',
+          content: { text: 'prior legacy collection' },
+        },
+      ],
+    })
+
+    expect(await service.prisma.raceOpponent.deleteMany({ where })).toEqual({
+      count: 1,
+    })
+    expect(await service.prisma.raceOpponent.findMany({ where })).toEqual([
+      expect.objectContaining({ runId: previous.runId }),
+    ])
+
+    const current = await agents.run(RACE_OPPONENT_COLLECTION, {
+      organizationSlug: SLUG,
+      opponents: [{ fullName: 'New Rival' }],
+      raceContext: {},
+    })
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { raceOpponentCollectionRunId: current.runId },
+    })
+    await persist().onCollectionArtifact({
+      runId: current.runId,
+      artifact: {
+        generated_at: '2026-11-25T00:00:00Z',
+        items: [
+          {
+            opponent_name: 'New Rival',
+            source_type: 'ballotpedia',
+            source_url: 'https://ballotpedia.org/New_Rival',
+            content: { text: 'new bio' },
+          },
+        ],
+      },
+    })
+    expect(await service.prisma.raceOpponent.findMany({ where })).toEqual([
+      expect.objectContaining({
+        runId: current.runId,
+        opponentName: 'New Rival',
+      }),
+    ])
   })
 
   it('does not let a late collection replace sources or cards from its successor', async () => {
