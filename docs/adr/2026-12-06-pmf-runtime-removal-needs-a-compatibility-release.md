@@ -3,7 +3,7 @@ title: PMF runtime removal needs a compatibility release
 status: active
 decided_by: [agent]
 date: 2026-12-06
-code: ['#4300']
+code: ['#4300', '#4303']
 scope:
   - packages/gp-api/src/deployBackfills/**
   - packages/gp-api/src/meetings/**
