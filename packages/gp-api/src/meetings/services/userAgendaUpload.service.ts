@@ -498,8 +498,10 @@ export class UserAgendaUploadService extends createPrismaBase(
     }
     if (row.refusalReason) return ['rejected', row.refusalReason]
     // A later run may now own the slot. Trust the outcome on this upload,
-    // not the one on the current briefing. An upload with no run or outcome
-    // did not dispatch (or is briefly mid-finalize) and is retryable.
-    return row.publishedAt ? ['completed', null] : ['failed', null]
+    // not the one on the current briefing.
+    if (row.publishedAt) return ['completed', null]
+    return status === ExperimentRunStatus.FAILED
+      ? ['failed', null]
+      : ['unknown', null]
   }
 }

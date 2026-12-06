@@ -503,16 +503,18 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     }
     const seedUpload = async (
       date: Date,
-      runStatus: ExperimentRunStatus,
+      runStatus?: ExperimentRunStatus,
       published = false,
     ) => {
-      const run = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: orgSlug,
-          experimentType: 'meeting_briefing',
-          status: runStatus,
-        },
-      })
+      const run = runStatus
+        ? await service.prisma.experimentRun.create({
+            data: {
+              organizationSlug: orgSlug,
+              experimentType: 'meeting_briefing',
+              status: runStatus,
+            },
+          })
+        : null
       await service.prisma.userAgendaUpload.create({
         data: {
           electedOfficeId: eo.id,
@@ -521,7 +523,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
           uploadBucket: 'gp-agent-run-inputs-test',
           uploadKey: `agendas/${eo.id}/x.pdf`,
           uploadedByUserId: service.user.id,
-          experimentRunId: run.runId,
+          experimentRunId: run?.runId,
           ...(published && { publishedAt: today, publishedMeetingDate: date }),
         },
       })
@@ -532,6 +534,8 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     await seedUpload(inDays(4), ExperimentRunStatus.COMPLETED)
     await seedUpload(inDays(5), ExperimentRunStatus.AWAITING_RESUME)
     await seedUpload(inDays(6), ExperimentRunStatus.QUEUED)
+    await seedUpload(inDays(7))
+    await seedUpload(inDays(8), undefined, true)
 
     const result = await service.client.get('/v1/meetings', orgHeader(orgSlug))
     expect(result.status).toBe(200)
@@ -544,9 +548,11 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     expect(byDate.get(iso(inDays(1)))).toBe('processing')
     expect(byDate.get(iso(inDays(2)))).toBe('failed')
     expect(byDate.get(iso(inDays(3)))).toBe('completed')
-    expect(byDate.get(iso(inDays(4)))).toBe('failed')
+    expect(byDate.get(iso(inDays(4)))).toBe('unknown')
     expect(byDate.get(iso(inDays(5)))).toBe('processing')
     expect(byDate.get(iso(inDays(6)))).toBe('processing')
+    expect(byDate.get(iso(inDays(7)))).toBe('unknown')
+    expect(byDate.get(iso(inDays(8)))).toBe('completed')
   })
 
   it('reports a persisted refusal even if the PMF upload previously published', async () => {
