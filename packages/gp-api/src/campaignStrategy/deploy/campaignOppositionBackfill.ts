@@ -1,22 +1,11 @@
-import { z } from 'zod'
-import {
-  AgentRunStatus,
-  ExperimentRunStatus,
-  PrismaClient,
-} from '@/generated/prisma'
+import { ExperimentRunStatus, PrismaClient } from '@/generated/prisma'
 import {
   parseOpponents,
   parseOpponentsArtifact,
 } from '../schemas/strategicLandscape.schema'
+import { recoverOppositionProvenance } from '../services/oppositionProvenance'
 
 const AGENT_NAME = 'opposition_research'
-const RosterCount = z.number().int().nonnegative().max(2_147_483_647)
-const RosterInput = z.object({
-  campaign_strategy_context: z
-    .object({ candidate_count: RosterCount })
-    .optional(),
-  campaignStrategyContext: z.object({ candidateCount: RosterCount }).optional(),
-})
 
 export const backfillCampaignOpposition = async (
   prisma: PrismaClient,
@@ -26,12 +15,13 @@ export const backfillCampaignOpposition = async (
     where: {
       oppositionRunId: { not: null },
       oppositionPersistedAt: { not: null },
-      oppositionCandidateCount: null,
+      oppositionProvenancePersistedAt: null,
     },
     select: {
       id: true,
       oppositionRunId: true,
       oppositionPersistedAt: true,
+      oppositionProvenancePersistedAt: true,
       campaign: { select: { organizationSlug: true } },
     },
   })
@@ -43,7 +33,6 @@ export const backfillCampaignOpposition = async (
         ...scope,
         id: plan.oppositionRunId,
         agentName: AGENT_NAME,
-        status: AgentRunStatus.completed,
       },
       select: { input: true, artifact: true },
     })
@@ -58,17 +47,20 @@ export const backfillCampaignOpposition = async (
           },
           select: { params: true, artifactBucket: true, artifactKey: true },
         })
-    const input = RosterInput.safeParse(native?.input ?? legacy?.params)
-    if (!input.success) continue
-    const count =
-      input.data.campaignStrategyContext?.candidateCount ??
-      input.data.campaign_strategy_context?.candidate_count
-    if (count === undefined) continue
+    if (!native && !legacy) continue
 
-    const raw =
-      legacy?.artifactBucket && legacy.artifactKey
-        ? await read(legacy.artifactBucket, legacy.artifactKey)
-        : undefined
+    let raw: string | undefined
+    if (legacy?.artifactBucket && legacy.artifactKey) {
+      try {
+        raw = await read(legacy.artifactBucket, legacy.artifactKey)
+      } catch (err) {
+        const reason = err instanceof Error ? ` (${err.name})` : ''
+        process.stderr.write(
+          `[deploy-backfills] WARNING: could not read opposition artifact on plan ${plan.id}${reason}; skipping plan\n`,
+        )
+        continue
+      }
+    }
     const opponents = (() => {
       try {
         return native
@@ -85,26 +77,11 @@ export const backfillCampaignOpposition = async (
         `[deploy-backfills] Keeping unattributed opponents on plan ${plan.id}\n`,
       )
     }
-    await prisma.$transaction(async (tx) => {
-      const claimed = await tx.campaignStrategy.updateMany({
-        where: {
-          id: plan.id,
-          oppositionRunId: plan.oppositionRunId,
-          oppositionPersistedAt: plan.oppositionPersistedAt,
-          oppositionCandidateCount: null,
-        },
-        data: { oppositionCandidateCount: count },
-      })
-      if (claimed.count === 0 || !opponents?.length) return
-      await tx.campaignStrategyOpponent.updateMany({
-        where: {
-          campaignStrategyId: plan.id,
-          ballotpediaUrl: null,
-          websiteUrl: null,
-          OR: opponents,
-        },
-        data: { generated: true },
-      })
-    })
+    await recoverOppositionProvenance(
+      prisma,
+      plan,
+      native?.input ?? legacy?.params,
+      opponents,
+    )
   }
 }

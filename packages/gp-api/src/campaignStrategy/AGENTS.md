@@ -33,9 +33,17 @@ status reads the same run the dispatcher wrote to. There is no engine choice.
 Opposition writes the roster count it saw onto the plan and marks its generated
 opponents in the same transaction. Roster growth re-dispatches opposition only,
 replaces generated rows, and preserves and deduplicates candidate-entered names.
-The deploy backfill copies counts and matches generated rows against historical
-opposition artifacts. Rows without readable provenance are retained rather than
-mistaken for generated content. The product does not read retired runs or S3.
+The reset takes a five-minute plan lease before clearing the section. Concurrent
+polls stand down; the winning dispatcher queues and binds the native run in one
+transaction. A failed dispatch releases the lease, a linked run uses the usual
+run-status checks, and persisting opposition clears the lease.
+
+The deploy backfill only marks an exact artifact match generated if it was
+created by the persist timestamp, has no manual URL hints, and does not have the
+manual-entry defaults. A failed S3 read skips that plan, not the deployment.
+Polls also repair missing or out-of-date provenance from the linked native run
+before story or roster resets, covering old native writers during deploy drain.
+Ambiguous rows are retained; the product does not read retired runs or S3.
 See [the decision record](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
 
 `superseded` is not in flight. `supersede` starts a successor under a new run id
@@ -46,10 +54,11 @@ the race-opponent discovery poll alike, since a reader with its own status list
 drifts back to the wrong rule.
 
 The tracker bootstrap runs after the last section persists, and the plan poll
-re-attempts it for a section persisted inside `PERSIST_GRACE_MINUTES`. It cannot
-run on every ready poll: `tracker_bootstrapped` shipped `DEFAULT false` with no
-backfill, so an unscoped retry would start a paid initial tracker generation for
-every plan that went ready before that column existed.
+re-attempts it for a section persisted inside `PERSIST_GRACE_MINUTES`. Both honor
+the weekly six-day coverage gate, including legacy plans whose bootstrap flag is
+still false. The bootstrap cannot run on every ready poll: without a backfill
+for `tracker_bootstrapped`, that would start paid runs for older plans whose last
+tracker generation has fallen out of the coverage window.
 
 A section whose run no plan links is a judge run, or one a race change already
 orphaned. Its output has nowhere to land, and the judge's run route returns the
@@ -76,12 +85,12 @@ party_affiliation, incumbent }] }` and the persister reads it. The assembler's m
 - `onArtifact` resolves `CampaignStrategyService` lazily. The service imports the
   agent registry, so a static import back would close a cycle and leave one side
   undefined whichever module loaded first.
-- Persisted by the plan's own `oppositionRunId`: the dispatcher links the run id
-  right after it dispatches, so the run the agent finishes is normally the one
-  the plan points at. A run that finishes before that link lands persists
-  nothing, and the stale sweep reclaims it. `onOppositionResearchArtifact` re-runs the bootstrap when the
-  marker is set but the side effects did not finish, because `onArtifact` can
-  run twice for one run.
+- Persisted by the plan's own `oppositionRunId`. Roster refresh binds the run id
+  atomically at dispatch. On the other paths, a run that finishes before the link
+  lands persists nothing, and the stale sweep reclaims it.
+  `onOppositionResearchArtifact` re-runs the bootstrap when the marker is set
+  but the side effects did not finish, because `onArtifact` can run twice for one
+  run.
 
 ## opportunities_and_challenges
 

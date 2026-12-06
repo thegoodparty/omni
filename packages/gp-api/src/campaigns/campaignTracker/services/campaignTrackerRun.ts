@@ -1,4 +1,11 @@
-import { AgentRunStatus, type PrismaClient } from '@/generated/prisma'
+import { isBefore, subDays } from 'date-fns'
+import {
+  AgentRunStatus,
+  type Campaign,
+  type PrismaClient,
+} from '@/generated/prisma'
+
+const TRACKER_COVERAGE_DAYS = 6
 
 // The campaign_tracker_tasks agent's name.
 const TRACKER_AGENT = 'campaign_tracker_tasks'
@@ -23,4 +30,16 @@ export const hasRecentTrackerRun = async (
     select: { id: true },
   })
   return Boolean(run)
+}
+
+export const hasTrackerCoverage = async (
+  prisma: PrismaClient,
+  campaign: Pick<Campaign, 'legacyTrackerRunCreatedAt' | 'organizationSlug'>,
+  now: Date,
+): Promise<boolean> => {
+  const since = subDays(now, TRACKER_COVERAGE_DAYS)
+  const legacy = campaign.legacyTrackerRunCreatedAt
+  return legacy && !isBefore(legacy, since)
+    ? true
+    : hasRecentTrackerRun(prisma, campaign.organizationSlug, since)
 }
