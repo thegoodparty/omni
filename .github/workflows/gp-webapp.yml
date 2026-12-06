@@ -255,18 +255,7 @@ jobs:
           alias-domain: ${{ steps.ctx.outputs.alias }}
           preview-name: gp-webapp
           api-base: ${{ steps.ctx.outputs.api_base }}
-
-      - name: Save Next build cache
-        # The cache is ~800MB, so only main writes it. PR runs restore the
-        # shared entry and save their own only until main has seeded one.
-        if: >-
-          success()
-          && steps.next-cache.outputs.cache-hit != 'true'
-          && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: packages/gp-webapp/.next/cache
-          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          build-cache: 'true'
 
   # Run the Playwright suite against the freshly deployed preview, sharded
   # across runners to cut wall-clock. Three jobs:
