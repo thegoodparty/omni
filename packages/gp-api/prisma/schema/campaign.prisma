@@ -85,6 +85,7 @@ model Campaign {
   raceOpponentSummaries    RaceOpponentSummary[]
   raceOpponentFieldAnalysis RaceOpponentFieldAnalysis?
   raceOpponentStandoutActions RaceOpponentStandoutAction[]
+  raceOpponentRetiredOutcome  RaceOpponentRetiredOutcome?
   peerlyPhoneLists          PeerlyPhoneList[]
   experimentAssignments     CampaignExperimentAssignment[]
 

@@ -155,12 +155,24 @@ export class OrdinanceDispatchService extends createPrismaBase(
     return runs.some((run) => run.phase === 'in_flight')
   }
 
-  /**
-   * Called when a new elected office is created. One-time semantic: any live
-   * or COMPLETED prior run blocks re-dispatch — the code corpus for a place
-   * does not change per signup, so a FAILED-only history is the only state
-   * that warrants another attempt.
-   */
+  private async hasSignupSourcing(organizationSlug: string): Promise<boolean> {
+    const [record, run] = await Promise.all([
+      this.client.ordinanceCodeRecord.findUnique({
+        where: { organizationSlug },
+        select: { id: true },
+      }),
+      this.model.findFirst({
+        where: {
+          organizationSlug,
+          agentName: FIND_EXISTING_ORDINANCES,
+          status: { in: [...IN_FLIGHT_STATUSES, AgentRunStatus.completed] },
+        },
+        select: { id: true },
+      }),
+    ])
+    return record !== null || run !== null
+  }
+
   // Final pre-dispatch re-check: the eligibility checks run before the slow
   // serve-context resolve, so a concurrent path (signup hook vs cron tick)
   // can enqueue during that window. This narrows the race to milliseconds;
@@ -187,22 +199,17 @@ export class OrdinanceDispatchService extends createPrismaBase(
 
     const { organizationSlug } = electedOffice
 
-    const existing = await agentRunsFor(this.client, { organizationSlug })
-    if (
-      existing.some(
-        (run) => run.phase === 'in_flight' || run.phase === 'completed',
-      )
-    ) {
+    if (await this.hasSignupSourcing(organizationSlug)) {
       this.logger.info(
         { organizationSlug },
-        'ordinance_dispatch_skipped: run already exists',
+        'ordinance_dispatch_skipped: run or record already exists',
       )
       return
     }
 
     const dispatchable = await this.resolveDispatchableOrg(organizationSlug)
     if (!dispatchable) return
-    if (await this.runAppearedDuringResolve(organizationSlug)) return
+    if (await this.hasSignupSourcing(organizationSlug)) return
 
     await this.dispatch(organizationSlug, dispatchable)
   }

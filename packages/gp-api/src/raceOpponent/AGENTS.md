@@ -84,7 +84,13 @@ lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) s
 `AgentsService.run`. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
-strict passes dispatch the same way (see below).
+strict passes dispatch the same way (see below). The retirement migration saves
+PMF discovery and collection separately on `RaceOpponentRetiredOutcome`, so
+a completed empty collection stays completed and a failed or abandoned run
+stays retryable without an `ExperimentRun` read. A newer native collection
+wins by dispatch time. Before any collection, retired discovery applies only
+while the plan still names that discovery: an empty success is complete, but a
+roster still needs collection and reports idle so the page can start it.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
@@ -153,7 +159,10 @@ Three pieces hold it together:
 
 `OpponentResearchService` dispatches through `AgentsService.run`. Profile and
 start reconcile failures against the row's bound run. The activity envelope and
-scheduled refresh gate read `AgentRun`, `SUPERSEDED` included.
+scheduled refresh gate read `AgentRun`, `SUPERSEDED` included. With no native
+refresh, a completed product pass settles the activity feed even if it found
+nothing. Migration settlement and activity view marks leave `updatedAt` alone,
+since it determines which research pass is active.
 
 The job and opponent row bind in one transaction. A native shape change
 rebinds that exact row in the replacement job's transaction as well: the

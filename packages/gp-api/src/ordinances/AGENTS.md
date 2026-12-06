@@ -68,8 +68,9 @@ run keeps its output on the `AgentRun` row and publishes nothing to S3
   reads the TOC from S3 when the record has coordinates and from
   `AgentRun.artifact` otherwise, so the chat tool's TOC read still serves a
   record written before the retirement.
-- **The gates read `AgentRun`.** `onElectedOfficeCreated`, the refresh job's
-  in-flight check and `selectOrgsNeedingRun` all query it by org and agent name.
+- **The gates read `AgentRun`.** `onElectedOfficeCreated` also treats a persisted
+  `OrdinanceCodeRecord` as completion, including a not-found result or a record
+  with no native run. Only the scheduled refresh uses the record's age.
 - **The agent is the instruction with our runtime.** Input in the first
   message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
   `submitOutput` instead of the output file, no workspace. The access kit cannot
@@ -111,9 +112,14 @@ run keeps its output on the `AgentRun` row and publishes nothing to S3
   again in the same run slices its parsed text instead of fetching it. The
   cache evicts the least recently used text at the byte limit and drops entries
   idle for 15 minutes. A retry on another task can fetch the document again.
-- **The guards did not move.** The advisory lock, the same-run replay no-op, the
-  older-run-wins guard (across both provenance links), never-regress and the
-  `verifiedAt` clamp live in `persistRecord`.
+- **Ordering is by dispatch time.** The advisory lock, same-run replay check,
+  stale-result rejection, never-regress and `verifiedAt` clamp live in
+  `persistRecord`. It compares the incoming run to the record's
+  `source_run_created_at`. The `ordinance_code_record_source_run_created_at`
+  trigger keeps that timestamp aligned with both provenance links during mixed
+  deploys, including for workers that do not write the column. Drop the trigger
+  and its function before dropping `experiment_run`; native writes already set
+  the timestamp.
 
 ## Two state machines — do not conflate them
 

@@ -694,15 +694,17 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       orderBy: { createdAt: Prisma.SortOrder.asc },
     })
 
+    const roster = await this.loadRoster(campaign.id)
     const collectionStatus = await this.collectionStatus(
       campaign.id,
       campaign.organizationSlug,
+      roster.size > 0,
     )
 
     return {
       opponents: this.groupByOpponent(
         rows,
-        await this.loadRoster(campaign.id),
+        roster,
         await this.loadSummaries(campaign.id),
         collectionStatus,
       ),
@@ -1005,27 +1007,27 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     )
   }
 
-  // Derived purely from run state — there's no status column, the run table is
-  // the source of truth, so nothing can strand. The latest race_opponent_collection
-  // run wins. Before any collection run exists, the campaign's own discovery run
-  // (plan.oppositionRunId — scoped to THIS plan, never an org-wide/stale run)
-  // drives the status: in-flight -> 'discovering', FAILED -> 'failed', else
-  // 'idle'. A FAILED discovery MUST read as 'failed' (not 'idle'): the page
-  // auto-fires collect on a discovering->idle transition, and a FAILED run is
-  // re-dispatchable, so reporting 'idle' would loop the page into re-dispatching
-  // discovery until the attempt cap. 'failed' stops the auto-fire and lets the
-  // user retry manually.
+  // Before any collection exists, the plan's own discovery drives polling.
+  // Failures stop the page auto-firing collect and leave an explicit retry.
   private async collectionStatus(
     campaignId: number,
     organizationSlug: string,
+    hasRoster: boolean,
   ): Promise<RaceOpponentCollectionStatus> {
-    // The latest collection run. GP-API's `agent_run` is the only table a run
-    // lives in, so there is no second engine's row to reconcile.
-    const run = await latestChainRun(
-      this.client,
-      RACE_OPPONENT_COLLECTION,
-      organizationSlug,
-    )
+    const [run, retired] = await Promise.all([
+      latestChainRun(this.client, RACE_OPPONENT_COLLECTION, organizationSlug),
+      this.client.raceOpponentRetiredOutcome.findUnique({
+        where: { campaignId },
+      }),
+    ])
+    if (
+      retired?.collectionStatus &&
+      retired.collectionStartedAt &&
+      (!run || !isAfter(run.createdAt, retired.collectionStartedAt))
+    ) {
+      return retired.collectionStatus
+    }
+
     if (run) {
       if (run.status === 'completed') {
         return this.postCollectionStatus(
@@ -1052,7 +1054,15 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     const discovery = await this.campaignStrategy.sectionRunFor(
       plan.oppositionRunId,
     )
-    if (!discovery) return 'idle'
+    if (!discovery) {
+      if (retired?.discoveryRunId !== plan.oppositionRunId) return 'idle'
+      if (retired.discoveryStatus === 'failed') return 'failed'
+      // A discovered roster still needs collection. An empty retired pass
+      // does not: idle would make the page auto-start it again on mount.
+      return !hasRoster && retired.discoveryStatus === 'completed'
+        ? 'completed'
+        : 'idle'
+    }
     if (discovery.status === 'failed') return 'failed'
     // The same in-flight rule the plan dispatcher uses, not a status list of its
     // own: a superseded gp-api run can never land, so reading it as

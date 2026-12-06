@@ -46,10 +46,9 @@ WHERE mb."id" = src."id"
   AND mb."source_run_created_at" IS NULL
   AND GREATEST(ar."created_at", er."created_at") IS NOT NULL;
 
--- Settle the rows no engine can finish.
+-- Settle the rows no engine can finish without changing their read order.
 UPDATE "race_opponent_research" ror
-SET "status" = 'failed',
-    "updated_at" = CURRENT_TIMESTAMP
+SET "status" = 'failed'
 WHERE ror."status" IN ('queued', 'running')
   AND ror."run_id" IS NOT NULL
   AND EXISTS (

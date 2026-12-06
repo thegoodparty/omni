@@ -1,6 +1,7 @@
 import { subHours, subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
@@ -162,6 +163,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       artifactKey: null,
       agentRunId: run.id,
       experimentRunId: null,
+      sourceRunCreatedAt: run.createdAt,
       supersededNote: null,
     })
   })
@@ -200,6 +202,18 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       agentRunId: run.id,
     })
   })
+
+  it.each([null, { host_type: 'municode', url: '' } as const])(
+    'refuses a found artifact with invalid code_source %j',
+    async (source) => {
+      const run = await seedAgentRun({})
+
+      await expect(
+        write(run, municodeArtifact({ code_source: source })),
+      ).rejects.toThrow(/code_source/)
+      expect(await findRecord()).toBeNull()
+    },
+  )
 
   it('retains found data when a newer run concludes found:false, noting why', async () => {
     const foundRun = await seedAgentRun({
@@ -280,6 +294,80 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       hostType: OrdinanceHostType.MUNICODE,
       url: 'https://library.municode.com/co/leadville',
       agentRunId: newerRun.id,
+    })
+  })
+
+  it('uses provenance written by a previous release to reject a late native result', async () => {
+    const pmf = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: ORG,
+        experimentType: 'find_existing_ordinances',
+        status: ExperimentRunStatus.COMPLETED,
+        createdAt: new Date('2026-07-01T00:00:00Z'),
+      },
+    })
+    const before = await service.prisma.ordinanceCodeRecord.create({
+      data: {
+        organizationSlug: ORG,
+        experimentRunId: pmf.runId,
+        artifactBucket: 'legacy-bucket',
+        artifactKey: 'ordinances/legacy.json',
+        codeFound: true,
+        dataQuality: OrdinanceDataQuality.OK,
+        confidence: OrdinanceConfidence.HIGH,
+        place: 'Leadville',
+        state: 'CO',
+        verifiedEvidence: 'Verified the consolidated municipal code.',
+        verifiedAt: new Date('2026-07-06T00:00:00Z'),
+      },
+    })
+    expect(before.sourceRunCreatedAt).toEqual(pmf.createdAt)
+
+    const oldWorkerRun = await seedAgentRun({
+      createdAt: new Date('2026-07-03T00:00:00Z'),
+    })
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { organizationSlug: ORG },
+      data: {
+        agentRunId: oldWorkerRun.id,
+        experimentRunId: null,
+        artifactBucket: null,
+        artifactKey: null,
+      },
+    })
+    const lateRun = await seedAgentRun({
+      createdAt: new Date('2026-07-02T00:00:00Z'),
+    })
+    await write(lateRun, municodeArtifact())
+
+    expect(await findRecord()).toMatchObject({
+      agentRunId: oldWorkerRun.id,
+      experimentRunId: null,
+      sourceRunCreatedAt: oldWorkerRun.createdAt,
+    })
+  })
+
+  it('uses the later start when a previous-release write leaves both run links', async () => {
+    const native = await seedAgentRun({
+      createdAt: new Date('2026-07-01T00:00:00Z'),
+    })
+    await write(native, municodeArtifact())
+    const pmf = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: ORG,
+        experimentType: 'find_existing_ordinances',
+        status: ExperimentRunStatus.COMPLETED,
+        createdAt: new Date('2026-07-02T00:00:00Z'),
+      },
+    })
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { organizationSlug: ORG },
+      data: { experimentRunId: pmf.runId },
+    })
+    expect(await findRecord()).toMatchObject({
+      agentRunId: native.id,
+      experimentRunId: pmf.runId,
+      sourceRunCreatedAt: pmf.createdAt,
     })
   })
 

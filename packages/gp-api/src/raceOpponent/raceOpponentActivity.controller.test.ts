@@ -282,10 +282,49 @@ describe('GET /opponents/activity', () => {
     })
   })
 
-  it('reports refresh status running when no run exists yet', async () => {
+  it('falls back to a completed empty pass with no native refresh', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
-    await seedOpponentResearch(campaign.id)
+    const abandoned = await seedOpponentResearch(
+      campaign.id,
+      null,
+      'Older Opponent',
+      'retired-abandoned-run',
+      RaceOpponentResearchStatus.failed,
+    )
+    const completedAt = new Date('2026-12-01T00:00:00Z')
+    const report = await seedOpponentResearch(campaign.id)
+    await service.prisma.raceOpponentResearch.update({
+      where: { id: abandoned.id },
+      data: { updatedAt: new Date('2026-11-01T00:00:00Z') },
+    })
+    await service.prisma.raceOpponentResearch.update({
+      where: { id: report.id },
+      data: { completedAt, updatedAt: completedAt },
+    })
+
+    const headers = { [ORG_SLUG_HEADER]: SLUG }
+    const result = await service.client.get(ACTIVITY_PATH, { headers })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toMatchObject({
+      findings: [],
+      researchStatus: RaceOpponentResearchStatus.completed,
+      refresh: {
+        status: 'completed',
+        lastCompletedAt: completedAt.toISOString(),
+      },
+    })
+    const viewed = await service.prisma.raceOpponentResearch.findUniqueOrThrow({
+      where: { id: report.id },
+    })
+    expect(viewed.lastViewedAt).not.toBeNull()
+    expect(viewed.updatedAt).toEqual(completedAt)
+  })
+
+  it('reports refresh status running when neither a run nor a pass exists', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await seedSelfComplete(campaign.id)
 
     const result = await service.client.get(ACTIVITY_PATH, {
       headers: { [ORG_SLUG_HEADER]: SLUG },

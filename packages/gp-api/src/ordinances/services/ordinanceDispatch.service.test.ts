@@ -231,6 +231,28 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
+  it('skips signup sourcing when a code record exists without a native run', async () => {
+    const slug = 'ord-persisted-on-signup'
+    const office = await seedOrgWithOffice(slug)
+    await seedRecord(slug, {
+      verifiedAt: subDays(new Date(), 61),
+      confidence: OrdinanceConfidence.LOW,
+      codeFound: false,
+    })
+    const resolve = vi.spyOn(
+      service.app.get(OrganizationsService),
+      'resolveServeContext',
+    )
+    const dispatch = mockDispatchRun()
+
+    await service.app
+      .get(OrdinanceDispatchService)
+      .onElectedOfficeCreated(office)
+
+    expect(resolve).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   it('skips when a run appears while the serve context resolves', async () => {
     const orgSlug = `ord-race-${Date.now()}`
     const office = await seedOrgWithOffice(orgSlug)
