@@ -22,8 +22,12 @@ model CampaignStrategy {
   oppositionPersistedAt           DateTime? @map("opposition_persisted_at")
   oppositionCandidateCount        Int?      @map("opposition_candidate_count")
   oppositionProvenancePersistedAt DateTime? @map("opposition_provenance_persisted_at")
-  oppositionRegenerationClaimedAt DateTime? @map("opposition_regeneration_claimed_at")
   opportunitiesPersistedAt        DateTime? @map("opportunities_persisted_at")
+
+  oppositionRegenerationClaimedAt    DateTime? @map("opposition_regeneration_claimed_at")
+  oppositionDispatchRunId            String?   @map("opposition_dispatch_run_id")
+  opportunitiesRegenerationClaimedAt DateTime? @map("opportunities_regeneration_claimed_at")
+  opportunitiesDispatchRunId         String?   @map("opportunities_dispatch_run_id")
 
   // Stamped when a generation kicks off on an otherwise-idle plan (and reset on
   // each fresh attempt/retry), so the user-perceived duration is the later of

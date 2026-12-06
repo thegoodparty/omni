@@ -31,10 +31,26 @@ engine's input; it only stamps opponent provenance from valid inline native
 artifacts. The app backfill handles S3 artifacts, and ambiguous opponent rows
 remain unmarked.
 
-Before a later migration drops `experiment_run`, drop
-`ordinance_code_record_source_run_created_at` on `ordinance_code_record`, then
-`set_ordinance_source_run_created_at()`. The trigger keeps legacy ordinance
-writers compatible and retains the stamp when the run FK is cleared.
+The guard migration protects existing manual and ambiguous opponents from old
+roster deletes; old inserts without `generated` default to generated. Writers
+must set `generated` explicitly and use transaction-local
+`app.allow_manual_opponent_delete = 'on'` for intentional manual deletes.
+It also guards legacy dispatches and stamps terminal lease release, compliance
+ownership, tracker coverage, and agenda publication. Writers may use
+transaction-local `app.compat_dispatch = 'on'` only when they enforce their own
+dispatch checks. The bypass does not disable the run outcome triggers.
+
+Before a later migration drops `experiment_run`, remove or narrow the runtime
+compatibility dispatch and compliance triggers that read it, and remove the
+agenda reset trigger before clearing legacy upload run links so publication
+survives. Drop `ordinance_code_record_source_run_created_at` on
+`ordinance_code_record`, then `set_ordinance_source_run_created_at()`; it keeps
+legacy ordinance writers compatible and retains the stamp when the run FK is
+cleared.
+
+To verify the guards against a disposable migrated Postgres database, run
+`psql -X -v ON_ERROR_STOP=1 -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql`.
+The fixtures roll back.
 
 ## Gotchas
 
