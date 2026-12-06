@@ -320,7 +320,9 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       }),
     )
 
-    return this.dispatchCollection(campaign, clerkUserId, params)
+    return this.dispatchCollection(campaign, clerkUserId, params, {
+      allowRetiredCollectionRecheck: true,
+    })
   }
 
   // Reconcile the candidate-supplied opponents into the same
@@ -398,6 +400,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     pmfParams: () => Promise<AgentJobContracts[ChainLink]['Input']>,
     options?: {
       tx?: Prisma.TransactionClient
+      beforeCreate?: (tx: Prisma.TransactionClient) => Promise<void>
       onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
     },
   ): Promise<{ runId: string } | null> {
@@ -430,6 +433,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       organizationSlug,
       clerkUserId,
       params: await pmfParams(),
+      ...(options?.beforeCreate && { beforeCreate: options.beforeCreate }),
       ...(options?.onCreated && { onCreated: options.onCreated }),
     })
     return dispatched ?? null
@@ -462,11 +466,17 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaign: CampaignWith<'user'>,
     clerkUserId: string,
     opponents: CollectionInput['opponents'][number][],
+    { allowRetiredCollectionRecheck = false } = {},
   ): Promise<RaceOpponentCollectResponse> {
     const raceContext = await this.buildRaceContext(campaign)
     const organizationSlug = campaign.organizationSlug
     const onGpApi = runsOnGpApi(RACE_OPPONENT_COLLECTION)
     const claimedAt = new Date()
+    const beforeCreate = allowRetiredCollectionRecheck
+      ? async (tx: Prisma.TransactionClient) => {
+          await tx.$executeRaw`SET LOCAL app.allow_retired_collection_recheck = 'on'`
+        }
+      : undefined
     const bind = async (tx: Prisma.TransactionClient, runId: string) => {
       const { count } = await tx.campaign.updateMany({
         where: { id: campaign.id, raceOpponentCollectionClaimedAt: claimedAt },
@@ -540,6 +550,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       })
       if (!onGpApi) return null
 
+      await beforeCreate?.(tx)
       const run = await dispatch({ tx })
       if (!run) {
         throw new BadRequestException(
@@ -552,7 +563,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     if (result) return { runId: result.runId, status: 'running' }
 
     try {
-      const run = await dispatch({ onCreated: bind })
+      const run = await dispatch({ beforeCreate, onCreated: bind })
       if (!run) {
         throw new BadRequestException(
           'Opponent collection is not available in this environment.',

@@ -24,6 +24,7 @@ export type DispatchPriority = 'HIGH' | 'DEFAULT'
 
 type RunCreationOptions = {
   runId?: string
+  beforeCreate?: (tx: Prisma.TransactionClient) => Promise<void>
   onCreated?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>
 }
 
@@ -136,6 +137,7 @@ export class ExperimentRunsService extends createPrismaBase(
       params: Prisma.InputJsonValue
       priority?: DispatchPriority
       resumeAttempts?: number
+      resumePredecessorRunId?: string
       stage?: string | null
       allowTestUser?: boolean
     },
@@ -171,12 +173,21 @@ export class ExperimentRunsService extends createPrismaBase(
     const runId = input.runId ?? uuidv7()
     const result = await this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      if (input.resumePredecessorRunId) {
+        await tx.$executeRaw`
+          SELECT set_config(
+            'app.compat_resume_predecessor', ${input.resumePredecessorRunId}, true
+          )
+        `
+      }
+      await input.beforeCreate?.(tx)
       const run = await tx.experimentRun.create({
         data: {
           runId,
           experimentType: input.experimentType,
           organizationSlug: input.organizationSlug,
           status: ExperimentRunStatus.QUEUED,
+          dispatchGeneration: 'compat',
           priority: input.priority ?? 'DEFAULT',
           params: input.params,
           resumeAttempts: input.resumeAttempts ?? 0,
@@ -206,12 +217,20 @@ export class ExperimentRunsService extends createPrismaBase(
         'Failed to send dispatch message to SQS',
       )
       try {
-        await this.model.update({
-          where: { runId },
-          data: {
-            status: ExperimentRunStatus.FAILED,
-            error: SQS_DISPATCH_FAILED,
-          },
+        await this.client.$transaction(async (tx) => {
+          await tx.experimentRun.update({
+            where: { runId },
+            data: {
+              status: ExperimentRunStatus.FAILED,
+              error: SQS_DISPATCH_FAILED,
+            },
+          })
+          if (input.resumePredecessorRunId) {
+            await tx.tcrCompliance.updateMany({
+              where: { agenticRunId: runId },
+              data: { agenticRunId: input.resumePredecessorRunId },
+            })
+          }
         })
       } catch (updateError) {
         this.logger.error(
@@ -239,6 +258,7 @@ export class ExperimentRunsService extends createPrismaBase(
   ) {
     return this.createAndEnqueueRun({
       runId: input.runId,
+      beforeCreate: input.beforeCreate,
       onCreated: input.onCreated,
       experimentType: input.type,
       organizationSlug: input.organizationSlug,
@@ -307,6 +327,7 @@ export class ExperimentRunsService extends createPrismaBase(
         priority: run.priority === 'HIGH' ? 'HIGH' : 'DEFAULT',
         params: resumeParams,
         resumeAttempts: run.resumeAttempts + 1,
+        resumePredecessorRunId: run.runId,
         stage: run.stage,
       })
     } catch (error) {

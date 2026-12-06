@@ -84,6 +84,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
     candidateCount: number | null,
   ): Promise<boolean> {
     return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const persistedAt = new Date()
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
@@ -130,6 +131,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
             partyAffiliation: o.partyAffiliation,
             incumbent: o.incumbent,
             generated: true,
+            sourceRunId: runId,
           })),
         })
       }
@@ -145,6 +147,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
     runId: string,
   ): Promise<boolean> {
     return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           ...this.claimWhere(campaignStrategyId, raceId),

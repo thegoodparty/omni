@@ -375,17 +375,20 @@ describe('campaign opposition regeneration during rollout', () => {
       oppositionPersistedAt: old,
       opportunitiesPersistedAt: old,
     })
-    await service.prisma.campaignStrategyOpponent.createMany({
-      data: ['Old generated', 'Ambiguous', 'Ambiguous', 'Manual'].map(
-        (fullName) => ({
-          campaignStrategyId: plan.id,
-          createdAt: old,
-          fullName,
-          partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
-          incumbent: fullName === 'Manual' ? null : false,
-          generated: false,
-        }),
-      ),
+    await service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      await tx.campaignStrategyOpponent.createMany({
+        data: ['Old generated', 'Ambiguous', 'Ambiguous', 'Manual'].map(
+          (fullName) => ({
+            campaignStrategyId: plan.id,
+            createdAt: old,
+            fullName,
+            partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
+            incumbent: fullName === 'Manual' ? null : false,
+            generated: false,
+          }),
+        ),
+      })
     })
     stub(vi.spyOn(service.app.get(S3Service), 'getFile')).mockResolvedValue(
       JSON.stringify({
@@ -572,17 +575,40 @@ describe('campaign opposition regeneration during rollout', () => {
     },
   )
 
-  it('only clears manual rows for the current campaign race', async () => {
+  it('keeps manual rows when the current campaign race changes', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', '')
     const stale = await seedCampaign({ details: { raceId: 'stale-race' } })
-    const plan = await seedPlan(stale.id)
-    await service.prisma.campaignStrategyOpponent.create({
+    const previous = await service.prisma.agentRun.create({
       data: {
-        campaignStrategyId: plan.id,
-        fullName: 'Manual rival',
-        partyAffiliation: 'Unknown',
-        generated: false,
+        agentName: 'opposition_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        dispatchGeneration: 'compat',
+        manifest: {},
+        shapeHash: 'opposition-shape',
+        input: {},
       },
+    })
+    const plan = await seedPlan(stale.id, {
+      oppositionRunId: previous.id,
+      oppositionPersistedAt: subMinutes(new Date(), 20),
+    })
+    await service.prisma.campaignStrategyOpponent.createMany({
+      data: [
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Manual rival',
+          partyAffiliation: 'Unknown',
+          generated: false,
+        },
+        {
+          campaignStrategyId: plan.id,
+          fullName: 'Generated rival',
+          partyAffiliation: 'Nonpartisan',
+          generated: true,
+          sourceRunId: previous.id,
+        },
+      ],
     })
     const current = await service.prisma.campaign.update({
       where: { id: stale.id },
@@ -595,13 +621,15 @@ describe('campaign opposition regeneration during rollout', () => {
       details: stale.details,
     })
     expect((await planOf(stale.id)).raceId).toBe(RACE_ID)
-    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(1)
+    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(2)
 
     stubParams(builtParams({ race_id: 'new-race' }))
     stubPmfDispatch()
     await poll()
     expect((await planOf(stale.id)).raceId).toBe('new-race')
-    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(0)
+    expect(await service.prisma.campaignStrategyOpponent.findMany()).toEqual([
+      expect.objectContaining({ fullName: 'Manual rival', generated: false }),
+    ])
   })
 
   it('does not let a late PMF send replace a newer link', async () => {
