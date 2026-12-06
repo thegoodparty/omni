@@ -342,7 +342,8 @@ $$;
 CREATE OR REPLACE TRIGGER "user_agenda_upload_runtime_compat_agenda_reset"
 BEFORE UPDATE OF "agent_run_id", "experiment_run_id" ON "user_agenda_upload"
 FOR EACH ROW WHEN (
-    (NEW."agent_run_id", NEW."experiment_run_id") IS DISTINCT FROM (OLD."agent_run_id", OLD."experiment_run_id")
+    (NEW."agent_run_id" IS NOT NULL OR NEW."experiment_run_id" IS NOT NULL)
+    AND (NEW."agent_run_id", NEW."experiment_run_id") IS DISTINCT FROM (OLD."agent_run_id", OLD."experiment_run_id")
     AND (NEW."published_at", NEW."published_meeting_date") IS NOT DISTINCT FROM (OLD."published_at", OLD."published_meeting_date")
 )
 EXECUTE FUNCTION "clear_runtime_compat_agenda_publication"();
