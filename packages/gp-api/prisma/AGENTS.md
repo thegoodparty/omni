@@ -51,9 +51,10 @@ Writers may use transaction-local `app.compat_dispatch = 'on'` when they
 enforce their own dispatch, persistence or reset checks. Inserts with this GUC
 mark the run's dispatch generation as compat. The bypass does not disable the
 run outcome triggers or the Pro and Peerly compliance gates. A PMF compliance
-resume must follow the filing's current parked run; compat passes the exact
-predecessor in transaction-local `app.compat_resume_predecessor`. Agenda
-publication is reconciled for both engines, using submission identity for native runs that
+resume can move ownership only from the filing's current parked run. An
+unlinked filing stays unlinked. Compat passes the exact predecessor in
+transaction-local `app.compat_resume_predecessor`. Agenda publication is
+reconciled for both engines, using submission identity for native runs that
 carry one. Replacing the submission clears publication; FK unlinking alone
 preserves it.
 

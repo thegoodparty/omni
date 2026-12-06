@@ -12,6 +12,8 @@ DECLARE
     campaign_id INTEGER;
     strategy_id INTEGER;
     run_type TEXT;
+    predecessor_id TEXT;
+    conflict_detail TEXT;
     test_time CONSTANT TIMESTAMP(3) := now();
 BEGIN
     INSERT INTO "user" ("email", "updated_at") VALUES ('runtime-compat-guard@example.invalid', test_time)
@@ -234,6 +236,8 @@ BEGIN
         RAISE EXCEPTION 'Expected Peerly submission conflict even for compat';
     EXCEPTION WHEN unique_violation THEN
         ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup Peerly submission is in progress%';
+        GET STACKED DIAGNOSTICS conflict_detail = PG_EXCEPTION_DETAIL;
+        ASSERT conflict_detail = 'COMPAT_PEERLY_SUBMISSION';
     END;
     SET LOCAL app.compat_dispatch = 'off';
     UPDATE "tcr_compliance" SET "peerly_submission_started_at" = test_time - INTERVAL '6 minutes' WHERE "id" = 'compat-filing';
@@ -292,6 +296,43 @@ BEGIN
     UPDATE "campaign" SET "is_pro" = false WHERE "id" = campaign_id;
     UPDATE "experiment_run" SET "status" = 'FAILED' WHERE "run_id" = 'compat-legacy-resume';
     ASSERT (SELECT "kickoff_sent_at" IS NULL FROM "tcr_compliance" WHERE "id" = 'compat-filing');
+
+    UPDATE "campaign" SET "is_pro" = true WHERE "id" = campaign_id;
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "created_at", "updated_at")
+    VALUES ('first-filing-parked', org, 'compliance_setup', 'AWAITING_RESUME',
+        jsonb_build_object('campaign_id', campaign_id, 'tcrComplianceId', 'compat-filing'), test_time + INTERVAL '2 minutes', test_time);
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'first-filing-parked';
+    DELETE FROM "tcr_compliance" WHERE "id" = 'compat-filing';
+    INSERT INTO "tcr_compliance" (
+        "id", "campaign_id", "ein", "email", "committee_name", "filing_url", "website_domain", "postalAddress", "phone",
+        "office_level", "updated_at"
+    ) VALUES ('replacement-filing', campaign_id, '', '', '', '', '', '', '', 'local', test_time);
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "created_at", "updated_at")
+    VALUES ('replacement-filing-parked', org, 'compliance_setup', 'AWAITING_RESUME',
+        jsonb_build_object('campaign_id', campaign_id), test_time + INTERVAL '2 minutes', test_time);
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+    VALUES ('unowned-filing-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '3 minutes', test_time);
+    ASSERT (SELECT "agentic_run_id" IS NULL FROM "tcr_compliance" WHERE "id" = 'replacement-filing');
+
+    UPDATE "tcr_compliance" SET "agentic_run_id" = 'replacement-filing-parked' WHERE "id" = 'replacement-filing';
+    SET LOCAL app.compat_dispatch = 'on';
+    FOR predecessor_id IN SELECT unnest(ARRAY['first-filing-parked', 'other-parked-run']) LOOP
+        PERFORM set_config('app.compat_resume_predecessor', predecessor_id, true);
+        BEGIN
+            INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+            VALUES ('nonowner-filing-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '3 minutes', test_time);
+            RAISE EXCEPTION 'Expected parked predecessor % not to own the replacement filing', predecessor_id;
+        EXCEPTION WHEN unique_violation THEN
+            ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
+        END;
+        ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'replacement-filing') = 'replacement-filing-parked';
+    END LOOP;
+    SET LOCAL app.compat_resume_predecessor = 'replacement-filing-parked';
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+    VALUES ('replacement-filing-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '3 minutes', test_time);
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'replacement-filing') = 'replacement-filing-resume';
+    SET LOCAL app.compat_resume_predecessor = '';
+    SET LOCAL app.compat_dispatch = 'off';
 
     INSERT INTO "elected_office" ("id", "organization_slug", "user_id", "updated_at") VALUES ('compat-office', org, owner_id, test_time);
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "updated_at")
