@@ -1,6 +1,7 @@
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs'
 import { mockClient } from 'aws-sdk-client-mock'
 import { addMinutes, subMinutes } from 'date-fns'
+import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunStatus, Prisma } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
@@ -9,12 +10,24 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import {
   ExperimentRunsService,
   MAX_RESUME_ATTEMPTS,
+  type ExperimentRunDispatchInput,
 } from './experimentRuns.service'
 
 const service = useTestService({ jobs: true })
 const sqsMock = mockClient(SQSClient)
 
 const ORG_SLUG = 'resume-org'
+const dispatchInput = {
+  type: 'district_issue_pulse',
+  organizationSlug: ORG_SLUG,
+  clerkUserId: undefined,
+  params: {
+    state: 'CA',
+    city: 'San Francisco',
+    l2DistrictType: 'city',
+    l2DistrictName: 'San Francisco',
+  },
+} satisfies ExperimentRunDispatchInput<'district_issue_pulse'>
 
 const seedRun = (
   overrides: Partial<Prisma.ExperimentRunUncheckedCreateInput> = {},
@@ -46,24 +59,94 @@ const sentBodies = () =>
         >,
     )
 
+beforeEach(async () => {
+  sqsMock.reset()
+  sqsMock.onAnyCommand().resolves({
+    QueueUrl: 'https://sqs.us-west-2.amazonaws.com/123/agent-dispatch.fifo',
+    MessageId: 'm-1',
+  })
+  vi.stubEnv('AGENT_DISPATCH_QUEUE_NAME', 'agent-dispatch.fifo')
+  await service.prisma.organization.create({
+    data: { slug: ORG_SLUG, ownerId: service.user.id },
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+
+describe('dispatchRun', () => {
+  it('commits the supplied run ID and callback write before sending', async () => {
+    const runId = uuidv7()
+    const boundName = 'Bound position'
+    sqsMock.on(SendMessageCommand).callsFake(async () => {
+      expect(await reload(runId)).toMatchObject({
+        status: ExperimentRunStatus.QUEUED,
+      })
+      expect(
+        await service.prisma.organization.findUniqueOrThrow({
+          where: { slug: ORG_SLUG },
+        }),
+      ).toMatchObject({ customPositionName: boundName })
+      return { MessageId: 'm-1' }
+    })
+
+    const run = await service.app.get(ExperimentRunsService).dispatchRun({
+      ...dispatchInput,
+      runId,
+      onCreated: async (tx, createdId) => {
+        expect(createdId).toBe(runId)
+        expect(
+          await tx.experimentRun.findUniqueOrThrow({
+            where: { runId: createdId },
+          }),
+        ).toMatchObject({ status: ExperimentRunStatus.QUEUED })
+        const state = await tx.$queryRaw<{ compat_dispatch: string }[]>`
+          SELECT current_setting('app.compat_dispatch') AS compat_dispatch
+        `
+        expect(state).toEqual([{ compat_dispatch: 'on' }])
+        await tx.organization.update({
+          where: { slug: ORG_SLUG },
+          data: { customPositionName: boundName },
+        })
+      },
+    })
+
+    expect(run?.runId).toBe(runId)
+    expect(sentBodies()).toEqual([expect.objectContaining({ run_id: runId })])
+  })
+
+  it('rolls back both writes and does not send when the callback fails', async () => {
+    const runId = uuidv7()
+    const failure = new Error('Binding failed')
+    await expect(
+      service.app.get(ExperimentRunsService).dispatchRun({
+        ...dispatchInput,
+        runId,
+        onCreated: async (tx) => {
+          await tx.organization.update({
+            where: { slug: ORG_SLUG },
+            data: { customPositionName: 'Uncommitted position' },
+          })
+          throw failure
+        },
+      }),
+    ).rejects.toBe(failure)
+
+    expect(
+      await service.prisma.experimentRun.findUnique({ where: { runId } }),
+    ).toBeNull()
+    expect(
+      await service.prisma.organization.findUniqueOrThrow({
+        where: { slug: ORG_SLUG },
+      }),
+    ).toMatchObject({ customPositionName: null })
+    expect(sentBodies()).toEqual([])
+  })
+})
+
 describe('experimentRunResumeSweep', () => {
-  beforeEach(async () => {
-    sqsMock.reset()
-    sqsMock.onAnyCommand().resolves({
-      QueueUrl: 'https://sqs.us-west-2.amazonaws.com/123/agent-dispatch.fifo',
-      MessageId: 'm-1',
-    })
-    vi.stubEnv('AGENT_DISPATCH_QUEUE_NAME', 'agent-dispatch.fifo')
-    await service.prisma.organization.create({
-      data: { slug: ORG_SLUG, ownerId: service.user.id },
-    })
-  })
-
-  afterEach(() => {
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
-  })
-
   it('dispatches a successor for a due run and supersedes the old row', async () => {
     const run = await seedRun({ priority: 'HIGH', resumeAttempts: 1 })
 
