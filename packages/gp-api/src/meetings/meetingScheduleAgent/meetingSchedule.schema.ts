@@ -67,10 +67,57 @@ export const MeetingScheduleOutputSchema = z.discriminatedUnion('status', [
 ])
 export type MeetingScheduleOutput = z.infer<typeof MeetingScheduleOutputSchema>
 
+// A schedule artifact that is already stored: today's validated output, or one
+// an earlier output schema published. It is read leniently on purpose. A stored
+// artifact cannot be re-run, so rejecting one over a legacy or extra field
+// empties that office's meetings list, its imminence gate and its briefings;
+// unknown fields pass through and a missing known one takes a default. Only a
+// document with no recognizable status is refused.
+const StoredScheduleSourceSchema = z
+  .object({ url: z.string(), note: z.string() })
+  .passthrough()
+
+const isRealTimeZone = (timeZone: string): boolean => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const isUsableFoundSchedule = (schedule: {
+  rrule: string
+  time: string
+  timezone: string
+}): boolean =>
+  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
+  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
+  isRealTimeZone(schedule.timezone)
+
+export const StoredMeetingScheduleSchema = z
+  .object({
+    status: z.enum(['found', 'not_found']),
+    generated_at: z.string().catch(''),
+    meeting_name: z.string().catch(''),
+    location: z.string().catch(''),
+    rrule: z.string().catch(''),
+    human: z.string().catch(''),
+    time: z.string().catch(''),
+    timezone: z.string().catch(''),
+    duration_minutes: z.number().catch(0),
+    sources: z.array(StoredScheduleSourceSchema).catch([]),
+    discovered_schedule_location: z.string().nullable().catch(null),
+  })
+  .passthrough()
+export type StoredMeetingSchedule = z.infer<typeof StoredMeetingScheduleSchema>
+
 // The artifact's readers take the generated contract's shape, whose `sources`
 // is a 1-to-20 tuple. The schema above has already held the output to the same
-// bounds, so this is where the two spellings meet and nowhere else.
+// bounds, so this is where the two spellings meet and nowhere else. A stored
+// artifact is held to nothing but its status, so the same cast is what lets a
+// legacy document through to the readers that already tolerate it.
 export const toMeetingSchedule = (
-  output: MeetingScheduleOutput,
+  output: StoredMeetingSchedule,
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
 ): MeetingScheduleContract => output as unknown as MeetingScheduleContract

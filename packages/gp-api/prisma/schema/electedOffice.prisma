@@ -74,6 +74,7 @@ model ElectedOffice {
   polls                    Poll[]
   pollIndividualMessages   PollIndividualMessage[]
   meetingBriefings         MeetingBriefing[]
+  meetingSchedule          MeetingSchedule?
   meetingResourceLocations MeetingResourceLocation[]
   statedFirstMeeting       StatedFirstMeeting?
   userAgendaUploads        UserAgendaUpload[]

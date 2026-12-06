@@ -38,10 +38,11 @@ import {
   MeetingResourceLocationType,
   Prisma,
 } from '../../generated/prisma'
-import { differenceInCalendarDays, isAfter, isBefore } from 'date-fns'
+import { differenceInCalendarDays, isBefore } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { rrulestr } from 'rrule'
+import { v7 as uuidv7 } from 'uuid'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 import { JobsService } from '@/jobs/jobs.service'
@@ -49,7 +50,9 @@ import type { JobRun } from '@/jobs/jobs.registry'
 import { isTestUser } from '@/users/util/users.util'
 import {
   type MeetingScheduleOutput,
-  MeetingScheduleOutputSchema,
+  type StoredMeetingSchedule,
+  isUsableFoundSchedule,
+  StoredMeetingScheduleSchema,
   toMeetingSchedule,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
@@ -69,10 +72,6 @@ const parseBriefingArtifact = (
   // JSON.parse returns unknown — no way to infer parsed shape at compile time
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
   JSON.parse(raw) as PrismaJson.MeetingBriefingArtifact
-const parseSchedule = (raw: string): MeetingSchedule =>
-  // JSON.parse returns unknown — no way to infer parsed shape at compile time
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-  JSON.parse(raw) as MeetingSchedule
 
 const SCHEDULE_EXPERIMENT_TYPE = 'meeting_schedule'
 const BRIEFING_EXPERIMENT_TYPE = 'meeting_briefing'
@@ -367,8 +366,10 @@ type MeetingPlan = {
   timezone: string
 }
 
-// One engine's newest completed schedule run. `read` is deferred so the reader
-// only pays for the winner's artifact — an S3 GET for the PMF Engine.
+// TEMPORARY (rolling deploy): one engine's newest completed schedule run, read
+// only when the office has no MeetingSchedule row yet. `read` is deferred so the
+// reader only pays for the winner's artifact — an S3 GET for the PMF Engine.
+// The runtime PR deletes this with the fallback below.
 type ScheduleCandidate = {
   createdAt: Date
   read: () => Promise<MeetingSchedule | null>
@@ -411,35 +412,54 @@ export class MeetingBriefingsService extends createPrismaBase(
   async loadLatestScheduleForOrg(
     organizationSlug: string,
   ): Promise<MeetingSchedule | null> {
-    // Both tables answer, and the newer run wins. A run dispatched before the
-    // switch flipped keeps its artifact where it was — gp-api's agents on the
-    // AgentRun row, the PMF Engine in S3 — so a reader that trusted the switch
-    // would call an office with a real schedule scheduleless, emptying its
-    // meetings list, its imminence gate and its briefing dispatch. Nothing
-    // re-dispatches a schedule for an office that already exists, so that would
-    // not recover on its own.
-    //
-    // Newest wins rather than the switched-to engine, because an office can
-    // hold a completed schedule in both tables: the manual re-dispatch path
-    // does not check for an existing run, so a re-dispatch after the flip
-    // leaves a newer `AgentRun` beside the older published one, and a revert
-    // that preferred the published row would serve the stale schedule. The
-    // switch only breaks a tie. Removed at teardown.
-    const [onGpApi, onPmf] = await Promise.all([
+    // The row is the product's own copy, and during the rollout it is compared
+    // against the latest run on either engine. A run that finished on a pod
+    // still serving the previous release, or whose ingest failed, is not in the
+    // row yet, so a row that exists is not by itself proof that it is current.
+    // The runtime PR removes the run-table candidates and reads the row only.
+    const [row, onGpApi, onPmf] = await Promise.all([
+      this.client.meetingSchedule.findFirst({
+        where: { electedOffice: { organizationSlug } },
+        orderBy: { sourceRunCreatedAt: Prisma.SortOrder.desc },
+        select: { artifact: true, sourceRunCreatedAt: true },
+      }),
       this.scheduleCandidateOnGpApi(organizationSlug),
       this.scheduleCandidateOnPmf(organizationSlug),
     ])
-    if (!onGpApi) return onPmf ? onPmf.read() : null
-    if (!onPmf) return onGpApi.read()
 
-    const [preferred, other] = runsOnGpApi(SCHEDULE_EXPERIMENT_TYPE)
-      ? [onGpApi, onPmf]
-      : [onPmf, onGpApi]
-    return isAfter(other.createdAt, preferred.createdAt)
-      ? other.read()
-      : preferred.read()
+    const candidates: ScheduleCandidate[] = []
+    if (row) {
+      const parsed = StoredMeetingScheduleSchema.safeParse(row.artifact)
+      if (parsed.success) {
+        candidates.push({
+          createdAt: row.sourceRunCreatedAt,
+          read: async () => toMeetingSchedule(parsed.data),
+        })
+      } else {
+        this.logger.error(
+          { organizationSlug },
+          'meeting_schedule row artifact is not a schedule',
+        )
+      }
+    }
+    if (onGpApi) candidates.push(onGpApi)
+    if (onPmf) candidates.push(onPmf)
+
+    // Newest readable first, and the row wins a tie because it is already the
+    // product's own copy. A newer run whose artifact cannot be read must not
+    // hide a valid row: that is exactly the failed ingest the row exists to
+    // survive. The run candidates are only here until the backfill has written
+    // every office's row and the runtime PR deletes them.
+    candidates.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    for (const candidate of candidates) {
+      const schedule = await candidate.read()
+      if (schedule) return schedule
+    }
+    return null
   }
 
+  // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
+  // runtime PR.
   private async scheduleCandidateOnGpApi(
     organizationSlug: string,
   ): Promise<ScheduleCandidate | null> {
@@ -458,7 +478,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     return {
       createdAt: run.createdAt,
       read: async () => {
-        const parsed = MeetingScheduleOutputSchema.safeParse(run.artifact)
+        const parsed = StoredMeetingScheduleSchema.safeParse(run.artifact)
         if (!parsed.success) {
           this.logger.error(
             { organizationSlug, runId: run.id },
@@ -471,6 +491,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
   }
 
+  // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
+  // runtime PR.
   private async scheduleCandidateOnPmf(
     organizationSlug: string,
   ): Promise<ScheduleCandidate | null> {
@@ -493,17 +515,87 @@ export class MeetingBriefingsService extends createPrismaBase(
         const raw = await this.s3.getFile(artifactBucket, artifactKey)
         if (!raw) return null
 
-        try {
-          return parseSchedule(raw)
-        } catch {
-          this.logger.error(
-            { organizationSlug, runId: run.runId },
-            'meeting_schedule artifact is not valid JSON',
-          )
-          return null
-        }
+        const schedule = this.parseStoredSchedule(raw, run.runId)
+        return schedule ? toMeetingSchedule(schedule) : null
       },
     }
+  }
+
+  // A published schedule artifact, parsed and validated. A malformed object
+  // must cost one office's schedule and never the job that read it: the queue
+  // consumer swallows a throw without retrying, so the failure is logged with
+  // the run that produced it and reported as nothing readable.
+  private parseStoredSchedule(
+    raw: string,
+    runId: string,
+  ): StoredMeetingSchedule | null {
+    let document: StoredMeetingSchedule
+    try {
+      // JSON.parse returns unknown — the stored schema below decides its shape.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      document = JSON.parse(raw) as StoredMeetingSchedule
+    } catch {
+      this.logger.error(
+        { runId },
+        'meeting_schedule artifact is not valid JSON',
+      )
+      return null
+    }
+
+    const parsed = StoredMeetingScheduleSchema.safeParse(document)
+    if (!parsed.success) {
+      this.logger.error(
+        { runId },
+        'meeting_schedule artifact is not a schedule',
+      )
+      return null
+    }
+    return parsed.data
+  }
+
+  // One write path for both engines' schedule completions: the validated
+  // artifact is what the product serves, and the run only names where it came
+  // from. The ordering comparison and the write are one statement, because two
+  // completions that land together would otherwise both read the row they mean
+  // to replace and the older one could commit last. True means this run's
+  // schedule is the row's; false means a newer run already wrote it, and the
+  // caller must not chain a briefing or move the location hint off the loser.
+  private async upsertMeetingSchedule(args: {
+    electedOfficeId: string
+    artifact: StoredMeetingSchedule
+    sourceRunId: string
+    sourceRunCreatedAt: Date
+  }): Promise<boolean> {
+    const written = await this.client.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO meeting_schedule (
+        id, elected_office_id, artifact, source_run_id,
+        source_run_created_at, created_at, updated_at
+      )
+      VALUES (
+        ${uuidv7()}, ${args.electedOfficeId},
+        ${JSON.stringify(args.artifact)}::jsonb, ${args.sourceRunId},
+        ${args.sourceRunCreatedAt.toISOString()}::timestamp(3), now(), now()
+      )
+      ON CONFLICT (elected_office_id) DO UPDATE
+        SET artifact = EXCLUDED.artifact,
+            source_run_id = EXCLUDED.source_run_id,
+            source_run_created_at = EXCLUDED.source_run_created_at,
+            updated_at = now()
+        WHERE meeting_schedule.source_run_created_at <
+          EXCLUDED.source_run_created_at
+          OR meeting_schedule.source_run_id = EXCLUDED.source_run_id
+      RETURNING id
+    `
+    if (written.length === 0) {
+      this.logger.info(
+        {
+          electedOfficeId: args.electedOfficeId,
+          sourceRunId: args.sourceRunId,
+        },
+        'meeting_schedule is not newer than the row, or belongs to another run; not replacing',
+      )
+    }
+    return written.length > 0
   }
 
   projectMeetingDates({ schedule, from, to }: ProjectArgs): string[] {
@@ -976,7 +1068,10 @@ export class MeetingBriefingsService extends createPrismaBase(
   ): Promise<MeetingPlan | null> {
     const schedule =
       knownSchedule ?? (await this.loadLatestScheduleForOrg(organizationSlug))
-    const found = schedule?.status === 'found' ? schedule : null
+    const found =
+      schedule?.status === 'found' && isUsableFoundSchedule(schedule)
+        ? schedule
+        : null
     const stated = await this.statedFirstMeetings.forOffice(electedOfficeId)
     if (!found && !stated) {
       this.logger.info(
@@ -1189,11 +1284,22 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
 
     if (run.experimentType === SCHEDULE_EXPERIMENT_TYPE) {
-      // Critical work first (cron chain). Hint persistence is a best-effort
-      // optimization and must not gate the briefing dispatch — the queue
-      // consumer swallows throws from this handler without retry.
-      await this.maybeDispatchBriefingAfterSchedule(run)
-      await this.persistScheduleLocationFromRun(run)
+      // The product row first: it is what the briefing chain below reads, and
+      // what the meetings list serves from then on. The location hint is a
+      // best-effort optimization and must not gate that chain — the queue
+      // consumer swallows throws from this handler without retry. A run whose
+      // schedule lost the row to a newer one chains nothing and leaves the
+      // hint alone: the office is already reading the newer schedule, and a
+      // briefing dispatched from this one would be built from it.
+      const ingested = await this.ingestScheduleRun(run)
+      if (ingested?.written) {
+        await this.maybeDispatchBriefingAfterSchedule(run, ingested.eo)
+        await this.persistScheduleLocationFromRun(
+          run,
+          ingested.schedule,
+          ingested.eo.id,
+        )
+      }
     }
   }
 
@@ -1433,7 +1539,10 @@ export class MeetingBriefingsService extends createPrismaBase(
   // onExperimentRunCompleted, on a run that keeps its artifact itself. Same two
   // steps in the same order, the briefing chain before the hint, because a
   // hint-upsert failure must not cost a briefing. It can also run twice for
-  // one run, so both steps are safe to repeat.
+  // one run, so both steps are safe to repeat. A run that loses the row to a
+  // newer one chains nothing and leaves the hint alone, and it passes no known
+  // schedule to the gate: the row is what the office's briefing must be built
+  // from, not this run's older artifact.
   async onScheduleArtifact(
     run: { runId: string; organizationSlug: string },
     schedule: MeetingScheduleOutput,
@@ -1451,6 +1560,31 @@ export class MeetingBriefingsService extends createPrismaBase(
       this.logger.warn(
         { runId: run.runId },
         'schedule run completed for an organization with no elected office',
+      )
+      return
+    }
+
+    const agentRun = await this.client.agentRun.findUnique({
+      where: { id: run.runId },
+      select: { createdAt: true },
+    })
+    if (!agentRun) {
+      this.logger.error(
+        { runId: run.runId },
+        'meeting_schedule artifact arrived for a run that does not exist',
+      )
+      return
+    }
+    const written = await this.upsertMeetingSchedule({
+      electedOfficeId: eo.id,
+      artifact: schedule,
+      sourceRunId: run.runId,
+      sourceRunCreatedAt: agentRun.createdAt,
+    })
+    if (!written) {
+      this.logger.info(
+        { runId: run.runId, electedOfficeId: eo.id },
+        'meeting_schedule lost its row to a newer run; skipping the briefing chain and location hint',
       )
       return
     }
@@ -1476,32 +1610,55 @@ export class MeetingBriefingsService extends createPrismaBase(
     })
   }
 
-  private async persistScheduleLocationFromRun(
-    run: ExperimentRun,
-  ): Promise<void> {
-    if (!run.artifactBucket || !run.artifactKey) return
-
-    const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-    if (!raw) return
-
-    let schedule: unknown
-    try {
-      schedule = JSON.parse(raw)
-    } catch {
-      return
-    }
-
-    const description = extractDiscoveredScheduleLocation(schedule)
-    if (!description) return
+  // A completed PMF Engine schedule run: read its published artifact, write it
+  // to the office's product row, and resolve the office so the two steps that
+  // follow don't each re-derive it. Null means there was nothing usable, and
+  // the caller does nothing further. `written` is false when a newer run
+  // already owns the row.
+  private async ingestScheduleRun(run: ExperimentRun): Promise<{
+    eo: { id: string; organizationSlug: string; userId: number }
+    schedule: StoredMeetingSchedule
+    written: boolean
+  } | null> {
+    if (!run.artifactBucket || !run.artifactKey) return null
 
     const electedOfficeId = extractElectedOfficeId(run.params)
     if (!electedOfficeId) {
       this.logger.warn(
         { runId: run.runId },
-        'schedule run completed without elected_office_id in params; cannot persist location hint',
+        'schedule run completed without elected_office_id in params; cannot persist schedule',
       )
-      return
+      return null
     }
+
+    const eo = await this.client.electedOffice.findUnique({
+      where: { id: electedOfficeId },
+      select: { id: true, organizationSlug: true, userId: true },
+    })
+    if (!eo) return null
+
+    const rawFile = await this.s3.getFile(run.artifactBucket, run.artifactKey)
+    if (!rawFile) return null
+
+    const schedule = this.parseStoredSchedule(rawFile, run.runId)
+    if (!schedule) return null
+
+    const written = await this.upsertMeetingSchedule({
+      electedOfficeId: eo.id,
+      artifact: schedule,
+      sourceRunId: run.runId,
+      sourceRunCreatedAt: run.createdAt,
+    })
+    return { eo, schedule, written }
+  }
+
+  private async persistScheduleLocationFromRun(
+    run: ExperimentRun,
+    schedule: StoredMeetingSchedule,
+    electedOfficeId: string,
+  ): Promise<void> {
+    const description = extractDiscoveredScheduleLocation(schedule)
+    if (!description) return
 
     await this.upsertResourceLocation({
       electedOfficeId,
@@ -1520,22 +1677,14 @@ export class MeetingBriefingsService extends createPrismaBase(
    */
   private async maybeDispatchBriefingAfterSchedule(
     run: ExperimentRun,
+    eo: { id: string; organizationSlug: string; userId: number },
   ): Promise<void> {
     if (!isAutomationEnabled()) return
 
-    // The schedule run's params include `elected_office_id` (snake_case);
-    // see dispatchSchedule(). Narrow Prisma's JsonValue to a string field.
-    const electedOfficeId = extractElectedOfficeId(run.params)
-    if (!electedOfficeId) {
-      this.logger.warn(
-        { runId: run.runId },
-        'schedule run completed without elected_office_id in params; cannot chain to briefing',
-      )
-      return
-    }
-
-    const eo = await this.client.electedOffice.findUnique({
-      where: { id: electedOfficeId },
+    // An office still in Serve onboarding gets its first briefing from the
+    // dashboard landing catch-up or the daily cron once onboarding finishes.
+    const office = await this.client.electedOffice.findUnique({
+      where: { id: eo.id },
       select: {
         id: true,
         organizationSlug: true,
@@ -1543,15 +1692,13 @@ export class MeetingBriefingsService extends createPrismaBase(
         onboardingCompletedAt: true,
       },
     })
-    // An office still in Serve onboarding gets its first briefing from the
-    // dashboard landing catch-up or the daily cron once onboarding finishes.
-    if (!eo?.onboardingCompletedAt) return
+    if (!office?.onboardingCompletedAt) return
 
-    await this.dispatchBriefingIfNeeded(eo, new Date(), {
+    await this.dispatchBriefingIfNeeded(office, new Date(), {
       skipActivityGate: true,
     }).catch((err: unknown) => {
       this.logger.error(
-        { err, electedOfficeId, scheduleRunId: run.runId },
+        { err, electedOfficeId: eo.id, scheduleRunId: run.runId },
         'dispatchBriefingIfNeeded failed after schedule completion',
       )
     })
@@ -1577,26 +1724,30 @@ export class MeetingBriefingsService extends createPrismaBase(
     // nobody has opened them, and a briefing is a paid agent run. The other
     // two predicates are strictly necessary conditions for dispatch, so they
     // never drop an office that dispatchBriefingIfNeeded would have briefed:
-    //   1. The imminence gate calls resolveTargetMeeting -> loadLatestScheduleForOrg,
-    //      which requires a completed meeting_schedule run holding an artifact:
-    //      a gp-api AgentRun with one, or a PMF Engine run with S3 pointers.
-    //      No such run => resolveTargetMeeting returns null => skip.
+    //   1. The imminence gate calls resolveTargetMeeting ->
+    //      loadLatestScheduleForOrg, which reads the office's MeetingSchedule
+    //      row. No row => resolveTargetMeeting returns null => skip.
     //   2. Coverage dedupe skips any office already covered by a future
     //      briefing (meetingDate >= now).
-    // The remaining gates (activity, imminence window, in-flight dedupe)
-    // depend on the S3 schedule artifact / user metadata and can't be
-    // expressed here, so they stay in the per-office job.
-    // The schedule may live in either engine's table, so both prongs are
-    // asked. Reading only the PMF Engine's would drop every office whose
-    // schedule is a gp-api AgentRun the moment the switch flips, and the cron
-    // is the only path that retries after the one-time chain and the landing
-    // catch-up: such an office would be briefed once and never again.
-    // A first meeting the official stated is a meeting to brief with or
-    // without a schedule, so it is a third way in.
+    // The remaining gates (activity, imminence window, in-flight dedupe) depend
+    // on the schedule's artifact / user metadata and can't be expressed here,
+    // so they stay in the per-office job.
+    // The schedule is a product row now, so one relation answers for both
+    // engines: whichever one ran the schedule last wrote this row. A first
+    // meeting the official stated is a meeting to brief with or without a
+    // schedule, so it is a second way in.
+    //
+    // TEMPORARY (rolling deploy): the two run-table prongs below stand in for
+    // an office with no row yet — the backfill has not run in this environment,
+    // or its schedule run finished on a pod serving the previous release. A
+    // pre-filter that dropped them would stop briefing those offices until the
+    // backfill lands. Deleted by the runtime PR with
+    // loadScheduleFromRunTables.
     const offices = await this.client.electedOffice.findMany({
       where: {
         onboardingCompletedAt: { not: null },
         OR: [
+          { meetingSchedule: { isNot: null } },
           {
             organization: {
               experimentRuns: {
@@ -2137,16 +2288,24 @@ export class MeetingBriefingsService extends createPrismaBase(
         select: {
           experimentRunId: true,
           agentRunId: true,
+          sourceRunCreatedAt: true,
           experimentRun: { select: { createdAt: true } },
           agentRun: { select: { createdAt: true } },
         },
       })
+      // TEMPORARY (rolling deploy): a row written by a pod still on the previous
+      // release has no `sourceRunCreatedAt`, and the migration backfilled only
+      // the rows that existed when it ran. Without this fallback such a row has
+      // no ordering at all, so any older run could replace its slot. Every write
+      // from this release on sets the column, so the fallback stops mattering
+      // once the fleet has rotated. Deleted by the runtime PR.
       const heldSince =
         held === null
           ? null
-          : held.experimentRunId !== null
-            ? (held.experimentRun?.createdAt ?? null)
-            : (held.agentRun?.createdAt ?? null)
+          : (held.sourceRunCreatedAt ??
+            held.experimentRun?.createdAt ??
+            held.agentRun?.createdAt ??
+            null)
       if (
         held &&
         held.agentRunId === provenance.agentRunId &&
@@ -2154,8 +2313,11 @@ export class MeetingBriefingsService extends createPrismaBase(
       ) {
         return 'retry'
       }
-      if (heldSince && isBefore(run.createdAt, heldSince)) return 'lost_slot'
+      if (heldSince && isBefore(run.createdAt, heldSince)) {
+        return 'lost_slot'
+      }
 
+      const sourceRunCreatedAt = run.createdAt
       await tx.meetingBriefing.upsert({
         where: { electedOfficeId_meetingDate: slotKey },
         create: {
@@ -2166,6 +2328,7 @@ export class MeetingBriefingsService extends createPrismaBase(
           ...provenance,
           ...storage,
           artifact,
+          sourceRunCreatedAt,
         },
         update: {
           meetingTime,
@@ -2178,6 +2341,7 @@ export class MeetingBriefingsService extends createPrismaBase(
           ...provenance,
           ...storage,
           artifact,
+          sourceRunCreatedAt,
         },
       })
       return 'written'
