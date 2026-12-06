@@ -575,6 +575,46 @@ describe('the schedule the product serves', () => {
     expect(row.sourceRunId).not.toBe(staleRun.runId)
   })
 
+  it.each(['native', 'PMF'] as const)(
+    'keeps serving the product row after an invalid newer %s artifact',
+    async (engine) => {
+      const existing = await seedScheduleRow(new Date('2026-06-01'))
+      const broken = { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=BOGUS' }
+      if (engine === 'native') {
+        vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+        scriptedModel(broken)
+        await dispatchSchedule()
+        await service.jobs.settle()
+      } else {
+        const run = await service.prisma.experimentRun.create({
+          data: {
+            organizationSlug: orgSlug,
+            experimentType: 'meeting_schedule',
+            status: ExperimentRunStatus.COMPLETED,
+            artifactBucket: 'schedule-bucket',
+            artifactKey: 'invalid-schedule.json',
+            params: { elected_office_id: electedOffice.id },
+          },
+        })
+        spies.push(
+          vi
+            .spyOn(service.app.get(S3Service), 'getFile')
+            .mockResolvedValue(JSON.stringify(broken)),
+        )
+        await service.app
+          .get(MeetingBriefingsService)
+          .onExperimentRunCompleted(run)
+      }
+
+      expect(await load()).toEqual(FOUND)
+      expect(
+        await service.prisma.meetingSchedule.findUniqueOrThrow({
+          where: { electedOfficeId: electedOffice.id },
+        }),
+      ).toMatchObject({ sourceRunId: existing.runId, artifact: FOUND })
+    },
+  )
+
   it('writes the product row when a PMF schedule run completes', async () => {
     const pmfRun = await service.prisma.experimentRun.create({
       data: {
