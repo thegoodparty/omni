@@ -30,11 +30,13 @@ describe('AdminAgentRunsController', () => {
   it('restricts every endpoint to M2M callers (the gp-admin SDK path)', () => {
     expect(guardsFor('list')).toContain(M2MOnly)
     expect(guardsFor('detail')).toContain(M2MOnly)
+    expect(guardsFor('retry')).toContain(M2MOnly)
   })
 
   it('does not expose any endpoint as an MCP tool', () => {
     expect(mcpToolFor('list')).toBeUndefined()
     expect(mcpToolFor('detail')).toBeUndefined()
+    expect(mcpToolFor('retry')).toBeUndefined()
   })
 
   it('delegates list to the service and returns its paginated result', async () => {

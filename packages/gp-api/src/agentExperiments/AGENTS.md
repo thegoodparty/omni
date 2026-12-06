@@ -14,9 +14,9 @@ resumes or writes: the table is read-only history.
 
 Only staff history and the product rows that still name a run of it:
 
-- `src/admin/agentRuns/` — the read-only staff run console
-  (`GET /v1/admin/agent-runs`, `GET /v1/admin/agent-runs/:runId`). There is no
-  retry: nothing listens for a dispatch.
+- `src/admin/agentRuns/` — the staff run console (`GET /v1/admin/agent-runs`,
+  `GET /v1/admin/agent-runs/:runId`). Its M2M retry wrapper can read a failed
+  historical compliance run to start native resubmission, never PMF work.
 - `src/shared/util/complianceRuns.util.ts` — the nightly 10DLC report and the
   staff status surface resolve `TcrCompliance.agenticRunId` in both tables,
   because a pointer set before the migration names the old one.

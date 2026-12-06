@@ -1,4 +1,7 @@
 import { BadGatewayException } from '@nestjs/common'
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
+import { simulateReadableStream } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
 import { addDays, format, subDays, subMinutes } from 'date-fns'
 import {
   afterEach,
@@ -463,6 +466,30 @@ describe('agenticComplianceKickoff', () => {
 })
 
 describe('the compliance agent worker', () => {
+  const queueOwnedRun = (
+    campaignId: number,
+    organizationSlug: string,
+    tcrComplianceId: string,
+  ) =>
+    service.prisma.$transaction(async (tx) => {
+      const run = await service.app.get(AgentsService).run(
+        'compliance_setup',
+        {
+          campaignId,
+          organizationSlug,
+          tcrComplianceId,
+          candidateLastName: 'Goodparty',
+          electionDate: electionDateIn(60),
+        },
+        { tx },
+      )
+      await tx.tcrCompliance.update({
+        where: { id: tcrComplianceId },
+        data: { agenticRunId: run.runId },
+      })
+      return run
+    })
+
   it.each([
     { isPro: false, status: TcrComplianceStatus.submitted },
     { isPro: true, status: TcrComplianceStatus.rejected },
@@ -474,15 +501,11 @@ describe('the compliance agent worker', () => {
       const record = await seedRecord(campaign.id, { status })
       const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
       try {
-        const { runId } = await service.app
-          .get(AgentsService)
-          .run('compliance_setup', {
-            campaignId: campaign.id,
-            organizationSlug: campaign.organizationSlug,
-            tcrComplianceId: record.id,
-            candidateLastName: 'Goodparty',
-            electionDate: electionDateIn(60),
-          })
+        const { runId } = await queueOwnedRun(
+          campaign.id,
+          campaign.organizationSlug,
+          record.id,
+        )
         await service.jobs.settle({ allowDeadLetters: true })
 
         expect(model).not.toHaveBeenCalled()
@@ -491,6 +514,96 @@ describe('the compliance agent worker', () => {
         ).toMatchObject({ status: AgentRunStatus.failed })
       } finally {
         model.mockRestore()
+      }
+    },
+  )
+
+  it.each([
+    { status: TcrComplianceStatus.rejected, filing: 'owned' },
+    { status: TcrComplianceStatus.error, filing: 'owned' },
+    { status: TcrComplianceStatus.rejected, filing: 'stale' },
+    { status: TcrComplianceStatus.rejected, filing: 'replaced' },
+  ])(
+    'validates the artifact after a $filing filing becomes $status',
+    async ({ status, filing }) => {
+      const campaign = await seedCampaign({}, service.user)
+      const record = await seedRecord(campaign.id)
+      const output = { outcome: 'blocked', reason: 'peerly_rejection' }
+      const model = new MockLanguageModelV3({
+        doStream: async () => {
+          if (filing === 'replaced') {
+            await service.prisma.tcrCompliance.delete({
+              where: { id: record.id },
+            })
+            await seedRecord(campaign.id)
+          } else {
+            await service.prisma.tcrCompliance.update({
+              where: { id: record.id },
+              data: {
+                status,
+                ...(filing === 'stale' && { agenticRunId: 'replacement-run' }),
+              },
+            })
+          }
+          return {
+            stream: simulateReadableStream<LanguageModelV3StreamPart>({
+              chunks: [
+                { type: 'stream-start', warnings: [] },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'submit-rejection',
+                  toolName: 'submitOutput',
+                  input: JSON.stringify({ output }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                  usage: {
+                    inputTokens: {
+                      total: 10,
+                      noCache: 10,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 10, text: 10, reasoning: undefined },
+                  },
+                },
+              ],
+            }),
+          }
+        },
+      })
+      const resolveModel = vi
+        .spyOn(service.app.get(AgentModels), 'resolve')
+        .mockReturnValue({
+          model,
+          modelId: 'claude-sonnet-4-6',
+          provider: 'anthropic',
+        })
+      try {
+        const { runId } = await queueOwnedRun(
+          campaign.id,
+          campaign.organizationSlug,
+          record.id,
+        )
+        await service.jobs.settle({ allowDeadLetters: true })
+
+        const run = await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        })
+        expect(run.status).toBe(AgentRunStatus.failed)
+        if (filing === 'owned') {
+          expect(run.error).toBe(output.reason)
+          expect(run.artifact).toEqual(output)
+        } else {
+          expect(run.error).toContain(
+            filing === 'replaced' ? 'replaced' : 'unresolved',
+          )
+          expect(run.artifact).toBeNull()
+        }
+        expect(model.doStreamCalls).toHaveLength(1)
+      } finally {
+        resolveModel.mockRestore()
       }
     },
   )

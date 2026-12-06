@@ -8,6 +8,11 @@ export type RecordedToolResults = ReadonlyMap<
   readonly Awaited<ReturnType<AgentTool['execute']>>[]
 >
 
+type AgentValidationContext = WorkerContext & {
+  runId: string
+  phase: 'before' | 'after'
+}
+
 type AgentCompletion<I> =
   | { status: 'failed'; error: string }
   | { status: 'continue'; input: I; startAfter: Date }
@@ -38,7 +43,10 @@ export type AgentDefinition<
   // than derived, because the carve-out's values are the agent's own
   // vocabulary.
   dataRequiredUnless?: { field: string; values: readonly string[] }
-  validateRun?: (input: z.infer<I>, context: WorkerContext) => Promise<void>
+  validateRun?: (
+    input: z.infer<I>,
+    context: AgentValidationContext,
+  ) => Promise<void>
   // A schema-valid output that explicitly omits modeled evidence.
   allowWithoutWarehouseData?: (
     artifact: z.infer<O>,
