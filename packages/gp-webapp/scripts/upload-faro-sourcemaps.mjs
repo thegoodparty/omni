@@ -10,9 +10,16 @@
 // token skip with a warning, and a failed upload costs readable stack traces
 // for one deploy, not the deploy.
 import { spawnSync } from 'node:child_process'
+import { globSync, rmSync } from 'node:fs'
 
 // The Grafana Cloud stack id, the same one gp-api/deploy/infra-cli.ts uses.
 const GRAFANA_STACK_ID = '1532096'
+
+if (process.env.GP_PREVIEW_BUILD === 'true') {
+  for (const file of globSync('.next/static/**/*.map')) rmSync(file)
+  console.log('PR preview: deleted source maps without uploading them to Faro.')
+  process.exit(0)
+}
 
 const required = {
   FARO_SOURCEMAP_API_KEY: process.env.FARO_SOURCEMAP_API_KEY,

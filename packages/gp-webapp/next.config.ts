@@ -10,6 +10,9 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  ...(process.env.GP_NEXT_BUILD_CACHE === 'true'
+    ? { experimental: { turbopackFileSystemCacheForBuild: true } }
+    : {}),
   images: {
     remotePatterns: [
       'assets.goodparty.org',
