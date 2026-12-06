@@ -75,6 +75,35 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     vi.unstubAllEnvs()
   })
 
+  it('binds one collection run when two collect requests overlap', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'race_opponent_collection')
+    const campaign = await seedCampaign({
+      slug: SLUG,
+      ownerId: service.user.id,
+      isPro: true,
+    })
+    await seedOpponents(campaign.id, [JANE])
+    const request = () =>
+      service.client.post(
+        COLLECT_PATH,
+        {},
+        {
+          headers: { [ORG_SLUG_HEADER]: SLUG },
+        },
+      )
+    const [first, second] = await Promise.all([request(), request()])
+    const [run] = await service.prisma.agentRun.findMany({
+      where: { organizationSlug: SLUG, agentName: 'race_opponent_collection' },
+    })
+    expect(run).toBeDefined()
+    expect(await service.prisma.agentRun.count()).toBe(1)
+    expect(first.data).toEqual({ runId: run?.id, status: 'running' })
+    expect(second.data).toEqual(first.data)
+    expect(
+      await service.prisma.campaign.findUnique({ where: { id: campaign.id } }),
+    ).toMatchObject({ raceOpponentCollectionRunId: run?.id })
+  })
+
   it('dispatches race_opponent_collection seeded from campaign plan opponents', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,

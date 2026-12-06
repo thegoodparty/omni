@@ -13,6 +13,7 @@ import { CampaignStoryStateService } from '@/campaignStory/services/campaignStor
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { RaceContextService } from './services/raceContext.service'
+import { CampaignStrategyService } from './services/campaignStrategy.service'
 import { StrategicLandscapeParamsService } from './services/strategicLandscapeParams.service'
 
 const service = useTestService()
@@ -382,6 +383,7 @@ describe('campaign opposition regeneration during rollout', () => {
           fullName,
           partyAffiliation: fullName === 'Manual' ? 'Unknown' : 'Independent',
           incumbent: fullName === 'Manual' ? null : false,
+          generated: false,
         }),
       ),
     })
@@ -489,6 +491,7 @@ describe('campaign opposition regeneration during rollout', () => {
           campaignStrategyId: plan.id,
           fullName: 'Manual rival',
           partyAffiliation: 'Unknown',
+          generated: false,
           websiteUrl: 'https://manual.example',
         },
       ],
@@ -521,6 +524,84 @@ describe('campaign opposition regeneration during rollout', () => {
         websiteUrl: 'https://manual.example',
       }),
     ])
+  })
+
+  it.each(['opposition', 'opportunities'])(
+    'reuses an ordinary %s dispatch claim while its run is not linked',
+    async (section) => {
+      vi.stubEnv('AGENTS_ON_GP_API', '')
+      const campaign = await seedCampaign()
+      const persistedAt = subMinutes(new Date(), 20)
+      await seedPlan(campaign.id, {
+        oppositionPersistedAt: section === 'opportunities' ? persistedAt : null,
+        opportunitiesPersistedAt: section === 'opposition' ? persistedAt : null,
+      })
+      const building = Promise.withResolvers<void>()
+      const resumeBuild = Promise.withResolvers<void>()
+      stubParams(builtParams()).mockImplementationOnce(async () => {
+        building.resolve()
+        await resumeBuild.promise
+        return builtParams() as never
+      })
+      const sending = Promise.withResolvers<void>()
+      const resumeSend = Promise.withResolvers<void>()
+      const dispatch = stubPmfDispatch().mockImplementation(async () => {
+        sending.resolve()
+        await resumeSend.promise
+        return { runId: 'claimed-run' } as never
+      })
+
+      const stale = poll()
+      await building.promise
+      const winner = poll()
+      await sending.promise
+      try {
+        resumeBuild.resolve()
+        expect((await stale).data.status).toBe('generating')
+        expect((await poll()).data.status).toBe('generating')
+        expect(dispatch).toHaveBeenCalledTimes(1)
+      } finally {
+        resumeSend.resolve()
+        await winner
+      }
+      expect(await planOf(campaign.id)).toMatchObject({
+        [`${section}RunId`]: 'claimed-run',
+        [`${section}Attempts`]: 1,
+        [`${section}RegenerationClaimedAt`]: null,
+      })
+    },
+  )
+
+  it('only clears manual rows for the current campaign race', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const stale = await seedCampaign({ details: { raceId: 'stale-race' } })
+    const plan = await seedPlan(stale.id)
+    await service.prisma.campaignStrategyOpponent.create({
+      data: {
+        campaignStrategyId: plan.id,
+        fullName: 'Manual rival',
+        partyAffiliation: 'Unknown',
+        generated: false,
+      },
+    })
+    const current = await service.prisma.campaign.update({
+      where: { id: stale.id },
+      data: { details: { raceId: 'new-race' } },
+      include: { user: true },
+    })
+    const strategy = service.app.get(CampaignStrategyService)
+    await strategy.getOrGenerateStrategicLandscape({
+      ...current,
+      details: stale.details,
+    })
+    expect((await planOf(stale.id)).raceId).toBe(RACE_ID)
+    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(1)
+
+    stubParams(builtParams({ race_id: 'new-race' }))
+    stubPmfDispatch()
+    await poll()
+    expect((await planOf(stale.id)).raceId).toBe('new-race')
+    expect(await service.prisma.campaignStrategyOpponent.count()).toBe(0)
   })
 
   it('does not let a late PMF send replace a newer link', async () => {

@@ -543,12 +543,8 @@ describe('CampaignTrackerTasksService.bootstrapForCampaign', () => {
     await expect(h.service.bootstrapForCampaign(campaign())).rejects.toThrow(
       'db down',
     )
-    // claim flips false->true, then the failure resets it back to false
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledTimes(2)
-    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenLastCalledWith({
-      where: { campaignId: 42 },
-      data: { trackerBootstrapped: false },
-    })
+    expect(h.prisma.campaignStrategy.updateMany).toHaveBeenCalledOnce()
+    expect(h.experimentRuns.dispatchRun).not.toHaveBeenCalled()
   })
 })
 

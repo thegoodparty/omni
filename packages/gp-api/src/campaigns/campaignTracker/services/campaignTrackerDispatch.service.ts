@@ -6,7 +6,7 @@ import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
-import { hasTrackerCoverage } from './campaignTrackerRun'
+import { hasTrackerCoverage, lockTrackerDispatch } from './campaignTrackerRun'
 
 // Global cron-automation guard (matches meeting_briefing). This is an env gate,
 // not a per-cohort flag: who gets generated for is decided by eligibility (a
@@ -95,8 +95,11 @@ export class CampaignTrackerDispatchService extends createPrismaBase(
     // no tasks), instead of being blocked until the window expires. Both
     // engines answer, because the run may have been stored by the one this
     // deploy no longer dispatches to (campaignTrackerRun.ts).
-    if (await hasTrackerCoverage(this.client, campaign, now)) return
+    await this.client.$transaction(async (tx) => {
+      await lockTrackerDispatch(tx, campaign.organizationSlug)
+      if (await hasTrackerCoverage(tx, campaign, now)) return
 
-    await this.trackerTasks.dispatchGeneration(campaign, 'weekly')
+      await this.trackerTasks.dispatchGeneration(campaign, 'weekly', tx)
+    })
   }
 }

@@ -1143,6 +1143,22 @@ describe('top_community_issues on the gp-api engine', () => {
     `
   }
 
+  it('dispatches one run when two staff refreshes overlap', async () => {
+    const orgSlug = 'ci-top-concurrent'
+    await seedOrgWithOffice(orgSlug)
+    const dispatch = service.app.get(CommunityIssueDispatchService)
+    const results = await Promise.all([
+      dispatch.dispatchSelfServe(orgSlug, 'top_community_issues'),
+      dispatch.dispatchSelfServe(orgSlug, 'top_community_issues'),
+    ])
+    expect(results.map((result) => result.dispatched).sort()).toEqual([0, 1])
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug, agentName: 'top_community_issues' },
+      }),
+    ).toBe(1)
+  })
+
   it('starts a scoped AgentRun and keeps trending on the PMF Engine', async () => {
     const orgSlug = `ci-top-start-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
@@ -1157,14 +1173,18 @@ describe('top_community_issues on the gp-api engine', () => {
     expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
       'trending_issues',
     ])
-    expect(agentsSpy).toHaveBeenCalledWith('top_community_issues', {
-      organizationSlug: orgSlug,
-      state: 'NC',
-      office: 'City Council Member',
-      districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      districtBinding: { districtId: null, positionId: null },
-      today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    })
+    expect(agentsSpy).toHaveBeenCalledWith(
+      'top_community_issues',
+      {
+        organizationSlug: orgSlug,
+        state: 'NC',
+        office: 'City Council Member',
+        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
+        districtBinding: { districtId: null, positionId: null },
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
+      { tx: expect.anything() },
+    )
   })
 
   it('the signup check skips top_community_issues when its completed AgentRun exists', async () => {
