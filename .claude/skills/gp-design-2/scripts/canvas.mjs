@@ -24,6 +24,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { launch } from './browser.mjs'
 import { esc, frontMatter, inline, md, sectionsOf } from './md.mjs'
 
 const args = process.argv.slice(2)
@@ -189,7 +190,7 @@ const repo = path.resolve(
 const { chromium } = createRequire(
   path.join(repo, 'packages/gp-webapp/package.json'),
 )('playwright')
-const browser = await chromium.launch({ channel: 'chromium' })
+const browser = await launch(chromium)
 const measurer = await browser.newPage({
   viewport: { width: LEFT, height: 600 },
 })

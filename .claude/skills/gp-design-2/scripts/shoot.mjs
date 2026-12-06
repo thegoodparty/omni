@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { launch } from './browser.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../../..')
@@ -28,7 +29,7 @@ rmSync(shotsDir, { recursive: true, force: true })
 mkdirSync(shotsDir, { recursive: true })
 const VIEWS = { desktop: [1280, 800], phone: [375, 812] }
 const problems = []
-const browser = await chromium.launch({ channel: 'chromium' })
+const browser = await launch(chromium)
 
 const open = async (view, query) => {
   const [width, height] = VIEWS[view]
