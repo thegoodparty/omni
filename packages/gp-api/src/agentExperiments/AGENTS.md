@@ -47,7 +47,10 @@ RUNNING ──► COMPLETED         (result.status = "success")
 
 During the compatibility release, dispatch (including resume) sets
 `app.compat_dispatch` in the transaction that creates the run, then sends
-the SQS message after commit.
+the SQS message after commit. `dispatchRun` can accept a caller-supplied
+`runId` and `onCreated(tx, runId)` to bind a product lease in that same
+transaction. If the callback throws, neither the row nor the lease commits,
+and no dispatch message is sent.
 
 Runs are created `QUEUED` and advance to `RUNNING` only when the scheduler emits the `started` callback. `COMPLETED`/`FAILED` are the two terminal states. `contract_violation` at the queue boundary collapses to `FAILED` — the distinction belongs (if anywhere) in the `error` column, not the enum. There is no time-based stale sweeper: a `RUNNING` run whose Fargate task dies without reporting (OOM/SIGKILL/eviction) is reconciled by an ECS task-state-change reaper in gp-ai, which sends a `failed` callback keyed on the task's `startedBy=run_id`. A run enqueued but never dispatched (`QUEUED` forever — a rare ingest-DLQ / scheduler-drop) is **not** auto-reclaimed; it needs manual cleanup.
 
