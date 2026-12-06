@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common'
 import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
@@ -19,7 +20,7 @@ import {
 // that claim is the only thing that stops two paid compliance runs starting
 // side by side. A mocked `claimComplianceSetupDispatch` decides its own winner,
 // so the guard is only real against Postgres (docs/writing-tests.md §
-// Atomicity, locks, and races). No `{ jobs: true }`: a queued `agentRun` job
+// Atomicity, locks, and races). No `{ jobs: true }`: a queued agent job
 // has to stay queued for a test to count it, and this file must never reach a
 // model.
 const service = useTestService()
@@ -132,7 +133,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+    SELECT data FROM pgboss.job WHERE name = ${AGENT_RUN_QUEUE}`
 
 afterEach(() => {
   vi.unstubAllEnvs()

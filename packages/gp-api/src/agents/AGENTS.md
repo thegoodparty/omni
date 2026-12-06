@@ -10,7 +10,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                                 |
 | `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
-| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
+| `agents.service.ts`             | `AgentsService.run(name, input)` and the native agent worker                                                       |
 | `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
 | `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
 | `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
@@ -271,10 +271,12 @@ without the payload. Chat SSE and chat history still use receipts.
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the `agentRun` job.
-- The `agentRun` job (one queue for every agent, capped at 100 running
-  runs fleet-wide, with this many slots on every task too, so the cap alone
-  decides; 120-minute attempts, 5 attempts) loads the run's messages and
+  row, then sends the job to `agentRunCompat`. The transaction sets
+  `app.compat_dispatch` so the rollout guards only constrain older writers.
+- The compat queue keeps new work away from old tasks. Compat tasks still
+  drain `agentRun`, capped at 10, and run `agentRunCompat`, capped at 50.
+  Both have as many slots per task as their fleet cap. The shared worker
+  (120-minute attempts, 5 attempts) loads the run's messages and
   calls the loop. Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,
   the tool message holding their results. Only assistant rows carry the model
@@ -302,7 +304,7 @@ without the payload. Chat SSE and chat history still use receipts.
 - The step budget is 120 steps per run across all attempts.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on a
   final attempt error, an explicit failed completion, or incompatible stored
-  input. Errors thrown by the worker surface in the `agentRun` queue's
+  input. Errors thrown by the worker surface in the job queue's
   dead-letter and backed-up alerts; there is no separate output-failure metric.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.

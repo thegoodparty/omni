@@ -8,7 +8,11 @@ import {
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
-import { runDeployBackfills } from '@/deployBackfills/runDeployBackfills'
+import {
+  deployBackfillName,
+  MEETING_SCHEDULE_BACKFILL,
+  runDeployBackfills,
+} from '@/deployBackfills/runDeployBackfills'
 import { CampaignStrategyService } from './campaignStrategy.service'
 
 const service = useTestService()
@@ -86,6 +90,12 @@ afterEach(() => {
 })
 
 it('backfills a legacy roster from S3 and recovers a late PMF tracker completion', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  const legacyMarker = deployBackfillName()
+  expect(legacyMarker).toBe(`${MEETING_SCHEDULE_BACKFILL}:compat-image`)
+  await service.prisma.deployBackfill.createMany({
+    data: [{ name: legacyMarker }, { name: `${legacyMarker}:strict` }],
+  })
   const campaign = await seedCampaign()
   const run = await seedCompletedRun()
   const persistedAt = subDays(new Date(), 2)
@@ -109,12 +119,19 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
   })
 
   const read = vi.fn().mockResolvedValue(JSON.stringify({ opponents: [RIVAL] }))
-  await runDeployBackfills({
+  const backfill = {
     prisma: service.prisma,
     read,
     lock: { acquire: vi.fn(), release: vi.fn() },
-    backfillName: 'campaign-compatibility-test',
-  })
+  }
+  await runDeployBackfills(backfill)
+  await runDeployBackfills(backfill)
+
+  const name = deployBackfillName(MEETING_SCHEDULE_BACKFILL, 'compat')
+  expect(name).toBe(`${legacyMarker}:compat`)
+  await expect(
+    service.prisma.deployBackfill.findUnique({ where: { name } }),
+  ).resolves.not.toBeNull()
 
   expect(read).toHaveBeenCalledExactlyOnceWith(ARTIFACT_BUCKET, ARTIFACT_KEY)
   expect(await planOf(campaign.id)).toMatchObject({
@@ -131,6 +148,31 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
       where: { id: campaign.id },
     }),
   ).toMatchObject({ legacyTrackerRunCreatedAt: tracker.createdAt })
+})
+
+it('does not record the compat marker if the last backfill fails', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  await seedCampaign()
+  await seedCompletedRun({ experimentType: 'campaign_tracker_tasks' })
+  await service.prisma.$executeRaw`
+    ALTER TABLE campaign ADD CONSTRAINT test_fail_compat_tracker_backfill
+    CHECK (legacy_tracker_run_created_at IS NULL)`
+  try {
+    await expect(
+      runDeployBackfills({
+        prisma: service.prisma,
+        read: vi.fn(),
+        lock: { acquire: vi.fn(), release: vi.fn() },
+      }),
+    ).rejects.toThrow('test_fail_compat_tracker_backfill')
+    const name = deployBackfillName(MEETING_SCHEDULE_BACKFILL, 'compat')
+    await expect(
+      service.prisma.deployBackfill.findUnique({ where: { name } }),
+    ).resolves.toBeNull()
+  } finally {
+    await service.prisma.$executeRaw`
+      ALTER TABLE campaign DROP CONSTRAINT test_fail_compat_tracker_backfill`
+  }
 })
 
 const completionEventOf = (
@@ -195,7 +237,7 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
   it('leaves a run COMPLETED when a read after the commit faults', async () => {
     const campaign = await seedCampaign()
     const run = await seedCompletedRun()
-    await seedPlan(campaign.id, {
+    const plan = await seedPlan(campaign.id, {
       oppositionRunId: run.runId,
       opportunitiesPersistedAt: new Date(),
     })
@@ -215,7 +257,7 @@ describe('CampaignStrategyService.onExperimentRunCompleted', () => {
     ).toBe(ExperimentRunStatus.COMPLETED)
     expect(
       await service.prisma.campaignStrategyOpponent.count({
-        where: { campaignStrategyId: campaign.id },
+        where: { campaignStrategyId: plan.id },
       }),
     ).toBe(1)
     expect((await planOf(campaign.id)).trackerBootstrapped).toBe(false)

@@ -162,17 +162,20 @@ export class ExperimentRunsService extends createPrismaBase(
       return
     }
     const runId = uuidv7()
-    const result = await this.model.create({
-      data: {
-        runId,
-        experimentType: input.experimentType,
-        organizationSlug: input.organizationSlug,
-        status: ExperimentRunStatus.QUEUED,
-        priority: input.priority ?? 'DEFAULT',
-        params: input.params,
-        resumeAttempts: input.resumeAttempts ?? 0,
-        stage: input.stage ?? null,
-      },
+    const result = await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      return tx.experimentRun.create({
+        data: {
+          runId,
+          experimentType: input.experimentType,
+          organizationSlug: input.organizationSlug,
+          status: ExperimentRunStatus.QUEUED,
+          priority: input.priority ?? 'DEFAULT',
+          params: input.params,
+          resumeAttempts: input.resumeAttempts ?? 0,
+          stage: input.stage ?? null,
+        },
+      })
     })
     try {
       await this.enqueueDispatch(queueUrl, {

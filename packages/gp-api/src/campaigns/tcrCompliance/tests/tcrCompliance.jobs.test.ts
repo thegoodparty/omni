@@ -14,6 +14,7 @@ import {
 } from 'vitest'
 import { useTestService } from '@/test-service'
 import { AgentModels } from '@/agents/agentModels'
+import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
@@ -630,7 +631,7 @@ describe('native compliance worker eligibility and ownership', () => {
         record,
         shouldWait ? {} : { shapeHash: 'old-shape' },
       )
-      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+      service.app.get(JobsService).wakeWorkersForTest([AGENT_RUN_QUEUE])
 
       await vi.waitFor(
         async () => {

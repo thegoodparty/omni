@@ -13,6 +13,7 @@ import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
 import { type AgentModel, AgentModels } from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { withAgentRunSpan } from './agentRunSpans'
 import { AGENTS } from './agents.registry'
 import { FINISH_INSTRUCTIONS, runAgentLoop, RunStoppedError } from './aiSdkLoop'
@@ -237,6 +238,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
     },
   ): Promise<string> {
     const input = toJson(args.input)
+    await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
     const { id } = await tx.agentRun.create({
       data: {
         agentName: args.name,
@@ -252,7 +254,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       select: { id: true },
     })
     await this.jobs.send(
-      'agentRun',
+      AGENT_RUN_QUEUE,
       { runId: id },
       {
         tx,
