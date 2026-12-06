@@ -118,6 +118,8 @@ const USECASE_SUBMIT_CLAIM_TTL_MINUTES = 10
 // without rollback) and re-claimable. Bounds the Peerly call's normal duration
 // plus a comfortable margin; tune if Peerly latency drifts.
 const PEERLY_SUBMISSION_CLAIM_TTL_MINUTES = 5
+const PEERLY_SUBMISSION_IN_PROGRESS =
+  'A Peerly submission is in progress. Wait for it to finish or retry after 5 minutes.'
 
 // A deterministic non-2xx (404/403) holds immediately (ENG-10998), but a
 // string of transient fetch/LLM blips never resolves on its own either — it
@@ -1052,21 +1054,24 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     ) {
       throw new ConflictException('The compliance filing has been replaced.')
     }
-    const ownsFiling = record.agenticRunId === runId
-    if (!record.campaign.isPro && ownsFiling && record.kickoffSentAt) {
-      await this.clearUnpaidKickoff({
-        id: record.id,
-        kickoffSentAt: record.kickoffSentAt,
-        agenticRunId: runId,
-        agenticDispatchAttemptedAt: record.agenticDispatchAttemptedAt,
-      })
-    }
     const refusal = complianceDispatchRefusal(
       record.campaign,
       record,
-      phase === 'after' && ownsFiling,
+      phase === 'after' && record.agenticRunId === runId,
     )
     if (refusal) throw new ConflictException(refusal)
+  }
+
+  async clearFailedUnpaidKickoff(
+    input: { campaignId: number; tcrComplianceId: string },
+    runId: string,
+  ): Promise<void> {
+    await this.clearUnpaidKickoff({
+      id: input.tcrComplianceId,
+      campaignId: input.campaignId,
+      agenticRunId: runId,
+      kickoffSentAt: { not: null },
+    })
   }
 
   // Staff rename after a committee files an amendment (ENG-11169). The name
@@ -2398,11 +2403,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const refusal = complianceDispatchRefusal(campaign, record)
     if (refusal) {
       if (staff) throw new ConflictException(refusal)
-      if (!campaign.isPro && record.kickoffSentAt) {
+      if (!campaign.isPro && record.kickoffSentAt && !record.agenticRunId) {
         await this.clearUnpaidKickoff({
           id: record.id,
           kickoffSentAt: record.kickoffSentAt,
-          agenticRunId: record.agenticRunId,
+          agenticRunId: null,
           agenticDispatchAttemptedAt: record.agenticDispatchAttemptedAt,
         })
       }
@@ -2419,6 +2424,17 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
       }
       return null
+    }
+
+    if (
+      staff &&
+      record.peerlySubmissionStartedAt &&
+      !isAfter(
+        subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+        record.peerlySubmissionStartedAt,
+      )
+    ) {
+      throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
     }
 
     // campaign.details is a freeform JSON column; electionDate is typed as
@@ -2905,7 +2921,25 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       }),
     }
     const held = await (tx?.tcrCompliance ?? this.model).updateMany({
-      where: { ...where, ...COMPLIANCE_DISPATCH_ELIGIBILITY },
+      where: {
+        ...where,
+        ...COMPLIANCE_DISPATCH_ELIGIBILITY,
+        ...(target.source === 'staff' && {
+          AND: {
+            OR: [
+              { peerlySubmissionStartedAt: null },
+              {
+                peerlySubmissionStartedAt: {
+                  lt: subMinutes(
+                    new Date(),
+                    PEERLY_SUBMISSION_CLAIM_TTL_MINUTES,
+                  ),
+                },
+              },
+            ],
+          },
+        }),
+      },
       data: { agenticDispatchAttemptedAt: target.claimTimestamp },
     })
     if (!held.count && target.source === 'kickoff' && target.kickoffSentAt) {
@@ -2996,6 +3030,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           tcrComplianceId,
           claimTimestamp,
         )
+      } else if (
+        err instanceof Error &&
+        err.message.includes(
+          'Compatibility dispatch rejected: compliance_setup Peerly submission is in progress',
+        )
+      ) {
+        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
       }
       throw err
     }
@@ -3003,7 +3044,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     if (!run) {
       if (target.source === 'staff') {
         throw new ConflictException(
-          'The compliance dispatch claim expired or filing eligibility changed.',
+          'The compliance dispatch claim expired or filing eligibility changed. ' +
+            'Refresh compliance status before retrying.',
         )
       }
       await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
@@ -3086,6 +3128,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       where: {
         id: tcrComplianceId,
         agenticDispatchAttemptedAt: claimTimestamp,
+        OR: [{ agenticRunId: null }, { agenticRunId: run.runId }],
       },
       data: { agenticRunId: run.runId },
     })

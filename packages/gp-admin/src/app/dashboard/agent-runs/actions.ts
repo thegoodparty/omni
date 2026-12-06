@@ -2,7 +2,10 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { ResubmitComplianceOutputSchema } from '@goodparty_org/contracts'
-import { extractApiErrorMessage } from '@/lib/utils/sdkError'
+import {
+  extractApiErrorMessage,
+  isPreviewMissingPostRoute,
+} from '@/lib/utils/sdkError'
 import { SdkError } from '@/shared/gpApi'
 import { PERMISSIONS } from '@/lib/permissions'
 import { gpAction } from '@/shared/util/gpClient.util'
@@ -34,11 +37,20 @@ export const retryComplianceRun = async (campaignId: number, runId: string) => {
     return { error: 'Missing write_agent_runs permission' }
   }
   try {
-    const result = ResubmitComplianceOutputSchema.safeParse(
-      await gpAction((client) =>
-        client.campaigns.retryComplianceRun(campaignId, runId)
-      )
-    )
+    const result = await gpAction(async (client) => {
+      try {
+        return ResubmitComplianceOutputSchema.safeParse(
+          await client.campaigns.retryComplianceRun(campaignId, runId)
+        )
+      } catch (error) {
+        if (!(error instanceof SdkError) || !isPreviewMissingPostRoute(error)) {
+          throw error
+        }
+        return ResubmitComplianceOutputSchema.pick({ runId: true }).safeParse(
+          await client.adminAgentRuns.retry(runId)
+        )
+      }
+    })
     return result.success
       ? { runId: result.data.runId }
       : { error: 'No run was confirmed. Check the compliance run list.' }

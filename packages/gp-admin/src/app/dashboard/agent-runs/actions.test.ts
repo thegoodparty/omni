@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { SdkError } from '@/shared/gpApi'
 import { searchAgentRuns, retryComplianceRun } from './actions'
 import { SEARCH_PARAMS } from './types'
 import { PERMISSIONS } from '@/lib/permissions'
@@ -13,10 +14,11 @@ vi.mock('@clerk/nextjs/server', () => ({
 // --- GP API client ---
 const mockList = vi.fn()
 const mockRetry = vi.fn()
+const mockLegacyRetry = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
     fn({
-      adminAgentRuns: { list: mockList },
+      adminAgentRuns: { list: mockList, retry: mockLegacyRetry },
       campaigns: { retryComplianceRun: mockRetry },
     })
   ),
@@ -100,6 +102,8 @@ describe('retryComplianceRun', () => {
     mockRetry.mockResolvedValue({ status: 'queued', runId: 'run_new' })
   })
 
+  afterEach(() => vi.unstubAllEnvs())
+
   it('does not call the API without WRITE_AGENT_RUNS', async () => {
     mockHas.mockReturnValue(false)
     await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
@@ -116,6 +120,35 @@ describe('retryComplianceRun', () => {
       runId: 'run_new',
     })
     expect(mockRetry).toHaveBeenCalledWith(7, 'run_1')
+    expect(mockLegacyRetry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { env: 'preview', absent: true, fallsBack: true },
+    { env: 'preview', absent: false, fallsBack: false },
+    { env: 'production', absent: true, fallsBack: false },
+  ])('falls back only on a missing preview route: %o', async (fixture) => {
+    vi.stubEnv('VERCEL_ENV', fixture.env)
+    const path = '/v1/campaigns/tcr-compliance/admin/7/agent-runs/run_1/retry'
+    const response = new Response(null, { status: 404 })
+    Object.defineProperty(response, 'url', { value: `https://api.test${path}` })
+    const message = fixture.absent ? `Cannot POST ${path}` : 'Run not found'
+    mockRetry.mockRejectedValue(
+      new SdkError(404, message, response, { message })
+    )
+    mockLegacyRetry.mockResolvedValue({
+      status: 'RUNNING',
+      runId: 'legacy-new',
+    })
+
+    await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual(
+      fixture.fallsBack ? { runId: 'legacy-new' } : { error: message }
+    )
+    if (fixture.fallsBack) {
+      expect(mockLegacyRetry).toHaveBeenCalledExactlyOnceWith('run_1')
+    } else {
+      expect(mockLegacyRetry).not.toHaveBeenCalled()
+    }
   })
 
   it('does not confirm an ID without a queued status', async () => {
