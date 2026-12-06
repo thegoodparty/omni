@@ -30,9 +30,11 @@ const s3Read =
   }
 
 const main = async (): Promise<void> => {
-  // The container normally gets DATABASE_URL from docker-entrypoint.sh. A
-  // run-task override execs this CLI directly, so build it from the same
-  // DB_* values the entrypoint uses.
+  const imageTag = process.env.GIT_SHA
+  if (!imageTag) throw new Error('GIT_SHA must be set in the backfill image')
+
+  // The temporary task definition bypasses docker-entrypoint.sh, so build
+  // DATABASE_URL from the same DB_* values the entrypoint uses.
   if (!process.env.DATABASE_URL) {
     const { DB_HOST, DB_NAME, DB_PASSWORD, DB_USER } = process.env
     if (!DB_HOST || !DB_NAME || !DB_PASSWORD || !DB_USER) {
@@ -41,19 +43,6 @@ const main = async (): Promise<void> => {
       )
     }
     process.env.DATABASE_URL = `postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?connection_limit=5`
-  }
-
-  // The release train runs this task before it rolls the new service, so the
-  // backfill's schema exists and the final backfill lands before the new code
-  // starts. The service's own entrypoint runs the same migration again as a
-  // no-op.
-  const migration = spawnSync(
-    'npx',
-    ['prisma', 'migrate', 'deploy', '--schema=prisma/schema'],
-    { stdio: 'inherit', env: process.env },
-  )
-  if (migration.status !== 0) {
-    throw new Error(`prisma migrate deploy exited ${migration.status}`)
   }
 
   const prisma = new PrismaClient()
@@ -79,6 +68,20 @@ const main = async (): Promise<void> => {
       prisma,
       read: s3Read(new S3Client({})),
       lock,
+      // The service entrypoint repeats this as a no-op. Strict mode must
+      // check the prior release and drain before any runtime migration runs.
+      migrate: () => {
+        const migration = spawnSync(
+          'npx',
+          ['prisma', 'migrate', 'deploy', '--schema=prisma/schema'],
+          { stdio: 'inherit', env: process.env },
+        )
+        if (migration.status !== 0) {
+          throw new Error(`prisma migrate deploy exited ${migration.status}`)
+        }
+      },
+      imageTag,
+      previousImageTag: process.env.DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG,
       requireComplete: process.env.DEPLOY_BACKFILL_REQUIRE_COMPLETE === 'true',
     })
   } finally {
