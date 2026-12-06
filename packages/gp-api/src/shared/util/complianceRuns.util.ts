@@ -117,7 +117,10 @@ export const findLaterFinishedComplianceRun = async (
         organizationSlug,
         experimentType: COMPLIANCE_SETUP_AGENT,
         status: ExperimentRunStatus.COMPLETED,
-        params: { path: ['campaign_id'], equals: campaignId },
+        OR: [
+          { params: { path: ['campaign_id'], equals: campaignId } },
+          { params: { path: ['campaignId'], equals: campaignId } },
+        ],
         createdAt: { gt: createdAt },
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },

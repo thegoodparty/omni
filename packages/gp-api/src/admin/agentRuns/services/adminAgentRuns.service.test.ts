@@ -1,8 +1,4 @@
-import {
-  BadGatewayException,
-  ConflictException,
-  NotFoundException,
-} from '@nestjs/common'
+import { NotFoundException } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
 import {
   AgentRun,
@@ -12,11 +8,8 @@ import {
   Prisma,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ComplianceStage } from '@goodparty_org/contracts'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { ComplianceStateService } from '@/campaigns/tcrCompliance/services/complianceState.service'
 import { AdminAgentRunsService } from './adminAgentRuns.service'
 
 const RECORD_ID = 'ckkj2l38s0000xtn9xmfz8bbm'
@@ -92,17 +85,9 @@ describe('AdminAgentRunsService', () => {
       count: ReturnType<typeof vi.fn>
     }
     agentMessage: { findMany: ReturnType<typeof vi.fn> }
-    tcrCompliance: { findUnique: ReturnType<typeof vi.fn> }
   }
   const s3 = { getFile: vi.fn() }
-  const experimentRuns = { dispatchRun: vi.fn() }
-  const complianceState = { getStageForCampaign: vi.fn() }
-  const dispatchSeam = {
-    findLiveComplianceSetupRun: vi.fn(),
-    claimComplianceSetupDispatch: vi.fn(),
-    releaseComplianceSetupDispatch: vi.fn(),
-  }
-  const moduleRef = { get: vi.fn(() => dispatchSeam) }
+  const moduleRef = { get: vi.fn() }
   const logger = createMockLogger()
 
   beforeEach(() => {
@@ -128,23 +113,9 @@ describe('AdminAgentRunsService', () => {
         count: vi.fn().mockResolvedValue(0),
       },
       agentMessage: { findMany: vi.fn().mockResolvedValue([]) },
-      tcrCompliance: { findUnique: vi.fn().mockResolvedValue(null) },
     }
-    dispatchSeam.claimComplianceSetupDispatch.mockResolvedValue({
-      claimed: true,
-      claimTimestamp: new Date('2026-05-02T00:00:00Z'),
-    })
-    dispatchSeam.releaseComplianceSetupDispatch.mockResolvedValue(undefined)
-    dispatchSeam.findLiveComplianceSetupRun.mockResolvedValue(null)
-
-    complianceState.getStageForCampaign.mockResolvedValue(
-      ComplianceStage.awaiting_pin,
-    )
-
     service = new AdminAgentRunsService(
       s3 as unknown as S3Service,
-      experimentRuns as unknown as ExperimentRunsService,
-      complianceState as unknown as ComplianceStateService,
       moduleRef as unknown as ModuleRef,
     )
     Object.defineProperty(service, 'model', {
@@ -412,232 +383,6 @@ describe('AdminAgentRunsService', () => {
         NotFoundException,
       )
       expect(s3.getFile).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('retry', () => {
-    it('re-dispatches with the stored type, org, params, and clerk_user_id, and returns the new run', async () => {
-      const run = makeRun()
-      const newRun = makeRun({
-        runId: 'run-2',
-        status: ExperimentRunStatus.RUNNING,
-        artifactBucket: null,
-        artifactKey: null,
-        durationSeconds: null,
-        costUsd: null,
-      })
-      mockClient.experimentRun.findUnique.mockResolvedValue(run)
-      experimentRuns.dispatchRun.mockResolvedValue(newRun)
-
-      const result = await service.retry('run-1')
-
-      expect(experimentRuns.dispatchRun).toHaveBeenCalledWith({
-        type: 'compliance_setup',
-        organizationSlug: 'org-1',
-        clerkUserId: 'user_abc',
-        // trigger flips initial -> recovery_resume so the re-dispatch resumes
-        // from durable state instead of re-running paid side effects.
-        params: {
-          campaign_id: 42,
-          candidate_first_name: 'Ada',
-          candidate_last_name: 'Lovelace',
-          clerk_user_id: 'user_abc',
-          election_date: '2026-11-03',
-          trigger: 'recovery_resume',
-        },
-      })
-      expect(result).toBe(newRun)
-    })
-
-    it('drops a stale run_id so the agent uses the fresh dispatch run id', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({
-          params: {
-            campaign_id: 42,
-            candidate_first_name: 'Ada',
-            candidate_last_name: 'Lovelace',
-            clerk_user_id: 'user_abc',
-            election_date: '2026-11-03',
-            trigger: 'initial',
-            run_id: 'stale-run-id',
-          } as Prisma.JsonValue,
-        }),
-      )
-      experimentRuns.dispatchRun.mockResolvedValue(makeRun({ runId: 'run-2' }))
-
-      await service.retry('run-1')
-
-      const dispatchCall = experimentRuns.dispatchRun.mock.calls[0]
-      if (!dispatchCall) throw new Error('expected dispatchRun to be called')
-      const dispatchedParams = dispatchCall[0].params
-      expect(dispatchedParams.run_id).toBeUndefined()
-      expect(dispatchedParams.trigger).toBe('recovery_resume')
-    })
-
-    it('rejects with 409 and never dispatches when the run is still RUNNING', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.RUNNING }),
-      )
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it('rejects with 409 and never dispatches when the run is still QUEUED', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.QUEUED }),
-      )
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it.each([
-      ExperimentRunStatus.AWAITING_RESUME,
-      ExperimentRunStatus.SUPERSEDED,
-    ])(
-      'rejects with 409 and never dispatches when the run is %s (a ' +
-        'resume successor may be in flight)',
-      async (status) => {
-        mockClient.experimentRun.findUnique.mockResolvedValue(
-          makeRun({ status }),
-        )
-
-        await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-          ConflictException,
-        )
-        expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-      },
-    )
-
-    it('rejects with 409 and never dispatches when the campaign is at tcr_rejected', async () => {
-      // The agent refuses to resubmit at this stage, so dispatching would burn
-      // a paid run that fails identically. FAILED is the realistic status here:
-      // the operator is looking at the failed run and clicking Retry.
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      complianceState.getStageForCampaign.mockResolvedValue(
-        ComplianceStage.tcr_rejected,
-      )
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(complianceState.getStageForCampaign).toHaveBeenCalledWith(42)
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it('names the recovery runbook in the tcr_rejected refusal so the operator knows the next step', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      complianceState.getStageForCampaign.mockResolvedValue(
-        ComplianceStage.tcr_rejected,
-      )
-
-      await expect(service.retry('run-1')).rejects.toThrow(
-        'recover-rejected-10dlc-compliance',
-      )
-    })
-
-    it('still re-dispatches a FAILED run whose campaign is not rejected', async () => {
-      const newRun = makeRun({ runId: 'run-2' })
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      complianceState.getStageForCampaign.mockResolvedValue(
-        ComplianceStage.pending_website_live,
-      )
-      experimentRuns.dispatchRun.mockResolvedValue(newRun)
-
-      const result = await service.retry('run-1')
-
-      expect(experimentRuns.dispatchRun).toHaveBeenCalledTimes(1)
-      expect(result).toBe(newRun)
-    })
-
-    it('dispatches without a compliance read when params carry no campaign_id', async () => {
-      // Nothing to derive a stage from, so the guard deliberately abstains
-      // rather than blocking a retry it cannot evaluate.
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({
-          params: {
-            candidate_first_name: 'Ada',
-            candidate_last_name: 'Lovelace',
-            clerk_user_id: 'user_abc',
-            trigger: 'initial',
-          } as Prisma.JsonValue,
-        }),
-      )
-      experimentRuns.dispatchRun.mockResolvedValue(makeRun({ runId: 'run-2' }))
-
-      await service.retry('run-1')
-
-      expect(complianceState.getStageForCampaign).not.toHaveBeenCalled()
-      expect(experimentRuns.dispatchRun).toHaveBeenCalledTimes(1)
-    })
-
-    it('rejects with 400 (wrong-type message) for a realistic non-retryable run, never dispatching', async () => {
-      // A real meeting_briefing run carries no clerk_user_id; the type guard
-      // must fire first so the message names the actual reason. Asserting the
-      // message (not just the 400) keeps the type guard from being shadowed by
-      // the clerk_user_id guard.
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({
-          experimentType: 'meeting_briefing',
-          params: {
-            officialName: 'Some Mayor',
-            state: 'NY',
-          } as Prisma.JsonValue,
-        }),
-      )
-
-      await expect(service.retry('run-1')).rejects.toThrow(
-        'cannot be re-dispatched',
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it('rejects with 400 (missing-clerk message) when a retryable run lacks clerk_user_id, never dispatching', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({
-          params: {
-            campaign_id: 42,
-            candidate_first_name: 'Ada',
-            candidate_last_name: 'Lovelace',
-          } as Prisma.JsonValue,
-        }),
-      )
-
-      await expect(service.retry('run-1')).rejects.toThrow('clerk_user_id')
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it('surfaces 502 when dispatch is not configured (dispatchRun returns nothing)', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(makeRun())
-      experimentRuns.dispatchRun.mockResolvedValue(undefined)
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        BadGatewayException,
-      )
-    })
-
-    it('refuses with 409 and never dispatches while either engine has a live run', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      dispatchSeam.findLiveComplianceSetupRun.mockResolvedValue('run-live')
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
     })
   })
 })

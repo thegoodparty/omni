@@ -82,9 +82,16 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
+- Optional `validateRun` receives the run id and phase: `before` just before
+  the loop, `after` before artifact persistence and when resuming from an
+  already saved artifact. Compliance uses the distinction to refuse a new
+  attempt on a held filing but keep the rejection artifact of the run that
+  owns the filing.
 - An agent can return a `completion` directive to mark an accepted output as a
   product failure or start a delayed successor. The runner marks the predecessor
-  superseded and queues the successor in one transaction. The successor starts
+  superseded and queues the successor in one transaction. Use `onContinuation`
+  to rebind product rows in that transaction, as `onSuperseded` does on a
+  shape change. The successor starts
   a new conversation from its input and reads product state again. This is for
   waits on external state, not multiple stages within one agent run.
 - `onFailure` is optional and runs only when the run ends `failed` after a
