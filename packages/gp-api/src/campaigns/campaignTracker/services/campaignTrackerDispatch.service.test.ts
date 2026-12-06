@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { ExperimentRunStatus, Prisma } from '../../../generated/prisma'
@@ -127,6 +128,23 @@ describe('the campaignTrackerWeekly schedule', () => {
     await service.jobs.runSchedule('campaignTrackerWeekly')
 
     expect(generatedFor(generation)).toEqual([[failed.id, 'weekly']])
+  })
+
+  it('honors the legacy stamp only inside the six-day window', async () => {
+    const covered = await seedCampaign({
+      legacyTrackerRunCreatedAt: subDays(new Date(), 5),
+    })
+    const expired = await seedCampaign({
+      legacyTrackerRunCreatedAt: subDays(new Date(), 7),
+    })
+    await service.prisma.campaignStrategy.create({
+      data: { campaignId: covered.id, trackerBootstrapped: false },
+    })
+    const generation = spyGeneration()
+
+    await service.jobs.runSchedule('campaignTrackerWeekly')
+
+    expect(generatedFor(generation)).toEqual([[expired.id, 'weekly']])
   })
 
   it('dead-letters one campaign whose generation fails and still regenerates the rest', async () => {

@@ -1,4 +1,5 @@
 import { PrismaClient } from '@/generated/prisma'
+import { backfillCampaignOpposition } from '@/campaignStrategy/deploy/campaignOppositionBackfill'
 import {
   ArtifactReadError,
   type ArtifactReader,
@@ -22,7 +23,7 @@ export type DeployBackfillLock = {
 }
 
 /**
- * Runs the backfills a release cannot do in SQL. The marker row is written only
+ * Runs the backfills outside schema migrations. The marker row is written only
  * after the backfill completes, and the advisory lock makes a concurrent train
  * wait and then skip. A failure leaves no marker, so the next train retries it.
  */
@@ -73,6 +74,24 @@ export const runDeployBackfills = async ({
       process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
     }
 
+    await backfillCampaignOpposition(prisma, read)
+    // A pre-compatibility worker can finish after the migration's snapshot.
+    // PMF drop: run this once after draining, before dropping experiment_run.
+    await prisma.$executeRaw`
+      UPDATE campaign
+      SET legacy_tracker_run_created_at = tracker.created_at
+      FROM (
+        SELECT organization_slug, MAX(created_at) AS created_at
+        FROM experiment_run
+        WHERE experiment_type = 'campaign_tracker_tasks' AND status = 'COMPLETED'
+        GROUP BY organization_slug
+      ) tracker
+      WHERE campaign.organization_slug = tracker.organization_slug
+        AND (
+          campaign.legacy_tracker_run_created_at IS NULL
+          OR campaign.legacy_tracker_run_created_at < tracker.created_at
+        )
+    `
     await prisma.deployBackfill.create({
       data: { name: backfillName },
     })
