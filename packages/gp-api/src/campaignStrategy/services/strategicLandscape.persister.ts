@@ -151,7 +151,10 @@ export class StrategicLandscapePersister extends createPrismaBase(
           opportunitiesRunId: runId,
           opportunitiesPersistedAt: null,
         },
-        data: { opportunitiesPersistedAt: new Date() },
+        data: {
+          opportunitiesPersistedAt: new Date(),
+          opportunitiesRegenerationClaimedAt: null,
+        },
       })
       if (count === 0) {
         this.logger.warn(

@@ -257,6 +257,50 @@ describe('the gp-api completion hooks persist where the PMF consumer does', () =
     })
   })
 
+  it('does not let a late collection replace sources or cards from its successor', async () => {
+    const old = await seedAgentRun(RACE_OPPONENT_COLLECTION)
+    await service.prisma.agentRun.update({
+      where: { id: old.id },
+      data: { status: 'completed' },
+    })
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { raceOpponentCollectionClaimedAt: null },
+    })
+    const current = await seedAgentRun(RACE_OPPONENT_COLLECTION)
+    await service.prisma.raceOpponent.create({
+      data: {
+        campaignId: campaign.id,
+        runId: current.id,
+        opponentName: 'New Rival',
+        sourceType: 'ballotpedia',
+        sourceUrl: 'https://ballotpedia.org/New_Rival',
+        content: { text: 'new bio' },
+      },
+    })
+    await persist().onCollectionArtifact({
+      runId: old.id,
+      artifact: {
+        generated_at: '2026-11-25T00:00:00Z',
+        items: [
+          {
+            opponent_name: 'Old Rival',
+            source_type: 'ballotpedia',
+            source_url: 'https://ballotpedia.org/Old_Rival',
+            content: { text: 'old bio' },
+          },
+        ],
+      },
+    })
+    expect(
+      await service.prisma.raceOpponent.findMany({
+        where: { campaignId: campaign.id },
+      }),
+    ).toEqual([
+      expect.objectContaining({ runId: current.id, opponentName: 'New Rival' }),
+    ])
+  })
+
   // The hooks are keyed on the agent name, so a run of another agent must not
   // write this link's rows.
   it('ignores a collection artifact from another agent', async () => {
