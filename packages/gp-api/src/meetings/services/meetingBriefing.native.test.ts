@@ -175,13 +175,19 @@ describe('an older run cannot replace a newer one’s briefing', () => {
       await service.prisma.userAgendaUpload.findUniqueOrThrow({
         where: { id: upload.id },
       }),
-    ).toMatchObject({ refusalReason: `superseded_by_newer_run:${meetingDate}` })
+    ).toMatchObject({
+      refusalReason: `superseded_by_newer_run:${meetingDate}`,
+      publishedAt: null,
+      publishedMeetingDate: null,
+    })
   })
 
-  it('clears PMF provenance and pointers when a native run takes over', async () => {
+  it('keeps a legacy upload completed after a native refresh', async () => {
     const orgSlug = 'fence-native-takeover'
     const eo = await seedOrgAndOffice(orgSlug)
-    const meetingDate = '2026-07-22'
+    const uploadDate = isoDate(addDays(new Date(), 1))
+    const briefingDate = addDays(parseIsoDateAsUTC(uploadDate), 1)
+    const meetingDate = isoDate(briefingDate)
     const previous = await service.prisma.experimentRun.create({
       data: {
         organizationSlug: orgSlug,
@@ -193,13 +199,25 @@ describe('an older run cannot replace a newer one’s briefing', () => {
     const slot = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eo.id,
-        meetingDate: parseIsoDateAsUTC(meetingDate),
+        meetingDate: briefingDate,
         meetingTime: '19:00',
         meetingTimezone: 'America/Chicago',
         experimentRunId: previous.runId,
         sourceRunCreatedAt: previous.createdAt,
         artifactBucket: 'legacy-artifacts',
         artifactKey: 'meeting_briefing/artifact.json',
+      },
+    })
+    const upload = await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: parseIsoDateAsUTC(uploadDate),
+        source: UserAgendaSource.URL,
+        sourceUrl: 'https://city.gov/agenda.pdf',
+        uploadedByUserId: service.user.id,
+        experimentRunId: previous.runId,
+        publishedAt: slot.updatedAt,
+        publishedMeetingDate: slot.meetingDate,
       },
     })
     const run = await seedRun(orgSlug, meetingDate)
@@ -220,6 +238,24 @@ describe('an older run cannot replace a newer one’s briefing', () => {
       artifactBucket: null,
       artifactKey: null,
       artifact,
+    })
+    const result = await service.client.get('/v1/meetings', {
+      headers: { 'x-organization-slug': orgSlug },
+    })
+    expect(result.status).toBe(200)
+    expect(
+      result.data.meetings.find(
+        (meeting: { meetingDate: string }) =>
+          meeting.meetingDate === uploadDate,
+      ),
+    ).toMatchObject({ userAgendaStatus: 'completed', userAgendaReason: null })
+    expect(
+      await service.prisma.userAgendaUpload.findUniqueOrThrow({
+        where: { id: upload.id },
+      }),
+    ).toMatchObject({
+      publishedAt: slot.updatedAt,
+      publishedMeetingDate: slot.meetingDate,
     })
   })
 
@@ -364,10 +400,10 @@ describe('native agenda submission ownership', () => {
         input: { organizationSlug: orgSlug, meetingDate, submissionId },
       },
     })
-    await service.prisma.userAgendaUpload.create({
+    const upload = await service.prisma.userAgendaUpload.create({
       data: {
         electedOfficeId: eo.id,
-        meetingDate: new Date(`${meetingDate}T00:00:00.000Z`),
+        meetingDate: parseIsoDateAsUTC(meetingDate),
         source: UserAgendaSource.UPLOAD,
         uploadBucket: 'gp-agent-run-inputs-test',
         uploadKey: `agendas/${eo.id}/${meetingDate}/x.pdf`,
@@ -400,6 +436,11 @@ describe('native agenda submission ownership', () => {
     })
     expect(row.agentRunId).toBe(successor.id)
     expect(isoDate(row.meetingDate)).toBe('2026-07-18')
+    const published = await service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: { id: upload.id },
+    })
+    expect(published.publishedAt).toBeInstanceOf(Date)
+    expect(published.publishedMeetingDate).toEqual(row.meetingDate)
   })
 
   it('reports the terminal status of the successor to a superseded run', async () => {
