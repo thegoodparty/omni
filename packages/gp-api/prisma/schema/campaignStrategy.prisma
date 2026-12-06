@@ -19,9 +19,11 @@ model CampaignStrategy {
   // Set in the same transaction that writes each section's rows. The endpoint
   // gates 'ready' on these (not on run status) so a poll between a run being
   // marked COMPLETED and its rows landing can't return a hollow 'ready'.
-  oppositionPersistedAt    DateTime? @map("opposition_persisted_at")
-  oppositionCandidateCount Int?     @map("opposition_candidate_count")
-  opportunitiesPersistedAt DateTime? @map("opportunities_persisted_at")
+  oppositionPersistedAt           DateTime? @map("opposition_persisted_at")
+  oppositionCandidateCount        Int?      @map("opposition_candidate_count")
+  oppositionProvenancePersistedAt  DateTime? @map("opposition_provenance_persisted_at")
+  oppositionRegenerationClaimedAt DateTime? @map("opposition_regeneration_claimed_at")
+  opportunitiesPersistedAt        DateTime? @map("opportunities_persisted_at")
 
   // Stamped when a generation kicks off on an otherwise-idle plan (and reset on
   // each fresh attempt/retry), so the user-perceived duration is the later of

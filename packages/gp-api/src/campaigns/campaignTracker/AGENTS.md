@@ -89,10 +89,12 @@ overview: `docs/features/campaign-tracker-v3.md`.
   drops the text/robocall rows and appends through `appendGeneration`.
 - **Bootstrap is claimed atomically, and is not gated on the campaign story.**
   `bootstrapTrackerIfPlanComplete` (in `campaignStrategy.service.ts`) proceeds
-  as soon as both plan sections persist. The story is input that sharpens the
-  tasks, not a precondition — a campaign with no story row gets the same
-  generic rows. Two plan sections complete on independent SQS messages, so
-  `bootstrapForCampaign` claims `CampaignStrategy.trackerBootstrapped` with one
+  after both plan sections persist and only if the last six days have no
+  tracker coverage (a completed legacy run or a non-failed native run). The
+  story sharpens the tasks, but is not a precondition — a campaign with no
+  story row gets the same generic rows. Both section callbacks can reach
+  bootstrap at once, so `bootstrapForCampaign` claims
+  `CampaignStrategy.trackerBootstrapped` with one
   conditional `updateMany` (false->true); only the winner materializes +
   dispatches, and the claim is released on failure so a later trigger retries.
 - **Static rows materialize eagerly, at plan-generation start.**

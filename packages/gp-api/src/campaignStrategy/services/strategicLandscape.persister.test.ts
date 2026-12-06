@@ -63,6 +63,8 @@ describe('StrategicLandscapePersister', () => {
       data: {
         oppositionPersistedAt: expect.any(Date),
         oppositionCandidateCount: 2,
+        oppositionProvenancePersistedAt: expect.any(Date),
+        oppositionRegenerationClaimedAt: null,
       },
     })
     expect(tx.campaignStrategyOpponent.createMany).toHaveBeenCalled()

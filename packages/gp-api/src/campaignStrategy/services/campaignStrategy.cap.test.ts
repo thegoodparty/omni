@@ -63,6 +63,7 @@ describe('CampaignStrategyService', () => {
   let params: { build: ReturnType<typeof vi.fn> }
   let agents: { run: ReturnType<typeof vi.fn> }
   let persister: {
+    repairNativeOpposition: ReturnType<typeof vi.fn>
     persistOpponents: ReturnType<typeof vi.fn>
     persistOpportunitiesAndChallenges: ReturnType<typeof vi.fn>
   }
@@ -91,7 +92,10 @@ describe('CampaignStrategyService', () => {
       findMany: ReturnType<typeof vi.fn>
     }
     campaign: { findUnique: ReturnType<typeof vi.fn> }
-    agentRun: { findUnique: ReturnType<typeof vi.fn> }
+    agentRun: {
+      findUnique: ReturnType<typeof vi.fn>
+      findFirst: ReturnType<typeof vi.fn>
+    }
     organization: { findUnique: ReturnType<typeof vi.fn> }
     $transaction: ReturnType<typeof vi.fn>
   }
@@ -100,6 +104,7 @@ describe('CampaignStrategyService', () => {
     id: 42,
     campaignId: 99,
     oppositionCandidateCount: null,
+    oppositionRegenerationClaimedAt: null,
     oppositionRunId: null,
     opportunitiesRunId: null,
     oppositionAttempts: 0,
@@ -115,6 +120,7 @@ describe('CampaignStrategyService', () => {
     params = { build: vi.fn().mockResolvedValue({ race_id: 'br-general' }) }
     agents = { run: vi.fn().mockResolvedValue({ runId: 'section-run' }) }
     persister = {
+      repairNativeOpposition: vi.fn((plan) => Promise.resolve(plan)),
       persistOpponents: vi.fn().mockResolvedValue(undefined),
       persistOpportunitiesAndChallenges: vi.fn().mockResolvedValue(undefined),
     }
@@ -154,6 +160,7 @@ describe('CampaignStrategyService', () => {
       // A section's run, read by the id the plan holds.
       agentRun: {
         findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
       },
       organization: {
         findUnique: vi.fn().mockResolvedValue({
@@ -713,7 +720,12 @@ describe('CampaignStrategyService', () => {
     await service.getOrGenerateStrategicLandscape(campaign())
 
     expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: { id: 42, oppositionAttempts: { lt: 10 } },
+      where: {
+        id: 42,
+        oppositionAttempts: { lt: 10 },
+        oppositionPersistedAt: null,
+        oppositionCandidateCount: null,
+      },
       data: { oppositionAttempts: { increment: 1 } },
     })
   })
@@ -908,8 +920,8 @@ describe('CampaignStrategyService', () => {
       const res = await service.getOrGenerateStrategicLandscape(campaign())
 
       expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
-        where: { id: 42, storyFingerprint: null },
-        data: {
+        where: expect.objectContaining({ id: 42, storyFingerprint: null }),
+        data: expect.objectContaining({
           storyFingerprint: currentFingerprint(),
           generatedWithStory: true,
           oppositionRunId: null,
@@ -917,10 +929,9 @@ describe('CampaignStrategyService', () => {
           oppositionPersistedAt: null,
           opportunitiesPersistedAt: null,
           generationStartedAt: null,
-          // Released so the completion handler dispatches a tracker run
-          // against the regenerated plan rather than the wiped one.
+          // Released so the completion handler can bootstrap an uncovered week.
           trackerBootstrapped: false,
-        },
+        }),
       })
       expect(
         prisma.campaignStrategyOpportunity.deleteMany,
@@ -1006,7 +1017,10 @@ describe('CampaignStrategyService', () => {
 
       expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 42, storyFingerprint: 'hash-of-an-older-story' },
+          where: expect.objectContaining({
+            id: 42,
+            storyFingerprint: 'hash-of-an-older-story',
+          }),
         }),
       )
       expect(
@@ -1431,6 +1445,8 @@ describe('CampaignStrategyService', () => {
         data: {
           oppositionRunId: null,
           oppositionPersistedAt: null,
+          oppositionProvenancePersistedAt: null,
+          oppositionRegenerationClaimedAt: expect.any(Date),
           oppositionAttempts: 0,
         },
       })
@@ -1444,6 +1460,7 @@ describe('CampaignStrategyService', () => {
       expect(agents.run).toHaveBeenCalledWith(
         'opposition_research',
         expect.anything(),
+        { tx: prisma },
       )
     })
 
