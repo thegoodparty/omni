@@ -10,6 +10,17 @@ const RosterInput = z.object({
   campaignStrategyContext: z.object({ candidateCount: RosterCount }).optional(),
 })
 
+export const oppositionCandidateCountIn = <Input>(
+  input: Input,
+): number | null => {
+  const parsed = RosterInput.safeParse(input)
+  return parsed.success
+    ? (parsed.data.campaignStrategyContext?.candidateCount ??
+        parsed.data.campaign_strategy_context?.candidate_count ??
+        null)
+    : null
+}
+
 type OppositionState = Pick<
   CampaignStrategy,
   | 'id'
@@ -21,16 +32,11 @@ type OppositionState = Pick<
 export const recoverOppositionProvenance = async (
   prisma: PrismaClient,
   plan: OppositionState,
-  input: unknown,
+  candidateCount: number,
   opponents: Opponent[],
 ): Promise<void> => {
-  const parsed = RosterInput.safeParse(input)
-  if (!parsed.success || !plan.oppositionPersistedAt) return
   const persistedAt = plan.oppositionPersistedAt
-  const count =
-    parsed.data.campaignStrategyContext?.candidateCount ??
-    parsed.data.campaign_strategy_context?.candidate_count
-  if (count === undefined) return
+  if (!persistedAt) return
 
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.campaignStrategy.updateMany({
@@ -41,7 +47,7 @@ export const recoverOppositionProvenance = async (
         oppositionProvenancePersistedAt: plan.oppositionProvenancePersistedAt,
       },
       data: {
-        oppositionCandidateCount: count,
+        oppositionCandidateCount: candidateCount,
         oppositionProvenancePersistedAt: persistedAt,
       },
     })

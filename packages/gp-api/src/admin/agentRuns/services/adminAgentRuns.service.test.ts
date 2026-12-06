@@ -19,6 +19,7 @@ const makeAgentRun = (overrides: Partial<AgentRun> = {}): AgentRun => ({
   agentName: 'compliance_setup',
   organizationSlug: 'org-1',
   status: AgentRunStatus.completed,
+  dispatchGeneration: 'compat',
   manifest: {} as Prisma.JsonValue,
   shapeHash: 'hash',
   input: {
@@ -43,6 +44,7 @@ const makeRun = (overrides: Partial<ExperimentRun> = {}): ExperimentRun => ({
   organizationSlug: 'org-1',
   experimentType: 'compliance_setup',
   status: ExperimentRunStatus.COMPLETED,
+  dispatchGeneration: 'legacy',
   priority: 'DEFAULT',
   params: {
     campaign_id: 42,

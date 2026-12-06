@@ -20,7 +20,7 @@ const s3Read =
       const response = await client.send(
         new GetObjectCommand({ Bucket: bucket, Key: key }),
       )
-      return response.Body?.transformToString()
+      return await response.Body?.transformToString()
     } catch (error) {
       if (
         error instanceof Error &&

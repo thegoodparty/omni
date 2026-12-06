@@ -470,6 +470,7 @@ describe('the compliance agent worker', () => {
     campaignId: number,
     organizationSlug: string,
     tcrComplianceId: string,
+    downgradeAfterQueue = false,
   ) =>
     service.prisma.$transaction(async (tx) => {
       const run = await service.app.get(AgentsService).run(
@@ -487,6 +488,12 @@ describe('the compliance agent worker', () => {
         where: { id: tcrComplianceId },
         data: { agenticRunId: run.runId },
       })
+      if (downgradeAfterQueue) {
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { isPro: false },
+        })
+      }
       return run
     })
 
@@ -497,7 +504,7 @@ describe('the compliance agent worker', () => {
   ])(
     'does not call a model when a queued run is no longer eligible: %j',
     async ({ isPro, status }) => {
-      const campaign = await seedCampaign({ isPro }, service.user)
+      const campaign = await seedCampaign({}, service.user)
       const record = await seedRecord(campaign.id, {
         status,
         kickoffSentAt: new Date(),
@@ -508,6 +515,7 @@ describe('the compliance agent worker', () => {
           campaign.id,
           campaign.organizationSlug,
           record.id,
+          !isPro,
         )
         await service.jobs.settle({ allowDeadLetters: true })
 

@@ -119,6 +119,7 @@ export const toExperimentRun = (run: AgentRun): ExperimentRun => ({
   organizationSlug: run.organizationSlug,
   experimentType: COMPLIANCE_SETUP_AGENT,
   status: PMF_STATUS_BY_AGENT_STATUS[run.status],
+  dispatchGeneration: run.dispatchGeneration,
   priority: 'DEFAULT',
   params: run.input,
   artifactBucket: null,

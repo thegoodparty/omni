@@ -10,7 +10,10 @@ import { z } from 'zod'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { AgentsService } from '@/agents/agents.service'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import { isUniqueConstraintError } from 'src/prisma/util/prismaErrors.util'
+import {
+  isPrismaError,
+  isUniqueConstraintError,
+} from 'src/prisma/util/prismaErrors.util'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import {
   parseOpportunitiesChallengesArtifact,
@@ -531,24 +534,49 @@ export class CampaignStrategyService extends createPrismaBase(
     section: SectionWrite,
   ): Promise<void> {
     let persisted: boolean
-    if (section.section === 'opposition') {
-      persisted = await this.persister.persistOpponents(
-        plan.id,
-        section.raceId,
-        parseOpponentsArtifact(section.artifact),
-        section.runId,
-        section.candidateCount ?? null,
+    try {
+      if (section.section === 'opposition') {
+        persisted = await this.persister.persistOpponents(
+          plan.id,
+          section.raceId,
+          parseOpponentsArtifact(section.artifact),
+          section.runId,
+          section.candidateCount ?? null,
+        )
+      } else {
+        const { opportunities, challenges } =
+          parseOpportunitiesChallengesArtifact(section.artifact)
+        persisted = await this.persister.persistOpportunitiesAndChallenges(
+          plan.id,
+          section.raceId,
+          opportunities,
+          challenges,
+          section.runId,
+        )
+      }
+    } catch (err) {
+      if (
+        !isUniqueConstraintError(err) &&
+        !(isPrismaError(err, 'P2010') && err.meta?.code === '23505') &&
+        !(
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          err.code === '23505'
+        )
+      ) {
+        throw err
+      }
+      this.logger.warn(
+        {
+          err,
+          planId: plan.id,
+          runId: section.runId,
+          section: section.section,
+        },
+        'dropped section result rejected by the compatibility guard',
       )
-    } else {
-      const { opportunities, challenges } =
-        parseOpportunitiesChallengesArtifact(section.artifact)
-      persisted = await this.persister.persistOpportunitiesAndChallenges(
-        plan.id,
-        section.raceId,
-        opportunities,
-        challenges,
-        section.runId,
-      )
+      return
     }
 
     if (persisted) await this.afterSectionPersisted(plan, section)
@@ -1095,7 +1123,7 @@ export class CampaignStrategyService extends createPrismaBase(
   //              race without resetting (the backfill blessed its content).
   //   mismatch → the office changed since generation. Every cached artifact
   //              (CAP runs, persisted sections) belongs to the previous
-  //              race, so wipe content in place and let the
+  //              race, so wipe generated content in place and let the
   //              caller regenerate. The row itself survives so the dashboard
   //              gate (hasCampaignStrategy / the exists endpoint) stays open
   //              and the user sees skeletons instead of a vanished plan.
@@ -1133,6 +1161,7 @@ export class CampaignStrategyService extends createPrismaBase(
         })
         return false
       }
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: { id: plan.id, raceId: previousRaceId },
         data: {
@@ -1162,7 +1191,7 @@ export class CampaignStrategyService extends createPrismaBase(
       })
       await tx.$executeRaw`SET LOCAL app.allow_manual_opponent_delete = 'on'`
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId: plan.id },
+        where: { campaignStrategyId: plan.id, generated: true },
       })
       return true
     })
@@ -1316,6 +1345,7 @@ export class CampaignStrategyService extends createPrismaBase(
 
     let claimed = false
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           id: plan.id,
@@ -1410,6 +1440,7 @@ export class CampaignStrategyService extends createPrismaBase(
     // dispatchPending is about to claim.
     const claimedAt = new Date()
     const claimed = await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           id: plan.id,

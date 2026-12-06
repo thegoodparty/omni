@@ -14,15 +14,25 @@ UPDATE "user_agenda_upload" upload
 SET "published_at" = briefing."updated_at",
     "published_meeting_date" = briefing."meeting_date"
 FROM (
-    SELECT DISTINCT ON ("elected_office_id", "experiment_run_id")
-        "elected_office_id", "experiment_run_id", "updated_at", "meeting_date"
-    FROM "meeting_briefing"
-    WHERE "experiment_run_id" IS NOT NULL AND "agent_run_id" IS NULL
-    ORDER BY "elected_office_id", "experiment_run_id", "updated_at" DESC, "meeting_date" DESC
+    SELECT DISTINCT ON (src."id")
+        src."id", src."submission_id", src."agent_run_id", src."experiment_run_id",
+        mb."updated_at", mb."meeting_date"
+    FROM "user_agenda_upload" src
+    JOIN "meeting_briefing" mb ON mb."elected_office_id" = src."elected_office_id"
+    LEFT JOIN "agent_run" ar ON ar."id" = mb."agent_run_id"
+    WHERE src."published_at" IS NULL
+      AND (mb."agent_run_id" IS NOT NULL OR mb."experiment_run_id" IS NOT NULL)
+      AND CASE WHEN ar."input" ->> 'submissionId' IS NOT NULL
+          THEN src."submission_id" = ar."input" ->> 'submissionId'
+          ELSE src."agent_run_id" IS NOT DISTINCT FROM mb."agent_run_id"
+            AND src."experiment_run_id" IS NOT DISTINCT FROM mb."experiment_run_id"
+      END
+    ORDER BY src."id", mb."updated_at" DESC, mb."meeting_date" DESC
 ) briefing
-WHERE upload."elected_office_id" = briefing."elected_office_id"
-  AND upload."experiment_run_id" = briefing."experiment_run_id"
-  AND upload."agent_run_id" IS NULL
+WHERE upload."id" = briefing."id"
+  AND upload."submission_id" IS NOT DISTINCT FROM briefing."submission_id"
+  AND upload."agent_run_id" IS NOT DISTINCT FROM briefing."agent_run_id"
+  AND upload."experiment_run_id" IS NOT DISTINCT FROM briefing."experiment_run_id"
   AND upload."published_at" IS NULL;
 
 -- Old writers can change the linked run without changing the ordering stamp.
@@ -51,44 +61,46 @@ WHERE ocr."id" = src."id"
 
 -- A completed empty collection has no result rows to prove it ran. This is a
 -- snapshot for retirement; live PMF work remains untouched.
-INSERT INTO "race_opponent_retired_outcome" AS outcome (
-    "campaign_id", "discovery_run_id", "discovery_status", "collection_started_at", "collection_status"
-)
+INSERT INTO "race_opponent_retired_outcome" AS outcome ("campaign_id", "discovery_run_id", "discovery_status")
 SELECT c."id", discovery."run_id",
     CASE
-        WHEN discovery."run_id" IS NULL THEN NULL
         WHEN discovery."status" = 'COMPLETED' AND cs."opposition_persisted_at" IS NOT NULL THEN 'completed'
-        ELSE 'failed'
-    END::"RaceOpponentRetiredStatus",
-    collection."created_at",
-    CASE
-        WHEN collection."run_id" IS NULL THEN NULL
-        WHEN collection."status" = 'COMPLETED' THEN 'completed'
-        ELSE 'failed'
+        WHEN discovery."status" IN ('COMPLETED', 'FAILED', 'SUPERSEDED') THEN 'failed'
     END::"RaceOpponentRetiredStatus"
 FROM "campaign" c
-LEFT JOIN "campaign_strategy" cs ON cs."campaign_id" = c."id"
-LEFT JOIN "experiment_run" discovery
+JOIN "campaign_strategy" cs ON cs."campaign_id" = c."id"
+JOIN "experiment_run" discovery
     ON discovery."run_id" = cs."opposition_run_id"
     AND discovery."organization_slug" = c."organization_slug"
     AND discovery."experiment_type" = 'opposition_research'
-LEFT JOIN LATERAL (
-    SELECT er."run_id", er."status", er."created_at"
+ON CONFLICT ("campaign_id") DO UPDATE SET
+    "discovery_run_id" = EXCLUDED."discovery_run_id",
+    "discovery_status" = EXCLUDED."discovery_status"
+WHERE (EXCLUDED."discovery_status" IS NOT NULL OR outcome."discovery_status" IS NULL)
+  AND (outcome."discovery_run_id", outcome."discovery_status")
+      IS DISTINCT FROM (EXCLUDED."discovery_run_id", EXCLUDED."discovery_status");
+
+INSERT INTO "race_opponent_retired_outcome" AS outcome ("campaign_id", "collection_started_at", "collection_status")
+SELECT c."id", collection."created_at",
+    CASE
+        WHEN collection."status" = 'COMPLETED' THEN 'completed'
+        WHEN collection."status" IN ('FAILED', 'SUPERSEDED') THEN 'failed'
+    END::"RaceOpponentRetiredStatus"
+FROM "campaign" c
+JOIN LATERAL (
+    SELECT er."status", er."created_at"
     FROM "experiment_run" er
     WHERE er."organization_slug" = c."organization_slug"
       AND er."experiment_type" = 'race_opponent_collection'
     ORDER BY er."created_at" DESC, er."run_id" DESC
     LIMIT 1
 ) collection ON true
-WHERE discovery."run_id" IS NOT NULL OR collection."run_id" IS NOT NULL
 ON CONFLICT ("campaign_id") DO UPDATE SET
-    "discovery_run_id" = EXCLUDED."discovery_run_id",
-    "discovery_status" = EXCLUDED."discovery_status",
     "collection_started_at" = EXCLUDED."collection_started_at",
     "collection_status" = EXCLUDED."collection_status"
-WHERE (outcome."discovery_run_id", outcome."discovery_status", outcome."collection_started_at", outcome."collection_status")
-    IS DISTINCT FROM
-    (EXCLUDED."discovery_run_id", EXCLUDED."discovery_status", EXCLUDED."collection_started_at", EXCLUDED."collection_status");
+WHERE (EXCLUDED."collection_status" IS NOT NULL OR outcome."collection_status" IS NULL)
+  AND (outcome."collection_started_at", outcome."collection_status")
+      IS DISTINCT FROM (EXCLUDED."collection_started_at", EXCLUDED."collection_status");
 
 -- The input gives both engines' roster counts. Only a valid inline artifact
 -- lets SQL stamp provenance: PMF artifacts still need the app's S3 backfill.

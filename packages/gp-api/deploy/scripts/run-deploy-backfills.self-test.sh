@@ -99,7 +99,8 @@ cat >"$tmp/task-definition.json" <<JSON
     "environment":[
       {"name":"NODE_ENV","value":"production"},
       {"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"false"},
-      {"name":"DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG","value":"stale"}
+      {"name":"DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG","value":"stale"},
+      {"name":"GIT_SHA","value":"$serving_tag"}
     ],
     "portMappings":[{"containerPort":80,"protocol":"tcp"}],
     "logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"/ecs/gp-api-prod","awslogs-region":"us-west-2"}}}
@@ -140,7 +141,8 @@ else
   jq -e --arg tag "$serving_tag" '.containerDefinitions[0].environment == [
     {name: "NODE_ENV", value: "production"},
     {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: "true"},
-    {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: $tag}
+    {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: $tag},
+    {name: "GIT_SHA", value: "new"}
   ]' "$reg" >/dev/null || fail "registration did not inject the strict settings"
 
   # Everything the runtime needs must survive the copy, or the task cannot start.
@@ -228,7 +230,8 @@ grep -qF -- "--task-definition arn:aws:ecs:us-west-2:1:task-definition/gp-api:12
 jq -e '.containerDefinitions[0].environment == [
   {name: "NODE_ENV", value: "production"},
   {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: "false"},
-  {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: ""}
+  {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: ""},
+  {name: "GIT_SHA", value: "new"}
 ]' "$reg" >/dev/null || fail "registration did not inject the permissive settings"
 
 echo

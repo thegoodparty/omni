@@ -3,13 +3,17 @@ import {
   parseOpponents,
   parseOpponentsArtifact,
 } from '../schemas/strategicLandscape.schema'
-import { recoverOppositionProvenance } from '../services/oppositionProvenance'
+import {
+  oppositionCandidateCountIn,
+  recoverOppositionProvenance,
+} from '../services/oppositionProvenance'
 
 const AGENT_NAME = 'opposition_research'
 
 export const backfillCampaignOpposition = async (
   prisma: PrismaClient,
   read: (bucket: string, key: string) => Promise<string | undefined>,
+  requireComplete: boolean,
 ): Promise<void> => {
   const plans = await prisma.campaignStrategy.findMany({
     where: {
@@ -56,42 +60,29 @@ export const backfillCampaignOpposition = async (
           },
           select: { params: true, artifactBucket: true, artifactKey: true },
         })
-    if (!native && !legacy) continue
+    const candidateCount = oppositionCandidateCountIn(
+      native?.input ?? legacy?.params,
+    )
+    if (candidateCount === null) continue
 
-    let raw: string | undefined
-    if (legacy?.artifactBucket && legacy.artifactKey) {
-      try {
-        raw = await read(legacy.artifactBucket, legacy.artifactKey)
-      } catch (err) {
-        const reason = err instanceof Error ? ` (${err.name})` : ''
-        process.stderr.write(
-          `[deploy-backfills] WARNING: could not read opposition artifact on plan ${plan.id}${reason}; skipping plan\n`,
-        )
-        continue
+    let opponents
+    try {
+      if (native) {
+        opponents = parseOpponentsArtifact(native.artifact)
+      } else if (legacy?.artifactBucket && legacy.artifactKey) {
+        const raw = await read(legacy.artifactBucket, legacy.artifactKey)
+        if (raw) opponents = parseOpponents(raw)
       }
-    }
-    const opponents = (() => {
-      try {
-        return native
-          ? parseOpponentsArtifact(native.artifact)
-          : raw
-            ? parseOpponents(raw)
-            : null
-      } catch {
-        return null
-      }
-    })()
-    if (!opponents) {
-      process.stdout.write(
-        `[deploy-backfills] Keeping unattributed opponents on plan ${plan.id}\n`,
+    } catch (err) {
+      if (requireComplete) throw err
+      const reason = err instanceof Error ? ` (${err.name})` : ''
+      process.stderr.write(
+        `[deploy-backfills] WARNING: could not read opposition artifact on plan ${plan.id}${reason}; skipping plan\n`,
       )
       continue
     }
-    await recoverOppositionProvenance(
-      prisma,
-      plan,
-      native?.input ?? legacy?.params,
-      opponents,
-    )
+    if (!opponents) continue
+
+    await recoverOppositionProvenance(prisma, plan, candidateCount, opponents)
   }
 }

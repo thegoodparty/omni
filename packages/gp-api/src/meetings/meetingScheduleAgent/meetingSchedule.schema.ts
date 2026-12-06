@@ -1,5 +1,6 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
-import { rrulestr } from 'rrule'
+import { isValid } from 'date-fns'
+import { RRuleSet, rrulestr } from 'rrule'
 import { z } from 'zod'
 
 // The original input contract, in gp-api's names, plus the run's date.
@@ -90,11 +91,28 @@ export const isUsableFoundSchedule = (schedule: {
     return false
   }
   try {
-    rrulestr(
+    const rule = rrulestr(
       `DTSTART:20000101T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
     )
+    const rules =
+      rule instanceof RRuleSet ? [...rule.rrules(), ...rule.exrules()] : [rule]
+    if (
+      rules.some(
+        ({ options: { interval, count } }) =>
+          !Number.isInteger(interval) ||
+          interval <= 0 ||
+          (count !== null && (!Number.isInteger(count) || count <= 0)),
+      )
+    ) {
+      return false
+    }
     new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone })
-    return true
+    let hasOccurrence = false
+    rule.all((occurrence) => {
+      hasOccurrence ||= isValid(occurrence)
+      return false
+    })
+    return hasOccurrence
   } catch {
     return false
   }

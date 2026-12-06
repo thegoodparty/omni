@@ -479,9 +479,12 @@ describe('UsersService', () => {
       }))
 
       const results = await Promise.allSettled(
-        updates.map((metadata) =>
-          usersService.patchUserMetaData(service.user.id, metadata),
-        ),
+        updates.map(async (metadata, i) => {
+          // updatedAt is millisecond precision: keep the attempts from
+          // sharing one lock value while still overlapping the writes.
+          await new Promise((resolve) => setTimeout(resolve, i * 5))
+          return usersService.patchUserMetaData(service.user.id, metadata)
+        }),
       )
 
       // All updates should succeed (with retries if needed)

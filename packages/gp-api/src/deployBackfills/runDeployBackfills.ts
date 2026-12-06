@@ -87,21 +87,37 @@ const reconcileCompatibilitySnapshot = async (
   prisma: PrismaClient,
 ): Promise<void> => {
   await prisma.$executeRaw`
+    WITH publications AS (
+      SELECT DISTINCT ON (upload.id)
+        upload.id, upload.submission_id, upload.agent_run_id,
+        upload.experiment_run_id, briefing.updated_at, briefing.meeting_date
+      FROM user_agenda_upload upload
+      JOIN meeting_briefing briefing
+        ON briefing.elected_office_id = upload.elected_office_id
+      LEFT JOIN agent_run native ON native.id = briefing.agent_run_id
+      WHERE (briefing.agent_run_id IS NOT NULL
+             OR briefing.experiment_run_id IS NOT NULL)
+        AND CASE WHEN jsonb_typeof(native.input -> 'submissionId') = 'string'
+          THEN upload.submission_id = native.input ->> 'submissionId'
+          ELSE upload.agent_run_id IS NOT DISTINCT FROM briefing.agent_run_id
+            AND upload.experiment_run_id IS NOT DISTINCT FROM
+              briefing.experiment_run_id
+        END
+      ORDER BY upload.id, briefing.updated_at DESC, briefing.meeting_date DESC
+    )
     UPDATE user_agenda_upload upload
-    SET published_at = briefing.updated_at,
-        published_meeting_date = briefing.meeting_date
-    FROM (
-      SELECT DISTINCT ON (elected_office_id, experiment_run_id)
-        elected_office_id, experiment_run_id, updated_at, meeting_date
-      FROM meeting_briefing
-      WHERE experiment_run_id IS NOT NULL AND agent_run_id IS NULL
-      ORDER BY elected_office_id, experiment_run_id, updated_at DESC,
-        meeting_date DESC
-    ) briefing
-    WHERE upload.elected_office_id = briefing.elected_office_id
-      AND upload.experiment_run_id = briefing.experiment_run_id
-      AND upload.agent_run_id IS NULL
-      AND upload.published_at IS NULL
+    SET published_at = publication.updated_at,
+        published_meeting_date = publication.meeting_date
+    FROM publications publication
+    WHERE upload.id = publication.id
+      AND upload.submission_id IS NOT DISTINCT FROM publication.submission_id
+      AND upload.agent_run_id IS NOT DISTINCT FROM publication.agent_run_id
+      AND upload.experiment_run_id IS NOT DISTINCT FROM
+        publication.experiment_run_id
+      AND (upload.published_at IS NULL
+           OR upload.published_at <= publication.updated_at)
+      AND (upload.published_at, upload.published_meeting_date)
+        IS DISTINCT FROM (publication.updated_at, publication.meeting_date)
   `
   await prisma.$executeRaw`
     UPDATE meeting_briefing mb
@@ -296,7 +312,7 @@ export const runDeployBackfills = async ({
       process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
     }
 
-    await backfillCampaignOpposition(prisma, read)
+    await backfillCampaignOpposition(prisma, read, requireComplete)
     if (requireComplete) {
       await assertPmfDrained(prisma, readInboxAttributes)
       await reconcileCompatibilitySnapshot(prisma)

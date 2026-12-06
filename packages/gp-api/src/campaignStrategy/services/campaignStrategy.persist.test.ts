@@ -205,8 +205,11 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     const generated = await service.prisma.campaignStrategyOpponent.create({
       data: { ...rival, createdAt: persistTime },
     })
-    const addedLater = await service.prisma.campaignStrategyOpponent.create({
-      data: { ...rival, createdAt: new Date(), generated: false },
+    const addedLater = await service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      return tx.campaignStrategyOpponent.create({
+        data: { ...rival, createdAt: new Date(), generated: false },
+      })
     })
     const withHint = await service.prisma.campaignStrategyOpponent.create({
       data: {
@@ -234,7 +237,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
         createdAt: persistTime,
       },
     })
-    await backfillCampaignOpposition(service.prisma, async (_bucket, key) => {
+    const read = async (_bucket: string, key: string) => {
       if (key === 'unreadable.json') throw new Error('S3 is unavailable')
       return JSON.stringify({
         opponents: [
@@ -246,7 +249,11 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
           },
         ],
       })
-    })
+    }
+    await expect(
+      backfillCampaignOpposition(service.prisma, read, true),
+    ).rejects.toThrow('S3 is unavailable')
+    await backfillCampaignOpposition(service.prisma, read, false)
     expect(
       (await planOf(brokenCampaign.id)).oppositionCandidateCount,
     ).toBeNull()
@@ -495,17 +502,20 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     const manual = await service.prisma.campaignStrategyOpponent.create({
       data: { ...rival, websiteUrl: 'https://candidate.example.com' },
     })
-    const legacy = await service.prisma.campaignStrategyOpponent.create({
-      data: { ...rival, fullName: 'Unattributed legacy row' },
-    })
-    await service.prisma.campaignStrategyOpponent.createMany({
-      data: [
-        rival,
-        ...Array.from({ length: 2 }, () => ({
-          ...rival,
-          fullName: ambiguousName,
-        })),
-      ],
+    const legacy = await service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      await tx.campaignStrategyOpponent.createMany({
+        data: [
+          rival,
+          ...Array.from({ length: 2 }, () => ({
+            ...rival,
+            fullName: ambiguousName,
+          })),
+        ],
+      })
+      return tx.campaignStrategyOpponent.create({
+        data: { ...rival, fullName: 'Unattributed legacy row' },
+      })
     })
     setupGrowingRoster()
     stub(

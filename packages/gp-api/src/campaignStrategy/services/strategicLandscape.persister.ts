@@ -6,7 +6,10 @@ import {
   type Opponent,
   OppositionArtifactSchema,
 } from '../schemas/strategicLandscape.schema'
-import { recoverOppositionProvenance } from './oppositionProvenance'
+import {
+  oppositionCandidateCountIn,
+  recoverOppositionProvenance,
+} from './oppositionProvenance'
 
 @Injectable()
 export class StrategicLandscapePersister extends createPrismaBase(
@@ -60,13 +63,15 @@ export class StrategicLandscapePersister extends createPrismaBase(
       select: { input: true, artifact: true },
     })
     if (!run) return plan
+    const candidateCount = oppositionCandidateCountIn(run.input)
+    if (candidateCount === null) return plan
     const opponents = OppositionArtifactSchema.safeParse(run.artifact)
     if (!opponents.success) return plan
 
     await recoverOppositionProvenance(
       this.client,
       plan,
-      run.input,
+      candidateCount,
       opponents.data,
     )
     return this.model.findUniqueOrThrow({ where: { id: plan.id } })
@@ -80,6 +85,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
     candidateCount: number | null,
   ): Promise<boolean> {
     return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const persistedAt = new Date()
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
@@ -126,6 +132,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
             partyAffiliation: o.partyAffiliation,
             incumbent: o.incumbent,
             generated: true,
+            sourceRunId: runId,
           })),
         })
       }
@@ -141,6 +148,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
     runId: string,
   ): Promise<boolean> {
     return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
         where: {
           ...this.claimWhere(campaignStrategyId, raceId),

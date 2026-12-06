@@ -244,6 +244,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         agentName: args.name,
         organizationSlug: args.organizationSlug,
         status: AgentRunStatus.queued,
+        dispatchGeneration: 'compat',
         manifest: toJson(args.manifest),
         shapeHash: manifestShapeHash(args.manifest),
         input,

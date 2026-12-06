@@ -129,6 +129,7 @@ describe('compliance_setup', () => {
         userId: user.id,
         slug: ORG_SLUG,
         organizationSlug: ORG_SLUG,
+        isPro: true,
       },
     })
     return user

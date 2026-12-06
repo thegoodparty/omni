@@ -164,16 +164,19 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
           },
         })
       }
-      const inFlight = await service.prisma.agentRun.create({
-        data: {
-          agentName: 'race_opponent_collection',
-          organizationSlug: SLUG,
-          status: AgentRunStatus.queued,
-          manifest: {},
-          shapeHash: 'fixture',
-          input: { organizationSlug: SLUG },
-          createdAt: new Date('2026-06-30T10:05:00Z'),
-        },
+      const inFlight = await service.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+        return tx.agentRun.create({
+          data: {
+            agentName: 'race_opponent_collection',
+            organizationSlug: SLUG,
+            status: AgentRunStatus.queued,
+            manifest: {},
+            shapeHash: 'fixture',
+            input: { organizationSlug: SLUG },
+            createdAt: new Date('2026-06-30T10:05:00Z'),
+          },
+        })
       })
       const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 

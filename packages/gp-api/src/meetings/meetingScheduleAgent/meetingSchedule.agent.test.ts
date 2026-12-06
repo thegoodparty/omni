@@ -402,6 +402,12 @@ describe('the stored schedule shape', () => {
       { ...FOUND, rrule: '' },
       { ...FOUND, rrule: 'FREQ=BOGUS' },
       { ...FOUND, rrule: 'FREQ=WEEKLY;BYDAY=INVALID' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;INTERVAL=-1' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=0' },
+      { ...FOUND, rrule: 'FREQ=WEEKLY;COUNT=-1' },
+      { ...FOUND, rrule: 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30' },
+      { ...FOUND, rrule: 'FREQ=DAILY;COUNT=0\nRDATE:20000102T235900' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
       { ...FOUND, timezone: 'Mars/Olympus_Mons' },
@@ -411,10 +417,14 @@ describe('the stored schedule shape', () => {
     }
   })
 
-  it('keeps a usable stored schedule found', () => {
-    expect(isUsableFoundSchedule(FOUND)).toBe(true)
-    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
-  })
+  it.each([FOUND.rrule, 'FREQ=WEEKLY;INTERVAL=2;COUNT=1'])(
+    'keeps a usable stored schedule found with %s',
+    (rrule) => {
+      const schedule = { ...FOUND, rrule }
+      expect(isUsableFoundSchedule(schedule)).toBe(true)
+      expect(StoredMeetingScheduleSchema.parse(schedule).status).toBe('found')
+    },
+  )
 })
 
 describe('the schedule the product serves', () => {

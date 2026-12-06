@@ -82,6 +82,7 @@ REGISTRATION="$(jq \
   --arg image "$IMAGE_URI" \
   --arg requireComplete "$REQUIRE_COMPLETE" \
   --arg previousImageTag "$PREVIOUS_IMAGE_TAG" \
+  --arg gitSha "${IMAGE_URI##*:}" \
   'del(
      .taskDefinitionArn, .revision, .status, .requiresAttributes,
      .compatibilities, .registeredAt, .registeredBy, .deregisteredAt, .tags
@@ -94,10 +95,12 @@ REGISTRATION="$(jq \
          | .environment = (
              (.environment // [])
              | map(select(.name != "DEPLOY_BACKFILL_REQUIRE_COMPLETE"
-                          and .name != "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG"))
+                          and .name != "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG"
+                          and .name != "GIT_SHA"))
              | . + [
                  {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: $requireComplete},
-                 {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: $previousImageTag}
+                 {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: $previousImageTag},
+                 {name: "GIT_SHA", value: $gitSha}
                ]
            )
        else . end

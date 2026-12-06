@@ -1,6 +1,6 @@
 import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus } from '@/generated/prisma'
+import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import {
   deployBackfillName,
@@ -420,6 +420,36 @@ describe('strict deploy backfill', () => {
         uploadedByUserId: service.user.id,
       },
     })
+    const nativeDate = parseISO('2026-12-12T00:00:00Z')
+    const submissionId = 'native-submission'
+    const nativeRun = await service.prisma.agentRun.create({
+      data: {
+        organizationSlug,
+        agentName: 'meeting_briefing',
+        status: AgentRunStatus.completed,
+        input: { submissionId },
+        manifest: {},
+        shapeHash: 'fixture',
+      },
+    })
+    const nativeBriefing = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: office.id,
+        agentRunId: nativeRun.id,
+        meetingDate: nativeDate,
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+      },
+    })
+    const nativeUpload = await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: office.id,
+        meetingDate: nativeDate,
+        submissionId,
+        source: 'URL',
+        uploadedByUserId: service.user.id,
+      },
+    })
     const ordinance = await service.prisma.ordinanceCodeRecord.create({
       data: {
         organizationSlug,
@@ -448,6 +478,14 @@ describe('strict deploy backfill', () => {
     ).toMatchObject({
       publishedAt: briefing.updatedAt,
       publishedMeetingDate: publishedDate,
+    })
+    expect(
+      await service.prisma.userAgendaUpload.findUnique({
+        where: { id: nativeUpload.id },
+      }),
+    ).toMatchObject({
+      publishedAt: nativeBriefing.updatedAt,
+      publishedMeetingDate: nativeDate,
     })
     expect(
       await service.prisma.meetingBriefing.findUnique({

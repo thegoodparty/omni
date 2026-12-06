@@ -98,6 +98,10 @@ plan still names that discovery: completion requires the plan's persistence
 marker. A persisted empty pass is complete, but a roster still needs collection
 and reports idle so the page can start it.
 
+Ordinary `collect` reuses an empty retired collection outcome. `collectManual`
+sets `app.allow_retired_collection_recheck` only in the transaction that inserts
+its run, on either engine, so users can explicitly retry with supplied names.
+
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
 campaign's, then `dispatchSummary` reads those rows back into the summary input; a

@@ -30,8 +30,8 @@ plan's run id names, and each agent's `onArtifact` writes its section through
 `persistSection`. `sectionRunFor` is public so the race-opponent page's discovery
 status reads the same run the dispatcher wrote to. There is no engine choice.
 
-Opposition writes the roster count it saw onto the plan and marks its generated
-opponents in the same transaction. Roster growth re-dispatches opposition only,
+Opposition writes the roster count it saw onto the plan and stamps its generated
+opponents with their source run in the same transaction. Roster growth re-dispatches opposition only,
 replaces generated rows, and preserves and deduplicates candidate-entered names.
 Roster reset takes a five-minute plan lease before clearing the section.
 Each section dispatch claims an attempt and a lease, then queues and binds its
@@ -40,7 +40,8 @@ linked run uses the usual run-status checks.
 
 The deploy backfill only marks an exact artifact match generated if it was
 created by the persist timestamp, has no manual URL hints, and does not have the
-manual-entry defaults. A failed S3 read skips that plan, not the deployment.
+manual-entry defaults. Strict mode fails the backfill on an artifact read or
+parse error; permissive mode skips that plan.
 Polls also repair missing or out-of-date provenance from the linked native run
 before story or roster resets, covering old native writers during deploy drain.
 Ambiguous rows are retained; the product does not read retired runs or S3.
