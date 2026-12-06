@@ -130,8 +130,8 @@ else
     '["dist/deployBackfills/runDeployBackfills.cli.js"]' ] ||
     fail "registration did not set command to the backfill CLI"
   [ "$(jq -c '.containerDefinitions[0].environment' "$reg")" = \
-    '[{"name":"NODE_ENV","value":"production"},{"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"true"}]' ] ||
-    fail "registration did not forward strict mode and preserve other environment variables"
+    '[{"name":"NODE_ENV","value":"production"},{"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"true"},{"name":"GIT_SHA","value":"new"}]' ] ||
+    fail "registration did not forward strict mode, the new image SHA, and other environment variables"
 
   # Everything the runtime needs must survive the copy, or the task cannot start.
   for f in taskRoleArn executionRoleArn networkMode requiresCompatibilities \
