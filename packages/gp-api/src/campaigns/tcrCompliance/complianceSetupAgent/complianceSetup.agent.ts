@@ -67,6 +67,12 @@ export const complianceSetupAgent = defineAgent({
     }
   },
   onFailure: async ({ runId, input, error }, { get }) => {
+    const { CampaignTcrComplianceService } =
+      await import('../services/campaignTcrCompliance.service.js')
+    await get(CampaignTcrComplianceService).clearFailedUnpaidKickoff(
+      input,
+      runId,
+    )
     if (!error?.startsWith(`${RESUME_EXHAUSTED}:`)) return
     await get(SlackService).errorMessage(
       { message: `${error}; campaignId=${input.campaignId} runId=${runId}` },
