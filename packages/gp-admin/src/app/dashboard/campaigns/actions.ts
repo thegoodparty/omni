@@ -2,6 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
+import { ResubmitComplianceOutputSchema } from '@goodparty_org/contracts'
 import { PERMISSIONS } from '@/lib/permissions'
 import { gpAction } from '@/shared/util/gpClient.util'
 import { extractApiErrorMessage } from '@/lib/utils/sdkError'
@@ -121,31 +122,33 @@ export interface OverrideCvValidationResult {
 // hold-clearing write has already committed, so the caller must refresh to
 // the cleared state instead of treating the whole call as failed.
 //
-// It asks gp-api to resubmit, which queues the same compliance kickoff job the
-// candidate's own submit does. gp-api owns every guard on whether a run may
-// start (its claim, the live-run and newest-run checks, the failed-run retake),
-// so this needs no knowledge of which engine wrote the previous run.
-const retryNewestFailedComplianceRun = async (
+const resubmitCompliance = async (
   client: GoodPartyClient,
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
   try {
-    const { tcrComplianceId } =
+    const result = ResubmitComplianceOutputSchema.safeParse(
       await client.campaigns.resubmitAgenticCompliance(campaignId)
-    return { retriedRunId: tcrComplianceId, retryError: null }
+    )
+    return result.success
+      ? { retriedRunId: result.data.runId, retryError: null }
+      : {
+          retriedRunId: null,
+          retryError: 'No run was confirmed. Check the compliance run list.',
+        }
   } catch (error) {
     return {
       retriedRunId: null,
-      retryError: error instanceof Error ? error.message : 'Failed to resubmit',
+      retryError:
+        error instanceof SdkError
+          ? extractApiErrorMessage(error, 'Failed to queue compliance run')
+          : error instanceof Error
+            ? error.message
+            : 'Failed to queue compliance run',
     }
   }
 }
 
-// Clears a CV pre-submission validation hold, then resubmits by retrying the
-// campaign's newest FAILED compliance_setup run. When no FAILED run exists
-// (the hold was caught mid-flight), the override alone is enough — the
-// stranded-kickoff sweep re-dispatches — and retriedRunId is null so the UI
-// can say which happened.
 export const overrideCvValidationAndResubmit = async (
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
@@ -155,7 +158,7 @@ export const overrideCvValidationAndResubmit = async (
   }
   return gpAction(async (client) => {
     await client.campaigns.overrideCvValidation(campaignId)
-    return retryNewestFailedComplianceRun(client, campaignId)
+    return resubmitCompliance(client, campaignId)
   })
 }
 
@@ -198,7 +201,7 @@ export const updateFilingUrlAndResubmit = async (
     }
     return {
       error: null,
-      ...(await retryNewestFailedComplianceRun(client, campaignId)),
+      ...(await resubmitCompliance(client, campaignId)),
     }
   })
 }

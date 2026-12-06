@@ -94,6 +94,7 @@ type SectionWrite = {
   runId: string
   raceId: string | null
   artifact: unknown
+  candidateCount?: number
   durationSeconds: number | null
   costUsd: number | null
 }
@@ -409,6 +410,7 @@ export class CampaignStrategyService extends createPrismaBase(
   async onOppositionResearchArtifact(run: {
     runId: string
     raceId: string
+    candidateCount: number
     artifact: unknown
   }): Promise<void> {
     const plan = await this.planForSection('opposition', run.runId)
@@ -433,6 +435,7 @@ export class CampaignStrategyService extends createPrismaBase(
       runId: run.runId,
       raceId: run.raceId,
       artifact: run.artifact,
+      candidateCount: run.candidateCount,
       // gp-api's agents store tokens and no price, and onArtifact runs before
       // the run is stamped finished.
       durationSeconds: null,
@@ -498,6 +501,8 @@ export class CampaignStrategyService extends createPrismaBase(
         plan.id,
         section.raceId,
         parseOpponentsArtifact(section.artifact),
+        section.runId,
+        section.candidateCount ?? null,
       )
     } else {
       const { opportunities, challenges } =
@@ -945,6 +950,7 @@ export class CampaignStrategyService extends createPrismaBase(
           raceId,
           previousRaceIds: { push: previousRaceId },
           oppositionRunId: null,
+          oppositionCandidateCount: null,
           opportunitiesRunId: null,
           oppositionPersistedAt: null,
           opportunitiesPersistedAt: null,
@@ -1135,7 +1141,7 @@ export class CampaignStrategyService extends createPrismaBase(
         where: { campaignStrategyId: plan.id },
       })
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId: plan.id },
+        where: { campaignStrategyId: plan.id, generated: true },
       })
     })
 
@@ -1160,9 +1166,8 @@ export class CampaignStrategyService extends createPrismaBase(
     raceId: string,
   ): Promise<StoryAlignment> {
     if (!plan.oppositionPersistedAt) return { plan, lostClaim: false }
-    const run = await this.runFor(plan.oppositionRunId)
-    const seen = run?.candidateCountSeen ?? null
-    if (!run || seen === null) return { plan, lostClaim: false }
+    const seen = plan.oppositionCandidateCount
+    if (seen === null) return { plan, lostClaim: false }
 
     let rosterSize: number
     try {
@@ -1177,36 +1182,7 @@ export class CampaignStrategyService extends createPrismaBase(
     }
     if (rosterSize <= seen) return { plan, lostClaim: false }
 
-    // A manual add on the race-opponent page inserts names into the rows the
-    // run persisted, so a stored name the run's own output lacks was typed in
-    // by the candidate, and a reset would delete it. An unreadable artifact
-    // skips the rebuild: keeping a stale list is the safe failure.
-    let generated: string[] | null = null
-    try {
-      const artifact = await run.readArtifact()
-      generated =
-        artifact === null
-          ? null
-          : parseOpponentsArtifact(artifact).map((o) => o.fullName)
-    } catch (err) {
-      this.logger.warn(
-        { err, planId: plan.id, runId: run.runId },
-        'opposition artifact unreadable; skipping the roster rebuild',
-      )
-    }
-    if (generated === null) return { plan, lostClaim: false }
-    const fromRun = new Set(generated.map((n) => n.trim().toLowerCase()))
-    const stored = await this.client.campaignStrategyOpponent.findMany({
-      where: { campaignStrategyId: plan.id },
-      select: { fullName: true },
-    })
-    if (stored.some((o) => !fromRun.has(o.fullName.trim().toLowerCase()))) {
-      return { plan, lostClaim: false }
-    }
-
-    // Compare-and-swap on everything read above, so concurrent polls or a
-    // manual add landing in between can't double-reset. The candidate didn't
-    // cause this rebuild, so the section gets back the attempt slot
+    // The candidate didn't cause this rebuild, so refund the attempt slot
     // dispatchPending is about to claim.
     const claimed = await this.client.$transaction(async (tx) => {
       const { count } = await tx.campaignStrategy.updateMany({
@@ -1214,6 +1190,7 @@ export class CampaignStrategyService extends createPrismaBase(
           id: plan.id,
           oppositionRunId: plan.oppositionRunId,
           oppositionPersistedAt: plan.oppositionPersistedAt,
+          oppositionCandidateCount: seen,
           oppositionAttempts: plan.oppositionAttempts,
         },
         data: {
@@ -1224,7 +1201,7 @@ export class CampaignStrategyService extends createPrismaBase(
       })
       if (count === 0) return false
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId: plan.id },
+        where: { campaignStrategyId: plan.id, generated: true },
       })
       return true
     })

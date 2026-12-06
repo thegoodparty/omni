@@ -1036,6 +1036,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   const campaign = {
     ...createMockCampaign({
       id: kickoff.campaignId,
+      isPro: true,
       userId: campaignUser.id,
       organizationSlug: 'org-jane-for-springfield',
       details: { electionDate: '2027-11-02' },
@@ -1350,7 +1351,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       ...tcrRecord,
       agenticRunId: 'run-from-the-retired-engine',
     }
-    mockModel.updateMany.mockResolvedValueOnce({ count: 0 })
     mockModel.findUnique
       .mockResolvedValueOnce(recordWithRun)
       .mockResolvedValueOnce({ ...recordWithRun, agenticRunId: null })
@@ -1361,7 +1361,10 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     // The pointer is cleared so the retry's claim can take the slot, rather
     // than the record reading as a dispatch already in progress forever.
     expect(mockModel.updateMany).toHaveBeenCalledWith({
-      where: { id: tcrRecord.id, agenticRunId: 'run-from-the-retired-engine' },
+      where: expect.objectContaining({
+        id: tcrRecord.id,
+        agenticRunId: 'run-from-the-retired-engine',
+      }),
       data: { agenticRunId: null },
     })
     expect(mockAgents.run).toHaveBeenCalledTimes(1)

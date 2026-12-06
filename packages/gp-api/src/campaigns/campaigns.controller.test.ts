@@ -124,6 +124,7 @@ const campaignDefaults = {
   planEndsAtOverride: null,
   planEndedAt: null,
   outreachCreditCents: 0,
+  legacyTrackerRunCreatedAt: null,
 }
 
 const mockCampaign: Campaign = {

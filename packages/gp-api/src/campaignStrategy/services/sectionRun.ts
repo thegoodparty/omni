@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import { AgentRunStatus, type PrismaClient } from '@/generated/prisma'
 
 // One campaign-plan section's run, as the section logic reads it.
@@ -14,12 +13,6 @@ export type SectionRun = {
   status: SectionRunStatus
   createdAt: Date
   updatedAt: Date
-  // The roster size the run's own input carried, read from the run rather than
-  // the plan because the input is what the agent actually saw. Null when the
-  // run never completed or its input cannot be read.
-  candidateCountSeen: number | null
-  // The run's artifact.
-  readArtifact: () => Promise<unknown>
 }
 
 const SECTION_STATUS: Record<AgentRunStatus, SectionRunStatus> = {
@@ -43,17 +36,6 @@ const IN_FLIGHT_STATUSES: readonly SectionRunStatus[] = ['queued', 'running']
 export const sectionRunIsInFlight = (run: SectionRun): boolean =>
   IN_FLIGHT_STATUSES.includes(run.status)
 
-export const candidateCountIn = (input: unknown): number | null => {
-  const parsed = z
-    .object({
-      campaignStrategyContext: z.object({ candidateCount: z.number() }),
-    })
-    .partial()
-    .safeParse(input)
-  if (!parsed.success) return null
-  return parsed.data.campaignStrategyContext?.candidateCount ?? null
-}
-
 // The section's run, by the id the plan holds.
 export const sectionRunFrom = async (
   prisma: PrismaClient,
@@ -67,10 +49,5 @@ export const sectionRunFrom = async (
     status: SECTION_STATUS[run.status],
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
-    candidateCountSeen:
-      run.status === AgentRunStatus.completed
-        ? candidateCountIn(run.input)
-        : null,
-    readArtifact: async () => run.artifact,
   }
 }

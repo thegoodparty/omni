@@ -125,7 +125,7 @@ describe('updateCampaign', () => {
 describe('overrideCvValidationAndResubmit', () => {
   beforeEach(() => {
     mockOverrideCvValidation.mockResolvedValue(undefined)
-    mockResubmit.mockResolvedValue({ tcrComplianceId: 'record_1' })
+    mockResubmit.mockResolvedValue({ status: 'queued', runId: 'native-run' })
   })
 
   it('throws when the caller lacks WRITE_CAMPAIGNS', async () => {
@@ -145,12 +145,23 @@ describe('overrideCvValidationAndResubmit', () => {
 
     expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
     expect(mockResubmit).toHaveBeenCalledWith(7)
-    expect(result).toEqual({ retriedRunId: 'record_1', retryError: null })
+    expect(result).toEqual({ retriedRunId: 'native-run', retryError: null })
     // The hold must be cleared before the run re-walks the gate, or the
     // resubmitted run holds again on the same stored failure.
     expect(mockOverrideCvValidation.mock.invocationCallOrder[0]).toBeLessThan(
       mockResubmit.mock.invocationCallOrder[0]
     )
+  })
+
+  it('does not mistake an old API response with a filing ID for a run', async () => {
+    mockResubmit.mockResolvedValue({ tcrComplianceId: 'filing-only' })
+
+    const result = await overrideCvValidationAndResubmit(7)
+
+    expect(result).toEqual({
+      retriedRunId: null,
+      retryError: 'No run was confirmed. Check the compliance run list.',
+    })
   })
 
   it('reports a resubmit failure without masking the committed override', async () => {

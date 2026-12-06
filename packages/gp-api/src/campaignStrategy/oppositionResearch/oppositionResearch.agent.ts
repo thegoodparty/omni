@@ -31,6 +31,7 @@ export const oppositionResearchAgent = defineAgent({
     await context.get(CampaignStrategyService).onOppositionResearchArtifact({
       runId: run.runId,
       raceId: run.input.raceId,
+      candidateCount: run.input.campaignStrategyContext.candidateCount,
       artifact: output,
     })
   },

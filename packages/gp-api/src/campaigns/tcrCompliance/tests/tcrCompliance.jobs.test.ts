@@ -1,8 +1,4 @@
-import { BadGatewayException, HttpStatus } from '@nestjs/common'
-import {
-  AUTH_PROVIDER_TOKEN,
-  AuthProvider,
-} from '@/authentication/interfaces/auth-provider.interface'
+import { BadGatewayException } from '@nestjs/common'
 import { addDays, format, subDays, subMinutes } from 'date-fns'
 import {
   afterEach,
@@ -14,6 +10,7 @@ import {
   type MockInstance,
 } from 'vitest'
 import { useTestService } from '@/test-service'
+import { AgentModels } from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
@@ -28,6 +25,7 @@ import { SlackService } from '@/vendors/slack/services/slack.service'
 import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
+  AgentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -326,6 +324,29 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
+  it.each([
+    { isPro: false, status: TcrComplianceStatus.submitted },
+    { isPro: true, status: TcrComplianceStatus.rejected },
+    { isPro: true, status: TcrComplianceStatus.error },
+  ])(
+    'drops a queued kickoff for an ineligible filing: %j',
+    async ({ isPro, status }) => {
+      const campaign = await seedCampaign({ isPro }, service.user)
+      const record = await seedRecord(campaign.id, { status })
+      await service.app.get(JobsService).send('agenticComplianceKickoff', {
+        campaignId: campaign.id,
+        tcrComplianceId: record.id,
+        clerkUserId: 'test-clerk-owner',
+      })
+
+      await service.jobs.settle()
+
+      expect(dispatchRun).not.toHaveBeenCalled()
+      expect((await recordOf(record.id)).agenticRunId).toBeNull()
+      expect(await service.prisma.website.count()).toBe(0)
+    },
+  )
+
   it('does not dispatch over a run that is already queued', async () => {
     const campaign = await seedCampaign({}, service.user)
     await service.prisma.agentRun.create({
@@ -441,83 +462,38 @@ describe('agenticComplianceKickoff', () => {
   })
 })
 
-describe('POST /v1/campaigns/tcr-compliance/admin/:id/resubmit-agentic', () => {
-  // gp-admin is an M2M caller: SessionGuard only sets req.m2mToken on an
-  // mt_-prefixed bearer it can verify, so the machine caller is stood up here.
-  beforeEach(() => {
-    vi.spyOn(
-      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
-      'verifyM2MToken',
-    ).mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
-    vi.spyOn(
-      service.app.get(CrmCampaignsService),
-      'trackCampaign',
-    ).mockResolvedValue(undefined)
-    vi.spyOn(
-      service.app.get(WebsitesService),
-      'getContentForCampaign',
-    ).mockResolvedValue(publishableContent)
-  })
+describe('the compliance agent worker', () => {
+  it.each([
+    { isPro: false, status: TcrComplianceStatus.submitted },
+    { isPro: true, status: TcrComplianceStatus.rejected },
+    { isPro: true, status: TcrComplianceStatus.error },
+  ])(
+    'does not call a model when a queued run is no longer eligible: %j',
+    async ({ isPro, status }) => {
+      const campaign = await seedCampaign({ isPro }, service.user)
+      const record = await seedRecord(campaign.id, { status })
+      const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
+      try {
+        const { runId } = await service.app
+          .get(AgentsService)
+          .run('compliance_setup', {
+            campaignId: campaign.id,
+            organizationSlug: campaign.organizationSlug,
+            tcrComplianceId: record.id,
+            candidateLastName: 'Goodparty',
+            electionDate: electionDateIn(60),
+          })
+        await service.jobs.settle({ allowDeadLetters: true })
 
-  const resubmit = (campaignId: number) =>
-    service.client.post<{ tcrComplianceId: string }>(
-      `/v1/campaigns/tcr-compliance/admin/${campaignId}/resubmit-agentic`,
-      {},
-      { headers: { Authorization: 'Bearer mt_test' } },
-    )
-
-  it('queues the kickoff job for a record whose pointer names a retired run', async () => {
-    const campaign = await seedCampaign({}, service.user)
-    const record = await seedRecord(campaign.id, {
-      kickoffSentAt: new Date(),
-      agenticRunId: 'retired-engine-run',
-    })
-    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
-
-    const res = await resubmit(campaign.id)
-    const settled = await service.jobs.settle({ allowDeadLetters: true })
-
-    expect(res.status).toBe(HttpStatus.CREATED)
-    expect(res.data).toEqual({ tcrComplianceId: record.id })
-    // The kickoff job owns the retake, and a pointer at a run the retired
-    // engine wrote must not read as "a dispatch is already in progress": one
-    // native run starts, under a fresh id.
-    expect(dispatchRun).toHaveBeenCalledOnce()
-    expect(settled.deadLetters.map((letter) => letter.name)).toEqual([
-      'agentRun',
-    ])
-    const after = await recordOf(record.id)
-    expect(after.agenticRunId).not.toBe('retired-engine-run')
-    expect(after.kickoffSentAt).not.toBeNull()
-  })
-
-  it('starts no second run while a native run of this agent is live', async () => {
-    const campaign = await seedCampaign({}, service.user)
-    const record = await seedRecord(campaign.id, { kickoffSentAt: new Date() })
-    await service.prisma.agentRun.create({
-      data: {
-        agentName: 'compliance_setup',
-        organizationSlug: campaign.slug,
-        status: 'running',
-        manifest: {},
-        shapeHash: 'fixture',
-        input: { campaignId: campaign.id },
-      },
-    })
-    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
-
-    await resubmit(campaign.id)
-    await service.jobs.settle()
-
-    expect(dispatchRun).not.toHaveBeenCalled()
-    expect((await recordOf(record.id)).agenticRunId).toBeNull()
-  })
-
-  it('is a 404 when the campaign has no compliance record', async () => {
-    const campaign = await seedCampaign({}, service.user)
-
-    expect((await resubmit(campaign.id)).status).toBe(HttpStatus.NOT_FOUND)
-  })
+        expect(model).not.toHaveBeenCalled()
+        expect(
+          await service.prisma.agentRun.findUnique({ where: { id: runId } }),
+        ).toMatchObject({ status: AgentRunStatus.failed })
+      } finally {
+        model.mockRestore()
+      }
+    },
+  )
 })
 
 describe('CV status scans', () => {

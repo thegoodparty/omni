@@ -1,4 +1,5 @@
 import { ExperimentRunStatus, type PrismaClient } from '@/generated/prisma'
+import { backfillCampaignOpposition } from '@/campaignStrategy/deploy/campaignOppositionBackfill'
 import {
   ArtifactReadError,
   type ArtifactReader,
@@ -124,6 +125,7 @@ export const runDeployBackfills = async ({
       process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
     }
 
+await backfillCampaignOpposition(prisma, read)
     if (requireComplete) await assertPmfDrained(prisma)
     await prisma.deployBackfill.create({
       data: { name: backfillName },
