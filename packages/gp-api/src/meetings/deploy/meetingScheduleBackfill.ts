@@ -219,7 +219,13 @@ export const runMeetingScheduleBackfill = async (
       prisma,
       winner.source,
       winner.artifact,
-      current.success ? null : existing,
+      !current.success && existing
+        ? {
+            artifactJson: JSON.stringify(existing.artifact),
+            sourceRunId: existing.sourceRunId,
+            updatedAt: existing.updatedAt,
+          }
+        : null,
     )
     if (written) {
       report.written.push(office.id)
@@ -253,7 +259,7 @@ const writeScheduleRow = async (
   source: ScheduleSource,
   artifact: StoredMeetingSchedule,
   invalidRow: {
-    artifact: Prisma.JsonValue
+    artifactJson: string
     sourceRunId: string
     updatedAt: Date
   } | null,
@@ -265,7 +271,7 @@ const writeScheduleRow = async (
           AND meeting_schedule.updated_at =
             ${invalidRow.updatedAt.toISOString()}::timestamp(3)
           AND meeting_schedule.artifact =
-            ${JSON.stringify(invalidRow.artifact)}::jsonb
+            ${invalidRow.artifactJson}::jsonb
         )
       `
     : Prisma.empty

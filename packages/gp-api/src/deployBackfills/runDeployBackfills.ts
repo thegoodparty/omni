@@ -125,7 +125,7 @@ export const runDeployBackfills = async ({
       process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
     }
 
-await backfillCampaignOpposition(prisma, read)
+    await backfillCampaignOpposition(prisma, read)
     if (requireComplete) await assertPmfDrained(prisma)
     await prisma.deployBackfill.create({
       data: { name: backfillName },

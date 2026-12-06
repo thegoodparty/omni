@@ -12,7 +12,9 @@ it('names markers by image tag and mode and can address a legacy marker', () => 
   expect(deployBackfillName(compatibilityTag, 'permissive')).toBe(
     `${legacy}:permissive`,
   )
-  expect(deployBackfillName(compatibilityTag, 'strict')).toBe(`${legacy}:strict`)
+  expect(deployBackfillName(compatibilityTag, 'strict')).toBe(
+    `${legacy}:strict`,
+  )
 })
 
 describe('strict deploy backfill', () => {

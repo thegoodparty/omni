@@ -170,7 +170,9 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     await service.prisma.experimentRun.delete({
       where: { runId: legacy.runId },
     })
-    const campaignStrategy = service.app.get(CampaignStrategyService) as unknown as {
+    const campaignStrategy = service.app.get(
+      CampaignStrategyService,
+    ) as unknown as {
       raceContext: RaceContextService
     }
     const context = stub(

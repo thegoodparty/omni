@@ -65,6 +65,7 @@ import {
   CreateTcrCompliancePayload,
 } from '../campaignTcrCompliance.types'
 import { CampaignsService } from '../../services/campaigns.service'
+import { CampaignWith } from '../../campaigns.types'
 import { CrmCampaignsService } from '../../services/crmCampaigns.service'
 import { ComplianceStateService } from './complianceState.service'
 import { submitToPeerlyFilingSchema } from '../schemas/submitToPeerlyDto.schema'
@@ -146,7 +147,8 @@ const complianceDispatchRefusal = (
 ) =>
   !campaign.isPro
     ? 'This campaign is not Pro. Complete payment before starting compliance.'
-    : UNRESOLVED_FILING_STATUSES.includes(record.status)
+    : record.status !== null &&
+        UNRESOLVED_FILING_STATUSES.includes(record.status)
       ? 'This campaign has an unresolved CampaignVerify rejection or filing ' +
         'error. Correct the data and follow recover-rejected-10dlc-compliance ' +
         'before retrying.'
@@ -2274,7 +2276,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Kickoff for unknown or mismatched record; dropping',
       )
-      return
+      return null
     }
 
     const campaign = await this.campaignsService.findUnique({
@@ -2289,14 +2291,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Kickoff for unknown campaign or user; dropping',
       )
-      return
+      return null
     }
 
     const refusal = complianceDispatchRefusal(campaign, record)
     if (refusal) {
       if (staff) throw new ConflictException(refusal)
       this.logger.info({ campaignId, tcrComplianceId }, refusal)
-      return
+      return null
     }
 
     // campaign.details is a freeform JSON column; electionDate is typed as
@@ -2329,7 +2331,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: tcrComplianceId, agenticRunId: null },
         data: { status: TcrComplianceStatus.error },
       })
-      return
+      return null
     }
 
     const candidateLastName = campaign.user.lastName?.trim()
@@ -2348,7 +2350,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: tcrComplianceId, agenticRunId: null },
         data: { status: TcrComplianceStatus.error },
       })
-      return
+      return null
     }
 
     // Peerly TCR submission resolves the postal address from the record's
@@ -2373,7 +2375,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: tcrComplianceId, agenticRunId: null },
         data: { status: TcrComplianceStatus.error },
       })
-      return
+      return null
     }
 
     if (staff) {
@@ -2431,7 +2433,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           },
           data: { kickoffSentAt: null },
         })
-        return
+        return null
       }
     }
 
@@ -2457,7 +2459,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             '[TCR Compliance] A successor run already completed for this ' +
               'campaign; not re-dispatching the retired predecessor',
           )
-          return
+          return null
         }
         if (latestRun?.stage === 'live') {
           this.logger.info(
@@ -2465,7 +2467,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             '[TCR Compliance] A live successor run owns this campaign; ' +
               'not retaking the retired predecessor',
           )
-          return
+          return null
         }
         const cleared = await this.model.updateMany({
           where: {
@@ -2512,7 +2514,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: tcrComplianceId },
       })
       if (!current) {
-        return
+        return null
       }
       if (current.agenticRunId) {
         const existingRun = await this.findComplianceSetupRunById(
@@ -2535,7 +2537,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             },
             '[TCR Compliance] Agent run already dispatched for record; skipping',
           )
-          return
+          return null
         }
         if (
           existingRun &&
@@ -2562,7 +2564,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               '[TCR Compliance] A successor run already completed for this ' +
                 'campaign; not re-dispatching the failed predecessor',
             )
-            return
+            return null
           }
           // A delayed successor can own the work while the pointer still names
           // its predecessor. Preserve the pointer for reporting and recovery.
@@ -2580,7 +2582,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               '[TCR Compliance] A live successor run owns this campaign; ' +
                 'not retaking the dead predecessor',
             )
-            return
+            return null
           }
           const retake = await this.model.updateMany({
             where: {
@@ -2605,7 +2607,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               { tcrComplianceId },
               '[TCR Compliance] Lost race to re-dispatch prior run; skipping',
             )
-            return
+            return null
           }
         } else {
           // The run row is missing — a concurrent caller is mid-dispatch
@@ -2616,14 +2618,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             { tcrComplianceId, existingRunId: current.agenticRunId },
             '[TCR Compliance] Concurrent dispatch in progress; skipping',
           )
-          return
+          return null
         }
       } else {
         this.logger.info(
           { tcrComplianceId },
           '[TCR Compliance] Concurrent claim in progress; skipping',
         )
-        return
+        return null
       }
     }
 
@@ -2646,7 +2648,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         '[TCR Compliance] A compliance_setup run is already live; skipping ' +
           'dispatch',
       )
-      return
+      return null
     }
 
     const dispatch = await this.dispatchComplianceSetupRun({
@@ -2659,13 +2661,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
 
     if (!dispatch) {
-      return
+      return null
     }
 
     this.logger.info(
       { campaignId, tcrComplianceId, runId: dispatch.runId },
       '[TCR Compliance] Dispatched compliance_setup agent run',
     )
+    return null
   }
 
   private async dispatchStaffComplianceSetup({
@@ -2676,7 +2679,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     electionDate,
     retryRunId,
   }: {
-    campaign: Campaign
+    campaign: CampaignWith<'campaignPositions'>
     user: User
     record: TcrCompliance
     candidateLastName: string
