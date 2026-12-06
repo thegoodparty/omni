@@ -328,12 +328,11 @@ export function createService({
     ],
   })
 
-  // A full vCPU everywhere. Preview's boot is on the critical path of every
-  // PR, and at half a vCPU Nest alone took ~45s to come up. Dev takes the
-  // release train's E2E: on one task at half a vCPU (16 Playwright workers)
-  // it ran at its CPU quota for the whole run, gp-api medians went from ~5ms
-  // to ~600ms, and webapp server renders hit Vercel's function timeout.
-  const cpu = '1024'
+  // Preview gets 2 vCPU because its single fixed task takes the PR suite's
+  // 24 Playwright workers; at 1 vCPU the same tests took about twice dev's
+  // per-test time. Dev and prod stay at 1 vCPU per task, and dev spreads the
+  // load across 2-6 tasks.
+  const cpu = select({ preview: '2048', dev: '1024', prod: '1024' })
   // agentRun gives every task as many slots as its whole fleet cap (100,
   // src/jobs/jobs.registry.ts), so any one task can be handed 100 model
   // loops, each holding its conversation and a reply of up to 64k output
