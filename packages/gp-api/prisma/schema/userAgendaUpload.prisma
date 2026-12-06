@@ -49,6 +49,9 @@ model UserAgendaUpload {
   /// a refused link is not a silent failure.
   refusalReason String? @map("refusal_reason") @db.VarChar(200)
 
+  publishedAt          DateTime? @map("published_at")
+  publishedMeetingDate DateTime? @map("published_meeting_date") @db.Date
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 

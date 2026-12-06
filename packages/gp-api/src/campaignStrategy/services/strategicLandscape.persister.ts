@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common'
+import { isEqual } from 'date-fns'
+import type { CampaignStrategy } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import { Opponent } from '../schemas/strategicLandscape.schema'
+import {
+  type Opponent,
+  OppositionArtifactSchema,
+} from '../schemas/strategicLandscape.schema'
+import { recoverOppositionProvenance } from './oppositionProvenance'
 
 @Injectable()
 export class StrategicLandscapePersister extends createPrismaBase(
@@ -30,16 +36,65 @@ export class StrategicLandscapePersister extends createPrismaBase(
       : { id: campaignStrategyId, OR: [{ raceId }, { raceId: null }] }
   }
 
+  async repairNativeOpposition(
+    plan: CampaignStrategy,
+    organizationSlug: string,
+  ): Promise<CampaignStrategy> {
+    if (
+      !plan.oppositionRunId ||
+      !plan.oppositionPersistedAt ||
+      (plan.oppositionProvenancePersistedAt &&
+        isEqual(
+          plan.oppositionProvenancePersistedAt,
+          plan.oppositionPersistedAt,
+        ))
+    ) {
+      return plan
+    }
+
+    const run = await this.client.agentRun.findUnique({
+      where: {
+        id: plan.oppositionRunId,
+        organizationSlug,
+        agentName: 'opposition_research',
+      },
+      select: { input: true, artifact: true },
+    })
+    if (!run) return plan
+    const opponents = OppositionArtifactSchema.safeParse(run.artifact)
+    if (!opponents.success) return plan
+
+    await recoverOppositionProvenance(
+      this.client,
+      plan,
+      run.input,
+      opponents.data,
+    )
+    return this.model.findUniqueOrThrow({ where: { id: plan.id } })
+  }
+
   async persistOpponents(
     campaignStrategyId: number,
     raceId: string | null,
     opponents: Opponent[],
+    runId: string,
+    candidateCount: number | null,
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
+      const persistedAt = new Date()
       const { count } = await tx.campaignStrategy.updateMany({
-        where: this.claimWhere(campaignStrategyId, raceId),
+        where: {
+          ...this.claimWhere(campaignStrategyId, raceId),
+          oppositionRunId: runId,
+          oppositionPersistedAt: null,
+        },
         // Set even for an uncontested race (zero opponents is a real result).
-        data: { oppositionPersistedAt: new Date() },
+        data: {
+          oppositionPersistedAt: persistedAt,
+          oppositionCandidateCount: candidateCount,
+          oppositionProvenancePersistedAt: persistedAt,
+          oppositionRegenerationClaimedAt: null,
+        },
       })
       if (count === 0) {
         this.logger.warn(
@@ -49,15 +104,29 @@ export class StrategicLandscapePersister extends createPrismaBase(
         return
       }
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId },
+        where: { campaignStrategyId, generated: true },
       })
-      if (opponents.length > 0) {
+      const retained = await tx.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId },
+        select: { fullName: true },
+      })
+      const names = new Set(
+        retained.map((o) => o.fullName.trim().toLowerCase()),
+      )
+      const generated = opponents.filter((opponent) => {
+        const name = opponent.fullName.trim().toLowerCase()
+        if (names.has(name)) return false
+        names.add(name)
+        return true
+      })
+      if (generated.length > 0) {
         await tx.campaignStrategyOpponent.createMany({
-          data: opponents.map((o) => ({
+          data: generated.map((o) => ({
             campaignStrategyId,
             fullName: o.fullName,
             partyAffiliation: o.partyAffiliation,
             incumbent: o.incumbent,
+            generated: true,
           })),
         })
       }

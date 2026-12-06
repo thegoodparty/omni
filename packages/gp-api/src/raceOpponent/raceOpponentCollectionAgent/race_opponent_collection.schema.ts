@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-// The manifest's input_schema, in gp-api's names, plus the run's owner.
-// `race_context` is the one object the manifest leaves open
+// The original input contract, in gp-api's names, plus the run's owner.
+// `race_context` is the one object the original contract leaves open
 // (`additionalProperties: true`): gp-api hydrates it from the campaign and the
 // election database, and only the discovery hints below are read from it.
 export const RaceContextSchema = z
@@ -31,7 +31,7 @@ export type RaceOpponentCollectionInput = z.infer<
   typeof RaceOpponentCollectionInputSchema
 >
 
-// The manifest's output_schema, unchanged: `race_opponent.content` and
+// The original output contract, unchanged: `race_opponent.content` and
 // `race_opponent.source_url` are written from it, so a gp-api run publishes the
 // artifact the PMF Engine does.
 export const RaceOpponentCollectionItemSchema = z.strictObject({

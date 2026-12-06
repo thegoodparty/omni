@@ -1,16 +1,10 @@
 # Meeting briefing troubleshooting
 
-Symptom, cause and fix for the `meeting_briefing` experiment, for whoever reads a failed run. This table ended `experiments/meeting_briefing/instruction.md` until 2026-10-09. Every fix in it is also a rule the instruction states in its own steps, so the agent lost nothing when the table moved here.
+Symptom, cause and fix for the `meeting_briefing` agent, for whoever reads a failed run. The agent's prompt is `packages/gp-api/src/meetings/meetingBriefingAgent/meetingBriefing.prompt.ts`. Every fix in this table is also a rule the prompt states in its own steps, so a run that ignores one is a prompt bug, not a missing rule.
 
-## Why it moved: the prompt has a size cap
+## Where the fixes live
 
-The Fargate runner builds the system prompt from its own capability section, a short output-contract section and the experiment instruction, and the Claude Agent SDK hands that one string to the `claude` binary as a single process argument. Linux refuses any single argument over 131,072 bytes. A run that trips the cap dies before its first turn, and the only trace is this line in `logs/workspace/logs/__main___errors.log`:
-
-```
-Failed to start Claude Code: [Errno 7] Argument list too long
-```
-
-Measured on 2026-10-09, the harness sections take 5,856 bytes, which leaves about 125,000 bytes for the instruction. This instruction crossed that line on 2026-10-06 (123,607 bytes ran; 127,036 did not) and production briefings produced no artifact for three nights. `scripts/python/test_experiment_manifests.py` now fails any instruction over 124,000 bytes, and this table is the first thing that came out to make room. Check the size of any instruction with `wc -c experiments/<id>/instruction.md`.
+The prompt is the source of truth. When one of these fixes changes, change it in `meetingBriefing.prompt.ts` first, then update this table so the next reader finds the symptom they are actually looking at.
 
 ## Failure modes
 

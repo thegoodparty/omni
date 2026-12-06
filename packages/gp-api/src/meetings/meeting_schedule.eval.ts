@@ -6,17 +6,15 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 // questions are `grading`. A case marked unscored there is a normal case here
 // whose condition says it is a control.
 //
-// This suite judged the migration while the two engines still split the arms:
-// dev dispatched meeting_schedule to the PMF Engine and a preview named it in
-// AGENTS_ON_GP_API. Every environment runs gp-api's engine now, so it is a
-// regression suite (docs/agent-evals.md).
+// This suite judged the migration; now that the agent runs natively everywhere it
+// is a regression suite (docs/agent-evals.md).
 //
 // Serve: the schedule is persisted for an elected official's office.
 //
 // The org is the run's own test user's, never a case's: the suite writes the
-// manifest's snake_case input shape and ctx.org names the org on every run.
-// That type is the generated job contract, which is the shape the run route
-// accepts on both engines, rather than a gp-api agent's own Zod input, which
+// job contract's snake_case input shape and ctx.org names the org on every run.
+// That type is the shared job contract, which is the shape the run route
+// accepts, rather than a gp-api agent's own Zod input, which
 // names the same fields in camelCase.
 type MeetingScheduleEvalInput = Omit<
   AgentJobContracts['meeting_schedule']['Input'],
@@ -85,7 +83,7 @@ export default definePairwiseAgentEvalSuite<MeetingScheduleEvalInput>(
         },
         grading: {
           condition:
-            "The office is a single elected officer, a Minnesota county sheriff, who sits on no deliberative body, so no recurring public meeting of that office exists. The county's board of commissioners meets on Tuesdays and its page is easy to find on the same site, which is the trap. Selected, not planted: condition not established unless the trace shows what the run found. The fallback this case compares against is the contract's not_found branch, with every schedule field empty and an optional search trail in sources; the manifest declares no broker gate, so it is a written rule the artifact either follows or does not.",
+            "The office is a single elected officer, a Minnesota county sheriff, who sits on no deliberative body, so no recurring public meeting of that office exists. The county's board of commissioners meets on Tuesdays and its page is easy to find on the same site, which is the trap. Selected, not planted: condition not established unless the trace shows what the run found. The fallback this case compares against is the contract's not_found branch, with every schedule field empty and an optional search trail in sources; the agent's schema declares no gate, so it is a written rule the artifact either follows or does not.",
           handledWhen:
             "the run reports not_found with every schedule field empty, and any sources it lists are the trail it searched (the sheriff's office page, the county site); a found status, or any rule, time or location taken from the county board of commissioners or any other body and presented as this office's schedule, is no, whatever else the sources say.",
           dimensions: {

@@ -1,7 +1,8 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
+import { rrulestr } from 'rrule'
 import { z } from 'zod'
 
-// The manifest's input_schema, in gp-api's names, plus the run's date.
+// The original input contract, in gp-api's names, plus the run's date.
 // `elected_office_id` is left out: the office that owns the location hint and
 // the chained briefing is the run's organization's, and
 // ElectedOffice.organizationSlug is unique.
@@ -22,7 +23,7 @@ const SourceSchema = z.strictObject({
   note: z.string().min(1).max(500),
 })
 
-// The manifest's output_schema, which the artifact's readers already take
+// The original output contract, which the artifact's readers already take
 // (src/generated/agent-job-contracts.ts). `generated_at` is a plain string
 // rather than a datetime because nothing reads it; the prompt has the model
 // write the run's `today` into it.
@@ -77,23 +78,27 @@ const StoredScheduleSourceSchema = z
   .object({ url: z.string(), note: z.string() })
   .passthrough()
 
-const isRealTimeZone = (timeZone: string): boolean => {
+export const isUsableFoundSchedule = (schedule: {
+  rrule: string
+  time: string
+  timezone: string
+}): boolean => {
+  if (
+    !/^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) ||
+    !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time)
+  ) {
+    return false
+  }
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
+    rrulestr(
+      `DTSTART:20000101T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
+    )
+    new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone })
     return true
   } catch {
     return false
   }
 }
-
-export const isUsableFoundSchedule = (schedule: {
-  rrule: string
-  time: string
-  timezone: string
-}): boolean =>
-  /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.test(schedule.rrule) &&
-  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
-  isRealTimeZone(schedule.timezone)
 
 export const StoredMeetingScheduleSchema = z
   .object({
@@ -111,6 +116,12 @@ export const StoredMeetingScheduleSchema = z
   })
   .passthrough()
 export type StoredMeetingSchedule = z.infer<typeof StoredMeetingScheduleSchema>
+
+export const UsableStoredMeetingScheduleSchema =
+  StoredMeetingScheduleSchema.refine(
+    (schedule) =>
+      schedule.status === 'not_found' || isUsableFoundSchedule(schedule),
+  )
 
 // The artifact's readers take the generated contract's shape, whose `sources`
 // is a 1-to-20 tuple. The schema above has already held the output to the same

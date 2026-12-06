@@ -18,16 +18,10 @@ superseded_by:
 An office's meeting schedule lives on its own `MeetingSchedule` row, as the
 validated `meeting_schedule` artifact, one per office. Every reader — the
 meetings list's RRULE projection, the imminence gate, briefing dispatch and the
-scheduled jobs' eligibility — reads that row as its end state. A completed
-schedule run on either engine ingests into it through one private upsert, and
-`sourceRunId` is a bare string with no foreign key: it records provenance, and
-no code may require that run to exist.
-
-The row is the end state. During the rollout it is compared against the latest
-completed run on either engine, because a run can finish after the row was
-written — on a pod still serving the previous release, or after a failed ingest.
-The follow-up runtime PR removes that comparison and reads the row only, once
-the deploy backfill has run in every environment.
+scheduled jobs' eligibility — reads that row and nothing else. A completed
+schedule run ingests into it through one private upsert, and `sourceRunId` is a
+bare string with no foreign key: it records provenance, and no code may require
+that run to exist.
 
 ## Context
 
@@ -61,35 +55,20 @@ empty that office's meetings list and its briefings.
   the readers that already take a JSONB copy first would get a second shape.
 - **A foreign key on `sourceRunId`.** It would refuse the backfill for a run
   whose engine is gone, which is exactly the case the row exists to survive.
-- **No fallback, rely on the deploy backfill.** The migration can only
-  seed offices whose schedule ran on gp-api's engine, so offices whose schedule
-  ran on the PMF Engine, plus anything that finished mid-rollout on a pod
-  serving the previous release, have no row until the deploy backfill runs. The
-  release workflow runs that backfill as a one-off ECS task before the new
-  service rolls, but a task serving the previous release can still finish a
-  schedule run after the backfill; the comparison covers that window, and the
-  daily briefing cron runs at 07:00 UTC. The comparison costs one extra read per schedule read,
-  and it is temporary: the runtime PR deletes it after the backfill.
 
 ## Operational steps
 
-1. `release.yml` runs `runDeployBackfills` as a one-off ECS task in each
-   environment before the Pulumi rollout, using the new image. The task applies
-   the additive migrations and then the backfill, so the final schedule copy
-   lands before the new code starts. It records a `deploy_backfill` marker per
-   release and is guarded by an advisory lock, so a repeated train is a no-op.
-   An unreadable artifact or artifact-store error is logged and left on the
-   rollout fallback, so it does not block unrelated hotfixes. The runtime release sets
-   `DEPLOY_BACKFILL_REQUIRE_COMPLETE=true`, which turns the same condition into
-   a failed rollout before the fallback is removed. The run is idempotent.
-2. The follow-up runtime PR deletes the comparison (the run-table candidates
-   in `loadLatestScheduleForOrg`, the run-table prongs in `fanOutDailyBriefings`,
-   and the `heldSince` null fallback in `publishToSlot`). It is gated on step 1
-   having completed in every environment and the deploy logs showing no
-   unreadable artifacts left.
-
-Until both are done, an office whose schedule ran on the PMF Engine keeps its
-schedule through the comparison, including when its row is older than the run.
+`release.yml` runs the deploy backfill as a one-off ECS task before the Pulumi
+rollout in each environment, using this release's image. The task applies the
+additive migrations and then the backfill, so an office whose last schedule ran
+on the PMF Engine has its row before the new code starts. A `deploy_backfill`
+marker per release and an advisory lock make a repeated train a no-op. An
+unreadable artifact or artifact-store error is logged and left on the rollout
+fallback in #4293's train, so one bad historical object cannot block unrelated
+hotfixes. This release sets `DEPLOY_BACKFILL_REQUIRE_COMPLETE=true`, which turns
+the same condition into a failed rollout: it is the last release that can rely
+on the fallback, so it must not remove the fallback with a schedule still
+unread. Nothing in the product reads a run table to find a schedule.
 
 ## Revisit if
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { searchAgentRuns, retryAgentRun } from './actions'
+import { searchAgentRuns } from './actions'
 import { SEARCH_PARAMS } from './types'
 import { PERMISSIONS } from '@/lib/permissions'
 
@@ -12,10 +12,9 @@ vi.mock('@clerk/nextjs/server', () => ({
 
 // --- GP API client ---
 const mockList = vi.fn()
-const mockRetry = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
-    fn({ adminAgentRuns: { list: mockList, retry: mockRetry } })
+    fn({ adminAgentRuns: { list: mockList } })
   ),
 }))
 
@@ -86,40 +85,5 @@ describe('searchAgentRuns', () => {
   it('propagates SDK errors', async () => {
     mockList.mockRejectedValue(new Error('SDK error'))
     await expect(searchAgentRuns({})).rejects.toThrow('SDK error')
-  })
-})
-
-describe('retryAgentRun', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockHas.mockReturnValue(true)
-    mockAuth.mockReturnValue(makeAuthResult())
-    mockRetry.mockResolvedValue({ runId: 'run_new' })
-  })
-
-  it('throws when the caller lacks WRITE_AGENT_RUNS', async () => {
-    mockHas.mockReturnValue(false)
-    await expect(retryAgentRun('run_1')).rejects.toThrow(
-      'Missing write_agent_runs permission'
-    )
-    expect(mockRetry).not.toHaveBeenCalled()
-  })
-
-  it('checks the WRITE_AGENT_RUNS permission', async () => {
-    await retryAgentRun('run_1')
-    expect(mockHas).toHaveBeenCalledWith({
-      permission: PERMISSIONS.WRITE_AGENT_RUNS,
-    })
-  })
-
-  it('calls the SDK with the run id and returns the new run id', async () => {
-    const newRunId = await retryAgentRun('run_1')
-    expect(mockRetry).toHaveBeenCalledWith('run_1')
-    expect(newRunId).toBe('run_new')
-  })
-
-  it('propagates SDK errors', async () => {
-    mockRetry.mockRejectedValue(new Error('SDK error'))
-    await expect(retryAgentRun('run_1')).rejects.toThrow('SDK error')
   })
 })

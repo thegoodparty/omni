@@ -8,15 +8,6 @@ __pycache__/
 outputs/
 .DS_Store
 
-# Comparison stash for runbook→experiment translation iterations
-# (see .claude/skills/build-cap-agent/SKILL.md and experiments/CLAUDE.md).
-experiments/.collin_reference/
-
-# Local leftovers from the retired S3 publisher. Nothing writes experiments/index.json
-# any more, so a copy on a laptop is stale by definition — keep it out of git rather
-# than let it be committed as if it described what is published.
-experiments/index.json
-
 # Transient full-result report from scripts/python/analytics_event_health.py (--json).
 # The committed durable artifacts are the longitudinal log + the diff state, not this.
 scripts/python/analytics_event_health_report.json

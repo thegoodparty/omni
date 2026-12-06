@@ -61,6 +61,6 @@ export type UserAgendaFinalizeRequest = z.infer<
 >
 
 export const UserAgendaFinalizeResponseSchema = z.object({
-  experimentRunId: z.string(),
+  runId: z.string(),
   status: z.literal('processing'),
 })

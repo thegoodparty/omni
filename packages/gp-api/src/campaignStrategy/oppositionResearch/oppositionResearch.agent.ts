@@ -9,7 +9,7 @@ import {
 } from './oppositionResearch.schema'
 
 // The opposition_research experiment on gp-api's own agents: the campaign
-// plan's Opposition Research section. The manifest's model is "sonnet" with
+// plan's Opposition Research section. The original model is "sonnet" with
 // thinking off, and WebSearch was its only outside-world tool.
 export const oppositionResearchAgent = defineAgent({
   input: OppositionResearchInputSchema,
@@ -31,6 +31,7 @@ export const oppositionResearchAgent = defineAgent({
     await context.get(CampaignStrategyService).onOppositionResearchArtifact({
       runId: run.runId,
       raceId: run.input.raceId,
+      candidateCount: run.input.campaignStrategyContext.candidateCount,
       artifact: output,
     })
   },

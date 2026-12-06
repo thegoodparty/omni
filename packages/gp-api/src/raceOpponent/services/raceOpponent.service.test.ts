@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
-import { ExperimentRunStatus } from '@/generated/prisma'
+import { AgentRunStatus } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { RACE_OPPONENT_COLLECTION } from '../raceOpponent.constants'
 import { RaceOpponentService } from './raceOpponent.service'
@@ -18,8 +18,6 @@ describe('RaceOpponentService.autoCollectOnProUpgrade', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     service = new RaceOpponentService(
-      {} as never,
-      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -94,8 +92,8 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
   }
 
   // Wire GET's prisma reads by hand (direct instantiation skips onModuleInit).
-  // experimentRun.findFirst branches on experimentType so the collection and
-  // summary lookups return their own configured run.
+  // agentRun.findFirst branches on agentName so the collection and summary
+  // lookups return their own configured run.
   const setup = ({
     collectionRun,
     summaryRun,
@@ -103,15 +101,13 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
   }: {
     collectionRun: {
       runId: string
-      status: ExperimentRunStatus
+      status: AgentRunStatus
       createdAt: Date
     } | null
-    summaryRun: { status: ExperimentRunStatus; createdAt: Date } | null
+    summaryRun: { status: AgentRunStatus; createdAt: Date } | null
     rows?: (typeof collectedRow)[]
   }): RaceOpponentService => {
     const service = new RaceOpponentService(
-      {} as never,
-      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -133,6 +129,9 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
           ),
         },
         campaignStrategy: { findUnique: vi.fn().mockResolvedValue(null) },
+        raceOpponentRetiredOutcome: {
+          findUnique: vi.fn().mockResolvedValue(null),
+        },
         raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
         raceOpponentFieldAnalysis: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -141,15 +140,21 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
           findMany: vi.fn().mockResolvedValue([]),
         },
         agentRun: {
-          findFirst: vi.fn().mockResolvedValue(null),
-          findUnique: vi.fn().mockResolvedValue(null),
-        },
-        experimentRun: {
-          findFirst: vi.fn(({ where }: { where: { experimentType: string } }) =>
+          findFirst: vi.fn(({ where }: { where: { agentName: string } }) =>
             Promise.resolve(
-              where.experimentType === RACE_OPPONENT_COLLECTION
-                ? collectionRun
-                : summaryRun,
+              where.agentName === RACE_OPPONENT_COLLECTION
+                ? collectionRun && {
+                    id: collectionRun.runId,
+                    status: collectionRun.status,
+                    createdAt: collectionRun.createdAt,
+                    updatedAt: collectionRun.createdAt,
+                  }
+                : summaryRun && {
+                    id: 'summary-run',
+                    status: summaryRun.status,
+                    createdAt: summaryRun.createdAt,
+                    updatedAt: summaryRun.createdAt,
+                  },
             ),
           ),
           findUnique: vi.fn().mockResolvedValue(null),
@@ -172,11 +177,11 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: COLLECTED_AT,
       },
       summaryRun: {
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
         createdAt: SUMMARY_AFTER,
       },
       rows: [collectedRow],
@@ -191,11 +196,11 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: COLLECTED_AT,
       },
       summaryRun: {
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
         createdAt: SUMMARY_AFTER,
       },
       rows: [collectedRow],
@@ -210,7 +215,7 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: COLLECTED_AT,
       },
       summaryRun: null,
@@ -226,7 +231,7 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: COLLECTED_AT,
       },
       summaryRun: null,
@@ -249,11 +254,11 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
       // ever landed.
       collectionRun: {
         runId: 'empty-recollection-run',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: SUMMARY_AFTER,
       },
       summaryRun: {
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: SUMMARY_STALE,
       },
       rows: [collectedRow],
@@ -268,13 +273,13 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: COLLECTED_AT,
       },
       // A COMPLETED summary from before this collection ran — its rows were
       // replaced, so it must not mask the current cycle's pending summary.
       summaryRun: {
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
         createdAt: SUMMARY_STALE,
       },
       rows: [collectedRow],
@@ -289,7 +294,7 @@ describe('RaceOpponentService.get collectionStatus (collection → summary)', ()
     const service = setup({
       collectionRun: {
         runId: COLLECTION_RUN_ID,
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
         createdAt: COLLECTED_AT,
       },
       summaryRun: null,
@@ -332,7 +337,7 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
   const setup = ({
     rows,
     rosterOpponents,
-    runStatus = ExperimentRunStatus.COMPLETED,
+    runStatus = AgentRunStatus.completed,
   }: {
     rows: (typeof collectedRow)[]
     rosterOpponents: Array<{
@@ -341,11 +346,9 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
       incumbent: boolean | null
       websiteUrl?: string | null
     }>
-    runStatus?: ExperimentRunStatus
+    runStatus?: AgentRunStatus
   }): RaceOpponentService => {
     const service = new RaceOpponentService(
-      {} as never,
-      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -360,6 +363,9 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
         campaignStrategy: {
           findUnique: vi.fn().mockResolvedValue({ opponents: rosterOpponents }),
         },
+        raceOpponentRetiredOutcome: {
+          findUnique: vi.fn().mockResolvedValue(null),
+        },
         raceOpponentSummary: { findMany: vi.fn().mockResolvedValue([]) },
         raceOpponentFieldAnalysis: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -368,19 +374,24 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
           findMany: vi.fn().mockResolvedValue([]),
         },
         agentRun: {
-          findFirst: vi.fn().mockResolvedValue(null),
+          findFirst: vi.fn(({ where }: { where: { agentName: string } }) =>
+            Promise.resolve(
+              where.agentName === RACE_OPPONENT_COLLECTION
+                ? {
+                    id: 'collection-run',
+                    status: runStatus,
+                    createdAt: COLLECTED_AT,
+                    updatedAt: COLLECTED_AT,
+                  }
+                : {
+                    id: 'summary-run',
+                    status: AgentRunStatus.completed,
+                    createdAt: SUMMARY_AFTER,
+                    updatedAt: SUMMARY_AFTER,
+                  },
+            ),
+          ),
           findUnique: vi.fn().mockResolvedValue(null),
-        },
-        experimentRun: {
-          findFirst: vi.fn().mockResolvedValue({
-            runId: 'collection-run',
-            status: runStatus,
-            createdAt: COLLECTED_AT,
-          }),
-          findUnique: vi.fn().mockResolvedValue({
-            status: ExperimentRunStatus.COMPLETED,
-            createdAt: SUMMARY_AFTER,
-          }),
         },
       },
       writable: true,
@@ -451,7 +462,7 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
   it('does not seed the roster when the collection failed', async () => {
     const service = setup({
       rows: [],
-      runStatus: ExperimentRunStatus.FAILED,
+      runStatus: AgentRunStatus.failed,
       rosterOpponents: [
         {
           fullName: 'Michael Foster',
@@ -472,7 +483,7 @@ describe('RaceOpponentService.get roster inclusion (ENG-10893)', () => {
   it('keeps collected rows on a failed collection', async () => {
     const service = setup({
       rows: [collectedRow],
-      runStatus: ExperimentRunStatus.FAILED,
+      runStatus: AgentRunStatus.failed,
       rosterOpponents: [
         {
           fullName: 'Michael Foster',
@@ -510,17 +521,12 @@ describe('RaceOpponentService.rechainSummaryForNewerCollection', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
-      {} as never,
     )
     Object.defineProperty(service, '_prisma', {
       value: {
         agentRun: {
-          findFirst: vi.fn().mockResolvedValue(null),
-          findUnique: vi.fn().mockResolvedValue(null),
-        },
-        experimentRun: {
           findFirst: vi.fn().mockResolvedValue(latestCompletedCollection),
+          findUnique: vi.fn().mockResolvedValue(null),
         },
       },
       writable: true,
@@ -567,17 +573,12 @@ describe('RaceOpponentService.rechainActionsForNewerSummary', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
-      {} as never,
     )
     Object.defineProperty(service, '_prisma', {
       value: {
         agentRun: {
-          findFirst: vi.fn().mockResolvedValue(null),
-          findUnique: vi.fn().mockResolvedValue(null),
-        },
-        experimentRun: {
           findFirst: vi.fn().mockResolvedValue(latestCompletedSummary),
+          findUnique: vi.fn().mockResolvedValue(null),
         },
       },
       writable: true,

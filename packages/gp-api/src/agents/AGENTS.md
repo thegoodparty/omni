@@ -6,27 +6,27 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 
 ## Key files
 
-| Path                            | What                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                                 |
-| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
-| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
-| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
-| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
-| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
-| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                            |
-| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                                      |
-| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                                      |
-| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets                                                    |
-| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date                 |
-| `tools/checkLink.ts`            | HEAD status and final URL                                                                                        |
-| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run                 |
-| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging             |
-| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                                  |
-| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
-| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
-| `tools/peopleData.ts` | Shared scoped people reads, metadata and deterministic district topic signals |
-| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only            |
+| Path                            | What                                                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                      |
+| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                   |
+| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                            |
+| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                |
+| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                             |
+| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                |
+| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                 |
+| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                           |
+| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                           |
+| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets                                         |
+| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date      |
+| `tools/checkLink.ts`            | HEAD status and final URL                                                                             |
+| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run      |
+| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging |
+| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                        |
+| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run            |
+| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                    |
+| `tools/peopleData.ts`           | Shared scoped people reads, metadata and deterministic district topic signals                         |
+| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only  |
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
@@ -70,13 +70,16 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 - **Modeled claims require a successful modeled data read.** A tool marked
   `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
   returned `ok`. For shared people tools only `get_district_issue_signals` is
-  marked; ordinary reads and metadata do not qualify. This is the PMF Engine
-  broker's `NoDataQueriesSucceeded` gate, moved to the engine. The existing
+  marked; ordinary reads and metadata do not qualify. This is the former
+  broker's `NoDataQueriesSucceeded` gate, now in the engine. The existing
   `dataRequiredUnless` carve-out lets an agent name a field and values for
   outputs that do not claim data. `meeting_briefing` also uses an output-aware
   exception after schema validation: a packet-grounded briefing can publish if
   it discloses the omission and carries no structured modeled evidence. See
   [Meetings](../meetings/AGENTS.md#modeled-sentiment-in-native-briefings).
+- `validateRun` receives the `runId` and `phase`: `before` entering the model
+  loop, then `after` before saving output. A resumed attempt with a stored
+  artifact validates in the `after` phase before delivering that artifact.
 - `onArtifact` saves the validated output where the product reads it. It
   can run twice for one run (a crash after it, before the run is marked
   complete), so make it an upsert. It also runs BEFORE the run is marked
@@ -137,7 +140,7 @@ upload row no longer names reads nothing. Both keep the parser's own
 fewer pages than the document has, distinct from `no_text` for a scan.
 
 `renderPage` is the last resort for a page `fetchPage` could not read (403,
-401, a bot check, no readable text), as the PMF Engine's Chromium render was.
+401, a bot check, no readable text).
 `AgentBrowserService` opens an AgentCore Browser session on the managed
 `aws.browser.v1` for each render and stops it in a `finally`, whatever
 happened. A run's renders queue, so it holds one session at a time, and it
@@ -174,87 +177,51 @@ omit private tool payloads. Prisma debug logs omit message query parameters,
 and failed writes for agents with private people tools surface a safe error
 without the payload. Chat SSE and chat history still use receipts.
 
-## Moving a PMF Engine agent here
+## Adding an agent
+
+`AGENTS` is the only registry: every entry there runs in gp-api, in every
+environment including previews. There is no second engine and no per-environment
+list.
 
 `trending_issues` is the template:
 
-1. Register it in `AGENTS` under its experiment id, so every reader and gate
-   that queries the PMF Engine's `ExperimentRun` rows of that `experimentType`
-   has one that queries `AgentRun` rows of that `agentName` (see
+1. Register it in `AGENTS` under its name. Every reader and gate that dispatches
+   or reads the agent's runs queries `AgentRun` rows by that `agentName` (see
    `communityIssueRead.service.ts` and
-   `communityIssueDispatch.service.ts` for two that have been). A gate left on
-   the old table is a duplicate-dispatch bug: it sees no runs and lets the type
-   run again.
-   - **The row shape lands first, in its own release.** The nullable provenance
-     columns (an `agentRunId` beside `experimentRunId`) and the reader that
-     copes with either — `artifact` JSONB first, the S3 object as fallback — go
-     in a compatibility PR merged ahead of the migration, carrying no switch and
-     no new writer, exactly the way `OrdinanceCodeRecord` and `MeetingBriefing`
-     did. `migrate deploy` runs on each new task while the previous release's
-     tasks are still draining, so a schema change and the code that depends on
-     it in one deploy have a window only the old release can serve
-     ([`docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
-     Landing the additive half alone leaves the migration PR purely code.
-   - Those readers pick one table from `runsOnGpApi`, which makes the flip
-     atomic. A migration's rollback is reverting its list lines, and that
-     restores the old engine only if its readers can read that engine's runs.
-     One that reads a single table cannot: a gate asks which run this org
-     already has by org, agent type and status, and a run the other engine
-     stored is invisible, so after a revert the gate dispatches a second one.
-     `meeting_schedule`'s gate and latest-schedule read
-     (`meetingBriefings.service.ts`) are that shape on main today.
-   - So a migrating agent's readers are two-way first: the gate and the
-     latest-run read query both `AgentRun` and `ExperimentRun` by org and agent
-     type, and a read by id falls through to the other table, as
-     `agentRunRoutes.service.ts`'s `read` does. This is the one place a
-     migration departs from the readers already in, it belongs to the migration
-     PR, and nothing checks it — the judge verdict never tests a revert.
-2. The prompt is the experiment's `instruction.md` with the runtime parts
-   swapped: input in the first message, our tools, `submitOutput` instead of
-   the file and validator. Input and output schemas come from the manifest;
-   leave out fields gp-api knows (the run id) and add them in `onArtifact`.
-3. `onArtifact` calls the code that ingests the PMF Engine's artifact today.
-4. The dispatcher calls `AgentsService.run` when `runsOnGpApi(name)`: the
-   experiment ids in `AGENTS_ON_GP_API`, comma-separated, which
-   `deploy/agentsOnGpApi.ts` sets per environment (`preview`, `dev`, `prod`).
-   Unset means the PMF Engine, so the switch is per environment. Keep the
-   test-user and test-mode check `ExperimentRunsService.dispatchRun` makes;
-   `run` does not make it.
-5. Add it to all three lists in `deploy/agentsOnGpApi.ts` in the same PR, with
-   the agent, its readers and its judge suite — one PR is the whole migration.
-   While that PR is open, dev runs `main`'s lists, so its `/judge-eval` reads
-   the PMF Engine on the base arm and gp-api's engine on the preview; that
-   verdict is the proof. Add a pairwise migration suite. See
+   `communityIssueDispatch.service.ts`). A gate left elsewhere is a
+   duplicate-dispatch bug: it sees no runs and lets the type run again.
+2. The prompt is the agent's instruction with our runtime: input in the first
+   message, our tools, `submitOutput` instead of a file and validator. Input and
+   output schemas live beside the agent; leave out fields gp-api knows (the run
+   id) and add them in `onArtifact`.
+3. `onArtifact` saves the validated output where the product reads it.
+4. The dispatcher keeps the test-user and test-mode check in
+   `isDispatchAllowedForOrg`; `AgentsService.run` does not make it.
+5. Add a pairwise eval suite. See
    [Writing agent evals](../../../../docs/agent-evals.md).
-6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
-   checkers are not migrated.
-7. If the agent's product row is the only place a run's outcome is read, the
+6. If the agent's product row is the only place a run's outcome is read, the
    product's own read path settles it from the run table: `onArtifact` marks the
    row `completed`, and only a definition that declares `onFailure` flips it on a
    failed run — one that does not, or whose hook does not touch the row, leaves it
    `queued` forever and nothing would ever retry it. `self_research`'s
    `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
    whose row its `onArtifact` owns but no `onFailure` does. Settle it from
-   the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
-   picks the engine for the next run, so checking it would strand every row
-   bound during a rollback. Read that id in both run tables for the same reason,
-   and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
-   writes it on a predecessor whose successor shares the run id (still live),
-   while `supersede` here starts a successor under a new id. Use `onSuperseded`
+   the run the row is _bound to_, and remember `supersede` starts a successor
+   under a new id. Use `onSuperseded`
    if the row needs to follow the replacement: it rebinds the exact row before
    the successor can publish, without inferring which run replaced it.
-   Settle only on the status the writing engine sets AFTER its persist: an
-   `AgentRun` is `completed` after `onArtifact` returns, but a PMF
-   `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
-   settled on that would open the product's gate on a pass with no findings.
-8. **Bind the run and the product row in one transaction on this engine.**
+   Settle only on the status set AFTER the persist: an
+   `AgentRun` is `completed` after `onArtifact` returns, so a read that settled on
+   the row's own write would open the product's gate on a pass with no findings.
+7. **Bind the run and the product row in one transaction.**
    `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
    a dispatch and a separate bind leave a window in which a worker persists an
    artifact for a row that does not name its run yet — and a persist that then
    falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
-   `dispatchRun` is the pattern.
-9. An agent whose manifest fans out to researcher subagents has no equivalent
-   here: a run is one long conversation
+   `dispatchRun`, which binds the row inside `AgentsService.run`'s transaction, is
+   the pattern.
+8. An agent whose instruction fans out to researcher subagents has no
+   equivalent here: a run is one long conversation
    ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
    so the prompt works the categories in sequence. `self_research`'s six
    categories are that rewrite.
@@ -280,7 +247,7 @@ without the payload. Chat SSE and chat history still use receipts.
   unless the step submitted the output and the run can finish. pg-boss's
   timeout aborts model and tool calls at once. An expired attempt can still
   checkpoint a step the SDK already finished, but does not start publication.
-- Shape: `shapeHash` hashes the manifest's agent input and output schemas and
+- Shape: `shapeHash` hashes the agent's declared input and output schemas and
   registered tool names with their JSON input schemas, sorted by tool name.
   Tool descriptions, descriptive tool-input annotations, implementation and
   results are not hashed, nor are the prompt and model. If an attempt finds a
@@ -339,13 +306,15 @@ and `createdBefore`, paginated with `limit`/`offset`; duration is derived from
 returns the run plus its `AgentMessage` rows in `index` order, each with its
 `parts` and, on assistant rows, the model and its four token counts. There is
 no retry: re-running an agent from here would bypass the dispatcher's gates.
-`admin/agent-runs` next door is the PMF Engine's `ExperimentRun` and does not
-read this table. The shapes are in contracts `backgroundAgentRuns/`.
+`admin/agent-runs` next door reads both native compliance runs and retired
+`ExperimentRun` history, normalizing them to the historical shape. Its M2M
+retry is a compatibility wrapper for the native compliance dispatcher. The
+background-agent surface's shapes are in contracts `backgroundAgentRuns/`.
 
 ## The judge's run routes
 
 `agentRunRoutes.controller.ts` is the only HTTP way to start any background
-agent, on whichever engine will run it
+agent
 ([`docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md`](../../../docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md)).
 The Universal Judge holds a base URL and a signed-in user and nothing else, and
 these are the two routes it calls:
@@ -360,26 +329,19 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
 - **The caller must belong to the org the input names.** Owner or membership,
   resolved the way `UseOrganizationGuard` resolves it; anyone else gets that
   guard's 404.
-- **`POST` dispatches through `runsOnGpApi`**, the product's own per-agent
-  switch: gp-api's agents when it is on, `ExperimentRunsService.dispatchRun`
-  otherwise. It is the one caller that passes `allowTestUser: true`, because
-  every judge run brings a new `@test.goodparty.org` user the product's
-  dispatch guard would refuse. A preview names every agent in the registry in
-  `AGENTS_ON_GP_API` (`deploy/agentsOnGpApi.ts`), so the candidate arm really
-  runs gp-api's engine.
-- **`GET` returns the artifact the same way from both.** An `AgentRun` keeps
-  its artifact in the row; an `ExperimentRun` keeps S3 coordinates and the row
-  is read through `S3Service.getFile`. `AWAITING_RESUME` reads as `failed`,
-  because a judge run is never resumed: the resume loop re-dispatches through
-  the test-user guard that only `POST` bypasses, so a parked judge run can only
-  cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
+- **`POST` starts a gp-api run.** `AgentsService.run` on the native engine,
+  with `allowTestUser: true`, because every judge run brings a new
+  `@test.goodparty.org` user the product's dispatch guard would refuse. There
+  is no engine choice left to make.
+- **`GET` returns the run's own artifact.** An `AgentRun` keeps its artifact in
+  the row, so the read needs no object store and there is no second vocabulary to
+  translate.
 - **`compliance_setup`** can be started by test users for an organization they
   own. Its pairwise suite uses a synthetic campaign per arm and the existing
   Vercel and Peerly mocks in dev and previews.
-- **A suite writes one input, in the manifest's snake_case shape**, which is
+- **A suite writes one input, in the legacy snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
-  camelCase when it dispatches to gp-api and fills `today` when the definition
-  requires it. That conversion is the only place the two engines' vocabularies
-  meet, and it goes away with the PMF Engine.
+  camelCase when it dispatches and fills `today` when the definition requires
+  it.
 - **Nothing here reads a run's messages.** The judge grades the artifact; a
   transcript would be a second read route.

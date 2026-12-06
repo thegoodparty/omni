@@ -173,15 +173,7 @@ This regenerates the enum definitions in `packages/contracts/src/generated/enums
 
 ## Agent Job Contracts
 
-`src/generated/agent-job-contracts.ts` holds TypeScript types for every agent experiment's `Input` and `Output`, used by `ExperimentRunsService.dispatchRun()` to type-check `params` per `experimentType`. The file is generated from per-experiment `manifest.json` files (with `input_schema` and `output_schema` JSON Schemas) in the `agent-experiment-metadata-dev` S3 bucket.
-
-Regenerate after the agent side adds or changes a manifest:
-
-```bash
-tsx scripts/generate-agent-job-types.ts
-```
-
-Requires AWS credentials with read access to `agent-experiment-metadata-dev`. Commit the regenerated file. See `src/agentExperiments/CLAUDE.md` for the full dispatch flow.
+`src/generated/agent-job-contracts.ts` holds the `Input` and `Output` TypeScript types for every background agent, keyed by agent name. The types describe the snake_case shapes the judge's eval suites and the CLI write; the run route converts them to the agent's camelCase input. The file is a static contract now — each type mirrors an agent's native input and output schema beside its agent definition in `src/`. Nothing dispatches from these types — a run starts through `AgentsService.run`. See `src/agents/AGENTS.md` for how a run works.
 
 ## Deployment
 

@@ -1,9 +1,9 @@
 import {
+  AgentRunStatus,
   CommunityIssueCategory,
   CommunityIssueList,
   CommunityIssuePriority,
   DashboardCardType,
-  ExperimentRunStatus,
 } from '../generated/prisma'
 import {
   afterEach,
@@ -14,7 +14,6 @@ import {
   vi,
   type MockInstance,
 } from 'vitest'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { useTestService } from '@/test-service'
 // Imported after useTestService: analytics.service sits on a circular import
@@ -28,7 +27,6 @@ const service = useTestService()
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 const ORG = 'test-org-ci'
-const BUCKET = 'artifact-bucket'
 
 const seedOrg = async (slug = ORG) => {
   await service.prisma.organization.upsert({
@@ -40,24 +38,18 @@ const seedOrg = async (slug = ORG) => {
 
 const seedRun = async (
   orgSlug: string,
-  experimentType: 'top_community_issues' | 'trending_issues',
-  artifactKey: string,
+  agentName: 'top_community_issues' | 'trending_issues',
 ) =>
-  service.prisma.experimentRun.create({
+  service.prisma.agentRun.create({
     data: {
       organizationSlug: orgSlug,
-      experimentType,
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: BUCKET,
-      artifactKey,
+      agentName,
+      status: AgentRunStatus.running,
+      manifest: {},
+      shapeHash: 'fixture',
+      input: { organizationSlug: orgSlug },
     },
   })
-
-const mockS3 = (responses: Record<string, string | undefined>) => {
-  vi.spyOn(service.app.get(S3Service), 'getFile').mockImplementation(
-    async (_bucket, key) => responses[key],
-  )
-}
 
 const makeSource = (id: string) => ({
   id,
@@ -94,6 +86,30 @@ const makeArtifact = (
   issues,
 })
 
+const ingest = async (
+  type: 'top_community_issues' | 'trending_issues',
+  list: 'top_community' | 'trending',
+  issues: unknown[],
+  options: {
+    artifactOrg?: string
+    artifactRunId?: string
+  } = {},
+) => {
+  const run = await seedRun(ORG, type)
+  await service.app
+    .get(CommunityIssueService)
+    .ingestAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      makeArtifact(
+        options.artifactOrg ?? ORG,
+        options.artifactRunId ?? run.id,
+        issues,
+        list,
+      ),
+    )
+  return run
+}
+
 // ── setup ─────────────────────────────────────────────────────────────────────
 
 beforeEach(async () => {
@@ -106,34 +122,12 @@ afterEach(() => {
 
 // ── tests ─────────────────────────────────────────────────────────────────────
 
-describe('CommunityIssueService.onExperimentRunCompleted', () => {
-  it('is a no-op for unrelated experiment types', async () => {
-    mockS3({})
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: ORG,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: BUCKET,
-        artifactKey: 'irrelevant.json',
-      },
-    })
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
-
-    const count = await service.prisma.communityIssue.count()
-    expect(count).toBe(0)
-  })
-
+describe('CommunityIssueService.ingestAgentArtifact', () => {
   it('creates new issues from a valid artifact', async () => {
-    const key = `create-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [makeIssue(1), makeIssue(2)]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    const run = await ingest('top_community_issues', 'top_community', [
+      makeIssue(1),
+      makeIssue(2),
+    ])
 
     const rows = await service.prisma.communityIssue.findMany({
       where: { organizationSlug: ORG },
@@ -142,7 +136,7 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]?.rank).toBe(1)
     expect(rows[1]?.rank).toBe(2)
-    expect(rows[0]?.lastRefreshedRunId).toBe(run.runId)
+    expect(rows[0]?.lastRefreshedRunId).toBe(run.id)
     expect(rows[0]?.archivedAt).toBeNull()
     expect(rows[0]?.list).toBe(CommunityIssueList.top_community)
     expect(rows[0]?.category).toBe(CommunityIssueCategory.public_safety)
@@ -150,18 +144,10 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
   })
 
   it('persists only the valid issues when some fail validation', async () => {
-    const key = `mixed-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [
-          makeIssue(1), // valid → persisted
-          makeIssue(2, { category: 'bogus_category' }), // invalid → dropped
-        ]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1), // valid → persisted
+      makeIssue(2, { category: 'bogus_category' }), // invalid → dropped
+    ])
 
     const rows = await service.prisma.communityIssue.findMany({
       where: { organizationSlug: ORG },
@@ -183,26 +169,21 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `update-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    const updatedIssue = makeIssue(1, {
-      existing_issue_id: existing.id,
-      title: 'Updated Title',
-      priority: 'high',
-      category: 'education',
-    })
-    mockS3({
-      [key]: JSON.stringify(makeArtifact(ORG, run.runId, [updatedIssue])),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    const run = await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, {
+        existing_issue_id: existing.id,
+        title: 'Updated Title',
+        priority: 'high',
+        category: 'education',
+      }),
+    ])
 
     const row = await service.prisma.communityIssue.findUnique({
       where: { id: existing.id },
     })
     expect(row?.title).toBe('Updated Title')
     expect(row?.rank).toBe(1)
-    expect(row?.lastRefreshedRunId).toBe(run.runId)
+    expect(row?.lastRefreshedRunId).toBe(run.id)
     expect(row?.priority).toBe(CommunityIssuePriority.high)
     expect(row?.category).toBe(CommunityIssueCategory.education)
   })
@@ -229,17 +210,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `archive-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [
-          makeIssue(1, { existing_issue_id: toKeep.id }),
-        ]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, { existing_issue_id: toKeep.id }),
+    ])
 
     const kept = await service.prisma.communityIssue.findUnique({
       where: { id: toKeep.id },
@@ -265,20 +238,12 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `resurrect-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [
-          makeIssue(1, {
-            existing_issue_id: archived.id,
-            title: 'Resurrected Issue',
-          }),
-        ]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, {
+        existing_issue_id: archived.id,
+        title: 'Resurrected Issue',
+      }),
+    ])
 
     const row = await service.prisma.communityIssue.findUnique({
       where: { id: archived.id },
@@ -313,17 +278,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `foreign-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [
-          makeIssue(1, { existing_issue_id: foreignIssue.id }),
-        ]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, { existing_issue_id: foreignIssue.id }),
+    ])
 
     const unchanged = await service.prisma.communityIssue.findUnique({
       where: { id: priorIssue.id },
@@ -346,20 +303,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `cross-list-${Date.now()}.json`
-    const run = await seedRun(ORG, 'trending_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(
-          ORG,
-          run.runId,
-          [makeIssue(1, { existing_issue_id: topIssue.id })],
-          'trending',
-        ),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('trending_issues', 'trending', [
+      makeIssue(1, { existing_issue_id: topIssue.id }),
+    ])
 
     const unchanged = await service.prisma.communityIssue.findUnique({
       where: { id: topIssue.id },
@@ -380,15 +326,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `wrong-org-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact('different-org', run.runId, [makeIssue(1)]),
-      ),
+    await ingest('top_community_issues', 'top_community', [makeIssue(1)], {
+      artifactOrg: 'different-org',
     })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
 
     const unchanged = await service.prisma.communityIssue.findUnique({
       where: { id: prior.id },
@@ -409,15 +349,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `wrong-run-id-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, 'completely-different-run-id', [makeIssue(1)]),
-      ),
+    await ingest('top_community_issues', 'top_community', [makeIssue(1)], {
+      artifactRunId: 'completely-different-run-id',
     })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
 
     const unchanged = await service.prisma.communityIssue.findUnique({
       where: { id: prior.id },
@@ -441,13 +375,7 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
     const issues = Array.from({ length: 11 }, (_, i) =>
       makeIssue(i + 1, { title: `Issue ${i + 1}` }),
     )
-    const key = `over-cap-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(makeArtifact(ORG, run.runId, issues)),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', issues)
 
     const allRows = await service.prisma.communityIssue.findMany({
       where: { organizationSlug: ORG },
@@ -469,17 +397,9 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
       },
     })
 
-    const key = `bad-category-${Date.now()}.json`
-    const run = await seedRun(ORG, 'top_community_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [
-          makeIssue(1, { category: 'bogus_category' }),
-        ]),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, { category: 'bogus_category' }),
+    ])
 
     const row = await service.prisma.communityIssue.findUnique({
       where: { id: prior.id },
@@ -488,15 +408,10 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
   })
 
   it('stamps rank and lastRefreshedRunId on all upserted rows', async () => {
-    const key = `stamp-${Date.now()}.json`
-    const run = await seedRun(ORG, 'trending_issues', key)
-    mockS3({
-      [key]: JSON.stringify(
-        makeArtifact(ORG, run.runId, [makeIssue(3), makeIssue(7)], 'trending'),
-      ),
-    })
-
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
+    const run = await ingest('trending_issues', 'trending', [
+      makeIssue(3),
+      makeIssue(7),
+    ])
 
     const rows = await service.prisma.communityIssue.findMany({
       where: { organizationSlug: ORG },
@@ -504,13 +419,33 @@ describe('CommunityIssueService.onExperimentRunCompleted', () => {
     })
     expect(rows[0]?.rank).toBe(3)
     expect(rows[1]?.rank).toBe(7)
-    expect(rows.every((r) => r.lastRefreshedRunId === run.runId)).toBe(true)
+    expect(rows.every((r) => r.lastRefreshedRunId === run.id)).toBe(true)
     expect(rows[0]?.list).toBe(CommunityIssueList.trending)
+  })
+
+  it('writes nothing on a second delivery of the same run', async () => {
+    const run = await seedRun(ORG, 'top_community_issues')
+    const artifact = makeArtifact(ORG, run.id, [makeIssue(1)])
+    const communityIssues = service.app.get(CommunityIssueService)
+
+    await communityIssues.ingestAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      artifact,
+    )
+    await communityIssues.ingestAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      makeArtifact(ORG, run.id, [makeIssue(2, { title: 'Second pass' })]),
+    )
+
+    const rows = await service.prisma.communityIssue.findMany({
+      where: { organizationSlug: ORG },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.title).toBe('Issue 1')
   })
 })
 
 describe('CommunityIssueService analytics events', () => {
-  const s3Responses: Record<string, string> = {}
   let keyCounter = 0
   let trackSpy: MockInstance
 
@@ -522,24 +457,15 @@ describe('CommunityIssueService analytics events', () => {
     list: 'top_community' | 'trending',
     issues: unknown[],
   ) => {
-    const key = `evt-${keyCounter++}.json`
-    const run = await seedRun(ORG, type, key)
-    s3Responses[key] = JSON.stringify(
-      makeArtifact(ORG, run.runId, issues, list),
-    )
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
-    return run
+    keyCounter += 1
+    return ingest(type, list, issues)
   }
 
   beforeEach(async () => {
-    for (const k of Object.keys(s3Responses)) delete s3Responses[k]
     keyCounter = 0
     await service.prisma.electedOffice.create({
       data: { organizationSlug: ORG, userId: service.user.id },
     })
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockImplementation(
-      async (_bucket, key) => s3Responses[key],
-    )
     trackSpy = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue(undefined as never)
@@ -656,7 +582,7 @@ describe('CommunityIssueService analytics events', () => {
     ).toHaveLength(0)
   })
 
-  it('fires Top Issues Refreshed with the current top-list snapshot regardless of priority movement', async () => {
+  it('refreshes the existing top issue and still fires Top Issues Refreshed', async () => {
     const existing = await service.prisma.communityIssue.create({
       data: {
         organizationSlug: ORG,
@@ -693,7 +619,6 @@ describe('CommunityIssueService analytics events', () => {
 })
 
 describe('CommunityIssueService dashboard task cards', () => {
-  const s3Responses: Record<string, string> = {}
   let keyCounter = 0
 
   const generate = async (
@@ -701,13 +626,8 @@ describe('CommunityIssueService dashboard task cards', () => {
     list: 'top_community' | 'trending',
     issues: unknown[],
   ) => {
-    const key = `card-${keyCounter++}.json`
-    const run = await seedRun(ORG, type, key)
-    s3Responses[key] = JSON.stringify(
-      makeArtifact(ORG, run.runId, issues, list),
-    )
-    await service.app.get(CommunityIssueService).onExperimentRunCompleted(run)
-    return run
+    keyCounter += 1
+    return ingest(type, list, issues)
   }
 
   const cards = () =>
@@ -721,14 +641,10 @@ describe('CommunityIssueService dashboard task cards', () => {
   let eo: { id: string }
 
   beforeEach(async () => {
-    for (const k of Object.keys(s3Responses)) delete s3Responses[k]
     keyCounter = 0
     eo = await service.prisma.electedOffice.create({
       data: { organizationSlug: ORG, userId: service.user.id },
     })
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockImplementation(
-      async (_bucket, key) => s3Responses[key],
-    )
   })
 
   it('creates no cards on a list first-ever generation', async () => {

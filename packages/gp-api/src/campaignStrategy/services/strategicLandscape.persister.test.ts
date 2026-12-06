@@ -18,6 +18,7 @@ describe('StrategicLandscapePersister', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       campaignStrategyOpponent: {
+        findMany: vi.fn().mockResolvedValue([]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         createMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -42,15 +43,29 @@ describe('StrategicLandscapePersister', () => {
   })
 
   it('persists opponents only after claiming the row on the generating race', async () => {
-    await persister.persistOpponents(42, 'br-general', [
-      { fullName: 'Rival', partyAffiliation: 'Nonpartisan', incumbent: true },
-    ])
+    await persister.persistOpponents(
+      42,
+      'br-general',
+      [{ fullName: 'Rival', partyAffiliation: 'Nonpartisan', incumbent: true }],
+      'opposition-run',
+      2,
+    )
 
     // Accepts the run's race OR a still-unstamped legacy row — adoption
     // mid-flight doesn't invalidate a result generated for the same race.
     expect(tx.campaignStrategy.updateMany).toHaveBeenCalledWith({
-      where: { id: 42, OR: [{ raceId: 'br-general' }, { raceId: null }] },
-      data: { oppositionPersistedAt: expect.any(Date) },
+      where: {
+        id: 42,
+        OR: [{ raceId: 'br-general' }, { raceId: null }],
+        oppositionRunId: 'opposition-run',
+        oppositionPersistedAt: null,
+      },
+      data: {
+        oppositionPersistedAt: expect.any(Date),
+        oppositionCandidateCount: 2,
+        oppositionProvenancePersistedAt: expect.any(Date),
+        oppositionRegenerationClaimedAt: null,
+      },
     })
     expect(tx.campaignStrategyOpponent.createMany).toHaveBeenCalled()
     expect(warn).not.toHaveBeenCalled()
@@ -59,9 +74,13 @@ describe('StrategicLandscapePersister', () => {
   it('drops a stale opposition result when the row moved to another race', async () => {
     tx.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
 
-    await persister.persistOpponents(42, 'br-stale', [
-      { fullName: 'Rival', partyAffiliation: 'Nonpartisan', incumbent: true },
-    ])
+    await persister.persistOpponents(
+      42,
+      'br-stale',
+      [{ fullName: 'Rival', partyAffiliation: 'Nonpartisan', incumbent: true }],
+      'opposition-run',
+      2,
+    )
 
     expect(tx.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
     expect(tx.campaignStrategyOpponent.createMany).not.toHaveBeenCalled()

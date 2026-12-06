@@ -351,6 +351,7 @@ jobs:
         env:
           CLUSTER: gp-develop-fargateCluster
           SERVICE: gp-api-develop
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
         run: |
           script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
           if [ ! -f "$script" ]; then
@@ -972,8 +973,8 @@ jobs:
   # ── Prod stage ──────────────────────────────────────────────────────────
   # Promote the SAME SHA to prod. Runs when the E2E passed and promotion is not
   # frozen, or on a force break-glass. Backends repoint prod at the image the
-  # dev stage already built (SHA-tagged, immutable). Not atomic across services:
-  # a single failure leaves prod mixed until the next promotion or a re-run.
+  # dev stage already built (SHA-tagged, immutable). Frontends wait for gp-api
+  # so new frontend code cannot call the old API. Promotion is still not atomic.
 
   prod-gp-api:
     name: Promote gp-api
@@ -1015,6 +1016,7 @@ jobs:
         env:
           CLUSTER: gp-master-fargateCluster
           SERVICE: gp-api-master
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
         run: |
           script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
           if [ ! -f "$script" ]; then
@@ -1054,9 +1056,10 @@ jobs:
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
   prod-gp-webapp:
     name: Promote gp-webapp
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest
@@ -1082,9 +1085,10 @@ jobs:
 
   prod-gp-admin:
     name: Promote gp-admin
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest
@@ -1110,9 +1114,10 @@ jobs:
 
   prod-candidate-sites:
     name: Promote candidate-sites
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest
