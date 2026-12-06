@@ -8,6 +8,10 @@ import {
   Prisma,
 } from '../../generated/prisma'
 import { PinoLogger } from 'nestjs-pino'
+import {
+  isPrivatePeopleTool,
+  PEOPLE_TOOL_RECEIPT,
+} from '@/llm/tools/peopleDataReceipt'
 import { isToolRefusal } from '@goodparty_org/contracts'
 import {
   type LlmFilePart,
@@ -889,23 +893,27 @@ export class ChatStreamService {
         },
         onToolCallStart: ({ name, input, toolCallId }) => {
           toolCallCount += 1
-          toolEvents.push({ toolCallId, name, args: input, status: 'open' })
+          const args = isPrivatePeopleTool(name) ? PEOPLE_TOOL_RECEIPT : input
+          toolEvents.push({ toolCallId, name, args, status: 'open' })
           segments.push({
             kind: ChatMessageSegmentKind.tool,
             toolName: name,
-            payload: toJsonPayload(input),
+            payload: toJsonPayload(args),
             toolCallId,
           })
           void queue.push({
             type: 'tool_call',
             toolName: name,
-            args: input,
+            args,
             toolCallId,
           })
         },
         onToolCallEnd: ({ name, output, toolCallId }) => {
-          settleToolEvent(toolCallId, name, { result: output })
-          if (isToolRefusal(output)) {
+          const result = isPrivatePeopleTool(name)
+            ? PEOPLE_TOOL_RECEIPT
+            : output
+          settleToolEvent(toolCallId, name, { result })
+          if (isToolRefusal(result)) {
             const segment = segments.find(
               (s) =>
                 s.kind === ChatMessageSegmentKind.tool &&
@@ -916,7 +924,7 @@ export class ChatStreamService {
           void queue.push({
             type: 'tool_result',
             toolName: name,
-            result: output,
+            result,
             toolCallId,
           })
         },

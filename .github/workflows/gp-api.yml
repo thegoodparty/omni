@@ -94,6 +94,13 @@ jobs:
       - name: Check the deploy verification script
         run: bash packages/gp-api/deploy/scripts/verify-deployed.self-test.sh
 
+      # The release train's deploy backfills. ECS containerOverrides carry no
+      # image and no entryPoint, so the script registers a temporary task
+      # definition; this pins that it swaps the image, bypasses the entrypoint
+      # and drops the describe-only fields register-task-definition rejects.
+      - name: Check the deploy-backfill script
+        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.self-test.sh
+
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api

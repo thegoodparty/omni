@@ -612,7 +612,7 @@ const rowTime = (row: HistoryRow): number => {
 // A paid draft shows the day it is planned for; its status says it is a draft.
 const rowDisplayDate = (row: HistoryRow): string | null => {
   const raw = row.plannedSendAt ?? row.date ?? row.createdAt
-  return raw ? shortOutreachDate(raw) : null
+  return raw ? shortOutreachDate(raw, { instant: isEmailRow(row) }) : null
 }
 
 export const OutreachHistoryTable = ({

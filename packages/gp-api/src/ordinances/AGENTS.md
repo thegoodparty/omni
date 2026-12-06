@@ -89,29 +89,31 @@ to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
   fetches through `AgentWebService` (same private-address guard on every hop) at
   a 50 MB cap and parses the text layer on a `worker_threads` thread, because
   pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
-  never OCR'd.
+  never OCR'd. The fetch, the parse, the process's slot and the per-run cache
+  are `agents/tools/pdfDocument.util.ts` + `pdfText.util.ts`, shared with
+  `meeting_briefing`'s `readAgenda`; this tool is the public-web entry point
+  and owns only its 50 MB cap.
 - **Three PDF reads at once per process, and that is a memory bound, not an
   agent cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow
   against provider rate limits, on the assumption that a running run costs
   memory only for its conversation. A PDF read costs more: across 1002 real code
   PDFs the largest is 38 MB (p99 16.7 MB), and one read of it peaked near 281 MB
-  of RSS. So `fetchAndParse` — the fetch included, not just the parse, because
-  the body is most of that memory — runs inside `p-limit(3)`, the buffer is
+  of RSS. So a read — the fetch included, not just the parse, because the body
+  is most of that memory — runs inside `withParseSlot`, the buffer is
   transferred to the worker instead of copied twice, and the worker gets a
   512 MB heap ceiling so a pathological file fails its own read rather than the
-  task. `pdfText.concurrency.test.ts` counts live workers against the limit and
-  `readCodePdf.tool.test.ts` proves the fetch is inside the slot; a third test
-  fails if the limit times the measured worst read stops fitting the task's
-  budget. Revisit with
+  task. A read is sized before it takes its slot, so a document past the 50 MB
+  public cap (an uploaded agenda packet, up to 75 MB) holds every slot and runs
+  alone. `pdfDocument.concurrency.test.ts` counts live workers against the limit
+  across both tools and `readCodePdf.tool.test.ts` proves the fetch is inside
+  the slot; a third test fails if the limit times the measured worst read stops
+  fitting the task's budget. Revisit with
   [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
   if code PDFs start arriving far larger or a task still OOMs.
-- **The per-run document cache is bounded, not just released.** A second read of
-  the same URL must be a slice rather than a re-fetch, so parsed documents are
-  kept per run. But the engine calls `onFailure` only on a run's last attempt, so
-  an attempt that failed with retries left releases nothing, and pg-boss may hand
-  the retry to another task — leaving that entry for the process's life. So the
-  store is capped at `MAX_CACHED_RUNS` entries and drops anything idle past 15
-  minutes, evicting on each read rather than on a timer.
+- **PDF reads share one 150 MB cache per process.** Paging through a document
+  again in the same run slices its parsed text instead of fetching it. The
+  cache evicts the least recently used text at the byte limit and drops entries
+  idle for 15 minutes. A retry on another task can fetch the document again.
 - **The guards did not move.** The advisory lock, the same-run replay no-op, the
   older-run-wins guard (across both engines' links), never-regress and the
   `verifiedAt` clamp live in `persistRecord`, reached from either engine.

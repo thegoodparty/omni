@@ -1,0 +1,4 @@
+event: Serve Onboarding - First Focus Completed
+intent: added
+reason: Added with the Serve warm welcome, the new onboarding a candidate sees right after they win. Fires when they pick their first focus, with how many cards were shown, what kind they were, and the two facts on the card they picked.
+date: '2026-12-03'

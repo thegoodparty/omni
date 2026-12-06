@@ -21,7 +21,11 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
-import { MeetingScheduleInputSchema } from './meetingSchedule.schema'
+import {
+  isUsableFoundSchedule,
+  MeetingScheduleInputSchema,
+  StoredMeetingScheduleSchema,
+} from './meetingSchedule.schema'
 
 const service = useTestService({ jobs: true })
 
@@ -423,70 +427,142 @@ describe('meeting_schedule on gp-api agents', () => {
   })
 })
 
-describe('the schedule readers before gp-api holds the run', () => {
-  it('falls back to the published schedule for an office with no AgentRun yet', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
-    const artifactKey = `published-${orgSlug}.json`
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey,
-      },
-    })
-    spies.push(
-      vi
-        .spyOn(service.app.get(S3Service), 'getFile')
-        .mockResolvedValue(JSON.stringify(FOUND)),
-    )
-
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
-
-    expect(schedule).toEqual(FOUND)
+describe('the stored schedule shape', () => {
+  it('marks a found schedule with no usable rule as unusable without hiding it', () => {
+    for (const broken of [
+      { ...FOUND, rrule: '' },
+      { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, time: '' },
+      { ...FOUND, timezone: '' },
+      { ...FOUND, timezone: 'Mars/Olympus_Mons' },
+    ]) {
+      expect(isUsableFoundSchedule(broken)).toBe(false)
+      expect(StoredMeetingScheduleSchema.parse(broken).status).toBe('found')
+    }
   })
 
-  it('prefers the AgentRun once the office has a completed run of its own', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
-    const earlier = { ...FOUND, meeting_name: 'Village Board' }
-    await service.prisma.experimentRun.create({
+  it('keeps a usable stored schedule found', () => {
+    expect(isUsableFoundSchedule(FOUND)).toBe(true)
+    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
+  })
+})
+
+describe('the schedule the product serves', () => {
+  const load = () =>
+    service.app.get(MeetingBriefingsService).loadLatestScheduleForOrg(orgSlug)
+
+  const seedScheduleRow = async (runCreatedAt: Date) => {
+    const run = await service.prisma.experimentRun.create({
       data: {
         organizationSlug: orgSlug,
         experimentType: 'meeting_schedule',
         status: ExperimentRunStatus.COMPLETED,
         artifactBucket: 'schedule-bucket',
-        artifactKey: `published-${orgSlug}.json`,
+        artifactKey: `schedule-${orgSlug}.json`,
+        createdAt: runCreatedAt,
       },
     })
-    const getFile = vi
-      .spyOn(service.app.get(S3Service), 'getFile')
-      .mockResolvedValue(JSON.stringify(earlier))
-    spies.push(getFile)
-    scriptedModel()
+    await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: electedOffice.id,
+        artifact: FOUND,
+        sourceRunId: run.runId,
+        sourceRunCreatedAt: runCreatedAt,
+      },
+    })
+    return run
+  }
 
-    await dispatchSchedule()
-    await service.jobs.settle()
+  it('serves the product row first during the rollout', async () => {
+    await seedScheduleRow(new Date())
+    const experimentRunRead = vi.spyOn(
+      service.prisma.experimentRun,
+      'findFirst',
+    )
+    const agentRunRead = vi.spyOn(service.prisma.agentRun, 'findFirst')
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+    spies.push(experimentRunRead, agentRunRead, getFile)
 
-    const schedule = await service.app
-      .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
+    const schedule = await load()
 
-    expect(schedule?.meeting_name).toBe(FOUND.meeting_name)
+    expect(schedule).toEqual(FOUND)
+    expect(experimentRunRead).toHaveBeenCalled()
+    expect(agentRunRead).toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
   })
 
-  it('reads the published artifact when the switch is off', async () => {
-    const artifactKey = `schedule-${orgSlug}.json`
-    await service.prisma.experimentRun.create({
+  // A PMF Engine run publishes to S3 and keeps only coordinates on its row, so
+  // an office whose schedule ran there is served only once its artifact is the
+  // product row. This is the backfilled state.
+  it('serves a schedule that only ever ran on the PMF Engine', async () => {
+    const run = await service.prisma.experimentRun.create({
       data: {
         organizationSlug: orgSlug,
         experimentType: 'meeting_schedule',
         status: ExperimentRunStatus.COMPLETED,
         artifactBucket: 'schedule-bucket',
-        artifactKey,
+        artifactKey: `pmf-${orgSlug}.json`,
+      },
+    })
+    await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: electedOffice.id,
+        artifact: FOUND,
+        sourceRunId: run.runId,
+        sourceRunCreatedAt: run.createdAt,
+      },
+    })
+    // The run is gone, with the engine it belonged to: the product row is the
+    // only place the schedule exists now.
+    await service.prisma.experimentRun.delete({ where: { runId: run.runId } })
+
+    expect(await load()).toEqual(FOUND)
+  })
+
+  it('keeps the newer schedule when an older run finishes last', async () => {
+    const newer = new Date('2026-06-02T00:00:00.000Z')
+    await seedScheduleRow(newer)
+    const briefings = service.app.get(MeetingBriefingsService)
+    // The same office's older run landing after the newer one, which is what a
+    // re-dispatched schedule that finishes out of order looks like.
+    const stale = { ...FOUND, meeting_name: 'Village Board' }
+    const staleRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_schedule',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'schedule-bucket',
+        artifactKey: `stale-${orgSlug}.json`,
+        params: { elected_office_id: electedOffice.id },
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    })
+    spies.push(
+      vi
+        .spyOn(service.app.get(S3Service), 'getFile')
+        .mockResolvedValue(JSON.stringify(stale)),
+    )
+
+    await briefings.onExperimentRunCompleted(staleRun)
+
+    const schedule = await load()
+    expect(schedule?.meeting_name).toBe(FOUND.meeting_name)
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: electedOffice.id },
+    })
+    expect(row.sourceRunCreatedAt).toEqual(newer)
+    expect(row.sourceRunId).not.toBe(staleRun.runId)
+  })
+
+  it('writes the product row when a PMF schedule run completes', async () => {
+    const pmfRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_schedule',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'schedule-bucket',
+        artifactKey: `pmf-${orgSlug}.json`,
+        params: { elected_office_id: electedOffice.id },
       },
     })
     spies.push(
@@ -495,10 +571,16 @@ describe('the schedule readers before gp-api holds the run', () => {
         .mockResolvedValue(JSON.stringify(FOUND)),
     )
 
-    const schedule = await service.app
+    await service.app
       .get(MeetingBriefingsService)
-      .loadLatestScheduleForOrg(orgSlug)
+      .onExperimentRunCompleted(pmfRun)
 
-    expect(schedule).toEqual(FOUND)
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: electedOffice.id },
+    })
+    expect(row.artifact).toMatchObject({ rrule: FOUND.rrule })
+    expect(row.sourceRunId).toBe(pmfRun.runId)
+    expect(row.sourceRunCreatedAt).toEqual(pmfRun.createdAt)
+    expect(await load()).toMatchObject({ status: 'found' })
   })
 })

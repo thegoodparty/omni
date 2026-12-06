@@ -1,4 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common'
+import { isPrivatePeopleTool } from '../tools/peopleDataReceipt'
+import { isRecord } from '../tools/util/isRecord.util'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateObject as realGenerateObject,
@@ -12,6 +14,7 @@ import {
   type ModelMessage,
   type PrepareStepFunction,
   type Tool,
+  type ToolCallOptions,
   type ToolCallPart,
   type ToolResultPart,
   type ToolSet,
@@ -20,6 +23,7 @@ import {
 import retry from 'async-retry'
 import { z } from 'zod'
 import { PinoLogger } from 'nestjs-pino'
+import { peopleDataCallerSignal } from '@/peopleDb/query/peopleDataQuery'
 import {
   type LlmFunctionTool,
   type LlmMessage,
@@ -77,12 +81,18 @@ export type LlmStreamTool<
       // Method syntax (bivariant params) so concrete-input tools stay
       // assignable to the erased `LlmTool` registry, whose inferred input is
       // `unknown` under zod v4 (it was `any` in v3).
-      execute(input: z.infer<TInput>): Promise<unknown> | unknown
+      execute(
+        input: z.infer<TInput>,
+        options?: ToolCallOptions,
+      ): Promise<unknown> | unknown
     }
   : {
       description: string
       inputSchema: z.ZodType<TInput>
-      execute(input: TInput): Promise<TOutput> | TOutput
+      execute(
+        input: TInput,
+        options?: ToolCallOptions,
+      ): Promise<TOutput> | TOutput
     }
 
 /**
@@ -579,12 +589,18 @@ export class LlmService {
     } = options
 
     const models = this.prepareModelList(providedModels)
+    const hasPrivatePeopleTools = Object.keys(tools ?? {}).some(
+      isPrivatePeopleTool,
+    )
+    const streamSignal = hasPrivatePeopleTools
+      ? peopleDataCallerSignal(abortSignal)
+      : abortSignal
     const built = tools
-      ? this.buildToolSet(tools, {
-          onToolCallStart,
-          onToolCallEnd,
-          onToolCallError,
-        })
+      ? this.buildToolSet(
+          tools,
+          { onToolCallStart, onToolCallEnd, onToolCallError },
+          streamSignal,
+        )
       : undefined
     const toolSet = built?.toolSet
     const providerToolNames = built?.providerToolNames
@@ -593,8 +609,9 @@ export class LlmService {
     const prepareStep: PrepareStepFunction = ({
       stepNumber,
       messages: stepMessages,
-    }) =>
-      stepNumber >= maxSteps
+    }) => {
+      if (hasPrivatePeopleTools) streamSignal?.throwIfAborted()
+      return stepNumber >= maxSteps
         ? {
             toolChoice: 'none',
             messages: [
@@ -603,6 +620,7 @@ export class LlmService {
             ],
           }
         : undefined
+    }
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -628,9 +646,11 @@ export class LlmService {
             // prompt at a tenth of the price. Only here: a one-shot call
             // never repeats its prompt, so it would pay the write premium on
             // every request and never read it back.
-            providerOptions: {
-              anthropic: { cacheControl: { type: 'ephemeral' } },
-            },
+            ...(!hasPrivatePeopleTools && {
+              providerOptions: {
+                anthropic: { cacheControl: { type: 'ephemeral' } },
+              },
+            }),
             experimental_telemetry: llmTelemetry(
               'llm.stream-chat-completion',
               agentTrace,
@@ -640,17 +660,31 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
+              if (hasPrivatePeopleTools && streamSignal?.aborted) return
+              const status =
+                hasPrivatePeopleTools && isRecord(event.error)
+                  ? [event.error.status, event.error.statusCode].find(
+                      (value) =>
+                        typeof value === 'number' &&
+                        Number.isInteger(value) &&
+                        value >= 100 &&
+                        value < 600,
+                    )
+                  : undefined
+              const error = hasPrivatePeopleTools
+                ? Object.assign(new Error('Model generation failed'), {
+                    ...(status !== undefined && { status }),
+                  })
+                : event.error
               this.logger.error(
-                { err: event.error, userId, model: currentModel },
+                { err: error, userId, model: currentModel },
                 'streamText error during generation',
               )
               onStreamError?.(
-                event.error instanceof Error
-                  ? event.error
-                  : new Error(String(event.error)),
+                error instanceof Error ? error : new Error(String(error)),
               )
             },
-            ...(abortSignal && { abortSignal }),
+            ...(streamSignal && { abortSignal: streamSignal }),
             ...(temperature !== undefined && { temperature }),
             ...(topP !== undefined && { topP }),
             ...(maxOutputTokens !== undefined && { maxOutputTokens }),
@@ -721,6 +755,7 @@ export class LlmService {
             }),
           }),
         ),
+      streamSignal,
     )
 
     const finalText = Promise.resolve(result.text)
@@ -798,7 +833,8 @@ export class LlmService {
     hooks: Pick<
       LlmStreamOptions,
       'onToolCallStart' | 'onToolCallEnd' | 'onToolCallError'
-    > = {},
+    >,
+    streamSignal?: AbortSignal,
   ): { toolSet: ToolSet; providerToolNames: Set<string> } {
     const set: ToolSet = {}
     const providerToolNames = new Set<string>()
@@ -811,27 +847,45 @@ export class LlmService {
       set[name] = tool<unknown, unknown>({
         description: t.description,
         inputSchema: t.inputSchema,
-        execute: async (input, { toolCallId }) => {
+        execute: async (input, options) => {
+          const { toolCallId, abortSignal } = options
+          const privateTool = isPrivatePeopleTool(name)
+          const signal = privateTool
+            ? peopleDataCallerSignal(abortSignal, streamSignal)
+            : undefined
+          signal?.throwIfAborted()
           hooks.onToolCallStart?.({ name, input, toolCallId })
           let result: unknown
           try {
-            result = await t.execute(input)
+            result = await t.execute(
+              input,
+              signal ? { ...options, abortSignal: signal } : options,
+            )
           } catch (err) {
+            signal?.throwIfAborted()
+            const error = privateTool
+              ? new Error('People data tool failed')
+              : err
             this.logger.error(
               {
-                err,
+                err: error,
                 toolName: name,
-                inputPreview: safePreview(toPreviewInput(input)),
+                ...(!privateTool && {
+                  inputPreview: safePreview(toPreviewInput(input)),
+                }),
               },
               'LLM tool execution failed',
             )
-            hooks.onToolCallError?.({ name, input, toolCallId, error: err })
-            throw err
+            hooks.onToolCallError?.({ name, input, toolCallId, error })
+            throw error
           }
+          signal?.throwIfAborted()
           this.logger.info(
             {
               toolName: name,
-              inputPreview: safePreview(toPreviewInput(input)),
+              ...(!privateTool && {
+                inputPreview: safePreview(toPreviewInput(input)),
+              }),
             },
             'LLM tool executed',
           )

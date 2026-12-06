@@ -1,4 +1,5 @@
 import json
+import pytest
 
 import event_state_slack as slk
 
@@ -752,3 +753,34 @@ def test_tiered_digest_renders_label_findings_only_when_present():
 
 def test_should_post_ignores_label_findings():
     assert not slk.should_post(_tiered_result(label_findings=[_label_row(1)]), NOCHG, set(), None)
+
+
+def test_metadata_batch_is_one_post_with_a_line_per_event(monkeypatch, tmp_path):
+    monkeypatch.setenv(slk.TOKEN_ENV, "xoxb-t")
+    monkeypatch.setenv(slk.CHANNEL_ENV, "C0BECEK0603")
+    tx = _FakeTransport()
+    monkeypatch.setattr(slk.requests, "post", tx)
+    changes = [{"event": f"E{i}", "change_type": "retired", "status": "not in use",
+                "source": "PR #1"} for i in range(12)]
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(changes))
+    rc = slk.main(["notify-metadata", "--batch", str(f), "--title", "Triage"])
+    assert rc == 0
+    assert len(tx.calls) == 1
+    text = json.dumps(tx.calls[0]["json"])
+    assert all(f"*E{i}*" in text for i in range(12))
+    sections = [b for b in tx.calls[0]["json"]["blocks"] if b["type"] == "section"]
+    assert len(sections) == 2
+
+
+def test_notify_metadata_needs_batch_or_event_and_change():
+    with pytest.raises(SystemExit):
+        slk.main(["notify-metadata", "--event", "X"])
+
+
+def test_metadata_batch_missing_file_is_nonfatal(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(slk.TOKEN_ENV, "xoxb-t")
+    monkeypatch.setenv(slk.CHANNEL_ENV, "C0BECEK0603")
+    rc = slk.main(["notify-metadata", "--batch", str(tmp_path / "missing.json")])
+    assert rc == 0
+    assert "batch notify failed" in capsys.readouterr().err

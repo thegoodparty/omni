@@ -18,7 +18,9 @@ import {
   stepRows,
 } from './agentMessages'
 import { isRecord } from '@/llm/tools/util/isRecord.util'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { instrumentTool, ToolRefusalError, withToolSpan } from './agentRunSpans'
+import type { AgentDefinition, RecordedToolResults } from './defineAgent'
 import type { AgentTool, ToolContext } from './tools/tool'
 
 export const SUBMIT_TOOL = 'submitOutput'
@@ -71,12 +73,31 @@ const SubmitResultSchema = z.object({
 export const warehouseQuerySucceeded = (value: unknown): boolean =>
   isRecord(value) && value.ok === true
 
-// A warehouse tool's result already in the run's saved messages.
-const WarehouseResultSchema = z.object({
+const JsonToolResultSchema = z.object({
   type: z.literal('tool-result'),
   toolName: z.string(),
   output: z.object({ type: z.literal('json'), value: z.unknown() }),
 })
+
+type ToolResultValue = z.infer<typeof JsonToolResultSchema>['output']['value']
+
+export const recordedToolResults = (
+  messages: ModelMessage[],
+  results = new Map<string, ToolResultValue[]>(),
+): RecordedToolResults => {
+  for (const message of messages) {
+    if (message.role !== 'tool') continue
+    for (const part of message.content) {
+      const result = JsonToolResultSchema.safeParse(part)
+      if (!result.success) continue
+      const { toolName, output } = result.data
+      const values = results.get(toolName)
+      if (values) values.push(output.value)
+      else results.set(toolName, [output.value])
+    }
+  }
+  return results
+}
 
 // How many warehouse queries a run has already had back, counting the rows a
 // killed attempt left behind. The loop counts the rest as they happen: inside
@@ -90,7 +111,7 @@ export const savedWarehouseQueriesSucceeded = (
   for (const message of messages) {
     if (typeof message.content === 'string') continue
     for (const part of message.content) {
-      const result = WarehouseResultSchema.safeParse(part)
+      const result = JsonToolResultSchema.safeParse(part)
       if (
         result.success &&
         warehouseTools.includes(result.data.toolName) &&
@@ -195,6 +216,8 @@ export type AgentLoopArgs = {
   // The agent's anti-fabrication carve-out (defineAgent.ts). Absent means the
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  allowWithoutWarehouseData?: AgentDefinition['allowWithoutWarehouseData']
+  validateOutputEvidence?: AgentDefinition['validateOutputEvidence']
   toolContext: Omit<ToolContext, 'stepKey'>
   savedSteps: number
   maxSteps: number
@@ -210,6 +233,8 @@ export type AgentLoopArgs = {
 export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
   const saved = submittedOutput(args.messages, args.output)
   if (saved.found) return saved.value
+  args.abortSignal.throwIfAborted()
+  if (args.stopRequested()) throw new RunStoppedError()
   if (args.savedSteps >= args.maxSteps) {
     throw new RunBudgetError(args.agentName, args.maxSteps)
   }
@@ -230,6 +255,9 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     await args.saveRows([nudgeRow(FINISH_NUDGE)])
     messages.push({ role: 'user', content: FINISH_NUDGE })
   }
+  const hasPrivatePeopleTools = Object.keys(args.tools).some(
+    isPrivatePeopleTool,
+  )
   const warehouseTools = Object.entries(args.tools)
     .filter(([, agentTool]) => agentTool.readsWarehouse === true)
     .map(([name]) => name)
@@ -237,6 +265,10 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     messages,
     warehouseTools,
   )
+  const evidence = new Map<string, ToolResultValue[]>()
+  const checksEvidence =
+    args.allowWithoutWarehouseData || args.validateOutputEvidence
+  if (checksEvidence) recordedToolResults(messages, evidence)
   const submitJsonSchema: unknown = z.toJSONSchema(
     z.object({ output: args.output }),
     { unrepresentable: 'any' },
@@ -249,6 +281,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
   // thousands of tokens added to the context on every miss. Zod's own list of
   // what is wrong is enough to fix it.
   const submitOutput = async ({ output }: { output?: unknown }) => {
+    args.abortSignal.throwIfAborted()
     const parsed = args.output.safeParse(output)
     if (!parsed.success) {
       const problems = describeIssues(parsed.error.issues, ['output'])
@@ -257,13 +290,16 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         `The output does not match the schema. Fix these and call ${SUBMIT_TOOL} again:\n${problems.join('\n')}`,
       )
     }
+    const problem = args.validateOutputEvidence?.(parsed.data, evidence)
+    if (problem) throw new ToolRefusalError('no_data', problem)
     // The anti-fabrication gate. Distinct from the schema check above on
     // purpose: an invented output is schema-valid, and the only evidence
     // that this one is not is that no warehouse query returned a row.
     if (
       warehouseTools.length > 0 &&
       warehouseQueries === 0 &&
-      !carveOutApplies(parsed.data, args.dataRequiredUnless)
+      !carveOutApplies(parsed.data, args.dataRequiredUnless) &&
+      !args.allowWithoutWarehouseData?.(parsed.data, evidence)
     ) {
       throw new ToolRefusalError(
         'no_data',
@@ -294,6 +330,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       description: agentTool.description,
       inputSchema: agentTool.input,
       execute: async (input) => {
+        args.abortSignal.throwIfAborted()
         const value = await instrumented.execute(input, {
           ...args.toolContext,
           stepKey: stepKey(name),
@@ -330,8 +367,12 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         recordOutputs: false,
       },
       prepareStep: ({ messages: stepMessages }) => {
+        args.abortSignal.throwIfAborted()
+        if (args.stopRequested()) throw new RunStoppedError()
         callsThisStep = new Map()
-        return { messages: withCacheBreakpoint(stepMessages) }
+        return hasPrivatePeopleTools
+          ? { messages: stepMessages }
+          : { messages: withCacheBreakpoint(stepMessages) }
       },
       stopWhen: [
         ({ steps }) =>
@@ -343,9 +384,14 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         ({ steps }) => steps.at(-1)?.finishReason === 'length',
       ],
       onError: ({ error }) => {
-        streamError = error
+        streamError =
+          hasPrivatePeopleTools && !(error instanceof RunStoppedError)
+            ? new Error('Model generation failed')
+            : error
       },
       onStepFinish: async (step) => {
+        // The SDK drops finish-step on abort. One already delivered can
+        // still commit so the next attempt can resume from it.
         const fresh = step.response.messages.slice(seen)
         seen = step.response.messages.length
         const rows = stepRows(fresh, stepUsage(step), args.modelId)
@@ -356,6 +402,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         if (!rows.some((row) => row.role === AgentMessageRole.assistant)) return
         try {
           await args.saveRows(rows)
+          if (checksEvidence) recordedToolResults(fresh, evidence)
           currentStep++
         } catch (err) {
           saveError = err
@@ -363,9 +410,11 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       },
     })
     await result.consumeStream()
+    args.abortSignal.throwIfAborted()
     if (saveError !== undefined) throw saveError
     if (streamError !== undefined) throw streamError
     messages.push(...(await result.response).messages)
+    args.abortSignal.throwIfAborted()
 
     const submitted = submittedOutput(messages, args.output)
     if (submitted.found) return submitted.value

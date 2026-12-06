@@ -1,31 +1,17 @@
-# PMF Experiments
+# CAP agent definitions
 
-Manifests + instructions for the PMF agent system. Each subdirectory is one
-experiment; published to S3 as `s3://agent-experiment-metadata-{env}/<id>/`
-where the dispatch Lambda, broker, and Fargate runner read it at runtime.
-Adding or editing an experiment requires zero code deploys.
+Manifests + instructions for CAP background agents. Each subdirectory is one
+agent; gp-api's job-contract codegen reads `manifest.json` from here
+(`scripts/generate-agent-job-types.ts`), and `instruction.md` is the reviewed
+source the agent's prompt in `packages/gp-api/src/**/<agent>.prompt.ts` is copied
+from. Adding or editing an agent needs no runtime deploy — the prompt ships with
+gp-api.
 
-**Authoring or porting an experiment: use the `build-cap-agent` skill**
-(`.claude/skills/build-cap-agent/SKILL.md`). It owns the full runbook → experiment
-procedure: the instruction.md skeleton, the broker-quirk CRITICAL RULES, manifest
-and schema discipline, cloud Databricks querying, the clean-context authoring loop,
-and publish + SQS dispatch testing in dev. **Analyzing experiment cost: use the
-`analyze-cap-agent-costs` skill.** This file covers only what is specific to the
-experiments directory itself.
-
-## Eval artifacts live in the sibling `experiment-evals/` tree (NOT here)
-
-Keep `experiments/<id>/` purely operational — the publisher walks it and ships
-`manifest.json` + `instruction.md` + `attachments/` to S3, and the runtime agent
-reads only that. An experiment's **output-quality rubric** and its evidence do
-NOT belong here; they live in the sibling top-level **`experiment-evals/<id>/`**
-tree, which the publisher never touches and the runtime agent never sees:
-`quality_rubric.md` (the eval contract), `validation_log.md`, and an example
-`rubric_scores.tsv`. They're applied by cold-judge subagents per
-`books/build-output-quality-rubric.md`, tallied by
-`scripts/python/rubric_verdict.py`. Per-run eval evidence stays in gitignored
-`outputs/rubric-runs/`; an _adopted_ rubric graduates into `experiment-evals/<id>/`
-in its own PR (eval artifacts are reviewed separately from the system that builds them).
+**Authoring or porting an agent: use the `build-cap-agent` skill**
+(`.claude/skills/build-cap-agent/SKILL.md`). It owns the full runbook → agent
+procedure: the instruction.md skeleton, the tool-quirk CRITICAL RULES, manifest and
+schema discipline, and the clean-context authoring loop. This file covers only what
+is specific to the experiments directory itself.
 
 ## Lifecycle: every experiment starts as a runbook
 
@@ -36,20 +22,20 @@ Phase 1: prove the workflow as a runbook (human-runnable)
    books/find-<thing>.md
         │  iterate on real data via shell + databricks_query.py
         ▼
-Phase 2: port to a self-service PMF experiment (agent-runnable)
+Phase 2: port to a self-service CAP agent (agent-runnable)
    experiments/<thing>/
        manifest.json     ← contract schema, scope, routing
        instruction.md    ← the runbook's steps, written for the agent
 ```
 
 Build it twice on purpose. Runbooks are forgiving (a human can spot-fix Databricks
-SQL, swap a column, retry) and cheap to iterate. Experiments are autonomous: the
-agent follows the instruction blindly, so every quirk (the broker auto-injects
-state/city, `Voters_Active='A'`, `hs_*` are 0-100 within-state percentile
-ranks) must be encoded explicitly, and each Fargate iteration costs $0.30+. The
-runbook stays as both documentation and a debugging tool when the experiment
-breaks in prod. The full porting procedure, and the clean-context subagent loop
-that surfaces doc gaps, lives in the `build-cap-agent` skill.
+SQL, swap a column, retry) and cheap to iterate. Agents are autonomous: the agent
+follows the prompt blindly, so every quirk (`Voters_Active='A'`, `hs_*` are 0-100
+within-state percentile ranks, people data scoped to the run) must be encoded
+explicitly, and each run is a real model bill. The runbook stays as both
+documentation and a debugging tool when the agent breaks in prod. The full porting
+procedure, and the clean-context subagent loop that surfaces doc gaps, lives in the
+`build-cap-agent` skill.
 
 ## Naming convention
 
@@ -86,13 +72,12 @@ experiments/
 │       ├── manifest.json          ← gate config (blocking, budgets) — required if qa/ exists
 │       ├── main.py                ← deterministic checks (schema, grounding, integrity)
 │       └── eval.md                ← LLM evaluator instruction (editorial scoring)
-├── index.json                     ← built by publish_experiments.py (do NOT hand-edit)
 └── CLAUDE.md                      ← this file
 ```
 
-The publisher uploads `manifest.json`, `instruction.md`, and the whole `qa/`
-folder (validating `qa/manifest.json` against `qa.schema.json`). Other stray files
-in an experiment dir are ignored.
+`manifest.json` is the contract gp-api's codegen reads; `instruction.md` and the
+whole `qa/` folder are reviewed alongside it. Other stray files in an experiment
+dir are ignored.
 
 ## The QA folder (qa/) — two entrypoints, two jobs
 
@@ -118,7 +103,7 @@ LLM to do only the thing code cannot — judge editorial quality.
 
 ## Validation
 
-Before publishing, always:
+Before changing a manifest, always:
 
 ```bash
 cd scripts/python
@@ -129,16 +114,12 @@ This runs the meta-schema validator against every manifest and checks the
 directory/id alignment, JSON Schema Draft-07 conformance of `input_schema`/`output_schema`,
 and required `instruction.md` presence. CI runs the same tests on PR.
 
-## Publishing
+## Consuming a manifest from gp-api
 
-```bash
-cd scripts/python
-AWS_PROFILE=work uv run python publish_experiments.py --env=dev
-```
-
-The script validates → uploads per-experiment files → writes `index.json`
-LAST as an atomic switch. New dispatches see the new bytes within ~60s
-(Lambda's index.json TTL cache).
+`packages/gp-api/scripts/generate-agent-job-types.ts` reads every directory here
+and compiles each `manifest.json`'s `input_schema`/`output_schema` into
+`src/generated/agent-job-contracts.ts`. A manifest change is therefore a codegen
+input: regenerate and commit the contracts in the same PR.
 
 ## Known experiment family: Know Your Opponent
 
@@ -152,25 +133,22 @@ pipeline before editing, since the names are easy to confuse:
 | `race_opponent_summary` | relaxed (chained after collection) | `RaceOpponentService.dispatchSummary` (called from `RaceOpponentPersistService`) | relaxed |
 | `race_opponent_actions` | relaxed (chained after summary; inputs are the persisted summary sections plus Haystaq district sentiment) | gp-api RaceOpponent actions chain (ENG-10646) | relaxed |
 | `self_research` | strict engine (candidate's own pass) | `SelfResearchService`, on gp-api's own `self_research` agent | sourced-or-silent |
-| `opponent_research` | strict engine (sourced findings → contrasts) | `OpponentResearchService` | sourced-or-silent |
+| `opponent_research` | strict engine (sourced findings → contrasts) | `OpponentResearchService`, on gp-api's own `opponent_research` agent | sourced-or-silent |
 
 The two strict experiments carry a `qa/` grounding gate (each `source_extract`
 substring-checked against its cited source); the relaxed three work only from
-already-collected/persisted text (plus brokered Haystaq numbers for
-`race_opponent_actions`) and do not. `self_research`'s `qa/` stays after its
-dev and prod dispatches move to gp-api's own agent, because reverting those
-`deploy/agentsOnGpApi.ts` lines is that migration's rollback: the PMF Engine
-then runs it again and its gate has to still be there. A gp-api run gets the
-same grounding from the prompt and `ingestAgentArtifact`'s reachability drop
-instead. `opponent_research`'s `candidate_platform` input is
+already-collected/persisted text (plus district Haystaq numbers for
+`race_opponent_actions`) and do not. The strict passes keep their `qa/` because a
+run's prompt alone does not enforce per-claim grounding. Native runs use their
+prompts and the shared persist service's URL reachability check. `opponent_research`'s `candidate_platform` input is
 built from `Website.content.about`, not Campaign Story (gp-api ENG-10607) — if you
 change that input shape, change the gp-api producer in the same PR. See
 `packages/gp-api/src/raceOpponent/AGENTS.md` for the full split and gating.
 
 ## See also
 
-- `.claude/skills/build-cap-agent/SKILL.md` — author/port a runbook into an experiment (contracts, broker quirks, Databricks, dispatch + monitor)
-- `.claude/skills/analyze-cap-agent-costs/SKILL.md` — cohort cost analysis for deployed experiments
+- `.claude/skills/build-cap-agent/SKILL.md` — author/port a runbook into an agent definition (contracts, tool quirks, testing)
+- `packages/gp-api/src/agents/AGENTS.md` — the run loop, tools, and registration
 - `books/find-district-issue-pulse.md` — example runbook (paired with `experiments/district_issue_pulse/`)
 - `_schema/manifest.schema.json` — the meta-schema, source of truth for manifest validation
 - `_schema/qa.schema.json` — the QA-gate config schema (validates each `<experiment_id>/qa/manifest.json`)

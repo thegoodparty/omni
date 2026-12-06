@@ -19,6 +19,8 @@ const mockElectedOffice: ElectedOffice = {
   party: null,
   pledgedAt: null,
   onboardingCompletedAt: null,
+  briefingTextReminderAt: null,
+  termConfirmedAt: null,
   selfReported: false,
   onboardingStep: null,
 }

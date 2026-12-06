@@ -6,10 +6,8 @@ import {
 import { ChatMessageRole, ChatScope } from '../../../generated/prisma'
 import type { CampaignsService } from '@/campaigns/services/campaigns.service'
 import type { ChatStoreService } from '@/chats/services/chatStore.prisma'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { DATA_SOURCE_ROUTING_RULES } from '@/llm/tools/dataSourceRouting'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import type { ConstituentTableConfig } from '../chief-of-staff/services/constituentDataScope'
-import { WIN_CONSTITUENT_TABLES } from './services/constituentDataScope'
 import type { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import type { GeneralChatStoreService } from '../services/generalChatStore.prisma'
 import type { HelpCenterSearchService } from '../help-center/helpCenterSearch.service'
@@ -33,7 +31,7 @@ import type { PriorityFlowOutreachService } from '../priority-flow/services/prio
 import type { PinoLogger } from 'nestjs-pino'
 import type { PublicProfileAddressService } from '@/personProfiles/services/public-profile-address.service'
 
-const fakeProvider = { query: vi.fn() } as unknown as DatabricksProvider
+const fakePeopleData = { query: vi.fn() } as never as PeopleDataService
 
 // Native web search has no description; every other registered tool does.
 const descriptionOf = (tool: LlmTool | undefined): string => {
@@ -43,12 +41,11 @@ const descriptionOf = (tool: LlmTool | undefined): string => {
   return tool.description
 }
 
-const buildHandler = (provider?: DatabricksProvider): CampaignManagerHandler =>
+const buildHandler = (provider?: PeopleDataService): CampaignManagerHandler =>
   new CampaignManagerHandler(
     {} as GeneralChatStoreService,
     {} as CampaignsService,
     {} as ChatStoreService,
-    WIN_CONSTITUENT_TABLES,
     provider,
   )
 
@@ -73,8 +70,6 @@ const ctxWith = (
   filingPeriodStart: null,
   filingPeriodEnd: null,
   topTasks: [],
-  districtFilters: null,
-  constituentToolEnabled: false,
   organization: null,
   crmToolsEnabled: false,
   savedFilterToolsEnabled: false,
@@ -88,95 +83,31 @@ const ctxWith = (
   ...over,
 })
 
-const ENABLED = {
-  districtFilters: [
-    { column: 'state_postal_code', value: 'IL' },
-    { column: 'City', value: 'Springfield' },
-  ],
-  constituentToolEnabled: true,
-}
+const peopleScope = {
+  mode: 'win',
+  base: 'voters',
+  state: 'IL',
+  districtType: 'City',
+  districtName: 'EXAMPLE',
+} as const
 
-describe('CampaignManagerHandler.buildTools — constituent data gating', () => {
-  it('registers the constituent tools when provider, district, and flag are set', () => {
-    const tools = buildHandler(fakeProvider).buildTools(ctxWith(ENABLED))
-    expect(Object.keys(tools)).toContain('query_constituent_data')
-    expect(Object.keys(tools)).toContain('describe_constituent_data')
-  })
-
-  it('omits them when the rollout flag is off', () => {
-    const tools = buildHandler(fakeProvider).buildTools(
-      ctxWith({ ...ENABLED, constituentToolEnabled: false }),
-    )
-    expect(Object.keys(tools)).not.toContain('query_constituent_data')
-  })
-
-  it('omits them when the district could not be resolved', () => {
-    const tools = buildHandler(fakeProvider).buildTools(
-      ctxWith({ ...ENABLED, districtFilters: null }),
-    )
-    expect(Object.keys(tools)).not.toContain('query_constituent_data')
-  })
-
-  it('omits them when no Databricks provider is configured', () => {
-    const tools = buildHandler(undefined).buildTools(ctxWith(ENABLED))
-    expect(Object.keys(tools)).not.toContain('query_constituent_data')
-  })
-
-  it('registers mart tools whose descriptions carry the shared routing rules', () => {
-    const tools = buildHandler(fakeProvider).buildTools(ctxWith(ENABLED))
-    expect(descriptionOf(tools.query_constituent_data)).toContain(
-      DATA_SOURCE_ROUTING_RULES,
-    )
-    expect(descriptionOf(tools.describe_constituent_data)).toContain(
-      DATA_SOURCE_ROUTING_RULES,
-    )
-  })
-
-  // The rows are scoped to the district, so the district's state decides
-  // how party is described, not the state typed on the campaign record.
-  it('describes party by the state the district is in', async () => {
-    const tools = buildHandler(fakeProvider).buildTools(
-      ctxWith({ ...ENABLED, state: 'CA', districtState: 'MN' }),
-    )
-    const tool = tools.describe_constituent_data
-    if (!tool || !('execute' in tool)) {
-      throw new Error('expected describe_constituent_data to register')
-    }
-    const meta = await tool.execute({})
-    if (typeof meta !== 'object' || meta === null || !('dimensions' in meta)) {
-      throw new Error('expected a dimensions payload')
-    }
-    expect(meta.dimensions).toContainEqual({
-      name: 'Parties_Description',
-      label: 'Party as the vendor assigns it, not a registration',
-    })
-    expect(descriptionOf(tools.query_constituent_data)).toContain(
-      'Minnesota provides no party information in its voter file.',
+describe('CampaignManagerHandler people tools', () => {
+  it('registers the shared names only when authorized', () => {
+    const handler = buildHandler(fakePeopleData)
+    const tools = handler.buildTools(ctxWith({ peopleScope }))
+    expect(tools).toHaveProperty('query_people_data')
+    expect(tools).toHaveProperty('describe_people_data')
+    expect(tools).not.toHaveProperty('query_constituent_data')
+    expect(handler.buildTools(ctxWith({}))).not.toHaveProperty(
+      'query_people_data',
     )
   })
 })
 
-describe('CampaignManagerHandler.loadContext — constituent tool gating', () => {
+describe('CampaignManagerHandler.loadContext — office context', () => {
   const ORG_SLUG = 'win-campaign'
 
-  const buildResolvingDistrictResolver = (): DistrictResolverService =>
-    ({
-      resolveByOrgSlug: vi.fn(() =>
-        Promise.resolve({
-          state: 'IL',
-          l2DistrictType: 'city',
-          l2DistrictName: 'Springfield',
-        }),
-      ),
-      toMandatoryFilters: vi.fn(() => [
-        { column: 'state_postal_code', value: 'IL' },
-        { column: 'City', value: 'Springfield' },
-      ]),
-    }) as unknown as DistrictResolverService
-
   const buildContextHandler = (
-    provider: DatabricksProvider | undefined,
-    tables: ConstituentTableConfig[],
     districtResolver?: DistrictResolverService,
     office: {
       organization?: Partial<Organization> | null
@@ -211,8 +142,7 @@ describe('CampaignManagerHandler.loadContext — constituent tool gating', () =>
       store,
       campaigns,
       {} as ChatStoreService,
-      tables,
-      provider,
+      undefined,
       districtResolver,
       undefined,
       undefined,
@@ -220,42 +150,6 @@ describe('CampaignManagerHandler.loadContext — constituent tool gating', () =>
       office.elections,
     )
   }
-
-  it('enables the constituent tool when provider + tables + district resolve', async () => {
-    const handler = buildContextHandler(
-      fakeProvider,
-      WIN_CONSTITUENT_TABLES,
-      buildResolvingDistrictResolver(),
-    )
-    const ctx = await handler.loadContext('c1', 7)
-    expect(ctx.constituentToolEnabled).toBe(true)
-  })
-
-  it('disables the constituent tool without a provider', async () => {
-    const handler = buildContextHandler(
-      undefined,
-      WIN_CONSTITUENT_TABLES,
-      buildResolvingDistrictResolver(),
-    )
-    const ctx = await handler.loadContext('c1', 7)
-    expect(ctx.constituentToolEnabled).toBe(false)
-  })
-
-  it('disables the constituent tool when no table is configured', async () => {
-    const handler = buildContextHandler(
-      fakeProvider,
-      [],
-      buildResolvingDistrictResolver(),
-    )
-    const ctx = await handler.loadContext('c1', 7)
-    expect(ctx.constituentToolEnabled).toBe(false)
-  })
-
-  it('disables the constituent tool when the district does not resolve', async () => {
-    const handler = buildContextHandler(fakeProvider, WIN_CONSTITUENT_TABLES)
-    const ctx = await handler.loadContext('c1', 7)
-    expect(ctx.constituentToolEnabled).toBe(false)
-  })
 
   // Metro Nashville is a consolidated city-county, so BallotReady classes its
   // mayor COUNTY. The campaign's details carry that level and no office name,
@@ -276,24 +170,18 @@ describe('CampaignManagerHandler.loadContext — constituent tool gating', () =>
   const levelOnlyDetails = { ballotLevel: 'COUNTY' }
 
   it('names the office from the org position when details has only a level', async () => {
-    const handler = buildContextHandler(
-      fakeProvider,
-      WIN_CONSTITUENT_TABLES,
-      nashvilleResolver(),
-      { details: levelOnlyDetails },
-    )
+    const handler = buildContextHandler(nashvilleResolver(), {
+      details: levelOnlyDetails,
+    })
     const ctx = await handler.loadContext('c1', 7)
     expect(ctx.officeName).toBe('Nashville City Mayor')
     expect(ctx.officeLevel).toBe('COUNTY')
   })
 
   it('prefers the office name the candidate typed over the position name', async () => {
-    const handler = buildContextHandler(
-      fakeProvider,
-      WIN_CONSTITUENT_TABLES,
-      nashvilleResolver(),
-      { organization: { slug: ORG_SLUG, customPositionName: 'Metro Mayor' } },
-    )
+    const handler = buildContextHandler(nashvilleResolver(), {
+      organization: { slug: ORG_SLUG, customPositionName: 'Metro Mayor' },
+    })
     const ctx = await handler.loadContext('c1', 7)
     expect(ctx.officeName).toBe('Metro Mayor')
   })
@@ -302,16 +190,11 @@ describe('CampaignManagerHandler.loadContext — constituent tool gating', () =>
     const getPositionById = vi.fn(() =>
       Promise.resolve({ name: 'Nashville City Mayor', level: 'COUNTY' }),
     )
-    const handler = buildContextHandler(
-      fakeProvider,
-      WIN_CONSTITUENT_TABLES,
-      undefined,
-      {
-        organization: { slug: ORG_SLUG, positionId: 'pos-1' },
-        elections: { getPositionById } as unknown as ElectionsService,
-        details: levelOnlyDetails,
-      },
-    )
+    const handler = buildContextHandler(undefined, {
+      organization: { slug: ORG_SLUG, positionId: 'pos-1' },
+      elections: { getPositionById } as unknown as ElectionsService,
+      details: levelOnlyDetails,
+    })
     const ctx = await handler.loadContext('c1', 7)
     expect(getPositionById).toHaveBeenCalledWith('pos-1')
     expect(ctx.officeName).toBe('Nashville City Mayor')
@@ -319,18 +202,13 @@ describe('CampaignManagerHandler.loadContext — constituent tool gating', () =>
   })
 
   it('falls back to the details copy when the position lookup fails', async () => {
-    const handler = buildContextHandler(
-      fakeProvider,
-      WIN_CONSTITUENT_TABLES,
-      undefined,
-      {
-        organization: { slug: ORG_SLUG, positionId: 'pos-1' },
-        elections: {
-          getPositionById: vi.fn(() => Promise.reject(new Error('down'))),
-        } as unknown as ElectionsService,
-        details: { normalizedOffice: 'Mayor', ballotLevel: 'CITY' },
-      },
-    )
+    const handler = buildContextHandler(undefined, {
+      organization: { slug: ORG_SLUG, positionId: 'pos-1' },
+      elections: {
+        getPositionById: vi.fn(() => Promise.reject(new Error('down'))),
+      } as unknown as ElectionsService,
+      details: { normalizedOffice: 'Mayor', ballotLevel: 'CITY' },
+    })
     const ctx = await handler.loadContext('c1', 7)
     expect(ctx.officeName).toBe('Mayor')
     expect(ctx.officeLevel).toBe('CITY')
@@ -365,12 +243,7 @@ describe('CampaignManagerHandler.loadContext (Pro status)', () => {
         organization: { findFirst: vi.fn(() => Promise.resolve(null)) },
       },
     } as unknown as CampaignsService
-    return new CampaignManagerHandler(
-      store,
-      campaigns,
-      {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
-    )
+    return new CampaignManagerHandler(store, campaigns, {} as ChatStoreService)
   }
 
   it("carries the row's Pro flag into the context", async () => {
@@ -410,7 +283,6 @@ const buildHandlerWithStory = (): CampaignManagerHandler =>
     {} as GeneralChatStoreService,
     {} as CampaignsService,
     {} as ChatStoreService,
-    WIN_CONSTITUENT_TABLES,
     undefined,
     undefined,
     {} as CampaignStoryIntakeService,
@@ -460,7 +332,6 @@ describe('CampaignManagerHandler.loadContext — public profile address', () => 
       store,
       campaigns,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -606,7 +477,6 @@ describe('CampaignManagerHandler.loadContext — help center gating', () => {
       store,
       campaigns,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -641,7 +511,6 @@ describe('CampaignManagerHandler.loadContext — help center gating', () => {
       store,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -663,7 +532,6 @@ describe('CampaignManagerHandler.buildTools — help center tool', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -714,7 +582,6 @@ describe('CampaignManagerHandler.buildTools — past outreach', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -857,7 +724,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -1152,7 +1018,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -1200,7 +1065,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       store,
       campaigns,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
 
     const ctx = await handler.loadContext('c1', 7)
@@ -1246,7 +1110,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
         store,
         campaigns,
         {} as ChatStoreService,
-        WIN_CONSTITUENT_TABLES,
       )
 
       const ctx = await handler.loadContext('c1', 7)
@@ -1268,7 +1131,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       store,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
     const previous = process.env.ANTHROPIC_API_KEY
     process.env.ANTHROPIC_API_KEY = 'sk-test'
@@ -1344,7 +1206,6 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       store,
       campaigns,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -1437,7 +1298,6 @@ describe('CampaignManagerHandler.loadContext — live race data', () => {
       store,
       campaigns,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
     return { handler, fetchLive }
   }
@@ -1536,7 +1396,6 @@ describe('CampaignManagerHandler.loadContext — live race data', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,
@@ -1577,7 +1436,6 @@ describe('CampaignManagerHandler.seedConversation', () => {
       {} as GeneralChatStoreService,
       { findFirst } as unknown as CampaignsService,
       { appendMessage } as unknown as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
 
     await handler.seedConversation('new-1', params)
@@ -1603,7 +1461,6 @@ describe('CampaignManagerHandler.seedConversation', () => {
         findFirst: vi.fn().mockResolvedValue(null),
       } as unknown as CampaignsService,
       { appendMessage } as unknown as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
 
     await handler.seedConversation('new-2', params)
@@ -1620,7 +1477,6 @@ describe('CampaignManagerHandler.maybeCannedReply', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
     )
 
   const incompleteStory: StoryState = {
@@ -1712,19 +1568,7 @@ describe('CampaignManagerHandler.maybeCannedReply', () => {
 })
 
 describe('CampaignManagerHandler.finalizeAssistantText (backstop)', () => {
-  const SMALL_COUNT_LINE = guardrailLine('small_count', 'campaign_assistant')
   const noTools = { toolEvents: [] }
-  const suppressed = (rowsSuppressed: number) => ({
-    toolEvents: [
-      {
-        toolCallId: 'call-data',
-        name: 'query_constituent_data',
-        args: {},
-        status: 'returned' as const,
-        result: { rows: [], rowsSuppressed },
-      },
-    ],
-  })
 
   it('adds the legal line when the shared check fires', () => {
     const answer =
@@ -1746,46 +1590,6 @@ describe('CampaignManagerHandler.finalizeAssistantText (backstop)', () => {
       ),
     ).toBeNull()
   })
-
-  it('adds the small-count line when a data result reports suppressed rows', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Voters under 30 lean toward the levy.',
-        suppressed(2),
-        ctxWith({}),
-      ),
-    ).toBe(`\n\n${SMALL_COUNT_LINE}`)
-  })
-
-  it('adds nothing when the data result suppressed no rows', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Voters under 30 lean toward the levy.',
-        suppressed(0),
-        ctxWith({}),
-      ),
-    ).toBeNull()
-  })
-
-  it('adds nothing when the model already wrote the small-count line', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        `Voters under 30 lean toward the levy. ${SMALL_COUNT_LINE}`,
-        suppressed(2),
-        ctxWith({}),
-      ),
-    ).toBeNull()
-  })
-
-  it('stacks the legal line before the small-count line', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Under RCW 42.17A.405 that contribution is over the limit.',
-        suppressed(1),
-        ctxWith({}),
-      ),
-    ).toBe(`\n\n${LEGAL_LINE}\n\n${SMALL_COUNT_LINE}`)
-  })
 })
 
 describe('CampaignManagerHandler.finalizeAssistantText (date check)', () => {
@@ -1795,7 +1599,6 @@ describe('CampaignManagerHandler.finalizeAssistantText (date check)', () => {
       {} as GeneralChatStoreService,
       {} as CampaignsService,
       {} as ChatStoreService,
-      WIN_CONSTITUENT_TABLES,
       undefined,
       undefined,
       undefined,

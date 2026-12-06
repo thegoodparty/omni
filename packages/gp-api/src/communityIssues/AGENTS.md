@@ -33,6 +33,13 @@ renamed onto this clean name once the dead module was removed.
 `CommunityIssue` — accessed via `this.client.communityIssue` / `tx.communityIssue`.
 Enum types: `CommunityIssueList`, `CommunityIssueCategory`, `CommunityIssuePriority`.
 
+`firstWin` (`FirstWinHorizon`: weeks, months, year_or_more), `firstWinSource`
+and `recapLine` feed the welcome's Priorities cards
+(`priorities/AGENTS.md` § The welcome's one focus). The starter search writes
+them. A full run writes none and its upsert leaves them alone, so a starter
+row it carries keeps its values and a row it adds has none until the next
+onboarding start rates it.
+
 Related fields on other models:
 
 - `Priority.sourceCommunityIssueId` + `PrioritySource.community_issue`
@@ -68,9 +75,10 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
 - `POST /onboarding` — `@UseElectedOffice()`; called by Serve onboarding the
   moment the office is on the org (on load for a prefilled or resumed
-  official, right after the office PATCH for a net-new one), only while the
-  `serve-citizen-panels` flag is on (it feeds the onboarding priorities step
-  that flag gates). Each call costs about $1-2, so an official whose office
+  official, right after the office PATCH for a net-new one). The route has
+  no flag of its own: the stepper calls it only while `serve-citizen-panels`
+  is on (it feeds the priorities step that flag gates), and the warm welcome
+  (behind `serve-warm-welcome`) calls it for every winner it opens for. Each call costs about $1-2, so an official whose office
   already has issues they ran on (`hasWinIssues` on
   `GET /v1/elected-office/mine`, from `PrioritiesService.officesWithWinIssues`:
   the same campaign source `seedFromWin` copies) is held back until they answer
@@ -79,8 +87,14 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   write nothing, so the client waits for the saved office, not the pick.
   **It queues `communityIssueOnboarding` and answers `{ queued: true }`**: the
   job writes up to 5 starter `top_community` issues from one Gemini Flash
-  search (skipped if the org already has a top list), then calls
-  `onElectedOfficeCreated` to dispatch the full runs. The work moved off the
+  search (skipped if the org already has a top list), each with a first win
+  and a recap phrase, then calls
+  `onElectedOfficeCreated` to dispatch the full runs. For an office that came
+  from a win it also runs `PriorityFocusRatingService.rateForOnboarding`
+  beside the starter search (resolved through `ModuleRef`, since importing
+  `PrioritiesModule` here would close a cycle through `ElectedOfficeModule`):
+  a second search that rates what the winner ran on, see
+  `priorities/AGENTS.md` § The welcome's one focus. The work moved off the
   request in ENG-11702 because the search took 25 to 55 seconds and a mobile
   browser gave up on the fetch first, then retried into the same handler; the
   priorities step's own poll of `GET /v1/priorities/onboarding` (two minutes)
@@ -164,42 +178,29 @@ accepted.
 
 - `topCommunityIssues.prompt.ts` is the experiment's `instruction.md` with the
   runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `fetchPage`, `checkLink`, `queryDatabricks`, `submitOutput`). Like
+  `fetchPage`, `checkLink`, `get_district_issue_signals`, `submitOutput`). Like
   trending's copy it requires a `fetchPage` for every cited source and takes
   `article_date` off the page, and it carries trending's office-exists gate.
-- `queryDatabricks` reads the org's own people mart (50,000 rows max),
-  `mart_gp_api.gp_api_voters` or `gp_api_constituents`: gp-api's Databricks
-  principal reads `mart_gp_api` only, and which of the two a run may read is
-  `PeopleDatasetService`'s choice for its org, exactly as for every other people
-  read. `topCommunityIssuesDatabricksTables` resolves it when the query runs,
-  from the run's own organization, and the tool accepts no other table, so no
-  field in a run's input decides what it may read. The model writes the state
-  and L2 district clauses itself, and the tool proves them against
-  `topCommunityIssuesDatabricksScope`: the run's stored `AgentRun.input`, read
-  by run id. That scope decides which predicates are legal, and its district is
-  optional: when the input carries no L2 pair, `City_Ward` and every other
-  district column are outside the dimension allowlist, so a query naming one is
-  refused before it reaches the warehouse. `districtDescriptor` is prose for
-  `webSearch` and never names a column, which the prompt states outright —
-  judge runs in dev on 2026-11-21 turned 8 of 13 `queryDatabricks` calls into
-  `rejected` because the model built a district clause out of that descriptor
-  (and out of Step 4's own sample SQL) on cases whose input had no pair.
-  `topCommunityIssues.prompt.test.ts` holds every SQL example in the prompt to
-  the guard. The dispatcher builds that input from `resolveServeContext`, so in
-  production it equals
-  `orgDatabricksScope`; a judge run, where every case shares the fixture org,
-  is scoped to the case's own district. No state, or half an L2 pair, refuses
-  every query. This is narrower than the PMF Engine's broker scope in practice
-  only where an office has an L2 district: the broker injected
-  `Residence_Addresses_State` plus `Residence_Addresses_City` from the run
-  params, and `top_community_issues`' manifest declares no `city` input
-  (`additionalProperties: false`), so the broker's city clause was never
-  active for this agent. The district column the office's `l2DistrictType`
-  names is narrower than a city, and is the scope the instruction already
-  asked the broker for in its own WHERE.
-- The input carries `l2DistrictType` and `l2DistrictName` only as a pair, as
-  `buildDispatchParams` does for the PMF Engine. Signup's `HIGH` priority is
-  not carried over.
+- The fixed `get_district_issue_signals` read covers the run organization's
+  authorized district. It returns covered aggregate topic metrics, not raw
+  scores or model-written SQL. Missing scope does not fall back to the state;
+  the run can report `insufficient_signal`. The shared people tools use the
+  same organization policy, but neither metadata nor ordinary reads can back
+  modeled claims. Topic scores are within-state percentile ranks; a threshold
+  count is not a headcount of people with that view. `districtDescriptor` is
+  only prose for web research, never a warehouse scope override. The gp-api
+  dispatcher saves the server-resolved district and position IDs with the run.
+  The worker rejects a changed district or position (even in the same
+  district) before the model, at district reads, and before checkpointing the
+  artifact. Applying it (including replay) rechecks both IDs with the org row
+  locked in the feed write transaction. Pre-binding runs fail on a shape change
+  without automatic replacement or feed writes; normal dispatch can start a
+  fresh bound run. A matching scope with no covered data can still report
+  `insufficient_signal`.
+  The judge's dev/preview route binds a matching Serve owner target from the
+  server even when the L2 hints are omitted. Only a test owner can run a
+  different target; those runs have no people or feed reads and do not ingest.
+- Signup's `HIGH` priority is not carried over.
 - `onArtifact` is the same `ingestAgentArtifact` path: the upsert with
   archive-by-omission, carried `existing_issue_id`s (so a priority made from
   an issue stays on it), task cards on a refresh, and the Segment events below,

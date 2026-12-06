@@ -6,6 +6,17 @@ enum UserAgendaSource {
 model UserAgendaUpload {
   id String @id @default(uuid(7))
 
+  /// The submission this row stands for, minted once per finalize and never
+  /// reused. The row itself is upserted on (office, date), so a re-submission
+  /// rewrites it underneath a run that has not finished yet; a run is bound to
+  /// a submission rather than to the slot, and this is how a superseded run is
+  /// told apart from the run that owns the slot. It is also what survives a
+  /// manifest shape change, whose successor is created from the same input and
+  /// therefore inherits this id while the run-id column still names the run the
+  /// engine retired. A null on an older row means the row predates this column,
+  /// and such a row matches a run only by its run id.
+  submissionId String? @map("submission_id")
+
   electedOfficeId String        @map("elected_office_id")
   electedOffice   ElectedOffice @relation(fields: [electedOfficeId], references: [id], onDelete: Cascade)
 
@@ -44,5 +55,6 @@ model UserAgendaUpload {
   @@unique([electedOfficeId, meetingDate])
   @@index([uploadedByUserId])
   @@index([agentRunId])
+  @@index([submissionId])
   @@map("user_agenda_upload")
 }

@@ -28,8 +28,8 @@ from pathlib import Path
 
 import pytest
 
-# Don't litter the qa dir with __pycache__ — the publisher rejects subdirs
-# under qa/, and a leftover __pycache__ would break publish_experiments.py.
+# Don't litter the qa dir with __pycache__ — test_experiment_manifests.py globs
+# */qa/**/* and reads every match as text, so a cache blob there fails the suite.
 sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -208,8 +208,8 @@ def _write_workspace(tmp_path: Path) -> Path:
 def _run_main(artifact_path: Path, workspace: Path) -> subprocess.CompletedProcess:
     # cwd is the qa dir so main.py's `import qa_checks` resolves (contract B).
     # PYTHONDONTWRITEBYTECODE keeps the subprocess from dropping a __pycache__
-    # under qa/ — the publisher rejects any subdir under qa/, so a stray cache
-    # dir would break publish_experiments.py.
+    # under qa/, which test_experiment_manifests.py would then try to read as
+    # text and fail on.
     import os
 
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}

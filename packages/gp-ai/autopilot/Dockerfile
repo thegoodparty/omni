@@ -199,8 +199,9 @@ ENV PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
 #
 # Pinned, not `@latest` (ENG-11598): a floating tag made the build depend on
 # npm having propagated the newest playwright-core (a fresh release returned
-# ETARGET and blocked the dev deploy). Keep this in step with the Playwright
-# pin in broker/pyproject.toml / uv.lock (1.59.x).
+# ETARGET and blocked the dev deploy). It is now the only pin on the browser
+# this image bakes, so it and PLAYWRIGHT_MCP_VERSION below have to agree
+# (1.59.x) — nothing in the gp-ai uv workspace pins playwright any more.
 #
 # PLAYWRIGHT_MCP_VERSION is the @playwright/mcp release the agent runs at
 # container start (workspace.pin_playwright_mcp_version swaps it into the

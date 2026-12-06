@@ -1,0 +1,4 @@
+event: Priorities - Priority Created
+intent: changed
+reason: Also fires when an official picks a community issue as their first focus in the Serve warm welcome, since the pick creates that priority. The surface is serve_onboarding.
+date: '2026-12-03'

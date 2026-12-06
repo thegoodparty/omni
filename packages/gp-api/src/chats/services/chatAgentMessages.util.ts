@@ -2,6 +2,7 @@ import type { ModelMessage } from 'ai'
 import { v5 } from 'uuid'
 import { z } from 'zod'
 import { isToolRefusal } from '@goodparty_org/contracts'
+import { peopleToolReceiptPart } from '@/llm/tools/peopleDataReceipt'
 import {
   AgentMessage,
   AgentMessageRole,
@@ -380,7 +381,7 @@ export const turnToAgentMessages = (args: {
         part['toolCallId'] === segment.toolCallId,
     )
     if (!call) return null
-    placed[step]!.push(toJson(call))
+    placed[step]!.push(toJson(peopleToolReceiptPart(call)))
     if (call['providerExecuted'] === true) {
       const result = parts.find(
         (part) =>
@@ -388,7 +389,7 @@ export const turnToAgentMessages = (args: {
           part['toolCallId'] === segment.toolCallId,
       )
       if (result) {
-        placed[step]!.push(toJson(result))
+        placed[step]!.push(toJson(peopleToolReceiptPart(result)))
         placedResultIds.add(String(segment.toolCallId))
       }
     }
@@ -400,7 +401,9 @@ export const turnToAgentMessages = (args: {
         part['type'] === 'tool-result' &&
         !placedResultIds.has(String(part['toolCallId'])),
     )
-    placed[index]!.unshift(...carried.map(toJson))
+    placed[index]!.unshift(
+      ...carried.map((part) => toJson(peopleToolReceiptPart(part))),
+    )
   })
   const streamedCallIds = new Set(
     segments
@@ -419,7 +422,9 @@ export const turnToAgentMessages = (args: {
     if (message.role !== 'assistant') {
       return {
         role: AgentMessageRole.tool,
-        parts: contentParts(message).map(toJson),
+        parts: contentParts(message).map((part) =>
+          toJson(peopleToolReceiptPart(part)),
+        ),
       }
     }
     const usage = args.stepUsages[assistantIndex]!

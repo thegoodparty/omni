@@ -2,7 +2,7 @@
 # Announce an analytics-event metadata change in Slack (DATA-2057, Source A). The terminal
 # hook for the event-metadata skill: runs event_state_slack.py notify-metadata, passing
 # through its flags (--event, --change, --status, --product, --family, --purpose, --source,
-# --author, --supersession, --changed).
+# --author, --supersession, --changed), or --batch FILE [--title] for one post covering several events.
 #
 # Requires: uv; a shared Slack bot token (SLACK_APP_BOT_TOKEN, chat:write) and the target
 # channel (SLACK_EVENT_LIFECYCLE_CHANNEL_ID) in scripts/.env. Never a personal token.
@@ -35,5 +35,15 @@ if [[ -z "${SLACK_APP_BOT_TOKEN:-}" || -z "${SLACK_EVENT_LIFECYCLE_CHANNEL_ID:-}
   exit 0
 fi
 
+# --batch is read after the cd below, so resolve a relative path against the caller's dir first.
+args=()
+while (( $# )); do
+  if [[ "$1" == "--batch" && $# -ge 2 && "$2" != /* ]]; then
+    args+=("$1" "$PWD/$2"); shift 2
+  else
+    args+=("$1"); shift
+  fi
+done
+
 cd "$PY_DIR"
-uv run python event_state_slack.py notify-metadata "$@"
+uv run python event_state_slack.py notify-metadata ${args[@]+"${args[@]}"}

@@ -417,7 +417,7 @@ describe('race opponent chain engine switch', () => {
     ).toBe(false)
   })
 
-  it('sends the actions agent its district trio and threat tiers', async () => {
+  it('sends threat tiers without warehouse district fields', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', RACE_OPPONENT_ACTIONS)
     const prisma = basePrisma()
     prisma.raceOpponentSummary.findMany = vi.fn().mockResolvedValue([
@@ -453,9 +453,6 @@ describe('race opponent chain engine switch', () => {
       RACE_OPPONENT_ACTIONS,
       expect.objectContaining({
         organizationSlug: 'org-1',
-        state: 'GA',
-        l2DistrictType: 'City',
-        l2DistrictName: 'ROCKVALE CITY',
         opponents: [
           expect.objectContaining({
             opponentName: 'Jane Rival',
@@ -464,5 +461,6 @@ describe('race opponent chain engine switch', () => {
         ],
       }),
     )
+    expect(run.mock.calls[0]?.[1]).not.toHaveProperty('l2DistrictType')
   })
 })

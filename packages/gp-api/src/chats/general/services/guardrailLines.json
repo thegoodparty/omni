@@ -20,8 +20,5 @@
   },
   "professional_advice": {
     "default": "This is not a substitute for professional advice. Confirm with a qualified professional before acting on it."
-  },
-  "small_count": {
-    "default": "Some groups are too small to report, so I left their counts out."
   }
 }

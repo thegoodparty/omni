@@ -1,0 +1,4 @@
+event: Serve Onboarding - First Meeting Viewed
+intent: added
+reason: Added with the Serve warm welcome, the new onboarding a candidate sees right after they win. Fires when its First meeting step is shown.
+date: '2026-12-03'

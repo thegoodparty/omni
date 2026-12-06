@@ -19,9 +19,9 @@ from pathlib import Path
 import pytest
 
 # Prevent importlib from writing __pycache__ alongside the source file —
-# the source lives in experiments/meeting_briefing/qa/qa_checks.py and the
-# publisher rejects any subdirectory under qa/ as malformed. A leftover
-# __pycache__ from running these tests would break `publish_experiments.py`.
+# the source lives in experiments/meeting_briefing/qa/qa_checks.py, and
+# test_experiment_manifests.py reads every file it globs under qa/ as text, so
+# a leftover cache blob there fails the suite.
 sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

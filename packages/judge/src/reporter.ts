@@ -67,6 +67,7 @@ const SKIP_WORDS: Record<RecheckSkip, string> = {
   base_unreadable: 'base commit could not be read',
   candidate_changed: 'the candidate changed',
   too_few_pairs: 'fewer than two pairs judged',
+  unjudged_pairs: 'one or more pairs were not judged',
   stopped: 'the run stopped before the second pass',
 }
 
@@ -84,7 +85,7 @@ const possibleWords = ({
     case 'known_noisy':
       return 'also regresses with no change'
     case 'not_rechecked':
-      return `re-check did not run: ${reason === undefined ? 'no reason recorded' : SKIP_WORDS[reason]}`
+      return `re-check did not ${reason === 'unjudged_pairs' ? 'count' : 'run'}: ${reason === undefined ? 'no reason recorded' : SKIP_WORDS[reason]}`
   }
 }
 
@@ -100,7 +101,7 @@ const recheckWords = ({ recheck }: CaseTally): string => {
     case 'known_noisy':
       return 'also regresses with no change'
     case 'not_rechecked':
-      return `did not run: ${recheck.reason === undefined ? 'no reason recorded' : SKIP_WORDS[recheck.reason]}`
+      return `did not ${recheck.reason === 'unjudged_pairs' ? 'count' : 'run'}: ${recheck.reason === undefined ? 'no reason recorded' : SKIP_WORDS[recheck.reason]}`
   }
 }
 
@@ -183,9 +184,16 @@ export const renderPairwiseVerdicts = (
         ({ direction }) => direction === 'worse',
       ).length
       const improvements = confirmed.length - regressions
-      const ties = cases.reduce((total, tally) => total + tally.ties, 0)
+      const ties = cases.reduce(
+        (total, tally) =>
+          total + tally.ties + (tally.recheck?.second?.ties ?? 0),
+        0,
+      )
       const disagreements = cases.reduce(
-        (total, tally) => total + tally.disagreements.length,
+        (total, tally) =>
+          total +
+          tally.disagreements.length +
+          (tally.recheck?.second?.disagreements.length ?? 0),
         0,
       )
       rows.push(

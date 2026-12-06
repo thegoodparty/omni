@@ -49,17 +49,30 @@ import {
 import { SupportEstimateService } from './services/supportEstimate.service'
 import { WinTermService } from './services/winTerm.service'
 import { CrmOfficeHolderService } from './services/crmOfficeHolder.service'
-import { electedOfficeToApi, isPreparedOffice } from './util/electedOffice.util'
+import {
+  electedOfficeToApi,
+  isPreparedOffice,
+  WARM_WELCOME_DONE_STEP,
+} from './util/electedOffice.util'
 import { PrioritiesService } from '@/priorities/services/priorities.service'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import {
   campaignWasEverPro,
+  CurrentElectedOffice,
+  CurrentElectedOfficeSchema,
   MyElectedOffice,
   MyElectedOfficeSchema,
   SupportEstimate,
   SupportEstimateSchema,
 } from '@goodparty_org/contracts'
 import { z } from 'zod'
+
+// The holder's yes keeps the moment they first gave it; a no clears it.
+const briefingTextReminderAt = (
+  answer: boolean | undefined,
+  stored: Date | null,
+): Date | null | undefined =>
+  answer === undefined ? undefined : answer ? (stored ?? new Date()) : null
 
 @Controller('elected-office')
 @UsePipes(ZodValidationPipe)
@@ -86,8 +99,21 @@ export class ElectedOfficeController {
 
   @UseElectedOffice()
   @Get('current')
-  async getCurrent(@ReqElectedOffice() electedOffice: ElectedOffice) {
-    return this.toApi(electedOffice)
+  @ResponseSchema(CurrentElectedOfficeSchema)
+  async getCurrent(
+    @ReqElectedOffice() electedOffice: ElectedOffice,
+  ): Promise<CurrentElectedOffice> {
+    const campaign =
+      electedOffice.campaignId === null
+        ? null
+        : await this.electedOfficeService.client.campaign.findUnique({
+            where: { id: electedOffice.campaignId },
+            select: { votesReceived: true },
+          })
+    return {
+      ...this.toApi(electedOffice),
+      votesReceived: campaign?.votesReceived ?? null,
+    }
   }
 
   // The current user's elected offices, used by the serve onboarding flow to
@@ -118,13 +144,25 @@ export class ElectedOfficeController {
         ? []
         : await this.electedOfficeService.client.campaign.findMany({
             where: { id: { in: linkedCampaignIds } },
-            select: { id: true, isPro: true, details: true },
+            select: {
+              id: true,
+              isPro: true,
+              details: true,
+              votesReceived: true,
+            },
           })
     const everProCampaignIds = new Set(
       linkedCampaigns.filter(campaignWasEverPro).map((c) => c.id),
     )
+    const votesByCampaignId = new Map(
+      linkedCampaigns.map((c) => [c.id, c.votesReceived]),
+    )
     return offices.map((office) => ({
       ...this.toApi(office),
+      votesReceived:
+        office.campaignId === null
+          ? null
+          : (votesByCampaignId.get(office.campaignId) ?? null),
       hasWinIssues: withWinIssues.has(office.id),
       campaignWasEverPro:
         office.campaignId !== null && everProCampaignIds.has(office.campaignId),
@@ -312,6 +350,19 @@ export class ElectedOfficeController {
         'onboardingStep cannot be set via M2M; it is set by the authenticated onboarding flow',
       )
     }
+    // The text reminder is the holder's own consent to be texted, so only
+    // their session may give or withdraw it.
+    if (req.m2mToken && body.briefingTextReminder !== undefined) {
+      throw new ForbiddenException(
+        'briefingTextReminder cannot be set via M2M; it is set by the authenticated onboarding flow',
+      )
+    }
+    // Only the holder can say their own term is right.
+    if (req.m2mToken && body.termConfirmed !== undefined) {
+      throw new ForbiddenException(
+        'termConfirmed cannot be set via M2M; the holder confirms their own term',
+      )
+    }
     // Monotonic, one-way marker: once set, downgrading it back to false would
     // silently reclassify a net-new record as a prefill on resume (misleading
     // "pulled from public records" confirm hub) and fire the BR snapshot against
@@ -343,23 +394,29 @@ export class ElectedOfficeController {
     ) {
       throw new BadRequestException('termEndDate must be after termStartDate')
     }
-    if (effectiveTermStart || effectiveTermEnd) {
-      const siblings = await this.electedOfficeService.findMany({
-        where: { userId: existing.userId, id: { not: id } },
-      })
-      const overlapping = siblings.find((office) =>
-        dateRangesOverlap(
-          office.termStartDate,
-          office.termEndDate,
-          effectiveTermStart ?? null,
-          effectiveTermEnd ?? null,
-        ),
+    const siblings =
+      effectiveTermStart || effectiveTermEnd
+        ? await this.electedOfficeService.findMany({
+            where: { userId: existing.userId, id: { not: id } },
+          })
+        : []
+    const overlapsSibling = siblings.some((office) =>
+      dateRangesOverlap(
+        office.termStartDate,
+        office.termEndDate,
+        effectiveTermStart ?? null,
+        effectiveTermEnd ?? null,
+      ),
+    )
+    if (overlapsSibling) {
+      throw new ConflictException(
+        'Elected office term overlaps an existing elected office for this user',
       )
-      if (overlapping) {
-        throw new ConflictException(
-          'Elected office term overlaps an existing elected office for this user',
-        )
-      }
+    }
+    if (body.termConfirmed && (!effectiveTermStart || !effectiveTermEnd)) {
+      throw new BadRequestException(
+        'termConfirmed requires both a term start and end date',
+      )
     }
 
     // Completing serve onboarding is the pledge: it makes the office live and
@@ -382,8 +439,18 @@ export class ElectedOfficeController {
     // effective termStartDate and termEndDate, matching the term-validity
     // invariant and the modal's Save gate. (This is independent of overlap
     // handling, where a null end still counts as an indefinite +Infinity term.)
+    //
+    // An office a win created that finishes from the warm welcome is the
+    // exception: the welcome has no term step, since a new winner often does
+    // not know their term yet. It finishes with whatever term it has, reads
+    // as held (deriveIsActive), and that same modal asks for the dates later.
+    const finishesWelcome =
+      existing.campaignId !== null &&
+      (body.onboardingStep ?? existing.onboardingStep) ===
+        WARM_WELCOME_DONE_STEP
     if (
       body.onboardingCompletedAt != null &&
+      !finishesWelcome &&
       (!effectiveTermStart || !effectiveTermEnd)
     ) {
       throw new BadRequestException(
@@ -404,6 +471,11 @@ export class ElectedOfficeController {
       onboardingCompletedAt: body.onboardingCompletedAt,
       selfReported: body.selfReported,
       onboardingStep: body.onboardingStep,
+      briefingTextReminderAt: briefingTextReminderAt(
+        body.briefingTextReminder,
+        existing.briefingTextReminderAt,
+      ),
+      termConfirmedAt: body.termConfirmed ? new Date() : undefined,
     }
     const updated = await this.electedOfficeService.update({
       where: { id },

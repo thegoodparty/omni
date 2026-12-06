@@ -26,6 +26,13 @@ After syncing or confirming that there is nothing to sync, run
 Do not edit or delete it. For a legacy row, use
 `uv run monitored_events_edit.py clear-intent --event "<event>" --intent <kind> --date <row date>`.
 
+- **Do not mark a `retire_activity` or `successor` record synced until the monitor can see
+  the Govern write.** The monitor reads Govern from
+  `mart_analytics.amplitude_taxonomy_event_type`, loaded by Airbyte, which has been paused
+  since 2026-11-20 (newest load 2026-11-17, DATA-2840). If `max(_airbyte_extracted_at)` on
+  that table (or on its replacement) is older than your write, clearing the record leaves the
+  monitor with neither signal and the event comes back red. Write Govern now, clear on a later
+  run. Delete this rule once the feed is live again.
 - **Metric decisions go to Queue C first.** For dated records with `metric:` or `metrics:`,
   check for an outstanding follow-up for that filename before marking it synced. For a legacy
   metric row, wait until Queue C reports `intent_row_resolved`.

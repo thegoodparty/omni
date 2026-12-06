@@ -19,5 +19,6 @@ autopilot_slack_channel = "C0C1K9FBDG9"
 
 # Private subnet IDs for the ECS tasks this Lambda launches.
 # Default: the prod private subnets below (same ones pinned in
-# ../pmf-engine-control-plane/main.tf and ../clickup-bot/main.tf).
+# ../serve-analyze-fargate/terraform.auto.tfvars and
+# ../ddhq-matcher-fargate/terraform.auto.tfvars).
 private_subnet_ids = ["subnet-053357b931f0524d4", "subnet-0bb591861f72dcb7f"]

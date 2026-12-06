@@ -7,15 +7,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 // cannot change the answer. Once a run is in that state it stops scheduling
 // work instead of finishing the sweep.
 //
-// Only a positively identified configuration failure stops a run. A timeout, a
-// 5xx, a malformed answer or one failed attempt is the moment's: a case that
-// still judged pairs is still judgeable, and a regression a case repeats is a
-// real finding, so neither is grounds to stop.
+// Only a refused grader credential or a first pass with no judgments stops the
+// invocation. A partial case fails its suite but does not stop later work, and
+// a regression a case repeats is a real finding, not grounds to stop.
 
 // Which side failed. An arm is not one of them: a 401 at test-user setup is
 // Clerk's per-instance budget far more often than it is a bad secret, so it is
-// not a positively identified failure. An arm that fails every attempt still
-// stops the run, through the case that judged no pair, and the not-judged table
+// not a positively identified failure. An arm that fails every first-pass attempt
+// still stops the run because the case judged no pair, and the not-judged table
 // names the arm and its error.
 export type StopSide = 'grader' | 'suite'
 

@@ -91,10 +91,7 @@ looks idle and the page re-dispatches a paid run, and after a revert the gate
 cannot see the runs gp-api left behind. Two-way reads are what make reverting this
 migration's `deploy/agentsOnGpApi.ts` lines a safe rollback
 (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
-`opponent_research` stays on the PMF Engine. `self_research` also has a gp-api
-agent (`selfResearchAgent/`, registered as `self_research` in
-`src/agents/agents.registry.ts`), and this module's migration names it in every
-environment's list (see the section below).
+The strict passes also dispatch on gp-api (see below).
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
@@ -113,19 +110,16 @@ ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
 
 The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 `raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary
-are web-tools-only. Actions reads the district's `hs_*` sentiment off
-`queryDatabricks`, scoped by the flat `state`/`l2_district_*` params from
-`DistrictResolverService` (omitted all-or-nothing), and declares the manifest's
-`data_required_unless` so a run that read no data cannot claim district numbers.
-Its grant is one table, the row cap, and `dimensions: ['Active']` alone: the
-`hs_*` columns are never filtered or grouped, only read inside an aggregate's own
-`CASE`, so declaring them would widen the slicing allowlist for nothing. The
-`>= 50`/`>= 70` counts are `SUM(CASE WHEN CAST(hs_x AS DOUBLE) >= 50 THEN 1 ELSE
-0 END)`, the people-count form the tool shares with the constituent-data tools:
-`SUM(hs_x)` and `COUNT_IF` stay refused, and a passing `SUM(CASE ...)` is held to
-the cell-size floor as a count of people. Its `WHEN` is a filter, so it may name
-only a declared dimension or an `hs_*` score: `AND LALVOTERID <> 'x'` inside the
-CASE would otherwise isolate one voter's answer the floor cannot see.
+are web-tools-only. Actions has no web tools. It uses
+`get_district_issue_signals` for modeled topic evidence: one predetermined
+aggregate over the authorized Win district, returning only covered topics and
+threshold pairs that pass the cell-size floor. A threshold share is the share
+of active voter records clearing a modeled cutoff, not a share who hold the
+view. If either threshold is suppressed the card stays numberless. The model
+cannot name the underlying columns or use its input's district fields to
+widen the read.
+Only the fixed aggregate counts as evidence; numberless cards
+can still use the existing no-district or no-coverage carve-outs.
 
 Each link's gp-api completion releases the next one from `onArtifact` and from
 `onFailure`, and both re-chains exclude their own run id: the engine calls them
@@ -184,6 +178,38 @@ Three pieces hold on the gp-api side:
   dropping its findings would throw away a paid run.
 - **No subagent fan-out.** The manifest has six researcher subagents; a gp-api
   run is one conversation, so the prompt works the six categories in sequence.
+
+## `opponent_research` on gp-api
+
+`OpponentResearchService` uses `runsOnGpApi('opponent_research')` only to choose
+where to dispatch. Preview, dev and prod select gp-api; reverting those list
+entries restores PMF dispatch and keeps its QA gate. Profile and start reconcile
+failures against the row's bound run in either table. The activity envelope and
+scheduled refresh gate check both engines, including PMF's in-flight
+`SUPERSEDED` state. PMF completion does not settle the product row before its
+consumer saves findings.
+
+The native job and opponent row bind in one transaction. A native shape change
+rebinds that exact row in the replacement job's transaction as well: the
+organization can have several opponent rows and unbound judge runs. Both
+engines check the active run binding inside the findings write transaction,
+after asynchronous URL validation. Late results cannot overwrite a refresh.
+The native hooks release the shared PDF cache on completion, terminal failure
+and supersession.
+
+`opponentResearchAgent/` uses the existing web and public PDF readers and the
+shared scoped Win `describe_people_data` and `query_people_data` tools. The
+tools are unavailable in synthetic organizations or without a future election
+date. The prompt further limits corroboration to already-established identities
+in verified races and forbids copying nonpublic tool data into the
+artifact or external tool arguments. This is a prompt rule, not an egress
+filter. The projection has no official registration status or date; the native
+schema requires `residency_data: unavailable` and disallows dataset citations
+and residency-category findings. The `AgentRun` artifact includes
+`generated_at`; the schema supplies it when the model leaves it out.
+
+Run the `opponent_research` pairwise comparison locally with a private cohort.
+Do not commit the cohort or publish its case inputs and outputs to CI.
 
 ## Sourced-or-silent + fair-line (the strict engine's invariants)
 

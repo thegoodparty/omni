@@ -133,6 +133,106 @@ describe('ElectedOfficeTermDatesModalController', () => {
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument()
   })
 
+  it('does not prompt a winner the day they finish the welcome', async () => {
+    mockMine([
+      office({
+        id: 'eo-1',
+        campaignId: 7,
+        onboardingStep: 'warm-recap',
+        onboardingCompletedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ])
+
+    render(<ElectedOfficeTermDatesModalController />)
+
+    await waitFor(() => expect(mockClientRequest).toHaveBeenCalled())
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument()
+  })
+
+  it('asks a winner who finished the welcome to confirm a prefilled term', async () => {
+    mockMine([
+      office({
+        id: 'eo-1',
+        campaignId: 7,
+        onboardingStep: 'warm-recap',
+        termStartDate: '2027-01-04',
+        termEndDate: '2031-01-04',
+        termConfirmedAt: null,
+        onboardingCompletedAt: new Date(
+          Date.now() - 25 * 60 * 60 * 1000,
+        ).toISOString(),
+      }),
+    ])
+
+    render(<ElectedOfficeTermDatesModalController />)
+
+    expect(
+      await screen.findByText('Confirm your term dates'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Confirm term dates' }),
+    ).toBeInTheDocument()
+  })
+
+  it('stops asking once the winner has confirmed their term', async () => {
+    mockMine([
+      office({
+        id: 'eo-1',
+        campaignId: 7,
+        onboardingStep: 'warm-recap',
+        termStartDate: '2027-01-04',
+        termEndDate: '2031-01-04',
+        termConfirmedAt: '2026-12-01T00:00:00.000Z',
+        onboardingCompletedAt: COMPLETED,
+      }),
+    ])
+
+    render(<ElectedOfficeTermDatesModalController />)
+
+    await waitFor(() => expect(mockClientRequest).toHaveBeenCalled())
+    expect(
+      screen.queryByText('Confirm your term dates'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument()
+  })
+
+  it('does not ask a winner who came through the stepper to confirm full dates', async () => {
+    mockMine([
+      office({
+        id: 'eo-1',
+        campaignId: 7,
+        onboardingStep: 'pledge',
+        termStartDate: '2027-01-04',
+        termEndDate: '2031-01-04',
+        onboardingCompletedAt: COMPLETED,
+      }),
+    ])
+
+    render(<ElectedOfficeTermDatesModalController />)
+
+    await waitFor(() => expect(mockClientRequest).toHaveBeenCalled())
+    expect(
+      screen.queryByText('Confirm your term dates'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('prompts a winner still missing a term date from the next day on', async () => {
+    mockMine([
+      office({
+        id: 'eo-1',
+        campaignId: 7,
+        termStartDate: '2027-01-04',
+        onboardingCompletedAt: new Date(
+          Date.now() - 25 * 60 * 60 * 1000,
+        ).toISOString(),
+      }),
+    ])
+
+    render(<ElectedOfficeTermDatesModalController />)
+
+    expect(await screen.findByText(TITLE)).toBeInTheDocument()
+  })
+
   it('does not prompt when a settled office already has both term dates', async () => {
     mockMine([
       office({
