@@ -32,4 +32,7 @@ queue, and the SQS consumer has no result inbox for this table.
 The table, its enum and the four nullable provenance columns that reference it
 (`meeting_briefing.experiment_run_id`, `meeting_resource_location`,
 `user_agenda_upload`, `ordinance_code_record`) drop in their own PR, once the
-staff export of the history is done.
+staff export of the history is done. First drop
+`ordinance_code_record_source_run_created_at` on `ordinance_code_record` and
+its function `set_ordinance_source_run_created_at()`: it looks up PMF provenance
+for mixed-version writers. The native writer sets the timestamp itself.

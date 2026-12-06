@@ -2,9 +2,10 @@ import { AgentsService } from '@/agents/agents.service'
 import { useTestService } from '@/test-service'
 import { RaceOpponentPersistService } from '@/raceOpponent/services/raceOpponentPersist.service'
 import { RaceOpponentService } from '@/raceOpponent/services/raceOpponent.service'
+import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { StrategicLandscapeParamsService } from '@/campaignStrategy/services/strategicLandscapeParams.service'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
-import { AgentRunStatus } from '@/generated/prisma'
+import { AgentRunStatus, RaceOpponentRetiredStatus } from '@/generated/prisma'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const service = useTestService()
@@ -708,6 +709,128 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
     expect(result.data.collectionStatus).toBe('failed')
   })
 
+  it.each([
+    RaceOpponentRetiredStatus.completed,
+    RaceOpponentRetiredStatus.failed,
+  ])(
+    'returns a retired empty collection as %s without its run',
+    async (status) => {
+      const campaign = await seedCampaign({
+        slug: SLUG,
+        ownerId: service.user.id,
+        isPro: true,
+      })
+      if (status === RaceOpponentRetiredStatus.failed) {
+        await seedOpponents(campaign.id, [JANE])
+      }
+      await service.prisma.raceOpponentRetiredOutcome.create({
+        data: {
+          campaignId: campaign.id,
+          collectionStatus: status,
+          collectionStartedAt: new Date('2026-06-30T10:00:00Z'),
+        },
+      })
+
+      const result = await service.client.get(GET_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+
+      expect(result.status).toBe(200)
+      expect(result.data).toMatchObject({
+        collectionStatus: status,
+        lastCollectedAt: null,
+        opponents: [],
+      })
+    },
+  )
+
+  it('uses dispatch order across a retired collection and native retries', async () => {
+    const campaign = await seedCampaign({
+      slug: SLUG,
+      ownerId: service.user.id,
+      isPro: true,
+    })
+    await service.prisma.raceOpponentRetiredOutcome.create({
+      data: {
+        campaignId: campaign.id,
+        collectionStatus: RaceOpponentRetiredStatus.failed,
+        collectionStartedAt: new Date('2026-06-30T10:05:00Z'),
+      },
+    })
+    const nativeCollection = {
+      agentName: 'race_opponent_collection',
+      organizationSlug: SLUG,
+      manifest: {},
+      shapeHash: 'fixture',
+      input: { organizationSlug: SLUG },
+    }
+    await service.prisma.agentRun.create({
+      data: {
+        ...nativeCollection,
+        status: AgentRunStatus.completed,
+        createdAt: new Date('2026-06-30T10:00:00Z'),
+        updatedAt: new Date('2026-06-30T10:10:00Z'),
+      },
+    })
+    const headers = { [ORG_SLUG_HEADER]: SLUG }
+    const before = await service.client.get(GET_PATH, { headers })
+    expect(before.data.collectionStatus).toBe('failed')
+
+    await service.prisma.agentRun.create({
+      data: {
+        ...nativeCollection,
+        status: AgentRunStatus.queued,
+        createdAt: new Date('2026-06-30T10:10:00Z'),
+      },
+    })
+    const after = await service.client.get(GET_PATH, { headers })
+    expect(after.data.collectionStatus).toBe('running')
+  })
+
+  it.each([
+    { status: 'failed', bound: true, hasRoster: false, expected: 'failed' },
+    { status: 'failed', bound: false, hasRoster: false, expected: 'idle' },
+    {
+      status: 'completed',
+      bound: true,
+      hasRoster: false,
+      expected: 'completed',
+    },
+    { status: 'completed', bound: true, hasRoster: true, expected: 'idle' },
+  ] as const)(
+    'returns $expected after retired discovery ($status, bound=$bound, roster=$hasRoster)',
+    async ({ status, bound, hasRoster, expected }) => {
+      const campaign = await seedCampaign({
+        slug: SLUG,
+        ownerId: service.user.id,
+        isPro: true,
+      })
+      const runId = 'retired-discovery'
+      await service.prisma.campaignStrategy.create({
+        data: {
+          campaignId: campaign.id,
+          oppositionRunId: bound ? runId : 'replacement-discovery',
+          oppositionPersistedAt: status === 'completed' ? new Date() : null,
+        },
+      })
+      if (hasRoster) await seedOpponents(campaign.id, [JANE])
+      await service.prisma.raceOpponentRetiredOutcome.create({
+        data: {
+          campaignId: campaign.id,
+          discoveryStatus: status,
+          discoveryRunId: runId,
+        },
+      })
+
+      const result = await service.client.get(GET_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+
+      expect(result.status).toBe(200)
+      expect(result.data.collectionStatus).toBe(expected)
+    },
+  )
+
   it('a completed collection run wins over an in-flight opposition run', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,
@@ -851,7 +974,34 @@ describe('race_opponent_summary dispatch / persist / read', () => {
     ...overrides,
   })
 
-  it('dispatchSummary builds the grouped per-source input from collected rows', async () => {
+  it('dispatches a native summary with only valid sources and the race context', async () => {
+    await service.prisma.campaign.update({
+      where: { id: campaignId },
+      data: { details: { raceId: RACE_HASH, city: 'Ashland' } },
+    })
+    const raceContext = vi
+      .spyOn(service.app.get(RaceContextService), 'getRaceContext')
+      .mockResolvedValue({
+        state: 'OR',
+        candidateOffice: 'Council',
+        officialOfficeName: 'Ashland City Council',
+        officeLevel: 'CITY',
+        officeType: null,
+        electionCode: null,
+        primaryElectionDate: null,
+        generalElectionDate: '2026-11-03',
+        relevantElectionDate: '2026-05-19',
+        numberOfSeats: 1,
+        projectedTurnout: null,
+        civicsWinNumber: null,
+        winNumberEstimate: null,
+        winNumberEffective: null,
+        contactsNeededEstimate: null,
+        candidateCount: 0,
+        candidates: [],
+      })
+    await seedCollectedRow({ sourceUrl: 'ftp://example.com/unsupported' })
+    await seedCollectedRow({ opponentName: 'Invalid Only', text: '   ' })
     await seedCollectedRow({
       sourceType: 'ballotpedia',
       sourceUrl: BALLOTPEDIA_URL,
@@ -869,11 +1019,19 @@ describe('race_opponent_summary dispatch / persist / read', () => {
       .get(RaceOpponentService)
       .dispatchSummary(await loadCampaign())
 
+    expect(raceContext).toHaveBeenCalledWith(RACE_HASH)
+    raceContext.mockRestore()
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
       'race_opponent_summary',
       expect.objectContaining({
         organizationSlug: SLUG,
+        raceContext: {
+          city: 'Ashland',
+          officeName: 'Ashland City Council',
+          state: 'OR',
+          electionDate: '2026-11-03',
+        },
         opponents: [
           {
             opponentName: JANE,
@@ -1797,3 +1955,47 @@ describe('race_opponent_summary dispatch / persist / read', () => {
 
 // ENG-10647: the actions artifact persists into race_opponent_standout_action
 // and GET serves the cards back through the contract.
+describe('GET race-opponent standout actions', () => {
+  it('returns valid cards in artifact order without internal fields', async () => {
+    const campaign = await seedCampaign({
+      slug: SLUG,
+      ownerId: service.user.id,
+      isPro: true,
+    })
+    const firstCard = {
+      title: 'First card',
+      body: 'Talk about how road repairs are funded.',
+      smsMessage: 'What road repairs would you prioritize?',
+      opponentName: JANE,
+      issue: 'roads',
+    }
+    const lastCard = { ...firstCard, title: 'Last card', opponentName: null }
+    const internal = { campaignId: campaign.id, runId: 'actions-native' }
+    await service.prisma.raceOpponentStandoutAction.createMany({
+      data: [
+        { ...internal, ...lastCard, order: 2 },
+        { ...internal, ...firstCard, title: 'z'.repeat(120), order: 1 },
+        {
+          ...internal,
+          ...firstCard,
+          order: 0,
+          hsColumn: 'hs_infrastructure_support',
+          positionPhrase: 'more infrastructure funding',
+          positionDir: 'high',
+          haystaqTotalActive: 12000,
+          haystaqCountGe50: 6400,
+          haystaqPctGe50: 53.3,
+          haystaqCountGe70: 3100,
+          haystaqPctGe70: 25.8,
+        },
+      ],
+    })
+
+    const result = await service.client.get(GET_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data.standoutActions).toEqual([firstCard, lastCard])
+  })
+})
