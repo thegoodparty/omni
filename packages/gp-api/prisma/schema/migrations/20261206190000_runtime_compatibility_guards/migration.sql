@@ -154,7 +154,7 @@ BEGIN
         IF identity_id IS NULL
             AND claimed_at >= (clock_timestamp() AT TIME ZONE 'UTC') - INTERVAL '5 minutes' THEN
             RAISE EXCEPTION 'Compatibility dispatch rejected: compliance_setup Peerly submission is in progress. Wait for it to finish or retry after 5 minutes.'
-                USING ERRCODE = '23505';
+                USING ERRCODE = '23505', DETAIL = 'COMPAT_PEERLY_SUBMISSION';
         END IF;
     END IF;
 
@@ -331,6 +331,7 @@ LANGUAGE plpgsql AS $$
 DECLARE
     filing_id TEXT;
     resume_campaign_id TEXT;
+    resume_params JSONB;
     predecessor_attempt INTEGER;
     expected_predecessor TEXT;
     prior_run_key TEXT;
@@ -344,6 +345,7 @@ BEGIN
         run_key := NEW."run_id";
         IF NEW."resume_attempts" > 0 THEN
             resume_campaign_id := COALESCE(NEW."params" ->> 'campaignId', NEW."params" ->> 'campaign_id');
+            resume_params := NEW."params";
             predecessor_attempt := NEW."resume_attempts" - 1;
             expected_predecessor := NULLIF(current_setting('app.compat_resume_predecessor', true), '');
         END IF;
@@ -364,8 +366,14 @@ BEGIN
 
     IF predecessor_attempt IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM "experiment_run" predecessor
-        WHERE predecessor."run_id" = prior_run_key
-          AND (expected_predecessor IS NULL OR predecessor."run_id" = expected_predecessor)
+        WHERE prior_run_key IS NOT NULL
+          AND predecessor."run_id" = prior_run_key
+          AND (
+              predecessor."run_id" = expected_predecessor
+              OR (expected_predecessor IS NULL
+                  AND (resume_params - 'trigger') = (predecessor."params" - 'trigger')
+                  AND predecessor."resume_scheduled_for" IS NULL)
+          )
           AND predecessor."organization_slug" = NEW."organization_slug"
           AND predecessor."experiment_type" = 'compliance_setup'
           AND predecessor."status" = 'AWAITING_RESUME'
@@ -375,6 +383,9 @@ BEGIN
           AND predecessor."resume_attempts" = predecessor_attempt
           AND predecessor."created_at" < NEW."created_at"
     ) THEN
+        IF prior_run_key IS NULL THEN
+            RETURN NEW;
+        END IF;
         RAISE EXCEPTION 'Compatibility dispatch rejected: compliance_setup resume requires the filing''s current parked predecessor'
             USING ERRCODE = '23505';
     END IF;
@@ -388,7 +399,9 @@ BEGIN
         (SELECT ar."created_at" FROM "agent_run" ar WHERE ar."id" = prior_run_key),
         (SELECT er."created_at" FROM "experiment_run" er WHERE er."run_id" = prior_run_key)
     ) < NEW."created_at" THEN
-        UPDATE "tcr_compliance" SET "agentic_run_id" = run_key WHERE "id" = filing_id;
+        UPDATE "tcr_compliance"
+        SET "agentic_run_id" = run_key
+        WHERE "id" = filing_id AND "agentic_run_id" IS NOT DISTINCT FROM prior_run_key;
     END IF;
 
     RETURN NEW;
