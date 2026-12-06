@@ -106,10 +106,16 @@ const checkFrame = async (page, where) => {
     problems.push(`${where}: an open ${o} sits outside the frame`)
 }
 // Grow the frame until nothing in it scrolls, then shoot the frame alone.
-const shoot = async (page, file) => {
-  for (let i = 0; i < 5; i++) {
+const shoot = async (page, file, where) => {
+  for (let i = 0; i < 6; i++) {
     const extra = await overflow(page)
     if (extra <= 1) break
+    if (i === 5) {
+      problems.push(
+        `${where}: something inside keeps scrolling (a fixed height?), so the shot cuts it off`,
+      )
+      break
+    }
     await page.evaluate((add) => {
       const frame = document.querySelector('[data-gp-frame]')
       frame.style.height = `${frame.getBoundingClientRect().height + add}px`
@@ -153,8 +159,10 @@ const shootAll = async (kind, keys, param, name) => {
         for (const g of new Set(dead))
           problems.push(`${view} step ${key}: data-go="${g}" opens no screen`)
       }
-      await checkFrame(page, `${view} ${kind.slice(0, -1)} ${key}`)
-      entry[view] = await shoot(page, `${name(i, key)}-${view}.png`)
+      const where = `${view} ${kind.slice(0, -1)} ${key}`
+      entry[view] = await shoot(page, `${name(i, key)}-${view}.png`, where)
+      // Checked once the frame is full height, so an overlay below the fold counts as inside.
+      await checkFrame(page, where)
       await ctx.close()
     }
     result[kind].push(entry)
@@ -175,12 +183,14 @@ await shootAll(
 )
 const seen = new Map()
 for (const s of result.states) {
-  const prev = seen.get(s.desktop.hash)
+  // Same only when both widths match: a state can differ at one width alone.
+  const both = `${s.desktop.hash}/${s.phone.hash}`
+  const prev = seen.get(both)
   if (prev)
     problems.push(
       `states ${prev} and ${s.key} look the same: one of them draws the wrong screen`,
     )
-  seen.set(s.desktop.hash, s.key)
+  seen.set(both, s.key)
 }
 
 // Click through every path at both widths.

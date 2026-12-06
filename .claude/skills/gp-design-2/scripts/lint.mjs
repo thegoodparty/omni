@@ -128,7 +128,11 @@ const visit = (node, copied, parentAsChild) => {
     if (a['data-gap']) {
       const g = valueOf(a['data-gap']) ?? ''
       gaps.push(g)
-      if (/DashboardLayout|sidebar|shell|title bar|top bar|header/i.test(g))
+      if (
+        /DashboardLayout|DashboardNavHeader|sidebar|page shell|dashboard shell|title bar|top bar/i.test(
+          g,
+        )
+      )
         at(
           el,
           `data-gap="${g}": the page shell is drawn whole with SidebarProvider, Sidebar and SidebarInset as DashboardLayout.tsx does (learned.md rule 49), never as a gap`,
