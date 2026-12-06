@@ -65,16 +65,21 @@ const assertPmfDrained = async (
   }
 
   // The inbox consumer inserts the job before acknowledging the message.
-  const [job] = await prisma.$queryRaw<Array<{ id: string; state: string }>>`
-    SELECT id::text, state::text
+  const [job] = await prisma.$queryRaw<
+    Array<{ id: string; name: string; state: string }>
+  >`
+    SELECT id::text, name, state::text
     FROM pgboss.job
-    WHERE name = 'agentExperimentResult'
-      AND state IN ('created', 'retry', 'active', 'failed')
+    WHERE (
+      name IN ('agentExperimentResult', 'agentExperimentResult-dlq')
+      OR source_name = 'agentExperimentResult'
+    ) AND state IN ('created', 'retry', 'active', 'failed')
     LIMIT 1
   `
   if (job) {
     throw new Error(
-      `PMF is not drained: pg-boss agentExperimentResult job ${job.id} is ${job.state}`,
+      `PMF is not drained: pg-boss ${job.name} job ${job.id} is ${job.state}; ` +
+        'reconcile PMF results before cutover',
     )
   }
 }

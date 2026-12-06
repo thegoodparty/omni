@@ -537,10 +537,17 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
 
   it.each([
     {
-      scenario: 'an unpublished replacement with an older briefing in its slot',
+      scenario: 'an upload with only an older briefing in its slot',
       published: false,
       refusalReason: null,
-      status: 'failed',
+      status: 'unknown',
+    },
+    {
+      scenario: 'a legacy upload with no briefing left to backfill',
+      hasBriefing: false,
+      published: false,
+      refusalReason: null,
+      status: 'unknown',
     },
     {
       scenario: 'a publication with a shifted artifact date',
@@ -555,7 +562,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       status: 'rejected',
     },
   ])('reports $status for $scenario', async (testCase) => {
-    const { published, refusalReason, status } = testCase
+    const { hasBriefing = true, published, refusalReason, status } = testCase
     const orgSlug = 'gm-legacy-provenance'
     const eo = await seedOrgAndElectedOffice(orgSlug)
     const selectedDate = formatInTimeZone(
@@ -578,15 +585,18 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         status: ExperimentRunStatus.COMPLETED,
       },
     })
-    const briefing = await service.prisma.meetingBriefing.create({
-      data: {
-        electedOfficeId: eo.id,
-        meetingDate: published ? addDays(meetingDate, 1) : meetingDate,
-        meetingTime: '19:00',
-        meetingTimezone: 'America/Chicago',
-        experimentRunId: published ? replacement.runId : oldRun.runId,
-      },
-    })
+    const briefing = hasBriefing
+      ? await service.prisma.meetingBriefing.create({
+          data: {
+            electedOfficeId: eo.id,
+            meetingDate: published ? addDays(meetingDate, 1) : meetingDate,
+            meetingTime: '19:00',
+            meetingTimezone: 'America/Chicago',
+            experimentRunId: published ? replacement.runId : oldRun.runId,
+          },
+        })
+      : null
+    const publication = published ? briefing : null
     await service.prisma.userAgendaUpload.create({
       data: {
         electedOfficeId: eo.id,
@@ -595,8 +605,8 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         sourceUrl: 'https://example.gov/agendas/replacement.pdf',
         uploadedByUserId: service.user.id,
         experimentRunId: replacement.runId,
-        publishedAt: published ? briefing.updatedAt : null,
-        publishedMeetingDate: published ? briefing.meetingDate : null,
+        publishedAt: publication?.updatedAt ?? null,
+        publishedMeetingDate: publication?.meetingDate ?? null,
         refusalReason,
       },
     })

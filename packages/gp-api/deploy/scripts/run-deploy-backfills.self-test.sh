@@ -70,7 +70,8 @@ serving_tag=0123456789abcdef0123456789abcdef01234567
 cat >"$tmp/service.json" <<'JSON'
 {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258",
  "deployments":[
-   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257","rolloutState":"COMPLETED","runningCount":4}
+   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257","rolloutState":"COMPLETED","runningCount":4},
+   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258","rolloutState":"FAILED","runningCount":0}
  ],
  "networkConfiguration":{"awsvpcConfiguration":{"subnets":["subnet-a","subnet-b"],"securityGroups":["sg-1"],"assignPublicIp":"DISABLED"}}}
 JSON
@@ -192,13 +193,21 @@ fi
 grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
   fail "the temporary task definition was not deregistered after failure"
 
-cp "$tmp/service.json" "$tmp/steady.json"
+cp "$tmp/service.json" "$tmp/failed-replacement.json"
+jq '.deployments[1].rolloutState = "IN_PROGRESS"' \
+  "$tmp/failed-replacement.json" >"$tmp/service.json"
+if ! DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
+  bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+  fail "the strict runner rejected an in-progress replacement with no running tasks"
+fi
+
 for deployments in \
   '.deployments[0].rolloutState = "IN_PROGRESS"' \
   '.deployments[0].runningCount = 0' \
-  '.deployments += [{taskDefinition: .taskDefinition, rolloutState: "IN_PROGRESS", runningCount: 1}]' \
-  '.deployments += [{taskDefinition: .taskDefinition, rolloutState: "IN_PROGRESS", runningCount: 0}]'; do
-  jq "$deployments" "$tmp/steady.json" >"$tmp/service.json"
+  '.deployments[1] += {rolloutState: "IN_PROGRESS", runningCount: 1}' \
+  '.deployments[1] += {rolloutState: "COMPLETED", runningCount: 1}' \
+  '.deployments[1].runningCount = 1'; do
+  jq "$deployments" "$tmp/failed-replacement.json" >"$tmp/service.json"
   rm -f "$reg" "$tmp/run-task.args"
   if DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
     bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then

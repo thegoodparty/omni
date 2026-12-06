@@ -389,12 +389,13 @@ export class UserAgendaUploadService extends createPrismaBase(
   // `ExperimentRun`, whose table is read-only history now. Its run's own status
   // is not a live signal, so the row is settled from the product's side: a
   // refusal is terminal, and only a briefing produced by this run counts as
-  // success. The artifact can have a different date than the upload.
+  // success. The artifact can have a different date than the upload. A newer
+  // run could have overwritten that briefing before the publication backfill.
   private legacyRowStatus(row: {
     refusalReason: string | null
     publishedAt: Date | null
   }): [UserAgendaStatus, string | null] {
     if (row.refusalReason) return ['rejected', row.refusalReason]
-    return row.publishedAt ? ['completed', null] : ['failed', null]
+    return [row.publishedAt ? 'completed' : 'unknown', null]
   }
 }

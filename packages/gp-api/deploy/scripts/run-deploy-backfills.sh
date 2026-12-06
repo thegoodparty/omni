@@ -38,13 +38,15 @@ SERVICE_JSON="$(aws ecs describe-services \
   --query 'services[0]' \
   --output json)"
 # The configured revision can be ahead of what is serving after a stalled deploy.
+# A failed replacement with no running tasks must not block Pulumi from replacing it.
 SERVING_TASK_DEFINITION="$(jq -r '
   (.deployments // [])
-  | select(length == 1 and .[0].rolloutState == "COMPLETED" and .[0].runningCount > 0)
+  | map(select((.runningCount // 0) > 0))
+  | select(length == 1 and .[0].rolloutState == "COMPLETED")
   | .[0].taskDefinition // empty
 ' <<<"$SERVICE_JSON")"
 if [ "$REQUIRE_COMPLETE" = "true" ] && [ -z "$SERVING_TASK_DEFINITION" ]; then
-  echo "$CLUSTER/$SERVICE must have exactly one COMPLETED deployment with running tasks" >&2
+  echo "$CLUSTER/$SERVICE needs exactly one deployment with running tasks, and it must be COMPLETED" >&2
   exit 1
 fi
 TASK_DEFINITION="${SERVING_TASK_DEFINITION:-$(jq -r '.taskDefinition' <<<"$SERVICE_JSON")}"

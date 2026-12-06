@@ -146,7 +146,9 @@ describe('strict deploy backfill', () => {
       await seedPmfRun(ExperimentRunStatus.COMPLETED)
       const sql = vi
         .spyOn(service.prisma, '$queryRaw')
-        .mockResolvedValueOnce([{ id: 'result-job', state }])
+        .mockResolvedValueOnce([
+          { id: 'result-job', name: 'agentExperimentResult', state },
+        ])
       try {
         await expect(run()).rejects.toThrow(
           `pg-boss agentExperimentResult job result-job is ${state}`,
@@ -160,6 +162,42 @@ describe('strict deploy backfill', () => {
     },
   )
 
+  it.each([
+    ['agentExperimentResult-dlq', null, 'created'],
+    ['agentExperimentResult-dlq', 'agentExperimentResult', 'retry'],
+    ['legacy-pmf-result-dlq', 'agentExperimentResult', 'active'],
+    ['legacy-pmf-result-dlq', 'agentExperimentResult', 'failed'],
+  ])(
+    'blocks %s with source %s in state %s until reconciled',
+    async (queue, source, state) => {
+      await seedMarker(compatibilityTag, 'legacy')
+      await seedPmfRun(ExperimentRunStatus.COMPLETED)
+      await service.prisma.$executeRaw`
+        SELECT pgboss.create_queue(${queue}, '{"policy":"standard"}'::jsonb)
+      `
+      await service.prisma.$executeRaw`
+        INSERT INTO pgboss.job (name, source_name, state)
+        VALUES (${queue}, ${source}, ${state}::pgboss.job_state)
+      `
+      const readInboxAttributes = vi.fn(async () => emptyInbox)
+
+      await expect(run({ readInboxAttributes })).rejects.toThrow(
+        new RegExp(
+          `${queue}.*is ${state}; reconcile PMF results before cutover`,
+        ),
+      )
+      expect(readInboxAttributes).toHaveBeenCalledOnce()
+      expect(migrate).not.toHaveBeenCalled()
+      expect(await strictMarker()).toBeNull()
+
+      await service.prisma.$executeRaw`
+        UPDATE pgboss.job SET state = 'completed' WHERE name = ${queue}
+      `
+      await run({ readInboxAttributes })
+      expect(await strictMarker()).not.toBeNull()
+    },
+  )
+
   it('rechecks result publication after migration and before reading the snapshot', async () => {
     await seedMarker(compatibilityTag, 'legacy')
     const { organizationSlug } = await seedPmfRun(ExperimentRunStatus.COMPLETED)
@@ -169,10 +207,18 @@ describe('strict deploy backfill', () => {
     const read = vi.fn(async () => '{"status":"not_found"}')
     const sql = vi.spyOn(service.prisma, '$queryRaw')
     migrate.mockImplementationOnce(() => {
-      sql.mockResolvedValueOnce([{ id: 'late-result', state: 'active' }])
+      sql.mockResolvedValueOnce([
+        {
+          id: 'late-result',
+          name: 'agentExperimentResult-dlq',
+          state: 'active',
+        },
+      ])
     })
     try {
-      await expect(run({ read })).rejects.toThrow(/late-result is active/)
+      await expect(run({ read })).rejects.toThrow(
+        'agentExperimentResult-dlq job late-result is active',
+      )
       expect(read).not.toHaveBeenCalled()
       expect(await strictMarker()).toBeNull()
     } finally {
