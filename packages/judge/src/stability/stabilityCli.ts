@@ -16,8 +16,10 @@ import { planForBaseSkew } from '../guard/baseDrift'
 import { gitChangedPathsBetween } from '../guard/baseSkewCli'
 import { CODE_MAP } from '../guard/codeMap'
 import { suiteDirectoriesFrom } from '../guard/reach'
+import { ATTEMPTS_PER_PASS } from '../stats'
 import {
   caseReport,
+  isBetterNotHeld,
   REQUIRED_RUNS,
   renderMarkdown,
   shouldRunAgain,
@@ -361,12 +363,24 @@ const main = async (): Promise<number> => {
         base: row?.arms.base ?? [],
         candidate: row?.arms.candidate ?? [],
         reasons: note === undefined ? graderReasons(result) : [],
+        improvements:
+          note === undefined
+            ? (result?.verdict.confirmed ?? [])
+                .filter(({ direction }) => direction === 'better')
+                .map(({ criterion, attempts }) => ({
+                  criterion,
+                  pairs: attempts.filter(
+                    ({ attempt }) => attempt <= ATTEMPTS_PER_PASS,
+                  ).length,
+                }))
+            : [],
       }
       runs.push(thisRun)
       const counted = runs.filter((r) => r.counted).length
       console.log(
         `${suite} > ${caseId} run ${n}: ${thisRun.label ?? 'no verdict'}` +
           (thisRun.possible > 0 ? ` (${thisRun.possible} possible)` : '') +
+          (isBetterNotHeld(thisRun) ? ' (seen in 2 of 3 pairs only)' : '') +
           (thisRun.counted
             ? `, counted (${counted} of ${required})`
             : `, not counted: ${thisRun.note}`),

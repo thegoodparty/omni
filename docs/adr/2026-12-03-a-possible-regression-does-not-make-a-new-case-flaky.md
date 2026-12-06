@@ -1,6 +1,6 @@
 ---
 title: A new eval case is stable after ten ties, possible regressions included
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-03
 code: ['#4242']
@@ -9,7 +9,7 @@ scope:
   - .github/workflows/judge-case-stability.yml
   - .github/scripts/judge-added-cases.ts
 supersedes: [2026-12-02-new-eval-cases-must-tie-ten-times.md]
-superseded_by:
+superseded_by: 2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md
 ---
 
 # A new eval case is stable after ten ties, possible regressions included

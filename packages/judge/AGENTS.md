@@ -276,8 +276,10 @@ voter records `query_people_data` reads, and the artifacts are public.
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
 new case alone through `npm run eval`, run after run, until it settles:
 **stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
-reported but, as on the guard, never fails the case), **flaky** (any counted
-WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
+reported but, as on the guard, never fails the case, and so is a BETTER whose
+improvement held in only 2 of the 3 first-pass pairs), **flaky** (any counted
+WORSE, or a BETTER whose improvement held in all 3 first-pass pairs) or
+**unchecked**. `src/stability/stability.ts` holds the rule and the report;
 `stabilityCli.ts` the loop, which between two different servers applies the
 guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
