@@ -127,14 +127,19 @@ jobs:
             cat /tmp/case-stability/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Every run's verdicts, results (both grading orders' reasoning) and log
-      # (the replies themselves), for reading a flaky case.
+      # Every run's verdicts and results (both grading orders' reasoning), for
+      # reading a flaky case. No replies: this artifact is public and a reply
+      # can carry individual voter records, so the run above leaves off
+      # --replies, and the logs stay behind because a failed case's log prints
+      # an excerpt of each reply.
       - name: Upload the runs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: case-stability-${{ strategy.job-index }}
-          path: /tmp/case-stability
+          path: |
+            /tmp/case-stability
+            !/tmp/case-stability/**/*.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -185,7 +190,7 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             const body = [
               fs.readFileSync('/tmp/comment.md', 'utf8'),
-              `[Workflow run](${runUrl}) · every run's results and log: \`gh run download ${context.runId} -p 'case-stability-*'\``,
+              `[Workflow run](${runUrl}) · every run's verdicts and results: \`gh run download ${context.runId} -p 'case-stability-*'\``,
             ].join('\n')
             const existing = await github.paginate(
               github.rest.issues.listComments,

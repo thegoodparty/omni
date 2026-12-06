@@ -257,9 +257,30 @@ case stops as unchecked before spending.
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
-run `run-NN.verdicts.json`, `run-NN.results.json` (both grading orders'
-reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
+run:
+
+| File                   | Holds                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run-NN.replies.md`    | With `--replies` only: every attempt's whole output from both arms (a chat suite's `User:` / `Assistant:` transcript), then the grader's reading |
+| `run-NN.results.json`  | The reporter's results file: the verdict, and both grading orders' reasoning and `handledWhen` answers for each attempt                          |
+| `run-NN.verdicts.json` | The label and the commits each arm served, which decide whether the run counts                                                                   |
+| `run-NN.log`           | Vitest's output and the verdict table. A failed case's annotations print here, with an excerpt of each reply, so CI does not upload it           |
+
+To audit a flaky verdict, rerun the case locally with `--replies` and read the
+run's `replies.md`: it puts what each arm said next to why the grader read a
+difference, so no arm's logs are needed. Only this check writes it
+(`JUDGE_REPLIES_FILE`); the eval and guard artifacts carry no replies. The logic
 is `packages/judge/src/stability/`.
+
+**Replies stay off anything public.** A reply can carry individual voter
+records: the Campaign Assistant and Chief of Staff read names, home addresses
+and phone numbers through `query_people_data`, scoped to the test user's real
+district ([the people-data ADR](adr/2026-12-03-agents-share-scoped-people-data-tools.md)).
+Omni is public, so any signed-in GitHub user can download a CI run's artifact
+for its 14 days, and nothing on the judge side scrubs a reply. So the CI
+workflow never passes `--replies` and leaves every `run-NN.log` out of its
+artifact. Keep a local `replies.md` or log on your machine: never paste one
+into a PR, an issue or a public channel.
 
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
