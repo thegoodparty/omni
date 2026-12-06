@@ -85,8 +85,11 @@ model Campaign {
   raceOpponentSummaries    RaceOpponentSummary[]
   raceOpponentFieldAnalysis RaceOpponentFieldAnalysis?
   raceOpponentStandoutActions RaceOpponentStandoutAction[]
+  raceOpponentRetiredOutcome  RaceOpponentRetiredOutcome?
   peerlyPhoneLists          PeerlyPhoneList[]
   experimentAssignments     CampaignExperimentAssignment[]
+
+  legacyTrackerRunCreatedAt DateTime? @map("legacy_tracker_run_created_at")
 
   @@index([userId])
   @@map("campaign")

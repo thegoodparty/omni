@@ -137,6 +137,10 @@ There is no time-based stale sweeper. A `RUNNING` run whose Fargate task dies wi
 Runs of gp-api's own agents do not use this table: they live in `AgentRun` and
 `AgentMessage` (`src/agents/AGENTS.md`).
 
+The [runtime compatibility migrations](../../prisma/AGENTS.md#pmf-runtime-compatibility)
+backfill product evidence without changing this runtime. They also install an
+ordinance provenance trigger that must be dropped before `experiment_run`.
+
 ## Testing
 
 ```bash

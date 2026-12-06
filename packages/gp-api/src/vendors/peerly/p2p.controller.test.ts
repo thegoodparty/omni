@@ -45,6 +45,7 @@ const mockCampaign: Campaign = {
   planEndsAtOverride: null,
   planEndedAt: null,
   outreachCreditCents: 0,
+  legacyTrackerRunCreatedAt: null,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
   data: {},
