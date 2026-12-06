@@ -34,7 +34,7 @@ BEGIN
 
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "updated_at")
     VALUES ('compat-opposition-pmf', org, 'opposition_research', '{"race_id":"race"}', test_time);
-    ASSERT (SELECT "opposition_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'pmf:compat-opposition-pmf';
+    ASSERT (SELECT "opposition_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'compat-opposition-pmf';
     BEGIN
         INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at")
         VALUES ('compat-opposition-blocked', org, 'opposition_research', 'queued', '{"raceId":"race"}', '{}', '', test_time);
@@ -47,13 +47,13 @@ BEGIN
     VALUES ('compat-opposition-agent', org, 'opposition_research', 'queued', '{"raceId":"race"}', '{}', '', test_time);
     UPDATE "experiment_run" SET "status" = 'FAILED' WHERE "run_id" = 'compat-opposition-pmf';
     UPDATE "agent_run" SET "status" = 'running' WHERE "id" = 'compat-opposition-agent';
-    ASSERT (SELECT "opposition_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'agent:compat-opposition-agent';
+    ASSERT (SELECT "opposition_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'compat-opposition-agent';
     UPDATE "agent_run" SET "status" = 'completed' WHERE "id" = 'compat-opposition-agent';
     ASSERT (SELECT "opposition_dispatch_run_id" IS NULL AND "opposition_regeneration_claimed_at" IS NULL FROM "campaign_strategy" WHERE "id" = strategy_id);
 
     INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at")
     VALUES ('compat-opportunities', org, 'opportunities_and_challenges', 'queued', '{"raceId":"race"}', '{}', '', test_time);
-    ASSERT (SELECT "opportunities_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'agent:compat-opportunities';
+    ASSERT (SELECT "opportunities_dispatch_run_id" FROM "campaign_strategy" WHERE "id" = strategy_id) = 'compat-opportunities';
     BEGIN
         INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "updated_at")
         VALUES ('compat-opportunities-blocked', org, 'opportunities_and_challenges', '{"race_id":"race"}', test_time);
@@ -77,7 +77,7 @@ BEGIN
     INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at")
     VALUES ('compat-collection-agent', org, 'race_opponent_collection', 'queued', '{}', '{}', '', test_time);
     SET LOCAL app.compat_dispatch = 'off';
-    ASSERT (SELECT "race_opponent_collection_run_id" FROM "campaign" WHERE "id" = campaign_id) = 'pmf:compat-collection';
+    ASSERT (SELECT "race_opponent_collection_run_id" FROM "campaign" WHERE "id" = campaign_id) = 'compat-collection';
     UPDATE "experiment_run" SET "status" = 'COMPLETED' WHERE "run_id" = 'compat-collection';
     ASSERT (SELECT "race_opponent_collection_run_id" IS NULL AND "race_opponent_collection_claimed_at" IS NULL FROM "campaign" WHERE "id" = campaign_id);
 
@@ -135,6 +135,23 @@ BEGIN
     UPDATE "tcr_compliance" SET "agentic_run_id" = 'compat-compliance-older', "kickoff_sent_at" = test_time WHERE "id" = 'compat-filing';
     UPDATE "experiment_run" SET "status" = 'FAILED' WHERE "run_id" = 'compat-compliance-older';
     ASSERT (SELECT "kickoff_sent_at" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = test_time;
+
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at") VALUES
+        ('compat-legacy-kickoff', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 0, test_time, test_time),
+        ('compat-legacy-missing-predecessor', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '1 minute', test_time);
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-compliance-older';
+    UPDATE "tcr_compliance" SET "agentic_run_id" = 'compat-legacy-kickoff' WHERE "id" = 'compat-filing';
+    UPDATE "experiment_run" SET "status" = 'AWAITING_RESUME' WHERE "run_id" = 'compat-legacy-kickoff';
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+    VALUES ('compat-legacy-wrong-attempt', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 2, test_time + INTERVAL '2 minutes', test_time);
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-legacy-kickoff';
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+    VALUES ('compat-legacy-resume', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '1 minute', test_time);
+    UPDATE "experiment_run" SET "status" = 'SUPERSEDED' WHERE "run_id" = 'compat-legacy-kickoff';
+    ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-legacy-resume';
+    UPDATE "campaign" SET "is_pro" = false WHERE "id" = campaign_id;
+    UPDATE "experiment_run" SET "status" = 'FAILED' WHERE "run_id" = 'compat-legacy-resume';
+    ASSERT (SELECT "kickoff_sent_at" IS NULL FROM "tcr_compliance" WHERE "id" = 'compat-filing');
 
     INSERT INTO "elected_office" ("id", "organization_slug", "user_id", "updated_at") VALUES ('compat-office', org, owner_id, test_time);
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "updated_at")
