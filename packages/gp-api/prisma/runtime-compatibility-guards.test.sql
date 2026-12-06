@@ -4,6 +4,7 @@ SET LOCAL plpgsql.check_asserts = on;
 SET LOCAL app.compat_dispatch = 'off';
 SET LOCAL app.allow_manual_opponent_delete = 'off';
 SET LOCAL app.allow_retired_collection_recheck = 'off';
+SET LOCAL app.opponent_replacement = 'off';
 
 DO $$
 DECLARE
@@ -25,13 +26,13 @@ BEGIN
     VALUES (campaign_id, 'race', test_time) RETURNING "id" INTO strategy_id;
 
     INSERT INTO "campaign_strategy_opponent" (
-        "campaign_strategy_id", "full_name", "party_affiliation", "incumbent", "ballotpedia_url", "website_url"
+        "campaign_strategy_id", "full_name", "party_affiliation", "incumbent", "ballotpedia_url", "website_url", "generated"
     ) VALUES
-        (strategy_id, 'Legacy manual', 'Unknown', NULL, NULL, NULL),
-        (strategy_id, 'Legacy Ballotpedia', 'Independent', false, 'https://ballotpedia.org/Candidate', NULL),
-        (strategy_id, 'Legacy website', 'Independent', false, NULL, 'https://example.invalid'),
-        (strategy_id, 'Legacy generated', 'Independent', NULL, NULL, NULL),
-        (strategy_id, 'Legacy incumbent', 'Unknown', false, NULL, NULL);
+        (strategy_id, 'Legacy manual', 'Unknown', NULL, NULL, NULL, false),
+        (strategy_id, 'Legacy Ballotpedia', 'Independent', false, 'https://ballotpedia.org/Candidate', NULL, false),
+        (strategy_id, 'Legacy website', 'Independent', false, NULL, 'https://example.invalid', false),
+        (strategy_id, 'Legacy generated', 'Independent', NULL, NULL, NULL, true),
+        (strategy_id, 'Legacy incumbent', 'Unknown', false, NULL, NULL, true);
     SET LOCAL app.compat_dispatch = 'on';
     INSERT INTO "campaign_strategy_opponent" (
         "campaign_strategy_id", "full_name", "party_affiliation", "generated", "source_run_id"
@@ -55,6 +56,7 @@ BEGIN
     DELETE FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id;
     ASSERT NOT EXISTS (SELECT 1 FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id);
     SET LOCAL app.allow_manual_opponent_delete = 'off';
+    SET LOCAL app.opponent_replacement = 'off';
 
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "updated_at")
     VALUES ('compat-opposition-pmf', org, 'opposition_research', '{"race_id":"race"}', test_time);
@@ -403,6 +405,7 @@ BEGIN
         (strategy_id, 'Generated with source', 'Unknown', true, 'new-opposition');
     DELETE FROM "campaign_strategy" WHERE "id" = strategy_id;
     ASSERT NOT EXISTS (SELECT 1 FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id);
+    SET LOCAL app.opponent_replacement = 'off';
 
     INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "artifact", "updated_at")
     VALUES ('compat-opposition-backfill', org, 'opposition_research', 'completed',

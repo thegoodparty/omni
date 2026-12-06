@@ -32,20 +32,25 @@ artifacts. The SQL backfill allows five seconds after the persistence stamp for
 legacy opponent inserts. The app backfill handles S3 artifacts, and ambiguous
 opponent rows remain unmarked.
 
-The guard migration defaults opponents to manual. It classifies legacy inserts
-as generated only when they lack manual hints and carry party or incumbency
-evidence. Compat writers set `generated` explicitly and store the producing run
-ID on generated rows. Legacy deletes skip manual and compat-sourced rows; use
-transaction-local `app.allow_manual_opponent_delete = 'on'` for intentional
-manual deletes. FK cascades remove both kinds of opponent.
+Opponents default to manual. A delete statement on the plan's opponents marks
+its transaction as a roster replacement, so inserts that follow it are
+generated even when old writers omit `generated`. Compat writers set
+`generated` explicitly and store the producing run ID on generated rows.
+Legacy deletes skip manual and compat-sourced plan rows; use transaction-local
+`app.allow_manual_opponent_delete = 'on'` for intentional manual deletes.
+Legacy collection, summary, field analysis, and standout-action deletes skip
+rows owned by a compat run. Compat replacements need transaction-local
+`app.compat_dispatch = 'on'`. FK cascades still remove these rows.
 
 Dispatch leases store the exact run ID without an engine prefix. Legacy
-writers cannot dispatch over an active linked run, change the link away from
-an active run, or stamp persistence for a compat-owned plan section. A
-completed retired collection with no result rows can only be rechecked by a
-legacy writer using `app.allow_retired_collection_recheck = 'on'`. The retired
-outcome backfill records terminal PMF statuses without replacing them with
-in-flight observations.
+writers cannot dispatch or relink over an active linked run or a published
+compat-owned plan section, and cannot stamp persistence for a compat-owned
+section. Community issue dispatches serialize on the same per-organization,
+per-type advisory lock as the compat dispatcher and reject a blocking run on
+either engine. A completed retired collection with no result rows can only be
+rechecked by a legacy writer using `app.allow_retired_collection_recheck = 'on'`.
+The retired outcome backfill records terminal PMF statuses without replacing
+them with in-flight observations.
 
 Writers may use transaction-local `app.compat_dispatch = 'on'` when they
 enforce their own dispatch, persistence or reset checks. Inserts with this GUC
@@ -60,13 +65,13 @@ using submission identity for native runs that carry one. Replacing the
 submission clears publication; FK unlinking alone preserves it.
 
 Before a later migration drops `experiment_run`, remove or narrow the runtime
-compatibility dispatch and compliance triggers that read it. Drop
+compatibility guards, ownership triggers, and run lookup helpers that read it. Drop
 `ordinance_code_record_source_run_created_at` on `ordinance_code_record`, then
 `set_ordinance_source_run_created_at()`; it keeps legacy ordinance writers
 compatible and retains the stamp when the run FK is cleared.
 
 To verify the guards against a disposable migrated Postgres database, run
-`psql -X -v ON_ERROR_STOP=1 -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql`.
+`psql -X -v ON_ERROR_STOP=1 -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql`.
 The fixtures roll back.
 
 ## Gotchas
