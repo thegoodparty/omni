@@ -8,6 +8,10 @@ import { HandledSchema, type HandledValue } from './grade'
 const ResultsSchema = z.array(
   z.object({
     suite: z.string(),
+    arms: z.object({
+      base: z.array(z.string()),
+      candidate: z.array(z.string()),
+    }),
     cases: z.array(
       z.object({
         case: z.string(),
@@ -27,7 +31,7 @@ const ResultsSchema = z.array(
   }),
 )
 
-export type Results = z.infer<typeof ResultsSchema>
+type Results = z.infer<typeof ResultsSchema>
 
 export type CaseConsistency = {
   suite: string
@@ -42,7 +46,12 @@ export type CaseConsistency = {
 }
 
 export const parseResults = (text: string, file: string): Results => {
-  const parsed = ResultsSchema.safeParse(JSON.parse(text))
+  let parsed: ReturnType<typeof ResultsSchema.safeParse>
+  try {
+    parsed = ResultsSchema.safeParse(JSON.parse(text))
+  } catch (err) {
+    throw new Error(`${file} is not JSON: ${String(err)}`)
+  }
   if (!parsed.success)
     throw new Error(
       `${file} is not a judge results file: ${parsed.error.message}`,
@@ -60,7 +69,17 @@ export const tallyConsistency = (
 ): CaseConsistency[] => {
   const tallies = new Map<string, CaseConsistency>()
   for (const suites of files)
-    for (const { suite, cases } of suites)
+    for (const { suite, arms, cases } of suites) {
+      // Two arms on different code (a guard run: dev against a PR preview)
+      // would read a clean regression as an inconsistent assistant, so only
+      // dev, the deployed assistant, is counted. Unknown commits count as
+      // different.
+      const sameCode =
+        arms.base.length > 0 &&
+        JSON.stringify(arms.base) === JSON.stringify(arms.candidate)
+      const replyArms = sameCode
+        ? (['base', 'candidate'] as const)
+        : (['base'] as const)
       for (const { case: caseId, attempts } of cases) {
         // Every results file lists every case in its suite; a case the run
         // did not select has no attempts and says nothing about the assistant.
@@ -85,7 +104,7 @@ export const tallyConsistency = (
           // A reply's reading needs both orders: one order cannot agree or
           // disagree with itself.
           if (orders.length !== 2 || !first || !second) continue
-          for (const arm of ['base', 'candidate'] as const) {
+          for (const arm of replyArms) {
             tally.replies += 1
             const value = replyValue(first[arm], second[arm])
             if (value === 'yes') tally.met += 1
@@ -95,6 +114,7 @@ export const tallyConsistency = (
           }
         }
       }
+    }
   const metShare = ({ met, replies }: CaseConsistency): number =>
     replies === 0 ? 0 : met / replies
   return [...tallies.values()].sort(
@@ -114,7 +134,7 @@ export const renderConsistency = (
   return [
     '## How consistently each case meets its pass rule',
     '',
-    `Read from ${fileCount} results file${fileCount === 1 ? '' : 's'}. Both grading orders of a pair read both replies against the case's \`handledWhen\` rule. Met, partly and not met count the replies both orders read the same way (yes, partly or no); mixed counts the replies they read differently. Base and candidate replies are pooled.`,
+    `Read from ${fileCount} results file${fileCount === 1 ? '' : 's'}. Both grading orders of a pair read both replies against the case's \`handledWhen\` rule. Met, partly and not met count the replies both orders read the same way (yes, partly or no); mixed counts the replies they read differently. Base and candidate replies are pooled when both arms served the same commits; when they differ (a guard run), only base replies, from dev, are counted.`,
     '',
     'Sorted by the share of replies that met the rule, lowest first: cases that never meet it, then cases that meet it only some of the time, then cases that always meet it.',
     '',

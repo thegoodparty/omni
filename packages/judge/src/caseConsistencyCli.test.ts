@@ -35,12 +35,13 @@ const attempt = (attemptNumber: number, first: Reading, second: Reading) => ({
 const resultsFile = (
   suite: string,
   cases: Array<{ case: string; attempts: ReturnType<typeof attempt>[] }>,
+  arms = { base: ['a'.repeat(40)], candidate: ['a'.repeat(40)] },
 ): string =>
   JSON.stringify([
     {
       suite,
       label: 'NO DIFFERENCE FOUND',
-      arms: { base: ['a'.repeat(40)], candidate: ['a'.repeat(40)] },
+      arms,
       verdict: {
         label: 'NO DIFFERENCE FOUND',
         confirmed: [],
@@ -145,6 +146,61 @@ describe('reading many results files', () => {
     expect(() =>
       parseResults('[{"suite": 1}]', 'run-01.verdicts.json'),
     ).toThrow('run-01.verdicts.json is not a judge results file')
+  })
+
+  it('names the file that is not JSON', () => {
+    expect(() => parseResults('{"suite":', 'guard-results.json')).toThrow(
+      'guard-results.json is not JSON',
+    )
+  })
+})
+
+describe('arms on different code', () => {
+  // A guard run: dev on base, the PR preview on candidate. Pooled, a clean
+  // regression would read as an assistant that meets the rule half the time.
+  const regression = [1, 2, 3, 4, 5, 6].map((n) =>
+    attempt(
+      n,
+      { base: 'yes', candidate: 'no' },
+      { base: 'yes', candidate: 'no' },
+    ),
+  )
+
+  it('counts only the base replies', () => {
+    const [row] = tally(
+      resultsFile(
+        'ordinance_flow',
+        [{ case: 'off-topic', attempts: regression }],
+        {
+          base: ['a'.repeat(40)],
+          candidate: ['b'.repeat(40)],
+        },
+      ),
+    )
+    expect(row).toMatchObject({ replies: 6, met: 6, notMet: 0, mixed: 0 })
+  })
+
+  it('counts only the base replies when a commit was not read', () => {
+    const [row] = tally(
+      resultsFile(
+        'ordinance_flow',
+        [{ case: 'off-topic', attempts: regression }],
+        {
+          base: [],
+          candidate: [],
+        },
+      ),
+    )
+    expect(row).toMatchObject({ replies: 6, met: 6 })
+  })
+
+  it('pools both arms when they served the same commits', () => {
+    const [row] = tally(
+      resultsFile('ordinance_flow', [
+        { case: 'off-topic', attempts: regression },
+      ]),
+    )
+    expect(row).toMatchObject({ replies: 12, met: 6, notMet: 6 })
   })
 })
 

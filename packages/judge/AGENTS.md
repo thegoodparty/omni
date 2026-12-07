@@ -319,8 +319,10 @@ and prints, per case, how often the assistant's replies met the case's
 `handledWhen` rule. It is the list of cases where the assistant itself always
 fails or is inconsistent, as opposed to the judge. Each grading order reads both
 replies of its pair, so a reply is the value both orders agree on (yes, partly,
-no), else mixed. Both arms are pooled, so read it on same-code runs. It spends
-nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
+no), else mixed. Both arms are pooled only when they served the same commits
+(the stability check); otherwise (a guard run) only base, dev, counts, since
+pooling two builds would read a regression as an inconsistent assistant. It
+spends nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
 
 ## Tests
 
