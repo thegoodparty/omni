@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ElectionReadCacheInterceptor } from '@/elections/interceptors/electionReadCache.interceptor'
 import {
   SERVICE_READ_MAX_IN_FLIGHT,
   SERVICE_READ_RETRY_AFTER_SECONDS,
@@ -96,5 +97,22 @@ describe('machine read refused over the cap', () => {
         String(SERVICE_READ_RETRY_AFTER_SECONDS),
       )
     }
+
+    // The two assertions above hold whether or not the duplicate joined: a
+    // duplicate that missed the cache would take its own place in the cap's
+    // queue, be refused on its own, and `HttpExceptionFilter` would write the
+    // same 503 and `Retry-After`. The counters are what tell the two apart, and
+    // the join is the path that made the hint travel on the exception instead
+    // of on the reply: a joiner never reaches `refuse()`, it rethrows the
+    // exception the first request got. `useTestService` clears the cache and
+    // its counters before every test.
+    const { joins, misses } = (
+      ElectionReadCacheInterceptor as unknown as {
+        counters: { joins: number; misses: number }
+      }
+    ).counters
+    // One read went downstream; the duplicate collapsed onto it.
+    expect(misses).toBe(1)
+    expect(joins).toBe(1)
   })
 })
