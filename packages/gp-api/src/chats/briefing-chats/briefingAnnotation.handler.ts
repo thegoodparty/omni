@@ -1,3 +1,4 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { Annotation, ChatScope, MeetingBriefing } from '../../generated/prisma'
 import { z } from 'zod'
@@ -227,11 +228,8 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     )
     tools.get_artifacts = buildGetArtifactsTool({ provider: artifactsProvider })
 
-    // Web search via Anthropic's native tool (briefing chat is Claude-only), so
-    // queries stay within the enterprise agreement. Gated on the key here too
-    // so the system prompt never advertises a tool that wasn't registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
     }
 
     if (this.peopleData && ctx.peopleScope) {
