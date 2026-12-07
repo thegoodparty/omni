@@ -47,11 +47,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | -------------------------------------- | --------------------------------------------- |
 | **Working inside package X**           | **`packages/X/AGENTS.md`** (then nested ones) |
 | Understanding the system / service map | `docs/architecture.md`                        |
-| Our AI agent platform (CAP) — overview | `docs/cap.md`                                 |
-| Background agents (pg-boss jobs in gp-api) | `packages/gp-api/src/agents/AGENTS.md`    |
-| Writing or running an agent eval (pairwise judge or expected-result) | `docs/agent-evals.md` |
-| Judging an agent change (pairwise eval) | `packages/judge/AGENTS.md`                   |
-| Interactive AI chat (the `ai` SDK)     | `docs/cap-interactive-agents.md`              |
+| Product agents (CAP): runtime, chat, evals, operations | [`docs/cap.md`](docs/cap.md) |
 | The Python AI services + their infra   | `packages/gp-ai/AGENTS.md`                    |
 | **Writing any user-facing copy**       | **`docs/product-copy.md`**                    |
 | **Writing copy Win and Serve share**   | **`docs/product-vocabulary.md`** (voters vs constituents) |

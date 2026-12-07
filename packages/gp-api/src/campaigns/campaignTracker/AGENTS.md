@@ -16,7 +16,7 @@ overview: `docs/features/campaign-tracker-v3.md`.
 | `services/campaignPlanSendReminders.service.ts` | `campaignPlanSendReminders` pg-boss schedule (daily 14:09 UTC), one `campaignPlanSendRemindersCampaign` job per campaign; fires `Campaign Plan - Send Reminder Triggered` for HubSpot's nudge emails.          |
 | `campaignTrackerTasksAgent/`                    | `campaign_tracker_tasks` on gp-api's own agents: the agent definition, the prompt, the schemas, and `listCampaignTrackerTasks` (the MCP tool's successor).                                                     |
 | `schemas/trackerTaskResponse.schema.ts`         | `@ResponseSchema` for the GET (required for the MCP tool).                                                                                                                                                     |
-| `campaignTracker.consts.ts`                     | Experiment type, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                   |
+| `campaignTracker.consts.ts`                     | Agent name, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                   |
 
 ## Patterns / non-obvious logic
 
@@ -90,7 +90,7 @@ overview: `docs/features/campaign-tracker-v3.md`.
 - **Bootstrap is claimed atomically, and is not gated on the campaign story.**
   `bootstrapTrackerIfPlanComplete` (in `campaignStrategy.service.ts`) proceeds
   after both plan sections persist and only if the last six days have no
-  tracker coverage (a completed legacy run or a non-failed native run). The
+  tracker coverage (a saved coverage timestamp or a non-failed run). The
   story sharpens the tasks, but is not a precondition — a campaign with no
   story row gets the same generic rows. Both section callbacks can reach
   bootstrap at once, so `bootstrapForCampaign` claims

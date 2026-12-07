@@ -280,17 +280,6 @@ The stages:
    the source of truth for "what is in prod" and is what the daily release summary
    (`post_release_summary.py`) reads.
 
-For the [PMF runtime cutover](adr/2026-12-06-pmf-runtime-removal-needs-a-compatibility-release.md),
-ship the compatibility release through dev and prod first. The runtime train
-runs a strict gp-api backfill before either rollout. While the compatibility
-SHA is serving, its `:compat` marker is required and the PMF drain and final
-reconciliation run on every attempt, including after a failed rollout or a
-rollback to compatibility. An incoming marker alone does not prove cutover.
-Once the exact verified serving SHA has its own `:strict` marker, subsequent
-releases (including same-SHA retries) run migrations and record the incoming
-SHA's `:strict` marker without checking the shared SQS inbox or running legacy
-backfills. Unsuffixed, permissive and unrelated markers do not qualify.
-
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
 under a 10-minute timeout, and it writes the service's new spec *before* it

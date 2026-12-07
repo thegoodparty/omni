@@ -60,8 +60,8 @@ the design, the quality report card is the only quality surface, so the
 ## Sourcing: one record, one writer (`find_existing_ordinances`)
 
 `OrdinanceCodeRecord` carries a nullable `agentRunId`, and nullable
-`artifactBucket`/`artifactKey` for the records the retired engine wrote: a gp-api
-run keeps its output on the `AgentRun` row and publishes nothing to S3
+`artifactBucket`/`artifactKey` on records that reference an S3 artifact. New runs
+keep output on the `AgentRun` row and publish nothing to S3
 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
 
 - **Readers ask the record which store holds its artifact.** `readArtifactToc`
@@ -72,7 +72,7 @@ run keeps its output on the `AgentRun` row and publishes nothing to S3
   persisted `OrdinanceCodeRecord` as completion, including a not-found result
   or a record with no native run. Only the scheduled refresh uses the
   record's age.
-- **Refresh eligibility counts terminal PMF sourcing attempts.** A failed
+- **Refresh eligibility counts terminal legacy sourcing attempts.** A failed
   `find_existing_ordinances` run backs off for two days from its terminal
   `updatedAt`. A completion counts as an attempt even when the never-regress
   check did not advance the record; it shares the 60-day/14-day windows with
