@@ -1,14 +1,15 @@
 import {
   AgentRunStatus,
   ExperimentRunStatus,
+  Prisma,
   type AgentRun,
   type ExperimentRun,
   type PrismaClient,
 } from '../../generated/prisma'
+import { isAfter } from 'date-fns'
 
 // The staff surface speaks one vocabulary, and it is the retired engine's
-// `ExperimentRunStatus`. Reading a historical run is the only thing left that
-// needs it: every live gate reads `AgentRun`.
+// `ExperimentRunStatus`. Only native runs can own new work.
 export const COMPLIANCE_SETUP_AGENT = 'compliance_setup'
 
 export type ComplianceRunReads = Pick<
@@ -95,6 +96,45 @@ export const findComplianceRunStatuses = async (
     statuses.set(run.id, PMF_STATUS_BY_AGENT_STATUS[run.status]),
   )
   return statuses
+}
+
+export const findLaterFinishedComplianceRun = async (
+  reads: ComplianceRunReads,
+  organizationSlug: string,
+  campaignId: number,
+  createdAt: Date,
+): Promise<string | null> => {
+  const [onPmf, onGpApi] = await Promise.all([
+    reads.experimentRun.findFirst({
+      where: {
+        organizationSlug,
+        experimentType: COMPLIANCE_SETUP_AGENT,
+        status: ExperimentRunStatus.COMPLETED,
+        OR: [
+          { params: { path: ['campaign_id'], equals: campaignId } },
+          { params: { path: ['campaignId'], equals: campaignId } },
+        ],
+        createdAt: { gt: createdAt },
+      },
+      orderBy: { createdAt: Prisma.SortOrder.desc },
+      select: { runId: true, createdAt: true },
+    }),
+    reads.agentRun.findFirst({
+      where: {
+        organizationSlug,
+        agentName: COMPLIANCE_SETUP_AGENT,
+        status: AgentRunStatus.completed,
+        input: { path: ['campaignId'], equals: campaignId },
+        createdAt: { gt: createdAt },
+      },
+      orderBy: { createdAt: Prisma.SortOrder.desc },
+      select: { id: true, createdAt: true },
+    }),
+  ])
+
+  return onGpApi && (!onPmf || isAfter(onGpApi.createdAt, onPmf.createdAt))
+    ? onGpApi.id
+    : (onPmf?.runId ?? null)
 }
 
 const resumeAttemptsOf = (input: unknown): number => {

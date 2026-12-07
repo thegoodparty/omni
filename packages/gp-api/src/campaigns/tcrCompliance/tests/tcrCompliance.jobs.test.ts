@@ -2,7 +2,15 @@ import { BadGatewayException } from '@nestjs/common'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { addDays, format, subDays, subMinutes } from 'date-fns'
+import {
+  addDays,
+  addMilliseconds,
+  addSeconds,
+  format,
+  subDays,
+  subMinutes,
+  subSeconds,
+} from 'date-fns'
 import {
   afterEach,
   beforeEach,
@@ -29,6 +37,7 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
+  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -130,6 +139,7 @@ const ineligibleFilings = [
   {
     label: 'submitting to Peerly',
     filing: () => ({ peerlySubmissionStartedAt: new Date() }),
+    temporary: true,
   },
 ]
 
@@ -350,7 +360,7 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
-  it.each(ineligibleFilings)(
+  it.each(ineligibleFilings.filter(({ temporary }) => !temporary))(
     'drops a queued kickoff when the filing is $label',
     async ({ isPro, filing }) => {
       const campaign = await seedCampaign(
@@ -372,6 +382,131 @@ describe('agenticComplianceKickoff', () => {
       expect(dispatchRun).not.toHaveBeenCalled()
       expect((await recordOf(record.id)).agenticRunId).toBeNull()
       expect(await service.prisma.website.count()).toBe(0)
+    },
+  )
+
+  it.each(['on delivery', 'before commit'] as const)(
+    'requeues the paid kickoff at Peerly claim expiry when blocked %s',
+    async (when) => {
+      const campaign = await seedCampaign({}, service.user)
+      const expiry = addSeconds(new Date(), 1)
+      const peerlySubmissionStartedAt = subMinutes(expiry, 5)
+      const kickoffSentAt = subMinutes(expiry, 20)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+        ...(when === 'on delivery' && { peerlySubmissionStartedAt }),
+      })
+      const data = {
+        campaignId: campaign.id,
+        tcrComplianceId: record.id,
+        clerkUserId: 'test-clerk-owner',
+      }
+      const group = String(campaign.id)
+      const jobs = service.app.get(JobsService)
+      const send = vi.spyOn(jobs, 'send')
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const handle = compliance.handleAgenticKickoff.bind(compliance)
+      const kickoff = vi
+        .spyOn(compliance, 'handleAgenticKickoff')
+        .mockImplementationOnce(async (payload) => {
+          try {
+            await handle(payload)
+          } finally {
+            vi.useRealTimers()
+          }
+        })
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const gate = vi.spyOn(compliance, 'findLiveComplianceSetupRun')
+      if (when === 'before commit') {
+        gate.mockImplementationOnce(async (scope) => {
+          await service.prisma.tcrCompliance.update({
+            where: { id: record.id },
+            data: { peerlySubmissionStartedAt },
+          })
+          return findLive(scope)
+        })
+      }
+      dispatchRun.mockResolvedValue({ runId: 'run-after-peerly' } as never)
+
+      try {
+        // Keep the first delivery inside the lease even on a busy runner.
+        // pg-boss uses the real database clock for the scheduled delivery.
+        vi.useFakeTimers({ toFake: ['Date'], now: subSeconds(expiry, 10) })
+        await jobs.send('agenticComplianceKickoff', data, { group })
+        await service.jobs.settle()
+
+        expect(send).toHaveBeenCalledTimes(2)
+        expect(send).toHaveBeenNthCalledWith(
+          2,
+          'agenticComplianceKickoff',
+          data,
+          expect.objectContaining({
+            group,
+            startAfter: addMilliseconds(expiry, 1),
+          }),
+        )
+        expect(dispatchRun).toHaveBeenCalledOnce()
+        expect(await recordOf(record.id)).toMatchObject({
+          kickoffSentAt,
+          peerlySubmissionStartedAt,
+          agenticRunId: 'run-after-peerly',
+        })
+      } finally {
+        vi.useRealTimers()
+        gate.mockRestore()
+        kickoff.mockRestore()
+        send.mockRestore()
+      }
+    },
+  )
+
+  it.each([ExperimentRunStatus.COMPLETED, ExperimentRunStatus.FAILED])(
+    'does not replay paid work when a %s legacy pointer has a completed outcome',
+    async (status) => {
+      const campaign = await seedCampaign({}, service.user)
+      const now = new Date()
+      const run = {
+        organizationSlug: campaign.organizationSlug,
+        experimentType: 'compliance_setup',
+        params: { campaign_id: campaign.id },
+      }
+      const historical = await service.prisma.experimentRun.create({
+        data: { ...run, status, createdAt: subMinutes(now, 30) },
+      })
+      if (status === ExperimentRunStatus.FAILED) {
+        await service.prisma.experimentRun.create({
+          data: {
+            ...run,
+            status: ExperimentRunStatus.COMPLETED,
+            createdAt: subMinutes(now, 20),
+          },
+        })
+      }
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(now, 45),
+        kickoffSentAt: subMinutes(now, 40),
+        agenticRunId: historical.runId,
+      })
+      await service.app.get(JobsService).send(
+        'agenticComplianceKickoff',
+        {
+          campaignId: campaign.id,
+          tcrComplianceId: record.id,
+          clerkUserId: 'test-clerk-owner',
+        },
+        { group: String(campaign.id) },
+      )
+
+      await service.jobs.settle()
+
+      expect(dispatchRun).not.toHaveBeenCalled()
+      expect(await service.prisma.agentRun.count()).toBe(0)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: historical.runId,
+        agenticDispatchAttemptedAt: null,
+        kickoffSentAt: record.kickoffSentAt,
+      })
     },
   )
 

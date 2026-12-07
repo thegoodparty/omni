@@ -46,16 +46,21 @@ failed run for up to 5 minutes; check for an active run before trying again.
 
 During rollout, the M2M `POST /v1/admin/agent-runs/:runId/retry` returns the
 new native run in `ExperimentRun` shape. It uses the same retry path for native
-runs, and the resubmit path for failed historical PMF compliance runs. It never
-starts PMF work.
+runs, and the resubmit path for failed historical PMF compliance runs. Under
+the dispatch claim, historical retries refuse if a later run completed for
+that organization and campaign on either engine. The route never starts PMF
+work.
 
-The kickoff enqueue and dispatch claims, including the stranded sweep and staff
+The kickoff enqueue and actual dispatch, including the stranded sweep and staff
 retry, require a Pro campaign with a submitted filing, no Peerly identity, no
 internal testing approval, no unresolved CV validation hold and no fresh Peerly
-submission claim. The agent worker rechecks eligibility before calling the
-model. If Pro lapses first, the kickoff worker (or the owning agent's failure
-hook) clears `kickoffSentAt` on a still-unsubmitted filing so Pro restoration
-can pick it up. After the model loop, the owning run can still save its outcome,
+submission claim. A paid kickoff encountering that temporary claim requeues in
+the same campaign group just after the observed claim expires, preserving
+`kickoffSentAt` for the SMS cutoff. At dispatch time, the requeue and release of
+the current dispatch claim commit together. A newer claim is left untouched.
+The agent worker rechecks eligibility before calling the model. If Pro lapses
+first, the kickoff worker (or the owning agent's failure hook) clears
+`kickoffSentAt` on a still-unsubmitted filing so Pro restoration can pick it up. After the model loop, the owning run can still save its outcome,
 even if its own work changed the filing. This does not let it restart the model
 or bypass the Pro, internal testing or replaced-filing checks.
 
@@ -141,8 +146,9 @@ precedes payment. Deferred records >24h old surface in the nightly report's
 ## Kickoff handling (pg-boss job → agent dispatch)
 
 `handleAgenticKickoff` is the `agenticComplianceKickoff` job's worker
-(`src/jobs/jobs.registry.ts`, grouped by campaign). Every refusal below completes the
-job with a log line; a throw (website write, the dispatch) retries it and, after the
+(`src/jobs/jobs.registry.ts`, grouped by campaign). The worker logs a refusal
+and completes the job unless it queues a delayed continuation for a fresh
+Peerly claim. A throw (website write, the dispatch) retries it and, after the
 last attempt, dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
@@ -172,7 +178,7 @@ last attempt, dead-letters and pages. In order it:
    newer claim isn't cleared — and returns, putting the record back in the
    deferral loop. Catches kickoffs enqueued before the producer-side gate and
    any path that skips it.
-5. **Atomic dispatch claim** on `agenticRunId IS NULL` (+ TTL on
+5. **Atomic dispatch claim** on the existing `agenticRunId` value (+ TTL on
    `agenticDispatchAttemptedAt`). The dispatch queues the `AgentRun` and saves
    `agenticRunId` together, so a queued, running or waiting run keeps
    ownership.
@@ -185,10 +191,18 @@ campaigns and the dev and preview vendor mocks.
 
 **FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
 successor. `agenticRunId` can point at the predecessor: do not rely on the
-pointer alone or treat it as the latest run. A live successor stops the retake
-before it clears the pointer — a resumed run queues its successor under an id
-the pointer never names, so a retake there would lose the run for the nightly
-report and restart the agent from step 1 once that successor failed.
+pointer alone or treat it as the latest run. A live or completed native
+successor blocks the retake even if the predecessor cannot be found. A retake
+keeps the old pointer until the native replacement and its job commit.
+
+**Before the final `experiment_run` drop:** Preserve the completed outcome of
+historical filings (including completed successors) as native/read-model data
+or prove none still depend on this fallback. Remove the kickoff's scoped
+historical completion read and retire or replace the historical M2M retry and
+its later-completion read. Migrate or remove the staff agent run list/detail and
+nightly report history reads, and remove the campaign-scoped retry's historical
+ID lookup. These are read-only dependencies; no PMF dispatch or workers are
+needed.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
