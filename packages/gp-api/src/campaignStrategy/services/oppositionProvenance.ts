@@ -1,3 +1,4 @@
+import { addSeconds } from 'date-fns'
 import type { CampaignStrategy, PrismaClient } from '@/generated/prisma'
 import type { Opponent } from '../schemas/strategicLandscape.schema'
 
@@ -36,7 +37,8 @@ export const recoverOppositionProvenance = async (
     const matches = await tx.campaignStrategyOpponent.findMany({
       where: {
         campaignStrategyId: plan.id,
-        createdAt: { lte: persistedAt },
+        // The legacy writer stamps the plan, then inserts its rows.
+        createdAt: { lte: addSeconds(persistedAt, 5) },
         ballotpediaUrl: null,
         websiteUrl: null,
         // Older manual entries can share the exact name and persist stamp.

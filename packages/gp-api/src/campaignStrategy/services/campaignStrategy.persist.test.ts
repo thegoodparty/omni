@@ -1,4 +1,4 @@
-import { parseISO, subDays } from 'date-fns'
+import { addMilliseconds, parseISO, subDays } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
@@ -155,6 +155,75 @@ it('backfills a legacy roster from S3 and recovers a late PMF tracker completion
       where: { id: campaign.id },
     }),
   ).toMatchObject({ legacyTrackerRunCreatedAt: tracker.createdAt })
+})
+
+it('recovers a legacy row created just after the persist stamp, but not one outside the window', async () => {
+  vi.stubEnv('GIT_SHA', 'compat-image')
+  const lateRival = {
+    fullName: 'Justine Halloran',
+    partyAffiliation: 'Independent',
+    incumbent: false,
+  }
+  const campaign = await seedCampaign()
+  const run = await seedCompletedRun()
+  const persistedAt = subDays(new Date(), 2)
+  const plan = await seedPlan(campaign.id, {
+    oppositionRunId: run.runId,
+    oppositionPersistedAt: persistedAt,
+  })
+  const inside = await service.prisma.campaignStrategyOpponent.create({
+    data: {
+      campaignStrategyId: plan.id,
+      createdAt: addMilliseconds(persistedAt, 250),
+      fullName: RIVAL.full_name,
+      partyAffiliation: RIVAL.party_affiliation,
+      incumbent: RIVAL.incumbent,
+      generated: false,
+    },
+  })
+  const outside = await service.prisma.campaignStrategyOpponent.create({
+    data: {
+      campaignStrategyId: plan.id,
+      createdAt: addMilliseconds(persistedAt, 5_001),
+      fullName: lateRival.fullName,
+      partyAffiliation: lateRival.partyAffiliation,
+      incumbent: lateRival.incumbent,
+      generated: false,
+    },
+  })
+
+  await runDeployBackfills({
+    prisma: service.prisma,
+    read: vi.fn().mockResolvedValue(
+      JSON.stringify({
+        opponents: [
+          {
+            full_name: RIVAL.full_name,
+            party_affiliation: RIVAL.party_affiliation,
+            incumbent: RIVAL.incumbent,
+          },
+          {
+            full_name: lateRival.fullName,
+            party_affiliation: lateRival.partyAffiliation,
+            incumbent: lateRival.incumbent,
+          },
+        ],
+      }),
+    ),
+    lock: { acquire: vi.fn(), release: vi.fn() },
+    requireComplete: true,
+  })
+
+  expect(
+    await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({
+      where: { id: inside.id },
+    }),
+  ).toMatchObject({ generated: true })
+  expect(
+    await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({
+      where: { id: outside.id },
+    }),
+  ).toMatchObject({ generated: false })
 })
 
 it('reconciles evidence left by pre-compat meeting and ordinance writers', async () => {
