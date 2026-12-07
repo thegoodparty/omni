@@ -3,7 +3,7 @@ title: Municipal code TOC entries belong to the verified code record
 status: active
 decided_by: [swain]
 date: 2026-12-07
-code: []
+code: ['#4324']
 scope:
   - packages/gp-api/prisma/schema/ordinanceCode*.prisma
   - packages/gp-api/src/ordinances/services/ordinanceCodePersist.service.ts
