@@ -1,6 +1,6 @@
 ---
 name: build-shape
-description: Produce 2-3 options for how to build a feature, as one short visual page drawn on our real system and published to a private Vercel artifact link, so reviewers can pick a technical direction in two minutes. Use when someone asks for a build shape, build options, technical options, a technical direction, or how to build a feature or ticket, before anyone writes a detailed design, and instead of a TDD for early review. Also run by ux-review-options to attach one build to each UX option.
+description: Produce 2-3 options for how to build a feature, as one short visual page drawn on our real system and published to a private Vercel artifact link, so reviewers can pick a technical direction in two minutes. Use when someone asks for a build shape, build options, technical options, a technical direction, or how to build a feature or ticket, before anyone writes a detailed design, and instead of a TDD for early review. Also run by gp-design to attach one build to each UX option.
 ---
 
 # Build shape
@@ -158,7 +158,7 @@ implements it.
 
 ## UX mode
 
-`ux-review-options` runs this skill to give each UX option a "How it's built"
+`gp-design` runs this skill to give each UX option a "How it's built"
 panel. In UX mode:
 
 - **Input** is the UX page source, `<work>/page/src.html`, plus the ticket. Each
@@ -166,19 +166,19 @@ panel. In UX mode:
 - **One build per UX option**: the most credible way to build that experience, not
   two or three. The rules, research and notes above still apply.
 - **Output** is one fragment per option, `<work>/build/option-a.html` (and b, c).
-  No page, no publish: `ux-review-options` inlines the fragments and publishes.
+  No page, no publish: `gp-design` inlines the fragments and publishes.
   The UX page hides them until a reader turns on "Show how it's built", so
   write each fragment to stand on its own, not as a caption to the frame above.
 - **First line** of each fragment records which option it was built for and the
   hash of that option's section, from
-  `python3 .claude/skills/ux-review-options/scripts/option_section.py <work>/page/src.html option-a`:
+  `python3 .claude/skills/gp-design/scripts/option_section.py <work>/page/src.html option-a`:
   `<!-- build-shape-for: option-a sha256:<hash> -->`. That script defines the
-  section and the hash. A change to the section makes the fragment stale, and the
+  section and the hash (with the option's flow file). A change to the section makes the fragment stale, and the
   UX check then fails until you rebuild it.
 - **Markup**: a `<section class="build-shape">` holding `<h3>How it's built</h3>`,
   the change count, "The change" sentence, the legend, and one `.screen` with the
   `.map` and `.rail`, the same markup and classes as the option section in
-  `assets/page-template.html`. No `<style>`: `ux-review-options` adds
+  `assets/page-template.html`. No `<style>`: `gp-design` adds
   `assets/ux-panel.css` once, scoped to `.build-shape`. Give each map's arrow
   marker its own id (`bs-arr-a`), since all fragments share one page.
 - **Check** each fragment with `scripts/check.py <work>/build/option-a.html`. It
