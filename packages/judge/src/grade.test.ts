@@ -1,14 +1,19 @@
+import { APICallError, RetryError } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildGradingPrompt,
   createGrader,
   gradingSchema,
   DEFAULT_DIMENSIONS,
+  GRADING_TRIES,
   gradePair,
+  gradingFailure,
   handledDirection,
   orientOrder,
   readSlotVerdict,
+  retryDelayMs,
+  type GenerateObjectFn,
   type Dimension,
   type OrderRequest,
   type OrientedOrder,
@@ -657,5 +662,252 @@ describe('gradingSchema', () => {
     expect(schema.safeParse(verdict('none')).success).toBe(true)
     expect(schema.safeParse(verdict('tie')).success).toBe(false)
     expect(schema.safeParse(verdict('C')).success).toBe(false)
+  })
+})
+
+describe('a grading call that fails', () => {
+  const model = new MockLanguageModelV3()
+
+  const reading = (better: 'A' | 'B' | 'none') => ({
+    reasoning: `${better} read`,
+    changes: dimensions.map((dimension) => ({
+      criterion: dimension.name,
+      better,
+      evidence: `${dimension.name}: ${better}`,
+    })),
+  })
+
+  const missingCriterion = () => ({
+    reasoning: 'x',
+    changes: [
+      { criterion: dimensions[0]!.name, better: 'none', evidence: 'same' },
+    ],
+  })
+
+  const rateLimited = (responseHeaders?: Record<string, string>) =>
+    new APICallError({
+      message: 'rate_limit_error',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+    })
+
+  const request: OrderRequest = {
+    caseId: 'case-1',
+    task: 'task',
+    grading: {},
+    dimensions,
+    a: 'base',
+    b: 'candidate',
+  }
+
+  // A generateObject stand-in that answers each call from a script, so a test
+  // can say which tries fail and how.
+  const scripted = (answers: (() => unknown)[]) => {
+    let calls = 0
+    const fn: GenerateObjectFn = async () => {
+      const answer = answers[calls++]
+      if (answer === undefined) throw new Error('called more than scripted')
+      return { object: answer(), usage }
+    }
+    return { fn, calls: () => calls }
+  }
+
+  const throws = (error: unknown) => () => {
+    throw error
+  }
+
+  it('retries an answer missing a criterion and keeps the reading that succeeded', async () => {
+    const sleep = vi.fn(async () => {})
+    const script = scripted([missingCriterion, () => reading('B')])
+    const grader = createGrader({ model, generateObjectFn: script.fn, sleep })
+    const order = await grader.gradeOrder(request)
+    expect(script.calls()).toBe(2)
+    expect(sleep).toHaveBeenCalledWith(2_000)
+    expect(order.verdict.changes.every(({ better }) => better === 'B')).toBe(
+      true,
+    )
+    expect(order.usage).toEqual(usage)
+  })
+
+  it('retries an answer that did not parse, through the real generateObject', async () => {
+    let calls = 0
+    const mock = new MockLanguageModelV3({
+      doGenerate: async () => ({
+        content: [
+          {
+            type: 'text',
+            text: ++calls === 1 ? 'not json' : JSON.stringify(reading('A')),
+          },
+        ],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 7, noCache: 7, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 3, text: 3, reasoning: 0 },
+        },
+        warnings: [],
+      }),
+    })
+    const sleep = vi.fn(async () => {})
+    const order = await createGrader({ model: mock, sleep }).gradeOrder(request)
+    expect(calls).toBe(2)
+    expect(sleep).toHaveBeenCalledTimes(1)
+    expect(order.verdict.changes[0]?.better).toBe('A')
+  })
+
+  it("waits as long as a rate limit's own header asks", async () => {
+    const sleep = vi.fn(async () => {})
+    const script = scripted([
+      throws(rateLimited({ 'retry-after': '7' })),
+      throws(
+        new RetryError({
+          message: 'Failed after 3 attempts',
+          reason: 'maxRetriesExceeded',
+          errors: [rateLimited(), rateLimited({ 'retry-after-ms': '1500' })],
+        }),
+      ),
+      () => reading('none'),
+    ])
+    const grader = createGrader({ model, generateObjectFn: script.fn, sleep })
+    await grader.gradeOrder(request)
+    expect(script.calls()).toBe(3)
+    expect(sleep.mock.calls).toEqual([[7_000], [1_500]])
+  })
+
+  it(`stops after ${GRADING_TRIES} tries and names the failure`, async () => {
+    const sleep = vi.fn(async () => {})
+    const script = scripted(
+      Array.from({ length: GRADING_TRIES + 1 }, () => missingCriterion),
+    )
+    const grader = createGrader({ model, generateObjectFn: script.fn, sleep })
+    await expect(grader.gradeOrder(request)).rejects.toThrow(
+      /The grader failed 3 tries, the last on an answer that did not read each criterion once: Grading returned no reading for/,
+    )
+    expect(script.calls()).toBe(GRADING_TRIES)
+    expect(sleep.mock.calls).toEqual([[2_000], [4_000]])
+  })
+
+  it.each([
+    [
+      'a refused credential',
+      new APICallError({
+        message: 'invalid x-api-key',
+        url: 'https://provider.invalid',
+        requestBodyValues: {},
+        statusCode: 401,
+      }),
+    ],
+    [
+      'a server error the SDK already retried',
+      new RetryError({
+        message: 'Failed after 3 attempts',
+        reason: 'maxRetriesExceeded',
+        errors: [
+          new APICallError({
+            message: 'overloaded',
+            url: 'https://provider.invalid',
+            requestBodyValues: {},
+            statusCode: 500,
+          }),
+        ],
+      }),
+    ],
+    ['any other error', new Error('grading unavailable')],
+  ])('throws %s on its first try, unchanged', async (_, error) => {
+    const sleep = vi.fn(async () => {})
+    const script = scripted([throws(error), () => reading('none')])
+    const grader = createGrader({ model, generateObjectFn: script.fn, sleep })
+    await expect(grader.gradeOrder(request)).rejects.toBe(error)
+    expect(script.calls()).toBe(1)
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it("retries only the order that failed, so the other order's reading stands", async () => {
+    const prompts: string[] = []
+    let calls = 0
+    const grader = createGrader({
+      model,
+      sleep: async () => {},
+      generateObjectFn: async ({ prompt }) => {
+        prompts.push(prompt)
+        calls += 1
+        // The base-first order answers once; the candidate-first order fails
+        // its first try.
+        const object = calls === 2 ? missingCriterion() : reading('A')
+        return { object, usage }
+      },
+    })
+    const pair = await grader.gradePair({
+      caseId: 'case-1',
+      attempt: 1,
+      task: 'task',
+      grading: {},
+      dimensions,
+      baseOutput: 'base',
+      candidateOutput: 'candidate',
+    })
+    expect(prompts).toHaveLength(3)
+    expect(
+      prompts.filter((prompt) => prompt.includes('OUTPUT A\nbase')),
+    ).toHaveLength(1)
+    expect(pair.orders.map(({ aArm }) => aArm)).toEqual(['base', 'candidate'])
+    // Two readings, two calls' usage: the failed try adds neither.
+    expect(pair.usage).toEqual({
+      inputTokens: 2 * usage.inputTokens,
+      outputTokens: 2 * usage.outputTokens,
+    })
+  })
+})
+
+describe('gradingFailure', () => {
+  it('reads a 429 inside the SDK retry error as a rate limit, and nothing else', () => {
+    const limited = new APICallError({
+      message: 'rate_limit_error',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+    })
+    expect(gradingFailure(limited)).toBe('rate_limited')
+    expect(
+      gradingFailure(
+        new RetryError({
+          message: 'x',
+          reason: 'maxRetriesExceeded',
+          errors: [limited],
+        }),
+      ),
+    ).toBe('rate_limited')
+    expect(gradingFailure(new Error('x'))).toBeUndefined()
+  })
+})
+
+describe('retryDelayMs', () => {
+  const limited = (responseHeaders?: Record<string, string>) =>
+    new APICallError({
+      message: 'rate_limit_error',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+    })
+
+  it('backs off exponentially, longer for a rate limit with no header', () => {
+    expect(retryDelayMs(new Error('x'), 'unparseable', 1)).toBe(2_000)
+    expect(retryDelayMs(new Error('x'), 'incomplete', 2)).toBe(4_000)
+    expect(retryDelayMs(limited(), 'rate_limited', 1)).toBe(15_000)
+    expect(retryDelayMs(limited(), 'rate_limited', 2)).toBe(30_000)
+  })
+
+  it('takes the header, capped at a minute', () => {
+    expect(
+      retryDelayMs(limited({ 'retry-after-ms': '250' }), 'rate_limited', 1),
+    ).toBe(250)
+    expect(
+      retryDelayMs(limited({ 'retry-after': '600' }), 'rate_limited', 1),
+    ).toBe(60_000)
+    expect(
+      retryDelayMs(limited({ 'retry-after': 'soon' }), 'rate_limited', 1),
+    ).toBe(15_000)
   })
 })

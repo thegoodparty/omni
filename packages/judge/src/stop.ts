@@ -1,5 +1,6 @@
 import { APICallError, LoadAPIKeyError } from 'ai'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { ArmName } from './arm'
 
 // A run that could not judge is not a run that found nothing. A credential the
 // provider refuses, or a case that produced no pair at all, says the harness
@@ -58,11 +59,31 @@ export const readStop = (
   return undefined
 }
 
-export const noPairsStop = (caseId: string): SuiteStop => ({
-  side: 'suite',
-  caseId,
-  reason: 'no pair could be judged for this case',
-})
+const NO_PAIR_CAUSES: Record<ArmName | 'grader', string> = {
+  base: 'the base failed to answer',
+  candidate: 'the candidate failed to answer',
+  grader: 'the grader failed to grade',
+}
+
+// `sides` are the sides that failed this case's attempts. Naming them tells a
+// build that did not answer from a judge that could not grade, also in a
+// suite that learns of the stop only through `JUDGE_STOP_FILE`.
+export const noPairsStop = (
+  caseId: string,
+  sides: readonly (ArmName | 'grader')[] = [],
+): SuiteStop => {
+  const causes = (['base', 'candidate', 'grader'] as const)
+    .filter((side) => sides.includes(side))
+    .map((side) => NO_PAIR_CAUSES[side])
+  return {
+    side: 'suite',
+    caseId,
+    reason:
+      causes.length === 0
+        ? 'no pair could be judged for this case'
+        : `no pair could be judged for this case (${causes.join(', ')})`,
+  }
+}
 
 export const stopMessage = (suite: string, stop: SuiteStop): string =>
   `${suite}: CAN'T JUDGE. ${stop.side} failed on case ${stop.caseId}: ${stop.reason}.`

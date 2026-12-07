@@ -60,6 +60,16 @@ material difference. Disagreements are recorded separately. The `handledWhen`
 rule is another source of evidence: one output fully meets it and the other
 does not.
 
+Each grading order is retried on its own, up to `GRADING_TRIES` (3) tries,
+when its answer does not parse (`NoObjectGeneratedError`), does not read each
+criterion once (`IncompleteGradingError` from `readSlotVerdict`), or meets a
+429 the AI SDK's own retries did not clear. The wait is the 429's
+`retry-after-ms` or `retry-after` header, capped at a minute, else backoff
+(2 s and 4 s; 15 s and 30 s for a rate limit). Every other error is thrown on
+its first try, so a refused credential still stops the run. A try that returns
+a usable reading is final: the other order is never re-asked, and only the
+successful call's usage is counted.
+
 `generateObject` from `ai` with a Zod schema — never a provider SDK — so
 `JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
 so `anthropic/claude-sonnet-5-5` needs `ANTHROPIC_API_KEY`; a prefix it does not
@@ -105,7 +115,7 @@ not substitute `[the run failed: ...]`:
 that lets the grader reward the arm that happened to run (PR #3926).
 
 If either arm cannot produce output, or grading either order still fails after
-any retries, the case throws and the suite reports **CAN'T JUDGE**. This applies
+its retries, the case throws and the suite reports **CAN'T JUDGE**. This applies
 to attempts 1 to 3 and re-check attempts 4 to 6. A fully judged tie counts as a
 judged pair. The report keeps partial evidence and lists the case, attempt, side,
 run IDs and error for every failure. The suite's counts include both passes;
@@ -127,7 +137,8 @@ these:
   401/403. Nothing later can be graded, so no later attempt, test user or
   grading call is started.
 - **A case produced no first-pass judgments.** None of its three first-pass
-  attempts could be judged, so the invocation stops.
+  attempts could be judged, so the invocation stops. The reason names the
+  sides that failed (the base, the candidate, the grader).
 
 A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
 takes the stop before it reads any case, so a WORSE or BETTER reading from an
@@ -158,9 +169,13 @@ finished WORSE.
 
 ## Debugging a CAN'T JUDGE
 
-1. Read the job summary's **Not judged attempts** table. Each row names the
-   case and attempt, which side failed (`base`, `candidate`, or `grader`), its
-   run IDs with status, and the error.
+1. Read the job summary's **Why pairs were not judged** table first: per
+   suite, attempts the base or candidate failed to answer, pairs the grader
+   failed to grade, and attempts a stop never ran. An arm that failed to
+   answer is about that build; a grader failure is about the judge. Then the
+   **Not judged attempts** table: each row names the case and attempt, which
+   side failed (`base`, `candidate`, or `grader`), its run IDs with status,
+   and the error.
 2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
@@ -170,7 +185,9 @@ finished WORSE.
    `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
    means the renewal itself failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the grading schema or the call
-   errored. Rerun one case locally (`-t <case>`) with base and candidate both set
+   errored. `The grader failed 3 tries` means a retryable failure (unparseable,
+   incomplete or rate limited) recurred on every try; any other error was not
+   retried. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations. Vitest's default
@@ -245,9 +262,11 @@ The picker chooses only inside a bound code computes: a path outside the
 preview's build inputs, or a test, doc or eval file, can add no suite, and a
 path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
 is a bound, not a hint, so widen it only for a real dependency.
-`reporter.ts` writes `{ suite, label, arms, possible }` rows to
-`JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
-base drift, and notes possible regressions from. It also writes
+`reporter.ts` writes `{ suite, label, arms, possible, notJudgedBy, stopped }`
+rows to `JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict,
+checks for base drift, and notes possible regressions from. `notJudgedBy` is
+reporting only: the comment names the preview or dev failing to answer apart
+from the judge failing to grade, and the outcome never reads it. It also writes
 the full per-case results to
 `JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
