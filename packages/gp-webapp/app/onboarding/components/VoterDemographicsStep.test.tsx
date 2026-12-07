@@ -16,7 +16,7 @@ import {
 
 const statsResponse = {
   districtId: 'd-1',
-  computedAt: '2026-06-11T00:00:00Z',
+  updatedAt: '2026-06-11T00:00:00Z',
   totalConstituents: 1000,
   totalConstituentsWithCellPhone: 600,
   districtPopulation: null,

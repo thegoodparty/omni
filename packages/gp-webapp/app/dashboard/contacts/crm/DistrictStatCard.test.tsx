@@ -9,7 +9,7 @@ const STATS_RESPONSE = {
   totalConstituents: 30000,
   totalConstituentsWithCellPhone: 9000,
   districtPopulation: 45000,
-  computedAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
   buckets: {
     age: [],
     homeowner: [],
