@@ -3,7 +3,7 @@ title: A required guard blocks only on WORSE
 status: active
 decided_by: [dealvz]
 date: 2026-12-07
-code: ['#PR']
+code: ['#4309']
 scope:
   - .github/workflows/judge-guard.yml
   - .github/workflows/judge.yml
