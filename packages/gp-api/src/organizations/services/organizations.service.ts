@@ -690,6 +690,10 @@ export class OrganizationsService extends createPrismaBase(
     ])
     const position = positionLookup?.value ?? null
     const overrideDistrict = districtLookup?.value ?? null
+    // Staff set an override because the position's district is the wrong scope
+    // for this org, so falling back to it here would dispatch for a place the
+    // org is not, with nothing but the warn logged.
+    if (overrideDistrictId && !overrideDistrict) return null
     const state = position?.state ?? overrideDistrict?.state ?? ''
     const positionName = org.customPositionName ?? position?.name ?? ''
     if (!state || !positionName) return null

@@ -481,6 +481,31 @@ describe('OrganizationsService', () => {
       )
     })
 
+    it('returns no context when the override district row is gone but the position still resolves', async () => {
+      mockGetDistrict.mockRejectedValue(
+        new NotFoundException('District not found'),
+      )
+      mockGetPositionById.mockResolvedValue({
+        id: org.positionId,
+        name: 'City Council',
+        state: 'CA',
+        level: 'CITY',
+        district: {
+          id: 'position-district',
+          state: 'CA',
+          L2DistrictType: 'City',
+          L2DistrictName: 'Poway city',
+        },
+      })
+
+      await expect(
+        service.resolveServeContext({
+          ...org,
+          overrideDistrictId: 'd-1',
+        } as Organization),
+      ).resolves.toBeNull()
+    })
+
     it('still resolves from the override district and custom position name when the position row is gone', async () => {
       mockGetPositionById.mockRejectedValue(gone())
       mockGetDistrict.mockResolvedValue({

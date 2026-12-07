@@ -346,7 +346,11 @@ also hides the `gp-admin` screen that would clear the override. It is also what
 keeps a dangling `positionId` from propagating out of `resolveServeContext`,
 where it dead-lettered every dispatch job for three orgs and paged the on-call
 (ENG-11628, ENG-11629, ENG-11737): every caller of `resolveServeContext` already
-handles a null context by skipping that org. That warn is the
+handles a null context by skipping that org. `resolveServeContext` returns null
+too when an `overrideDistrictId` is set but does not resolve, rather than
+falling back to the position's district: an override exists because that
+district is the wrong scope for the org, and the fallback would dispatch for a
+different place with nothing but the warn to show it. That warn is the
 `organization-stale-election-row` alert, not just a log line: a deleted row
 never comes back on its own, so the alert is what says the repair is owed.
 `BadGatewayException` is a different case: still tolerated on the list only
