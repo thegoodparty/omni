@@ -335,7 +335,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         status,
         finishedAt: new Date(),
         ...(error !== undefined && {
-          error: error.slice(0, MAX_ERROR_LENGTH),
+          error: storableString(error.slice(0, MAX_ERROR_LENGTH)),
         }),
       },
     })
