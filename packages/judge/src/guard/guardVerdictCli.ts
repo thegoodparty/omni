@@ -23,6 +23,16 @@ const RowsSchema = z.array(
       candidate: z.array(z.string()),
     }),
     possible: z.number().int().nonnegative().optional(),
+    // Which side left pairs unjudged. Optional, so a file from a reporter
+    // that predates it still reads.
+    notJudgedBy: z
+      .object({
+        base: z.number().int().nonnegative(),
+        candidate: z.number().int().nonnegative(),
+        grader: z.number().int().nonnegative(),
+        notRun: z.number().int().nonnegative(),
+      })
+      .optional(),
     // Why the invocation stopped, when it did. A plain object, so an unknown
     // field here is dropped rather than refusing the whole file: a row this
     // cannot read would read as a crash and hide every verdict in it.

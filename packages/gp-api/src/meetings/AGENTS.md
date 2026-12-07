@@ -41,6 +41,8 @@ The backfill and the product reader both accept a stored `not_found` result as t
 
 `StoredMeetingScheduleSchema` is deliberately lenient about extra fields and missing fields that do not prevent using the result. New agent output is still held to strict `MeetingScheduleOutputSchema`.
 
+Usability checks, the list and briefing windows share `util/meetingRecurrence.util.ts`. A monthly rule consisting of `FREQ` and `BYDAY` can mix plain weekdays and ordinal weekdays: `TU,3TH` means every Tuesday and the third Thursday. The parser unions the two groups because `rrule` intersects them. Rules with other parts such as `COUNT` or `BYSETPOS` are passed to `rrule` intact, so limits are not applied separately to each group.
+
 ## End-to-end flow
 
 ```

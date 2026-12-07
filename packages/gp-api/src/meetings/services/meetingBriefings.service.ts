@@ -36,7 +36,6 @@ import {
 import { differenceInCalendarDays, isBefore } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
-import { rrulestr } from 'rrule'
 import { v7 as uuidv7 } from 'uuid'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
@@ -52,6 +51,7 @@ import {
 } from '../meetingScheduleAgent/meetingSchedule.schema'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
 import { StatedFirstMeetingService } from './statedFirstMeeting.service'
+import { parseMeetingRecurrence } from '../util/meetingRecurrence.util'
 import {
   dayInZone,
   type MeetingOnDay,
@@ -423,12 +423,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     if (schedule.status === 'not_found') return []
 
     try {
-      const anchorDate = formatInTimeZone(from, schedule.timezone, 'yyyyMMdd')
-      const anchorTime = schedule.time.replace(':', '') + '00'
-
-      const rule = rrulestr(
-        `DTSTART:${anchorDate}T${anchorTime}\nRRULE:${schedule.rrule}`,
-      )
+      const anchorDay = formatInTimeZone(from, schedule.timezone, 'yyyy-MM-dd')
+      const rule = parseMeetingRecurrence(schedule, anchorDay)
 
       return rule
         .between(from, to, true)

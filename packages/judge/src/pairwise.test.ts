@@ -745,6 +745,38 @@ describe('unjudged pairs', () => {
   )
 })
 
+describe('a grading call that recovers on retry', () => {
+  it("judges the pair, so the suite is not CAN'T JUDGE", async () => {
+    const arms = fakeArms({
+      winner: (call) => {
+        // The provider's own header asks for no wait, so the test spends none.
+        if (call === 1)
+          throw new APICallError({
+            message: 'rate_limit_error',
+            url: 'https://provider.invalid',
+            requestBodyValues: {},
+            statusCode: 429,
+            responseHeaders: { 'retry-after-ms': '0' },
+          })
+        return 'none'
+      },
+    })
+    try {
+      const { after, meta, verdict } = await runSuite()
+      expect(after).toBeUndefined()
+      expect(generateObject).toHaveBeenCalledTimes(PASS_ONE_CALLS + 1)
+      expect(verdict).toMatchObject({
+        label: 'NO DIFFERENCE FOUND',
+        judged: 3,
+        notJudged: 0,
+      })
+      expect(JSON.parse(String(meta.pairwiseNotJudged?.message))).toEqual([])
+    } finally {
+      arms.restore()
+    }
+  })
+})
+
 // A grader whose every call fails the way a refused credential does: the AI
 // SDK's own error, with no provider message carried through.
 const refused = () =>
@@ -849,7 +881,8 @@ describe('a run that stops at a configuration failure', () => {
       expect(verdict.stopped).toMatchObject({
         side: 'suite',
         caseId: 'first',
-        reason: 'no pair could be judged for this case',
+        reason:
+          'no pair could be judged for this case (the base failed to answer, the candidate failed to answer)',
       })
       // No grading call: there was no pair to grade.
       expect(generateObject).not.toHaveBeenCalled()

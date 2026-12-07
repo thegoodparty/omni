@@ -68,6 +68,40 @@ describe('recurrenceDays', () => {
     ).toEqual(['2027-01-07', '2027-01-14', '2027-01-21'])
   })
 
+  it('combines weekly Tuesdays and third Thursdays from one monthly rule', () => {
+    expect(
+      recurrenceDays(
+        { rrule: 'FREQ=MONTHLY;BYDAY=TU,3TH', time: '19:00' },
+        '2027-01-01',
+        '2027-02-28',
+      ),
+    ).toEqual([
+      '2027-01-05',
+      '2027-01-12',
+      '2027-01-19',
+      '2027-01-21',
+      '2027-01-26',
+      '2027-02-02',
+      '2027-02-09',
+      '2027-02-16',
+      '2027-02-18',
+      '2027-02-23',
+    ])
+  })
+
+  it.each(['COUNT=2', 'BYSETPOS=1'])(
+    'does not apply %s separately to each BYDAY group',
+    (limit) => {
+      expect(
+        recurrenceDays(
+          { rrule: `FREQ=MONTHLY;BYDAY=TU,3TU;${limit}`, time: '19:00' },
+          '2027-01-01',
+          '2027-02-28',
+        ),
+      ).toHaveLength(2)
+    },
+  )
+
   it('keeps an evening meeting on its own day', () => {
     // 11:30 pm Eastern is already the next day in UTC.
     expect(

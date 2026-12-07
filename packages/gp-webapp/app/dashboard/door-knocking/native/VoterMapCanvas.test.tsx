@@ -25,6 +25,16 @@ const LOCATION_OFF: LiveLocation = {
 
 vi.mock('appEnv', () => ({ NEXT_PUBLIC_GEOAPIFY_TILES_KEY: 'test-tiles-key' }))
 
+const { reportClientError, reportClientInterruption } = vi.hoisted(() => ({
+  reportClientError: vi.fn(),
+  reportClientInterruption: vi.fn(),
+}))
+
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError,
+  reportClientInterruption,
+}))
+
 interface MapEvent {
   lngLat: { lng: number; lat: number }
   point: { x: number; y: number }
@@ -1320,6 +1330,150 @@ describe('VoterMapCanvas drawing', () => {
       />,
     )
     expect(framePadding().bottom).toBe(framePadding().top)
+  })
+
+  // ENG-11804: framing the route asks maplibre to fit the pins into the band
+  // the walk sheet leaves, and the library divides by that band. A band of
+  // exactly zero pixels throws "Invalid LngLat object: (NaN, NaN)" out of the
+  // fit, and the walk never frames its route. The phone on the alert had a
+  // sheet tall enough to leave the 80px margins a band in the teens.
+  describe('the walk route fit', () => {
+    const routePin = (lat: number, lng: number, stopId: number): RoutePin => ({
+      stopId,
+      seq: stopId,
+      lat,
+      lng,
+      status: 'unknown',
+      knockable: true,
+    })
+
+    const STOPS = [routePin(41.92, -87.66, 1), routePin(41.94, -87.64, 2)]
+
+    const setCanvasHeight = (value: number) =>
+      Object.defineProperty(gl.map.getCanvas(), 'clientHeight', {
+        value,
+        configurable: true,
+      })
+
+    // No pack, the way a volunteer's walk mounts this canvas: with nothing to
+    // frame at the district scale, every fitBounds call below is the route's.
+    const renderWalk = (routeFrameBottomPx?: number) =>
+      render(
+        <VoterMapCanvas
+          {...baseProps}
+          pack={null}
+          filterResult={null}
+          routePins={STOPS}
+          routeFrameBottomPx={routeFrameBottomPx}
+          onPolygonChange={vi.fn()}
+          onDrawPointCount={vi.fn()}
+        />,
+      )
+
+    const routePadding = () =>
+      (
+        gl.map.fitBounds.mock.calls.at(-1) as
+          | [unknown, { padding: Record<string, number> }]
+          | undefined
+      )?.[1].padding
+
+    it('frames the pins into the band above the sheet', () => {
+      setCanvasHeight(800)
+      renderWalk(240)
+
+      expect(gl.map.fitBounds.mock.calls.at(-1)?.[0]).toEqual([
+        [-87.66, 41.92],
+        [-87.64, 41.94],
+      ])
+      // The sheet is persistent camera padding (setPadding), so the fit only
+      // adds its own breathing room — the design's 80px on every side while
+      // the band can afford it.
+      expect(routePadding()).toEqual({
+        top: 80,
+        bottom: 80,
+        left: 80,
+        right: 80,
+      })
+      expect(reportClientInterruption).not.toHaveBeenCalled()
+    })
+
+    it('shrinks the margins rather than the band when the sheet leaves little', () => {
+      // 400px of canvas, a 300px sheet and its 16px clearance leave 84px for
+      // both margins and the band. 80px of margin each side would leave 76px
+      // of band; the floor wins, and the fit still happens.
+      setCanvasHeight(400)
+      renderWalk(300)
+
+      const padding = routePadding()
+      expect(gl.map.fitBounds.mock.calls.at(-1)?.[0]).toEqual([
+        [-87.66, 41.92],
+        [-87.64, 41.94],
+      ])
+      expect(padding?.top).toBe(30)
+      expect(
+        400 - 300 - 16 - (padding?.top ?? 0) - (padding?.bottom ?? 0),
+      ).toBe(24)
+      // The two heights the analysis could not measure are the point of the log.
+      expect(reportClientInterruption).toHaveBeenCalledWith(
+        'door knocking route fit guard',
+        {
+          canvasHeight: 400,
+          sheetHeight: 300,
+          routeStops: 2,
+          nonFinitePins: 0,
+          band: 24,
+        },
+      )
+    })
+
+    it('skips the fit, without throwing, when the sheet covers the canvas', () => {
+      setCanvasHeight(300)
+      const { rerender } = renderWalk(300)
+
+      expect(gl.map.fitBounds).not.toHaveBeenCalled()
+      expect(reportClientInterruption).toHaveBeenCalledTimes(1)
+
+      // Once per session: the next snap on the same device says nothing more.
+      rerender(
+        <VoterMapCanvas
+          {...baseProps}
+          pack={null}
+          filterResult={null}
+          routePins={STOPS}
+          routeFrameBottomPx={310}
+          onPolygonChange={vi.fn()}
+          onDrawPointCount={vi.fn()}
+        />,
+      )
+      expect(gl.map.fitBounds).not.toHaveBeenCalled()
+      expect(reportClientInterruption).toHaveBeenCalledTimes(1)
+    })
+
+    it('drops a pin with no real coordinate and frames the rest', () => {
+      setCanvasHeight(800)
+      render(
+        <VoterMapCanvas
+          {...baseProps}
+          pack={null}
+          filterResult={null}
+          routePins={[STOPS[0]!, routePin(Number.NaN, -87.65, 2), STOPS[1]!]}
+          routeFrameBottomPx={240}
+          onPolygonChange={vi.fn()}
+          onDrawPointCount={vi.fn()}
+        />,
+      )
+
+      // The box is the two real pins, not a NaN corner that the library would
+      // turn into an unfittable camera.
+      expect(gl.map.fitBounds.mock.calls.at(-1)?.[0]).toEqual([
+        [-87.66, 41.92],
+        [-87.64, 41.94],
+      ])
+      expect(reportClientInterruption).toHaveBeenCalledWith(
+        'door knocking route fit guard',
+        expect.objectContaining({ routeStops: 3, nonFinitePins: 1 }),
+      )
+    })
   })
 
   // The cluster is ours, not maplibre's. Its third button is a location toggle
