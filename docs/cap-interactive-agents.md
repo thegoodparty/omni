@@ -417,9 +417,8 @@ This is the one seam between the two halves of CAP, and it is **one-directional 
 read-only**: interactive chats **read** the artifacts background agents **produce**.
 
 - **Briefing chat** reads `MeetingBriefing.artifact` through `briefingContext.service.ts`.
-  Rows that store only file coordinates use `briefingArtifactCache.service.ts`
-  (50 entries, 15-minute TTL, 1 MB cap). The prompt embeds the briefing and
-  `briefingArtifactsProvider.ts` exposes supporting documents via `get_artifacts`.
+  The prompt embeds that JSON as text, and `briefingArtifactsProvider.ts` exposes
+  supporting documents via `get_artifacts`.
 - **Chief of Staff** reads `MeetingBriefing.artifact` from Postgres via
   `chiefOfStaffBriefings.service.ts`, exposed as `list_briefings`/`get_briefing`. `briefingSanitizer.ts` enforces a strict field
   allowlist so internal scaffolding (run metadata, raw research, `hs_`/`l2_` column

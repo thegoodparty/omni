@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common'
 import { describe, expect, it, vi } from 'vitest'
 import { ExperimentRunStatus } from '../../generated/prisma'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -60,13 +61,6 @@ const seedBriefing = async (
   })
 }
 
-const mockS3 = (responses: Record<string, string | undefined>) => {
-  const s3 = service.app.get(S3Service)
-  vi.spyOn(s3, 'getFile').mockImplementation(
-    async (_bucket, key) => responses[key],
-  )
-}
-
 const validArtifact = {
   briefing_type: 'city_council_meeting',
   meeting_date: '2026-06-08',
@@ -117,53 +111,36 @@ describe('GET /v1/briefings/:uuid', () => {
     expect(result.status).toBe(404)
   })
 
-  it('returns 404 when the briefing row exists but the S3 artifact is missing', async () => {
-    const orgSlug = 'eo-pdf-missing-s3'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'missing.json',
-    })
-    mockS3({ 'missing.json': undefined })
+  it.each([
+    ['absent', null],
+    ['an array', []],
+    ['missing required fields', { meeting_name: 'City Council' }],
+  ])(
+    'returns 404 when the stored artifact is %s despite S3 pointers',
+    async (_, artifact) => {
+      const orgSlug = 'eo-pdf-invalid-stored-artifact'
+      const eo = await seedElectedOffice(orgSlug)
+      const seeded = await seedBriefing(eo.id, orgSlug, {
+        meetingDate: '2026-06-08',
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'legacy.json',
+      })
+      if (artifact !== null) {
+        await service.prisma.$executeRaw`
+        UPDATE meeting_briefing SET artifact = ${JSON.stringify(artifact)}::jsonb
+        WHERE id = ${seeded.id}
+      `
+      }
+      const getFile = vi
+        .spyOn(service.app.get(S3Service), 'getFile')
+        .mockResolvedValue(JSON.stringify(validArtifact))
 
-    const result = await service.client.get(`/v1/briefings/${seeded.id}`)
-    expect(result.status).toBe(404)
-  })
+      const result = await service.client.get(`/v1/briefings/${seeded.id}`)
 
-  it('returns 404 when the S3 artifact JSON is malformed', async () => {
-    const orgSlug = 'eo-pdf-bad-json'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'bad.json',
-    })
-    mockS3({ 'bad.json': '{ not valid json' })
-
-    const result = await service.client.get(`/v1/briefings/${seeded.id}`)
-    // We deliberately surface 404 (not 500) for malformed artifacts so an
-    // attacker can't distinguish "unknown UUID" from "known UUID with
-    // corrupt artifact" by status code. The renderer never runs.
-    expect(result.status).toBe(404)
-  })
-
-  it('returns 404 when the artifact fails the Zod schema', async () => {
-    const orgSlug = 'eo-pdf-bad-shape'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'bad-shape.json',
-    })
-    // Missing required `executive_summary` + `items`.
-    mockS3({
-      'bad-shape.json': JSON.stringify({ meeting_name: 'City Council' }),
-    })
-
-    const result = await service.client.get(`/v1/briefings/${seeded.id}`)
-    expect(result.status).toBe(404)
-  })
+      expect(result.status).toBe(HttpStatus.NOT_FOUND)
+      expect(getFile).not.toHaveBeenCalled()
+    },
+  )
 
   it('renders a native row from its JSONB artifact with both S3 pointers null', async () => {
     const orgSlug = 'eo-pdf-native-row'
@@ -187,39 +164,28 @@ describe('GET /v1/briefings/:uuid', () => {
     expect(getFile).not.toHaveBeenCalled()
   })
 
-  it('returns 404 for a row with neither an artifact nor pointers', async () => {
-    const orgSlug = 'eo-pdf-no-artifact'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: null,
-      artifactKey: null,
-    })
-
-    const result = await service.client.get(`/v1/briefings/${seeded.id}`)
-    expect(result.status).toBe(404)
-  })
-
-  it('returns a PDF buffer with proper Content-Type on the happy path', async () => {
+  it('serves a PDF without auth using the stored artifact of a pointer row', async () => {
     const orgSlug = 'eo-pdf-success'
     const eo = await seedElectedOffice(orgSlug)
     const seeded = await seedBriefing(eo.id, orgSlug, {
       meetingDate: '2026-06-08',
       artifactBucket: 'briefing-bucket',
       artifactKey: 'good.json',
+      artifact: validArtifact,
     })
-    mockS3({ 'good.json': JSON.stringify(validArtifact) })
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
 
-    const result = await service.client.get(`/v1/briefings/${seeded.id}`, {
-      responseType: 'arraybuffer',
-    })
+    const result = await fetch(
+      new URL(`/v1/briefings/${seeded.id}`, service.client.defaults.baseURL),
+    )
 
-    expect(result.status).toBe(200)
-    expect(result.headers['content-type']).toContain('application/pdf')
+    expect(result.status).toBe(HttpStatus.OK)
+    expect(result.headers.get('content-type')).toContain('application/pdf')
+    expect(getFile).not.toHaveBeenCalled()
 
     // PDF magic bytes — confirms the renderer produced something pdfkit
     // would call a valid PDF, not just an empty StreamableFile.
-    const buf = Buffer.from(result.data as ArrayBuffer)
+    const buf = Buffer.from(await result.arrayBuffer())
     expect(buf.slice(0, 4).toString('latin1')).toBe('%PDF')
     // And it's not trivially small — a real briefing renders hundreds of KB.
     expect(buf.length).toBeGreaterThan(5_000)
@@ -235,8 +201,8 @@ describe('GET /v1/briefings/:uuid', () => {
       meetingDate: '2026-06-08',
       artifactBucket: 'briefing-bucket',
       artifactKey: 'qr.json',
+      artifact: validArtifact,
     })
-    mockS3({ 'qr.json': JSON.stringify(validArtifact) })
     const renderSpy = vi.spyOn(
       service.app.get(BriefingPdfService),
       'renderById',
@@ -258,8 +224,8 @@ describe('GET /v1/briefings/:uuid', () => {
       meetingDate: '2026-06-08',
       artifactBucket: 'briefing-bucket',
       artifactKey: 'good2.json',
+      artifact: validArtifact,
     })
-    mockS3({ 'good2.json': JSON.stringify(validArtifact) })
 
     const result = await service.client.get(`/v1/briefings/${seeded.id}`, {
       responseType: 'arraybuffer',

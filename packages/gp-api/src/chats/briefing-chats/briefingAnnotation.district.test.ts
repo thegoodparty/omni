@@ -5,12 +5,8 @@ import {
 } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
-import { PrismaService } from '@/prisma/prisma.service'
-import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { useTestService } from '@/test-service'
-import type { S3Service } from '@/vendors/aws/services/s3.service'
 import { BriefingAnnotationHandler } from './briefingAnnotation.handler'
-import { BriefingArtifactCacheService } from './services/briefingArtifactCache.service'
 import { BriefingContextService } from './services/briefingContext.service'
 import type { BriefingNotesService } from './services/briefingNotes.service'
 
@@ -19,21 +15,6 @@ import type { BriefingNotesService } from './services/briefingNotes.service'
 // office, never to whichever of the user's offices a lookup happens to return.
 
 const service = useTestService()
-
-// Wire a Prisma-backed service the way the module would, without the module.
-const withPrisma = <T extends { onModuleInit(): void }>(svc: T): T => {
-  const prisma = service.app.get(PrismaService)
-  Object.defineProperty(svc, '_prisma', {
-    get: () => prisma,
-    configurable: true,
-  })
-  Object.defineProperty(svc, 'logger', {
-    get: () => createMockLogger(),
-    configurable: true,
-  })
-  svc.onModuleInit()
-  return svc
-}
 
 interface OfficeSpec {
   positionId: string
@@ -63,8 +44,7 @@ const seedBriefingChat = async (userId: number, spec: OfficeSpec) => {
     data: {
       electedOfficeId: electedOffice.id,
       experimentRunId: run.runId,
-      artifactBucket: 'briefings-bucket',
-      artifactKey: `${org.slug}/briefing.md`,
+      artifact: { meeting_name: 'City Council' },
       meetingDate: new Date('2026-06-01T00:00:00Z'),
       meetingTime: '18:00',
       meetingTimezone: 'America/New_York',
@@ -110,14 +90,7 @@ describe('BriefingAnnotationHandler district scoping (two orgs)', () => {
 
   beforeEach(() => {
     districtBySlug.clear()
-    const s3 = {
-      getFile: vi.fn(() => Promise.resolve('# Briefing\n\nbody')),
-    } as unknown as S3Service
-    const briefingContext = withPrisma(
-      new BriefingContextService(
-        new BriefingArtifactCacheService(s3, createMockLogger()),
-      ),
-    )
+    const briefingContext = service.app.get(BriefingContextService)
     const notes = {
       countNotesForUser: vi.fn(() => Promise.resolve(0)),
       loadNotesForChat: vi.fn(() => Promise.resolve([])),
