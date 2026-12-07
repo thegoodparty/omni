@@ -298,9 +298,10 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   // already present (normalized match, mirroring loadRoster) — additive so a
   // manual add never clobbers a discovered roster. partyAffiliation is required
   // and unknown for a manual entry, so it takes the discovery contract's
-  // 'Unknown' sentinel. oppositionPersistedAt is stamped so collect() treats the
-  // roster as real (its "discovered, uncontested -> idle" branch keys on this
-  // marker) rather than re-triggering discovery on the next poll.
+  // 'Unknown' sentinel. Without an existing discovery run or claim, stamp
+  // oppositionPersistedAt so collect() treats the roster as real (its
+  // "discovered, uncontested -> idle" branch keys on this marker) rather than
+  // re-triggering discovery on the next poll.
   private async persistManualOpponents(
     campaignId: number,
     opponents: {
@@ -319,7 +320,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       if (
         !plan.oppositionPersistedAt &&
         !plan.oppositionRunId &&
-        plan.oppositionCandidateCount === null
+        plan.oppositionCandidateCount === null &&
+        !plan.oppositionRegenerationClaimedAt
       ) {
         await tx.campaignStrategy.update({
           where: { id: plan.id },
@@ -754,10 +756,12 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     })
 
     const roster = await this.loadRoster(campaign.id)
+    const lastCollectedAt = this.lastCollectedAt(rows)
     const collectionStatus = await this.collectionStatus(
       campaign.id,
       campaign.organizationSlug,
       roster.size > 0,
+      lastCollectedAt,
     )
 
     return {
@@ -767,7 +771,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
         await this.loadSummaries(campaign.id),
         collectionStatus,
       ),
-      lastCollectedAt: this.lastCollectedAt(rows),
+      lastCollectedAt,
       collectionStatus,
       fieldAnalysis: await this.loadFieldAnalysis(campaign.id),
       standoutActions: await this.loadStandoutActions(campaign.id),
@@ -1070,6 +1074,7 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     campaignId: number,
     organizationSlug: string,
     hasRoster: boolean,
+    lastCollectedAt: Date | null,
   ): Promise<RaceOpponentCollectionStatus> {
     const [run, retired] = await Promise.all([
       latestChainRun(this.client, RACE_OPPONENT_COLLECTION, organizationSlug),
@@ -1082,6 +1087,27 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       retired.collectionStartedAt &&
       (!run || !isAfter(run.createdAt, retired.collectionStartedAt))
     ) {
+      // PMF could finish collection but chain the summary on the native
+      // engine. Empty collections leave older rows in place, so only await
+      // a summary dispatched after rows from this collection cycle landed.
+      if (
+        retired.collectionStatus === RaceOpponentRetiredStatus.completed &&
+        lastCollectedAt &&
+        !isBefore(lastCollectedAt, retired.collectionStartedAt)
+      ) {
+        const summary = await latestChainRun(
+          this.client,
+          RACE_OPPONENT_SUMMARY,
+          organizationSlug,
+        )
+        if (
+          summary?.status === 'in_flight' &&
+          isAfter(summary.createdAt, retired.collectionStartedAt) &&
+          !isBefore(summary.createdAt, lastCollectedAt)
+        ) {
+          return 'running'
+        }
+      }
       return retired.collectionStatus
     }
 
