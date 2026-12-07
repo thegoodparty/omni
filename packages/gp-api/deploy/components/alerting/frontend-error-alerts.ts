@@ -70,9 +70,9 @@ export const NETWORK_FAILURE_MESSAGES =
  *   The chunk-load failure that names a chunk which no longer exists says so
  *   in its MESSAGE, and a line filter reads the message as readily as a frame,
  *   which is why the chunk shape is a path and not a frame position;
- * - a React hydration mismatch (the #418/#419 and #421–#425 family). It is
- *   ours, it frames only in react-dom, and its message is the only place this
- *   pattern can see it.
+ * - a React render error React throws itself, which it names by a minified
+ *   code in the MESSAGE. It is ours, it frames only in react-dom, and its
+ *   message is the only place this pattern can see it.
  *
  * THIS IS A POSITIVE FILTER, and that is the point. A rule can carry a list
  * of things that are not ours — an extension scheme, a fetch wording, a tag
@@ -110,9 +110,9 @@ export const NETWORK_FAILURE_MESSAGES =
  * (ENG-11620, ce283335f9, whose own commit message already says the frame test
  * is "necessary and not sufficient") and the ofetch wrapper (ENG-11636, #3787).
  * A fourth message would have kept the same defect, so the test now names the
- * source roots we compile into the bundle: the six directories of gp-webapp,
- * and the styleguide package it transpiles from source. Which `node_modules`
- * the frame sits in decides the shape of the fix: hoisted dependency frames
+ * source roots we compile into the bundle: the directories of gp-webapp that
+ * exist today, and the styleguide package it transpiles from source. Which
+ * `node_modules` the frame sits in decides the shape of the fix: hoisted dependency frames
  * read `[project]/node_modules/…`, and Next's compiled react-dom frames read
  * `packages/gp-webapp/node_modules/next/…`, so a bare `packages/gp-webapp/`
  * prefix would count a dependency's throw as ours again.
@@ -124,6 +124,20 @@ export const NETWORK_FAILURE_MESSAGES =
  * table frames there and nowhere in gp-webapp. Unnamed, it was dropped with
  * the dependencies: no line in the prod stream carried such a frame in the 14
  * days measured below, so naming it moves no count.
+ *
+ * THE REACT ARM IS THE WHOLE MINIFIED-ERROR FAMILY, not the hydration codes it
+ * started as. React throws its invariants from inside react-dom, during a
+ * render pass React itself drove, so the component that caused one never gets
+ * a frame and the code in the message is all a reader has: #418/#419 and
+ * #421–#425 are hydration mismatches, but #31 (an object rendered as a child),
+ * #130 (an undefined element type, i.e. a bad import or export) and #310 (more
+ * hooks on a second render) are defects in our code with exactly that shape.
+ * A hand-picked list of six codes counted the hydration family and dropped the
+ * rest, so a render regression after a deploy would file no ticket; a prefix
+ * for the family cannot miss a code the way a hand-written character class did
+ * (#424 was missing from #42[1235]). What it lets in is a React invariant
+ * tripped inside a dependency's own component, which is still a bug we can fix
+ * by upgrading that dependency, and which the build-wide test counted too.
  *
  * The list cannot be a negative ("anything but node_modules") because RE2 has
  * no lookahead, so it is checked instead: frontend-error-alerts.test.ts walks
@@ -142,9 +156,11 @@ export const NETWORK_FAILURE_MESSAGES =
  *
  * Measured on the prod stream over the 14 days to 2026-12-03: this pattern
  * keeps 10 error groups and 53 lines where the build-wide test kept 12 and 57.
- * The two it removes are exactly the Clerk loader and the ofetch wrapper, and
- * the hydration group survives only because of the codes here, its 28 lines
- * framing inside the package's own tree.
+ * The four lines it removes are exactly the Clerk loader (one) and the ofetch
+ * wrapper's `<no response> Load failed` (three), and the hydration group
+ * survives on the message arm, its 28 lines framing inside the package's own
+ * tree. Widening that arm from the six codes to the whole React family removed
+ * nothing and added nothing: the only React error in the window was #418.
  *
  * RE2 syntax, sent as a raw (backtick) LogQL string below so the backslashes
  * reach Loki as written. It is a line filter, so it searches the whole line
@@ -155,7 +171,7 @@ export const NETWORK_FAILURE_MESSAGES =
 export const OUR_CODE_FRAMES =
   'turbopack:///\\[project\\]/packages/(gp-webapp/(app|pages|helpers|gpApi|styles|types)|styleguide/src)/' +
   '|/_next/static/' +
-  '|Minified React error #41[89]|Minified React error #42[1235]'
+  '|Minified React error #'
 
 /**
  * The DOM's own wording when the node `insertBefore` or `removeChild` is given
@@ -172,10 +188,11 @@ export const OUR_CODE_FRAMES =
  * asked only whether a frame was in the build we shipped; the frame says where
  * the DOM refused, not what made the tree stale.
  *
- * The message filter stays although {@link OUR_CODE_FRAMES} no longer matches a
- * react-dom frame: a portal into a node our own code found in the DOM puts a
- * frame of ours above the throw, and the class is one nobody can close either
- * way.
+ * The message filter stays although the frame arm of {@link OUR_CODE_FRAMES}
+ * no longer matches a react-dom path, and this message is not a React error so
+ * the React arm does not match it either: a portal into a node our own code
+ * found in the DOM puts a frame of ours above the throw, and the class is one
+ * nobody can close either way.
  *
  * On 2026-11-11T05:27:07Z, on /onboarding/office-selection, the cause was
  * Chrome translating the page: `browser_language=ko-KR` on `<html lang="en">`
@@ -231,7 +248,7 @@ const FIND_IT = [
 ].join(' ')
 
 const NOT_COUNTED =
-  'Not counted here: a network failure, an error raised inside a dependency we bundle rather than in our own source, a browser-extension error, and the DOM "is not a child of this node" error, which means a browser feature (auto-translate, an extension, autofill) rewrote the page under React. None of the four is fixed by a change to our code.'
+  'Not counted here: a network failure, an error raised inside a dependency we bundle rather than in our own source (a React render error excepted: React throws those from its own package, and the message says which), a browser-extension error, and the DOM "is not a child of this node" error, which means a browser feature (auto-translate, an extension, autofill) rewrote the page under React. None of them is fixed by a change to our code, and a React render error is.'
 
 export const FRONTEND_ERROR_ALERTS: Alert[] = [
   {

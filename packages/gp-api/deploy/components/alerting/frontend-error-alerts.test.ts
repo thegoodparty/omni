@@ -171,6 +171,18 @@ describe('front-end error noise', () => {
     // tree, and names its code in the message (28 lines in the 14 days to
     // 2026-12-03, the largest group these rules count).
     'Error: Minified React error #418; visit https://react.dev/errors/418 for the full message\n  at throwOnHydrationMismatch (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:2979:14)',
+    // A render invariant is OUR bug and has the same shape: React calls the
+    // component, so the component gets no frame and the code in the message is
+    // the only trace. #31 an object rendered as a child, #130 an undefined
+    // element type (a bad import or export), #310 more hooks on a second
+    // render -- each is a render regression that would otherwise file no
+    // ticket.
+    'Error: Minified React error #31; visit https://react.dev/errors/31?args[]=object%20with%20keys%20%7Bid%2C%20name%7D for the full message or use the non-minified dev environment for full errors and additional helpful warnings.\n  at throwOnInvalidObjectType (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:4251:13)',
+    'Error: Minified React error #130; visit https://react.dev/errors/130?args[]=undefined&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.\n  at Ca (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:5312:9)',
+    'Error: Minified React error #310; visit https://react.dev/errors/310 for the full message or use the non-minified dev environment for full errors and additional helpful warnings.\n  at updateWorkInProgressHook (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:6104:7)',
+    // #424 was the one a hand-written #42[1235] character class missed, so the
+    // family is matched by its prefix instead.
+    'Error: Minified React error #424; visit https://react.dev/errors/424 for the full message or use the non-minified dev environment for full errors and additional helpful warnings.\n  at updateDehydratedSuspenseComponent (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:9455:13)',
   ])('keeps %j, a frame in code we wrote', (frame) => {
     expect(isOurCode(frame)).toBe(true)
   })
@@ -190,8 +202,12 @@ describe('front-end error noise', () => {
     // both frames are dependencies, one nested inside the other.
     'Error: Clerk: Failed to load Clerk JS, failed to load script: https://clerk.goodparty.org/npm/@clerk/clerk-js@6/dist/clerk.browser.js (code="failed_to_load_clerk_js")\n  at e (https://clerk.goodparty.org/npm/@clerk/clerk-js@6/dist/clerk.browser.js:0:0)\n  at ? (turbopack:///[project]/node_modules/@clerk/react/node_modules/@clerk/shared/src/loadClerkJsScript.ts:135:4)\n  at ? (turbopack:///[project]/node_modules/@clerk/react/node_modules/@clerk/shared/src/loadClerkJsScript.ts:172:11)',
     // Next's compiled react-dom sits in the PACKAGE's node_modules, so naming
-    // `packages/gp-webapp/` alone would count it as ours again.
+    // `packages/gp-webapp/` alone would count it as ours again. A react-dom
+    // frame with no React code in the message is still a dependency's own
+    // throw, which is the ENG-11833 shape.
     'at throwOnHydrationMismatch (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:2979:14)',
+    // A message that merely talks about React is not a React invariant.
+    'Error: React error boundary caught a render failure\n  at e (turbopack:///[project]/node_modules/@sentry/react/esm/index.js:1:1)',
   ])('drops %j, no frame in code we wrote', (stack) => {
     expect(isOurCode(stack)).toBe(false)
   })

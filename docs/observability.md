@@ -291,8 +291,14 @@ E2E or QA test user is signed in.
   `turbopack:///[project]/packages/gp-webapp/<source dir>/…` or
   `…/packages/styleguide/src/…` path Faro source-maps our own source to (the
   styleguide is transpiled from source, not built), a frame at
-  `/_next/static/…`, or a React hydration mismatch, which frames in react-dom
-  and names itself in the message.
+  `/_next/static/…`, or a React render error, which React throws from inside
+  react-dom and names by its minified code in the message
+  (`Minified React error #31`, `#130`, `#310`, and the hydration family
+  `#418`/`#419`/`#421`–`#425`). A render invariant is ours although its stack
+  runs entirely through
+  `packages/gp-webapp/node_modules/next/dist/compiled/react-dom/…`: React calls
+  our component, so the component never gets a frame, and the code names the
+  invariant it broke.
 
   The test used to ask only whether a frame was in the bundle we shipped, and
   the bundle contains every dependency, so a library's own throw counted as
