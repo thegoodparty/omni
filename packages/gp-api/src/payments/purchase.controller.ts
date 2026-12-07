@@ -189,6 +189,13 @@ export class PurchaseController {
   // (ENG-11837); only a stored id that is neither empty nor the predecessor
   // this request just expired is a rival, and only then is the swap not
   // retried.
+  //
+  // An empty slot is one of two things, though, and only the campaign says
+  // which: this request's expiry cleanup, or the paid-invoice webhook, which
+  // clears the slot right after it flips `isPro`. In the second case a rival
+  // won the swap and was paid, so retrying would hand the buyer a second
+  // subscription on a campaign that is already Pro. Hence the fresh campaign
+  // read before any retry.
   private async claimCheckoutSessionId(
     userId: number,
     previousCheckoutSessionId: string | null,
@@ -223,6 +230,26 @@ export class PurchaseController {
     ) {
       return false
     }
+
+    // `isPro` is what separates a slot a rival's payment emptied from a slot
+    // this request's own cleanup emptied. The paid-invoice handler commits
+    // the flip before it clears the id, so a true read here always trails a
+    // rival that was charged. Refusing is the caller's false path: it expires
+    // the session just created, which is still payable, and answers 409.
+    let campaign: Campaign | null
+    try {
+      campaign = await this.campaignsService.findActiveByUserId(userId)
+    } catch (error) {
+      // Same fail-closed reason as the id re-read above: a blind retry here
+      // can sell the second subscription this guard exists to prevent.
+      this.logger.error(
+        { error: serializeError(error), userId, checkoutSessionId },
+        'Failed to re-read campaign after a lost checkout swap',
+      )
+      return false
+    }
+    if (campaign?.isPro) return false
+
     return swap(storedSessionId)
   }
 

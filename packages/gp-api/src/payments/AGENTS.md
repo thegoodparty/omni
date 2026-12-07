@@ -187,6 +187,10 @@ each guard exists because a customer was double-billed without it):
 4. 409 `CHECKOUT_IN_PROGRESS` — lost the `compareAndSwapCheckoutSessionId`
    CAS (atomic conditional `jsonb_set` in `UsersService`). All
    `checkoutSessionId` writes go through that CAS; don't add a plain write.
+   The single retry this guard allows on an empty slot re-reads the campaign
+   first: the paid-invoice webhook empties that slot right after it flips
+   `isPro`, so `isPro` is what tells this request's own expiry cleanup from a
+   rival checkout that was just paid (ENG-11837).
 
 ### Unmatched subscription events
 

@@ -379,6 +379,56 @@ describe('PurchaseController', () => {
       )
     })
 
+    it('refuses to retry when the completion webhook emptied the slot by paying a rival', async () => {
+      // A rival wins the swap, is paid, and the paid-invoice handler flips
+      // isPro and THEN clears the slot — so the loser sees the same empty
+      // slot its own predecessor-expiry cleanup would leave. Retrying there
+      // would make its session payable on a campaign that is already Pro,
+      // double-billing the buyer.
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      campaignsService.findActiveByUserId
+        .mockResolvedValueOnce(mockCampaign)
+        .mockResolvedValueOnce({ ...mockCampaign, isPro: true })
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValueOnce(false)
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(1)
+      // The losing session is still payable, so the refusal withdraws it.
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
+    it('refuses to retry when the campaign re-read after the lost swap fails', async () => {
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      campaignsService.findActiveByUserId
+        .mockResolvedValueOnce(mockCampaign)
+        .mockRejectedValueOnce(new Error('db unavailable'))
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValueOnce(false)
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(1)
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
     it('keeps the 409 and withdraws the session when the re-read fails', async () => {
       stripeService.createCheckoutSession.mockResolvedValue({
         redirectUrl,
