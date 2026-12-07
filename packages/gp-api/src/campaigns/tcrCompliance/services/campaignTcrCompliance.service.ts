@@ -70,6 +70,7 @@ import {
   CreateAgenticTcrCompliancePayload,
   CreateTcrCompliancePayload,
 } from '../campaignTcrCompliance.types'
+import type { ComplianceKickoffPayload } from '../schemas/agenticComplianceKickoff.schema'
 import { CampaignsService } from '../../services/campaigns.service'
 import { CampaignWith } from '../../campaigns.types'
 import { CrmCampaignsService } from '../../services/crmCampaigns.service'
@@ -248,14 +249,7 @@ type StaffComplianceRetry =
   | { runId: string }
   | { historicalRun: { createdAt: Date } }
 
-type ComplianceKickoff = {
-  campaignId: number
-  tcrComplianceId: string
-  clerkUserId: string
-  unownedKickoffAt?: number
-}
-
-type PaidComplianceSetupRequest = ComplianceKickoff & {
+type PaidComplianceSetupRequest = ComplianceKickoffPayload & {
   source: 'kickoff'
   jobId?: string
 }
@@ -2406,9 +2400,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
   }
 
-  // The agenticComplianceKickoff job's worker. A throw retries the job.
+  // A throw retries the kickoff or continuation.
   async handleAgenticKickoff(
-    payload: ComplianceKickoff,
+    payload: ComplianceKickoffPayload,
     jobId?: string,
   ): Promise<void> {
     await this.kickoffComplianceSetup({ ...payload, source: 'kickoff', jobId })
@@ -2426,7 +2420,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
     await this.jobs.send(
-      'agenticComplianceKickoff',
+      'agenticComplianceKickoffContinuation',
       {
         campaignId,
         tcrComplianceId,
@@ -2597,9 +2591,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // The agent buys a domain and publishes this campaign's website but can't
     // create one or author missing copy. Legacy-Pro candidates reach this flow
     // without the pre-payment candidate-profile step that builds the site, so
-    // guarantee a publishable site before dispatch. Runs before the claim:
-    // same-campaign kickoffs are serialized by the job's campaign group, and
-    // a failure here retries cleanly with no claim to roll back.
+    // guarantee a publishable site before dispatch. A failure here retries
+    // cleanly with no claim to roll back. Campaign groups are per queue;
+    // the dispatch claim below fences kickoff and continuation overlap.
     await this.websitesService.ensureCompliancePublishableWebsite(
       campaign.user,
       campaign,

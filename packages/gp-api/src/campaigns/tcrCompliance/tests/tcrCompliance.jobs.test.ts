@@ -8,6 +8,7 @@ import {
   addMinutes,
   addSeconds,
   format,
+  getTime,
   subDays,
   subMinutes,
   subSeconds,
@@ -409,18 +410,15 @@ describe('agenticComplianceKickoff', () => {
       }
       const group = String(campaign.id)
       const jobs = service.app.get(JobsService)
-      const send = vi.spyOn(jobs, 'send')
+      const sendJob = jobs.send.bind(jobs)
+      const send = vi.spyOn(jobs, 'send').mockImplementation((...args) => {
+        if (args[0] === 'agenticComplianceKickoffContinuation') {
+          // The continuation can start before the original worker returns.
+          vi.useRealTimers()
+        }
+        return sendJob(...args)
+      })
       const compliance = service.app.get(CampaignTcrComplianceService)
-      const handle = compliance.handleAgenticKickoff.bind(compliance)
-      const kickoff = vi
-        .spyOn(compliance, 'handleAgenticKickoff')
-        .mockImplementationOnce(async (...args) => {
-          try {
-            await handle(...args)
-          } finally {
-            vi.useRealTimers()
-          }
-        })
       const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
       const gate = vi.spyOn(compliance, 'findLiveComplianceSetupRun')
       if (when === 'before commit') {
@@ -444,7 +442,7 @@ describe('agenticComplianceKickoff', () => {
         expect(send).toHaveBeenCalledTimes(2)
         expect(send).toHaveBeenNthCalledWith(
           2,
-          'agenticComplianceKickoff',
+          'agenticComplianceKickoffContinuation',
           data,
           expect.objectContaining({
             group,
@@ -460,7 +458,6 @@ describe('agenticComplianceKickoff', () => {
       } finally {
         vi.useRealTimers()
         gate.mockRestore()
-        kickoff.mockRestore()
         send.mockRestore()
       }
     },
@@ -488,6 +485,7 @@ describe('agenticComplianceKickoff', () => {
         })
       const handle = compliance.handleAgenticKickoff.bind(compliance)
       const delivered = Promise.withResolvers<void>()
+      const continued = Promise.withResolvers<void>()
       const kickoff = vi
         .spyOn(compliance, 'handleAgenticKickoff')
         .mockImplementationOnce(async (...args) => {
@@ -497,6 +495,13 @@ describe('agenticComplianceKickoff', () => {
             await handle(...args)
           } finally {
             delivered.resolve()
+          }
+        })
+        .mockImplementationOnce(async (...args) => {
+          try {
+            await handle(...args)
+          } finally {
+            continued.resolve()
           }
         })
       const auth = vi
@@ -525,19 +530,18 @@ describe('agenticComplianceKickoff', () => {
         if (!staffClaim) throw new Error('Staff did not claim the filing')
 
         const group = String(campaign.id)
-        await service.app.get(JobsService).send(
-          'agenticComplianceKickoff',
-          {
-            campaignId: campaign.id,
-            tcrComplianceId: record.id,
-            clerkUserId: 'test-clerk-owner',
-          },
-          { group },
-        )
+        const jobs = service.app.get(JobsService)
+        const data = {
+          campaignId: campaign.id,
+          tcrComplianceId: record.id,
+          clerkUserId: 'test-clerk-owner',
+        }
+        await jobs.send('agenticComplianceKickoff', data, { group })
         await delivered.promise
+        const peerlySubmissionStartedAt = new Date()
         await service.prisma.tcrCompliance.update({
           where: { id: record.id },
-          data: { peerlySubmissionStartedAt: new Date() },
+          data: { peerlySubmissionStartedAt },
         })
         resumeStaff.resolve()
 
@@ -553,6 +557,28 @@ describe('agenticComplianceKickoff', () => {
           kickoffSentAt,
         })
 
+        const activateDeferred = (startAfter: Date) =>
+          service.prisma.$queryRaw<
+            Array<{ name: string; data: Prisma.JsonValue }>
+          >`
+            UPDATE pgboss.job SET start_after = now()
+            WHERE name IN (
+              'agenticComplianceKickoff', 'agenticComplianceKickoffContinuation'
+            ) AND singleton_key = ${group}
+              AND state = 'created' AND start_after = ${startAfter}
+            RETURNING name, data
+          `
+        const continuation = {
+          name: 'agenticComplianceKickoffContinuation',
+          data: { ...data, unownedKickoffAt: getTime(kickoffSentAt) },
+        }
+        expect(
+          await activateDeferred(addMilliseconds(addMinutes(staffClaim, 5), 1)),
+        ).toEqual([continuation])
+        jobs.wakeWorkersForTest([continuation.name])
+        await continued.promise
+        expect(dispatchRun).not.toHaveBeenCalled()
+
         await service.prisma.campaign.update({
           where: { id: campaign.id },
           data: { isPro },
@@ -561,13 +587,11 @@ describe('agenticComplianceKickoff', () => {
           where: { id: record.id },
           data: { peerlySubmissionStartedAt: null },
         })
-        const startAfter = addMilliseconds(addMinutes(staffClaim, 5), 1)
-        const activated = await service.prisma.$executeRaw`
-          UPDATE pgboss.job SET start_after = now()
-          WHERE name = 'agenticComplianceKickoff' AND singleton_key = ${group}
-            AND state = 'created' AND start_after = ${startAfter}
-        `
-        expect(activated).toBe(1)
+        expect(
+          await activateDeferred(
+            addMilliseconds(addMinutes(peerlySubmissionStartedAt, 5), 1),
+          ),
+        ).toEqual([continuation])
         await service.jobs.settle()
 
         expect(dispatchRun).toHaveBeenCalledTimes(isPro ? 1 : 0)

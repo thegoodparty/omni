@@ -35,6 +35,10 @@ import { OutreachEmailInboundService } from '@/emailOutreach/services/outreachEm
 import { OutreachEmailLifecycleService } from '@/emailOutreach/services/outreachEmailLifecycle.service'
 import { OutreachEmailPrepareService } from '@/emailOutreach/services/outreachEmailPrepare.service'
 import { OutreachEmailSendSweepService } from '@/emailOutreach/services/outreachEmailSendSweep.service'
+import {
+  agenticComplianceKickoffContinuationSchema,
+  agenticComplianceKickoffSchema,
+} from '@/campaigns/tcrCompliance/schemas/agenticComplianceKickoff.schema'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import { CvStatusPollService } from '@/campaigns/tcrCompliance/services/cvStatusPoll.service'
 import { Nightly10DlcReportService } from '@/campaigns/tcrCompliance/services/nightly10DlcReport.service'
@@ -522,15 +526,17 @@ export const JOBS = {
   // Launches the compliance_setup agent for a paid registration. Sent in the
   // transaction that claims kickoffSentAt, grouped by campaign.
   agenticComplianceKickoff: defineJob({
-    schema: z.object({
-      campaignId: z.number().int(),
-      tcrComplianceId: z.cuid(),
-      clerkUserId: z.string().min(1),
-      unownedKickoffAt: z.number().int().optional(),
-    }),
+    schema: agenticComplianceKickoffSchema,
     worker: (job, { get }) =>
       get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     // The candidate just paid and is waiting for their texting setup.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // Compat workers on the initial queue cannot honor deferred claim waits.
+  agenticComplianceKickoffContinuation: defineJob({
+    schema: agenticComplianceKickoffContinuationSchema,
+    worker: (job, { get }) =>
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     alertAfterWaitingMinutes: 15,
   }),
   // Polls one campaign's fresh CV submission now, unpaced: the fresh scan

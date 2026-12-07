@@ -269,7 +269,14 @@ retries within about two minutes, spending the attempt.
 Old and new code run side by side during a deploy, and both work the same
 queues. A payload change must be readable by the previous release: add
 fields as optional, never rename or remove one in the same release that
-starts sending the new shape.
+starts sending the new shape. When correct handling requires the new code,
+use a new queue rather than an optional field on a shared one.
+
+Paid compliance kickoffs keep the original `agenticComplianceKickoff`
+payload. Native workers send all deferred kickoffs to
+`agenticComplianceKickoffContinuation`, which compat workers never consume.
+FIFO groups and keyed dedup are scoped to one queue; both queues rely on
+the same filing claim and row lock to prevent duplicate agent dispatch.
 
 ## Logs
 

@@ -1,4 +1,4 @@
-import { addMinutes, subMinutes } from 'date-fns'
+import { addMinutes, getTime, subMinutes } from 'date-fns'
 import { HttpStatus } from '@nestjs/common'
 import {
   AUTH_PROVIDER_TOKEN,
@@ -373,16 +373,31 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     },
   )
 
-  it('starts exactly one run when two workers handle one kickoff at once', async () => {
+  it('dispatches one run when kickoff and continuation overlap', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
+    if (!record.kickoffSentAt) throw new Error('Kickoff was not stamped')
     const compliance = complianceService()
+    const claim = compliance.claimComplianceSetupDispatch.bind(compliance)
+    const bothReady = Promise.withResolvers<void>()
+    let contenders = 0
+    track(
+      vi.spyOn(compliance, 'claimComplianceSetupDispatch'),
+    ).mockImplementation(async (...args) => {
+      contenders += 1
+      if (contenders === 2) bothReady.resolve()
+      await bothReady.promise
+      return claim(...args)
+    })
 
     // Both deliveries run to completion against the one record. The claim is a
     // committed compare-and-swap, so exactly one of them can win it and the
     // other returns before it dispatches anything.
     await Promise.all([
       compliance.handleAgenticKickoff(kickoff),
-      compliance.handleAgenticKickoff(kickoff),
+      compliance.handleAgenticKickoff({
+        ...kickoff,
+        unownedKickoffAt: getTime(record.kickoffSentAt),
+      }),
     ])
 
     const runs = await service.prisma.agentRun.findMany({

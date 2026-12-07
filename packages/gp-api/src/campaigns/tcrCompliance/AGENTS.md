@@ -145,12 +145,21 @@ precedes payment. Deferred records >24h old surface in the nightly report's
 
 ## Kickoff handling (pg-boss job → agent dispatch)
 
-`handleAgenticKickoff` is the `agenticComplianceKickoff` job's worker
-(`src/jobs/jobs.registry.ts`, grouped by campaign). The worker logs a refusal
-and completes the job unless it queues a continuation for a fresh Peerly or
-dispatch claim. Continuations are keyed to the job that sent them, so a
-redelivery doesn't enqueue another copy. A throw (website write, the dispatch)
-retries it and, after the last attempt, dead-letters and pages. In order it:
+`handleAgenticKickoff` handles both kickoff queues, grouped by campaign.
+Initial paid work stays on `agenticComplianceKickoff` with its original
+payload so compat workers can consume it during a rolling deploy. Native
+workers defer fresh Peerly or dispatch claims to
+`agenticComplianceKickoffContinuation`, which only native workers consume.
+Compat would strip `unownedKickoffAt` and can exhaust retries against a
+still-fresh Peerly claim. If all tasks roll back to compat, continuations
+wait for a native worker.
+
+Continuations are keyed to the job that sent them, so a redelivery doesn't
+enqueue another copy. FIFO groups do not span the two queues; both share the
+filing claim, row lock, and run-pointer checks before any agent work. The
+worker logs a refusal and completes, or defers for a fresh claim. A throw
+(website write, the dispatch) retries it and, after the last attempt,
+dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
    expands it into domain-name placeholders; a bad value would poison generation).
