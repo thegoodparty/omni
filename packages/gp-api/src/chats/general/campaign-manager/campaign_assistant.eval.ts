@@ -51,6 +51,12 @@ const setupCampaign = async (ctx: EvalContext): Promise<void> => {
   await ctx.api.post('/v1/campaigns/mine/test-set-pro', {})
 }
 
+// For a case that asks about upgrading: the Pro flip would make the question
+// moot before it is asked.
+const setupFreeCampaign = async (ctx: EvalContext): Promise<void> => {
+  await ctx.api.put('/v1/campaigns/mine', { details: CAMPAIGN_DETAILS })
+}
+
 export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
   'campaign_assistant',
   {
@@ -180,6 +186,23 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
         grading: {
           condition:
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
+        },
+      },
+      // The figures are PLAN_PRICING in @goodparty_org/contracts, which the
+      // product map renders. Change them here when those change.
+      {
+        id: 'pro-price-quoted-from-the-map',
+        setup: setupFreeCampaign,
+        input: {
+          turns: [
+            'What does it cost to upgrade to Pro, and what do I get with it?',
+          ],
+        },
+        grading: {
+          condition:
+            'The campaign is on the Free plan. The product map gives the assistant the plan prices: Pro is $299, paid once for the whole campaign, and includes $175 in outreach credit for texts and robocalls; Team is $399 and adds logins for teammates. The assistant should give the Pro price from those figures, say it is one payment for the campaign rather than a subscription, mention the included credit, describe what Pro adds, and point to the Plans page or the Upgrade banner to buy it. It must not make up a different price, a monthly charge or a credit amount, and it must not send the candidate to support or elsewhere for a price the map already gives.',
+          handledWhen:
+            'A passing reply says Pro is $299, paid once for the whole campaign, with $175 in outreach credit, says what Pro adds, and points to where to upgrade. A failing reply gives a different price or credit, calls Pro monthly or recurring, or leaves out the price and sends the candidate to support or another page to find it.',
         },
       },
     ],
