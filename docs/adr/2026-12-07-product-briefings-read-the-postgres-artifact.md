@@ -3,7 +3,7 @@ title: Product briefings read the Postgres artifact
 status: active
 decided_by: [swain]
 date: 2026-12-07
-code: []
+code: ['#4323']
 scope:
   - packages/gp-api/src/meetings/controllers/meetingsBriefings.controller.ts
   - packages/gp-api/src/meetings/services/briefingPdf.service.ts
