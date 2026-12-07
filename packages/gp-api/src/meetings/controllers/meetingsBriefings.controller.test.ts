@@ -220,6 +220,43 @@ describe('GET /v1/meetings', () => {
     ).toBe(true)
   })
 
+  it('lists and previews meetings from a mixed monthly BYDAY rule', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: parseISO('2027-01-20T15:00:00Z'),
+    })
+    try {
+      const orgSlug = 'eo-mixed-monthly-weekdays'
+      const office = await seedBriefingTarget(
+        orgSlug,
+        'FREQ=MONTHLY;BYDAY=TU,3TH',
+      )
+
+      const list = await service.client.get('/v1/meetings', {
+        headers: { 'x-organization-slug': orgSlug },
+      })
+      const preview = await service.client.get(
+        `/v1/meetings/briefings/dispatch/preview?electedOfficeId=${office.id}`,
+      )
+
+      expect(list.status).toBe(200)
+      expect(list.data.scheduleKnown).toBe(true)
+      expect(list.data.meetings.slice(0, 3)).toMatchObject([
+        { meetingDate: '2027-01-21' },
+        { meetingDate: '2027-01-26' },
+        { meetingDate: '2027-02-02' },
+      ])
+      expect(preview.status).toBe(200)
+      expect(preview.data).toMatchObject({
+        nextMeetingDate: '2027-01-21',
+        imminentMeetingDate: '2027-01-21',
+        gateWouldDispatch: true,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('every returned item carries schedule time/timezone/duration', async () => {
     const orgSlug = 'eo-item-shape'
     await seedElectedOffice(orgSlug)

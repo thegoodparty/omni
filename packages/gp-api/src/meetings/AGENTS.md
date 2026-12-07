@@ -42,6 +42,8 @@ Enums:
 
 `StoredMeetingScheduleSchema` tolerates extra legacy fields, but a usable `found` artifact needs an RRULE that produces at least one occurrence, a valid `HH:mm` time and a recognized timezone. An RRULE interval or count must be a positive integer when specified. `not_found` is also a usable answer. Both completion paths skip unusable artifacts without replacing the row. The deploy backfill checks completed runs on both engines from newest to oldest and can repair an unusable product row from an older valid run, provided the row hasn't changed while it reads artifacts. The list prefers usable schedules but still treats a recognizable `found` result as known if none can project dates. New agent output is still held to `MeetingScheduleOutputSchema`.
 
+Usability checks, the list and briefing windows share `util/meetingRecurrence.util.ts`. A monthly rule consisting of `FREQ` and `BYDAY` can mix plain weekdays and ordinal weekdays: `TU,3TH` means every Tuesday and the third Thursday. The parser unions the two groups because `rrule` intersects them. Rules with other parts such as `COUNT` or `BYSETPOS` are passed to `rrule` intact, so limits are not applied separately to each group.
+
 ## End-to-end flow
 
 ```
