@@ -19,6 +19,7 @@ describe('usePlan', () => {
       heldPlan: 'free',
       isPaid: false,
       onSubscription: false,
+      onOneTimePlan: false,
       planEndsAt: null,
       creditCents: 0,
     })
@@ -98,6 +99,27 @@ describe('usePlan', () => {
         details: subscriptionId,
       }).onSubscription,
     ).toBe(true)
+  })
+
+  it('reads onOneTimePlan the way gp-api reads holdsOneTimePlan', () => {
+    expect(
+      planFor({ plan: 'pro', isPro: true, planPricingModel: 'one_time' })
+        .onOneTimePlan,
+    ).toBe(true)
+    // An ended plan is not held any more.
+    expect(
+      planFor({
+        plan: 'pro',
+        isPro: true,
+        planPricingModel: 'one_time',
+        planEndedAt: '2026-11-01T00:00:00.000Z',
+      }).onOneTimePlan,
+    ).toBe(false)
+    expect(
+      planFor({ plan: 'pro', isPro: true, planPricingModel: 'subscription' })
+        .onOneTimePlan,
+    ).toBe(false)
+    expect(planFor({ plan: 'free', isPro: false }).onOneTimePlan).toBe(false)
   })
 
   it('reads heldPlan from the plan columns the way gp-api prices a purchase', () => {

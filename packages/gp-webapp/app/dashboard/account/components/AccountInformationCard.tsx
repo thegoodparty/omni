@@ -112,7 +112,7 @@ export const AccountInformationCard = ({
         )}
       </div>
 
-      {isPro && !!subscriptionCancelAt && (
+      {isPro && onSubscription && !!subscriptionCancelAt && (
         <SubscriptionPendingCancellationAlert
           subscriptionCancelAt={subscriptionCancelAt}
         />

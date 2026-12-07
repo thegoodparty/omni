@@ -918,6 +918,12 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       {
         details: {
           subscriptionId: null,
+          // `cancel_at` is a property of a subscription that no longer exists.
+          // Left behind, it re-surfaces on the account page as a pending
+          // cancellation as soon as the campaign holds Pro again (the one-time
+          // plan bought after a support cancellation, for one). `canceled_at`
+          // stays: `campaignWasEverPro` reads it.
+          subscriptionCancelAt: null,
         },
       },
       false,
