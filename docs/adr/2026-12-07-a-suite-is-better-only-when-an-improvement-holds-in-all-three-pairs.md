@@ -3,7 +3,7 @@ title: A suite is BETTER only when an improvement holds in all three pairs
 status: active
 decided_by: [dealvz]
 date: 2026-12-07
-code: ['#TBD']
+code: ['#4321']
 scope:
   - packages/judge/src/stats.ts
   - packages/judge/src/reporter.ts
