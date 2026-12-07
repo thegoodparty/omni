@@ -138,27 +138,89 @@ export const PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES = 6 * 60
 // The agentic compliance agent's name, which is also the id its runs carried
 // before the migration.
 const COMPLIANCE_SETUP_EXPERIMENT_TYPE = 'compliance_setup'
-const UNRESOLVED_FILING_STATUSES: TcrComplianceStatus[] = [
-  TcrComplianceStatus.rejected,
-  TcrComplianceStatus.error,
-]
+
+const COMPLIANCE_DISPATCH_ELIGIBILITY = {
+  campaign: { isPro: true },
+  status: TcrComplianceStatus.submitted,
+  peerlyIdentityId: null,
+  internalTestingAt: null,
+  OR: [
+    { cvValidationFailedAt: null },
+    { cvValidationOverriddenAt: { not: null } },
+  ],
+} satisfies Prisma.TcrComplianceWhereInput
+
+const noFreshPeerlySubmission = (): Prisma.TcrComplianceWhereInput => ({
+  OR: [
+    { peerlySubmissionStartedAt: null },
+    {
+      peerlySubmissionStartedAt: {
+        lt: subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+      },
+    },
+  ],
+})
+
+const kickoffQueueEligibility = (): Prisma.TcrComplianceWhereInput => ({
+  ...COMPLIANCE_DISPATCH_ELIGIBILITY,
+  kickoffSentAt: null,
+  AND: [
+    noFreshPeerlySubmission(),
+    {
+      OR: [
+        { agenticDispatchAttemptedAt: null },
+        {
+          agenticDispatchAttemptedAt: {
+            lt: subMinutes(new Date(), AGENTIC_DISPATCH_CLAIM_TTL_MINUTES),
+          },
+        },
+      ],
+    },
+  ],
+})
 
 const complianceDispatchRefusal = (
   campaign: Campaign,
   record: TcrCompliance,
-  allowOwnRejection = false,
-) =>
-  !campaign.isPro
-    ? 'This campaign is not Pro. Complete payment before starting compliance.'
-    : !allowOwnRejection &&
-        record.status !== null &&
-        UNRESOLVED_FILING_STATUSES.includes(record.status)
-      ? 'This campaign has an unresolved CampaignVerify rejection or filing ' +
-        'error. Correct the data and follow recover-rejected-10dlc-compliance ' +
-        'before retrying.'
-      : record.internalTestingAt
-        ? 'Internal testing filings do not start compliance runs.'
-        : null
+  allowOwnOutcome = false,
+) => {
+  if (!campaign.isPro) {
+    return 'This campaign is not Pro. Complete payment before starting compliance.'
+  }
+  if (record.internalTestingAt) {
+    return 'Internal testing filings do not start compliance runs.'
+  }
+  if (allowOwnOutcome) return null
+  if (
+    record.status === TcrComplianceStatus.rejected ||
+    record.status === TcrComplianceStatus.error
+  ) {
+    return (
+      'This campaign has an unresolved CampaignVerify rejection or filing ' +
+      'error. Correct the data and follow recover-rejected-10dlc-compliance ' +
+      'before retrying.'
+    )
+  }
+  if (
+    record.status !== TcrComplianceStatus.submitted ||
+    record.peerlyIdentityId !== null
+  ) {
+    return 'This filing is no longer awaiting submission. Check its 10DLC status.'
+  }
+  if (record.cvValidationFailedAt && !record.cvValidationOverriddenAt) {
+    return 'Correct the filing link or override the validation hold before retrying.'
+  }
+  if (
+    record.peerlySubmissionStartedAt &&
+    !isAfter(
+      subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+      record.peerlySubmissionStartedAt,
+    )
+  ) {
+    return PEERLY_SUBMISSION_IN_PROGRESS
+  }
+  return null
+}
 
 // One run's status, flattened into the four questions this service asks of a
 // run.
@@ -253,15 +315,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     const cutoff = subMinutes(new Date(), AGENTIC_KICKOFF_STALENESS_MINUTES)
     const stranded = await this.model.findMany({
       where: {
-        status: TcrComplianceStatus.submitted,
-        peerlyIdentityId: null,
-        kickoffSentAt: null,
-        internalTestingAt: null,
-        createdAt: { lt: cutoff },
         // Pre-payment submissions intentionally sit with
         // kickoffSentAt null until payment; only sweep campaigns that are
         // already Pro so the agent never runs before the candidate pays.
-        campaign: { isPro: true },
+        ...kickoffQueueEligibility(),
+        createdAt: { lt: cutoff },
       },
       include: {
         campaign: {
@@ -345,7 +403,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     for (const { record, clerkUserId } of dispatchable) {
       await this.client.$transaction(async (tx) => {
         const claim = await tx.tcrCompliance.updateMany({
-          where: { id: record.id, kickoffSentAt: null },
+          where: { ...kickoffQueueEligibility(), id: record.id },
           data: { kickoffSentAt: new Date() },
         })
         if (claim.count === 0) return
@@ -1018,7 +1076,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       id: input.tcrComplianceId,
       campaignId: input.campaignId,
       agenticRunId: runId,
-      campaign: { isPro: false },
       kickoffSentAt: { not: null },
     })
   }
@@ -2127,16 +2184,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   // now Pro.
   async enqueueAgenticKickoffIfNeeded(campaignId: number) {
     const record = await this.fetchByCampaignId(campaignId)
-    if (!record || record.internalTestingAt) {
-      return
-    }
+    if (!record) return
 
     const campaign = await this.campaignsService.findUnique({
       where: { id: campaignId },
       include: { user: true },
     })
     const clerkUserId = campaign?.user?.clerkId
-    if (!clerkUserId) {
+    if (!campaign || !clerkUserId) {
       this.logger.error(
         { campaignId, tcrComplianceId: record.id },
         '[TCR Compliance] Cannot enqueue agentic kickoff: ' +
@@ -2144,15 +2199,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       )
       return
     }
+    if (complianceDispatchRefusal(campaign, record)) return
 
     if (
-      campaign &&
-      (await this.isPastSmsCutoff({
+      await this.isPastSmsCutoff({
         userId: campaign.userId,
         campaign,
         tcrCompliance: record,
         path: 'kickoff',
-      }))
+      })
     ) {
       return
     }
@@ -2282,7 +2337,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // failed send leaves it null for the stranded-kickoff sweep.
     await this.client.$transaction(async (tx) => {
       const claim = await tx.tcrCompliance.updateMany({
-        where: { id: record.id, kickoffSentAt: null },
+        where: { ...kickoffQueueEligibility(), id: record.id },
         data: { kickoffSentAt: new Date() },
       })
       if (claim.count === 0) {
@@ -2354,7 +2409,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           id: tcrComplianceId,
           agenticRunId: null,
           agenticDispatchAttemptedAt: record.agenticDispatchAttemptedAt,
-          campaign: { isPro: false },
           kickoffSentAt: record.kickoffSentAt,
         })
       }
@@ -2797,29 +2851,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             'Only failed runs can be retried.',
         )
       }
-      if (
-        record.peerlyIdentityId ||
-        record.status !== TcrComplianceStatus.submitted
-      ) {
-        throw new ConflictException(
-          'This filing is no longer awaiting submission. Check its 10DLC status.',
-        )
-      }
-      if (
-        record.peerlySubmissionStartedAt &&
-        !isAfter(
-          subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
-          record.peerlySubmissionStartedAt,
-        )
-      ) {
-        throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
-      }
-      if (record.cvValidationFailedAt && !record.cvValidationOverriddenAt) {
-        throw new ConflictException(
-          'Correct the filing link or override the validation hold ' +
-            'before retrying.',
-        )
-      }
       const smsWindow = smsComplianceWindow({
         electionDate,
         tcrCompliance: record,
@@ -2868,6 +2899,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         status: TcrComplianceStatus.submitted,
         peerlyIdentityId: null,
         internalTestingAt: null,
+        campaign: { isPro: false },
       },
       data: { kickoffSentAt: null },
     })
@@ -2919,49 +2951,26 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         // effect: a claim that expired while the gate and the site provision
         // ran fails to match here, and a re-claimant blocks until this
         // transaction ends, so the run and the pointer can never disagree.
+        const where = {
+          id: tcrComplianceId,
+          campaignId,
+          agenticDispatchAttemptedAt: claimTimestamp,
+          ...(target.source === 'kickoff' && {
+            kickoffSentAt: target.kickoffSentAt,
+            agenticRunId: null,
+          }),
+        }
         const held = await tx.tcrCompliance.updateMany({
           where: {
-            id: tcrComplianceId,
-            agenticDispatchAttemptedAt: claimTimestamp,
-            campaign: { isPro: true },
-            internalTestingAt: null,
-            ...(target.source === 'staff'
-              ? {
-                  status: TcrComplianceStatus.submitted,
-                  peerlyIdentityId: null,
-                  AND: {
-                    OR: [
-                      { peerlySubmissionStartedAt: null },
-                      {
-                        peerlySubmissionStartedAt: {
-                          lt: subMinutes(
-                            new Date(),
-                            PEERLY_SUBMISSION_CLAIM_TTL_MINUTES,
-                          ),
-                        },
-                      },
-                    ],
-                  },
-                  OR: [
-                    { cvValidationFailedAt: null },
-                    { cvValidationOverriddenAt: { not: null } },
-                  ],
-                }
-              : { status: { notIn: UNRESOLVED_FILING_STATUSES } }),
+            ...where,
+            ...COMPLIANCE_DISPATCH_ELIGIBILITY,
+            AND: noFreshPeerlySubmission(),
           },
           data: { agenticDispatchAttemptedAt: claimTimestamp },
         })
         if (held.count === 0) {
           if (target.source === 'kickoff' && target.kickoffSentAt) {
-            await this.clearUnpaidKickoff(
-              {
-                id: tcrComplianceId,
-                agenticDispatchAttemptedAt: claimTimestamp,
-                kickoffSentAt: target.kickoffSentAt,
-                campaign: { isPro: false },
-              },
-              tx,
-            )
+            await this.clearUnpaidKickoff(where, tx)
           }
           return null
         }

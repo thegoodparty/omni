@@ -40,23 +40,24 @@ non-filing blocker (such as DNS), staff can POST
 latest failed native run of the current filing. Both use `AdminOrM2MGuard` and
 return HTTP 201 with `{ status: 'queued', runId }` only when the native run, job,
 and filing pointer commit. A nonexistent run ID returns 404; a non-retryable
-run returns 409. The enqueue transaction rechecks that the filing is submitted,
-has no Peerly identity, and has no unresolved CV validation hold. A recent claim
-can block a failed run for up to 5 minutes; check for an active run before trying
-again.
+run returns 409. Both routes refuse to retry while a Peerly submission or
+another compliance run is in progress. A recent dispatch claim can block a
+failed run for up to 5 minutes; check for an active run before trying again.
 
 During rollout, the M2M `POST /v1/admin/agent-runs/:runId/retry` returns the
 new native run in `ExperimentRun` shape. It uses the same retry path for native
 runs, and the resubmit path for failed historical PMF compliance runs. It never
 starts PMF work.
 
-Unpaid campaigns and unresolved `rejected` or `error` filings are blocked both
-at dispatch and before the worker calls the model. A non-staff kickoff skipped
-because Pro lapsed clears its `kickoffSentAt` on an unsubmitted filing so payment
-or the sweep can pick it up when Pro is restored. After the model loop, the run
-that owns the filing can preserve its rejection artifact even if the filing just
-moved to `rejected` or `error`. This does not let the model restart or skip the
-replaced-filing check.
+The kickoff enqueue and dispatch claims, including the stranded sweep and staff
+retry, require a Pro campaign with a submitted filing, no Peerly identity, no
+internal testing approval, no unresolved CV validation hold and no fresh Peerly
+submission claim. The agent worker rechecks eligibility before calling the
+model. If Pro lapses first, the kickoff worker (or the owning agent's failure
+hook) clears `kickoffSentAt` on a still-unsubmitted filing so Pro restoration
+can pick it up. After the model loop, the owning run can still save its outcome,
+even if its own work changed the filing. This does not let it restart the model
+or bypass the Pro, internal testing or replaced-filing checks.
 
 ## The key correctness change: dispatch decoupled from submission
 

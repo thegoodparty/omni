@@ -110,6 +110,29 @@ const seedRecord = (
 const recordOf = (id: string) =>
   service.prisma.tcrCompliance.findUniqueOrThrow({ where: { id } })
 
+const ineligibleFilings = [
+  { label: 'unpaid', isPro: false },
+  {
+    label: 'rejected',
+    filing: () => ({ status: TcrComplianceStatus.rejected }),
+  },
+  { label: 'in error', filing: () => ({ status: TcrComplianceStatus.error }) },
+  { label: 'pending', filing: () => ({ status: TcrComplianceStatus.pending }) },
+  {
+    label: 'submitted to Peerly',
+    filing: () => ({ peerlyIdentityId: 'peerly-1' }),
+  },
+  { label: 'on CV hold', filing: () => ({ cvValidationFailedAt: new Date() }) },
+  {
+    label: 'internal testing',
+    filing: () => ({ internalTestingAt: new Date() }),
+  },
+  {
+    label: 'submitting to Peerly',
+    filing: () => ({ peerlySubmissionStartedAt: new Date() }),
+  },
+]
+
 afterEach(() => {
   vi.unstubAllEnvs()
 })
@@ -327,15 +350,17 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
-  it.each([
-    { isPro: false, status: TcrComplianceStatus.submitted },
-    { isPro: true, status: TcrComplianceStatus.rejected },
-    { isPro: true, status: TcrComplianceStatus.error },
-  ])(
-    'drops a queued kickoff for an ineligible filing: %j',
-    async ({ isPro, status }) => {
-      const campaign = await seedCampaign({ isPro }, service.user)
-      const record = await seedRecord(campaign.id, { status })
+  it.each(ineligibleFilings)(
+    'drops a queued kickoff when the filing is $label',
+    async ({ isPro, filing }) => {
+      const campaign = await seedCampaign(
+        { isPro: isPro ?? true },
+        service.user,
+      )
+      const record = await seedRecord(campaign.id, {
+        ...filing?.(),
+        kickoffSentAt: new Date(),
+      })
       await service.app.get(JobsService).send('agenticComplianceKickoff', {
         campaignId: campaign.id,
         tcrComplianceId: record.id,
@@ -417,16 +442,26 @@ describe('agenticComplianceKickoff', () => {
     expect(record.status).toBe(TcrComplianceStatus.submitted)
   })
 
-  it('the stranded sweep kicks off open paid records and skips ones past the cutoff', async () => {
+  it('the stranded sweep kicks off eligible paid records only', async () => {
     dispatchRun.mockResolvedValue({ runId: 'run-swept' } as never)
     const closed = await seedCampaign(
       { details: { electionDate: electionDateIn(10) } },
       service.user,
     )
     const open = await seedCampaign({}, service.user)
+    const held = await seedCampaign({}, service.user)
+    const submitting = await seedCampaign({}, service.user)
     const createdAt = subMinutes(new Date(), 30)
     const closedRecord = await seedRecord(closed.id, { createdAt })
     const openRecord = await seedRecord(open.id, { createdAt })
+    const heldRecord = await seedRecord(held.id, {
+      createdAt,
+      cvValidationFailedAt: new Date(),
+    })
+    const submittingRecord = await seedRecord(submitting.id, {
+      createdAt,
+      peerlySubmissionStartedAt: new Date(),
+    })
 
     await service.jobs.runSchedule('tcrStrandedKickoffSweep')
 
@@ -436,7 +471,9 @@ describe('agenticComplianceKickoff', () => {
       expect.anything(),
     )
     expect((await recordOf(openRecord.id)).agenticRunId).toBe('run-swept')
-    expect((await recordOf(closedRecord.id)).kickoffSentAt).toBeNull()
+    for (const skipped of [closedRecord, heldRecord, submittingRecord]) {
+      expect((await recordOf(skipped.id)).kickoffSentAt).toBeNull()
+    }
   })
 
   it('the stranded sweep leaves alone a record claimed since it read it', async () => {
@@ -470,7 +507,10 @@ describe('the compliance agent worker', () => {
     campaignId: number,
     organizationSlug: string,
     tcrComplianceId: string,
-    downgradeAfterQueue = false,
+    change: {
+      isPro?: boolean
+      filing?: Prisma.TcrComplianceUncheckedUpdateInput
+    } = {},
   ) =>
     service.prisma.$transaction(async (tx) => {
       const run = await service.app.get(AgentsService).run(
@@ -486,9 +526,9 @@ describe('the compliance agent worker', () => {
       )
       await tx.tcrCompliance.update({
         where: { id: tcrComplianceId },
-        data: { agenticRunId: run.runId },
+        data: { ...change.filing, agenticRunId: run.runId },
       })
-      if (downgradeAfterQueue) {
+      if (change.isPro === false) {
         await tx.campaign.update({
           where: { id: campaignId },
           data: { isPro: false },
@@ -497,16 +537,11 @@ describe('the compliance agent worker', () => {
       return run
     })
 
-  it.each([
-    { isPro: false, status: TcrComplianceStatus.submitted },
-    { isPro: true, status: TcrComplianceStatus.rejected },
-    { isPro: true, status: TcrComplianceStatus.error },
-  ])(
-    'does not call a model when a queued run is no longer eligible: %j',
-    async ({ isPro, status }) => {
+  it.each(ineligibleFilings)(
+    'does not call a model when a queued run becomes $label',
+    async ({ isPro, filing }) => {
       const campaign = await seedCampaign({}, service.user)
       const record = await seedRecord(campaign.id, {
-        status,
         kickoffSentAt: new Date(),
       })
       const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
@@ -515,7 +550,7 @@ describe('the compliance agent worker', () => {
           campaign.id,
           campaign.organizationSlug,
           record.id,
-          !isPro,
+          { isPro, filing: filing?.() },
         )
         await service.jobs.settle({ allowDeadLetters: true })
 
@@ -525,7 +560,7 @@ describe('the compliance agent worker', () => {
         ).toMatchObject({ status: AgentRunStatus.failed })
         expect(await recordOf(record.id)).toMatchObject({
           agenticRunId: runId,
-          kickoffSentAt: isPro ? record.kickoffSentAt : null,
+          kickoffSentAt: isPro === false ? null : record.kickoffSentAt,
         })
       } finally {
         model.mockRestore()

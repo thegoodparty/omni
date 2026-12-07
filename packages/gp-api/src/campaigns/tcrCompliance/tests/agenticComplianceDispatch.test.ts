@@ -312,49 +312,36 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     },
   )
 
-  it.each(['before kickoff', 'before dispatch'])(
-    'releases a stranded kickoff when Pro lapses %s and recovers on upgrade',
-    async (when) => {
-      const { campaign, record, kickoff } = await prepareKickoff()
+  it.each(['a CV hold', 'an active Peerly submission'])(
+    'rechecks a kickoff when %s appears after the dispatch claim',
+    async (blocker) => {
+      const { record, kickoff } = await prepareKickoff()
+      const change =
+        blocker === 'a CV hold'
+          ? { cvValidationFailedAt: new Date() }
+          : { peerlySubmissionStartedAt: new Date() }
       const compliance = complianceService()
-      const downgrade = () =>
-        service.prisma.campaign.update({
-          where: { id: campaign.id },
-          data: { isPro: false },
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const gate = track(
+        vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+      ).mockImplementationOnce(async (scope) => {
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: change,
         })
-      if (when === 'before kickoff') {
-        await downgrade()
-      } else {
-        const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
-        track(
-          vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
-        ).mockImplementationOnce(async (scope) => {
-          await downgrade()
-          return findLive(scope)
-        })
-      }
+        return findLive(scope)
+      })
 
       await compliance.handleAgenticKickoff(kickoff)
 
+      expect(gate).toHaveBeenCalledOnce()
       expect(await recordOf(record.id)).toMatchObject({
-        kickoffSentAt: null,
+        ...change,
         agenticRunId: null,
         agenticDispatchAttemptedAt: null,
       })
+      expect(await service.prisma.agentRun.count()).toBe(0)
       expect(await agentRunJobs()).toHaveLength(0)
-
-      await service.prisma.campaign.update({
-        where: { id: campaign.id },
-        data: { isPro: true },
-      })
-      await service.prisma.tcrCompliance.update({
-        where: { id: record.id },
-        data: { createdAt: subMinutes(new Date(), 20) },
-      })
-      await compliance.sweepStrandedAgenticKickoffs()
-      expect((await recordOf(record.id)).kickoffSentAt).not.toBeNull()
-      await compliance.handleAgenticKickoff(kickoff)
-      expect(await agentRunJobs()).toHaveLength(1)
     },
   )
 
@@ -909,6 +896,16 @@ describe('staff compliance dispatch routes', () => {
     })
   }
 
+  it('requires a staff identity to resubmit and returns 404 for a missing campaign', async () => {
+    const { campaign } = await seedKickoff()
+    const response = await service.client.post(
+      `/v1/campaigns/tcr-compliance/admin/${campaign.id}/resubmit-agentic`,
+    )
+    expect(response.status).toBe(HttpStatus.FORBIDDEN)
+    expect((await resubmit(-1)).status).toBe(HttpStatus.NOT_FOUND)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+  })
+
   it.each([
     { isPro: false, status: TcrComplianceStatus.submitted, reason: 'not Pro' },
     { isPro: true, status: TcrComplianceStatus.rejected, reason: 'unresolved' },
@@ -936,6 +933,39 @@ describe('staff compliance dispatch routes', () => {
       expect(await agentRunJobs()).toHaveLength(0)
     },
   )
+
+  it('refuses both staff routes while a Peerly submission is in progress', async () => {
+    const { campaign, record } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, record.id)
+    const peerlySubmissionStartedAt = new Date()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt, agenticRunId: failed.id },
+    })
+
+    for (const runId of [undefined, failed.id]) {
+      const response = await resubmit(campaign.id, runId)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data.message).toContain(
+        'Peerly submission is in progress',
+      )
+    }
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      peerlySubmissionStartedAt,
+      agenticDispatchAttemptedAt: null,
+      agenticRunId: failed.id,
+    })
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt: subMinutes(new Date(), 6) },
+    })
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CREATED,
+    )
+    expect(await agentRunJobs()).toHaveLength(1)
+  })
 
   it('returns 409 for a fresh failed-run claim, then returns the actual queued ID once stale', async () => {
     const { campaign, record } = await seedKickoff()
@@ -991,6 +1021,10 @@ describe('staff compliance dispatch routes', () => {
   ])('rechecks a concurrent filing change at enqueue: %j', async (change) => {
     const { campaign, record } = await seedKickoff()
     const failed = await seedFailedRun(campaign.id, record.id)
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: failed.id },
+    })
     const websites = service.app.get(WebsitesService)
     const getContent = websites.getContentForCampaign.bind(websites)
     track(vi.spyOn(websites, 'getContentForCampaign')).mockImplementation(

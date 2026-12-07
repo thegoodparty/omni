@@ -56,7 +56,6 @@ describe('CampaignTcrComplianceController', () => {
     grantInternalTestingApproval: ReturnType<typeof vi.fn>
     revokeInternalTestingApproval: ReturnType<typeof vi.fn>
     overrideCvValidation: ReturnType<typeof vi.fn>
-    resubmitAgenticCompliance: ReturnType<typeof vi.fn>
     updateFilingUrl: ReturnType<typeof vi.fn>
     model: { update: ReturnType<typeof vi.fn> }
   }
@@ -92,9 +91,6 @@ describe('CampaignTcrComplianceController', () => {
         .mockResolvedValue(mockTcrCompliance),
       revokeInternalTestingApproval: vi.fn().mockResolvedValue(undefined),
       overrideCvValidation: vi.fn().mockResolvedValue(undefined),
-      resubmitAgenticCompliance: vi
-        .fn()
-        .mockResolvedValue({ status: 'queued', runId: 'native-run' }),
       updateFilingUrl: vi.fn().mockResolvedValue(mockTcrCompliance),
       model: { update: vi.fn().mockResolvedValue(mockTcrCompliance) },
     }
@@ -629,43 +625,6 @@ describe('CampaignTcrComplianceController', () => {
       expect(
         mockTcrService.revokeInternalTestingApproval,
       ).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('resubmitAgenticComplianceForCampaign (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
-      expect(
-        getGuards('resubmitAgenticComplianceForCampaign').map(
-          (g: { name: string }) => g.name,
-        ),
-      ).toContain(AdminOrM2MGuard.name)
-    })
-
-    it('verifies the campaign exists and delegates the resubmit', async () => {
-      mockCampaignsService.findUniqueOrThrow.mockResolvedValue(mockCampaign)
-
-      const result = await controller.resubmitAgenticComplianceForCampaign(
-        mockCampaign.id,
-      )
-
-      expect(mockCampaignsService.findUniqueOrThrow).toHaveBeenCalledWith({
-        where: { id: mockCampaign.id },
-      })
-      expect(mockTcrService.resubmitAgenticCompliance).toHaveBeenCalledWith(
-        mockCampaign.id,
-      )
-      expect(result).toEqual({ status: 'queued', runId: 'native-run' })
-    })
-
-    it('does not resubmit when the campaign does not exist', async () => {
-      mockCampaignsService.findUniqueOrThrow.mockRejectedValue(
-        new NotFoundException(),
-      )
-
-      await expect(
-        controller.resubmitAgenticComplianceForCampaign(12345),
-      ).rejects.toThrow(NotFoundException)
-      expect(mockTcrService.resubmitAgenticCompliance).not.toHaveBeenCalled()
     })
   })
 

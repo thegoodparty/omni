@@ -546,6 +546,8 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
     const paidRecord = {
       id: 'tcr-paid',
       campaignId: campaign.id,
+      status: TcrComplianceStatus.submitted,
+      peerlyIdentityId: null,
       kickoffSentAt: null,
     }
     const campaignWithClerk = { ...campaign, user: { clerkId: 'clerk_paid' } }
@@ -557,7 +559,12 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
       await service.enqueueAgenticKickoffIfNeeded(campaign.id)
 
       expect(mockModel.updateMany).toHaveBeenCalledWith({
-        where: { id: 'tcr-paid', kickoffSentAt: null },
+        where: expect.objectContaining({
+          id: 'tcr-paid',
+          kickoffSentAt: null,
+          campaign: { isPro: true },
+          status: TcrComplianceStatus.submitted,
+        }),
         data: { kickoffSentAt: expect.any(Date) },
       })
       expect(mockJobs.send).toHaveBeenCalledTimes(1)
@@ -642,14 +649,14 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
 
       expect(mockModel.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: {
+          where: expect.objectContaining({
             status: TcrComplianceStatus.submitted,
             peerlyIdentityId: null,
             kickoffSentAt: null,
             internalTestingAt: null,
             createdAt: { lt: expect.any(Date) },
             campaign: { isPro: true },
-          },
+          }),
         }),
       )
       expect(mockJobs.send).toHaveBeenCalledExactlyOnceWith(
@@ -662,7 +669,12 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
         { group: '99', tx: mockPrisma },
       )
       expect(mockModel.updateMany).toHaveBeenCalledWith({
-        where: { id: 'tcr-stranded', kickoffSentAt: null },
+        where: expect.objectContaining({
+          id: 'tcr-stranded',
+          kickoffSentAt: null,
+          campaign: { isPro: true },
+          status: TcrComplianceStatus.submitted,
+        }),
         data: { kickoffSentAt: expect.any(Date) },
       })
     })
@@ -783,7 +795,12 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
       expect(data.tcrComplianceId).toBe('tcr-completed')
       expect(mockModel.updateMany).toHaveBeenCalledTimes(1)
       expect(mockModel.updateMany).toHaveBeenCalledWith({
-        where: { id: 'tcr-completed', kickoffSentAt: null },
+        where: expect.objectContaining({
+          id: 'tcr-completed',
+          kickoffSentAt: null,
+          campaign: { isPro: true },
+          status: TcrComplianceStatus.submitted,
+        }),
         data: { kickoffSentAt: expect.any(Date) },
       })
     })
@@ -1026,6 +1043,11 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     campaignId: kickoff.campaignId,
     agenticRunId: null,
     agenticDispatchAttemptedAt: null,
+    status: TcrComplianceStatus.submitted,
+    peerlyIdentityId: null,
+    internalTestingAt: null,
+    cvValidationFailedAt: null,
+    cvValidationOverriddenAt: null,
     kickoffSentAt: kickoffClaimedAt,
   }
   const campaignUser = createMockUser({
