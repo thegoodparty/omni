@@ -33,7 +33,6 @@ import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { JobsService } from '@/jobs/jobs.service'
-import type { JobData } from '@/jobs/jobs.registry'
 import { findLaterFinishedComplianceRun } from '@/shared/util/complianceRuns.util'
 import {
   getUserFullName,
@@ -244,7 +243,11 @@ type StaffComplianceRetry =
   | { runId: string }
   | { historicalRun: { createdAt: Date } }
 
-type ComplianceKickoff = JobData<'agenticComplianceKickoff'>
+type ComplianceKickoff = {
+  campaignId: number
+  tcrComplianceId: string
+  clerkUserId: string
+}
 
 type ComplianceSetupRequest =
   | ({ source: 'kickoff' } & ComplianceKickoff)
