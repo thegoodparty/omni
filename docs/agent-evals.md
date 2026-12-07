@@ -107,27 +107,14 @@ website and registration state after each arm runs through the existing Vercel
 and Peerly mocks in dev and previews. Run it with `/judge-eval compliance_setup`.
 The run routes remain unavailable in production.
 
-## Agents with no suite
+## What a background eval can see
 
-- `district_issue_pulse` and `district_issue_snapshot`: nothing dispatches
-  them; they are to be deleted.
-- Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and
-  their control) need an agenda packet staged as a file, and suites cannot
-  pass input files yet. Without the packet every pair ties, so they wait for
-  input-file support.
-
-## Agent migrations and the artifact
-
-A background agent's suite grades the artifact, because that is what the run
-routes hand the judge. A case cannot assert on a transcript — the run routes
-deliberately expose no messages — so a behaviour only a trace shows belongs in a
-deterministic test on the code that enforces it, not in a case. `find_existing_ordinances`'
-`a3-below_threshold` once required the trace to show zero searches; that
-assertion is gone, and the two-search rule is a prompt rule graded only through
-what the artifact records. Its `a9-pdf_only` case grades a code published only
-as a PDF: the artifact must report `code_found` true with a town-hosted PDF
-source, because judging the packaging instead of the content is the failure the
-migration's PDF read exists to prevent.
+A background agent's suite grades the artifact: the run routes expose no
+transcript. Test trace-only behavior (for example a tool-call budget) in the
+code that enforces it. The `find_existing_ordinances` PDF-only case grades
+whether `code_found` is true and the output cites the town-hosted code PDF.
+Cases that need a staged agenda packet require input-file support before they
+can compare `meeting_briefing` meaningfully.
 
 ## Run evals
 

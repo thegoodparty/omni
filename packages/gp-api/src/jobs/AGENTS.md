@@ -355,8 +355,8 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   `alertAfterWaitingMinutes`, since a cap too low for the work is a
   problem; set the wait with the cap in mind.
 - **A queue whose cap is the only limit wants `concurrency` equal to it.**
-  During the compat rollout `agentRun` drains at 10 and `agentRunCompat`
-  runs at 50, per task and fleet-wide. The caps limit paid model loops
+  `agentRunCompat` caps new runs at 50, per task and fleet-wide. The retained
+  `agentRun` queue is capped at 10. The caps limit paid model loops
   (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`). A run is
   20 to 50 minutes of waiting on the provider, so a task count in the middle
   of it only decides which task holds a wait. Every other queue's

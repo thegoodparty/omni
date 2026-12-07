@@ -416,12 +416,12 @@ Prompts are assembled in code:
 This is the one seam between the two halves of CAP, and it is **one-directional and
 read-only**: interactive chats **read** the artifacts background agents **produce**.
 
-- **Briefing chat** loads the briefing artifact from **S3** (`briefingArtifactsProvider.ts`
-  - `briefingArtifactCache.service.ts`, `S3Service.getFile`, 50-entry/15-min LRU,
-    1 MB cap), embeds it in the system prompt, and surfaces it via `get_artifacts`.
-- **Chief of Staff** reads the **cached `MeetingBriefing.artifact` JSONB directly
-  from Postgres** (no S3 fetch) via `chiefOfStaffBriefings.service.ts`, exposed as
-  `list_briefings`/`get_briefing`. `briefingSanitizer.ts` enforces a strict field
+- **Briefing chat** reads `MeetingBriefing.artifact` through `briefingContext.service.ts`.
+  Rows that store only file coordinates use `briefingArtifactCache.service.ts`
+  (50 entries, 15-minute TTL, 1 MB cap). The prompt embeds the briefing and
+  `briefingArtifactsProvider.ts` exposes supporting documents via `get_artifacts`.
+- **Chief of Staff** reads `MeetingBriefing.artifact` from Postgres via
+  `chiefOfStaffBriefings.service.ts`, exposed as `list_briefings`/`get_briefing`. `briefingSanitizer.ts` enforces a strict field
   allowlist so internal scaffolding (run metadata, raw research, `hs_`/`l2_` column
   names) never reaches the model. COS also reads background-refreshed `CommunityIssue`
   records via `read_community_issues`.
@@ -429,25 +429,10 @@ read-only**: interactive chats **read** the artifacts background agents **produc
 The interactive model does **not** trigger background runs — dispatch is owned by the
 product callers of `AgentsService.run`, not the chat handlers.
 
-## The eval gap
+## Evals
 
-Unlike the background system (which has a structured two-axis eval and human
-`ArtifactReview` verdicts), the interactive model has **no comprehensive automated
-eval**. This is a known, growing area of investment. What exists today:
-
-- **Exactly one LLM eval file:** `src/chats/briefing-chats/evals/briefingChatPrompt.eval.test.ts`
-  — a behavioral eval (real Claude call, `temperature: 0`) with ~12 assertion cases
-  (grounding, role framing, guardrail decline, prompt-injection). It is **gated by
-  `RUN_LLM_EVALS=1` and `describe.skip`'d by default — it never runs in CI.**
-- The harness (`src/chats/evals/runEval.ts`) is a **substring/regex matcher**
-  (`mustContain`/`mustNotContain`/`custom`) — **no LLM-as-judge, no rubric scoring,
-  no golden datasets.**
-- **Chief of Staff has no eval file at all** — only unit tests of the prompt
-  builder and plumbing. They check prompt _logic_ (which blocks a tool or flag
-  turns on, computed values), never wording or model behavior; these do run in CI.
-- **Braintrust** (`src/vendors/braintrust/`) wraps the chat stream
-  (`braintrust.traced('briefing-chat-stream', …)`) and other AI surfaces, but this is
-  **observability/tracing, not evaluation.**
-
-For the background-side eval methodology that could inform a future interactive eval,
-see [`agent-evals.md`](agent-evals.md) and `packages/judge/AGENTS.md`.
+Each registered chat scope has a pairwise suite that drives the chat routes and
+grades the transcript. Start with [Chat suites](agent-evals.md#chat-suites),
+then see the [judge package](../packages/judge/AGENTS.md#chat-agents) for the
+runner. Use deterministic tests for scope registration, prompt assembly,
+streaming and tool logic that do not need a live model.

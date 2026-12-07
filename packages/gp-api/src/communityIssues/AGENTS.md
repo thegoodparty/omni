@@ -1,7 +1,7 @@
 # communityIssues
 
 Serve-side community-issues feature. Ingests a ranked list of civic issues
-from an AI experiment run, surfaces them to elected officials, and lets them
+from an background agent, surfaces them to elected officials, and lets them
 prioritize issues into their elected-office priority list.
 
 This module is the consolidation of two earlier ones: the dead campaign-side
@@ -24,7 +24,7 @@ renamed onto this clean name once the dead module was removed.
 | `services/communityIssueSeed.service.ts`       | Preview/dev-only deterministic seeding for e2e tests           |
 | `services/communityIssueStarter.service.ts`    | Quick starter top list for Serve onboarding (Gemini + search)  |
 | `communityIssueBucketing.ts`                   | FNV-1a bucket assignment (deterministic slug → list)           |
-| `communityIssueArtifact.validation.ts`         | Zod validation for S3 artifact JSON                            |
+| `communityIssueArtifact.validation.ts`         | Zod validation for the published issue artifact                            |
 | `trendingIssuesAgent/`                         | `trending_issues` on gp-api's own agents (see below)           |
 | `topCommunityIssuesAgent/`                     | `top_community_issues` on gp-api's own agents (see below)      |
 
@@ -49,9 +49,9 @@ Related fields on other models:
 
 All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
-- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both experiment types for
+- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both agents for
   a list of org slugs (`dispatchForCohort`). Ops/cohort path.
-- `POST /self-dispatch` — authenticated user; dispatches a single experiment
+- `POST /self-dispatch` — authenticated user; dispatches one agent
   type (`{ type }`) for the caller's own elected-office org
   (`dispatchSelfServe`). Staff-only: rejects with `403` unless the caller's
   email ends with `@goodparty.org`. Same in-flight gating as the cohort path. Backs the staff-only buttons on the Serve Community Issues page.
@@ -63,7 +63,7 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   Exists for the gp-webapp Community Issues e2e suite, which runs against the
   per-PR preview stack (and dev post-merge).
 - `POST /dispatch-if-needed` — any authenticated user; self-serve landing
-  catch-up (`dispatchIfNeeded`). Dispatches both experiment types for the
+  catch-up (`dispatchIfNeeded`). Dispatches both agents for the
   caller's own org if not already in flight, skipping the
   inactivity gate (landing already proves activity) but applying a freshness
   gate: a list whose last completed run is within `INACTIVITY_THRESHOLD_DAYS`
@@ -121,8 +121,8 @@ landing freshness and the refresh status also read native runs. The
 `topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day one go
 through the same `startRun`.
 
-Signup also checks for a completed PMF run under the same org/type advisory
-lock. That completion blocks a same-office retry even when it produced no
+Signup also checks the run archive for completion under the same org/type
+advisory lock. That completion blocks a same-office retry even when it produced no
 issue rows. This read is signup-only; manual, landing and scheduled dispatch
 never use it. **Final `experiment_run` drop prerequisite:** retain per-org,
 per-list completion evidence for signup, including empty completions, before
@@ -142,15 +142,10 @@ freshness fallback has no evidence when there are no issue rows. Once an
 fallback measures what the user actually sees, so it is deleted with the
 `experiment_run` drop.
 
-- `trendingIssues.prompt.ts` started as the experiment's `instruction.md` with
-  the runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `checkLink`, `fetchPage`, `submitOutput`) and now leads it: the universal
-  judge's sweeps showed this engine grounding claims in unread snippets,
-  trusting snippet dates and padding detail sections, so the copy here requires
-  a `fetchPage` for every cited source, takes `article_date` only from the
-  page's own `published` date, keeps a detail section to what a cited excerpt
-  states, and names the source layers a quiet district's reason fields report
-  missing.
+- `trendingIssues.prompt.ts` requires a `fetchPage` for every cited source,
+  takes `article_date` only from the page's published date, and limits each
+  detail to what the cited excerpt supports. A quiet district's reason fields
+  name the source layers that were missing.
 - The office-exists gate is the one rule the judge cost twice, in both
   directions. It first read a seat missing under its own word as a real office
   (filing Hartford city news under a county commission abolished in 1960), so
@@ -170,11 +165,9 @@ fallback measures what the user actually sees, so it is deleted with the
 
 ### top_community_issues
 
-- `topCommunityIssues.prompt.ts` is the experiment's `instruction.md` with the
-  runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `fetchPage`, `checkLink`, `get_district_issue_signals`, `submitOutput`). Like
-  trending's copy it requires a `fetchPage` for every cited source and takes
-  `article_date` off the page, and it carries trending's office-exists gate.
+- `topCommunityIssues.prompt.ts` requires a `fetchPage` for every cited source,
+  takes `article_date` off the page, and uses the same office-exists gate as
+  `trending_issues`.
 - The fixed `get_district_issue_signals` read covers the run organization's
   authorized district. It returns covered aggregate topic metrics, not raw
   scores or model-written SQL. Missing scope does not fall back to the state;
@@ -234,7 +227,7 @@ existing unconditional-dispatch behavior. The cron's per-org
 `communityIssueDispatch` job (`dispatchScheduled`) is the only caller that passes `skipActivityGate: false` — if the user hasn't
 opened the product in `INACTIVITY_THRESHOLD_DAYS` (30), it fires
 `Community Issues - Top Issues Dispatch Skipped` or `Community Issues -
-Trending Issues Dispatch Skipped` (per experiment type, feeds a HubSpot
+Trending Issues Dispatch Skipped` (per list, feeds a HubSpot
 re-engagement email) instead of dispatching. `dispatchIfNeeded` passes
 `skipActivityGate: true`
 explicitly. The gate itself (`isInactiveUser`, `INACTIVITY_THRESHOLD_DAYS`)
@@ -244,7 +237,7 @@ comparison, just wired through different dispatch flows.
 
 ## Where a real run works
 
-A real run executes in gp-api's own `agentRun` worker, so it works anywhere
+A real run executes in gp-api's own agent worker, so it works anywhere
 gp-api has a real `ANTHROPIC_API_KEY`, locally included
 (`top_community_issues` also needs the `PEOPLE_DATABRICKS_*` identity for its
 lean query).

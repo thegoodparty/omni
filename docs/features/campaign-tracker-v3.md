@@ -2,13 +2,11 @@
 
 Renders a candidate's campaign plan as phased, dated, prioritized **weekly
 tasks plus local events**. Static checklist tasks come from a fixed catalog and
-appear immediately; the personalized half (which dynamic tasks to surface this
-week, plus real local events) is produced by a weekly CAP agent experiment and
-persisted as task rows the candidate can check off.
+appear immediately; the personalized tasks and local events come from a weekly
+background agent and land as task rows the candidate can check off.
 
-Spans four packages: `gp-api` (data model, bootstrap, weekly cron, digest, MCP
-tool), `gp-webapp` (the Campaign Plan rendering), `packages/runbooks` (the CAP
-experiment), and `@goodparty_org/contracts` (the task catalog + experiment I/O).
+The backend and the agent live in `gp-api`, the Campaign Plan renders in
+`gp-webapp`, and `@goodparty_org/contracts` holds the shared task catalog.
 
 ## Background
 
@@ -196,24 +194,13 @@ tracker claim, so the refresh happens either way.
 
 ### Regeneration when the race roster grows
 
-Opposition research names the candidates the election data held when it ran,
-and many plans are researched before the race's roster fills in. Every run's
-params carry `campaign_strategy_context.candidate_count`, which the params
-byte cap never trims, so `alignPlanWithRoster` compares the opposition run's
-count with today's on each plan read and, when the run saw fewer candidates,
-wipes that section for `dispatchPending` to regenerate. The opportunities
-section is left alone: its experiment is told not to build on the roster. A
-shrinking roster is ignored, since it can't hide an opponent. If the election
-database is down, the check is skipped and the stored plan is served.
-
-A plan whose opponents were added by hand on the race-opponent page keeps its
-opposition section. That add inserts names into the rows the run persisted, so
-any stored name missing from the run's own artifact was typed in, and a reset
-would delete it. CAP artifacts never expire; an unreadable one skips the
-rebuild. The rebuild also returns the section's attempt slot, so a rebuild the
-candidate didn't cause never moves them toward the cap. Unlike the story and race resets it
-keeps `trackerBootstrapped`: the race and story are unchanged, and the weekly
-tracker run reads the rebuilt plan without a second paid run.
+Opposition research records the roster count it saw on the plan. On a plan read,
+`alignPlanWithRoster` compares that count with today's and regenerates only
+opposition if the roster grew. If the election database is down, it serves
+what is already stored. The reset preserves candidate-entered opponents and
+replaces generated rows using their stored provenance; it also returns the
+attempt slot and keeps `trackerBootstrapped` because the story and race did not
+change. See the [campaign strategy module](../../packages/gp-api/src/campaignStrategy/AGENTS.md).
 
 ## Data model
 
@@ -267,11 +254,10 @@ plan sections have persisted, then calls
 `CampaignTrackerTasksService.bootstrapForCampaign`:
 
 1. **Atomic claim.** A single conditional update flips
-   `CampaignStrategy.trackerBootstrapped` `false → true`. The two plan sections
-   complete on independent SQS messages (possibly different pods), so only the
-   writer that wins the claim proceeds; the loser no-ops. This prevents
-   double-materialize / double-dispatch. If the work then throws, the claim is
-   released so a later trigger can retry.
+   `CampaignStrategy.trackerBootstrapped` `false → true`. The plan sections
+   publish independently; only the writer that wins the claim materializes
+   tasks and dispatches. The claim is released if the work throws so a
+   later trigger can retry.
 2. **Materialize static rows** from the contracts catalog
    (`staticTrackerTasks.util.ts`), anchored to the upcoming Monday, plus the **7
    outreach sends** (`buildOutreachTrackerTaskRows`) dated against the general
@@ -282,13 +268,12 @@ plan sections have persisted, then calls
    they update their race, and one-shot rows dated off it would outlive the fix.
    Upstream, `getOrGenerateStrategicLandscape` refuses (400) to generate a plan
    for a past `electionDate` at all.
-3. **Dispatch** the initial CAP run (`mode = initial`, high priority).
+3. **Dispatch** the initial agent run (`mode = initial`).
 
 **Static rows are also materialized eagerly, at plan-generation start.**
 `getOrGenerateStrategicLandscape` calls `materializeStaticTasks`
 (best-effort) as soon as plan generation is requested, so the static checklist +
-outreach render immediately, without waiting for the CAP-completion bootstrap
-above (which is SQS-driven and, notably, never fires in local dev). The dynamic
+outreach render immediately, without waiting for plan publication. The dynamic
 `dispatchGeneration` still happens only from the completion bootstrap, since it
 needs the finished plan as context. `materializeStaticTasks` is idempotent and
 race-safe (a per-campaign `pg_advisory_xact_lock`, since the plan endpoint is
@@ -315,26 +300,16 @@ date / existence comes from BallotReady. The weekly cron checks
 the run. The check lives in the weekly dispatcher, not bootstrap, because the
 loss is usually recorded after the tracker (and its outreach) already exists.
 
-### The CAP agent
+### The tracker agent
 
-The `campaign_tracker_tasks` agent runs natively: its prompt is
-`campaignTrackerTasksAgent/campaignTrackerTasks.prompt.ts`, its schemas sit
-beside it, and it is registered as `campaign_tracker_tasks`. Inputs (dispatched
-as params): `race_id`, `user_full_name`, `mode`, `today`, `election_date` (falls
-back to `primaryElectionDate`), `state`, `city`, and `campaign_plan` /
-`campaign_story` summaries assembled from the DB.
+`campaign_tracker_tasks` lives in `campaignTrackerTasksAgent/` beside its
+prompt and schemas. Its `AgentRun` input carries the candidate, race, election
+date, mode, and the campaign plan and story summaries.
 
-Two things deliberately do **not** ride in params, to stay under the 6 KB SQS
-dispatch limit:
-
-- The **task catalog** (the menu the agent selects from) is carried inline in
-  the agent's prompt, filtered from `CAMPAIGN_TASK_CATALOG` in
-  `@goodparty_org/contracts`. The filter keeps only the ~20
-  agent-selectable dynamic tasks: `type === 'dynamic'` **and**
-  not the `text`/`robocall` outreach (those are deterministic).
-- **Prior tasks + completion** are fetched live (weekly mode) via the MCP tool
-  `GET /v1/campaigns/tracker-tasks` (`@McpTool` on the tracker controller), so
-  the agent sees what it generated before and what the candidate finished.
+- The prompt includes the dynamic task catalog from `@goodparty_org/contracts`.
+  It excludes the deterministic text and robocall outreach rows.
+- In weekly mode, the in-process `listCampaignTrackerTasks` tool reads the
+  candidate's prior tasks and completion state.
 
 Output: up to **12** prioritized tasks plus up to **3** real local events, drawn
 from the ~20 non-outreach dynamic catalog (no text/robocall). The model selects,
