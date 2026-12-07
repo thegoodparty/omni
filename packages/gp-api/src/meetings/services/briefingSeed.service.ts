@@ -107,23 +107,13 @@ export class BriefingSeedService extends createPrismaBase(
     const artifact = buildArtifact(body)
     const serialized = JSON.stringify(artifact)
 
-    // The upload has to happen before either pointer row is committed. A
-    // seeded row names an object and a reader with no JSONB cache goes to S3,
-    // so a committed row whose object is absent is a dead end for that (office,
-    // date) that nothing in the product can repair — the endpoint fails on
-    // every request until someone re-seeds or edits the database by hand. With
-    // the writes ordered the other way around, one failed PUT was enough to
-    // reach that state. The inverted failure is cheap and self-healing: a
-    // failed row write leaves an unreferenced object at a key derived purely
-    // from (electedOfficeId, meetingDate), which the next seed for the same
-    // pair overwrites in place rather than accumulating.
+    // Upload before committing the pointer. A failed row write leaves a
+    // deterministic fixture object the next seed overwrites in place.
     await this.s3.uploadFile(SEED_BUCKET, serialized, artifactKey, {
       contentType: 'application/json',
     })
 
-    // The real write path caches the row's JSONB copy by parsing the S3 body
-    // back out, so round-trip here too rather than casting the built object —
-    // the cache then matches the object byte-for-byte.
+    // Derive the stored JSON and the fixture object from the same serialization.
     // JSON.parse returns unknown — no way to infer parsed shape at compile time
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
     const artifactJson = JSON.parse(
