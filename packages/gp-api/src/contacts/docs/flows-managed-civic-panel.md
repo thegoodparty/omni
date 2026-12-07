@@ -333,9 +333,7 @@ says now.
 
 **Api-handled waves.** The `api_shadow` and `api_auto` variants take the same
 send step, with `handler: api` on `agentHandoff` and so on the hand-off row.
-They are gated by `S2W_PANEL_WAVE_API_ENABLED` until the Scale to Win sweep
-ships (`src/managedPanelWaves/AGENTS.md`); off the gate they stay manual. The
-Slack post still goes out as the audit trail, with `handler: api`, no
+The Slack post still goes out as the audit trail, with `handler: api`, no
 `repliesKey`, and a note that gp-api is building the wave. The browser runner
 never builds an api wave; it only exports replies at `sendAt` + 48 hours, once
 Scale to Win shows the campaign as sent. Decision:
