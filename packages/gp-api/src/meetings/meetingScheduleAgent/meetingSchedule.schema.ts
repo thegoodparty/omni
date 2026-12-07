@@ -1,7 +1,8 @@
 import type { MeetingSchedule as MeetingScheduleContract } from '@/generated/agent-job-contracts'
 import { isValid } from 'date-fns'
-import { RRuleSet, rrulestr } from 'rrule'
+import { RRuleSet } from 'rrule'
 import { z } from 'zod'
+import { parseMeetingRecurrence } from '../util/meetingRecurrence.util'
 
 // The manifest's input_schema, in gp-api's names, plus the run's date.
 // `elected_office_id` is left out: the office that owns the location hint and
@@ -91,9 +92,7 @@ export const isUsableFoundSchedule = (schedule: {
     return false
   }
   try {
-    const rule = rrulestr(
-      `DTSTART:20000101T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
-    )
+    const rule = parseMeetingRecurrence(schedule, '2000-01-01')
     const rules =
       rule instanceof RRuleSet ? [...rule.rrules(), ...rule.exrules()] : [rule]
     if (

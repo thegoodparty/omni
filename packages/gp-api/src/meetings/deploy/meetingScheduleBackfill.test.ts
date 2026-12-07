@@ -1,5 +1,10 @@
 import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  deployBackfillName,
+  MEETING_SCHEDULE_BACKFILL,
+  runDeployBackfills,
+} from '@/deployBackfills/runDeployBackfills'
 import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { runMeetingScheduleBackfill } from './meetingScheduleBackfill'
@@ -64,6 +69,55 @@ beforeEach(async () => {
     data: { userId: service.user.id, organizationSlug },
   })
   electedOfficeId = office.id
+})
+
+describe('strict schedule backfill', () => {
+  it('copies a legacy schedule with plain and ordinal monthly weekdays', async () => {
+    const artifact = { ...found, rrule: 'FREQ=MONTHLY;BYDAY=TU,3TH' }
+    const run = await seedPmf('2026-12-04', 'schedule.json')
+    const read = vi.fn().mockResolvedValue(JSON.stringify(artifact))
+
+    await runDeployBackfills({
+      prisma: service.prisma,
+      read,
+      lock: { acquire: vi.fn(), release: vi.fn() },
+      requireComplete: true,
+    })
+
+    expect(read).toHaveBeenCalledWith(bucket, 'schedule.json')
+    await expect(
+      service.prisma.meetingSchedule.findUniqueOrThrow({
+        where: { electedOfficeId },
+      }),
+    ).resolves.toMatchObject({
+      artifact,
+      sourceRunId: run.runId,
+      sourceRunCreatedAt: run.createdAt,
+    })
+    const name = deployBackfillName(MEETING_SCHEDULE_BACKFILL, 'compat')
+    await expect(
+      service.prisma.deployBackfill.findUniqueOrThrow({ where: { name } }),
+    ).resolves.toMatchObject({ name })
+  })
+
+  it.each(['FREQ=MONTHLY;BYDAY=TU,0TH', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30'])(
+    'stops the rollout for an unusable rule: %s',
+    async (rrule) => {
+      await seedPmf('2026-12-04', 'schedule.json')
+
+      await expect(
+        runDeployBackfills({
+          prisma: service.prisma,
+          read: vi.fn().mockResolvedValue(JSON.stringify({ ...found, rrule })),
+          lock: { acquire: vi.fn(), release: vi.fn() },
+          requireComplete: true,
+        }),
+      ).rejects.toThrow('the rollout stops so no office loses its schedule')
+
+      await expect(service.prisma.meetingSchedule.count()).resolves.toBe(0)
+      await expect(service.prisma.deployBackfill.count()).resolves.toBe(0)
+    },
+  )
 })
 
 describe('runMeetingScheduleBackfill', () => {
