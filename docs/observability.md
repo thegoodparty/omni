@@ -195,8 +195,8 @@ without a Tempo query.
 Spans reach it through the same OTel exporter as everything else. What gets
 them in is `agentTrace.ts`, which stamps `agento11y.record`,
 `gen_ai.conversation.id` and `gen_ai.agent.name` on the AI SDK's spans and names
-each one's operation. It is set only on a chat turn; a background model call or
-a non-chat LLM call is a plain Tempo trace.
+each one's operation. This tracer is for chat turns; background runs use their
+own span processor. Other LLM calls appear as plain Tempo traces.
 
 Prompt and reply text are **not** recorded (`recordInputs` and `recordOutputs`
 are off in `llm.service.ts`), because prompts here carry voter and campaign

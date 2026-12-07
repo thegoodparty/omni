@@ -2,7 +2,7 @@
 
 Background agents that run inside gp-api on the Vercel AI SDK. An agent is
 one prompt, one model, its tools and an output schema. A run is one long
-conversation: no stages. Chat agents stay on `src/chats` for now.
+conversation with no stages. For chat, see the [chat architecture](../../../../docs/cap-interactive-agents.md).
 
 ## Key files
 
@@ -41,7 +41,7 @@ Agents live with their product: `trending_issues` is
 `src/campaignStrategy/opportunitiesAndChallengesAgent/`, and `self_research` is
 `src/raceOpponent/selfResearchAgent/`.
 
-## Adding an agent
+## Definition and hooks
 
 ```ts
 // agents.registry.ts
@@ -70,8 +70,7 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 - **Modeled claims require a successful modeled data read.** A tool marked
   `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
   returned `ok`. For shared people tools only `get_district_issue_signals` is
-  marked; ordinary reads and metadata do not qualify. This is the former
-  broker's `NoDataQueriesSucceeded` gate, now in the engine. The existing
+  marked; ordinary reads and metadata do not qualify. The
   `dataRequiredUnless` carve-out lets an agent name a field and values for
   outputs that do not claim data. `meeting_briefing` also uses an output-aware
   exception after schema validation: a packet-grounded briefing can publish if
@@ -186,9 +185,7 @@ without the payload. Chat SSE and chat history still use receipts.
 
 ## Adding an agent
 
-`AGENTS` is the only registry: every entry there runs in gp-api, in every
-environment including previews. There is no second engine and no per-environment
-list.
+`AGENTS` is the registry in every environment, including previews.
 
 `trending_issues` is the template:
 
@@ -227,19 +224,17 @@ list.
    falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
    `dispatchRun`, which binds the row inside `AgentsService.run`'s transaction, is
    the pattern.
-8. An agent whose instruction fans out to researcher subagents has no
-   equivalent here: a run is one long conversation
-   ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
-   so the prompt works the categories in sequence. `self_research`'s six
-   categories are that rewrite.
+8. Keep the prompt to one conversation with no subagent fan-out. Work
+   categories in sequence, as `self_research` does.
+   See [the run shape decision](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md).
 
 ## How a run works
 
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the job to `agentRunCompat`. The `agentRun` worker remains
-  to drain legacy jobs. The queues cap concurrent runs at 50 and 10,
+  row, then sends the job to `agentRunCompat`. The `agentRun` worker still
+  drains previously enqueued jobs. The queues cap concurrent runs at 50 and 10,
   respectively, both per task and fleet-wide.
 - The worker loads the run's messages and calls the loop (120-minute
   attempts, five attempts). Every message the loop writes is one `AgentMessage` row, in
@@ -320,35 +315,26 @@ background-agent surface's shapes are in contracts `backgroundAgentRuns/`.
 
 ## The judge's run routes
 
-`agentRunRoutes.controller.ts` is the only HTTP way to start any background
-agent
-([`docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md`](../../../docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md)).
-The Universal Judge holds a base URL and a signed-in user and nothing else, and
-these are the two routes it calls:
+The [Universal Judge](../../../../docs/agent-evals.md) holds a base URL and a
+signed-in user. It starts and polls background runs through these routes:
 
 ```
 POST /v1/agents/:name/runs   { input }  -> { runId }
 GET  /v1/agents/runs/:runId             -> { status, artifact, error }
 ```
 
-- **Dev and previews only.** Both 404 on prod and qa
-  (`isDevOnlyRouteEnabled`), the same gate as the community-issues seed.
+- **Non-prod only.** Both use `isDevOnlyRouteEnabled`, the same gate as the
+  community-issues seed.
 - **The caller must belong to the org the input names.** Owner or membership,
   resolved the way `UseOrganizationGuard` resolves it; anyone else gets that
   guard's 404.
-- **`POST` starts a gp-api run.** `AgentsService.run` on the native engine,
-  with `allowTestUser: true`, because every judge run brings a new
-  `@test.goodparty.org` user the product's dispatch guard would refuse. There
-  is no engine choice left to make.
-- **`GET` returns the run's own artifact.** An `AgentRun` keeps its artifact in
-  the row, so the read needs no object store and there is no second vocabulary to
-  translate.
+- **`POST` starts a gp-api run.** It calls `AgentsService.run` with
+  `allowTestUser: true` so the judge's test user can run it.
+- **`GET` returns the run's own artifact.** It reads the JSON from `AgentRun`.
 - **`compliance_setup`** can be started by test users for an organization they
   own. Its pairwise suite uses a synthetic campaign per arm and the existing
   Vercel and Peerly mocks in dev and previews.
-- **A suite writes one input, in the legacy snake_case shape**, which is
-  the shape every agent has. The route converts the keys to gp-api's
-  camelCase when it dispatches and fills `today` when the definition requires
-  it.
+- **Suite input keys are snake_case.** The route maps them to gp-api
+  camelCase input and fills `today` when the definition requires it.
 - **Nothing here reads a run's messages.** The judge grades the artifact; a
   transcript would be a second read route.
