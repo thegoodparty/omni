@@ -19,33 +19,30 @@ export const agentNamesIn = (source: string): readonly string[] => [
   ...new Set([...source.matchAll(RUN_AGENT_PATTERN)].map((m) => m[2] ?? '')),
 ]
 
-const PREVIEW_LIST_PATTERN = /PREVIEW_AGENTS_ON_GP_API\s*=\s*\[([^\]]*)\]/
-const STRING_LITERAL_PATTERN = /(['"`])([^'"`]+)\1/g
+const AGENTS_OBJECT_PATTERN = /export const AGENTS\b[^{]*=\s*\{([\s\S]*?)\n\}/
+const REGISTRY_KEY_PATTERN = /^ {2}([A-Za-z0-9_]+):/gm
 
-export const parsePreviewAgents = (
-  deployFileSource: string,
+// Every registered agent runs in previews, so the registry's keys are also the
+// names a preview can start.
+export const parseRegistryAgents = (
+  registrySource: string,
 ): readonly string[] | undefined => {
-  const list = PREVIEW_LIST_PATTERN.exec(deployFileSource)?.[1]
-  if (list === undefined) return undefined
-  const names = [...list.matchAll(STRING_LITERAL_PATTERN)].map(
-    (m) => m[2] ?? '',
-  )
+  const body = AGENTS_OBJECT_PATTERN.exec(registrySource)?.[1]
+  if (body === undefined) return undefined
+  const names = [...body.matchAll(REGISTRY_KEY_PATTERN)].map((m) => m[1] ?? '')
   return names.length > 0 ? names : undefined
 }
 
-// `previewAgents` undefined skips the preview check: a parse failure must not
-// silence every background suite, so it fails open and the CLI warns.
 export const unsweepableReasonFor =
   (
     readEvalAtHead: (suite: string) => string | undefined,
-    previewAgents?: readonly string[],
+    registryAgents: readonly string[],
   ) =>
   (suite: string): UnsweepableReason | undefined => {
     const source = readEvalAtHead(suite)
     if (source === undefined) return 'missing_at_head'
     if (!source.includes('definePairwiseAgentEvalSuite')) return 'not_pairwise'
-    if (previewAgents === undefined) return undefined
-    return agentNamesIn(source).some((name) => !previewAgents.includes(name))
+    return agentNamesIn(source).some((name) => !registryAgents.includes(name))
       ? 'not_on_preview'
       : undefined
   }

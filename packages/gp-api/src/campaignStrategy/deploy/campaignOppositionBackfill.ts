@@ -3,8 +3,10 @@ import {
   parseOpponents,
   parseOpponentsArtifact,
 } from '../schemas/strategicLandscape.schema'
-import { recoverOppositionProvenance } from '../services/oppositionProvenance'
-import { candidateCountIn } from '../services/sectionRun'
+import {
+  oppositionCandidateCountIn,
+  recoverOppositionProvenance,
+} from '../services/oppositionProvenance'
 
 const AGENT_NAME = 'opposition_research'
 
@@ -47,7 +49,6 @@ export const backfillCampaignOpposition = async (
       },
       select: { input: true, artifact: true },
     })
-    // PMF drop: this lookup must run once more before the legacy table is removed.
     const legacy = native
       ? null
       : await prisma.experimentRun.findFirst({
@@ -59,7 +60,9 @@ export const backfillCampaignOpposition = async (
           },
           select: { params: true, artifactBucket: true, artifactKey: true },
         })
-    const candidateCount = candidateCountIn(native?.input ?? legacy?.params)
+    const candidateCount = oppositionCandidateCountIn(
+      native?.input ?? legacy?.params,
+    )
     if (candidateCount === null) continue
 
     let opponents

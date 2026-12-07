@@ -3,18 +3,16 @@ import { isBefore, subHours } from 'date-fns'
 import {
   AgentRunStatus,
   CommunityIssueList,
-  ExperimentRunStatus,
   Prisma,
 } from '../../generated/prisma'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { toDateOnlyString } from 'src/shared/util/date.util'
 
 // A run whose worker died mid-flight is left in a non-terminal status
-// (QUEUED/RUNNING/AWAITING_RESUME/SUPERSEDED) forever. Left unguarded it reads
-// as `running` indefinitely, which drives the client to poll without end. Any
-// run still non-terminal this long after it started is treated as failed — well
-// above real runtime (~10-20 min) but below any legitimate resume window.
+// (queued/running/superseded) forever. Left unguarded it reads as `running`
+// indefinitely, which drives the client to poll without end. Any run still
+// non-terminal this long after it started is treated as failed — well above
+// real runtime (~10-20 min) and below any legitimate resume window.
 const STALE_RUN_THRESHOLD_HOURS = 2
 
 const EXPERIMENT_TYPE_FOR_LIST: Record<'top_community' | 'trending', string> = {
@@ -23,15 +21,6 @@ const EXPERIMENT_TYPE_FOR_LIST: Record<'top_community' | 'trending', string> = {
 }
 
 type RunStatus = 'running' | 'completed' | 'failed'
-
-const RUN_STATUS_MAP: Record<ExperimentRunStatus, RunStatus> = {
-  [ExperimentRunStatus.QUEUED]: 'running',
-  [ExperimentRunStatus.RUNNING]: 'running',
-  [ExperimentRunStatus.AWAITING_RESUME]: 'running',
-  [ExperimentRunStatus.SUPERSEDED]: 'running',
-  [ExperimentRunStatus.COMPLETED]: 'completed',
-  [ExperimentRunStatus.FAILED]: 'failed',
-}
 
 const AGENT_RUN_STATUS_MAP: Record<AgentRunStatus, RunStatus> = {
   [AgentRunStatus.queued]: 'running',
@@ -101,18 +90,13 @@ export class CommunityIssueReadService extends createPrismaBase(
         ? CommunityIssueList.top_community
         : CommunityIssueList.trending
 
-    const experimentType = EXPERIMENT_TYPE_FOR_LIST[list]
-    // Whichever engine the switch sends this list's next run to is the one
-    // whose runs the refresh state comes from: gp-api's own agents record
-    // AgentRun, the PMF Engine records ExperimentRun.
+    const agentName = EXPERIMENT_TYPE_FOR_LIST[list]
     const [issues, refresh] = await Promise.all([
       this.model.findMany({
         where: { organizationSlug, list: prismaList, archivedAt: null },
         orderBy: { rank: Prisma.SortOrder.asc },
       }),
-      runsOnGpApi(experimentType)
-        ? this.agentRunRefresh(organizationSlug, experimentType, prismaList)
-        : this.experimentRunRefresh(organizationSlug, experimentType),
+      this.refreshFor(organizationSlug, agentName, prismaList),
     ])
 
     const issueIds = issues.map((i) => i.id)
@@ -148,36 +132,7 @@ export class CommunityIssueReadService extends createPrismaBase(
     }
   }
 
-  private async experimentRunRefresh(
-    organizationSlug: string,
-    experimentType: string,
-  ): Promise<Refresh> {
-    const [latestRun, latestCompletedRun] = await Promise.all([
-      this.client.experimentRun.findFirst({
-        where: { organizationSlug, experimentType },
-        orderBy: { createdAt: Prisma.SortOrder.desc },
-      }),
-      this.client.experimentRun.findFirst({
-        where: {
-          organizationSlug,
-          experimentType,
-          status: ExperimentRunStatus.COMPLETED,
-        },
-        orderBy: { updatedAt: Prisma.SortOrder.desc },
-      }),
-    ])
-    return refreshOf(
-      latestRun && {
-        status: RUN_STATUS_MAP[latestRun.status],
-        createdAt: latestRun.createdAt,
-      },
-      latestRun?.status === ExperimentRunStatus.COMPLETED ||
-        latestRun?.status === ExperimentRunStatus.FAILED,
-      latestCompletedRun?.updatedAt,
-    )
-  }
-
-  private async agentRunRefresh(
+  private async refreshFor(
     organizationSlug: string,
     agentName: string,
     list: CommunityIssueList,
@@ -196,11 +151,10 @@ export class CommunityIssueReadService extends createPrismaBase(
         orderBy: { updatedAt: Prisma.SortOrder.desc },
       }),
     ])
-    // Cutover: the list last ran on the PMF Engine, so an org with no
-    // AgentRun yet carries only the rows that run's ingest wrote, and the newest
-    // of them is when the user's list last refreshed. Reporting it as completed
-    // keeps the banner from polling a run that will never arrive. Removed at
-    // teardown.
+    // An org with no run of its own yet carries only the rows an older ingest
+    // wrote, and the newest of them is when the user's list last refreshed.
+    // Reporting it as completed keeps the banner from polling a run that will
+    // never arrive.
     if (latestRun === null) {
       const newestRow = await this.model.findFirst({
         where: {

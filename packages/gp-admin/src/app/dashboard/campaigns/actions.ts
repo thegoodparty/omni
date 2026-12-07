@@ -125,6 +125,7 @@ export interface OverrideCvValidationResult {
 // reported via retryError rather than thrown: by the time this runs the
 // hold-clearing write has already committed, so the caller must refresh to
 // the cleared state instead of treating the whole call as failed.
+//
 const resubmitCompliance = async (
   client: GoodPartyClient,
   campaignId: number
@@ -174,6 +175,7 @@ const resubmitCompliance = async (
     }
   }
 }
+
 export const overrideCvValidationAndResubmit = async (
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {

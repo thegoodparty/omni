@@ -25,8 +25,11 @@ Postgres schema, migrations, and the Prisma client surface. Schema is split per-
 The runtime compatibility migrations add product-side evidence without
 stopping PMF dispatch or settling in-flight research. The SQL backfills
 tracker coverage, retired research outcomes, agenda publication, and briefing
-and ordinance run timestamps. Reconcile writes made after the snapshot before
-retiring PMF. The opposition backfill can recover the roster count from either
+and ordinance run timestamps. After the final PMF drain check, the runtime's
+strict deploy backfill reconciles that snapshot and fails queued or running
+research still tied to PMF runs before recording its strict marker. Keep the
+compatibility migrations in runtime's migration history. The SQL opposition
+backfill can recover the roster count from either
 engine's input; it only stamps opponent provenance from valid inline native
 artifacts. Both the SQL backfill and the app's provenance repair allow five
 seconds after the persistence stamp for legacy opponent inserts, since the

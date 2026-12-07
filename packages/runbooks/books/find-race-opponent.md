@@ -1,6 +1,6 @@
 Given an opponent's name and the race context, find their Ballotpedia page and their campaign website, fetch both, and capture the page text as collected, tagged by source and the exact URL fetched. This is web-only as-collected capture — no interpretation, scoring, or comparison.
 
-This is the source runbook — it captures the human-runnable version of the workflow. Once it's stable, port it into a PMF agent experiment by following `.claude/skills/build-cap-agent/SKILL.md`. The paired experiment is `experiments/race_opponent_collection/`.
+This is the source runbook — it captures the human-runnable version of the workflow. The production version is the `race_opponent_collection` agent in `packages/gp-api/src/raceOpponent/`.
 
 ## Prerequisites
 
@@ -103,11 +103,6 @@ An opponent with neither a findable Ballotpedia page nor a findable website cont
 | Tempted to summarize or rank the opponents | Over-reaching into later-phase analysis | As-collected capture only — no interpretation, scoring, or comparison in this workflow |
 | (Ported agent) a fetch fails with `blocked_host` | A private/internal address, or a direct network call the agent cannot make | Fetch only via `fetchPage`; never instruct the agent to make a direct network call |
 
-## Promote to a self-service experiment
+## The native agent
 
-This runbook is the human-runnable precursor. To make it a self-service CAP background agent (`race_opponent_collection`), follow `.claude/skills/build-cap-agent/SKILL.md`. The pairing:
-
-- This runbook: `find-race-opponent.md`
-- The PMF experiment: `experiments/race_opponent_collection/`
-
-The translation encodes everything here into `manifest.json` (the `{ opponents, race_context }` input contract + the required per-item `{ opponent_name, source_type, source_url, content }` output contract; no Databricks scope — this is web-only) and `instruction.md` (the same steps written for the agent, with the tool and no-egress rules called out as CRITICAL RULES). See `experiments/AGENTS.md` for the pattern.
+This runbook is the human-runnable precursor of the `race_opponent_collection` agent in `packages/gp-api/src/raceOpponent/`. The agent's prompt and schemas are the contract: `{ opponents, race_context }` in, one `{ opponent_name, source_type, source_url, content }` record per source out. It has no Databricks scope because it is web-only.

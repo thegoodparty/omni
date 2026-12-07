@@ -90,15 +90,9 @@ export class CampaignTrackerDispatchService extends createPrismaBase(
       campaign.details?.electionDate ?? campaign.details?.primaryElectionDate
     if (!isDateTodayOrFuture(effectiveDate, now)) return
 
-    // Coverage dedup: skip if a non-failed run already fired for this org this
-    // week. A FAILED run is ignored so a stuck week still retries (it produced
-    // no tasks), instead of being blocked until the window expires. Both
-    // engines answer, because the run may have been stored by the one this
-    // deploy no longer dispatches to (campaignTrackerRun.ts).
     await this.client.$transaction(async (tx) => {
       await lockTrackerDispatch(tx, campaign.organizationSlug)
       if (await hasTrackerCoverage(tx, campaign, now)) return
-
       await this.trackerTasks.dispatchGeneration(campaign, 'weekly', tx)
     })
   }

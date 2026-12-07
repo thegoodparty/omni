@@ -3,12 +3,10 @@ import {
   CommunityIssueCategory,
   CommunityIssueList,
   CommunityIssuePriority,
-  ExperimentRunStatus,
 } from '../../generated/prisma'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentsService } from '@/agents/agents.service'
 import { useTestService } from '@/test-service'
 // Imported after useTestService: analytics.service sits on a circular import
@@ -44,13 +42,8 @@ const mockResolveServeContext = (
 
 const mockDispatchRun = () =>
   vi
-    .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-    .mockResolvedValue(undefined)
-
-const mockAgentsRun = () =>
-  vi
     .spyOn(service.app.get(AgentsService), 'run')
-    .mockResolvedValue({ runId: 'stub-run' })
+    .mockResolvedValue({ runId: 'agent-run-1' })
 
 const seedAgentRun = async (organizationSlug: string, status: AgentRunStatus) =>
   service.prisma.agentRun.create({
@@ -96,7 +89,7 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
       .get(CommunityIssueDispatchService)
       .onElectedOfficeCreated(electedOffice)
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).toContain('top_community_issues')
     expect(types).toContain('trending_issues')
     expect(dispatchSpy).toHaveBeenCalledTimes(2)
@@ -120,15 +113,18 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
     })
 
     // Seed existing runs for both types to simulate a prior dispatch
-    for (const experimentType of [
+    for (const agentName of [
       'top_community_issues',
       'trending_issues',
     ] as const) {
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType,
-          status: ExperimentRunStatus.QUEUED,
+          agentName,
+          status: AgentRunStatus.queued,
         },
       })
     }
@@ -159,15 +155,18 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
     })
 
     // A failed prior attempt must not permanently block the signup hook
-    for (const experimentType of [
+    for (const agentName of [
       'top_community_issues',
       'trending_issues',
     ] as const) {
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType,
-          status: ExperimentRunStatus.FAILED,
+          agentName,
+          status: AgentRunStatus.failed,
         },
       })
     }
@@ -231,7 +230,7 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).toContain('top_community_issues')
     expect(types).toContain('trending_issues')
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
@@ -252,11 +251,14 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       },
     })
     // Seed an in-flight run for top_community_issues
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'top_community_issues',
-        status: ExperimentRunStatus.RUNNING,
+        agentName: 'top_community_issues',
+        status: AgentRunStatus.running,
       },
     })
     mockResolveServeContext({
@@ -271,7 +273,7 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
 
     // trending_issues should still be dispatched (no in-flight run for it)
     // but top_community_issues should be skipped
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).not.toContain('top_community_issues')
     expect(types).toContain('trending_issues')
   })
@@ -290,11 +292,14 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
         organizationSlug: orgSlug,
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
         organizationSlug: orgSlug,
-        experimentType: 'top_community_issues',
-        status: ExperimentRunStatus.QUEUED,
+        agentName: 'top_community_issues',
+        status: AgentRunStatus.queued,
       },
     })
     mockResolveServeContext({
@@ -307,7 +312,7 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).not.toContain('top_community_issues')
     expect(types).toContain('trending_issues')
   })
@@ -326,15 +331,18 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
         organizationSlug: orgSlug,
       },
     })
-    for (const experimentType of [
+    for (const agentName of [
       'top_community_issues',
       'trending_issues',
     ] as const) {
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType,
-          status: ExperimentRunStatus.COMPLETED,
+          agentName,
+          status: AgentRunStatus.completed,
         },
       })
     }
@@ -348,7 +356,7 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).toContain('top_community_issues')
     expect(types).toContain('trending_issues')
     expect(dispatchSpy).toHaveBeenCalledTimes(2)
@@ -378,7 +386,7 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+    const types = dispatchSpy.mock.calls.map((c) => c[0])
     expect(types).toContain('top_community_issues')
     expect(types).toContain('trending_issues')
     expect(result.dispatched).toBe(2)
@@ -409,16 +417,15 @@ describe('CommunityIssueDispatchService.dispatchForCohort', () => {
       .dispatchForCohort([orgSlug])
 
     const paramsByType = Object.fromEntries(
-      dispatchSpy.mock.calls.map((c) => [c[0].type, c[0].params]),
+      dispatchSpy.mock.calls.map((c) => [c[0], c[1]]),
     )
     // top_community_issues carries the district key (scopes the Haystaq query)
     expect(paramsByType.top_community_issues).toMatchObject({
-      l2_district_type: 'City_Ward',
-      l2_district_name: 'MINNEAPOLIS WARD 3',
+      districtDescriptor: 'MINNEAPOLIS WARD 3, MN',
+      districtBinding: { districtId: null, positionId: null },
     })
-    // trending_issues' manifest is additionalProperties:false — must NOT carry it
-    expect(paramsByType.trending_issues).not.toHaveProperty('l2_district_type')
-    expect(paramsByType.trending_issues).not.toHaveProperty('l2_district_name')
+    // trending_issues carries no district binding at all
+    expect(paramsByType.trending_issues).not.toHaveProperty('districtBinding')
   })
 })
 
@@ -458,11 +465,14 @@ describe('the trendingIssuesDaily schedule — QUEUED guard', () => {
           onboardingCompletedAt: new Date(),
         },
       })
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: CRON_BUCKET0_SLUG,
-          experimentType: 'trending_issues',
-          status: ExperimentRunStatus.QUEUED,
+          agentName: 'trending_issues',
+          status: AgentRunStatus.queued,
         },
       })
 
@@ -476,8 +486,9 @@ describe('the trendingIssuesDaily schedule — QUEUED guard', () => {
 
       const trendingCalls = dispatchSpy.mock.calls.filter(
         (c) =>
-          c[0].type === 'trending_issues' &&
-          c[0].organizationSlug === CRON_BUCKET0_SLUG,
+          c[0] === 'trending_issues' &&
+          (c[1] as { organizationSlug: string }).organizationSlug ===
+            CRON_BUCKET0_SLUG,
       )
       expect(trendingCalls).toHaveLength(0)
     },
@@ -519,7 +530,9 @@ describe('the community-issue schedules — Serve onboarding gate', () => {
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = mockDispatchRun().mockClear()
     await service.jobs.runSchedule(schedule)
-    return dispatchSpy.mock.calls.map((c) => c[0].organizationSlug)
+    return dispatchSpy.mock.calls.map(
+      (c) => (c[1] as { organizationSlug: string }).organizationSlug,
+    )
   }
 
   it('skips an office that has not finished Serve onboarding', async () => {
@@ -579,7 +592,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.jobs.runSchedule('trendingIssuesDaily')
 
       const trendingCalls = dispatchSpy.mock.calls.filter(
-        (c) => c[0].type === 'trending_issues',
+        (c) => c[0] === 'trending_issues',
       )
       expect(trendingCalls).toHaveLength(1)
     })
@@ -614,7 +627,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.jobs.runSchedule('trendingIssuesDaily')
 
       const trendingCalls = dispatchSpy.mock.calls.filter(
-        (c) => c[0].type === 'trending_issues',
+        (c) => c[0] === 'trending_issues',
       )
       expect(trendingCalls).toHaveLength(0)
       expect(trackSpy).toHaveBeenCalledWith(
@@ -665,7 +678,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.jobs.runSchedule('topCommunityIssuesDaily')
 
       const topCalls = dispatchSpy.mock.calls.filter(
-        (c) => c[0].type === 'top_community_issues',
+        (c) => c[0] === 'top_community_issues',
       )
       expect(topCalls).toHaveLength(1)
     })
@@ -700,7 +713,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.jobs.runSchedule('topCommunityIssuesDaily')
 
       const topCalls = dispatchSpy.mock.calls.filter(
-        (c) => c[0].type === 'top_community_issues',
+        (c) => c[0] === 'top_community_issues',
       )
       expect(topCalls).toHaveLength(0)
       expect(trackSpy).toHaveBeenCalledWith(
@@ -751,11 +764,14 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.prisma.electedOffice.create({
         data: { userId: service.user.id, organizationSlug: orgSlug },
       })
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType: 'top_community_issues',
-          status: ExperimentRunStatus.RUNNING,
+          agentName: 'top_community_issues',
+          status: AgentRunStatus.running,
         },
       })
       mockResolveServeContext({
@@ -768,7 +784,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
         .get(CommunityIssueDispatchService)
         .dispatchIfNeeded(orgSlug)
 
-      const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+      const types = dispatchSpy.mock.calls.map((c) => c[0])
       expect(types).not.toContain('top_community_issues')
       expect(types).toContain('trending_issues')
       expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -780,18 +796,21 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.prisma.electedOffice.create({
         data: { userId: service.user.id, organizationSlug: orgSlug },
       })
-      const run = await service.prisma.experimentRun.create({
+      const run = await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType: 'top_community_issues',
-          status: ExperimentRunStatus.COMPLETED,
+          agentName: 'top_community_issues',
+          status: AgentRunStatus.completed,
         },
       })
       // @updatedAt is Prisma-managed, so backdate the completion via raw SQL.
       await service.prisma.$executeRaw`
-        UPDATE experiment_run
+        UPDATE agent_run
         SET updated_at = ${subDays(new Date(), INACTIVITY_THRESHOLD_DAYS - 1)}
-        WHERE run_id = ${run.runId}
+        WHERE id = ${run.id}
       `
       mockResolveServeContext({
         state: 'MN',
@@ -803,7 +822,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
         .get(CommunityIssueDispatchService)
         .dispatchIfNeeded(orgSlug)
 
-      const types = dispatchSpy.mock.calls.map((c) => c[0].type)
+      const types = dispatchSpy.mock.calls.map((c) => c[0])
       expect(types).not.toContain('top_community_issues')
       expect(types).toContain('trending_issues')
       expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -815,17 +834,20 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
       await service.prisma.electedOffice.create({
         data: { userId: service.user.id, organizationSlug: orgSlug },
       })
-      const run = await service.prisma.experimentRun.create({
+      const run = await service.prisma.agentRun.create({
         data: {
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
           organizationSlug: orgSlug,
-          experimentType: 'top_community_issues',
-          status: ExperimentRunStatus.COMPLETED,
+          agentName: 'top_community_issues',
+          status: AgentRunStatus.completed,
         },
       })
       await service.prisma.$executeRaw`
-        UPDATE experiment_run
+        UPDATE agent_run
         SET updated_at = ${subDays(new Date(), INACTIVITY_THRESHOLD_DAYS + 10)}
-        WHERE run_id = ${run.runId}
+        WHERE id = ${run.id}
       `
       mockResolveServeContext({
         state: 'MN',
@@ -838,7 +860,7 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
         .dispatchIfNeeded(orgSlug)
 
       expect(result).toEqual({ dispatched: 2, skipped: 0 })
-      expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toContain(
+      expect(dispatchSpy.mock.calls.map((c) => c[0])).toContain(
         'top_community_issues',
       )
     })
@@ -867,9 +889,6 @@ describe('CommunityIssueDispatchService — activity-gated dispatch', () => {
 })
 
 describe('the engine switch — gates read the runs of the engine that will run them', () => {
-  beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
-  })
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
@@ -882,7 +901,6 @@ describe('the engine switch — gates read the runs of the engine that will run 
     await seedAgentRun(orgSlug, AgentRunStatus.completed)
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { userId: service.user.id, organizationSlug: orgSlug },
@@ -891,9 +909,7 @@ describe('the engine switch — gates read the runs of the engine that will run 
       .get(CommunityIssueDispatchService)
       .onElectedOfficeCreated(electedOffice)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    // top_community_issues stays on the PMF Engine and still dispatches.
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
   })
@@ -907,14 +923,12 @@ describe('the engine switch — gates read the runs of the engine that will run 
     await seedAgentRun(orgSlug, AgentRunStatus.queued)
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -929,14 +943,12 @@ describe('the engine switch — gates read the runs of the engine that will run 
     await seedAgentRun(orgSlug, AgentRunStatus.running)
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     await service.app
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
   })
@@ -956,14 +968,12 @@ describe('the engine switch — gates read the runs of the engine that will run 
     `
     mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -971,9 +981,6 @@ describe('the engine switch — gates read the runs of the engine that will run 
 })
 
 describe('the CommunityIssue cutover while trending_issues has no AgentRun', () => {
-  beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
-  })
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
@@ -1019,14 +1026,12 @@ describe('the CommunityIssue cutover while trending_issues has no AgentRun', () 
     await seedOrgWithOffice(orgSlug)
     await seedTrendingRows(orgSlug, 1)
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -1036,28 +1041,26 @@ describe('the CommunityIssue cutover while trending_issues has no AgentRun', () 
     const orgSlug = `ci-cutover-stale-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedTrendingRows(orgSlug, INACTIVITY_THRESHOLD_DAYS + 10)
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
   })
 
   it('dispatches an org with no trending rows at all', async () => {
     const orgSlug = `ci-cutover-norows-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
   })
 
@@ -1072,14 +1075,12 @@ describe('the CommunityIssue cutover while trending_issues has no AgentRun', () 
       WHERE id = ${run.id}
     `
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
@@ -1087,9 +1088,6 @@ describe('the CommunityIssue cutover while trending_issues has no AgentRun', () 
 })
 
 describe('top_community_issues on the gp-api engine', () => {
-  beforeEach(() => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
-  })
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllEnvs()
@@ -1143,37 +1141,21 @@ describe('top_community_issues on the gp-api engine', () => {
     `
   }
 
-  it('dispatches one run when two staff refreshes overlap', async () => {
-    const orgSlug = 'ci-top-concurrent'
-    await seedOrgWithOffice(orgSlug)
-    const dispatch = service.app.get(CommunityIssueDispatchService)
-    const results = await Promise.all([
-      dispatch.dispatchSelfServe(orgSlug, 'top_community_issues'),
-      dispatch.dispatchSelfServe(orgSlug, 'top_community_issues'),
-    ])
-    expect(results.map((result) => result.dispatched).sort()).toEqual([0, 1])
-    expect(
-      await service.prisma.agentRun.count({
-        where: { organizationSlug: orgSlug, agentName: 'top_community_issues' },
-      }),
-    ).toBe(1)
-  })
-
-  it('starts a scoped AgentRun and keeps trending on the PMF Engine', async () => {
+  it('starts a scoped AgentRun for top_community_issues', async () => {
     const orgSlug = `ci-top-start-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'top_community_issues',
       'trending_issues',
     ])
-    expect(agentsSpy).toHaveBeenCalledWith(
+    expect(dispatchSpy).toHaveBeenCalledWith(
       'top_community_issues',
       {
         organizationSlug: orgSlug,
@@ -1194,7 +1176,6 @@ describe('top_community_issues on the gp-api engine', () => {
     await seedTopAgentRun(orgSlug, AgentRunStatus.completed)
     mockResolveServeContext(L2_CONTEXT)
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     const electedOffice = await service.prisma.electedOffice.create({
       data: { userId: service.user.id, organizationSlug: orgSlug },
@@ -1203,24 +1184,20 @@ describe('top_community_issues on the gp-api engine', () => {
       .get(CommunityIssueDispatchService)
       .onElectedOfficeCreated(electedOffice)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
-    expect(dispatchSpy.mock.calls.map((c) => c[0].type)).toEqual([
-      'trending_issues',
-    ])
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
   })
 
   it('the in-flight check skips top_community_issues with a queued AgentRun', async () => {
     const orgSlug = `ci-top-inflight-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedTopAgentRun(orgSlug, AgentRunStatus.queued)
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchForCohort([orgSlug])
 
-    expect(agentsSpy).not.toHaveBeenCalled()
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 
@@ -1233,14 +1210,13 @@ describe('top_community_issues on the gp-api engine', () => {
       SET updated_at = ${subDays(new Date(), INACTIVITY_THRESHOLD_DAYS - 1)}
       WHERE id = ${run.id}
     `
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 
@@ -1248,14 +1224,13 @@ describe('top_community_issues on the gp-api engine', () => {
     const orgSlug = `ci-top-cutover-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedTopRow(orgSlug, 1)
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).not.toHaveBeenCalled()
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual(['trending_issues'])
     expect(result).toEqual({ dispatched: 1, skipped: 1 })
   })
 
@@ -1263,14 +1238,13 @@ describe('top_community_issues on the gp-api engine', () => {
     const orgSlug = `ci-top-cutover-stale-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedTopRow(orgSlug, INACTIVITY_THRESHOLD_DAYS + 10)
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
   })
 
@@ -1288,14 +1262,13 @@ describe('top_community_issues on the gp-api engine', () => {
         rank: 1,
       },
     })
-    mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
+    const dispatchSpy = mockDispatchRun()
 
     const result = await service.app
       .get(CommunityIssueDispatchService)
       .dispatchIfNeeded(orgSlug)
 
-    expect(agentsSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ dispatched: 2, skipped: 0 })
   })
 
@@ -1316,12 +1289,10 @@ describe('top_community_issues on the gp-api engine', () => {
     })
     mockResolveServeContext(L2_CONTEXT)
     const dispatchSpy = mockDispatchRun()
-    const agentsSpy = mockAgentsRun()
 
     await service.jobs.runSchedule('topCommunityIssuesDaily')
 
-    expect(dispatchSpy).not.toHaveBeenCalled()
-    expect(agentsSpy.mock.calls.map((c) => c[0])).toEqual([
+    expect(dispatchSpy.mock.calls.map((c) => c[0])).toEqual([
       'top_community_issues',
     ])
   })

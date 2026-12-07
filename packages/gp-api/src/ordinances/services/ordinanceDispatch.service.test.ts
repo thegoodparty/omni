@@ -2,13 +2,13 @@ import { BadGatewayException } from '@nestjs/common'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ExperimentRunStatus,
+  AgentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
 } from '../../generated/prisma'
+import { AgentsService } from '@/agents/agents.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { TEST_CLERK_ID, useTestService } from '@/test-service'
+import { useTestService } from '@/test-service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
 import { OrdinanceDispatchService } from './ordinanceDispatch.service'
 
@@ -43,8 +43,8 @@ const mockResolveServeContext = (
 
 const mockDispatchRun = () =>
   vi
-    .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-    .mockResolvedValue(undefined)
+    .spyOn(service.app.get(AgentsService), 'run')
+    .mockResolvedValue({ runId: 'run-dispatched' })
 
 describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
   beforeEach(() => {
@@ -69,16 +69,10 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
       .onElectedOfficeCreated(office)
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
-    expect(dispatchSpy).toHaveBeenCalledWith({
-      type: FIND_EXISTING_ORDINANCES,
+    expect(dispatchSpy).toHaveBeenCalledWith(FIND_EXISTING_ORDINANCES, {
       organizationSlug: orgSlug,
-      clerkUserId: TEST_CLERK_ID,
-      priority: 'HIGH',
-      params: {
-        organization_slug: orgSlug,
-        state: 'MN',
-        office: 'Ramsey City Council',
-      },
+      state: 'MN',
+      office: 'Ramsey City Council',
     })
   })
 
@@ -97,9 +91,8 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: expect.objectContaining({ state: 'MN' }),
-      }),
+      FIND_EXISTING_ORDINANCES,
+      expect.objectContaining({ state: 'MN' }),
     )
   })
 
@@ -135,10 +128,9 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({
-        params: expect.objectContaining({
-          office: longPositionName.slice(0, 256),
-        }),
+        office: longPositionName.slice(0, 256),
       }),
     )
   })
@@ -159,6 +151,7 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -178,6 +171,7 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -185,11 +179,14 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
   it('skips when a live or completed run already exists (one-time semantic)', async () => {
     const orgSlug = `ord-exists-${Date.now()}`
     const office = await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.QUEUED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.queued,
       },
     })
     mockResolveServeContext({
@@ -208,11 +205,14 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
   it('does not resolve serve context when a completed run already exists', async () => {
     const orgSlug = `ord-completed-${Date.now()}`
     const office = await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.completed,
       },
     })
     const serveSpy = vi
@@ -231,6 +231,28 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
 
+  it('skips signup sourcing when a code record exists without a native run', async () => {
+    const slug = 'ord-persisted-on-signup'
+    const office = await seedOrgWithOffice(slug)
+    await seedRecord(slug, {
+      verifiedAt: subDays(new Date(), 61),
+      confidence: OrdinanceConfidence.LOW,
+      codeFound: false,
+    })
+    const resolve = vi.spyOn(
+      service.app.get(OrganizationsService),
+      'resolveServeContext',
+    )
+    const dispatch = mockDispatchRun()
+
+    await service.app
+      .get(OrdinanceDispatchService)
+      .onElectedOfficeCreated(office)
+
+    expect(resolve).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   it('skips when a run appears while the serve context resolves', async () => {
     const orgSlug = `ord-race-${Date.now()}`
     const office = await seedOrgWithOffice(orgSlug)
@@ -238,11 +260,14 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
       service.app.get(OrganizationsService),
       'resolveServeContext',
     ).mockImplementation(async () => {
-      await service.prisma.experimentRun.create({
+      await service.prisma.agentRun.create({
         data: {
           organizationSlug: orgSlug,
-          experimentType: FIND_EXISTING_ORDINANCES,
-          status: ExperimentRunStatus.QUEUED,
+          agentName: FIND_EXISTING_ORDINANCES,
+          manifest: {},
+          shapeHash: 'fixture',
+          input: {},
+          status: AgentRunStatus.queued,
         },
       })
       return {
@@ -262,11 +287,14 @@ describe('OrdinanceDispatchService.onElectedOfficeCreated', () => {
   it('re-dispatches when the only prior run is FAILED', async () => {
     const orgSlug = `ord-failed-${Date.now()}`
     const office = await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.FAILED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.failed,
       },
     })
     mockResolveServeContext({
@@ -364,15 +392,10 @@ describe('the ordinanceRefreshDaily schedule', () => {
     await service.jobs.runSchedule('ordinanceRefreshDaily')
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
-    expect(dispatchSpy).toHaveBeenCalledWith({
-      type: FIND_EXISTING_ORDINANCES,
+    expect(dispatchSpy).toHaveBeenCalledWith(FIND_EXISTING_ORDINANCES, {
       organizationSlug: orgSlug,
-      clerkUserId: TEST_CLERK_ID,
-      params: {
-        organization_slug: orgSlug,
-        state: 'MN',
-        office: 'Ramsey City Council',
-      },
+      state: 'MN',
+      office: 'Ramsey City Council',
     })
   })
 
@@ -387,6 +410,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: finished }),
     )
   })
@@ -405,6 +429,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -433,6 +458,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -440,11 +466,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
   it('skips a no-record org whose run completed within 60 days', async () => {
     const orgSlug = `ord-cron-recent-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.completed,
       },
     })
     const dispatchSpy = mockDispatchRun()
@@ -458,11 +487,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
     const orgSlug = `ord-cron-inflight-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedRecord(orgSlug, { verifiedAt: subDays(new Date(), 61) })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.QUEUED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.queued,
       },
     })
     const dispatchSpy = mockDispatchRun()
@@ -518,6 +550,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
     ])
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: okSlug }),
     )
   })
@@ -555,11 +588,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
   it('skips an org with a paused AWAITING_RESUME run', async () => {
     const orgSlug = `ord-cron-paused-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.AWAITING_RESUME,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.running,
       },
     })
     const dispatchSpy = mockDispatchRun()
@@ -572,11 +608,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
   it('skips an org with a FAILED run inside the retry backoff window', async () => {
     const orgSlug = `ord-cron-failrecent-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.FAILED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.failed,
         createdAt: subDays(new Date(), 1),
         updatedAt: subDays(new Date(), 1),
       },
@@ -621,6 +660,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
     ])
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: okSlug }),
     )
   })
@@ -628,11 +668,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
   it('anchors the backoff on failure time, not dispatch time', async () => {
     const orgSlug = `ord-cron-latefail-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.FAILED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.failed,
         createdAt: subDays(new Date(), 5),
         updatedAt: subDays(new Date(), 1),
       },
@@ -647,11 +690,14 @@ describe('the ordinanceRefreshDaily schedule', () => {
   it('re-dispatches an org whose FAILED run predates the retry backoff', async () => {
     const orgSlug = `ord-cron-failold-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.FAILED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.failed,
         createdAt: subDays(new Date(), 3),
         updatedAt: subDays(new Date(), 3),
       },
@@ -662,6 +708,7 @@ describe('the ordinanceRefreshDaily schedule', () => {
 
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
+      FIND_EXISTING_ORDINANCES,
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
@@ -670,16 +717,19 @@ describe('the ordinanceRefreshDaily schedule', () => {
     const orgSlug = `ord-cron-maxbranch-${Date.now()}`
     await seedOrgWithOffice(orgSlug)
     await seedRecord(orgSlug, { verifiedAt: subDays(new Date(), 100) })
-    const run = await service.prisma.experimentRun.create({
+    const run = await service.prisma.agentRun.create({
       data: {
         organizationSlug: orgSlug,
-        experimentType: FIND_EXISTING_ORDINANCES,
-        status: ExperimentRunStatus.COMPLETED,
+        agentName: FIND_EXISTING_ORDINANCES,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: {},
+        status: AgentRunStatus.completed,
       },
     })
     await service.prisma.$executeRaw`
-      UPDATE experiment_run SET updated_at = ${subDays(new Date(), 5)}
-      WHERE run_id = ${run.runId}
+      UPDATE agent_run SET updated_at = ${subDays(new Date(), 5)}
+      WHERE id = ${run.id}
     `
     const dispatchSpy = mockDispatchRun()
 
@@ -715,9 +765,11 @@ describe('clerkless elected-office users', () => {
       .get(OrdinanceDispatchService)
       .onElectedOfficeCreated(office)
 
+    // The native engine needs no clerk user id: the run is owned by the org.
     expect(dispatchSpy).toHaveBeenCalledTimes(1)
     expect(dispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ clerkUserId: undefined }),
+      FIND_EXISTING_ORDINANCES,
+      expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
 })

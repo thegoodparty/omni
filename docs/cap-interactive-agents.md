@@ -427,7 +427,7 @@ read-only**: interactive chats **read** the artifacts background agents **produc
   records via `read_community_issues`.
 
 The interactive model does **not** trigger background runs — dispatch is owned by the
-product callers of `ExperimentRunsService.dispatchRun`, not the chat handlers.
+product callers of `AgentsService.run`, not the chat handlers.
 
 ## The eval gap
 

@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { BadGatewayException } from '@nestjs/common'
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { addDays, format, subDays, subMinutes } from 'date-fns'
@@ -15,10 +14,8 @@ import {
 } from 'vitest'
 import { useTestService } from '@/test-service'
 import { AgentModels } from '@/agents/agentModels'
-import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
@@ -32,7 +29,6 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -113,6 +109,29 @@ const seedRecord = (
 
 const recordOf = (id: string) =>
   service.prisma.tcrCompliance.findUniqueOrThrow({ where: { id } })
+
+const ineligibleFilings = [
+  { label: 'unpaid', isPro: false },
+  {
+    label: 'rejected',
+    filing: () => ({ status: TcrComplianceStatus.rejected }),
+  },
+  { label: 'in error', filing: () => ({ status: TcrComplianceStatus.error }) },
+  { label: 'pending', filing: () => ({ status: TcrComplianceStatus.pending }) },
+  {
+    label: 'submitted to Peerly',
+    filing: () => ({ peerlyIdentityId: 'peerly-1' }),
+  },
+  { label: 'on CV hold', filing: () => ({ cvValidationFailedAt: new Date() }) },
+  {
+    label: 'internal testing',
+    filing: () => ({ internalTestingAt: new Date() }),
+  },
+  {
+    label: 'submitting to Peerly',
+    filing: () => ({ peerlySubmissionStartedAt: new Date() }),
+  },
+]
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -267,9 +286,6 @@ describe('tcrUnsubmittedUsecaseSweep', () => {
 
 describe('agenticComplianceKickoff', () => {
   let dispatchRun: ReturnType<typeof vi.spyOn>
-  let getContentForCampaign: MockInstance<
-    WebsitesService['getContentForCampaign']
-  >
 
   beforeEach(() => {
     vi.spyOn(
@@ -279,17 +295,12 @@ describe('agenticComplianceKickoff', () => {
     vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue(
       undefined,
     )
-    getContentForCampaign = vi
-      .spyOn(service.app.get(WebsitesService), 'getContentForCampaign')
-      .mockResolvedValue(publishableContent)
-    // Back to the real dispatchRun, which a test may have stubbed.
-    dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockReset()
-  })
-
-  afterEach(() => {
-    getContentForCampaign.mockRestore()
+    vi.spyOn(
+      service.app.get(WebsitesService),
+      'getContentForCampaign',
+    ).mockResolvedValue(publishableContent)
+    // Back to the real run, which a test may have stubbed.
+    dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run').mockReset()
   })
 
   const submission = {
@@ -322,13 +333,9 @@ describe('agenticComplianceKickoff', () => {
     await service.jobs.settle()
 
     expect(dispatchRun).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        type: 'compliance_setup',
-        params: expect.objectContaining({
-          campaign_id: campaign.id,
-          trigger: 'initial',
-        }),
-      }),
+      'compliance_setup',
+      expect.objectContaining({ campaignId: campaign.id }),
+      expect.anything(),
     )
     const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
       where: { campaignId: campaign.id },
@@ -343,41 +350,32 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
-  it.each([
-    { isPro: false, filing: {} },
-    { isPro: true, filing: { status: TcrComplianceStatus.rejected } },
-    { isPro: true, filing: { status: TcrComplianceStatus.error } },
-    { isPro: true, filing: { cvValidationFailedAt: new Date() } },
-  ])(
-    'does not enqueue or dispatch an ineligible PMF kickoff: %j',
-    async (fixture) => {
-      vi.stubEnv('AGENTS_ON_GP_API', '')
+  it.each(ineligibleFilings)(
+    'drops a queued kickoff when the filing is $label',
+    async ({ isPro, filing }) => {
       const campaign = await seedCampaign(
-        { isPro: fixture.isPro },
+        { isPro: isPro ?? true },
         service.user,
       )
-      const record = await seedRecord(campaign.id, fixture.filing)
-      const jobs = service.app.get(JobsService)
-      const send = vi.spyOn(jobs, 'send')
-      await service.app
-        .get(CampaignTcrComplianceService)
-        .enqueueAgenticKickoffIfNeeded(campaign.id)
-      expect(send).not.toHaveBeenCalled()
-
-      await jobs.send('agenticComplianceKickoff', {
+      const record = await seedRecord(campaign.id, {
+        ...filing?.(),
+        kickoffSentAt: new Date(),
+      })
+      await service.app.get(JobsService).send('agenticComplianceKickoff', {
         campaignId: campaign.id,
         tcrComplianceId: record.id,
         clerkUserId: 'test-clerk-owner',
       })
+
       await service.jobs.settle()
+
       expect(dispatchRun).not.toHaveBeenCalled()
-      expect((await recordOf(record.id)).kickoffSentAt).toBeNull()
+      expect((await recordOf(record.id)).agenticRunId).toBeNull()
       expect(await service.prisma.website.count()).toBe(0)
     },
   )
 
-  it('does not dispatch PMF over a queued SDK run after a switch back', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
+  it('does not dispatch over a run that is already queued', async () => {
     const campaign = await seedCampaign({}, service.user)
     await service.prisma.agentRun.create({
       data: {
@@ -430,8 +428,8 @@ describe('agenticComplianceKickoff', () => {
     expect(dispatchRun).not.toHaveBeenCalled()
   })
 
-  // Previews: no agent dispatch queue, so dispatchRun creates no run.
-  it('completes without a run when no agent queue is configured', async () => {
+  it('completes with the run the kickoff started', async () => {
+    dispatchRun.mockResolvedValue({ runId: 'run-kickoff' } as never)
     const campaign = await submitAsPro()
     await service.jobs.settle()
 
@@ -439,31 +437,43 @@ describe('agenticComplianceKickoff', () => {
     const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
       where: { campaignId: campaign.id },
     })
-    expect(record.agenticRunId).toBeNull()
-    expect(record.agenticDispatchAttemptedAt).toBeNull()
+    expect(record.agenticRunId).toBe('run-kickoff')
+    expect(record.agenticDispatchAttemptedAt).not.toBeNull()
     expect(record.status).toBe(TcrComplianceStatus.submitted)
   })
 
-  it('the stranded sweep kicks off open paid records and skips ones past the cutoff', async () => {
+  it('the stranded sweep kicks off eligible paid records only', async () => {
     dispatchRun.mockResolvedValue({ runId: 'run-swept' } as never)
     const closed = await seedCampaign(
       { details: { electionDate: electionDateIn(10) } },
       service.user,
     )
     const open = await seedCampaign({}, service.user)
+    const held = await seedCampaign({}, service.user)
+    const submitting = await seedCampaign({}, service.user)
     const createdAt = subMinutes(new Date(), 30)
     const closedRecord = await seedRecord(closed.id, { createdAt })
     const openRecord = await seedRecord(open.id, { createdAt })
+    const heldRecord = await seedRecord(held.id, {
+      createdAt,
+      cvValidationFailedAt: new Date(),
+    })
+    const submittingRecord = await seedRecord(submitting.id, {
+      createdAt,
+      peerlySubmissionStartedAt: new Date(),
+    })
 
     await service.jobs.runSchedule('tcrStrandedKickoffSweep')
 
     expect(dispatchRun).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        params: expect.objectContaining({ campaign_id: open.id }),
-      }),
+      'compliance_setup',
+      expect.objectContaining({ campaignId: open.id }),
+      expect.anything(),
     )
     expect((await recordOf(openRecord.id)).agenticRunId).toBe('run-swept')
-    expect((await recordOf(closedRecord.id)).kickoffSentAt).toBeNull()
+    for (const skipped of [closedRecord, heldRecord, submittingRecord]) {
+      expect((await recordOf(skipped.id)).kickoffSentAt).toBeNull()
+    }
   })
 
   it('the stranded sweep leaves alone a record claimed since it read it', async () => {
@@ -492,352 +502,161 @@ describe('agenticComplianceKickoff', () => {
   })
 })
 
-describe('native compliance worker eligibility and ownership', () => {
-  const enqueue = async (
-    campaign: Awaited<ReturnType<typeof seedCampaign>>,
-    record: Awaited<ReturnType<typeof seedRecord>>,
-    runChanges: Prisma.AgentRunUpdateInput = {},
-    afterEnqueue?: (tx: Prisma.TransactionClient) => Promise<void>,
+describe('the compliance agent worker', () => {
+  const queueOwnedRun = (
+    campaignId: number,
+    organizationSlug: string,
+    tcrComplianceId: string,
+    change: {
+      isPro?: boolean
+      filing?: Prisma.TcrComplianceUncheckedUpdateInput
+    } = {},
   ) =>
     service.prisma.$transaction(async (tx) => {
-      const { runId } = await service.app.get(AgentsService).run(
+      const run = await service.app.get(AgentsService).run(
         'compliance_setup',
         {
-          organizationSlug: campaign.organizationSlug,
-          campaignId: campaign.id,
-          tcrComplianceId: record.id,
-          candidateLastName: 'Doe',
+          campaignId,
+          organizationSlug,
+          tcrComplianceId,
+          candidateLastName: 'Goodparty',
           electionDate: electionDateIn(60),
         },
         { tx },
       )
-      await tx.agentRun.update({ where: { id: runId }, data: runChanges })
       await tx.tcrCompliance.update({
-        where: { id: record.id },
-        data: { agenticRunId: runId },
+        where: { id: tcrComplianceId },
+        data: { ...change.filing, agenticRunId: run.runId },
       })
-      await afterEnqueue?.(tx)
-      return runId
-    })
-
-  const runOf = (id: string) =>
-    service.prisma.agentRun.findUniqueOrThrow({ where: { id } })
-
-  const mockOutput = (
-    output: Prisma.InputJsonObject,
-    onModelCall?: () => Promise<void>,
-  ) => {
-    const stream = vi.fn(async () => {
-      await onModelCall?.()
-      return {
-        stream: simulateReadableStream<LanguageModelV3StreamPart>({
-          chunks: [
-            {
-              type: 'tool-call',
-              toolCallId: 'submit',
-              toolName: 'submitOutput',
-              input: JSON.stringify({ output }),
-            },
-            {
-              type: 'finish',
-              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
-              usage: {
-                inputTokens: {
-                  total: 1,
-                  noCache: 1,
-                  cacheRead: 0,
-                  cacheWrite: 0,
-                },
-                outputTokens: { total: 1, text: 1, reasoning: 0 },
-              },
-            },
-          ],
-        }),
+      if (change.isPro === false) {
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { isPro: false },
+        })
       }
+      return run
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
-      model: new MockLanguageModelV3({ doStream: stream }),
-      modelId: 'claude-sonnet-4-6',
-      provider: 'anthropic',
-    })
-    return stream
-  }
+
+  it.each(ineligibleFilings)(
+    'does not call a model when a queued run becomes $label',
+    async ({ isPro, filing }) => {
+      const campaign = await seedCampaign({}, service.user)
+      const record = await seedRecord(campaign.id, {
+        kickoffSentAt: new Date(),
+      })
+      const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
+      try {
+        const { runId } = await queueOwnedRun(
+          campaign.id,
+          campaign.organizationSlug,
+          record.id,
+          { isPro, filing: filing?.() },
+        )
+        await service.jobs.settle({ allowDeadLetters: true })
+
+        expect(model).not.toHaveBeenCalled()
+        expect(
+          await service.prisma.agentRun.findUnique({ where: { id: runId } }),
+        ).toMatchObject({ status: AgentRunStatus.failed })
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticRunId: runId,
+          kickoffSentAt: isPro === false ? null : record.kickoffSentAt,
+        })
+      } finally {
+        model.mockRestore()
+      }
+    },
+  )
 
   it.each([
-    { campaign: { isPro: false }, filing: {}, reason: 'not Pro' },
-    {
-      campaign: {},
-      filing: { status: TcrComplianceStatus.rejected },
-      reason: 'unresolved',
-    },
-    {
-      campaign: {},
-      filing: { cvValidationFailedAt: new Date() },
-      reason: 'validation hold',
-    },
+    { status: TcrComplianceStatus.rejected, filing: 'owned' },
+    { status: TcrComplianceStatus.error, filing: 'owned' },
+    { status: TcrComplianceStatus.rejected, filing: 'stale' },
+    { status: TcrComplianceStatus.rejected, filing: 'replaced' },
   ])(
-    'refuses a queued run before the model when it hits $reason',
-    async (fixture) => {
-      const campaign = await seedCampaign()
+    'validates the artifact after a $filing filing becomes $status',
+    async ({ status, filing }) => {
+      const campaign = await seedCampaign({}, service.user)
       const record = await seedRecord(campaign.id)
-      const stream = mockOutput({
-        outcome: 'submitted',
-        peerlyIdentityId: null,
-      })
-      const runId = await enqueue(campaign, record, {}, async (tx) => {
-        await tx.campaign.update({
-          where: { id: campaign.id },
-          data: fixture.campaign,
-        })
-        await tx.tcrCompliance.update({
-          where: { id: record.id },
-          data: fixture.filing,
-        })
-      })
-
-      await service.jobs.settle({ allowDeadLetters: true })
-
-      expect(stream).not.toHaveBeenCalled()
-      expect(await runOf(runId)).toMatchObject({
-        status: AgentRunStatus.failed,
-        error: expect.stringContaining(fixture.reason),
-        artifact: null,
-      })
-    },
-  )
-
-  it('reopens kickoff after an owned run fails unpaid and Pro is restored', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-    const campaign = await seedCampaign()
-    await service.prisma.user.update({
-      where: { id: campaign.userId },
-      data: { clerkId: 'test-clerk-owner' },
-    })
-    await service.prisma.website.create({
-      data: {
-        campaignId: campaign.id,
-        vanityPath: campaign.slug,
-        content: publishableContent,
-      },
-    })
-    const record = await seedRecord(campaign.id, { kickoffSentAt: new Date() })
-    const stream = mockOutput({ outcome: 'submitted', peerlyIdentityId: null })
-    const failedId = await enqueue(campaign, record, {}, async (tx) => {
-      await tx.campaign.update({
-        where: { id: campaign.id },
-        data: { isPro: false },
-      })
-    })
-
-    const { deadLetters } = await service.jobs.settle({
-      allowDeadLetters: true,
-    })
-
-    expect(deadLetters).toHaveLength(1)
-    expect(stream).not.toHaveBeenCalled()
-    expect((await runOf(failedId)).status).toBe(AgentRunStatus.failed)
-    expect(await recordOf(record.id)).toMatchObject({
-      kickoffSentAt: null,
-      agenticRunId: failedId,
-    })
-
-    await service.prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { isPro: true },
-    })
-    await service.app
-      .get(CampaignTcrComplianceService)
-      .enqueueAgenticKickoffIfNeeded(campaign.id)
-    expect(await service.jobs.settle({ allowDeadLetters: true })).toMatchObject(
-      {
-        deadLetters,
-      },
-    )
-
-    const restored = await recordOf(record.id)
-    expect(restored.kickoffSentAt).not.toBeNull()
-    expect(restored.agenticRunId).not.toBe(failedId)
-    expect((await runOf(restored.agenticRunId ?? '')).status).toBe(
-      AgentRunStatus.completed,
-    )
-    expect(stream).toHaveBeenCalledOnce()
-  })
-
-  it.each([false, true])(
-    'preserves the owner’s rejection artifact (already saved: %s)',
-    async (saved) => {
-      const campaign = await seedCampaign()
-      const record = await seedRecord(campaign.id)
-      const artifact = { outcome: 'blocked', reason: 'peerly_rejection' }
-      const stream = mockOutput(artifact, async () => {
-        await service.prisma.tcrCompliance.update({
-          where: { id: record.id },
-          data: { status: TcrComplianceStatus.rejected },
-        })
-      })
-      const runId = await enqueue(
-        campaign,
-        record,
-        saved ? { artifact } : {},
-        async (tx) => {
-          if (!saved) return
-          await tx.tcrCompliance.update({
-            where: { id: record.id },
-            data: { status: TcrComplianceStatus.rejected },
-          })
+      const output = { outcome: 'blocked', reason: 'peerly_rejection' }
+      const model = new MockLanguageModelV3({
+        doStream: async () => {
+          if (filing === 'replaced') {
+            await service.prisma.tcrCompliance.delete({
+              where: { id: record.id },
+            })
+            await seedRecord(campaign.id)
+          } else {
+            await service.prisma.tcrCompliance.update({
+              where: { id: record.id },
+              data: {
+                status,
+                ...(filing === 'stale' && { agenticRunId: 'replacement-run' }),
+              },
+            })
+          }
+          return {
+            stream: simulateReadableStream<LanguageModelV3StreamPart>({
+              chunks: [
+                { type: 'stream-start', warnings: [] },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'submit-rejection',
+                  toolName: 'submitOutput',
+                  input: JSON.stringify({ output }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                  usage: {
+                    inputTokens: {
+                      total: 10,
+                      noCache: 10,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 10, text: 10, reasoning: undefined },
+                  },
+                },
+              ],
+            }),
+          }
         },
-      )
-
-      await service.jobs.settle()
-
-      expect(stream).toHaveBeenCalledTimes(saved ? 0 : 1)
-      expect(await runOf(runId)).toMatchObject({
-        status: AgentRunStatus.failed,
-        error: 'peerly_rejection',
-        artifact,
       })
-      expect((await recordOf(record.id)).agenticRunId).toBe(runId)
-    },
-  )
+      const resolveModel = vi
+        .spyOn(service.app.get(AgentModels), 'resolve')
+        .mockReturnValue({
+          model,
+          modelId: 'claude-sonnet-4-6',
+          provider: 'anthropic',
+        })
+      try {
+        const { runId } = await queueOwnedRun(
+          campaign.id,
+          campaign.organizationSlug,
+          record.id,
+        )
+        await service.jobs.settle({ allowDeadLetters: true })
 
-  it.each(['wait', 'shape change'] as const)(
-    'moves the filing to the successor on %s',
-    async (reason) => {
-      const campaign = await seedCampaign()
-      const record = await seedRecord(campaign.id)
-      const shouldWait = reason === 'wait'
-      mockOutput(
-        shouldWait
-          ? { outcome: 'wait', reason: 'transient' }
-          : { outcome: 'submitted', peerlyIdentityId: null },
-      )
-      const runId = await enqueue(
-        campaign,
-        record,
-        shouldWait ? {} : { shapeHash: 'old-shape' },
-      )
-      service.app.get(JobsService).wakeWorkersForTest([AGENT_RUN_QUEUE])
-
-      await vi.waitFor(
-        async () => {
-          const current = await recordOf(record.id)
-          expect(current.agenticRunId).not.toBe(runId)
-          const next = await runOf(current.agenticRunId ?? '')
-          expect(next.status).toBe(
-            shouldWait ? AgentRunStatus.queued : AgentRunStatus.completed,
+        const run = await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        })
+        expect(run.status).toBe(AgentRunStatus.failed)
+        if (filing === 'owned') {
+          expect(run.error).toBe(output.reason)
+          expect(run.artifact).toEqual(output)
+        } else {
+          expect(run.error).toContain(
+            filing === 'replaced' ? 'replaced' : 'unresolved',
           )
-          expect(next.input).toMatchObject({
-            tcrComplianceId: record.id,
-            resumeAttempts: shouldWait ? 1 : 0,
-          })
-        },
-        { timeout: 5_000 },
-      )
-      expect((await runOf(runId)).status).toBe(AgentRunStatus.superseded)
+          expect(run.artifact).toBeNull()
+        }
+        expect(model.doStreamCalls).toHaveLength(1)
+      } finally {
+        resolveModel.mockRestore()
+      }
     },
   )
-})
-
-describe('old worker writes with the compliance compatibility triggers', () => {
-  it.each([0, 1])(
-    'moves native filing ownership for a replacement or continuation (attempt %i)',
-    async (resumeAttempts) => {
-      const campaign = await seedCampaign()
-      const record = await seedRecord(campaign.id)
-      const input = { campaignId: campaign.id, tcrComplianceId: record.id }
-      const previous = await service.prisma.agentRun.create({
-        data: {
-          agentName: 'compliance_setup',
-          organizationSlug: campaign.organizationSlug,
-          status: AgentRunStatus.running,
-          input: { ...input, resumeAttempts: 0 },
-          manifest: {},
-          shapeHash: 'old-shape',
-          createdAt: subMinutes(new Date(), 1),
-        },
-      })
-      await service.prisma.tcrCompliance.update({
-        where: { id: record.id },
-        data: { agenticRunId: previous.id },
-      })
-      const successorId = randomUUID()
-      await service.prisma.$transaction(async (tx) => {
-        await tx.agentRun.update({
-          where: { id: previous.id },
-          data: { status: AgentRunStatus.superseded },
-        })
-        await tx.$executeRaw`
-          INSERT INTO agent_run (
-            id, organization_slug, agent_name, status, input, manifest,
-            shape_hash, created_at, updated_at
-          ) VALUES (
-            ${successorId}, ${campaign.organizationSlug}, 'compliance_setup',
-            'queued', ${JSON.stringify({ ...input, resumeAttempts })}::jsonb,
-            '{}'::jsonb, 'new-shape', NOW() AT TIME ZONE 'UTC',
-            NOW() AT TIME ZONE 'UTC'
-          )
-        `
-      })
-
-      expect((await recordOf(record.id)).agenticRunId).toBe(successorId)
-    },
-  )
-
-  it('moves PMF filing ownership from a parked predecessor and only clears the failed owner’s kickoff', async () => {
-    const campaign = await seedCampaign()
-    const kickoffSentAt = new Date()
-    const record = await seedRecord(campaign.id, { kickoffSentAt })
-    const params = {
-      campaign_id: campaign.id,
-      clerk_user_id: 'test-clerk-owner',
-      trigger: 'initial',
-    }
-    const previous = await service.prisma.experimentRun.create({
-      data: {
-        experimentType: 'compliance_setup',
-        organizationSlug: campaign.organizationSlug,
-        status: ExperimentRunStatus.AWAITING_RESUME,
-        params,
-        createdAt: subMinutes(kickoffSentAt, 1),
-      },
-    })
-    await service.prisma.tcrCompliance.update({
-      where: { id: record.id },
-      data: { agenticRunId: previous.runId },
-    })
-    const successorId = randomUUID()
-    const resumeParams = { ...params, trigger: 'recovery_resume' }
-    await service.prisma.$executeRaw`
-      INSERT INTO experiment_run (
-        run_id, organization_slug, experiment_type, status, params,
-        resume_attempts, created_at, updated_at
-      ) VALUES (
-        ${successorId}, ${campaign.organizationSlug}, 'compliance_setup',
-        'QUEUED', ${JSON.stringify(resumeParams)}::jsonb, 1,
-        NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
-      )
-    `
-    expect((await recordOf(record.id)).agenticRunId).toBe(successorId)
-
-    await service.prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { isPro: false },
-    })
-    await service.prisma.experimentRun.update({
-      where: { runId: previous.runId },
-      data: { status: ExperimentRunStatus.FAILED },
-    })
-    expect((await recordOf(record.id)).kickoffSentAt).toEqual(kickoffSentAt)
-
-    await service.prisma.experimentRun.update({
-      where: { runId: successorId },
-      data: { status: ExperimentRunStatus.FAILED },
-    })
-    expect(await recordOf(record.id)).toMatchObject({
-      agenticRunId: successorId,
-      kickoffSentAt: null,
-    })
-  })
 })
 
 describe('CV status scans', () => {

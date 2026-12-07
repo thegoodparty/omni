@@ -1,6 +1,6 @@
-// Local shape of a community-issue agent artifact, matching the output_schema
-// in packages/runbooks/experiments/{top_community_issues,trending_issues}/
-// manifest.json. The generated agent-job-contracts types model `issues` as a
+// Local shape of a community-issue agent artifact, matching the native
+// top_community_issues and trending_issues agents' output schemas. The shared
+// agent-job-contracts types model `issues` as a
 // fixed-length tuple union, which is awkward to render; this flat shape is the
 // same data in a form the gallery can map over.
 

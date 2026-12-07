@@ -1,6 +1,6 @@
 Given an elected official's jurisdiction (state + place), locate and verify the authoritative source of their current municipal code, and enumerate its top-level structure. This is the "current law" foundation for the Ordinances feature: reliably find an EO's existing ordinances without grabbing the wrong jurisdiction's code.
 
-This is the source runbook, it captures the human-runnable version of the workflow. It has been ported to the PMF experiment `experiments/find_existing_ordinances/` (via the `build-cap-agent` skill; naming: runbook `find-X.md` → experiment `experiments/X/`). The experiment ships as manifest version 1 (15th dev iteration). Certification: a 300-jurisdiction stratified ICP sample (94% verified consolidated-code coverage, 98% reachable in any form, median 13 turns / ~$0.33 per run), plus a release-candidate 17-case regression gate: 17/17 found-parity vs baseline, 0/17 over the 2-WebSearch run-total budget (subagent-inclusive, counted from ECS streams -- parent session.jsonl alone under-counts because subagent tool calls are not recorded there), 5/17 runs captured code files to the workspace. The `office`-only input contract (`organization_slug`, `state`, `office`) matches gp-api's serve dispatch pattern (communityIssueDispatch.service.ts builds the identical triple from resolveServeContext); `county` is optional and NOT available from gp-api.
+This is the source runbook, it captures the human-runnable version of the workflow. It has been ported to the native gp-api agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`. Certification: a 300-jurisdiction stratified ICP sample (94% verified consolidated-code coverage, 98% reachable in any form, median 13 turns / ~$0.33 per run), plus a release-candidate 17-case regression gate: 17/17 found-parity vs baseline, 0/17 over the 2-WebSearch run-total budget (subagent-inclusive, counted from ECS streams -- parent session.jsonl alone under-counts because subagent tool calls are not recorded there), 5/17 runs captured code files to the workspace. The `office`-only input contract (`organization_slug`, `state`, `office`) matches gp-api's serve dispatch pattern (communityIssueDispatch.service.ts builds the identical triple from resolveServeContext); `county` is optional and NOT available from gp-api.
 
 Scope: locate + verify the code source, list top-level chapters, and capture the code text where a bulk file is fetchable (Municode's full-code zip, city-hosted code PDFs); walled codifiers (eCode360, American Legal) stay pointer-only, retrieved on demand. City-hosted code documents are captured under the run's S3 prefix via the runner's workspace upload and listed in the artifact's `code_capture` field; Municode full text is fetched server-side on demand (X-CSRF header) via the artifact's handles. Per the sourcing research, this per-user on-demand capture is the recommended agentic mode; bulk corpus building and productized reliance on the reverse-engineered endpoints still need the licensing/legal conversation.
 
@@ -9,7 +9,7 @@ Scope: locate + verify the code source, list top-level chapters, and capture the
 **books/.env variables**: none
 **scripts/.env variables**: `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_API_KEY` (only for step 1, sampling real ICP jurisdictions)
 **Tools**: `uv` (for `scripts/python/resolve_ordinance_code.py` and `databricks_query.py`), web search (via your agent), `curl`/`jq` for spot-checks
-**Output**: for each jurisdiction, the code host + URL, an edition/date if available, a verified-identity note, a confidence level, and (optional) the top-level chapter list. The experiment version emits this as JSON.
+**Output**: for each jurisdiction, the code host + URL, an edition/date if available, a verified-identity note, a confidence level, and (optional) the top-level chapter list. The native agent emits this as JSON.
 
 ## What you need to know about the data
 
@@ -27,7 +27,7 @@ Host authority ranking, best first: official codifier (`library.municode.com`, `
 
 ### 1. Get the jurisdiction (sample real ICP offices, or take it from params)
 
-The experiment receives `state` and `office` as params from gp-api (resolved from the EO's election-api Position; the agent derives the bare place name from `office`). To run the workflow manually, sample real serve-ICP city councils from Databricks. The ICP source of truth is `goodparty_data_catalog.dbt.int__icp_offices` (see also books/query-voter-data.md).
+The native agent receives `state` and `office` as params from gp-api (resolved from the EO's election-api Position; the agent derives the bare place name from `office`). To run the workflow manually, sample real serve-ICP city councils from Databricks. The ICP source of truth is `goodparty_data_catalog.dbt.int__icp_offices` (see also books/query-voter-data.md).
 
 ```bash
 cd scripts/python
@@ -64,9 +64,9 @@ uv run python resolve_ordinance_code.py MN "Ramsey" OH "Shaker Heights" NJ "Clif
 
 Each line prints JSON: `source` (`municode` | `generalcode/ecode360`), the matched name, `code_url`, and for Municode the `client_id` + `product_id` (the stable handles for later text retrieval). Resolved rows are done. Unresolved rows fall through to step 4.
 
-**A directory hit is not proof the current code lives there.** Somerville MA is listed in Municode's directory but its code moved to encodePlus; a constructed Municode browse URL can also 200 as a state-index redirect that never mentions the place. Verify content before relying on a directory hit (the experiment does).
+**A directory hit is not proof the current code lives there.** Somerville MA is listed in Municode's directory but its code moved to encodePlus; a constructed Municode browse URL can also 200 as a state-index redirect that never mentions the place. Verify content before relying on a directory hit (the native agent does).
 
-**Endpoint reference.** Two header regimes: everything on `api.municode.com` (States, Clients, Products, Jobs/latest, codesToc) needs no headers; everything on `library.municode.com/api/*` (ArchivedContent editions + the full-code zip manifest) requires `X-CSRF: 1`, which the quarantined experiment runtime cannot send, so archive/zip retrieval is a **server-side** operation (gp-api can send the header) using the artifact's `client_id`/`product_id`:
+**Endpoint reference.** Two header regimes: everything on `api.municode.com` (States, Clients, Products, Jobs/latest, codesToc) needs no headers; everything on `library.municode.com/api/*` (ArchivedContent editions + the full-code zip manifest) requires `X-CSRF: 1`, which the quarantined agent runtime cannot send, so archive/zip retrieval is a **server-side** operation (gp-api can send the header) using the artifact's `client_id`/`product_id`:
 
 - Municode (JSON API): `GET api.municode.com/States` (map state abbr to `StateID`) → `GET api.municode.com/Clients/stateId/{StateID}` (match `ClientName` to the place; the list is state-scoped, so it cannot leak another state) → `GET api.municode.com/Products/clientId/{ClientID}` (pick the product whose `ProductName` contains "Ordinance"). The `ProductID` is the authoritative handle; the browsable URL is `library.municode.com/{state}/{slug}/codes/code_of_ordinances` where `slug` = the full `ClientName` lowercased with spaces replaced by `_` — punctuation kept, trailing body words NOT stripped ("Kansas City" → `kansas_city`, "St. Louis" → `st._louis`; this is Municode's own `UrlEncodeComponent` from the library SPA bundle). Edition metadata: `GET library.municode.com/api/ArchivedContent/{ProductID}` returns editions (`Id`, `Name`, `MaxTrackingDate`), newest first. Full chapter TOC: `GET api.municode.com/codesToc?jobId={jobId}&productId={ProductID}` (jobId = `Jobs/latest/{ProductID}`.`Id`) returns the chapter tree as `Children[].Heading`.
 - General Code: `GET generalcode.com/text-library/` returns one large (~2MB) HTML page of `<a href="https://ecode360.com/XXXXX">City of Foo</a>` anchors grouped under state `<h*>` headers. Match anchors under the correct state header only.
@@ -91,7 +91,7 @@ For a verified codifier code, list the top-level chapters/titles so downstream s
 
 ### 7. Assemble the output
 
-Human-readable (the experiment version produces JSON matching the output schema):
+Human-readable (the native agent produces JSON matching the output schema):
 
 ```
 # Existing ordinances: <Jurisdiction>, <ST>
@@ -118,11 +118,11 @@ Confidence: <high|medium|low>   Data quality: <ok|partial|uncodified|not_found|a
 | Burned time parsing scanned PDFs | No text layer; OCR rabbit hole | Bounded test: max 2 documents, one extraction attempt, scanned = unverifiable, move on |
 | Missed an Ohio-style basic-code adoption | Looked only for a jurisdiction-branded code | Scan the ordinance list for "adopting the ... Basic Code" (found, `partial`) |
 
-## The experiment (already ported)
+## The native agent
 
-This is ported to gp-api's own agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`, whose prompt is this same instruction on gp-api's runtime. The manifest under `experiments/find_existing_ordinances/` stays in this package because gp-api generates its job contracts from it (`scripts/generate-agent-job-types.ts`). It was ported with the `build-cap-agent` skill and certified on the full n=300 sample (zero regressions across instruction versions; see the manifest for the contract). Translation notes that matter if you revise it:
+This is ported to gp-api's own agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`, whose prompt and schemas are the contract. It was certified on the full n=300 sample (zero regressions across instruction versions). Translation notes that matter if you revise it:
 
-- **No `scope` block.** This experiment needs no Databricks table access, gp-api passes the jurisdiction identity (`organization_slug`, `state`, `office`, optional `county`, optional `user_provided_code_url`) as params; the agent derives the place name from `office`, matching the meeting_schedule convention. Step 1's Databricks query is only for manual sampling.
+- **No `scope` block.** This agent needs no Databricks table access, gp-api passes the jurisdiction identity (`organization_slug`, `state`, `office`, optional `county`, optional `user_provided_code_url`) as params; the agent derives the place name from `office`, matching the meeting_schedule convention. Step 1's Databricks query is only for manual sampling.
 - **The agent has no direct network.** `resolve_ordinance_code.py` uses `urllib` to reach `api.municode.com` and `generalcode.com`; an agent reaches them through its `fetchPage` tool, and the directory-matching logic lives in the prompt. `webSearch` stays `webSearch` (never a fetch).
 - **PDF handling.** `fetchPage` returns page text, not bytes, so a code published only as a PDF is read with `readCodePdf`: it fetches through the SSRF-guarded client at 50 MB, parses the document once a run, and returns its text layer so `offset` paging costs no second download. A scan with no text layer is `no_text`, and the content test is bounded to two documents.
 - **The same-name-trap verification and the fact #5 found-contract live in CRITICAL RULES.** They are the accuracy contract, not optional niceties.
@@ -145,4 +145,4 @@ This is ported to gp-api's own agent at `packages/gp-api/src/ordinances/findExis
 - **American Legal (~25%) and eCode360 (~14%):** HTML behind Cloudflare bot walls; no open API. `renderPage`'s managed browser passes intermittently (amlegal pages have been body-verified through it); plain HTTP clients get 403 challenges. Bulk retrieval is a ToS/licensing conversation before an engineering one.
 - **City-hosted (~7%):** direct PDF/HTML files — captured at run time when the URL is held.
 
-See `experiments/AGENTS.md` for the runbook → agent lifecycle.
+See `packages/gp-api/src/agents/AGENTS.md` for the native agent runtime.

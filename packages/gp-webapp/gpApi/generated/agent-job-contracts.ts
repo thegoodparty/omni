@@ -5,7 +5,7 @@ export type ExistingOrdinancesArtifact = {
   [k: string]: unknown
 }
 /**
- * v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.
+ * v2 artifact schema for the native meeting_briefing agent.
  */
 export type MeetingBriefingOutput =
   | MeetingBriefingFull
@@ -98,7 +98,7 @@ export interface AgentJobContracts {
   meeting_briefing: {
     Input: {
       /**
-       * Optional URL to the agenda packet the user pasted in the briefings UI. The agent fetches via pmf_runtime.pdf.download() and skips channel-1-4 discovery. This is always the user's own permanent URL — never a presigned S3 URL. Cite the URL verbatim as the permanent source in run_metadata.agenda_packet_url and sources[]. When the user uploaded a file instead of pasting a URL, this field is absent and the file is pre-staged at /workspace/input/agenda.pdf (the runner fetches it via the broker before the agent boots); the pre-staged file takes precedence over agentic discovery just like agendaPacketUrl does.
+       * Optional URL to the agenda packet the user pasted in the briefings UI. The agent reads the packet directly and skips channel-1-4 discovery. This is always the user's own permanent URL — never a presigned S3 URL. Cite the URL verbatim as the permanent source in run_metadata.agenda_packet_url and sources[]. When the user uploaded a file instead of pasting a URL, this field is absent and the run input carries the file; that upload takes precedence over agentic discovery just like agendaPacketUrl does.
        */
       agendaPacketUrl?: string
       /**

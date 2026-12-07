@@ -28,7 +28,6 @@ import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
-import { agentsOnGpApi } from './agentsOnGpApi'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 
 export = async () => {
@@ -195,22 +194,19 @@ export = async () => {
       ? 'robocall-audio-dev'
       : createRobocallAudioBucket({ environment }).bucket.bucket
 
-  // Private bucket for user-supplied inputs to agent experiment runs (first
-  // use: agenda packets uploaded from /briefings). Browser PUTs via presigned
-  // URL; the broker reads on the runner's behalf via /inputs/read. Created
-  // and owned by gp-ai Terraform (modules/agent-run-inputs); gp-api
-  // references by name only. Preview environments share the dev bucket.
+  // Private bucket for user-supplied inputs to agent runs (first use: agenda
+  // packets uploaded from /briefings). Browser PUTs via presigned URL;
+  // gp-api's readAgenda tool reads it back. Created and owned by gp-ai
+  // Terraform (modules/agent-run-inputs); gp-api references by name only.
+  // Preview environments share the dev bucket.
   const agentRunInputsBucketName = `gp-agent-run-inputs-${
     environment === 'preview' ? 'dev' : environment
   }`
 
-  // Agent experiment RESULT artifacts. Written by the external agent runner
-  // (gp-ai); gp-api reads them back in
-  // CampaignStrategyService.onExperimentRunCompleted (e.g. the campaign
-  // tracker's dynamic tasks) via s3.getFile. gp-api references by name only;
-  // preview shares the dev bucket. Without the read grant below the SQS
-  // completion handler 403s and requeues forever, so dynamic tracker tasks
-  // never persist.
+  // Historical agent artifacts. The retired runner wrote them and gp-api
+  // reads them for staff history; the Universal Judge also uses the bucket
+  // under its own reserved prefix. gp-api references it by name only, and
+  // preview shares the dev bucket.
   const agentArtifactsBucketName = `gp-agent-artifacts-${
     environment === 'preview' ? 'dev' : environment
   }`
@@ -620,18 +616,15 @@ export = async () => {
   )
 
   // Buckets gp-api only reads (externally written), granted GetObject/ListBucket
-  // but not write/delete. The agent-artifacts bucket is written by the agent
-  // runner (gp-ai); gp-api only reads results in
-  // onExperimentRunCompleted.
-  //
-  // The Universal Judge also uses this bucket, under its own reserved
-  // top-level prefix, to cache baseline agent outputs between runs. No write
-  // is granted here on purpose: a judge run is a CI job that checks out the PR
-  // head and its base side by side, so whatever writes those objects
-  // authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`), never as
-  // this ECS task. The bucket is not Pulumi-owned either — gp-ai Terraform
-  // creates it in `modules/pmf-engine-control-plane` — and the read below is
-  // already whole-bucket, so no judge prefix needs widening on this side.
+  // but not write/delete. The agent-artifacts bucket holds historical runs
+  // and the Universal Judge's baseline cache under its own reserved top-level
+  // prefix. No write is granted here on purpose: a judge run is a CI job that
+  // checks out the PR head and its base side by side, so whatever writes those
+  // objects authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`),
+  // never as
+  // this ECS task. The bucket is retained outside this Pulumi stack, and the
+  // read below is already whole-bucket, so no judge prefix needs widening on
+  // this side.
   const taskRoleReadOnlyBucketNames: pulumi.Input<string>[] = [
     agentArtifactsBucketName,
     ...(environment !== 'preview'
@@ -674,16 +667,7 @@ export = async () => {
           },
         ]
 
-  // The Universal Judge's background runner also sends to this queue, but as a
-  // GitHub Actions job under the CI OIDC role rather than as a task, so it is
-  // out of this role's scope. The sqs:SendMessage grant below already covers
-  // every message gp-api itself sends here; it needs no judge-specific copy.
-  const agentDispatchQueueName = select({
-    preview: '',
-    dev: 'agent-dispatch-dev.fifo',
-    prod: 'agent-dispatch-prod.fifo',
-  })
-  const taskRoleQueueArns = [queueName, dlqName, agentDispatchQueueName]
+  const taskRoleQueueArns = [queueName, dlqName]
     .filter((name) => name !== '')
     .map((name) => `arn:aws:sqs:${region}:${accountId}:${name}`)
 
@@ -871,12 +855,6 @@ jwIDAQAB
       // and prod all send staff to the same console.
       GP_ADMIN_BASE_URL: 'https://admin.goodparty.org',
       SQS_QUEUE_BASE_URL: 'https://sqs.us-west-2.amazonaws.com/333022194791',
-      AGENT_DISPATCH_QUEUE_NAME: select({
-        // Preview intentionally omitted — dispatch fails at runtime with a log
-        preview: '',
-        dev: 'agent-dispatch-dev.fifo',
-        prod: 'agent-dispatch-prod.fifo',
-      }),
       MEETINGS_AUTOMATION_ENABLED: select({
         preview: '',
         dev: '',
@@ -1013,12 +991,6 @@ jwIDAQAB
       ...(driftProbePeerlyIdentityId
         ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
         : {}),
-      // Background agents that dispatch to gp-api's own agents instead of
-      // the PMF Engine. Every environment names every agent gp-api has; a
-      // preview must, because it is the judge's candidate arm and an agent it
-      // left out would run the PMF Engine on both arms
-      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
-      AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
       {

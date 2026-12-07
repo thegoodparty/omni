@@ -1,5 +1,3 @@
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
@@ -17,7 +15,6 @@ import {
   AgentRunStatus,
   CommunityIssueList,
   ElectedOffice,
-  ExperimentRunStatus,
   Prisma,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -69,36 +66,11 @@ type ResolvedDispatchContext = {
   lastVisitedMs?: number
 }
 
-// Builds the agent params for one (org, type) dispatch. The L2 district key is
-// only included for top_community_issues — trending_issues' manifest is
-// additionalProperties:false, so passing l2_* there fails the runtime
-// input-schema check. Shared across all dispatch paths so they can't diverge.
-const buildDispatchParams = (
-  organizationSlug: string,
-  experimentType: CommunityIssueExperimentType,
-  ctx: ResolvedDispatchContext,
-) => {
-  const base = {
-    organization_slug: organizationSlug,
-    state: ctx.state,
-    office: ctx.positionName,
-    district_descriptor: ctx.districtDescriptor,
-  }
-  return experimentType === 'top_community_issues'
-    ? {
-        ...base,
-        l2_district_type: ctx.l2DistrictType,
-        l2_district_name: ctx.l2DistrictName,
-      }
-    : base
-}
-
 @Injectable()
 export class CommunityIssueDispatchService extends createPrismaBase(
-  MODELS.ExperimentRun,
+  MODELS.AgentRun,
 ) {
   constructor(
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly agents: AgentsService,
     private readonly organizations: OrganizationsService,
     private readonly jobs: JobsService,
@@ -163,13 +135,9 @@ export class CommunityIssueDispatchService extends createPrismaBase(
 
   /**
    * Called when a new elected office is created. Dispatches one run of each
-   * community-issue experiment type for the org. A FAILED-only prior run is
-   * not blocking: the first attempt did not succeed and nothing else
-   * re-dispatches it (crons are flagged off at launch; a dead run is only
-   * marked FAILED by the gp-ai ECS task-reaper, which does not
-   * re-dispatch). Blocks on a live or completed run: QUEUED, RUNNING,
-   * AWAITING_RESUME and COMPLETED on the PMF Engine, or queued, running and
-   * completed as an AgentRun.
+   * community-issue agent for the org. A failed-only prior run is not blocking:
+   * the first attempt did not succeed and nothing else re-dispatches it. A
+   * queued, running or completed run blocks.
    */
   async onElectedOfficeCreated(electedOffice: ElectedOffice): Promise<void> {
     if (!isAutomationEnabled()) {
@@ -314,8 +282,8 @@ export class CommunityIssueDispatchService extends createPrismaBase(
   ): Promise<boolean> {
     return this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('community-issue:' || ${orgSlug} || ':' || ${experimentType}))`
-      const [native, pmf] = await Promise.all([
-        tx.agentRun.findFirst({
+      const inFlightRunId = (
+        await tx.agentRun.findFirst({
           where: {
             organizationSlug: orgSlug,
             agentName: experimentType,
@@ -328,29 +296,12 @@ export class CommunityIssueDispatchService extends createPrismaBase(
             },
           },
           select: { id: true },
-        }),
-        tx.experimentRun.findFirst({
-          where: {
-            organizationSlug: orgSlug,
-            experimentType,
-            status: {
-              in: [
-                ExperimentRunStatus.QUEUED,
-                ExperimentRunStatus.RUNNING,
-                ExperimentRunStatus.AWAITING_RESUME,
-                ExperimentRunStatus.SUPERSEDED,
-                ...(signup ? [ExperimentRunStatus.COMPLETED] : []),
-              ],
-            },
-          },
-          select: { runId: true },
-        }),
-      ])
-      const inFlightRunId = native?.id ?? pmf?.runId
+        })
+      )?.id
       if (inFlightRunId) {
         this.logger.info(
           { orgSlug, experimentType, runId: inFlightRunId },
-          'dispatchTypeForOrg: skipping org with a blocking run',
+          'dispatchTypeForOrg: skipping org with in-flight run',
         )
         return false
       }
@@ -360,55 +311,11 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       // lastVisited, so "issues are still fresh" and "user is still active" stay
       // one concept. Cron/admin/staff paths omit the window and never skip here.
       if (freshnessWindowDays !== undefined) {
-        let lastCompletedAt: Date | undefined
-        if (runsOnGpApi(experimentType)) {
-          const [anyRun, latestCompletedRun] = await Promise.all([
-            tx.agentRun.findFirst({
-              where: { organizationSlug: orgSlug, agentName: experimentType },
-              select: { id: true },
-            }),
-            tx.agentRun.findFirst({
-              where: {
-                organizationSlug: orgSlug,
-                agentName: experimentType,
-                status: AgentRunStatus.completed,
-              },
-              orderBy: { updatedAt: Prisma.SortOrder.desc },
-              select: { updatedAt: true },
-            }),
-          ])
-          // Cutover: the type last ran on the PMF Engine, so an org with no
-          // AgentRun yet carries only that engine's rows, and the ingest that
-          // wrote them is when the user's list last refreshed. Removed at teardown.
-          const newestOrgRow =
-            anyRun === null
-              ? await tx.communityIssue.findFirst({
-                  where: {
-                    organizationSlug: orgSlug,
-                    list: LIST_FOR_EXPERIMENT_TYPE[experimentType],
-                    archivedAt: null,
-                    // A starter row (communityIssueStarter) is not a run.
-                    lastRefreshedRunId: { not: null },
-                  },
-                  orderBy: { updatedAt: Prisma.SortOrder.desc },
-                  select: { updatedAt: true },
-                })
-              : null
-          lastCompletedAt =
-            newestOrgRow?.updatedAt ?? latestCompletedRun?.updatedAt
-        } else {
-          lastCompletedAt = (
-            await tx.experimentRun.findFirst({
-              where: {
-                organizationSlug: orgSlug,
-                experimentType,
-                status: ExperimentRunStatus.COMPLETED,
-              },
-              orderBy: { updatedAt: Prisma.SortOrder.desc },
-              select: { updatedAt: true },
-            })
-          )?.updatedAt
-        }
+        const lastCompletedAt = await this.lastRefreshAt(
+          tx,
+          orgSlug,
+          experimentType,
+        )
         if (
           lastCompletedAt &&
           differenceInCalendarDays(new Date(), lastCompletedAt) <=
@@ -432,70 +339,90 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         return false
       }
 
-      await this.startRun(
-        orgSlug,
-        experimentType,
-        ctx,
-        tx,
-        signup ? 'HIGH' : undefined,
-      )
+      await this.startRun(tx, orgSlug, experimentType, ctx)
       return true
     })
   }
 
-  // The engine switch (runsOnGpApi): gp-api's own agent, or a PMF Engine
-  // dispatch. The run lands in the engine's own table, an AgentRun named by
-  // agentName or an ExperimentRun by experimentType, which is the table each
-  // gate above queries for this type.
+  // The agent run for one type. `AgentsService.run` does not refuse a
+  // test-user or test-mode org, so the check is here.
   private async startRun(
+    tx: Prisma.TransactionClient,
     organizationSlug: string,
     experimentType: CommunityIssueExperimentType,
     ctx: ResolvedDispatchContext,
-    tx: Prisma.TransactionClient,
-    priority?: 'HIGH',
   ): Promise<void> {
-    if (runsOnGpApi(experimentType)) {
-      // The PMF Engine's dispatchRun makes the same check.
-      const organization = await tx.organization.findUnique({
-        where: { slug: organizationSlug },
-        select: {
-          owner: { select: { email: true } },
-          testModeCreatedAt: true,
-        },
-      })
-      if (
-        isTestUser({ email: organization?.owner.email ?? '' }) ||
-        organization?.testModeCreatedAt
-      ) {
-        this.logger.info(
-          { organizationSlug, experimentType },
-          'Skipping agent run for test-user org',
-        )
-        return
-      }
-      const input = {
-        organizationSlug,
-        state: ctx.state,
-        office: ctx.positionName,
-        districtDescriptor: ctx.districtDescriptor,
-        today: new Date().toISOString().slice(0, 10),
-        ...(experimentType === 'top_community_issues' && {
-          districtBinding: {
-            districtId: ctx.districtId ?? null,
-            positionId: ctx.positionId ?? null,
-          },
-        }),
-      }
-      await this.agents.run(experimentType, input, { tx })
+    const organization = await tx.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: {
+        owner: { select: { email: true } },
+        testModeCreatedAt: true,
+      },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      this.logger.info(
+        { organizationSlug, experimentType },
+        'Skipping agent run for test-user org',
+      )
       return
     }
-    await this.experimentRuns.dispatchRun({
-      type: experimentType,
+    const input = {
       organizationSlug,
-      clerkUserId: ctx.clerkUserId,
-      ...(priority && { priority }),
-      params: buildDispatchParams(organizationSlug, experimentType, ctx),
-    })
+      state: ctx.state,
+      office: ctx.positionName,
+      districtDescriptor: ctx.districtDescriptor,
+      today: new Date().toISOString().slice(0, 10),
+      ...(experimentType === 'top_community_issues' && {
+        districtBinding: {
+          districtId: ctx.districtId ?? null,
+          positionId: ctx.positionId ?? null,
+        },
+      }),
+    }
+    await this.agents.run(experimentType, input, { tx })
+  }
+
+  // When the org's list last refreshed. A run is the first answer; an org whose
+  // newest run has since gone is judged by the rows that run wrote, which is
+  // what the user actually sees. A starter row (communityIssueStarter) is not a
+  // run and does not count.
+  private async lastRefreshAt(
+    tx: Prisma.TransactionClient,
+    organizationSlug: string,
+    experimentType: CommunityIssueExperimentType,
+  ): Promise<Date | undefined> {
+    const [anyRun, latestCompletedRun] = await Promise.all([
+      tx.agentRun.findFirst({
+        where: { organizationSlug, agentName: experimentType },
+        select: { id: true },
+      }),
+      tx.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: experimentType,
+          status: AgentRunStatus.completed,
+        },
+        orderBy: { updatedAt: Prisma.SortOrder.desc },
+        select: { updatedAt: true },
+      }),
+    ])
+    if (anyRun === null) {
+      const newestOrgRow = await tx.communityIssue.findFirst({
+        where: {
+          organizationSlug,
+          list: LIST_FOR_EXPERIMENT_TYPE[experimentType],
+          archivedAt: null,
+          lastRefreshedRunId: { not: null },
+        },
+        orderBy: { updatedAt: Prisma.SortOrder.desc },
+        select: { updatedAt: true },
+      })
+      return newestOrgRow?.updatedAt
+    }
+    return latestCompletedRun?.updatedAt
   }
 
   private async trackDispatchSkippedInactive(

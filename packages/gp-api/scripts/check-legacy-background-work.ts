@@ -17,7 +17,6 @@ export const INBOX_QUEUE_TYPES = [
   'pollAnalysisComplete',
   'feedbackSynthesisComplete',
   'panelRepliesUploaded',
-  'agentExperimentResult',
 ]
 
 export const parseQueueTypes = (source: string): string[] => {

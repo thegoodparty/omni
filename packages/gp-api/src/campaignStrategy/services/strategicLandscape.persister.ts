@@ -4,10 +4,12 @@ import type { CampaignStrategy } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import {
   type Opponent,
-  parseOpponentsArtifact,
+  OppositionArtifactSchema,
 } from '../schemas/strategicLandscape.schema'
-import { recoverOppositionProvenance } from './oppositionProvenance'
-import type { SectionRun } from './sectionRun'
+import {
+  oppositionCandidateCountIn,
+  recoverOppositionProvenance,
+} from './oppositionProvenance'
 
 @Injectable()
 export class StrategicLandscapePersister extends createPrismaBase(
@@ -29,17 +31,16 @@ export class StrategicLandscapePersister extends createPrismaBase(
   // existing invariant: 'ready' can't observe rows mid-write.
   //
   // raceId null = the run's params carried no race (shouldn't happen, but
-  // Json is untyped at runtime) — claim unconditionally, the pre-stamp
-  // behavior.
+  // Json is untyped at runtime) — still require the pending run ID.
   private claimWhere(campaignStrategyId: number, raceId: string | null) {
     return raceId === null
       ? { id: campaignStrategyId }
       : { id: campaignStrategyId, OR: [{ raceId }, { raceId: null }] }
   }
 
-  async repairOpposition(
+  async repairNativeOpposition(
     plan: CampaignStrategy,
-    loadRun: () => Promise<SectionRun | null>,
+    organizationSlug: string,
   ): Promise<CampaignStrategy> {
     if (
       !plan.oppositionRunId ||
@@ -53,25 +54,25 @@ export class StrategicLandscapePersister extends createPrismaBase(
       return plan
     }
 
-    const run = await loadRun()
-    if (!run || run.candidateCountSeen === null) return plan
-    if (run.engine === 'pmf' && run.status !== 'completed') return plan
+    const run = await this.client.agentRun.findUnique({
+      where: {
+        id: plan.oppositionRunId,
+        organizationSlug,
+        agentName: 'opposition_research',
+      },
+      select: { input: true, artifact: true },
+    })
+    if (!run) return plan
+    const candidateCount = oppositionCandidateCountIn(run.input)
+    if (candidateCount === null) return plan
+    const opponents = OppositionArtifactSchema.safeParse(run.artifact)
+    if (!opponents.success) return plan
 
-    let opponents: Opponent[]
-    try {
-      opponents = parseOpponentsArtifact(await run.readArtifact())
-    } catch (err) {
-      this.logger.warn(
-        { err, planId: plan.id, runId: run.runId },
-        'opposition provenance unreadable; leaving unattributed rows in place',
-      )
-      return plan
-    }
     await recoverOppositionProvenance(
       this.client,
       plan,
-      run.candidateCountSeen,
-      opponents,
+      candidateCount,
+      opponents.data,
     )
     return this.model.findUniqueOrThrow({ where: { id: plan.id } })
   }

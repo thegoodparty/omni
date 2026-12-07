@@ -2,19 +2,11 @@ import { Injectable } from '@nestjs/common'
 import { formatISO, isBefore, min, parseISO } from 'date-fns'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
-  ExperimentRun,
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
 } from '@/generated/prisma'
-import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
-import {
-  OrdinanceArtifact,
-  OrdinanceArtifactSchema,
-} from '../schemas/ordinanceArtifact.schema'
+import { OrdinanceArtifact } from '../schemas/ordinanceArtifact.schema'
 import {
   FindExistingOrdinancesOutput,
   findExistingOrdinancesArtifact,
@@ -76,114 +68,19 @@ const mapCodeSource = (source: OrdinanceArtifact['code_source']) =>
 // together) must not interleave the ordering/never-regress guards.
 const ORDINANCE_PERSIST_ADVISORY_LOCK_KEY = 71_882_301
 
-// One producing run, whichever engine ran it. The two tables' ids share one
-// namespace here because both columns exist at once and a replay of either is
-// "the run this record already reflects".
+// One producing run.
 type ProducingRun = {
   runId: string
   organizationSlug: string
   createdAt: Date
-  // The published artifact's coordinates. Absent on a gp-api run, whose
-  // artifact is the AgentRun row's own JSON.
-  artifactBucket?: string | null
-  artifactKey?: string | null
-  agentRunId: string | null
-  experimentRunId: string | null
 }
-
-// A record can carry BOTH links. A revert deploys code that writes
-// `experimentRunId` and never touches `agent_run_id`, so after a roll-forward
-// the old agent link is still set. Reading the pair as one provenance cannot
-// assume either is current, so it takes the later dispatch — the same rule the
-// older-run guard applies.
-const laterProducingRun = (existing: {
-  agentRunId: string | null
-  agentRun: { createdAt: Date } | null
-  experimentRunId: string | null
-  experimentRun: { createdAt: Date } | null
-}): { runId: string; createdAt: Date } | null =>
-  [
-    ...(existing.agentRunId !== null && existing.agentRun
-      ? [{ runId: existing.agentRunId, createdAt: existing.agentRun.createdAt }]
-      : []),
-    ...(existing.experimentRunId !== null && existing.experimentRun
-      ? [
-          {
-            runId: existing.experimentRunId,
-            createdAt: existing.experimentRun.createdAt,
-          },
-        ]
-      : []),
-  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
 
 @Injectable()
 export class OrdinanceCodePersistService extends createPrismaBase(
   MODELS.OrdinanceCodeRecord,
 ) {
-  constructor(
-    private readonly s3: S3Service,
-    private readonly experimentRuns: ExperimentRunsService,
-  ) {
-    super()
-  }
-
-  // Queue-consumer hook (raceOpponentPersist contract): no-op for any other
-  // experiment type or non-COMPLETED status; a missing or unpersistable
-  // artifact marks the run FAILED and rethrows so the failure surfaces, with
-  // redelivery bounded by the consumer's terminal-status guard.
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    if (
-      run.experimentType !== FIND_EXISTING_ORDINANCES ||
-      run.status !== ExperimentRunStatus.COMPLETED
-    ) {
-      return
-    }
-
-    if (!run.artifactBucket || !run.artifactKey) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        'completed run has no artifact location',
-      )
-      throw new Error(`run ${run.runId} completed without an artifact location`)
-    }
-
-    try {
-      const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-      if (!raw) throw new Error('artifact is missing or empty')
-      const artifact = OrdinanceArtifactSchema.parse(JSON.parse(raw))
-      await this.persistRecord(
-        {
-          runId: run.runId,
-          organizationSlug: run.organizationSlug,
-          createdAt: run.createdAt,
-          artifactBucket: run.artifactBucket,
-          artifactKey: run.artifactKey,
-          agentRunId: null,
-          experimentRunId: run.runId,
-        },
-        artifact,
-      )
-    } catch (error) {
-      this.logger.error(
-        {
-          err: error,
-          runId: run.runId,
-          organizationSlug: run.organizationSlug,
-        },
-        'ordinance persist failed; marking run failed',
-      )
-      await this.experimentRuns.markFailed(
-        run.runId,
-        error instanceof Error ? error.message : String(error),
-      )
-      throw error
-    }
-  }
-
-  // gp-api's engine: `onArtifact` for `find_existing_ordinances`. The artifact
-  // is completed here rather than by the model, and the record keeps the run's
-  // own row as its provenance instead of S3 coordinates — nothing is published
-  // to a bucket on this engine.
+  // `onArtifact` for `find_existing_ordinances`. The artifact is completed here
+  // rather than by the model.
   //
   // `onArtifact` can run twice for one run (a crash after it, before the run is
   // marked complete), and the same-run replay guard below is what makes the
@@ -218,8 +115,6 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         runId: run.runId,
         organizationSlug: agentRun.organizationSlug,
         createdAt: agentRun.createdAt,
-        agentRunId: run.runId,
-        experimentRunId: null,
       },
       artifact,
     )
@@ -254,15 +149,20 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDINANCE_PERSIST_ADVISORY_LOCK_KEY}::integer, hashtext(${source.organizationSlug})::integer)`
       const existing = await tx.ordinanceCodeRecord.findUnique({
         where: { organizationSlug: source.organizationSlug },
-        include: {
-          agentRun: { select: { createdAt: true } },
-          experimentRun: { select: { createdAt: true } },
+        select: {
+          id: true,
+          agentRunId: true,
+          experimentRunId: true,
+          sourceRunCreatedAt: true,
+          codeFound: true,
+          supersededNote: true,
         },
       })
 
       // A redelivery, or a second onArtifact, replays a result the record
       // already reflects. Checked on the run id alone, not on which column
-      // holds it: a revert-era write leaves the other engine's link set too.
+      // holds it: a record written before this migration names the other run
+      // table.
       if (
         existing &&
         (existing.agentRunId === source.runId ||
@@ -271,22 +171,20 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         return
       }
 
-      // An older run’s late result must never overwrite what a newer run
-      // already verified. Compare dispatch times run-to-run — verifiedAt is
-      // agent-authored content time and lives on a different clock (the FKs are
-      // SetNull, so a pruned producing run simply allows the write).
-      const producingRun = existing ? laterProducingRun(existing) : null
+      // An older run's late result must never overwrite what a newer run
+      // already verified. Compare dispatch times run-to-run —
+      // `sourceRunCreatedAt` holds the producing run's start, so no read
+      // reaches a run table.
       if (
-        existing &&
-        producingRun &&
-        isBefore(source.createdAt, producingRun.createdAt)
+        existing?.sourceRunCreatedAt &&
+        isBefore(source.createdAt, existing.sourceRunCreatedAt)
       ) {
         this.logger.info(
           {
             runId: source.runId,
             organizationSlug: source.organizationSlug,
             runCreatedAt: source.createdAt,
-            recordRunCreatedAt: producingRun.createdAt,
+            recordRunCreatedAt: existing.sourceRunCreatedAt,
           },
           'ordinance persist skipped: run older than current record',
         )
@@ -316,17 +214,19 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         place: artifact.jurisdiction.place,
         state: artifact.jurisdiction.state,
         verifiedEvidence: artifact.jurisdiction.verified_evidence,
-        artifactBucket: source.artifactBucket ?? null,
-        artifactKey: source.artifactKey ?? null,
+        // The agent keeps its artifact on its own run row, so a record this
+        // path writes publishes nothing to a bucket.
+        artifactBucket: null,
+        artifactKey: null,
         // Clamp to now: an agent-authored future timestamp must not freeze the
         // org out of its refresh cycle by pushing verifiedAt past every cutoff.
         verifiedAt: min([parseISO(artifact.generated_at), new Date()]),
-        // Exactly one engine's link survives a write: a revert-era build writes
-        // experimentRunId and leaves agentRunId alone, so naming this run's own
-        // column and clearing the other is what keeps every reader pointed at
-        // the run that actually wrote this record.
-        agentRunId: source.agentRunId,
-        experimentRunId: source.experimentRunId,
+        // Every link moves together: a record written before this migration
+        // names a run of the other table, and leaving that in place would credit
+        // a run that produced none of what the record now holds.
+        agentRunId: source.runId,
+        experimentRunId: null,
+        sourceRunCreatedAt: source.createdAt,
         supersededNote: null,
       }
 

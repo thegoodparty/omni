@@ -164,7 +164,6 @@ const readRun = (runId: string, orgSlug: string) =>
   }>(`/v1/agents/runs/${runId}`, { headers: { [ORG_SLUG_HEADER]: orgSlug } })
 
 beforeEach(() => {
-  vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
   spies.push(
     vi
       .spyOn(service.app.get(AnalyticsService), 'track')

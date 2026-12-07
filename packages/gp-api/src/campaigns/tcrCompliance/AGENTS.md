@@ -31,6 +31,34 @@ calls; the wizard calls the same controller methods over HTTP.
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/committee-name`                      | `updateCommitteeNameForCampaign`                                 | gp-admin (M2M)               | Staff committee rename (ENG-11169), e.g. after a filing amendment. Updates the two persisted copies in one transaction: `TcrCompliance.committeeName` (what the SMS "Paid for by" footer, `checkSmsStandards`, and Peerly submission read) and `campaign.details.campaignCommittee` (the filing-form prefill). 404 when no compliance record exists. Deliberately does NOT resubmit the Peerly brand — resubmitting a finalized identity risks re-triggering carrier review; the brand copy is carrier-facing only. Texts already composed keep the old footer (editable in the CAS SMS console). Surfaced in gp-admin's user-page 10DLC widget (`CvPinStatus`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/filing-url`                          | `updateFilingUrlForCampaign`                                     | gp-admin (M2M)               | Staff filing-link correction. Validates the new URL against the same guards the submit path re-applies (`submitToPeerlyFilingSchema`: host allowlist, path required, office-level FEC rules, own-site check) and, when the URL actually changes, clears the hold **and** override columns in the same write — the createAgentic-update-branch semantics; a bare `filingUrl` write leaves `cvValidationFailedAt` set and the retried run short-circuits back to FAILED. 400 on a URL CampaignVerify would reject, 404 with no compliance record, 409 once `peerlyIdentityId` is set (the URL was already consumed by CampaignVerify — a local swap would never reach them). Surfaced in gp-admin's hold widget (`CvValidationHold`) as an Edit dialog next to the filing link, and in the 10DLC status page's actions column (`BucketSection`, rows with a filing URL and no Peerly identity); the save then retries the newest FAILED `compliance_setup` run, same as the override button, so the new URL is validated fresh. The shared dialog lives in `gp-admin/src/app/dashboard/campaigns/components/EditFilingUrlAction.tsx`. |
 
+## Staff resubmit and retry
+
+After correcting a filing, staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic`. After fixing a
+non-filing blocker (such as DNS), staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/agent-runs/:runId/retry` for the
+latest failed native run of the current filing. Both use `AdminOrM2MGuard` and
+return HTTP 201 with `{ status: 'queued', runId }` only when the native run, job,
+and filing pointer commit. A nonexistent run ID returns 404; a non-retryable
+run returns 409. Both routes refuse to retry while a Peerly submission or
+another compliance run is in progress. A recent dispatch claim can block a
+failed run for up to 5 minutes; check for an active run before trying again.
+
+During rollout, the M2M `POST /v1/admin/agent-runs/:runId/retry` returns the
+new native run in `ExperimentRun` shape. It uses the same retry path for native
+runs, and the resubmit path for failed historical PMF compliance runs. It never
+starts PMF work.
+
+The kickoff enqueue and dispatch claims, including the stranded sweep and staff
+retry, require a Pro campaign with a submitted filing, no Peerly identity, no
+internal testing approval, no unresolved CV validation hold and no fresh Peerly
+submission claim. The agent worker rechecks eligibility before calling the
+model. If Pro lapses first, the kickoff worker (or the owning agent's failure
+hook) clears `kickoffSentAt` on a still-unsubmitted filing so Pro restoration
+can pick it up. After the model loop, the owning run can still save its outcome,
+even if its own work changed the filing. This does not let it restart the model
+or bypass the Pro, internal testing or replaced-filing checks.
+
 ## The key correctness change: dispatch decoupled from submission
 
 Before Phase 3, `createAgentic` enqueued the agent kickoff immediately on submit. But
@@ -93,12 +121,7 @@ webhook. Its idempotency guard is an **atomic claim on `TcrCompliance.kickoffSen
 (`jobs.send(..., { tx })`). A webhook replay or a submit→pay→resubmit race finds it
 already set and short-circuits → agent dispatched exactly once. A failed send rolls the
 claim back with it, so `kickoffSentAt` stays null and the stranded-kickoff sweep can
-retry; a set `kickoffSentAt` always has a job. Enqueue and both kickoff
-engines' dispatch paths require Pro, a submitted real filing with no Peerly
-identity, and no active filing validation hold. A native worker checks again
-before model execution. If Pro lapses before work starts, the worker can clear
-the matching kickoff timestamp for recovery on payment without clearing
-another dispatch claim or changing a rejected filing.
+retry; a set `kickoffSentAt` always has a job.
 
 **Profile dispatch gate (ENG-10859).** Before the claim, the method checks
 `wouldBePublishableAfterFallbacks(content, user, campaign)`
@@ -119,7 +142,7 @@ precedes payment. Deferred records >24h old surface in the nightly report's
 
 `handleAgenticKickoff` is the `agenticComplianceKickoff` job's worker
 (`src/jobs/jobs.registry.ts`, grouped by campaign). Every refusal below completes the
-job with a log line; a throw (website write, `dispatchRun`) retries it and, after the
+job with a log line; a throw (website write, the dispatch) retries it and, after the
 last attempt, dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
@@ -150,45 +173,22 @@ last attempt, dead-letters and pages. In order it:
    deferral loop. Catches kickoffs enqueued before the producer-side gate and
    any path that skips it.
 5. **Atomic dispatch claim** on `agenticRunId IS NULL` (+ TTL on
-   `agenticDispatchAttemptedAt`). `runsOnGpApi('compliance_setup')` chooses the
-   engine for new work. A queued, running, or waiting run on either engine
-   keeps ownership across a switch. The gp-api path queues the `AgentRun`
-   and saves `agenticRunId` together; the PMF fallback uses its existing
-   SQS dispatch and claim-scoped stamp.
+   `agenticDispatchAttemptedAt`). The dispatch queues the `AgentRun` and saves
+   `agenticRunId` together, so a queued, running or waiting run keeps
+   ownership.
 
 The SDK agent lives in `complianceSetupAgent/`. Its seven TypeScript tools
 call the website, domain and TCR services directly for the campaign and
 filing record in the run input. A wait queues a delayed successor that reads
-campaign state again, up to five resumes. The SQS callback and resume sweep
-still serve already-started PMF runs and the rollback path. The pairwise
-suite compares both engines on synthetic campaigns using the dev and preview
-vendor mocks.
+campaign state again, up to five resumes. The pairwise suite uses synthetic
+campaigns and the dev and preview vendor mocks.
 
-Both a delayed native continuation and a manifest-change replacement move
-`agenticRunId` to the new native run in the same transaction that queues it.
-The current owner can still record an artifact if its work caused a rejection
-or validation hold. The compatibility triggers also transfer ownership for
-old native writers and PMF resumes. A legacy PMF resume can only advance a Pro
-filing whose current owner is its parked predecessor. A failed run reopens
-kickoff on an unpaid filing only while that run still owns it. A candidate
-retake still checks both run tables for active work or a newer completion. On
-PMF, `AWAITING_RESUME` is active because the resume sweep owns it.
-
-## Staff recovery
-
-`POST /v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic` queues
-against the current filing. `POST .../admin/:campaignId/agent-runs/:runId/retry`
-requires the latest failed native run for that filing. A success returns
-`{ status: 'queued', runId }`, not confirmation of Peerly submission. The M2M
-`POST /v1/admin/agent-runs/:runId/retry` still accepts failed PMF compliance
-history and responds with the old run shape; it calls native recovery, not
-PMF dispatch. Staff recovery and automatic kickoff share the dispatch claim
-and check for live work on both engines. Staff recovery returns 409 if Peerly
-is already submitting the filing; wait for the submission or for its
-five-minute claim to expire. The DB guard raises a unique violation so old
-staff routes also return 409. Native staff dispatch translates the
-constraintless insert conflict to the Peerly message.
-See `packages/runbooks/books/recover-rejected-10dlc-compliance.md`.
+**FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
+successor. `agenticRunId` can point at the predecessor: do not rely on the
+pointer alone or treat it as the latest run. A live successor stops the retake
+before it clears the pointer — a resumed run queues its successor under an id
+the pointer never names, so a retake there would lose the run for the nightly
+report and restart the agent from step 1 once that successor failed.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
@@ -708,18 +708,14 @@ is load-bearing — read this before touching a rejected record.
 | Layer                                                  | Treats `rejected` as | Where                                                           |
 | ------------------------------------------------------ | -------------------- | --------------------------------------------------------------- |
 | `createAgentic`                                        | retryable            | `error`/`rejected` → delete + recreate the row                  |
-| Admin retry (`POST /v1/admin/agent-runs/:runId/retry`) | retryable            | queues a real run, 201, costs money                             |
-| The `compliance_setup` agent                           | terminal             | `instruction.md` Step 1 — refuses to resubmit at `tcr_rejected` |
+| Staff resubmit and retry                               | terminal             | refuses to queue until the status is cleared                     |
+| The `compliance_setup` agent                           | terminal             | refuses to start at `tcr_rejected`                               |
 
 The agent is right to refuse: resubmitting an uncorrected record just re-fails and
 spams CampaignVerify. But the record is not necessarily dead — the **operator**
 recovery path is to correct the data and then clear the rejection. Until the
-rejection is cleared there is nothing for a retry to do, so **the admin retry
-endpoint refuses with 409 while the derived stage is `tcr_rejected`**
-(`AdminAgentRunsService.retry`). It keys on the stage, not `status === 'rejected'`,
-so `error` is covered too. Before that guard the retry silently succeeded, queued a
-real run, and billed for it (~$0.43 on campaign 325819, Aug 2026) — the run read the
-state, wrote `stage: "failed"`, and exited indistinguishably from a real failure.
+rejection is cleared there is nothing for a retry to do, so **staff resubmit and
+retry refuse with 409 while the filing has status `rejected` or `error`**.
 
 **Correcting the data is not sufficient.** `deriveComplianceStage` maps both
 `rejected` and `error` to `tcr_rejected` _before_ any domain/website check, and
@@ -738,9 +734,11 @@ All three currently-`rejected` prod rows (Aug 2026) are the second kind. The
 incident that produced this section (campaign 325819) was the first.
 
 **The rejection reason is not on the record.** There is no reason column and
-`ComplianceStateOutput` carries no `rejection_reason`. Read it from the
-`ComplianceRejected` Segment event, the `bot-10dlc-compliance` Slack alert, or the
-FAILED run's blocker `detail`.
+`ComplianceStateOutput` carries no `rejection_reason`. For synchronous failures,
+read it from the `ComplianceRejected` Segment event (`cv_submit`) or the
+`bot-10dlc-compliance` Slack alert. For a late `cv_status_check` rejection, ask
+Peerly using the identity. For kickoff errors, use the kickoff logs; a failed
+run may have no artifact.
 
 **`peerlyCvStatus` reads null while `rejected`.** The CV status scan only
 covers `submitted`/`pending`, and `resolvePeerlyCvState` only fires `retrieve_cv` at
@@ -918,7 +916,7 @@ Verify recovery worked by reading back `getProfile().profile.campaign_verify_tok
 - `src/payments/CLAUDE.md` — the paid-invoice webhook that triggers deferred dispatch.
 - `src/jobs/AGENTS.md` — the pg-boss jobs and schedules that run the kickoff, the
   sweeps, the CV scans, the nightly report and the vendor escalation.
-- `src/agentExperiments/CLAUDE.md` — `dispatchRun` and the experiment-run lifecycle.
+- `src/agentExperiments/CLAUDE.md` — the read-only `experiment_run` history.
 - `packages/runbooks/books/recover-rejected-10dlc-compliance.md` — the operator
   procedure for clearing a rejected record.
 - Epic plan (local): `~/.claude/plans/86ah2ezny-plan.md` — full task-by-task history.

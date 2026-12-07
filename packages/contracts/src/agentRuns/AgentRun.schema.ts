@@ -42,8 +42,9 @@ export const AgentRunsListQuerySchema = PaginationOptionsSchema.extend({
 
 export type AgentRunsListQuery = z.infer<typeof AgentRunsListQuerySchema>
 
-// The full experiment_run row. The artifact + conversation log are read from
-// S3 in the detail endpoint, never persisted as columns.
+// The full run row, in the staff surface's one vocabulary. Covers both an
+// `agent_run` row and the read-only `experiment_run` history; the artifact and
+// conversation log are fetched in the detail endpoint, never carried here.
 export const AgentRunSchema = z.object({
   runId: z.string(),
   organizationSlug: z.string(),

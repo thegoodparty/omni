@@ -1,11 +1,11 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
 import {
+  AgentRunStatus,
   ExperimentRun,
   ExperimentRunStatus,
   Prisma,
@@ -121,9 +121,10 @@ export class AdminAgentRunsService extends createPrismaBase(
         : {}),
     }
 
-    // Only compliance_setup can live on gp-api's engine, so every other query
-    // is answered by the PMF Engine's table alone. Both tables are read over
-    // the same window so the merged page keeps its offset.
+    // compliance_setup runs written since the migration live on `agent_run`,
+    // every other run and all of compliance_setup's earlier history on
+    // `experiment_run`. Both tables are read over the same window so the merged
+    // page keeps its offset.
     const includeGpApiRuns =
       !experimentType || experimentType === COMPLIANCE_SETUP_AGENT
     const window = offset + limit
@@ -175,32 +176,44 @@ export class AdminAgentRunsService extends createPrismaBase(
   }
 
   async retry(runId: string): Promise<ExperimentRun> {
-    const found = await findComplianceRun(this.client, runId)
-    if (!found) {
+    const native = await this.client.agentRun.findUnique({
+      where: { id: runId },
+    })
+    const historical = native
+      ? null
+      : await this.model.findUnique({ where: { runId } })
+    if (!native && !historical) {
       throw new NotFoundException(`no agent run found with id "${runId}"`)
     }
-    const run = found.engine === 'pmf' ? found.run : toExperimentRun(found.run)
-    if (run.experimentType !== COMPLIANCE_SETUP_AGENT) {
-      throw new BadRequestException(
-        `experiment type "${run.experimentType}" cannot be re-dispatched`,
-      )
-    }
-    if (run.status !== ExperimentRunStatus.FAILED) {
+    const retryable = native
+      ? native.agentName === COMPLIANCE_SETUP_AGENT &&
+        native.status === AgentRunStatus.failed
+      : historical?.experimentType === COMPLIANCE_SETUP_AGENT &&
+        historical.status === ExperimentRunStatus.FAILED
+    if (!retryable) {
       throw new ConflictException('Only failed compliance runs can be retried.')
     }
-    const params = run.params
+
+    const params = native?.input ?? historical?.params
     const campaignId = isJsonObject(params)
-      ? (params['campaign_id'] ?? params['campaignId'])
+      ? native
+        ? params['campaignId']
+        : (params['campaign_id'] ?? params['campaignId'])
       : null
     if (typeof campaignId !== 'number' || !Number.isSafeInteger(campaignId)) {
       throw new ConflictException('The run does not name a campaign.')
     }
-    const campaign = await this.client.campaign.findUnique({
-      where: { id: campaignId, organizationSlug: run.organizationSlug },
-      select: { id: true },
-    })
-    if (!campaign) {
-      throw new ConflictException('The run no longer belongs to a campaign.')
+    if (historical) {
+      const campaign = await this.client.campaign.findUnique({
+        where: {
+          id: campaignId,
+          organizationSlug: historical.organizationSlug,
+        },
+        select: { id: true },
+      })
+      if (!campaign) {
+        throw new ConflictException('The run no longer belongs to a campaign.')
+      }
     }
 
     const { CampaignTcrComplianceService } =
@@ -210,7 +223,7 @@ export class AdminAgentRunsService extends createPrismaBase(
     })
     const queued = await compliance.resubmitAgenticCompliance(
       campaignId,
-      found.engine === 'gp-api' ? { runId } : { historicalRun: run },
+      native?.id,
     )
     return toExperimentRun(
       await this.client.agentRun.findUniqueOrThrow({

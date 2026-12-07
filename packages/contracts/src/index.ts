@@ -729,10 +729,6 @@ export {
   ComplianceStateOutputSchema,
   type ComplianceStateOutput,
 } from './campaigns/ComplianceStateOutput.schema'
-export {
-  ResubmitComplianceOutputSchema,
-  type ResubmitComplianceOutput,
-} from './campaigns/ResubmitCompliance.schema'
 
 export {
   SubmitToPeerlyPinDeliveryChannelsSchema,
@@ -770,6 +766,11 @@ export {
   UpdateFilingUrlOutputSchema,
   type UpdateFilingUrlOutput,
 } from './campaigns/UpdateFilingUrl.schema'
+
+export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
 
 export {
   RaceListItemSchema,

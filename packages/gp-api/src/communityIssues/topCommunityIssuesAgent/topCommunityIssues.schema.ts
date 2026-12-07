@@ -22,7 +22,7 @@ export type TopCommunityIssuesInput = z.infer<
   typeof TopCommunityIssuesInputSchema
 >
 
-// The manifest's output_schema without organization_slug and
+// The original output contract without organization_slug and
 // generated_for_run_id, which gp-api adds (topCommunityIssuesArtifact). The
 // issue shape is trending_issues' byte for byte; only the list differs.
 export const TopCommunityIssuesOutputSchema = TrendingIssuesOutputSchema.extend(

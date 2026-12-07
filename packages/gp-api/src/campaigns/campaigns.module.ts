@@ -1,7 +1,6 @@
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
-import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
 import { LlmModule } from '@/llm/llm.module'
 import { forwardRef, Global, Inject, Module } from '@nestjs/common'
 import { PaymentsModule } from '@/payments/payments.module'
@@ -77,7 +76,6 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     WebsitesModule,
     CampaignStoryModule,
     SlackModule,
-    AgentExperimentsModule,
     ElectedOfficeModule,
     LlmModule,
     forwardRef(() => PaymentsModule),
