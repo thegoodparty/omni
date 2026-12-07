@@ -185,6 +185,352 @@ describe('chatTurns', () => {
   })
 })
 
+describe('chatTurns with a question card', () => {
+  const replyTo = async (frames: object[]): Promise<string> => {
+    const arm = fakeArm([])
+    return chatTurns(
+      { ...arm.ctx, postEventStream: async () => asStream(frames) },
+      { scope: 'campaign_assistant', turns: ['where do I start'] },
+    )
+  }
+
+  const clarify = (args: object): object => ({
+    type: 'tool_call',
+    toolName: 'ask_clarify_question',
+    toolCallId: 'c-1',
+    args,
+  })
+
+  it('puts an ask_clarify_question card in the reply where it streamed', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: "Let's start " },
+      { type: 'text', delta: 'with the basics.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Why are you running for Cheyenne City Council - Ward 1?',
+        options: [
+          { label: 'Fix local roads', rationale: 'Top issue in the ward.' },
+          { label: 'Lower housing costs' },
+        ],
+      }),
+      { type: 'tool_result', toolName: 'ask_clarify_question', result: {} },
+      { type: 'text', delta: 'Pick whatever fits best.' },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        "User: where do I start\nAssistant: Let's start with the basics.",
+        '',
+        '[Question card] Why are you running for Cheyenne City Council - Ward 1?',
+        '- Fix local roads',
+        '- Lower housing costs',
+        '(pick one or write your own)',
+        '',
+        'Pick whatever fits best.',
+      ].join('\n'),
+    )
+  })
+
+  it('says a multi-select card takes several answers', async () => {
+    const output = await replyTo([
+      clarify({
+        questionId: 'q-1',
+        question: 'Which of these do you want to work on?',
+        options: [{ label: 'Fundraising' }, { label: 'Door knocking' }],
+        multiSelect: true,
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: [Question card] Which of these do you want to work on?',
+        '- Fundraising',
+        '- Door knocking',
+        '(pick any or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('leaves out every other tool call', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Here is a draft.' },
+      {
+        type: 'tool_call',
+        toolName: 'present_outreach_proposal',
+        toolCallId: 'c-2',
+        args: { question: 'Not a question card', options: [] },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe('User: where do I start\nAssistant: Here is a draft.')
+  })
+
+  it('drops a card the tool refused, keeping the corrected one', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'A few options here.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Which do you want?',
+        options: [{ label: 'Roads' }, { label: 'Roads and parks' }],
+        multiSelect: true,
+      }),
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-1',
+        result: { error: 'Reword the options so each stands alone.' },
+      },
+      {
+        type: 'tool_call',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        args: {
+          questionId: 'q-2',
+          question: 'Which do you want to fix?',
+          options: [{ label: 'Roads' }, { label: 'Parks' }],
+          multiSelect: true,
+        },
+      },
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        result: { asked: true, questionId: 'q-2' },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: A few options here.',
+        '',
+        '[Question card] Which do you want to fix?',
+        '- Roads',
+        '- Parks',
+        '(pick any or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('drops the question written right above a card, as the webapp does', async () => {
+    const output = await replyTo([
+      {
+        type: 'text',
+        delta: 'Your filing period opens May 18. Which should we start with?',
+      },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: Your filing period opens May 18.',
+        '',
+        '[Question card] Where should we start?',
+        '- Campaign Story',
+        '- Filing',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('joins the text around a refused card into one run before reading its question', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'The gap is ' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Which do you want?',
+        options: [{ label: 'Roads' }, { label: 'Roads and parks' }],
+        multiSelect: true,
+      }),
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-1',
+        result: { error: 'Reword the options so each stands alone.' },
+      },
+      { type: 'text', delta: 'in enforcement. Which first?' },
+      {
+        type: 'tool_call',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        args: {
+          questionId: 'q-2',
+          question: 'Which do you want to fix?',
+          options: [{ label: 'Roads' }, { label: 'Parks' }],
+        },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: The gap is in enforcement.',
+        '',
+        '[Question card] Which do you want to fix?',
+        '- Roads',
+        '- Parks',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  const research = {
+    type: 'tool_call',
+    toolName: 'query_constituent_data',
+    toolCallId: 'c-9',
+    args: {},
+  }
+
+  const whereToStart = clarify({
+    questionId: 'q-1',
+    question: 'Where should we start?',
+    options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+  })
+
+  const whereToStartCard = [
+    '[Question card] Where should we start?',
+    '- Campaign Story',
+    '- Filing',
+    '(pick one or write your own)',
+  ].join('\n')
+
+  it('keeps text on either side of another tool call apart', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Let me check the data.' },
+      research,
+      { type: 'text', delta: 'Which area matters most?' },
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Let me check the data.\n\n${whereToStartCard}`,
+    )
+  })
+
+  it('keeps a question with another tool call between it and the card', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Two paths from here. Which one?' },
+      research,
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Two paths from here. Which one?\n\n${whereToStartCard}`,
+    )
+  })
+
+  it('drops the question when another tool call comes before the text', async () => {
+    const output = await replyTo([
+      research,
+      { type: 'text', delta: 'Two paths from here. Which one?' },
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Two paths from here.\n\n${whereToStartCard}`,
+    )
+  })
+
+  // The cases of gp-webapp's turnBlocks.test.tsx for withoutTrailingQuestion,
+  // so the judge's copy is held to the same reading. An empty expectation means
+  // the lead-in was only the question and its block is gone.
+  it.each([
+    ['a dotted abbreviation', 'Look at the U.S. data first?', ''],
+    ['a civic title', 'Notify Gov. Smith. Which zone?', 'Notify Gov. Smith.'],
+    ['a personal title', 'Ask Dr. Smith. Which first?', 'Ask Dr. Smith.'],
+    [
+      'a lone bolded line that carries its own context',
+      '**Context. Which first?**',
+      '**Context. Which first?**',
+    ],
+    [
+      'a whole emphasized question line under context',
+      'Context.\n**Noted. Which one first?**',
+      'Context.',
+    ],
+    [
+      'a question on the last line of several',
+      'The gap is in enforcement.\n\nThat changes the options. Which do you want first?',
+      'The gap is in enforcement.\n\nThat changes the options.',
+    ],
+    [
+      'a cut that would leave a bold span open',
+      'Context text. **Key insight. Which first?**',
+      'Context text.',
+    ],
+    [
+      'a block that is only the question',
+      'Which direction do you want to go first?\n\n',
+      '',
+    ],
+  ])('reads the question above a card with %s', async (_, leadIn, kept) => {
+    const output = await replyTo([
+      { type: 'text', delta: leadIn },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        `User: where do I start\nAssistant: ${kept === '' ? '' : `${kept}\n\n`}` +
+          '[Question card] Where should we start?',
+        '- Campaign Story',
+        '- Filing',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('keeps a lead-in that is a statement', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Your filing period opens May 18.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toContain(
+      'Assistant: Your filing period opens May 18.\n\n[Question card]',
+    )
+  })
+
+  // The webapp draws nothing for a clarify call whose args fail the schema, so
+  // the user never saw a question and the grader should not either.
+  it('leaves out a clarify call whose args do not parse, as the webapp does', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: "Let's start with the basics." },
+      clarify({ question: 'Why are you running?', options: 'none' }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      "User: where do I start\nAssistant: Let's start with the basics.",
+    )
+  })
+})
+
 describe('chatTurns for briefing_annotation', () => {
   it('opens on the briefing route and posts every turn to the shared route', async () => {
     const arm = fakeArm(['a briefing reply'])

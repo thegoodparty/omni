@@ -20,7 +20,7 @@ GO criteria (all must hold):
   - max inter-judge spread on graded briefings <= MAX_SPREAD
   - zero "blowouts" (graded spread >= BLOWOUT)
 
-Usage:  uv run scripts/python/rubric_verdict.py experiment-evals/<exp>/rubric_scores.tsv
+Usage:  uv run scripts/python/rubric_verdict.py <path>/rubric_scores.tsv
 """
 import sys
 import statistics

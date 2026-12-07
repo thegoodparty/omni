@@ -1,0 +1,4 @@
+event: Priorities - Priority Archived
+intent: changed
+reason: Also fires when an official changes their first focus in the Serve warm welcome and the priority made for the earlier pick is archived. The surface is serve_onboarding.
+date: '2026-12-03'

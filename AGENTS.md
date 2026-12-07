@@ -38,7 +38,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | `packages/contracts`       | `@goodparty_org/contracts` — Zod schemas/types                    | TypeScript        | —    |
 | `packages/test-users`      | `@goodparty_org/test-users` — signed-in test users via the API    | TypeScript        | —    |
 | `packages/judge`           | `@goodparty_org/judge` — pairwise eval runner for agents          | TypeScript        | —    |
-| `packages/runbooks`        | Agent runbooks, PMF experiments                                   | Markdown + Python | —    |
+| `packages/runbooks`        | Agent runbooks, ops procedures                                    | Markdown + Python | —    |
 | `packages/vercel-config`   | Vercel project settings (gp-ui, candidate-sites, gp-marketing)    | Pulumi            | —    |
 
 ## Where to look (read the nearest doc first)
@@ -48,7 +48,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | **Working inside package X**           | **`packages/X/AGENTS.md`** (then nested ones) |
 | Understanding the system / service map | `docs/architecture.md`                        |
 | Our AI agent platform (CAP) — overview | `docs/cap.md`                                 |
-| Background agents / PMF Engine / evals | `docs/cap-background-agents.md`               |
+| Background agents (pg-boss jobs in gp-api) | `packages/gp-api/src/agents/AGENTS.md`    |
 | Writing or running an agent eval (pairwise judge or expected-result) | `docs/agent-evals.md` |
 | Judging an agent change (pairwise eval) | `packages/judge/AGENTS.md`                   |
 | Interactive AI chat (the `ai` SDK)     | `docs/cap-interactive-agents.md`              |
@@ -69,6 +69,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | **Building UI: which component to use** | **`packages/styleguide/COMPONENTS.md`** + **`docs/product-design.md`** |
 | **Any design work (mockup, canvas, prototype): invent nothing, only existing patterns and components** | **`docs/product-design.md`** + `docs/design-memory/learned.md`; run it through the `gp-design` skill |
 | Checking UI you just made (branch, PR, prototype) against the design system | `.claude/skills/design-check/` |
+| Cleaning up design-system drift in shipped UI, one scope at a time | `.claude/skills/design-refactor/` |
 | Design rules + fixtures for Claude Design | `docs/design-memory/`                      |
 | Product briefs, one-pagers, customer quotes | `product-brief`, `product-one-pager`, `voice-of-customer` skills (data stays in private `product-os`) |
 | Querying analytics data / Databricks   | `docs/databricks.md`                          |
@@ -174,7 +175,7 @@ packages; uv owns those subtrees. `packages/gp-ai` has no `package.json`, so the
 - **Analytics event intent:** When a PR changes analytics events, ask the human
   who requested the change what it does and why. Add one new dated YAML file per
   modification in [`docs/analytics-intents/`](docs/analytics-intents/README.md), in
-  the same PR. Do not invent a reason. The Analytics Guard lists missing records.
+  the same PR. Do not invent a reason. The Analytics Intent check lists missing records.
 - **Validation:** Zod everywhere. API responses validated at runtime via response
   schemas; never `.passthrough()` input schemas.
 - **Secrets:** never commit or print a plaintext secret, and never ask for AWS

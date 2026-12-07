@@ -26,6 +26,7 @@ const build = (prisma: Record<string, unknown>) => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   )
   Object.defineProperty(service, '_prisma', { value: prisma, writable: true })
   Object.defineProperty(service, 'logger', {
@@ -49,6 +50,7 @@ const buildWith = (
     raceContext as never,
     {} as never,
     districtResolver as never,
+    {} as never,
   )
   Object.defineProperty(service, '_prisma', { value: prisma, writable: true })
   Object.defineProperty(service, 'logger', {
@@ -222,6 +224,7 @@ describe('race opponent chain engine switch', () => {
       { dispatchRun } as never,
       { run } as never,
       { getRaceContext: vi.fn().mockResolvedValue({}) } as never,
+      {} as never,
       {} as never,
       {} as never,
     )
@@ -414,7 +417,7 @@ describe('race opponent chain engine switch', () => {
     ).toBe(false)
   })
 
-  it('sends the actions agent its district trio and threat tiers', async () => {
+  it('sends threat tiers without warehouse district fields', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', RACE_OPPONENT_ACTIONS)
     const prisma = basePrisma()
     prisma.raceOpponentSummary.findMany = vi.fn().mockResolvedValue([
@@ -450,9 +453,6 @@ describe('race opponent chain engine switch', () => {
       RACE_OPPONENT_ACTIONS,
       expect.objectContaining({
         organizationSlug: 'org-1',
-        state: 'GA',
-        l2DistrictType: 'City',
-        l2DistrictName: 'ROCKVALE CITY',
         opponents: [
           expect.objectContaining({
             opponentName: 'Jane Rival',
@@ -461,5 +461,6 @@ describe('race opponent chain engine switch', () => {
         ],
       }),
     )
+    expect(run.mock.calls[0]?.[1]).not.toHaveProperty('l2DistrictType')
   })
 })

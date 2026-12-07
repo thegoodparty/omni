@@ -13,7 +13,7 @@ import { getUserFullName } from '@shared/utils/getUserFullName'
 import { useContactUploads } from 'app/dashboard/contacts/crm/import/importContactsApi'
 import { getImportContactsCopy } from 'app/dashboard/contacts/crm/import/importContactsCopy'
 import { useImportContactsSteps } from 'app/dashboard/contacts/crm/import/useImportContactsSteps'
-import { Alert, AlertDescription, toast } from '@styleguide'
+import { Alert, AlertDescription, Button, toast } from '@styleguide'
 import { CircleAlertIcon } from '@styleguide/components/ui/icons'
 import { OutreachFlowShell, type FlowShellCta } from '../OutreachFlowShell'
 import { ChannelBadge } from '../channelMeta'
@@ -278,6 +278,11 @@ export const EmailFlow = ({
   // What the last successful save sent, so Exit can tell a saved draft from
   // one with edits made since.
   const [savedKey, setSavedKey] = useState<string | null>(null)
+  const [savedDate, setSavedDate] = useState<string | undefined>(() =>
+    draft?.date && new Date(draft.date) > new Date()
+      ? new Date(draft.date).toISOString()
+      : undefined,
+  )
   const [error, setError] = useState<string | null>(null)
 
   const goalText =
@@ -354,10 +359,21 @@ export const EmailFlow = ({
     })
   }
 
+  // One write at a time: a save on leaving the page can still be in flight
+  // when Continue saves, and the older one must not land last.
+  const saveQueue = useRef<Promise<boolean>>(Promise.resolve(true))
   // `list` is for a list just picked, before the selection has rendered.
-  const save = async (
+  const save = (
     date: string | undefined,
     list: number | null = listId,
+  ): Promise<boolean> => {
+    const next = saveQueue.current.then(() => write(date, list))
+    saveQueue.current = next
+    return next
+  }
+  const write = async (
+    date: string | undefined,
+    list: number | null,
   ): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -367,6 +383,7 @@ export const EmailFlow = ({
         toDraftSave(goalText, compose, draftId, date, list),
       )
       setDraftId(draft.id)
+      setSavedDate(date)
       setProfileUrl(signatureProfileUrl(draft.content))
       if (!createdTracked.current) {
         createdTracked.current = true
@@ -403,14 +420,12 @@ export const EmailFlow = ({
           timeZoneName: 'short',
         })
 
+  // The send time as it stands, so a save before the schedule step's own
+  // keeps a date already picked. While the picker holds no valid time it is
+  // the one last saved, since every save replaces the whole draft.
+  const pickedDate = schedule.ok ? schedule.iso : savedDate
   const currentKey = JSON.stringify(
-    toDraftSave(
-      goalText,
-      compose,
-      null,
-      schedule.ok ? schedule.iso : 'unscheduled',
-      keyListId,
-    ),
+    toDraftSave(goalText, compose, null, pickedDate, keyListId),
   )
   // A reopened draft starts out saved as loaded.
   useEffect(() => {
@@ -422,14 +437,14 @@ export const EmailFlow = ({
   // Back to Review from a step it linked to: saved with the send time
   // already picked, so the draft Review reads is whole.
   const saveAndReview = async (list: number | null) => {
-    if (await save(schedule.ok ? schedule.iso : undefined, list)) {
+    if (await save(pickedDate, list)) {
       goTo('review')
     }
   }
 
   const next = async () => {
     if (step === 'goal') return goTo('audience')
-    // The draft needs its content, so the first save is on leaving the look
+    // The draft needs its content, so the first save is on leaving the write
     // step, with the list picked before it, unless an upload in the flow
     // saved it already.
     if (step === 'audience') {
@@ -442,15 +457,16 @@ export const EmailFlow = ({
       if (!writeValid) return
       // The photo_letter editor holds the look step's parts too, so its
       // Continue is the first save.
-      if (!letter) goTo('look')
-      else if (backToReview) await saveAndReview(listId)
+      if (!letter) {
+        if (!unsaved || (await save(pickedDate))) goTo('look')
+      } else if (backToReview) await saveAndReview(listId)
       else if (await save(undefined)) goTo('schedule')
       return
     }
     if (step === 'look') {
       setLookAttempted(true)
       if (!composeValid || lookBlocked) return
-      if (await save(undefined)) goTo('schedule')
+      if (!unsaved || (await save(pickedDate))) goTo('schedule')
       return
     }
     if (step === 'schedule') {
@@ -539,7 +555,8 @@ export const EmailFlow = ({
     write: {
       label: backToReview ? 'Back to review' : 'Continue',
       onClick: () => void next(),
-      ...(letter ? { loading: busy, disabled: writeDrafting } : {}),
+      loading: busy,
+      ...(letter ? { disabled: writeDrafting } : {}),
     },
     look: {
       label: 'Continue',
@@ -662,10 +679,9 @@ export const EmailFlow = ({
             draftId={draftId}
             sendLabel={sendLabel}
             audienceName={
-              letter &&
-              audience.selectedList !== null &&
-              audience.selectedList.id === audience.universeListId
-                ? surface.audience.picker.universeLabel
+              audience.selectedListId !== null &&
+              audience.selectedListId === audience.universeListId
+                ? (surface.audience.picker.universeLabel ?? null)
                 : (audience.selectedList?.name ?? null)
             }
             onFixBlock={fixBlock}
@@ -693,16 +709,39 @@ export const EmailFlow = ({
       </div>
     )
 
-  // A saved draft waits in the history, so leaving says so instead of
-  // warning that it will be lost.
-  const close = () => {
+  // A saved draft waits in the history, so leaving saves what changed since
+  // and says so instead of warning that it will be lost. A save that fails
+  // keeps the flow open on its error.
+  const close = async () => {
     if (uploading) {
       if (importSteps.isSending) return
       importSteps.trackAbandoned()
     }
-    if (!paid && draftId !== null && !unsaved) toast('Draft saved')
+    if (!paid && draftId !== null) {
+      if (unsaved && !(await save(pickedDate))) return
+      toast('Draft saved')
+    }
     onClose()
   }
+
+  // Leaving the page skips Exit, so the last edit to a saved draft is saved
+  // here: on unmount and when the tab is hidden.
+  const flushRef = useRef<(() => void) | null>(null)
+  flushRef.current = () => {
+    if (!paid && !uploading && draftId !== null && unsaved && !busy) {
+      void save(pickedDate)
+    }
+  }
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flushRef.current?.()
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      flushRef.current?.()
+    }
+  }, [])
 
   return (
     <OutreachFlowShell
@@ -762,14 +801,15 @@ export const EmailFlow = ({
               <>
                 {' '}
                 {/* A new tab, so the flow stays where it is. */}
-                <Link
-                  href={importStatus.link.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-primary underline underline-offset-4"
-                >
-                  {importStatus.link.text}
-                </Link>
+                <Button asChild variant="link" size="inline">
+                  <Link
+                    href={importStatus.link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {importStatus.link.text}
+                  </Link>
+                </Button>
               </>
             )}
             {importStatus.after &&
@@ -780,7 +820,7 @@ export const EmailFlow = ({
         ) : undefined
       }
       dirty={
-        (!paid && goalId !== null && unsaved) ||
+        (!paid && goalId !== null && draftId === null) ||
         (uploading && importSteps.dirty)
       }
     >

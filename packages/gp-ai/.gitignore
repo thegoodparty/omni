@@ -35,8 +35,6 @@ CLAUDE-*.md
 *cache*/
 *smac3_output*/
 input*
-!broker/endpoints/inputs_read.py
-!pmf_engine/runner/input_files.py
 *.zip
 enhanced_data/
 

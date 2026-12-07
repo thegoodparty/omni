@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import type { BallotReadyPositionLevel } from '@goodparty_org/contracts'
 import { ElectionsService } from '@/elections/services/elections.service'
-import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 
@@ -12,8 +11,6 @@ export interface DistrictResolution {
   level: BallotReadyPositionLevel | null
   positionName?: string
 }
-
-const STATE_COLUMN = 'state_postal_code'
 
 @Injectable()
 export class DistrictResolverService extends createPrismaBase(
@@ -56,12 +53,5 @@ export class DistrictResolverService extends createPrismaBase(
       level: position.level ?? null,
       ...(position.name ? { positionName: position.name } : {}),
     }
-  }
-
-  toMandatoryFilters(resolved: DistrictResolution): MandatoryFilter[] {
-    return [
-      { column: STATE_COLUMN, value: resolved.state },
-      { column: resolved.l2DistrictType, value: resolved.l2DistrictName },
-    ]
   }
 }

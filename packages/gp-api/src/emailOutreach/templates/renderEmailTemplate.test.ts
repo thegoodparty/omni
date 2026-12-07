@@ -293,6 +293,23 @@ describe('renderEmailTemplate', () => {
       expect(html).toMatch(new RegExp(`<body[^>]*bgcolor="${colors.bg}"`))
     })
 
+    it('links each photo to the button, and leaves it bare with no button', async () => {
+      const button = example.blocks.find((block) => block.type === 'button')
+      if (button?.type !== 'button') throw new Error('example has no button')
+      const { html } = await renderEmailTemplate(example, WIN)
+      const linked = html.match(
+        /<a [^>]*href="([^"]+)"[^>]*>\s*<img[^>]*email-samples\/street\.jpg/,
+      )
+      expect(linked?.[1]).toBe(button.url)
+
+      const noButton = {
+        ...example,
+        blocks: example.blocks.filter((block) => block.type !== 'button'),
+      }
+      const bare = (await renderEmailTemplate(noButton, WIN)).html
+      expect(bare).not.toMatch(/<a [^>]*>\s*<img[^>]*street\.jpg/)
+    })
+
     it('drops an empty name with the space before it', async () => {
       const content = {
         ...example,
@@ -410,7 +427,7 @@ describe('renderEmailTemplate', () => {
         WIN,
       )
       expect(html).toMatch(
-        /<img alt="Dana Ortiz’s signature"[^>]*height="48"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
+        /<img alt="Dana Ortiz’s signature"[^>]*height="64"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
       )
       expect(html.indexOf('signature.png')).toBeLessThan(
         html.indexOf('Dana Ortiz<'),

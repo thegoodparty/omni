@@ -3,6 +3,7 @@ import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { ToolCallOptions } from 'ai'
+import { requestAbortSignal } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import {
   LlmService,
   type AnthropicProvider,
@@ -934,6 +935,72 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
     })
     expect(onToolCallEnd).not.toHaveBeenCalled()
   })
+
+  it.each(['request', 'sdk', 'neither'] as const)(
+    'cancels rather than exposing a private tool error (%s abort)',
+    async (source) => {
+      const { service, streamTextFn } = buildStreamService()
+      streamTextFn.mockReturnValueOnce(fakeStreamResult())
+      const request = new AbortController()
+      const sdk = new AbortController()
+      const cancellation = new DOMException('synthetic abort', 'AbortError')
+      const privateFailure = new Error('SYNTHETIC_PRIVATE_TOOL_DETAIL')
+      const onToolCallError = vi.fn()
+      const onToolCallEnd = vi.fn()
+      const onStreamError = vi.fn()
+      const execute = (_input: object, options?: ToolCallOptions) => {
+        if (source === 'request') request.abort(cancellation)
+        if (source === 'sdk') sdk.abort(cancellation)
+        options?.abortSignal?.throwIfAborted()
+        throw privateFailure
+      }
+
+      await requestAbortSignal.run(request.signal, () =>
+        service.streamChatCompletion({
+          messages: [USER_MSG],
+          abortSignal: sdk.signal,
+          retries: 0,
+          tools: {
+            query_people_data: {
+              description: 'Read synthetic people data',
+              inputSchema: z.object({ sql: z.string() }),
+              execute,
+            },
+          },
+          onToolCallEnd,
+          onToolCallError,
+          onStreamError,
+        }),
+      )
+      const call = firstOrThrow(
+        streamTextFn.mock.calls,
+      )[0] as Parameters<StreamTextFn>[0]
+      const tool = call.tools?.query_people_data
+      if (!tool?.execute) throw new Error('expected query_people_data tool')
+      const input = { sql: 'SELECT Synthetic FROM people_data' }
+      const pending = tool.execute(input, {
+        ...toolCallOptions,
+        abortSignal: sdk.signal,
+      })
+
+      if (source === 'neither') {
+        await expect(pending).rejects.toThrow(/^People data tool failed$/)
+        expect(onToolCallError).toHaveBeenCalledWith({
+          name: 'query_people_data',
+          input,
+          toolCallId: toolCallOptions.toolCallId,
+          error: new Error('People data tool failed'),
+        })
+      } else {
+        await expect(pending).rejects.toBe(cancellation)
+        expect(call.abortSignal?.aborted).toBe(true)
+        expect(onToolCallError).not.toHaveBeenCalled()
+        await call.onError?.({ error: cancellation })
+        expect(onStreamError).not.toHaveBeenCalled()
+      }
+      expect(onToolCallEnd).not.toHaveBeenCalled()
+    },
+  )
 
   it('does not report a throwing onToolCallEnd hook as a failed tool call', async () => {
     const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())

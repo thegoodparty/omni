@@ -23,6 +23,7 @@ injectable ``transport`` so the network call is faked in tests.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from typing import Any, Callable
@@ -512,6 +513,27 @@ def post_digest(
     return ts
 
 
+BATCH_CHUNK_SIZE = 10
+
+
+def build_metadata_batch_blocks(changes: list[dict], title: str | None = None) -> list[dict]:
+    """One post for a run that touched several events: a line per event, not a post each.
+
+    Each item has the same keys as ``build_metadata_blocks``; ``event`` and ``change_type``
+    are required, ``status`` and ``source`` render on the line when present.
+    """
+    blocks: list[dict] = [_header(title or f"📝 {len(changes)} analytics events changed")]
+    lines = []
+    for c in changes:
+        emoji, _ = _HEADLINES.get(c["change_type"], ("📝", ""))
+        bits = [b for b in (c.get("status"), c.get("source")) if b]
+        lines.append(f"{emoji} *{c['event']}*" + (f" · {' · '.join(bits)}" if bits else ""))
+    for i in range(0, len(lines), BATCH_CHUNK_SIZE):
+        blocks.append(_section("\n".join(lines[i:i + BATCH_CHUNK_SIZE])))
+    blocks.append(_context(f"<{EXPLORER_URL}|📄 Events explorer>"))
+    return blocks
+
+
 def _env_creds() -> tuple[str | None, str | None]:
     return os.environ.get(TOKEN_ENV), os.environ.get(CHANNEL_ENV)
 
@@ -523,8 +545,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Push analytics event-lifecycle updates to Slack.")
     sub = parser.add_subparsers(dest="command", required=True)
     m = sub.add_parser("notify-metadata", help="post a real-time metadata-change update (Source A)")
-    m.add_argument("--event", required=True, help="event name (Amplitude display / event_type)")
-    m.add_argument("--change", required=True, choices=list(_HEADLINES),
+    m.add_argument("--batch", help="JSON file: a list of changes (event, change_type, status, "
+                   "source) posted as ONE message; replaces --event/--change")
+    m.add_argument("--title", help="header for a --batch post")
+    m.add_argument("--event", help="event name (Amplitude display / event_type)")
+    m.add_argument("--change", choices=list(_HEADLINES),
                    help="change type: created | retired | superseded | updated")
     m.add_argument("--status", help="current status line (active/dormant/retired/...)")
     m.add_argument("--product", help="product tag, e.g. product:win")
@@ -535,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--supersession", help="supersession lineage line")
     m.add_argument("--changed", help="comma-separated changed fields (for --change updated)")
     args = parser.parse_args(argv)
+    if not args.batch and not (args.event and args.change):
+        parser.error("notify-metadata needs --batch, or both --event and --change")
 
     token, channel = _env_creds()
     # Host gate: skip cleanly on machines without the shared Slack credentials so the
@@ -542,6 +569,18 @@ def main(argv: list[str] | None = None) -> int:
     if not token or not channel:
         print(f"Slack event-lifecycle notify not configured on this host "
               f"({TOKEN_ENV}/{CHANNEL_ENV} unset); skipping.", file=sys.stderr)
+        return 0
+
+    if args.batch:
+        try:
+            with open(args.batch) as fh:
+                changes = json.load(fh)
+            ts = post_message(build_metadata_batch_blocks(changes, args.title), token=token,
+                              channel=channel, text=f"{len(changes)} analytics events changed")
+            print(f"posted one batch update for {len(changes)} events (ts {ts})")
+        except Exception as exc:  # noqa: BLE001
+            print(f"slack: batch notify failed ({exc}); Amplitude writes already succeeded.",
+                  file=sys.stderr)
         return 0
 
     change = {

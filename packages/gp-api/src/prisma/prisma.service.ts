@@ -40,7 +40,9 @@ export class PrismaService
         this.logger.debug(
           {
             query: event.query,
-            params: event.params,
+            ...(!event.query.includes('"agent_message"') && {
+              params: event.params,
+            }),
             durationMs: event.duration,
           },
           'Completed SQL Query',

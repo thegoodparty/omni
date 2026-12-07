@@ -11,6 +11,7 @@ const office = (
   ({
     termEndDate: termEndDate ? new Date(termEndDate) : null,
     termStartDate: termStartDate ? new Date(termStartDate) : null,
+    campaignId: null,
   }) as ElectedOffice
 
 const org = (slug: string, electedOffice: ElectedOffice | null = null) => ({
@@ -85,6 +86,22 @@ describe('sortOrganizations', () => {
     )
 
     expect(sorted.map((o) => o.slug)).toEqual(['campaign-1', 'eo-9'])
+  })
+
+  it('leads with a win office that finished the warm welcome, term dates or not', () => {
+    // The warm welcome asks for no term, so its winner can finish without one.
+    const finishedWin = {
+      ...office(null),
+      campaignId: 7,
+      onboardingCompletedAt: new Date('2026-05-01T00:00:00Z'),
+      onboardingStep: 'warm-recap',
+    }
+    const sorted = sortOrganizations(
+      [org('campaign-1'), org('eo-9', finishedWin)],
+      NOW,
+    )
+
+    expect(sorted.map((o) => o.slug)).toEqual(['eo-9', 'campaign-1'])
   })
 
   it('promotes a held office from anywhere in the list', () => {

@@ -9,7 +9,7 @@ office and everything either of them owns.
 | `services/electedOffice.service.ts`   | `create` (idempotent per user and per campaign, non-overlapping terms) and `update`            |
 | `services/winOffice.service.ts`       | Dormant offices for wins, offices prepared ahead of a result, the daily sweep                  |
 | `util/winOffice.util.ts`              | `campaignWinState`: what a campaign's result says and which source said it; `canPrepareOffice` |
-| `util/electedOffice.util.ts`          | `isPreparedOffice`: the one predicate for "prepared, so invisible"                             |
+| `util/electedOffice.util.ts`          | `isPreparedOffice`: the one predicate for "prepared, so invisible"; `deriveIsActive`           |
 | `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record                                    |
 | `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                               |
 | `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                    |
@@ -24,6 +24,45 @@ an office created onboarded; `update` fires them when a write stamps
 `onboardingCompletedAt` on an office that had none. All three skip an org
 that already has a run, so a retry is safe. Leads, net-new onboarding and
 win offices all get their first runs at the pledge.
+
+## What the pledge needs of the term
+
+`PUT /:id` refuses `onboardingCompletedAt` on an office with no `campaignId`
+unless it has both term dates. A win office (`campaignId` set) that finishes
+from the warm welcome, so with `onboardingStep: 'warm-recap'`
+(`WARM_WELCOME_DONE_STEP`), finishes with whatever term it has, because the
+welcome has no term step
+(`docs/adr/2026-11-25-a-win-office-finishes-without-term-dates.md`). A win
+office finishing from the stepper still needs both dates, which the stepper
+collects. Nothing
+fills a term in for them: no term is worked out from a first meeting date, an
+election date or the seat's term length. The only prefill is the winner's own
+BallotReady office-holder record (`WinTermService.forWinner`), and that is
+not confirmed either.
+
+**The holder confirms the term.** `termConfirmed: true` on `PUT /:id` stamps
+`termConfirmedAt`; it needs both dates, in the body or stored, and is refused
+from an M2M token. The webapp's `ElectedOfficeTermDatesModalController` asks
+every winner who finished the warm welcome until that stamp is set, with the
+BallotReady dates filled in when there are any, and asks any finished office
+missing a date. The term decides when someone is up for re-election and when
+they have left office, so it is never set without the holder saying so.
+
+A win office that finished the welcome with no end date reads as held:
+`deriveIsActive` (the
+API's `isActive`) and `isHeldOffice` (the org list's `status`, the order of
+`sortOrganizations`, and `EligibilityService`) all go through the same
+predicate. `sortOrganizations` still does not lead with an office whose
+`termStartDate` is ahead.
+
+## Writes only the holder makes
+
+`onboardingCompletedAt`, `selfReported`, `onboardingStep`,
+`briefingTextReminder` and `termConfirmed` are refused from an M2M token. `briefingTextReminder`
+(a boolean on `PUT /:id`) is the holder's yes to one text when their first
+Meeting Briefing is ready: true stamps `briefingTextReminderAt` and keeps the
+first stamp, false clears it. The text itself is HubSpot's
+(`src/meetings/AGENTS.md` § The text reminder).
 
 ## Every win gets one office
 
@@ -41,6 +80,15 @@ result was cleared) it is ignored and the campaign has no win.
 | Candidate | `PUT /v1/campaigns/mine` (`wonGeneral`), Pro handoff `POST /v1/elected-office` | `self_reported` |
 | Staff     | `PUT /v1/admin/campaigns/:id` (`didWin`), M2M `PUT /v1/campaigns/:id`          | `staff`         |
 | DDHQ      | Written to Postgres by `gp-data-platform`; found by the daily sweep            | `ddhq`          |
+
+Whoever records a win can send the winner's own vote count with it:
+`campaign.votes_received`, a nullable integer beside `did_win`
+(`docs/adr/2026-11-25-a-winners-vote-count-lives-on-the-campaign.md`).
+`gp-data-platform` writes it in the same statement as `did_win`; the M2M
+`PUT /v1/campaigns/:id` takes it as `votesReceived`. A result with no count
+leaves it null, and a new race clears it with `didWin`. `GET
+/v1/elected-office/current` and `/mine` return it as `votesReceived` from the
+office's linked campaign; no user route writes it.
 
 The in-app paths call `reconcile` right after the write; the daily sweep
 (the `winOfficeSweep` pg-boss schedule, 11:19 UTC) catches everything else

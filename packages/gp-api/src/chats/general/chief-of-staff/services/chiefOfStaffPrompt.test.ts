@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FILTER_DIMENSION_PROVENANCE_RULES } from '@/contacts/filterDimensions.catalog'
+import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import {
   MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE,
   PICKED_NEXT_STEPS_LEAD,
@@ -41,8 +42,6 @@ const baseCtx = (
   priorities: [],
   isFirstConversation: false,
   anchor: null,
-  districtFilters: null,
-  constituentToolEnabled: false,
   peopleDataset: { base: 'voters' },
   ...overrides,
 })
@@ -58,8 +57,8 @@ const TOOLS = [
 // block ordering sees every conditional rule block at once.
 const ALL_TOOLS = [
   ...TOOLS,
-  'query_constituent_data',
-  'describe_constituent_data',
+  'query_people_data',
+  'describe_people_data',
   'read_community_issues',
   'describe_filter_dimensions',
   'count_contacts',
@@ -474,12 +473,22 @@ describe('buildChiefOfStaffSystemPrompt', () => {
     expect(prompt).not.toContain('any rewording of it')
   })
 
-  it('includes constituent-data rules when the constituent tool is available', () => {
-    const prompt = buildChiefOfStaffSystemPrompt({
+  it('gates person lookup separately from CRM count tools', () => {
+    const crmTools = ['describe_filter_dimensions', 'count_contacts']
+    const withPeople = buildChiefOfStaffSystemPrompt({
       ctx: baseCtx(),
-      toolNames: ['query_constituent_data', 'describe_constituent_data'],
+      toolNames: [...crmTools, 'query_people_data', 'describe_people_data'],
     })
-    expect(prompt).toContain('CONSTITUENT DATA RULES')
+    const without = buildChiefOfStaffSystemPrompt({
+      ctx: baseCtx(),
+      toolNames: crmTools,
+    })
+    expect(withPeople).toContain('CONTACT LIST RULES')
+    expect(withPeople).toContain('PEOPLE DATA RULES:')
+    expect(withPeople).not.toContain(PERSON_LOOKUP_UNAVAILABLE)
+    expect(without).toContain('CONTACT LIST RULES')
+    expect(without).not.toContain('PEOPLE DATA RULES:')
+    expect(without).toContain(PERSON_LOOKUP_UNAVAILABLE)
   })
 
   it('imports the provenance rules when count_contacts is registered', () => {
@@ -576,26 +585,6 @@ describe('buildChiefOfStaffSystemPrompt', () => {
     expect(prompt).not.toContain('LIST MAP RULES')
   })
 
-  it('sizes the unknown group against the voter file on the voters dataset', () => {
-    const prompt = buildChiefOfStaffSystemPrompt({
-      ctx: baseCtx(),
-      toolNames: ['query_constituent_data', 'describe_constituent_data'],
-    })
-    expect(prompt).toContain('a fifth to a third of the file')
-    expect(prompt).not.toContain('not registered to vote')
-  })
-
-  it('blames missing scores on non-registration on the constituents dataset', () => {
-    const prompt = buildChiefOfStaffSystemPrompt({
-      ctx: baseCtx({ peopleDataset: { base: 'constituents' } }),
-      toolNames: ['query_constituent_data', 'describe_constituent_data'],
-    })
-    expect(prompt).not.toContain('of the file')
-    expect(prompt).toContain(
-      'residents who are not registered to vote are never scored',
-    )
-  })
-
   // A model that says it hit an authentication error it never hit is not a
   // capability problem, it is a reporting one, so these rules are unconditional
   // rather than hung off any one tool.
@@ -660,19 +649,6 @@ describe('buildChiefOfStaffSystemPrompt', () => {
       buildChiefOfStaffSystemPrompt({
         ctx: baseCtx(),
         toolNames: ['compose_handoff'],
-      }),
-    ).toContain(line)
-    expect(
-      buildChiefOfStaffSystemPrompt({ ctx: baseCtx(), toolNames: [] }),
-    ).not.toContain(line)
-  })
-
-  it('asks for the small-count line only where the data tool is registered', () => {
-    const line = guardrailLine('small_count', 'chief_of_staff')
-    expect(
-      buildChiefOfStaffSystemPrompt({
-        ctx: baseCtx(),
-        toolNames: ['query_constituent_data', 'describe_constituent_data'],
       }),
     ).toContain(line)
     expect(
@@ -947,7 +923,7 @@ describe('buildChiefOfStaffSystemPrompt', () => {
     for (const earlier of [
       'OFFICE STRUCTURE',
       'BRIEFING RULES',
-      'CONSTITUENT DATA RULES',
+      'PEOPLE DATA RULES',
       'SAVED LIST RULES',
       'Instructions:',
     ]) {

@@ -39,7 +39,8 @@ export const createRobocallDraft = async (
  * Save a draft again (PUT /outreach/drafts/:id), a full replace. A texting
  * draft goes multipart, with its image only when the candidate picked a new
  * one; a robocall draft goes as JSON. Throws on a non-2xx, as clientRequest
- * does.
+ * does. keepalive lets a save fired as the page unloads finish; the browser
+ * caps a keepalive body at 64KB, so a save carrying an image goes without it.
  */
 export const updateOutreachDraft = async (
   id: number,
@@ -50,12 +51,18 @@ export const updateOutreachDraft = async (
     ? clientRequest(
         'PUT /v1/outreach/serve/drafts/:id',
         { id: String(id), ...payload },
-        { body: packageFormData({ ...payload }, image) },
+        {
+          body: packageFormData({ ...payload }, image),
+          keepalive: image === null,
+        },
       )
     : clientRequest(
         'PUT /v1/outreach/drafts/:id',
         { id: String(id), ...payload },
         payload.outreachType === 'p2p'
-          ? { body: packageFormData({ ...payload }, image) }
-          : undefined,
+          ? {
+              body: packageFormData({ ...payload }, image),
+              keepalive: image === null,
+            }
+          : { keepalive: true },
       )

@@ -16,15 +16,15 @@ nothing boring would work.
                  └──────┬───────┘        └──────┬───────┘
                         │ JWT cookie            │ SDK + Clerk M2M
                         ▼                       ▼
-                     ┌────────────────────────────┐
+                       ┌────────────────────────────┐
                      │            gp-api            │
                      │      (NestJS, ECS Fargate)   │
                      └───┬───────────┬──────────┬───┘
-           Statement API  │           │ Prisma   │ HTTP
+           Statement API  │           │ Prisma   │ S3 / events
              (voter data) ▼           ▼          ▼
                 ┌─────────────┐ ┌──────────────┐ ┌────────────────┐
-                │ Databricks  │ │ election-db  │ │     gp-ai      │
-                │(mart_gp_api)│ │ (Aurora PG)  │ │  (Python/ECS)  │
+                │ Databricks  │ │ election-db  │ │  gp-ai (ECS)   │
+                │(mart_gp_api)│ │ (Aurora PG)  │ │serve+autopilot │
                 └─────────────┘ └──────────────┘ └────────────────┘
 ```
 
@@ -41,9 +41,11 @@ nothing boring would work.
   election/race data and the precomputed voter-density heat-map cells, which
   live beside the `District` they are keyed on. ETL owns these tables; gp-api
   only reads them.
-- **gp-api -> the PMF Engine:** SQS dispatch to the background-agent runtime in
-  `packages/gp-ai`, results back on gp-api's result queue. The whole path is
-  documented in `docs/cap-background-agents.md`.
+- **gp-api -> gp-ai:** S3 objects and S3 event notifications, not HTTP. gp-api
+  drops a CSV into the bucket the `serve` pipeline polls and uploads agenda
+  files into the bucket autopilot reads; each service picks up its own prefix.
+  Every AI **agent** runs inside gp-api (a background run is a pg-boss job,
+  `docs/cap.md`), so nothing in the agent path crosses this boundary.
 
 ## Auth flows
 

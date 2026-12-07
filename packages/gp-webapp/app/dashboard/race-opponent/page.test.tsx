@@ -64,10 +64,10 @@ vi.mock('./components/RaceOpponentList', () => ({
   ),
 }))
 
-// The locked upgrade view is a client component with its own suite; stub it so
-// the page test asserts only that the non-Pro branch renders it.
-vi.mock('./components/OpponentProLockedView', () => ({
-  default: () => <div data-testid="opponent-locked-view" />,
+// The free preview is a client component with its own suite; stub it so the
+// page test asserts only that the non-Pro branch renders it.
+vi.mock('./components/OpponentFreePreview', () => ({
+  default: () => <div data-testid="opponent-free-preview" />,
 }))
 
 const okRaceOpponent: RaceOpponentResponse = {
@@ -138,7 +138,7 @@ describe('dashboard/race-opponent page', () => {
     )
   })
 
-  it('renders the locked upgrade view (not a redirect) for a non-Pro user, still under the title bar', async () => {
+  it('renders the free preview (not a redirect) for a non-Pro user, still under the title bar', async () => {
     mockFetchUserCampaign.mockResolvedValue({ isPro: false, details: {} })
 
     render(await Page())
@@ -146,7 +146,7 @@ describe('dashboard/race-opponent page', () => {
     expect(
       screen.getByRole('heading', { name: 'Know Your Opponent' }),
     ).toBeInTheDocument()
-    expect(screen.getByTestId('opponent-locked-view')).toBeInTheDocument()
+    expect(screen.getByTestId('opponent-free-preview')).toBeInTheDocument()
     expect(screen.queryByTestId('opponent-list')).not.toBeInTheDocument()
     expect(mockRedirect).not.toHaveBeenCalled()
   })

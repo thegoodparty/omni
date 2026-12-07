@@ -611,7 +611,7 @@ export const LetterSignatureDialog = ({
         <img
           src={url}
           alt="Your signature"
-          className="block h-16 w-auto max-w-full object-contain object-left"
+          className="mx-auto block h-16 w-auto max-w-full object-contain"
         />
       )}
       <Button

@@ -22,7 +22,7 @@ Resolved in `page.tsx` + `RaceOpponentList`. Get the order right or a just-upgra
 user flickers into the wrong state on first paint:
 
 ```
-!isPro                            → <OpponentProLockedView/> (in-page upgrade pitch, NOT a redirect)
+!isPro                            → <OpponentFreePreview/> (who filed + the Pro gate, NOT a redirect)
 isPro:
   running/discovering, idle-mid-  → <OpponentResearchProgress/>   (4-step cosmetic screen)
     run, or never-ran auto-start
@@ -38,7 +38,47 @@ user who lands with the agent never having run auto-starts the flow (see below).
 only manual paid trigger left is the `AddOpponentsForm` submit ("Run the analysis").
 
 - The nav item (`DashboardMenu.tsx`) shows for every Win campaign regardless of Pro;
-  Pro is gated at the route **content**, not the nav entry.
+  Pro is gated at the route **content**, not the nav entry. The `opponents` and
+  `self-research` subroutes redirect a free campaign to this page.
+
+## Free preview (`OpponentFreePreview`)
+
+What a free campaign sees. It reads `GET /v1/campaigns/mine/race-opponent/field`
+in the browser (React Query): the other candidacies filed for the seat, name,
+party and incumbency only, never research. Its states:
+
+- **Loading**: Skeleton rows in the list's layout.
+- **Candidates**: "N candidates filed for this seat" / "Join Pro to read a brief
+  on each of them." (singular: "on them."), a row per candidate
+  (`OpponentOverviewCard`, no threat tier) with an outline small "Join Pro to
+  read" button from `md` up, and on a phone a `ghostMuted` lock `IconButton`
+  in its place so the name keeps the width. The displayed one's `after:`
+  overlay makes the whole row its hit area, then
+  Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
+  dashed card, "Upgrade"). No Export brief.
+- **Empty** (nobody else filed, no filing data, or no race match): `EmptyState`
+  ("No one else has filed for this seat yet", "Join Pro to research"), then a
+  "What you get with Pro" list. No Ways to stand out: it compares you to
+  opponents, and there are none yet.
+- **Failed**: a destructive `Alert`, "We couldn't load who filed for this seat",
+  with Try again.
+
+Every button opens `ProPitchDialog` with `channel="opponent"`, which with
+`win_per_campaign_pricing` on is the outreach gate (`ProGateDialog` +
+`ProPitchPanel`) on the `opponent` pitch channel. The title names the button
+(`opponentGateTitle` in `gateCopy.ts`): "Join Pro to read their brief", "Join
+Pro to see ways to stand out", "Join Pro to research your race". The pitch card
+is `OPPONENT_PRO_COPY` for all three, and it borrows voter data's tint.
+
+**The gate copy is tied to the report.** `OPPONENT_PRO_COPY` and the empty
+state's "What you get with Pro" list claim only what the Pro report renders
+(`docs/design-memory/learned.md` rule 53). Any change to what the report
+renders, a section added or dropped, updates both in the same change, or the
+pitch sells a section the report no longer has.
+
+**Spacing is Voter Data's** on the free page and the report: the body is
+`pt-8 pb-32` under the title bar, sections sit `gap-8` apart, a section heading
+is `gap-4` from its content, and list rows are `gap-3` apart.
 
 ## Components (by epic / role)
 
@@ -54,17 +94,17 @@ only manual paid trigger left is the `AddOpponentsForm` submit ("Run the analysi
   reads, so they can't drift again — change the nav item and the bar follows.
   Both branches pass the same config: whether a CTA sits in the bar is the bar's
   own business (it counts mounted `DashboardNavHeaderAction`s), so the report
-  state's "Export brief" shows there while the locked, processing, and empty
+  state's "Export brief" shows there while the free, processing, and empty
   states leave the bar action-free without a per-branch flag. The bar's title is
   desktop-only: on mobile it lives in
   `MobileMenuTrigger`'s top bar via this route's `MOBILE_PAGE_TITLES` entry in
   `DashboardLayout` — keep that entry, or mobile loses its title. Everything
-  below the bar (locked view or `RaceOpponentList`) sits in a
-  `flex-1 px-4 py-6 lg:px-8` body on the layout's `bg-muted` surface; each
+  below the bar (free preview or `RaceOpponentList`) sits in a
+  `flex-1 px-4 pt-8 pb-32 lg:px-8` body on the layout's `bg-muted` surface; each
   state centers itself in that body
-  with its own `mx-auto max-w-*` (608px for the report/processing screen, 560px
-  for the locked view and the manual-entry form) rather than the shell
-  dictating one width for all of them.
+  with its own `mx-auto max-w-*` (608px for the free preview and the
+  report/processing screen, 560px for the manual-entry form) rather than the
+  shell dictating one width for all of them.
 - **List + state machine**: `RaceOpponentList.tsx` (the orchestrator — owns the poll,
   status, and the precedence ladder above). Owns the "N candidates filed for
   this seat" field-header row (heading + subtitle) and the icon-only round
@@ -72,11 +112,11 @@ only manual paid trigger left is the `AddOpponentsForm` submit ("Run the analysi
   that row: it renders through `DashboardNavHeaderAction` so it sits top right
   in the page title bar, where Voter Data puts its primary action. Sized
   `!h-8 !w-8` to clear the bar's fixed `h-14`. It stays inside the report
-  branch, so the locked/processing/empty states show no CTA. It takes two page-computed strings:
+  branch, so the free/processing/empty states show no CTA. It takes two page-computed strings:
   `racePlace` (office/district, feeds the subtitle; falls back to "in your
   race" when absent) and `raceContext` (place + election date, feeds only the
   PDF export header).
-- **Activation/UX (P4)**: `OpponentProLockedView`, `AddOpponentsForm`,
+- **Activation/UX (P4)**: `OpponentFreePreview` (above), `AddOpponentsForm`,
   `OpponentResearchProgress`.
 - **Opponent card v2 (P5, ENG-10635)**: `OpponentOverviewCard` (the accordion
   trigger row) + `ThreatTierBadge` (a colored dot + label, right-aligned on
@@ -84,8 +124,10 @@ only manual paid trigger left is the `AddOpponentsForm` submit ("Run the analysi
   or `bg-muted-foreground/50` + `text-foreground` for the other two tiers).
   `RaceOpponentList`'s expanded detail body (`OpponentDetailBody` →
   `OpponentSummaryView`) is a **flat stack of sections** — no nested
-  Accordion/Collapsible inside. Sections, each rendered only when its field is
-  non-null (sourced-or-silent): overview (no heading) + an optional "Campaign
+  Accordion/Collapsible inside. Every section opens on a sentence-case
+  `text-sm font-semibold` heading in the foreground color, never an uppercase
+  overline (design rule 19). Sections, each rendered only when its field is
+  non-null (sourced-or-silent): "Overview" + an optional "Campaign
   website" link (`opponent.websiteUrl`) + its `SourceRow`; "Why they're
   running" (interpretive, no sources); "Their background" (its own
   `SourceRow` — `background.sources` is independent of `overview.sources`
@@ -165,7 +207,7 @@ only manual paid trigger left is the `AddOpponentsForm` submit ("Run the analysi
   `RaceOpponentStandoutActionSchema` in contracts; the contract defaults the
   array to `[]`, the mirror keeps it optional for older payloads). A client
   component (`'use client'` — the CTA uses `useRouter`). Each card: SendIcon +
-  "Voter outreach" overline, title, body (rendered verbatim — no truncation),
+  "Voter outreach" as 14px muted text, title, body (rendered verbatim — no truncation),
   and a full-width primary "Send SMS to voters" `Button` that pushes
   `/dashboard/outreach?compose=text&message=<encodeURIComponent(smsMessage)>`
   — the outreach text composer opens with the message preset behind the same
@@ -216,8 +258,11 @@ races a 30s deadline + re-sync so a hung POST can't strand the user mid-run.
 
 ## Analytics (`helpers/analyticsHelper.ts`, `EVENTS.RaceOpponent`)
 
-Fire via `trackEvent`, once per trigger: `Win - Opponent Upgrade Viewed` (locked view
-mount), `Win - Opponents Manually Added` (manual submit, with `opponentCount`),
+Fire via `trackEvent`, once per trigger: `Win - Opponent Upgrade Viewed` (the free
+preview, once per mount after the field read settles, with `previewState`
+`candidates`|`empty`|`failed`; opening the gate fires
+`ProUpgrade.Compliance.InterstitialViewed` with `channel: 'opponent'`, and the
+wizard's Flow Started carries `source: 'opponent_research'`), `Win - Opponents Manually Added` (manual submit, with `opponentCount`),
 `Win - Opponent Research Started` (a run starts — ref-guarded + seeded from
 `initialData` so a mid-run reload doesn't over-count), plus `OpponentProfileViewed`,
 `OpponentsManuallyAdded`, contrast events. Stand-out actions (ENG-10651, fired from

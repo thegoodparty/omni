@@ -1,0 +1,83 @@
+import { PrismaClient } from '@/generated/prisma'
+import {
+  ArtifactReadError,
+  type ArtifactReader,
+  formatReport,
+  runMeetingScheduleBackfill,
+} from '@/meetings/deploy/meetingScheduleBackfill'
+
+export const MEETING_SCHEDULE_BACKFILL = '2026-12-05-meeting-schedule'
+
+// A marker per release: a train that runs the same commit again skips the
+// backfill, while the next commit's train picks up any run that finished in
+// between. The runtime PR's own train therefore copies a schedule that landed
+// after the schedule PR's backfill and before it removes the fallback.
+export const deployBackfillName = (
+  backfill: string = MEETING_SCHEDULE_BACKFILL,
+): string => `${backfill}:${process.env.GIT_SHA ?? 'unknown'}`
+
+export type DeployBackfillLock = {
+  acquire: () => Promise<void>
+  release: () => Promise<void>
+}
+
+/**
+ * Runs the backfills a release cannot do in SQL. The marker row is written only
+ * after the backfill completes, and the advisory lock makes a concurrent train
+ * wait and then skip. A failure leaves no marker, so the next train retries it.
+ */
+export const runDeployBackfills = async ({
+  prisma,
+  read,
+  lock,
+  backfillName = deployBackfillName(),
+  requireComplete = false,
+}: {
+  prisma: PrismaClient
+  read: ArtifactReader
+  lock: DeployBackfillLock
+  backfillName?: string
+  requireComplete?: boolean
+}): Promise<void> => {
+  await lock.acquire()
+  try {
+    const applied = await prisma.deployBackfill.findUnique({
+      where: { name: backfillName },
+    })
+    if (applied) {
+      process.stdout.write(
+        `[deploy-backfills] ${backfillName} already applied at ${applied.appliedAt.toISOString()}\n`,
+      )
+      return
+    }
+
+    const report = await runMeetingScheduleBackfill(prisma, read).catch(
+      (error: unknown) => {
+        if (!(error instanceof ArtifactReadError) || requireComplete) {
+          throw error
+        }
+        process.stdout.write(
+          `[deploy-backfills] WARNING: ${error.message}; continuing on the rollout fallback\n`,
+        )
+        return null
+      },
+    )
+    if (report) process.stdout.write(`${formatReport(report)}\n`)
+    if (report && report.unreadable.length > 0) {
+      const message = `${report.unreadable.length} meeting schedule artifact(s) could not be read`
+      if (requireComplete) {
+        throw new Error(
+          `${message}; the rollout stops so no office loses its schedule`,
+        )
+      }
+      process.stdout.write(`[deploy-backfills] WARNING: ${message}\n`)
+    }
+
+    await prisma.deployBackfill.create({
+      data: { name: backfillName },
+    })
+    process.stdout.write(`[deploy-backfills] recorded ${backfillName}\n`)
+  } finally {
+    await lock.release()
+  }
+}

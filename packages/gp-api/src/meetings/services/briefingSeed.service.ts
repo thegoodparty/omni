@@ -180,6 +180,7 @@ export class BriefingSeedService extends createPrismaBase(
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
+          sourceRunCreatedAt: run.createdAt,
         },
         update: {
           meetingTime: body.meetingTime,
@@ -189,6 +190,7 @@ export class BriefingSeedService extends createPrismaBase(
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
+          sourceRunCreatedAt: run.createdAt,
         },
       })
     })

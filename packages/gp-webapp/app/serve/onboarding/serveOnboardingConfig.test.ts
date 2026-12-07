@@ -154,6 +154,18 @@ describe('resolveServeResumeStep', () => {
     ).toBe('story-loudest')
   })
 
+  it('starts from the data when the checkpoint is one of the warm welcome’s', () => {
+    // A winner who began the welcome and then lost serve-warm-welcome has one
+    // of its step ids saved. The stepper does not know it.
+    expect(
+      resolveServeResumeStep('prefill', 'warm-meeting' as ServeStepId, {
+        hasParty: true,
+        hasOffice: true,
+        hasDates: false,
+      }),
+    ).toBe('confirm')
+  })
+
   it('honors a normal checkpoint that matches the persisted data', () => {
     expect(
       resolveServeResumeStep('net-new', 'term-dates', {

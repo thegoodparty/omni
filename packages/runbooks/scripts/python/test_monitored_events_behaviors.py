@@ -1,4 +1,4 @@
-"""The committed registry must always be valid. The Analytics guard CI job runs this suite on
+"""The committed registry must always be valid. The Runbooks Tests CI job runs this suite on
 every PR that touches packages/runbooks, so failing here fails the PR."""
 
 from datetime import date

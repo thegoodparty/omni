@@ -66,8 +66,6 @@ const CTX: Ctx = {
   priorities: [],
   isFirstConversation: false,
   anchor: null,
-  districtFilters: null,
-  constituentToolEnabled: false,
   peopleDataset: { base: 'voters' },
 }
 

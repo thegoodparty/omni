@@ -168,3 +168,18 @@ def test_the_code_source_reaches_the_card_through_build_events():
     assert event["code_source"]["label"] == "gp-marketing"
     [event] = ees.build_events(rows, {}, {}, None, [])
     assert event["code_source"] is None
+
+
+def test_every_dashboard_link_names_a_real_question():
+    # A typo in DASHBOARD would silently drop the link, so pin the keys to the registry.
+    import behavior_registry as brg
+    ids = {b["id"] for b in brg.load_validated_behaviors()}
+    assert set(ees.DASHBOARD) <= ids, set(ees.DASHBOARD) - ids
+
+
+def test_the_dashboard_link_reaches_the_question():
+    by_id = {q["id"]: q for q in ees.build_questions({})}
+    link = by_id["monthly_cohort_retention"]["dashboard"]
+    assert link == {"section": "Retention", "full": True, "url": ees.JOURNEY_DASHBOARD_URL}
+    assert by_id["civic_panel_setup"]["dashboard"] is None
+    json.dumps(list(by_id.values()))

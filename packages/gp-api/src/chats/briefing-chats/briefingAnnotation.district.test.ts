@@ -4,9 +4,7 @@ import {
   ExperimentRunStatus,
 } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ElectionsService } from '@/elections/services/elections.service'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import type { OrganizationsService } from '@/organizations/services/organizations.service'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { useTestService } from '@/test-service'
@@ -15,7 +13,6 @@ import { BriefingAnnotationHandler } from './briefingAnnotation.handler'
 import { BriefingArtifactCacheService } from './services/briefingArtifactCache.service'
 import { BriefingContextService } from './services/briefingContext.service'
 import type { BriefingNotesService } from './services/briefingNotes.service'
-import { DistrictResolverService } from './services/districtResolver.service'
 
 // A user can hold elected offices in more than one org (ElectedOffice.userId is
 // not unique). A briefing chat must scope voter data to the briefing's own
@@ -88,10 +85,13 @@ const seedBriefingChat = async (userId: number, spec: OfficeSpec) => {
   return { slug: org.slug, conversationId: conversation.id, annotation }
 }
 
-const filtersFor = (spec: OfficeSpec) => [
-  { column: 'state_postal_code', value: spec.state },
-  { column: 'City', value: spec.l2Name },
-]
+const scopeFor = (spec: OfficeSpec) => ({
+  mode: 'serve',
+  base: 'voters',
+  state: spec.state,
+  districtType: 'City',
+  districtName: spec.l2Name,
+})
 
 const OFFICE_A: OfficeSpec = {
   positionId: 'pos-a',
@@ -118,42 +118,17 @@ describe('BriefingAnnotationHandler district scoping (two orgs)', () => {
         new BriefingArtifactCacheService(s3, createMockLogger()),
       ),
     )
-    const organizations = {
-      getDistrictForOrgSlug: vi.fn((slug: string) => {
-        const spec = districtBySlug.get(slug)
-        return Promise.resolve(
-          spec
-            ? { id: `d-${slug}`, l2Type: 'City', l2Name: spec.l2Name }
-            : null,
-        )
-      }),
-    } as unknown as OrganizationsService
-    const elections = {
-      getPositionById: vi.fn((positionId: string) => {
-        const spec = [OFFICE_A, OFFICE_B].find(
-          (s) => s.positionId === positionId,
-        )
-        return Promise.resolve(
-          spec ? { id: positionId, state: spec.state } : null,
-        )
-      }),
-    } as unknown as ElectionsService
-    const resolver = withPrisma(
-      new DistrictResolverService(organizations, elections),
-    )
     const notes = {
       countNotesForUser: vi.fn(() => Promise.resolve(0)),
       loadNotesForChat: vi.fn(() => Promise.resolve([])),
     } as unknown as BriefingNotesService
-    const databricks = {
-      query: vi.fn(() => Promise.resolve({ columns: [], rows: [] })),
-    } as unknown as DatabricksProvider
-    handler = new BriefingAnnotationHandler(
-      briefingContext,
-      notes,
-      databricks,
-      resolver,
-    )
+    const peopleData = {
+      scope: vi.fn(async (slug: string) => {
+        const district = districtBySlug.get(slug)
+        return district ? scopeFor(district) : null
+      }),
+    } as never as PeopleDataService
+    handler = new BriefingAnnotationHandler(briefingContext, notes, peopleData)
   })
 
   it("scopes each briefing's chat to that briefing's own office district", async () => {
@@ -165,7 +140,7 @@ describe('BriefingAnnotationHandler district scoping (two orgs)', () => {
 
     const ctxA = await handler.loadContext(a.conversationId, userId)
     const ctxB = await handler.loadContext(b.conversationId, userId)
-    expect(ctxA.districtFilters).toEqual(filtersFor(OFFICE_A))
-    expect(ctxB.districtFilters).toEqual(filtersFor(OFFICE_B))
+    expect(ctxA.peopleScope).toEqual(scopeFor(OFFICE_A))
+    expect(ctxB.peopleScope).toEqual(scopeFor(OFFICE_B))
   })
 })

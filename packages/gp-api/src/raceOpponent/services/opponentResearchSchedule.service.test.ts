@@ -5,6 +5,7 @@ import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/race
 import { OpponentResearchService } from '@/raceOpponent/services/opponentResearch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
+  AgentRunStatus,
   ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -246,14 +247,56 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     expect(row.attempts).toBe(0)
   })
 
-  it('skips a row whose org already has an in-flight run', async () => {
+  it.each([ExperimentRunStatus.RUNNING, ExperimentRunStatus.SUPERSEDED])(
+    'skips a row whose org has a PMF run in %s',
+    async (status) => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'opponent_research')
+      const campaign = await seedCampaign()
+      const row = await seedOpponentRow(
+        campaign.id,
+        RaceOpponentResearchStatus.completed,
+        'r1',
+      )
+      await seedRun('inflight', status)
+      const dispatchRun = vi.spyOn(
+        service.app.get(ExperimentRunsService),
+        'dispatchRun',
+      )
+
+      await service.jobs.runSchedule('opponentResearchRefreshDaily')
+
+      expect(dispatchRun).not.toHaveBeenCalled()
+      expect(
+        await service.prisma.raceOpponentResearch.findUnique({
+          where: { id: row.id },
+        }),
+      ).toMatchObject({
+        status: RaceOpponentResearchStatus.completed,
+        runId: 'r1',
+        attempts: 0,
+      })
+      expect(await service.prisma.agentRun.count()).toBe(0)
+    },
+  )
+
+  it('skips a row whose org has an in-flight gp-api run after rollback', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     await seedOpponentRow(
       campaign.id,
       RaceOpponentResearchStatus.completed,
       'r1',
     )
-    await seedRun('inflight', ExperimentRunStatus.RUNNING)
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'shape',
+        input: { organizationSlug: SLUG },
+      },
+    })
     const dispatchRun = vi.spyOn(
       service.app.get(ExperimentRunsService),
       'dispatchRun',
@@ -262,6 +305,37 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     await service.jobs.runSchedule('opponentResearchRefreshDaily')
 
     expect(dispatchRun).not.toHaveBeenCalled()
+  })
+
+  it('leaves settled rows in test-mode orgs untouched', async () => {
+    const campaign = await seedCampaign()
+    const row = await seedOpponentRow(
+      campaign.id,
+      RaceOpponentResearchStatus.completed,
+      'test-run',
+    )
+    await service.prisma.organization.update({
+      where: { slug: SLUG },
+      data: { testModeCreatedAt: new Date() },
+    })
+    const dispatch = vi.spyOn(
+      service.app.get(ExperimentRunsService),
+      'dispatchRun',
+    )
+
+    await service.jobs.runSchedule('opponentResearchRefreshDaily')
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(
+      await service.prisma.raceOpponentResearch.findUnique({
+        where: { id: row.id },
+      }),
+    ).toMatchObject({
+      status: RaceOpponentResearchStatus.completed,
+      runId: 'test-run',
+      attempts: 0,
+    })
+    expect(await service.prisma.agentRun.count()).toBe(0)
   })
 
   it('skips a settled row whose campaign is not Pro', async () => {
@@ -333,7 +407,7 @@ describe('the opponentResearchRefreshDaily schedule', () => {
     expect(rowBAfter.runId).toBe('ok')
   })
 
-  it('gives back a claim whose dispatch and rollbacks all failed, then re-dispatches it on a retry', async () => {
+  it('gives back a claim whose rollback failed, then re-dispatches it on a retry', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date() })
     const campaign = await seedCampaign()
     const row = await seedOpponentRow(
@@ -345,24 +419,13 @@ describe('the opponentResearchRefreshDaily schedule', () => {
       .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
       .mockRejectedValueOnce(new Error('SQS down'))
       .mockResolvedValue({ runId: 'r2' } as never)
-    // Both rollbacks of the first attempt's claim fail, leaving the row
-    // queued with no run. The later attempts run a minute on, past the
-    // window a user start() binds its run in.
+    // The rollback fails, leaving the row queued with no run.
     const research = service.prisma.raceOpponentResearch
-    const update = research.update.bind(research)
     const updateMany = research.updateMany.bind(research)
-    vi.spyOn(research, 'update').mockImplementation(((args) => {
-      if (args.data.status === RaceOpponentResearchStatus.failed) {
-        return Promise.reject(new Error('database down'))
-      }
-      return update(args)
-    }) as typeof research.update)
-    let secondaryRollbacks = 0
     vi.spyOn(research, 'updateMany').mockImplementation(((args) => {
       if (
         args.data.status === RaceOpponentResearchStatus.failed &&
-        args.where?.updatedAt === undefined &&
-        secondaryRollbacks++ === 0
+        args.where?.updatedAt === undefined
       ) {
         vi.setSystemTime(new Date(Date.now() + 2 * 60_000))
         return Promise.reject(new Error('database down'))

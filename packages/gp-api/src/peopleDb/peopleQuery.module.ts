@@ -14,7 +14,9 @@ import { PeopleDbxStatementClient } from './databricks/peopleDbxStatement.client
 import { VoterReadLogService } from './databricks/voterReadLog.service'
 import { VoterRecommendedListsService } from './services/voterRecommendedLists.service'
 import { PeopleDatasetService } from './services/peopleDataset.service'
+import { PeopleDataService } from './services/peopleData.service'
 import { PeopleEmailFixtureService } from './services/peopleEmailFixture.service'
+import { ResidentVoiceQueryService } from './services/residentVoiceQuery.service'
 
 @Module({
   imports: [DistrictsModule, PositionsModule],
@@ -32,7 +34,9 @@ import { PeopleEmailFixtureService } from './services/peopleEmailFixture.service
     VoterPackService,
     VoterRecommendedListsService,
     PeopleDatasetService,
+    PeopleDataService,
     PeopleEmailFixtureService,
+    ResidentVoiceQueryService,
   ],
   exports: [
     StatsService,
@@ -42,7 +46,9 @@ import { PeopleEmailFixtureService } from './services/peopleEmailFixture.service
     VoterPackService,
     VoterRecommendedListsService,
     PeopleDatasetService,
+    PeopleDataService,
     PeopleEmailFixtureService,
+    ResidentVoiceQueryService,
   ],
 })
 export class PeopleQueryModule {}

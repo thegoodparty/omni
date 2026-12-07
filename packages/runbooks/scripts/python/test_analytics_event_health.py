@@ -15,6 +15,13 @@ import analytics_event_health as eh
 import intent_ledger as il
 import sem_anchors as sa
 
+@pytest.fixture(autouse=True)
+def _no_repo_intent_records(tmp_path_factory, monkeypatch):
+    # run_monitor reads docs/analytics-intents by default, so a record a PR adds
+    # there would leak into every test that does not set its own folder.
+    monkeypatch.setattr(eh, "INTENT_DIR", tmp_path_factory.mktemp("intents"))
+
+
 TODAY = date(2026, 6, 25)  # a Thursday; current (in-progress) week starts Mon 2026-06-22
 MONDAY = date(2026, 6, 22)
 
@@ -2968,7 +2975,11 @@ def test_dated_retirement_leaves_the_inbox_after_govern_sync(tmp_path, monkeypat
     assert (intent_dir / record).is_file()
 
 
-def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
+def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path, monkeypatch):
+    # The count is of this test's two rows, so the repo's own dated records stay out of it.
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
     old = '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-05-01"}'
     fresh = '{event: "Other - Event", intent: added, reason: "r", date: "2026-06-20"}'
     result, _ = _quiet_monitor(tmp_path, _intent_watchlist(old, fresh))

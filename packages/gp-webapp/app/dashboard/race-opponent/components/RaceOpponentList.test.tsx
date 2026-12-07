@@ -240,14 +240,17 @@ describe('<RaceOpponentList>', () => {
       screen.getByRole('button', { name: /Jane Rival/i }),
     ).toBeInTheDocument()
 
-    // Overview has no heading; the other three sections show their uppercase
-    // blue label.
-    expect(screen.queryByText('Overview')).not.toBeInTheDocument()
-    expect(screen.getByText("Why they're running")).toBeInTheDocument()
-    expect(screen.getByText('Their background')).toBeInTheDocument()
-    expect(
-      screen.getByText('Issues that matter most to them'),
-    ).toBeInTheDocument()
+    // Every section, overview included, opens on a sentence-case heading.
+    for (const heading of [
+      'Overview',
+      "Why they're running",
+      'Their background',
+      'Issues that matter most to them',
+    ]) {
+      expect(
+        screen.getByRole('heading', { level: 3, name: heading }),
+      ).toBeInTheDocument()
+    }
 
     expect(
       screen.getByText('Two-term incumbent with strong party backing.'),

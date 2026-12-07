@@ -67,6 +67,32 @@ ANSWERS: dict[str, dict] = {
         "label": "Who uses Win (one-pager)", "url": "https://claude.ai/code/artifact/1b812614-a5e2-41cf-a3dc-cfe9bd100553"},
 }
 
+# question id -> where the GP User Journey dashboard already shows it, from warehouse
+# tables rather than events. `full` means the dashboard answers the question; otherwise it
+# covers part of it. Checked against the dashboard's datasets on 2026-12-03.
+JOURNEY_DASHBOARD_URL = "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+DASHBOARD: dict[str, dict] = {
+    "signup_onboarding_funnel": {"section": "Activation", "full": True},
+    "acquisition_source_to_activation": {"section": "Acquisition", "full": True},
+    "monthly_cohort_retention": {"section": "Retention", "full": True},
+    "usage_to_election_outcome": {"section": "Results", "full": True},
+    "pro_value_prop_conversion": {"section": "Activation", "full": True},
+    "weekly_active_candidates": {"section": "Retention", "full": False},
+    "voter_outreach_scheduled": {"section": "Retention", "full": False},
+    "first_value_reached": {"section": "Activation", "full": False},
+    "post_upgrade_first_week": {"section": "Activation", "full": False},
+    "pro_subscription_churn": {"section": "Revenue", "full": False},
+    "serve_constituent_outreach": {"section": "Activation", "full": False},
+    "serve_onboarding_funnel": {"section": "Activation", "full": True},
+    "serve_monthly_retention": {"section": "Retention", "full": False},
+}
+
+
+def dashboard_link(qid: str) -> dict | None:
+    d = DASHBOARD.get(qid)
+    return {**d, "url": JOURNEY_DASHBOARD_URL} if d else None
+
+
 # Events the report consumed. Its viewer leg rests on the DATA-2173 dashboard-event
 # union, so all three legs of that union are consumers, including the retired one.
 REPORT_CONSUMERS = [
@@ -235,6 +261,7 @@ def build_questions(by_type: dict[str, dict]) -> list[dict]:
             "clickup_task": b.get("question_ref", ""),
             "answer_url": ANSWERS.get(b.get("id", ""), {}).get("url", ""),
             "answer_label": ANSWERS.get(b.get("id", ""), {}).get("label", ""),
+            "dashboard": dashboard_link(b.get("id", "")),
             "surfaces": st["surfaces"],
         })
     order = {"uncovered": 0, "orphaned": 0, "partial": 1, "covered": 2}

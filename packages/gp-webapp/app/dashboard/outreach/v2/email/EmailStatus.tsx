@@ -39,6 +39,7 @@ import { EmailPreview } from './EmailPreview'
 import { EmailSummary } from './EmailSummary'
 import { formatCount } from './emailFlow.util'
 import { OUTREACH_RESULTS_COPY } from '../outreachResultsCopy'
+import { OutreachResultsCard } from '../listDetails/OutreachResultsCard'
 import type { EmailSurface } from './emailSurface'
 
 const SELF_CLEARING_PAUSES = ['ses_account', 'daily_quota']
@@ -161,34 +162,23 @@ export const EMAIL_RESULT_ROWS: {
   { label: 'Marked as spam', count: (c) => c.complained },
 ]
 
-// Laid out like a text send's Statistics card: each count with its share
-// of the emails that went out.
 const EmailResults = ({ counts }: { counts: EmailDeliveryCounts }) => (
   <div data-testid="email-results">
     <dt className="text-muted-foreground">Results</dt>
-    <dd className="mt-1 overflow-hidden rounded-lg border border-border">
-      <div className="flex items-center justify-between px-3 py-2">
-        <span>Sent</span>
-        <span className="font-semibold">{formatCount(counts.sent)}</span>
-      </div>
-      {EMAIL_RESULT_ROWS.map((row) => {
-        const count = row.count(counts)
-        return (
-          <div
-            key={row.label}
-            className="flex items-center justify-between border-t border-border px-3 py-2"
-          >
-            <span>{row.label}</span>
-            <span className="flex items-baseline gap-2">
-              <span className="font-semibold">{formatCount(count)}</span>
-              <span className="text-xs text-muted-foreground">
-                {Math.round((count / counts.sent) * 100)}%
-                {row.percentSuffix ? ` ${row.percentSuffix}` : ''}
-              </span>
-            </span>
-          </div>
-        )
-      })}
+    <dd className="mt-1">
+      <OutreachResultsCard
+        basedOn={OUTREACH_RESULTS_COPY.basedOn(
+          counts.sent,
+          'email sent',
+          'emails sent',
+        )}
+        total={counts.sent}
+        rows={EMAIL_RESULT_ROWS.map((row) => ({
+          label: row.label,
+          count: row.count(counts),
+          percentSuffix: row.percentSuffix,
+        }))}
+      />
     </dd>
   </div>
 )

@@ -1,7 +1,8 @@
 # Runbooks
 
-Reusable runbooks, the scripts behind omni's ClickUp skills, and PMF experiment manifests for AI agents.
-Lives in omni as `packages/runbooks`. `books/` is still written
+Reusable runbooks, the scripts behind omni's ClickUp skills, and the agent experiment
+manifests gp-api still generates its job contracts from.
+Lives in omni as `packages/runbooks`. `books/` is written
 to be portable (clone-anywhere, no paths outside this package); `experiments/` is
 coupled to omni — its `manifest.json` schemas drive TS codegen in `gp-api` and
 `gp-webapp` (`scripts/generate-agent-job-types.ts`).
@@ -28,12 +29,9 @@ runbooks/
 
 When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to books and to the runbooks skills.
 
-## CAP agent skills (authoring + cost)
+## CAP experiment authoring
 
-Two top-level Claude Code skills (auto-discovered, in `.claude/skills/`) own the CAP experiment workflows that used to be books. Reach for these, not `books/INDEX.md`, for:
-
-- **`build-cap-agent`** — author or port a runbook into a deployed experiment (`experiments/<id>/{manifest.json, instruction.md}`): the instruction skeleton, the broker-quirk CRITICAL RULES, manifest/schema discipline, cloud Databricks querying, and publish + SQS dispatch testing in dev.
-- **`analyze-cap-agent-costs`** — cohort cost analysis of deployed experiment runs: a scope resolver over `experiment_run`, the invoice-validated `costUsd`, per-turn cost curves and a population heatmap, hot-region detection, and per-job profiles.
+One top-level Claude Code skill (auto-discovered, in `.claude/skills/`) owns the CAP agent authoring workflow: **`build-cap-agent`** — author or port a runbook into a deployed gp-api agent (`experiments/<id>/{manifest.json, instruction.md}`), including the instruction skeleton, manifest/schema discipline, cloud Databricks querying, and prompt-porting discipline.
 
 ## Analytics governance surfaces
 
@@ -72,13 +70,13 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`; questions are reached by search, not listed under a stage. Each behavior's instrument is watched by the health monitor.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer lists each stage's questions, then groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`. Each behavior's instrument is watched by the health monitor.
 
 The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
 It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
 for each detected event change and checks OKR call sites and dead `EVENTS` keys.
 It runs in the local edit hook and in the
-required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
+required `Analytics Intent` check, from `main`'s copy. Scheduled reporting is separate: `surface_drift.py` reads the
 working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
 To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`

@@ -12,8 +12,9 @@ The report's `flagged` + `records` arrays are the input (each record carries
 `instrumented_pr`, `divergence`). Per flagged item, in order — each step narrows
 what the next one has to explain:
 
-0. **Read the recorded intent first.** Look up the event in `intents:` in
-   `monitored_events.yaml` (Queue F) and its Govern status. A `retire_activity` or
+0. **Read the recorded intent first.** Look up the event's intent records (Queue F:
+   dated files in `docs/analytics-intents/` and legacy `intents:` rows in
+   `monitored_events.yaml`) and its Govern status. A `retire_activity` or
    `successor` row, or a Govern `not in use`, already keeps a quiet event off the list,
    so a flagged event that has one is flagged for something else: a latch, firing after
    retirement, or a divergence. A `moved` or `relocated` row names where it fires now; an

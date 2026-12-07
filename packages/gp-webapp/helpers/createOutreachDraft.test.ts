@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRobocallDraft } from './createOutreachDraft'
+import { createRobocallDraft, updateFlowDraft } from './createOutreachDraft'
 
 // A real fetch stub rather than a mocked API module: the point is that the
 // typed route (ofetch.raw) throws a FetchError on the server's 409, and the
@@ -62,5 +62,34 @@ describe('createRobocallDraft', () => {
     const result = await createRobocallDraft(payload)
 
     expect(result).toEqual({ draft: null, conflictId: null })
+  })
+})
+
+describe('updateFlowDraft', () => {
+  it('sends the save with keepalive, so leaving the page does not cancel it', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: 29 }))
+
+    const saved = await updateFlowDraft(true, 29, payload)
+
+    expect(saved).toBe(true)
+    const [request, init] = fetchMock.mock.calls[0] ?? []
+    const keepalive =
+      request instanceof Request ? request.keepalive : init?.keepalive
+    expect(keepalive).toBe(true)
+  })
+  it('sends a draft over the 64KB keepalive cap without keepalive', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: 29 }))
+    const large = {
+      ...payload,
+      draftState: { notes: 'x'.repeat(70_000) },
+    } as unknown as typeof payload
+
+    const saved = await updateFlowDraft(false, 29, large)
+
+    expect(saved).toBe(true)
+    const [request, init] = fetchMock.mock.calls[0] ?? []
+    const keepalive =
+      request instanceof Request ? request.keepalive : init?.keepalive
+    expect(keepalive).toBeFalsy()
   })
 })

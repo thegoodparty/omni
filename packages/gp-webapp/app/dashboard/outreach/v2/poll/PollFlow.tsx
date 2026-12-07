@@ -427,6 +427,12 @@ export const PollFlow = ({
     ...(state.audience.kind === 'list' && {
       voterFileFilterId: state.audience.voterFileFilterId,
     }),
+    // The history row's People, as a text draft's is.
+    ...(state.audience.kind === 'sample'
+      ? { plannedRecipientCount: state.audience.size }
+      : audience.reachableCount !== null
+        ? { plannedRecipientCount: audience.reachableCount }
+        : {}),
     // The history row's date, as a Serve text draft's is.
     ...(scheduledAt && { plannedSendAt: serveSmsScheduledAt(scheduledAt) }),
   })

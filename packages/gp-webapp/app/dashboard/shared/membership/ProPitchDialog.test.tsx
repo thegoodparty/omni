@@ -242,6 +242,37 @@ describe('ProPitchDialog', () => {
     )
   })
 
+  it('shows Know Your Opponent the outreach gate on its own channel, titled by its trigger', async () => {
+    mockPlanFlag.enabled = true
+    const user = userEvent.setup()
+    render(
+      <ProPitchDialog
+        source="opponent_research"
+        channel="opponent"
+        opponentTrigger="standout"
+        open
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByRole('dialog', { name: 'Join Pro to see ways to stand out' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Unlock opponent research with Pro'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Join Pro for $299' }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialCompleted,
+      { channel: 'opponent', plan: 'free' },
+    )
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringContaining('source=opponent_research&channel=opponent'),
+    )
+  })
+
   it('drops the verification tile and shows the closed reason once texting has closed', () => {
     render(
       <CampaignContext.Provider

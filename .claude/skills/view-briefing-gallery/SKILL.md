@@ -27,7 +27,9 @@ writes.
   "View agent run" page (`/dev/runs/<runId>`). Never pull artifacts through a path
   that skips the logs; if "View agent run" 404s for a run, re-pull that run id.
 - **Pull script** `scripts/pull-local-briefings.sh` copies artifacts from
-  `s3://gp-agent-artifacts-dev/<exp>/<runId>/artifact.json` into the dir.
+  `s3://gp-agent-artifacts-dev/<exp>/<runId>/artifact.json` into the dir. That
+  bucket is history only: runs on gp-api's engine keep their artifact on the
+  `AgentRun` row (`AgentRun.artifact`), not in S3.
 
 ## Prerequisites
 

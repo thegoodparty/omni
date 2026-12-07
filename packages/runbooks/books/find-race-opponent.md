@@ -6,7 +6,7 @@ This is the source runbook — it captures the human-runnable version of the wor
 
 **books/.env variables**: none
 **scripts/.env variables**: none
-**Tools**: web search of your choice (URL discovery), `curl` (the human runbook fetches pages directly; the ported experiment fetches through the broker `/http/fetch` instead — see the note below). Optionally `pandoc` / `html2text` / `lynx -dump` to reduce fetched HTML to readable text.
+**Tools**: web search of your choice (URL discovery), `curl` (the human runbook fetches pages directly; a deployed agent uses its own `fetchPage` tool instead — see the note below). Optionally `pandoc` / `html2text` / `lynx -dump` to reduce fetched HTML to readable text.
 **Inputs**: one or more opponents. Each row needs: `full_name`, and optionally a `ballotpedia_url` hint and a `website_url` hint. Plus the `race_context`: at minimum the office name, jurisdiction (city / district), state, and election year. The URLs are optional hints — if absent, you discover them by search.
 **Output**: for each (opponent, source) you successfully fetch, one record `{ opponent_name, source_type, source_url, content }`, where `source_type` is `ballotpedia` or `opponent_website`, `source_url` is the page you actually fetched, and `content` is the extracted page text/sections. A source you cannot find or fetch is omitted — never invented.
 
@@ -58,7 +58,7 @@ pandoc -f html -t plain /tmp/page.html 2>/dev/null \
 echo "fetched: $FINAL_URL"
 ```
 
-> Note for the ported experiment: the Fargate agent has **no direct egress** and must NOT use `curl` / `requests` / `urllib`. It fetches through the broker instead — `pmf_runtime.http.get(url)` (Chromium-rendered, returns a dict with `body` and `source_url`) — and records the returned `source_url` as the page actually fetched. The runbook uses `curl` only because a human runs it locally; the capture contract (the page text as collected + the real fetched URL) is identical.
+> Note for the ported agent: an agent has no shell and no direct egress, so it must NOT use `curl` / `requests` / `urllib`. It fetches with `fetchPage` instead — which returns the page as markdown plus the URL that actually served it — and records that URL as the page actually fetched. The runbook uses `curl` only because a human runs it locally; the capture contract (the page text as collected + the real fetched URL) is identical.
 
 Record `source_url` = `$FINAL_URL` (the page that actually served the body, after redirects). Record `content` = the extracted page text/sections. If the fetch fails (non-200, empty body, blocked), omit that source.
 
@@ -99,9 +99,9 @@ An opponent with neither a findable Ballotpedia page nor a findable website cont
 |---|---|---|
 | A Ballotpedia page is for a same-named person elsewhere | Name collision across states / cycles | Confirm office + jurisdiction + cycle against `race_context` before capturing; otherwise omit the source |
 | The "campaign website" is an aggregator or PR-wire page | Search returned a non-candidate domain | Only capture the candidate's own campaign domain; skip aggregators / social profiles |
-| `source_url` doesn't match the page you read | Recorded the search-result link, not the redirect target | Record the final URL that served the body (curl `%{url_effective}`; broker `source_url`) |
+| `source_url` doesn't match the page you read | Recorded the search-result link, not the redirect target | Record the final URL that served the body (curl `%{url_effective}`; the agent's `fetchPage` result URL) |
 | Tempted to summarize or rank the opponents | Over-reaching into later-phase analysis | As-collected capture only — no interpretation, scoring, or comparison in this workflow |
-| (Ported experiment) a fetch hangs ~30s then fails | A direct network call (`curl`/`requests`/`urllib`) inside the no-egress Fargate container | In the experiment, fetch only via `pmf_runtime.http.get`; never make a direct network call |
+| (Ported agent) a fetch fails with `blocked_host` | A private/internal address, or a direct network call the agent cannot make | Fetch only via `fetchPage`; never instruct the agent to make a direct network call |
 
 ## Promote to a self-service experiment
 
@@ -110,4 +110,4 @@ This runbook is the human-runnable precursor. To make it a self-service CAP back
 - This runbook: `find-race-opponent.md`
 - The PMF experiment: `experiments/race_opponent_collection/`
 
-The translation encodes everything here into `manifest.json` (the `{ opponents, race_context }` input contract + the required per-item `{ opponent_name, source_type, source_url, content }` output contract; no Databricks scope — this is web-only) and `instruction.md` (the same steps written for the agent, with the no-egress broker rules called out as CRITICAL RULES). See `experiments/CLAUDE.md` for the pattern.
+The translation encodes everything here into `manifest.json` (the `{ opponents, race_context }` input contract + the required per-item `{ opponent_name, source_type, source_url, content }` output contract; no Databricks scope — this is web-only) and `instruction.md` (the same steps written for the agent, with the tool and no-egress rules called out as CRITICAL RULES). See `experiments/AGENTS.md` for the pattern.

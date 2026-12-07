@@ -12,6 +12,7 @@ import {
   Share2Icon,
 } from '@styleguide/components/ui/icons'
 import { TILE_PRICES } from 'app/dashboard/outreach/v2/channelPrices'
+import { CHANNEL_META } from 'app/dashboard/outreach/v2/channelMeta'
 
 interface ServeChannelDefinition {
   key: string
@@ -77,7 +78,7 @@ const SERVE_CHANNELS: ServeChannelDefinition[] = [
     key: 'email',
     label: 'Email',
     icon: <MailIcon />,
-    iconClassName: 'bg-brand-midnight-100',
+    iconClassName: CHANNEL_META.email.iconTint,
     price: TILE_PRICES.email,
   },
   {

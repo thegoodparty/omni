@@ -15,6 +15,7 @@ import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
+  type Organization,
   type Prisma,
   type User,
 } from '@/generated/prisma'
@@ -22,6 +23,7 @@ import {
   OrganizationMembershipService,
   type ResolvedOrganizationRole,
 } from '@/organizations/services/organizationMembership.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isJsonObject, snakeToCamelKeys } from '@/shared/util/objects.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -174,6 +176,7 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
     private readonly experimentRuns: ExperimentRunsService,
     private readonly membership: OrganizationMembershipService,
     private readonly s3: S3Service,
+    private readonly organizations: OrganizationsService,
   ) {
     super()
   }
@@ -216,7 +219,9 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
     if (runsOnGpApi(name)) {
       const definition = AGENTS[name]
       if (!definition) throw new NotFoundException(`no agent named ${name}`)
-      return this.agents.run(name, toGpApiInput(definition, parsed))
+      return name === 'top_community_issues'
+        ? this.startTopCommunityIssues(parsed, organization, user)
+        : this.agents.run(name, toGpApiInput(definition, parsed))
     }
 
     const dispatched = await this.experimentRuns.dispatchRun({
@@ -244,11 +249,57 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
     return { runId: dispatched.runId }
   }
 
+  private async startTopCommunityIssues(
+    input: AgentRunInput,
+    organization: Organization,
+    user: User,
+  ): Promise<{ runId: string }> {
+    if (
+      !organization.slug.startsWith('eo-') ||
+      organization.ownerId !== user.id
+    ) {
+      throw new ForbiddenException('Top issues runs require a Serve owner')
+    }
+    const serve = await this.organizations.resolveServeContext(organization)
+    const descriptor = serve
+      ? `${serve.l2DistrictName || serve.positionName}, ${serve.state}`
+      : null
+    const hintsMatch =
+      (input.l2_district_type === undefined &&
+        input.l2_district_name === undefined) ||
+      (input.l2_district_type === serve?.l2DistrictType &&
+        input.l2_district_name === serve?.l2DistrictName)
+    const matches =
+      serve &&
+      input.state === serve.state &&
+      input.district_descriptor === descriptor &&
+      hintsMatch
+    if (!matches && !isTestUser({ email: user.email ?? '' })) {
+      throw new ForbiddenException('Run target does not match the office')
+    }
+    return this.agents.run('top_community_issues', {
+      organizationSlug: organization.slug,
+      state: input.state,
+      office: matches ? serve.positionName : input.office,
+      districtDescriptor: input.district_descriptor,
+      l2DistrictType: input.l2_district_type,
+      l2DistrictName: input.l2_district_name,
+      today: input.today ?? format(new Date(), 'yyyy-MM-dd'),
+      districtBinding: matches
+        ? {
+            districtId: serve.districtId ?? null,
+            positionId: organization.positionId,
+          }
+        : null,
+    })
+  }
+
   async read(runId: string, user: User): Promise<AgentRunProgress> {
     const run = await this.model.findUnique({
       where: { id: runId },
       select: {
         status: true,
+        agentName: true,
         artifact: true,
         error: true,
         organizationSlug: true,
@@ -258,7 +309,11 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
       await this.requireMembership(run.organizationSlug, user)
       return {
         status: AGENT_RUN_STATUS[run.status],
-        artifact: jsonOrNull(run.artifact),
+        artifact:
+          run.agentName === 'top_community_issues' &&
+          run.status !== AgentRunStatus.completed
+            ? null
+            : jsonOrNull(run.artifact),
         error: run.error,
       }
     }

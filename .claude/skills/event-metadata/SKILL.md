@@ -278,9 +278,15 @@ block, the `product:*` tag, and the status line are present and correct.
 After the writes are verified, push a real-time notice of the change to the analytics
 event-lifecycle Slack channel (DATA-2057, Source A). This is a
 **separate step that must fail separately** — the Amplitude write has already succeeded and
-must never be blocked or rolled back by a Slack problem. Post **one notice per event you
-touched** (a supersession touches two — the new event as `created`/`superseded` and the
-predecessor as `retired`/`superseded`).
+must never be blocked or rolled back by a Slack problem. Post **one notice per run**: a
+single event gets the full notice below; a run that touched several (a triage batch, a
+supersession's two halves) gets one `--batch` post with a line per event, never a post
+each. Tristan's rule, 2026-12-03: seven posts for one triage trains the channel to skim.
+
+   ```bash
+   # changes.json: [{"event": "...", "change_type": "retired", "status": "not in use: ...", "source": "PR #NNNN"}, ...]
+   "$RUNBOOKS_DIR"/scripts/shell/notify-event-slack.sh --batch changes.json --title "<emoji> <what this run did>"
+   ```
 
 1. Run the wrapper with the fields already in scope (resolve the runbooks path the same way
    the other steps do — `$RUNBOOKS_DIR` or the repo checkout). `--change` is

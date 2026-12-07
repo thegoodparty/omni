@@ -25,7 +25,8 @@ spend, no writes.
   detail pane of ranked issues.
 - **Pull script** `scripts/pull-local-issues.sh` copies artifacts from
   `s3://gp-agent-artifacts-dev/{top_community_issues,trending_issues}/<runId>/artifact.json`
-  into the dir.
+  into the dir. That bucket is history only: runs on gp-api's engine keep their
+  artifact on the `AgentRun` row (`AgentRun.artifact`), not in S3.
 
 ## Prerequisites
 

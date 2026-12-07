@@ -1,6 +1,6 @@
 ---
 title: People-data chat tools share one validator and floor every row on its parsed COUNT(*)
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-10-29
 code: ['#3415']
@@ -10,7 +10,7 @@ scope:
   - packages/gp-api/src/llm/tools/queryConstituentData.tool.ts
   - packages/gp-api/src/chats/briefing-chats/briefingAnnotation.handler.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-03-agents-share-scoped-people-data-tools.md
 ---
 
 # People-data chat tools share one validator and floor every row on its parsed COUNT(\*)

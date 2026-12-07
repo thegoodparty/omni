@@ -2,15 +2,14 @@
 
 ## Pick the test that answers your question
 
-| What are you testing?                                                                          | Use                                                                                                                                                  | What it needs                                                                                  |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Does one version give a known right answer? Examples: a PII gate, classifier, or guardrail.    | Expected-result suite                                                                                                                                | Runs in process, without a deployment. Needs a judge model only if `judge` calls `judgeModel`. |
-| Did a prompt change, model swap, or engine migration make the agent better or worse than main? | Pairwise suite (the universal judge)                                                                                                                 | Two running gp-api instances, normally deployed dev and a PR preview.                          |
-| Is deterministic code correct without a model?                                                 | Plain unit test, not an eval                                                                                                                         | See [testing](testing.md).                                                                     |
-| Did a change make a chat agent better or worse than main?                                      | Pairwise suite that drives the chat routes (`chatTurns`)                                                                                             | Two running instances, as for any pairwise suite. See [Chat suites](#chat-suites).             |
-| Does a chat prompt meet a behavioral contract against a real LLM?                              | [Chat prompt evals](../packages/gp-api/src/chats/evals/README.md)                                                                                    | Opt-in Vitest tests for existing chat contracts.                                               |
-| Is the Chief of Staff meeting an existing golden benchmark?                                    | [Chief of Staff golden bench](../packages/gp-api/src/chats/general/chief-of-staff/evals/README.md)                                                   | Use its curated conversation cases and rubric for that benchmark.                              |
-| Are you evaluating completed PMF experiment runs or working on the Python AI sandbox?          | [PMF experiment evals](../packages/runbooks/experiment-evals/AGENTS.md) or [Braintrust sandbox](../packages/gp-ai/braintrust_eval_sandbox/README.md) | Use the experiment's rubric for stored runs, or the sandbox for Python AI experiments.         |
+| What are you testing?                                                                          | Use                                                                                                | What it needs                                                                                  |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Does one version give a known right answer? Examples: a PII gate, classifier, or guardrail.    | Expected-result suite                                                                              | Runs in process, without a deployment. Needs a judge model only if `judge` calls `judgeModel`. |
+| Did a prompt change, model swap, or engine migration make the agent better or worse than main? | Pairwise suite (the universal judge)                                                               | Two running gp-api instances, normally deployed dev and a PR preview.                          |
+| Is deterministic code correct without a model?                                                 | Plain unit test, not an eval                                                                       | See [testing](testing.md).                                                                     |
+| Did a change make a chat agent better or worse than main?                                      | Pairwise suite that drives the chat routes (`chatTurns`)                                           | Two running instances, as for any pairwise suite. See [Chat suites](#chat-suites).             |
+| Does a chat prompt meet a behavioral contract against a real LLM?                              | [Chat prompt evals](../packages/gp-api/src/chats/evals/README.md)                                  | Opt-in Vitest tests for existing chat contracts.                                               |
+| Is the Chief of Staff meeting an existing golden benchmark?                                    | [Chief of Staff golden bench](../packages/gp-api/src/chats/general/chief-of-staff/evals/README.md) | Use its curated conversation cases and rubric for that benchmark.                              |
 
 ## Expected-result suites
 
@@ -47,7 +46,7 @@ The grader cannot verify that a cited source is real. Use `handledWhen` for grou
 
 The judge compares blinded outputs in both orders for each of three attempts per case. Both orders must identify the same criterion and direction, and the change must recur in at least two attempts on the same case. Write grading dimensions that describe observable behavior, not preferences about wording or length. A confirmed regression on one case makes the suite **WORSE** even if other cases improve. See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
 
-An engine migration is judged on its own PR, and that verdict is the migration's proof. The PR adds the agent to the preview, dev and prod lists in `deploy/agentsOnGpApi.ts`, but dev runs `main`'s lists until it merges, so a pairwise suite on that PR reads the PMF Engine on the base arm and gp-api's engine on the candidate. `handledWhen` is what keeps that comparison honest across the two engines: state the requirement in terms of the artifact, not of either engine's behaviour. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
+An engine migration is judged on its own PR, and that verdict is the migration's proof. `handledWhen` is what keeps the comparison honest: state the requirement in terms of the artifact, not of either engine's behaviour. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
 
 ### Chat suites
 
@@ -67,7 +66,11 @@ It returns the turns as `User: …\nAssistant: …` blocks, which is the text th
 grader reads, and annotate each turn so a failed attempt shows the replies. A
 turn that streamed an `error` frame, or that ended without its `done` frame,
 throws rather than returning the text so far: a truncated answer is not a
-comparable output. `tool_call`, `tool_result` and `ping` frames are ignored.
+comparable output. An `ask_clarify_question` call goes into the reply as a
+`[Question card]` block where it streamed, because the webapp shows that
+question as a card and never as text. As in the webapp, a card the tool refused
+is removed and a question written right above a card is dropped. Every other
+`tool_call` and `tool_result`, and `ping` frames, are ignored.
 
 `ordinance_flow` and `priority_flow` refuse a conversation with no anchor, so a
 suite creates the resource through the product's own route in `setup` and passes
@@ -115,11 +118,10 @@ The run routes remain unavailable in production.
 
 ## Agent migrations and the artifact
 
-A migrated background agent's suite grades the artifact, because that is what
-both engines hand the judge. A case cannot assert on a transcript — a PMF trace
-summary has no gp-api equivalent, and the run routes deliberately expose no
-messages — so a behaviour only a trace shows belongs in a deterministic test on
-the code that enforces it, not in a case. `find_existing_ordinances`'
+A migrated background agent's suite grades the artifact, because that is what the
+run hands the judge. A case cannot assert on a transcript — the run routes
+deliberately expose no messages — so a behaviour only a trace shows belongs in a
+deterministic test on the code that enforces it, not in a case. `find_existing_ordinances`'
 `a3-below_threshold` once required the trace to show zero searches; that
 assertion is gone, and the two-search rule is a prompt rule graded only through
 what the artifact records. Its `a9-pdf_only` case grades a code published only
@@ -149,7 +151,7 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 `JUDGE_MODEL` is a provider/model ID. For example, `anthropic/claude-sonnet-5-5` uses `ANTHROPIC_API_KEY`. An unmapped prefix falls back to the AI SDK gateway and uses `AI_GATEWAY_API_KEY`. The [judge resolver](../packages/judge/src/model.ts) does not expose a base-URL setting for Bifrost.
 
-On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error. A possible regression does not.
+On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does an unknown suite or another test or workflow error. A possible regression does not fail the check on its own.
 
 ## The PR guard
 
@@ -179,10 +181,10 @@ stays green whatever the verdict.
    registry, names a suite not on a changed line. At most 5 additions run; the
    rest are named. It never removes a suite. If it fails, the floor runs alone.
 3. **Suites the guard cannot run.** A suite with no eval file at the PR head,
-   that is not pairwise, or whose `runAgent` name is missing from
-   `PREVIEW_AGENTS_ON_GP_API` (`packages/gp-api/deploy/agentsOnGpApi.ts`) is
-   dropped and named. A preview sends any other agent to the PMF Engine, which
-   it cannot reach, so every run would fail.
+   that is not pairwise, or whose `runAgent` name is not in the agent registry
+   (`packages/gp-api/src/agents/agents.registry.ts`) is dropped and named. Every
+   registered agent runs on a preview, so a name the registry does not have is a
+   name nothing can serve and the run would fail.
 4. **The base check.** The candidate is main as of the preview's build plus the
    PR; the base is whatever main dev serves. A planned suite whose own directory
    differs between those two mains is skipped, with a note to update the
@@ -221,8 +223,11 @@ touches them.
 A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
 code 10 times, like a flaky end-to-end test kept out until it holds still. A
 case that reads WORSE or BETTER with nothing changed raises false alarms on
-every PR the guard judges. Decision record:
-`docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md`.
+every PR the guard judges. A BETTER gets no re-check, and on identical code
+nearly every one holds in only 2 of the 3 first-pass pairs (10 of 11 across 151
+same-code Campaign Assistant runs), so only an improvement that holds in all 3
+counts against a new case. Decision record:
+`docs/adr/2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md`.
 
 **Locally.** From a worktree with the new case in its eval file, with the
 pairwise environment set (two arm URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and
@@ -247,17 +252,38 @@ case stops as unchecked before spending.
 | Counted     | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                           |
 | Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case |
 
-| Verdict   | Means                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression on a run is reported in the tally but does not count against the case |
-| flaky     | Any counted run read WORSE or BETTER. The case stops at the first one                                                                 |
-| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                             |
+| Verdict   | Means                                                                                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression, or a BETTER whose improvement held in only 2 of the 3 first-pass pairs, is reported in the tally and the comment but does not count against the case |
+| flaky     | Any counted run read WORSE, or BETTER with an improvement that held in all 3 first-pass pairs. The case stops at the first one                                                                                        |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                                                                                                             |
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
-run `run-NN.verdicts.json`, `run-NN.results.json` (both grading orders'
-reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
+run:
+
+| File                   | Holds                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run-NN.replies.md`    | With `--replies` only: every attempt's whole output from both arms (a chat suite's `User:` / `Assistant:` transcript), then the grader's reading |
+| `run-NN.results.json`  | The reporter's results file: the verdict, and both grading orders' reasoning and `handledWhen` answers for each attempt                          |
+| `run-NN.verdicts.json` | The label and the commits each arm served, which decide whether the run counts                                                                   |
+| `run-NN.log`           | Vitest's output and the verdict table. A failed case's annotations print here, with an excerpt of each reply, so CI does not upload it           |
+
+To audit a flaky verdict, rerun the case locally with `--replies` and read the
+run's `replies.md`: it puts what each arm said next to why the grader read a
+difference, so no arm's logs are needed. Only this check writes it
+(`JUDGE_REPLIES_FILE`); the eval and guard artifacts carry no replies. The logic
 is `packages/judge/src/stability/`.
+
+**Replies stay off anything public.** A reply can carry individual voter
+records: the Campaign Assistant and Chief of Staff read names, home addresses
+and phone numbers through `query_people_data`, scoped to the test user's real
+district ([the people-data ADR](adr/2026-12-03-agents-share-scoped-people-data-tools.md)).
+Omni is public, so any signed-in GitHub user can download a CI run's artifact
+for its 14 days, and nothing on the judge side scrubs a reply. So the CI
+workflow never passes `--replies` and leaves every `run-NN.log` out of its
+artifact. Keep a local `replies.md` or log on your machine: never paste one
+into a PR, an issue or a public channel.
 
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
@@ -314,7 +340,7 @@ Start with Vitest annotations. They show the evidence for an individual attempt,
 | BETTER              | At least one case has a confirmed improvement and nothing is WORSE.                    |
 | NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                |
 
-**What WORSE needs.** A case whose first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
+**What WORSE needs.** A case whose complete first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
 
 **A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
 
@@ -324,14 +350,13 @@ A change must be observable in the outputs, not a preference about presentation.
 
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution status, not a quality verdict. Inspect failed attempts and arm reachability. Check preview health, credentials, agent run failures, and grader errors. Fix the cause and run again. Do not count missing judgments as ties or as evidence that the candidate passed.
+**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after any retries. A judged tie is not a missing judgment. Read **Not judged attempts** for the case, attempt, side, run IDs and error. Fix the cause and run again.
 
-A CAN'T JUDGE can also end the run early. A case that produced no pair, or a
-grader whose provider refused its credentials, stops the invocation instead of
-letting the rest of the sweep finish, and that run is CAN'T JUDGE whatever it had
-already graded. The job summary's **Stopped early** table names the side and the
-case that failed, as a fixed phrase per cause. A WORSE verdict never stops a run,
-and neither does one failure a case still recovered from.
+A first pass that judges no pairs, or a grader whose provider refuses its
+credentials, stops the invocation before it schedules more work. The
+**Stopped early** table names the side, the case and a fixed reason. A partial
+case fails its suite but does not stop the invocation. Neither a WORSE verdict
+nor a failure that recovers on retry stops it.
 
 ## Code reference
 

@@ -143,7 +143,6 @@ describe('runPicker — a diff shaped like #4110', () => {
     'packages/gp-api/src/meetings/meeting_briefing.eval.ts',
     'packages/gp-api/src/meetings/meeting_schedule.eval.ts',
     'packages/gp-api/src/ordinances/find_existing_ordinances.eval.ts',
-    'packages/gp-api/src/raceOpponent/opponent_research.eval.ts',
     'packages/gp-api/src/raceOpponent/race_opponent_actions.eval.ts',
     'packages/gp-api/src/raceOpponent/race_opponent_collection.eval.ts',
     'packages/gp-api/src/raceOpponent/race_opponent_summary.eval.ts',
@@ -157,7 +156,6 @@ describe('runPicker — a diff shaped like #4110', () => {
   const unrunnable = new Set([
     'meeting_briefing',
     'find_existing_ordinances',
-    'opponent_research',
     'self_research',
   ])
 

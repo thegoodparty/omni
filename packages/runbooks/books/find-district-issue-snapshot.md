@@ -109,7 +109,7 @@ Single JSON object as shown in "Output shape". `generated_at` is current ISO-860
 
 ## Spot-check rules
 
-- `total_active_voters` is plausibly the size of one ward (~5K–20K), NOT the whole city (~50K+). If it looks city-wide, your district WHERE clause matched zero rows and the broker's auto-injected city scope was the only filter that hit.
+- `total_active_voters` is plausibly the size of one ward (~5K–20K), NOT the whole city (~50K+). If it looks city-wide, your district WHERE clause matched zero rows and the run's own city scope was the only filter that hit.
 - `aligned_voter_percentage` is in 30–80 range. If it's 0–5% you used `= 1` instead of `>= 50` (binary inference from suffix). If it's >95% you matched the wrong column or your sample is too narrow.
 - The news URL actually loads AND the article content mentions the issue keyword AND mentions the city. Don't trust search snippets blindly.
 - `published_date` is within the past 12 months. Older articles indicate stale local discourse.

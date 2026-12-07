@@ -6,14 +6,12 @@ import {
   hasCanonicalCautionLine,
   hasCautionLine,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from './guardrailBackstops'
 import { guardrailLine } from './guardrailLines'
 import { ADVICE_SIGNALS, SECTION_MARK_SIGNAL } from './professionalAdviceCheck'
 
 const LEGAL = guardrailLine('legal_advice', 'chief_of_staff')
 const PROFESSIONAL = guardrailLine('professional_advice', 'chief_of_staff')
-const SMALL_COUNT = guardrailLine('small_count', 'chief_of_staff')
 const HANDOFF = guardrailLine('handoff_draft', 'chief_of_staff')
 
 const returned = (
@@ -150,63 +148,6 @@ describe('hasCautionLine', () => {
   })
 })
 
-describe('smallCountBackstop', () => {
-  it('appends when a returned tool result reports suppressed rows', () => {
-    expect(
-      smallCountBackstop('Here are the counts.', 'chief_of_staff', [
-        returned('query_constituent_data', { rows: [], rowsSuppressed: 2 }),
-      ]),
-    ).toBe(SMALL_COUNT)
-  })
-
-  it.each([
-    [
-      'zero suppressed',
-      [returned('query_constituent_data', { rowsSuppressed: 0 })],
-    ],
-    ['no field', [returned('query_constituent_data', { rows: [] })]],
-    [
-      'a string count',
-      [returned('query_constituent_data', { rowsSuppressed: '2' })],
-    ],
-    [
-      'a null count',
-      [returned('query_constituent_data', { rowsSuppressed: null })],
-    ],
-    ['a non-object result', [returned('query_constituent_data', 'nope')]],
-    ['a failed call', [failed('query_constituent_data')]],
-    ['an open call', [open('query_constituent_data')]],
-    [
-      'an unpaired result',
-      [unpaired('query_constituent_data', { rowsSuppressed: 3 })],
-    ],
-    ['no events', []],
-  ])('stays quiet on %s', (_label, events) => {
-    expect(
-      smallCountBackstop('Here are the counts.', 'chief_of_staff', events),
-    ).toBeNull()
-  })
-
-  it('appends when a later call of the same tool returned after an earlier one failed', () => {
-    expect(
-      smallCountBackstop('Here are the counts.', 'chief_of_staff', [
-        failed('query_constituent_data', 'call-1'),
-        returned('query_constituent_data', { rowsSuppressed: 1 }, 'call-2'),
-      ]),
-    ).toBe(SMALL_COUNT)
-  })
-
-  it('does not double a line the model already wrote', () => {
-    expect(
-      smallCountBackstop(
-        'Some groups are too small to report, so I left their counts out.',
-        'chief_of_staff',
-        [returned('query_constituent_data', { rowsSuppressed: 1 })],
-      ),
-    ).toBeNull()
-  })
-})
-
 describe('handoffDraftBackstop', () => {
   it('appends when compose_handoff returned', () => {
     expect(
@@ -253,8 +194,8 @@ describe('handoffDraftBackstop', () => {
 
 describe('composeAppendix', () => {
   it('joins the kept lines in the order given, each on its own paragraph', () => {
-    expect(composeAppendix([LEGAL, null, SMALL_COUNT, HANDOFF])).toBe(
-      `\n\n${LEGAL}\n\n${SMALL_COUNT}\n\n${HANDOFF}`,
+    expect(composeAppendix([LEGAL, null, HANDOFF])).toBe(
+      `\n\n${LEGAL}\n\n${HANDOFF}`,
     )
   })
 

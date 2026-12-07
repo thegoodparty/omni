@@ -58,9 +58,8 @@ const SOURCE_TYPE_LABELS: Record<RaceOpponentSourceType, string> = {
   campaign_plan_db: 'Campaign plan',
 }
 
-// The overview section (no heading, per the Lovable design): the opponent's
-// overview prose, then an optional "Campaign website" link, then its
-// citations. Background no longer merges in here — it's its own flat section
+// The overview section: an "Overview" heading over the opponent's overview
+// prose, then an optional "Campaign website" link, then its citations. Background no longer merges in here — it's its own flat section
 // below (see DetailSection usages in OpponentSummaryView).
 const OverviewSection = ({
   overview,
@@ -79,6 +78,7 @@ const OverviewSection = ({
       : websiteUrl
   return (
     <section className="flex w-full min-w-0 flex-col gap-2">
+      <h3 className="text-sm font-semibold text-foreground">Overview</h3>
       <p className="w-full min-w-0 whitespace-pre-wrap break-words text-sm text-foreground">
         {overview.text}
       </p>
@@ -98,7 +98,7 @@ const OverviewSection = ({
   )
 }
 
-// A flat detail section: an uppercase blue label plus its body. Card v2
+// A flat detail section: a sentence-case heading plus its body. Card v2
 // (ENG-10635) drops the nested accordion/collapsible structure the detail body
 // used to have — every section here is a plain stack, no
 // Accordion/Collapsible inside.
@@ -110,9 +110,7 @@ const DetailSection = ({
   children: React.ReactNode
 }): React.JSX.Element => (
   <section className="flex w-full min-w-0 flex-col gap-2">
-    <h3 className="text-xs font-bold uppercase tracking-wide text-primary">
-      {label}
-    </h3>
+    <h3 className="text-sm font-semibold text-foreground">{label}</h3>
     {children}
   </section>
 )
@@ -649,7 +647,7 @@ const RaceOpponentList = ({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[608px] flex-col gap-6 pb-28">
+    <div className="mx-auto flex w-full max-w-[608px] flex-col gap-8">
       {data.opponents.length === 0 ? (
         // No opponents and not processing — a run in flight (incl. the never-ran
         // auto-start and the idle-mid-run gap) is handled above by the processing
@@ -687,7 +685,7 @@ const RaceOpponentList = ({
           />
         )
       ) : (
-        <section className="flex flex-col gap-3">
+        <section className="flex flex-col gap-4">
           {/* The page's primary action, so it sits top right in the title bar
               (DashboardLayout's navHeader) rather than beside the field header
               — the same place Voter Data puts its primary action. Sized
