@@ -2,9 +2,14 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
+import { ResubmitComplianceOutputSchema } from '@goodparty_org/contracts'
 import { PERMISSIONS } from '@/lib/permissions'
 import { gpAction } from '@/shared/util/gpClient.util'
-import { extractApiErrorMessage } from '@/lib/utils/sdkError'
+import {
+  extractApiErrorMessage,
+  isPreviewMissingPostRoute,
+} from '@/lib/utils/sdkError'
+import { COMPLIANCE_SETUP_EXPERIMENT } from '@/app/dashboard/agent-runs/[runId]/complianceSummary'
 import { SdkError } from '@/shared/gpApi'
 import type {
   Campaign,
@@ -12,11 +17,9 @@ import type {
   GoodPartyClient,
   CampaignWithPositionName,
   ComplianceStateOutput,
-  ExperimentRunStatus,
   PaginatedList,
   UpdateCampaignInput,
 } from '@/shared/gpApi'
-import { COMPLIANCE_SETUP_EXPERIMENT } from '@/app/dashboard/agent-runs/[runId]/complianceSummary'
 
 export type EnrichedCampaign = CampaignWithLiveContext
 
@@ -122,35 +125,55 @@ export interface OverrideCvValidationResult {
 // reported via retryError rather than thrown: by the time this runs the
 // hold-clearing write has already committed, so the caller must refresh to
 // the cleared state instead of treating the whole call as failed.
-const retryNewestFailedComplianceRun = async (
+const resubmitCompliance = async (
   client: GoodPartyClient,
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
   try {
-    const { data } = await client.adminAgentRuns.list({
-      organizationSlug: `campaign-${campaignId}`,
-      experimentType: COMPLIANCE_SETUP_EXPERIMENT,
-      status: 'FAILED' satisfies ExperimentRunStatus,
-      limit: 1,
-      offset: 0,
-    })
-    const failedRun = data?.[0]
-    if (!failedRun) return { retriedRunId: null, retryError: null }
-    const retried = await client.adminAgentRuns.retry(failedRun.runId)
-    return { retriedRunId: retried.runId, retryError: null }
+    const result = await client.campaigns
+      .resubmitAgenticCompliance(campaignId)
+      .then((response) => ResubmitComplianceOutputSchema.safeParse(response))
+      .catch(async (error: Error) => {
+        if (!(error instanceof SdkError) || !isPreviewMissingPostRoute(error)) {
+          throw error
+        }
+        const { data } = await client.adminAgentRuns.list({
+          organizationSlug: `campaign-${campaignId}`,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT,
+          status: 'FAILED',
+          limit: 1,
+          offset: 0,
+        })
+        const runId = data?.[0]?.runId
+        if (!runId) return null
+        return ResubmitComplianceOutputSchema.pick({ runId: true }).safeParse(
+          await client.adminAgentRuns.retry(runId)
+        )
+      })
+    if (!result) {
+      return {
+        retriedRunId: null,
+        retryError: 'No failed run was found to retry.',
+      }
+    }
+    return result.success
+      ? { retriedRunId: result.data.runId, retryError: null }
+      : {
+          retriedRunId: null,
+          retryError: 'No run was confirmed. Check the compliance run list.',
+        }
   } catch (error) {
     return {
       retriedRunId: null,
-      retryError: error instanceof Error ? error.message : 'Failed to resubmit',
+      retryError:
+        error instanceof SdkError
+          ? extractApiErrorMessage(error, 'Failed to queue compliance run')
+          : error instanceof Error
+            ? error.message
+            : 'Failed to queue compliance run',
     }
   }
 }
-
-// Clears a CV pre-submission validation hold, then resubmits by retrying the
-// campaign's newest FAILED compliance_setup run. When no FAILED run exists
-// (the hold was caught mid-flight), the override alone is enough — the
-// stranded-kickoff sweep re-dispatches — and retriedRunId is null so the UI
-// can say which happened.
 export const overrideCvValidationAndResubmit = async (
   campaignId: number
 ): Promise<OverrideCvValidationResult> => {
@@ -160,7 +183,7 @@ export const overrideCvValidationAndResubmit = async (
   }
   return gpAction(async (client) => {
     await client.campaigns.overrideCvValidation(campaignId)
-    return retryNewestFailedComplianceRun(client, campaignId)
+    return resubmitCompliance(client, campaignId)
   })
 }
 
@@ -203,7 +226,7 @@ export const updateFilingUrlAndResubmit = async (
     }
     return {
       error: null,
-      ...(await retryNewestFailedComplianceRun(client, campaignId)),
+      ...(await resubmitCompliance(client, campaignId)),
     }
   })
 }

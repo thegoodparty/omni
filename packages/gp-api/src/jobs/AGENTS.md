@@ -61,7 +61,7 @@ NOTIFY wake-ups, and the tracing, dashboard and alerts below.
 - `concurrency`: per task. Autoscaling adds tasks, so without
   `maxConcurrent` the fleet runs up to `concurrency` times the task count.
   When no task count should be part of the limit, set it to `maxConcurrent`
-  and the cap alone governs: `agentRun` does (§ Fleet-wide cap).
+  and the cap alone governs: the agent queues do (§ Fleet-wide cap).
 - `maxConcurrent` (optional): at most this many jobs of the queue run at
   once across the whole fleet, however many tasks there are. Use it when a
   job shares something that does not scale with tasks: a vendor rate limit,
@@ -345,16 +345,16 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   `alertAfterWaitingMinutes`, since a cap too low for the work is a
   problem; set the wait with the cap in mind.
 - **A queue whose cap is the only limit wants `concurrency` equal to it.**
-  `agentRun` runs 100 a task and 100 fleet-wide
-  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`): the cap
-  is how many paid model loops the platform will run at once, and a run is
+  During the compat rollout `agentRun` drains at 10 and `agentRunCompat`
+  runs at 50, per task and fleet-wide. The caps limit paid model loops
+  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`). A run is
   20 to 50 minutes of waiting on the provider, so a task count in the middle
   of it only decides which task holds a wait. Every other queue's
   `concurrency` × tasks is what its work needs.
-- **The consequence: one task can be handed the whole cap.** 100 jobs is
-  100 pg-boss workers, so a single task may run 100 model loops at once, and
-  jobs held by the cap are not backlog a new task could start (§ Scaling),
-  so this queue does not scale the fleet out. What bounds it is the cap and
+- **The consequence: one task can be handed the whole cap.** A single task
+  may run all model loops admitted by the caps at once, and jobs held by the
+  cap are not backlog a new task could start (§ Scaling), so these queues
+  do not scale the fleet out. What bounds them is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
 

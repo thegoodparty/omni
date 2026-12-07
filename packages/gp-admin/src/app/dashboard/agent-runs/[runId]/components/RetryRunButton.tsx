@@ -3,32 +3,39 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@radix-ui/themes'
-import { HiRefresh } from 'react-icons/hi'
 import { ProtectedContent } from '@/components/ProtectedContent'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { useToast } from '@/components/Toast'
 import { PERMISSIONS } from '@/lib/permissions'
-import { retryAgentRun } from '../../actions'
+import { describeActionFailure } from '@/shared/util/actionFailure.util'
+import { retryComplianceRun } from '../../actions'
 
-interface RetryRunButtonProps {
+export const RetryRunButton = ({
+  campaignId,
+  runId,
+}: {
+  campaignId: number
   runId: string
-}
-
-export function RetryRunButton({ runId }: RetryRunButtonProps) {
+}) => {
   const router = useRouter()
   const { showToast } = useToast()
   const [loading, setLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
 
-  async function handleRetry() {
+  const handleRetry = async () => {
     setLoading(true)
     try {
-      const newRunId = await retryAgentRun(runId)
-      setConfirmOpen(false)
-      router.push(`/dashboard/agent-runs/${newRunId}`)
+      const result = await retryComplianceRun(campaignId, runId)
+      if (result.runId) {
+        setConfirmOpen(false)
+        router.push(`/dashboard/agent-runs/${result.runId}`)
+      } else {
+        showToast(result.error ?? 'No compliance run was confirmed.')
+      }
     } catch (error) {
+      showToast(describeActionFailure(error, 'Failed to retry compliance run'))
+    } finally {
       setLoading(false)
-      showToast(error instanceof Error ? error.message : 'Failed to retry run')
     }
   }
 
@@ -38,16 +45,15 @@ export function RetryRunButton({ runId }: RetryRunButtonProps) {
       hideWhenUnauthorized
     >
       <Button variant="outline" onClick={() => setConfirmOpen(true)}>
-        <HiRefresh className="w-4 h-4" />
-        Retry
+        Retry compliance run
       </Button>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         onConfirm={handleRetry}
-        title="Retry agent run"
-        description="Re-dispatch this run with the same params?"
-        confirmLabel="Retry"
+        title="Retry compliance run?"
+        description="Start a new run from the current filing and website."
+        confirmLabel="Retry compliance run"
         color="blue"
         loading={loading}
       />

@@ -184,56 +184,11 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     if (!ctx) return
 
     for (const experimentType of EXPERIMENT_TYPES) {
-      // The engine that will run it is the one whose runs answer "already
-      // ran": gp-api's own agents record AgentRun, the PMF Engine
-      // ExperimentRun. A superseded AgentRun is left out because its
-      // replacement is created with it, so the replacement is the row to find.
-      const existing = runsOnGpApi(experimentType)
-        ? await this.client.agentRun.findFirst({
-            where: {
-              organizationSlug: electedOffice.organizationSlug,
-              agentName: experimentType,
-              status: {
-                in: [
-                  AgentRunStatus.queued,
-                  AgentRunStatus.running,
-                  AgentRunStatus.completed,
-                ],
-              },
-            },
-            select: { id: true },
-          })
-        : await this.client.experimentRun.findFirst({
-            where: {
-              organizationSlug: electedOffice.organizationSlug,
-              experimentType,
-              status: {
-                in: [
-                  ExperimentRunStatus.QUEUED,
-                  ExperimentRunStatus.RUNNING,
-                  ExperimentRunStatus.AWAITING_RESUME,
-                  ExperimentRunStatus.COMPLETED,
-                ],
-              },
-            },
-            select: { runId: true },
-          })
-      if (existing) {
-        this.logger.info(
-          {
-            electedOfficeId: electedOffice.id,
-            experimentType,
-          },
-          'community-issue run already exists; skipping signup dispatch',
-        )
-        continue
-      }
-
-      await this.startRun(
+      await this.dispatchTypeForOrg(
         electedOffice.organizationSlug,
         experimentType,
         ctx,
-        'HIGH',
+        { signup: true },
       )
     }
   }
@@ -350,125 +305,142 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     {
       skipActivityGate = true,
       freshnessWindowDays,
-    }: { skipActivityGate?: boolean; freshnessWindowDays?: number } = {},
+      signup = false,
+    }: {
+      skipActivityGate?: boolean
+      freshnessWindowDays?: number
+      signup?: boolean
+    } = {},
   ): Promise<boolean> {
-    // Cutover: only an AgentRun counts as in flight. A run the PMF Engine
-    // started just before the switch is invisible here, so an org mid-flight at
-    // deploy can get one duplicate run. Accepted.
-    const inFlightRunId = runsOnGpApi(experimentType)
-      ? (
-          await this.client.agentRun.findFirst({
-            where: {
-              organizationSlug: orgSlug,
-              agentName: experimentType,
-              status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('community-issue:' || ${orgSlug} || ':' || ${experimentType}))`
+      const [native, pmf] = await Promise.all([
+        tx.agentRun.findFirst({
+          where: {
+            organizationSlug: orgSlug,
+            agentName: experimentType,
+            status: {
+              in: [
+                AgentRunStatus.queued,
+                AgentRunStatus.running,
+                ...(signup ? [AgentRunStatus.completed] : []),
+              ],
             },
-            select: { id: true },
-          })
-        )?.id
-      : (
-          await this.client.experimentRun.findFirst({
-            where: {
-              organizationSlug: orgSlug,
-              experimentType,
-              status: {
-                in: [
-                  ExperimentRunStatus.QUEUED,
-                  ExperimentRunStatus.RUNNING,
-                  ExperimentRunStatus.AWAITING_RESUME,
-                ],
-              },
+          },
+          select: { id: true },
+        }),
+        tx.experimentRun.findFirst({
+          where: {
+            organizationSlug: orgSlug,
+            experimentType,
+            status: {
+              in: [
+                ExperimentRunStatus.QUEUED,
+                ExperimentRunStatus.RUNNING,
+                ExperimentRunStatus.AWAITING_RESUME,
+                ExperimentRunStatus.SUPERSEDED,
+                ...(signup ? [ExperimentRunStatus.COMPLETED] : []),
+              ],
             },
-            select: { runId: true },
-          })
-        )?.runId
-    if (inFlightRunId) {
-      this.logger.info(
-        { orgSlug, experimentType, runId: inFlightRunId },
-        'dispatchTypeForOrg: skipping org with in-flight run',
-      )
-      return false
-    }
-
-    // Freshness gate (on-demand landing path only): skip if a completed run is
-    // newer than the window. Same measure isInactiveUser applies to a user's
-    // lastVisited, so "issues are still fresh" and "user is still active" stay
-    // one concept. Cron/admin/staff paths omit the window and never skip here.
-    if (freshnessWindowDays !== undefined) {
-      let lastCompletedAt: Date | undefined
-      if (runsOnGpApi(experimentType)) {
-        const [anyRun, latestCompletedRun] = await Promise.all([
-          this.client.agentRun.findFirst({
-            where: { organizationSlug: orgSlug, agentName: experimentType },
-            select: { id: true },
-          }),
-          this.client.agentRun.findFirst({
-            where: {
-              organizationSlug: orgSlug,
-              agentName: experimentType,
-              status: AgentRunStatus.completed,
-            },
-            orderBy: { updatedAt: Prisma.SortOrder.desc },
-            select: { updatedAt: true },
-          }),
-        ])
-        // Cutover: the type last ran on the PMF Engine, so an org with no
-        // AgentRun yet carries only that engine's rows, and the ingest that
-        // wrote them is when the user's list last refreshed. Removed at teardown.
-        const newestOrgRow =
-          anyRun === null
-            ? await this.client.communityIssue.findFirst({
-                where: {
-                  organizationSlug: orgSlug,
-                  list: LIST_FOR_EXPERIMENT_TYPE[experimentType],
-                  archivedAt: null,
-                  // A starter row (communityIssueStarter) is not a run.
-                  lastRefreshedRunId: { not: null },
-                },
-                orderBy: { updatedAt: Prisma.SortOrder.desc },
-                select: { updatedAt: true },
-              })
-            : null
-        lastCompletedAt =
-          newestOrgRow?.updatedAt ?? latestCompletedRun?.updatedAt
-      } else {
-        lastCompletedAt = (
-          await this.client.experimentRun.findFirst({
-            where: {
-              organizationSlug: orgSlug,
-              experimentType,
-              status: ExperimentRunStatus.COMPLETED,
-            },
-            orderBy: { updatedAt: Prisma.SortOrder.desc },
-            select: { updatedAt: true },
-          })
-        )?.updatedAt
-      }
-      if (
-        lastCompletedAt &&
-        differenceInCalendarDays(new Date(), lastCompletedAt) <=
-          freshnessWindowDays
-      ) {
+          },
+          select: { runId: true },
+        }),
+      ])
+      const inFlightRunId = native?.id ?? pmf?.runId
+      if (inFlightRunId) {
         this.logger.info(
-          { orgSlug, experimentType, lastCompletedAt },
-          'dispatchTypeForOrg: skipping org with fresh completed run',
+          { orgSlug, experimentType, runId: inFlightRunId },
+          'dispatchTypeForOrg: skipping org with a blocking run',
         )
         return false
       }
-    }
 
-    // Activity gate: skip on the cron path when the user hasn't opened the
-    // product within INACTIVITY_THRESHOLD_DAYS, firing a re-engagement
-    // signal instead. Admin/staff dispatch paths (dispatchForCohort,
-    // dispatchSelfServe) never set skipActivityGate, so they keep their
-    // existing unconditional-dispatch behavior.
-    if (!skipActivityGate && isInactiveUser(ctx.lastVisitedMs, new Date())) {
-      await this.trackDispatchSkippedInactive(orgSlug, experimentType, ctx)
-      return false
-    }
+      // Freshness gate (on-demand landing path only): skip if a completed run is
+      // newer than the window. Same measure isInactiveUser applies to a user's
+      // lastVisited, so "issues are still fresh" and "user is still active" stay
+      // one concept. Cron/admin/staff paths omit the window and never skip here.
+      if (freshnessWindowDays !== undefined) {
+        let lastCompletedAt: Date | undefined
+        if (runsOnGpApi(experimentType)) {
+          const [anyRun, latestCompletedRun] = await Promise.all([
+            tx.agentRun.findFirst({
+              where: { organizationSlug: orgSlug, agentName: experimentType },
+              select: { id: true },
+            }),
+            tx.agentRun.findFirst({
+              where: {
+                organizationSlug: orgSlug,
+                agentName: experimentType,
+                status: AgentRunStatus.completed,
+              },
+              orderBy: { updatedAt: Prisma.SortOrder.desc },
+              select: { updatedAt: true },
+            }),
+          ])
+          // Cutover: the type last ran on the PMF Engine, so an org with no
+          // AgentRun yet carries only that engine's rows, and the ingest that
+          // wrote them is when the user's list last refreshed. Removed at teardown.
+          const newestOrgRow =
+            anyRun === null
+              ? await tx.communityIssue.findFirst({
+                  where: {
+                    organizationSlug: orgSlug,
+                    list: LIST_FOR_EXPERIMENT_TYPE[experimentType],
+                    archivedAt: null,
+                    // A starter row (communityIssueStarter) is not a run.
+                    lastRefreshedRunId: { not: null },
+                  },
+                  orderBy: { updatedAt: Prisma.SortOrder.desc },
+                  select: { updatedAt: true },
+                })
+              : null
+          lastCompletedAt =
+            newestOrgRow?.updatedAt ?? latestCompletedRun?.updatedAt
+        } else {
+          lastCompletedAt = (
+            await tx.experimentRun.findFirst({
+              where: {
+                organizationSlug: orgSlug,
+                experimentType,
+                status: ExperimentRunStatus.COMPLETED,
+              },
+              orderBy: { updatedAt: Prisma.SortOrder.desc },
+              select: { updatedAt: true },
+            })
+          )?.updatedAt
+        }
+        if (
+          lastCompletedAt &&
+          differenceInCalendarDays(new Date(), lastCompletedAt) <=
+            freshnessWindowDays
+        ) {
+          this.logger.info(
+            { orgSlug, experimentType, lastCompletedAt },
+            'dispatchTypeForOrg: skipping org with fresh completed run',
+          )
+          return false
+        }
+      }
 
-    await this.startRun(orgSlug, experimentType, ctx)
-    return true
+      // Activity gate: skip on the cron path when the user hasn't opened the
+      // product within INACTIVITY_THRESHOLD_DAYS, firing a re-engagement
+      // signal instead. Admin/staff dispatch paths (dispatchForCohort,
+      // dispatchSelfServe) never set skipActivityGate, so they keep their
+      // existing unconditional-dispatch behavior.
+      if (!skipActivityGate && isInactiveUser(ctx.lastVisitedMs, new Date())) {
+        await this.trackDispatchSkippedInactive(orgSlug, experimentType, ctx)
+        return false
+      }
+
+      await this.startRun(
+        orgSlug,
+        experimentType,
+        ctx,
+        tx,
+        signup ? 'HIGH' : undefined,
+      )
+      return true
+    })
   }
 
   // The engine switch (runsOnGpApi): gp-api's own agent, or a PMF Engine
@@ -479,11 +451,12 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     organizationSlug: string,
     experimentType: CommunityIssueExperimentType,
     ctx: ResolvedDispatchContext,
+    tx: Prisma.TransactionClient,
     priority?: 'HIGH',
   ): Promise<void> {
     if (runsOnGpApi(experimentType)) {
       // The PMF Engine's dispatchRun makes the same check.
-      const organization = await this.client.organization.findUnique({
+      const organization = await tx.organization.findUnique({
         where: { slug: organizationSlug },
         select: {
           owner: { select: { email: true } },
@@ -513,7 +486,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
           },
         }),
       }
-      await this.agents.run(experimentType, input)
+      await this.agents.run(experimentType, input, { tx })
       return
     }
     await this.experimentRuns.dispatchRun({

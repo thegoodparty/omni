@@ -56,6 +56,8 @@ LOG_GROUP="$(jq -r \
 REGISTRATION="$(jq \
   --arg name "$CONTAINER_NAME" \
   --arg image "$IMAGE_URI" \
+  --arg require_complete "${DEPLOY_BACKFILL_REQUIRE_COMPLETE:-false}" \
+  --arg git_sha "${IMAGE_URI##*:}" \
   'del(
      .taskDefinitionArn, .revision, .status, .requiresAttributes,
      .compatibilities, .registeredAt, .registeredBy, .deregisteredAt, .tags
@@ -65,6 +67,10 @@ REGISTRATION="$(jq \
          .image = $image
          | .entryPoint = ["node"]
          | .command = ["dist/deployBackfills/runDeployBackfills.cli.js"]
+         | .environment = ((.environment // [])
+             | map(select(.name != "DEPLOY_BACKFILL_REQUIRE_COMPLETE" and .name != "GIT_SHA"))
+             + [{name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: $require_complete},
+                {name: "GIT_SHA", value: $git_sha}])
        else . end
      )
    | with_entries(select(.value != null))' <<<"$TASK_DEF_JSON")"

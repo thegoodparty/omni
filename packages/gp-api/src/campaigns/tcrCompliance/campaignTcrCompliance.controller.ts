@@ -42,6 +42,7 @@ import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import {
   ComplianceStateOutputSchema,
+  ResubmitComplianceOutputSchema,
   SubmitToPeerlyOutputSchema,
   TenDlcStatusSnapshotSchema,
   UpdateCommitteeNameOutputSchema,
@@ -174,6 +175,29 @@ export class CampaignTcrComplianceController {
       where: { id: campaignId },
     })
     await this.tcrComplianceService.overrideCvValidation(campaignId)
+  }
+
+  @Post('admin/:campaignId/resubmit-agentic')
+  @UseGuards(AdminOrM2MGuard)
+  @UseInterceptors(ZodResponseInterceptor)
+  @ResponseSchema(ResubmitComplianceOutputSchema)
+  resubmitAgenticComplianceForCampaign(
+    @Param('campaignId', ParseIntPipe) campaignId: number,
+  ) {
+    return this.tcrComplianceService.resubmitAgenticCompliance(campaignId)
+  }
+
+  @Post('admin/:campaignId/agent-runs/:runId/retry')
+  @UseGuards(AdminOrM2MGuard)
+  @UseInterceptors(ZodResponseInterceptor)
+  @ResponseSchema(ResubmitComplianceOutputSchema)
+  retryComplianceRun(
+    @Param('campaignId', ParseIntPipe) campaignId: number,
+    @Param('runId') runId: string,
+  ) {
+    return this.tcrComplianceService.resubmitAgenticCompliance(campaignId, {
+      runId,
+    })
   }
 
   // Staff committee rename (ENG-11169): updates both persisted copies of the

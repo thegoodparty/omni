@@ -1,0 +1,4 @@
+event: "Campaign Plan V2 - Opposition Research Generation Started"
+intent: not_a_change
+reason: "The compatibility work changed the campaign plan call site, but the event name, payload, and activity are unchanged."
+date: "2026-12-06"

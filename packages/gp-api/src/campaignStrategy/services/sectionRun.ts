@@ -27,8 +27,7 @@ export type SectionRun = {
   createdAt: Date
   updatedAt: Date
   // The roster size the run's own input carried, read from the run rather than
-  // the plan because the input is what the agent actually saw. Null when the
-  // run never completed or its input cannot be read.
+  // the plan because the input is what the agent actually saw.
   candidateCountSeen: number | null
   // The run's artifact: the PMF Engine keeps S3 coordinates on the row, gp-api's
   // agents keep the artifact itself, so this is how a reader gets either.
@@ -76,11 +75,12 @@ export const sectionRunIsInFlight = (run: SectionRun): boolean =>
 // Both engines' inputs name the general roster's size, in their own spelling:
 // the PMF Engine's params are the manifest's snake_case and gp-api's input is
 // camelCase.
-export const candidateCountIn = (input: unknown): number | null => {
+export const candidateCountIn = <Input>(input: Input): number | null => {
+  const count = z.number().int().nonnegative().max(2_147_483_647)
   const parsed = z
     .object({
-      campaign_strategy_context: z.object({ candidate_count: z.number() }),
-      campaignStrategyContext: z.object({ candidateCount: z.number() }),
+      campaign_strategy_context: z.object({ candidate_count: count }),
+      campaignStrategyContext: z.object({ candidateCount: count }),
     })
     .partial()
     .safeParse(input)
@@ -92,6 +92,7 @@ export const candidateCountIn = (input: unknown): number | null => {
   )
 }
 
+// PMF drop: remove the PMF lookup after the compatibility writers have drained.
 // The section's run, from whichever table holds its id. `onGpApi` is the
 // caller's own `runsOnGpApi(section)`, so the switch decides which table is
 // asked first, and the other table answers for a run dispatched before the
@@ -134,10 +135,7 @@ const gpApiSectionRun = async (
     engine: 'gpApi',
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
-    candidateCountSeen:
-      run.status === AgentRunStatus.completed
-        ? candidateCountIn(run.input)
-        : null,
+    candidateCountSeen: candidateCountIn(run.input),
     readArtifact: async () => run.artifact,
   }
 }
@@ -155,10 +153,7 @@ const pmfSectionRun = async (
     engine: 'pmf',
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
-    candidateCountSeen:
-      run.status === ExperimentRunStatus.COMPLETED
-        ? candidateCountIn(run.params)
-        : null,
+    candidateCountSeen: candidateCountIn(run.params),
     readArtifact: async () => {
       if (!run.artifactBucket || !run.artifactKey) return null
       const raw = await s3.getFile(run.artifactBucket, run.artifactKey)

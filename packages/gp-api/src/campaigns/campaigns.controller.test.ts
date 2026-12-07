@@ -124,6 +124,9 @@ const campaignDefaults = {
   planEndsAtOverride: null,
   planEndedAt: null,
   outreachCreditCents: 0,
+  legacyTrackerRunCreatedAt: null,
+  raceOpponentCollectionClaimedAt: null,
+  raceOpponentCollectionRunId: null,
 }
 
 const mockCampaign: Campaign = {

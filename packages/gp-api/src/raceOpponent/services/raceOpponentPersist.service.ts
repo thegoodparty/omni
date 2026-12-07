@@ -30,6 +30,7 @@ import type { RaceOpponentActionsOutput } from '../raceOpponentActionsAgent/race
 import type { RaceOpponentCollectionOutput } from '../raceOpponentCollectionAgent/race_opponent_collection.schema'
 import type { RaceOpponentSummaryOutput } from '../raceOpponentSummaryAgent/race_opponent_summary.schema'
 import { RaceOpponentService } from './raceOpponent.service'
+import { latestChainRun } from './raceOpponentRun'
 
 // The collection agent only ever emits these two web-discovered source types;
 // campaign_plan_db (the Prisma enum's third value) is reserved for a later
@@ -235,6 +236,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
         { runId },
         'collection found no web sources; completing with no rows written',
       )
+      await this.replaceForCampaign(campaign, runId, [])
       return
     }
 
@@ -246,7 +248,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
       throw new Error('every artifact item failed per-item validation')
     }
 
-    await this.replaceForCampaign(campaign.id, runId, items)
+    if (!(await this.replaceForCampaign(campaign, runId, items))) return
 
     // Fire-and-forget: the structuring run persists on its own completion. A
     // dispatch failure must not fail the collection run — the collection's rows
@@ -578,11 +580,49 @@ export class RaceOpponentPersistService extends createPrismaBase(
   // leaving either would let GET pair fresh items with stale analysis until
   // the chained summary run lands — indefinitely, if that run fails.
   private async replaceForCampaign(
-    campaignId: number,
+    campaign: CampaignWith<'user'>,
     runId: string,
     items: ArtifactItem[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+  ): Promise<boolean> {
+    const campaignId = campaign.id
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      const [current] = await tx.$queryRaw<
+        Pick<
+          CampaignWith<'user'>,
+          'raceOpponentCollectionRunId' | 'raceOpponentCollectionClaimedAt'
+        >[]
+      >`
+        SELECT "race_opponent_collection_run_id" AS "raceOpponentCollectionRunId",
+               "race_opponent_collection_claimed_at" AS "raceOpponentCollectionClaimedAt"
+        FROM "campaign" WHERE "id" = ${campaignId} FOR NO KEY UPDATE
+      `
+      if (!current) return false
+      if (current.raceOpponentCollectionRunId !== runId) {
+        if (
+          current.raceOpponentCollectionRunId ||
+          current.raceOpponentCollectionClaimedAt
+        ) {
+          return false
+        }
+        // A collection already running before the guard was installed has no binding.
+        const latest = await latestChainRun(
+          tx,
+          RACE_OPPONENT_COLLECTION,
+          campaign.organizationSlug,
+        )
+        if (latest?.runId !== runId) return false
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { raceOpponentCollectionRunId: runId },
+        })
+      }
+      if (
+        items.length === 0 ||
+        (await tx.raceOpponent.count({ where: { campaignId, runId } }))
+      ) {
+        return false
+      }
       await tx.raceOpponent.deleteMany({ where: { campaignId } })
       await tx.raceOpponentSummary.deleteMany({ where: { campaignId } })
       await tx.raceOpponentFieldAnalysis.deleteMany({ where: { campaignId } })
@@ -597,6 +637,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
           content: item.content,
         })),
       })
+      return true
     })
   }
 
@@ -732,6 +773,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
       ...new Map(summaries.map((summary) => [summary.opponentName, summary])),
     ].map(([, summary]) => summary)
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentSummary.deleteMany({ where: { campaignId } })
       // Stand-out cards derive from the summaries being replaced here; clear
       // them in the same transaction so GET never pairs fresh summaries with
@@ -849,6 +891,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     actions: RaceOpponentStandoutAction[],
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentStandoutAction.deleteMany({ where: { campaignId } })
       if (actions.length > 0) {
         await tx.raceOpponentStandoutAction.createMany({

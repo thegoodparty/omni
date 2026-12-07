@@ -62,7 +62,19 @@ describe('ExperimentRunsService', () => {
     })
     organizationFindUnique = vi.fn().mockResolvedValue(null)
     Object.defineProperty(service, '_prisma', {
-      value: { organization: { findUnique: organizationFindUnique } },
+      value: {
+        organization: { findUnique: organizationFindUnique },
+        $transaction: (
+          callback: (tx: {
+            $executeRaw: () => Promise<number>
+            experimentRun: typeof mockModel
+          }) => Promise<object>,
+        ) =>
+          callback({
+            $executeRaw: async () => 0,
+            experimentRun: mockModel,
+          }),
+      },
       configurable: true,
     })
   })
