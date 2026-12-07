@@ -3,24 +3,21 @@
 TCR / 10DLC compliance registration — the gp-api home of the **agentic
 `compliance_setup` flow**. A `TcrCompliance` row is the per-campaign record of a 10DLC
 brand/campaign registration with Peerly so the candidate can send SMS. This dir owns
-both the legacy synchronous `create()` path and the agentic flow that the Pro upgrade
-wizard and the `compliance_setup` agent drive through the same endpoints.
+both the legacy synchronous `create()` path and the agentic flow.
 
-Frontend counterpart (the pre-payment wizard that calls these endpoints):
-`packages/gp-webapp/app/dashboard/pro-upgrade/CLAUDE.md`.
+Frontend counterpart (the pre-payment wizard):
+`packages/gp-webapp/app/dashboard/pro-upgrade/AGENTS.md`.
 
-## Two callers, same endpoints (the Phase 1 contract)
+## HTTP routes and agent tools
 
-Both the candidate-facing **Pro upgrade wizard** and the **`compliance_setup` agent**
-(running in gp-ai, reaching gp-api through the broker) hit the _same_ routes —
-there are no agent-only endpoints. The `@McpTool`-decorated methods are what the agent
-calls; the wizard calls the same controller methods over HTTP.
+The Pro upgrade wizard uses HTTP. The in-process `compliance_setup` tools
+call the same services directly; see `complianceSetupAgent/complianceSetup.tools.ts`.
 
 | Route                                                                                   | Method                                                           | Caller(s)                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /campaigns/tcr-compliance/agentic`                                                | `createAgentic`                                                  | Wizard (filing-details step) | Persist EIN + committee + filing details, create the `TcrCompliance` row, and **conditionally** dispatch the agent. Address one-of: a Google-resolved `placeId`+`formattedAddress` pair (persisted onto the campaign) or a structured `manualAddress` (persisted onto the record's `filing_address_*` columns with a composed `postalAddress`; the campaign address is left untouched).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `GET /campaigns/tcr-compliance/mine/compliance-state`                                   | `findStateForCampaign` (`@McpTool`)                              | Agent                        | Canonical pipeline state across Campaign/Website/Domain/TcrCompliance. Agent calls this first each run to decide which steps to skip.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `POST /campaigns/tcr-compliance/submit-to-peerly`                                       | `submitToPeerlyForAgent` (`@McpTool`)                            | Agent                        | Submit the registration to Peerly (Identity → Profile → 10DLC Brand → CV Request). Stage-gated on `ready_to_submit`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `GET /campaigns/tcr-compliance/mine/compliance-state`                                   | `findStateForCampaign` (`@McpTool`)                              | HTTP client                  | Canonical pipeline state across Campaign/Website/Domain/TcrCompliance. The agent reads the same state directly to decide which steps to skip.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `POST /campaigns/tcr-compliance/submit-to-peerly`                                       | `submitToPeerlyForAgent` (`@McpTool`)                            | HTTP client                  | Submit the registration to Peerly (Identity → Profile → 10DLC Brand → CV Request). Stage-gated on `ready_to_submit`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `POST /campaigns/tcr-compliance`                                                        | `create`                                                         | Legacy non-agentic           | Synchronous full Peerly submission (older flow).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `POST /campaigns/tcr-compliance/:id/submit-cv-pin`                                      | —                                                                | Wizard / agent               | PIN entry → CV token → approve 10DLC brand. 422 with `errorCode: 'CAMPAIGN_VERIFY_TAX_EXEMPT_BRAND'` when Peerly refuses the CV token because TCR tagged the brand 501(c) tax-exempt (ENG-11389): no retry can succeed, support has to get the brand fixed. Logged at `warn`, but the 10DLC Slack alert still fires so support hears about it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /campaigns/tcr-compliance/admin/:campaignId/compliance-state`                      | `getComplianceStateForCampaign`                                  | gp-admin (M2M)               | Same payload as `mine/compliance-state` for any campaign (`AdminOrM2MGuard`). Backs the user-page 10DLC status/PIN widget.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -30,6 +27,38 @@ calls; the wizard calls the same controller methods over HTTP.
 | `POST /campaigns/tcr-compliance/admin/:campaignId/override-cv-validation`               | `overrideCvValidationForCampaign`                                | gp-admin (M2M)               | Staff override for a held CV pre-submission validation failure (ENG-10965, below) — stamps `cvValidationOverriddenAt` so a later submission attempt bypasses the gate. Scoped to the current filing data: `createAgentic` clears it the next time `filingUrl`/`candidateName` actually changes, so a re-validate is forced on new data rather than the old bypass carrying over. Returns 204. Surfaced in gp-admin's user-page 10DLC widget (`CvValidationHold` inside `CvPinStatus`) at `filing_review_hold`: the widget shows the stored failure reasons + filing-URL link (now on `ComplianceStateOutput`), and its confirm button calls this endpoint then retries the campaign's newest FAILED `compliance_setup` run (ENG-11179).                                                                                                                                                                                                                                                                                                                                                                                             |
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/committee-name`                      | `updateCommitteeNameForCampaign`                                 | gp-admin (M2M)               | Staff committee rename (ENG-11169), e.g. after a filing amendment. Updates the two persisted copies in one transaction: `TcrCompliance.committeeName` (what the SMS "Paid for by" footer, `checkSmsStandards`, and Peerly submission read) and `campaign.details.campaignCommittee` (the filing-form prefill). 404 when no compliance record exists. Deliberately does NOT resubmit the Peerly brand — resubmitting a finalized identity risks re-triggering carrier review; the brand copy is carrier-facing only. Texts already composed keep the old footer (editable in the CAS SMS console). Surfaced in gp-admin's user-page 10DLC widget (`CvPinStatus`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `PATCH /campaigns/tcr-compliance/admin/:campaignId/filing-url`                          | `updateFilingUrlForCampaign`                                     | gp-admin (M2M)               | Staff filing-link correction. Validates the new URL against the same guards the submit path re-applies (`submitToPeerlyFilingSchema`: host allowlist, path required, office-level FEC rules, own-site check) and, when the URL actually changes, clears the hold **and** override columns in the same write — the createAgentic-update-branch semantics; a bare `filingUrl` write leaves `cvValidationFailedAt` set and the retried run short-circuits back to FAILED. 400 on a URL CampaignVerify would reject, 404 with no compliance record, 409 once `peerlyIdentityId` is set (the URL was already consumed by CampaignVerify — a local swap would never reach them). Surfaced in gp-admin's hold widget (`CvValidationHold`) as an Edit dialog next to the filing link, and in the 10DLC status page's actions column (`BucketSection`, rows with a filing URL and no Peerly identity); the save then retries the newest FAILED `compliance_setup` run, same as the override button, so the new URL is validated fresh. The shared dialog lives in `gp-admin/src/app/dashboard/campaigns/components/EditFilingUrlAction.tsx`. |
+
+## Staff resubmit and retry
+
+After correcting a filing, staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic`. After fixing a
+non-filing blocker (such as DNS), staff can POST
+`/v1/campaigns/tcr-compliance/admin/:campaignId/agent-runs/:runId/retry` for the
+latest failed native run of the current filing. Both use `AdminOrM2MGuard` and
+return HTTP 201 with `{ status: 'queued', runId }` only when the native run, job,
+and filing pointer commit. A nonexistent run ID returns 404; a non-retryable
+run returns 409. Both routes refuse to retry while a Peerly submission or
+another compliance run is in progress. A recent dispatch claim can block a
+failed run for up to 5 minutes; check for an active run before trying again.
+
+The M2M `POST /v1/admin/agent-runs/:runId/retry` returns the new run in the
+`ExperimentRun` response shape. It retries a failed current run or
+resubmits from a failed archive ID. Under the dispatch claim, archive retries
+refuse if a later run completed for that organization and campaign in either
+run table.
+
+The kickoff enqueue and actual dispatch, including the stranded sweep and staff
+retry, require a Pro campaign with a submitted filing, no Peerly identity, no
+internal testing approval, no unresolved CV validation hold and no fresh Peerly
+submission claim. A paid kickoff encountering that temporary claim requeues in
+the same campaign group just after the observed claim expires, preserving
+`kickoffSentAt` for the SMS cutoff. At dispatch time, the requeue and release of
+the current dispatch claim commit together. A newer claim is left untouched.
+The agent worker rechecks eligibility before calling the model. If Pro lapses
+first, the kickoff worker (or the owning agent's failure hook) clears
+`kickoffSentAt` on a still-unsubmitted filing so Pro restoration can pick it up. After the model loop, the owning run can still save its outcome,
+even if its own work changed the filing. This does not let it restart the model
+or bypass the Pro, internal testing or replaced-filing checks.
 
 ## The key correctness change: dispatch decoupled from submission
 
@@ -93,12 +122,7 @@ webhook. Its idempotency guard is an **atomic claim on `TcrCompliance.kickoffSen
 (`jobs.send(..., { tx })`). A webhook replay or a submit→pay→resubmit race finds it
 already set and short-circuits → agent dispatched exactly once. A failed send rolls the
 claim back with it, so `kickoffSentAt` stays null and the stranded-kickoff sweep can
-retry; a set `kickoffSentAt` always has a job. Enqueue and both kickoff
-engines' dispatch paths require Pro, a submitted real filing with no Peerly
-identity, and no active filing validation hold. A native worker checks again
-before model execution. If Pro lapses before work starts, the worker can clear
-the matching kickoff timestamp for recovery on payment without clearing
-another dispatch claim or changing a rejected filing.
+retry; a set `kickoffSentAt` always has a job.
 
 **Profile dispatch gate (ENG-10859).** Before the claim, the method checks
 `wouldBePublishableAfterFallbacks(content, user, campaign)`
@@ -117,10 +141,21 @@ precedes payment. Deferred records >24h old surface in the nightly report's
 
 ## Kickoff handling (pg-boss job → agent dispatch)
 
-`handleAgenticKickoff` is the `agenticComplianceKickoff` job's worker
-(`src/jobs/jobs.registry.ts`, grouped by campaign). Every refusal below completes the
-job with a log line; a throw (website write, `dispatchRun`) retries it and, after the
-last attempt, dead-letters and pages. In order it:
+`handleAgenticKickoff` handles both kickoff queues, grouped by campaign.
+Initial paid work stays on `agenticComplianceKickoff` with its original
+payload so compat workers can consume it during a rolling deploy. Native
+workers defer fresh Peerly or dispatch claims to
+`agenticComplianceKickoffContinuation`, which only native workers consume.
+Compat would strip `unownedKickoffAt` and can exhaust retries against a
+still-fresh Peerly claim. If all tasks roll back to compat, continuations
+wait for a native worker.
+
+Continuations are keyed to the job that sent them, so a redelivery doesn't
+enqueue another copy. FIFO groups do not span the two queues; both share the
+filing claim, row lock, and run-pointer checks before any agent work. The
+worker logs a refusal and completes, or defers for a fresh claim. A throw
+(website write, the dispatch) retries it and, after the last attempt,
+dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
    expands it into domain-name placeholders; a bad value would poison generation).
@@ -149,46 +184,37 @@ last attempt, dead-letters and pages. In order it:
    newer claim isn't cleared — and returns, putting the record back in the
    deferral loop. Catches kickoffs enqueued before the producer-side gate and
    any path that skips it.
-5. **Atomic dispatch claim** on `agenticRunId IS NULL` (+ TTL on
-   `agenticDispatchAttemptedAt`). `runsOnGpApi('compliance_setup')` chooses the
-   engine for new work. A queued, running, or waiting run on either engine
-   keeps ownership across a switch. The gp-api path queues the `AgentRun`
-   and saves `agenticRunId` together; the PMF fallback uses its existing
-   SQS dispatch and claim-scoped stamp.
+5. **Atomic dispatch claim** on the existing `agenticRunId` value (+ TTL on
+   `agenticDispatchAttemptedAt`). The dispatch queues the `AgentRun` and saves
+   `agenticRunId` together, so a queued, running or waiting run keeps
+   ownership. If the kickoff loses the claim and the filing still has its
+   original `kickoffSentAt` but no run, it queues a continuation at claim
+   expiry (or immediately if the claim was already released). That
+   continuation requires the same kickoff stamp and no committed run, and
+   rechecks the filing and payment before dispatch.
 
 The SDK agent lives in `complianceSetupAgent/`. Its seven TypeScript tools
 call the website, domain and TCR services directly for the campaign and
 filing record in the run input. A wait queues a delayed successor that reads
-campaign state again, up to five resumes. The SQS callback and resume sweep
-still serve already-started PMF runs and the rollback path. The pairwise
-suite compares both engines on synthetic campaigns using the dev and preview
-vendor mocks.
+campaign state again, up to five resumes. The pairwise suite uses synthetic
+campaigns and the dev and preview vendor mocks.
 
-Both a delayed native continuation and a manifest-change replacement move
-`agenticRunId` to the new native run in the same transaction that queues it.
-The current owner can still record an artifact if its work caused a rejection
-or validation hold. The compatibility triggers also transfer ownership for
-old native writers and PMF resumes. A legacy PMF resume can only advance a Pro
-filing whose current owner is its parked predecessor. A failed run reopens
-kickoff on an unpaid filing only while that run still owns it. A candidate
-retake still checks both run tables for active work or a newer completion. On
-PMF, `AWAITING_RESUME` is active because the resume sweep owns it.
+**FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
+successor. `agenticRunId` can point at the predecessor: do not rely on the
+pointer alone or treat it as the latest run. A live or completed native
+successor blocks the retake even if the predecessor cannot be found. A retake
+keeps the old pointer until the native replacement and its job commit. If
+setup throws after taking the slot, only that dispatch lease is released;
+the retry keeps both the old pointer and the `kickoffSentAt` cutoff stamp.
 
-## Staff recovery
-
-`POST /v1/campaigns/tcr-compliance/admin/:campaignId/resubmit-agentic` queues
-against the current filing. `POST .../admin/:campaignId/agent-runs/:runId/retry`
-requires the latest failed native run for that filing. A success returns
-`{ status: 'queued', runId }`, not confirmation of Peerly submission. The M2M
-`POST /v1/admin/agent-runs/:runId/retry` still accepts failed PMF compliance
-history and responds with the old run shape; it calls native recovery, not
-PMF dispatch. Staff recovery and automatic kickoff share the dispatch claim
-and check for live work on both engines. Staff recovery returns 409 if Peerly
-is already submitting the filing; wait for the submission or for its
-five-minute claim to expire. The DB guard raises a unique violation so old
-staff routes also return 409. Native staff dispatch translates the
-constraintless insert conflict to the Peerly message.
-See `packages/runbooks/books/recover-rejected-10dlc-compliance.md`.
+The deploy snapshot records the latest completed historical compliance run
+for each campaign and the scoped historical run linked to each filing. The
+filing evidence applies only while its run ID matches `agenticRunId`; a newer
+completed native run can still supersede it. Neither snapshot starts work.
+Keep the existing kickoff, M2M retry, campaign retry, nightly report, and
+staff history reads until the snapshot is verified. Switch the product checks
+to the scoped evidence and the staff history reads to the archive before
+dropping `experiment_run`.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
@@ -708,18 +734,14 @@ is load-bearing — read this before touching a rejected record.
 | Layer                                                  | Treats `rejected` as | Where                                                           |
 | ------------------------------------------------------ | -------------------- | --------------------------------------------------------------- |
 | `createAgentic`                                        | retryable            | `error`/`rejected` → delete + recreate the row                  |
-| Admin retry (`POST /v1/admin/agent-runs/:runId/retry`) | retryable            | queues a real run, 201, costs money                             |
-| The `compliance_setup` agent                           | terminal             | `instruction.md` Step 1 — refuses to resubmit at `tcr_rejected` |
+| Staff resubmit and retry                               | terminal             | refuses to queue until the status is cleared                     |
+| The `compliance_setup` agent                           | terminal             | refuses to start at `tcr_rejected`                               |
 
 The agent is right to refuse: resubmitting an uncorrected record just re-fails and
 spams CampaignVerify. But the record is not necessarily dead — the **operator**
 recovery path is to correct the data and then clear the rejection. Until the
-rejection is cleared there is nothing for a retry to do, so **the admin retry
-endpoint refuses with 409 while the derived stage is `tcr_rejected`**
-(`AdminAgentRunsService.retry`). It keys on the stage, not `status === 'rejected'`,
-so `error` is covered too. Before that guard the retry silently succeeded, queued a
-real run, and billed for it (~$0.43 on campaign 325819, Aug 2026) — the run read the
-state, wrote `stage: "failed"`, and exited indistinguishably from a real failure.
+rejection is cleared there is nothing for a retry to do, so **staff resubmit and
+retry refuse with 409 while the filing has status `rejected` or `error`**.
 
 **Correcting the data is not sufficient.** `deriveComplianceStage` maps both
 `rejected` and `error` to `tcr_rejected` _before_ any domain/website check, and
@@ -738,9 +760,11 @@ All three currently-`rejected` prod rows (Aug 2026) are the second kind. The
 incident that produced this section (campaign 325819) was the first.
 
 **The rejection reason is not on the record.** There is no reason column and
-`ComplianceStateOutput` carries no `rejection_reason`. Read it from the
-`ComplianceRejected` Segment event, the `bot-10dlc-compliance` Slack alert, or the
-FAILED run's blocker `detail`.
+`ComplianceStateOutput` carries no `rejection_reason`. For synchronous failures,
+read it from the `ComplianceRejected` Segment event (`cv_submit`) or the
+`bot-10dlc-compliance` Slack alert. For a late `cv_status_check` rejection, ask
+Peerly using the identity. For kickoff errors, use the kickoff logs; a failed
+run may have no artifact.
 
 **`peerlyCvStatus` reads null while `rejected`.** The CV status scan only
 covers `submitted`/`pending`, and `resolvePeerlyCvState` only fires `retrieve_cv` at
@@ -918,7 +942,7 @@ Verify recovery worked by reading back `getProfile().profile.campaign_verify_tok
 - `src/payments/CLAUDE.md` — the paid-invoice webhook that triggers deferred dispatch.
 - `src/jobs/AGENTS.md` — the pg-boss jobs and schedules that run the kickoff, the
   sweeps, the CV scans, the nightly report and the vendor escalation.
-- `src/agentExperiments/CLAUDE.md` — `dispatchRun` and the experiment-run lifecycle.
+- [Legacy run archive](../../agentExperiments/AGENTS.md) — remaining readers.
 - `packages/runbooks/books/recover-rejected-10dlc-compliance.md` — the operator
   procedure for clearing a rejected record.
 - Epic plan (local): `~/.claude/plans/86ah2ezny-plan.md` — full task-by-task history.

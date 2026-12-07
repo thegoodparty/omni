@@ -43,10 +43,10 @@ there, not here — this page only renders.
 - **Rejected / stuck submission with a CV hold** — the row actions here
   (CV override, resend PIN, Edit filing link) call real gp-api admin
   endpoints. A bad filing URL gets the Edit action (rows with a filing URL
-  and no Peerly identity): it clears the hold server-side, then requests a
-  native resubmit. The override is for a URL that is actually correct but the
-  validator can't read. Both actions distinguish a queued run from a refusal
-  after the filing fix is saved; queued does not mean submitted to Peerly. A SQL filing-url swap alone never clears a
+  and no Peerly identity): it clears the hold server-side and requests a new
+  run, so no override is needed. The toast shows the native run ID if queued,
+  or explains why no run was queued. The override is for a URL that is actually
+  correct but the validator can't read. A SQL filing-url swap alone never clears a
   CV hold — use the Edit action, or override after a swap.
 - **Amber buckets** (CV IN_REVIEW, waiting_to_finalize) — already escalated
   to Peerly by the weekday 11am job; silence from that job means the claims

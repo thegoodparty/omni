@@ -1,0 +1,11 @@
+model OrganizationLegacyAgentCoverage {
+  organizationSlug String       @id @map("organization_slug")
+  organization     Organization @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
+
+  topCommunityIssuesCompletedAt DateTime? @map("top_community_issues_completed_at")
+  trendingIssuesCompletedAt     DateTime? @map("trending_issues_completed_at")
+  ordinanceCompletedAt          DateTime? @map("ordinance_completed_at")
+  ordinanceFailedAt             DateTime? @map("ordinance_failed_at")
+
+  @@map("organization_legacy_agent_coverage")
+}

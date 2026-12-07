@@ -11,7 +11,7 @@ import {
   selfResearchArtifact,
 } from './selfResearch.schema'
 
-// The self_research experiment on gp-api's own agents. The manifest's model is
+// The self_research agent on gp-api's runtime. The original model is
 // "sonnet" with thinking off, and its six-category fan-out over researcher
 // subagents has no equivalent here: a run is one long conversation
 // (docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md), so

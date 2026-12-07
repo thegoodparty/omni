@@ -68,7 +68,7 @@ beforeEach(() => {
     status: 200,
     data: {
       districtId: 'district-1',
-      computedAt: '2026-07-17T00:00:00.000Z',
+      updatedAt: '2026-07-17T00:00:00.000Z',
       totalConstituents: 85696,
       totalConstituentsWithCellPhone: 60000,
       districtPopulation: null,
@@ -136,6 +136,35 @@ describe('ListsIndex — the "All voters" universe row', () => {
 
     expect(screen.getByText('All constituents')).toBeInTheDocument()
   })
+
+  // ENG-11792: a 200 whose body has no voter total used to reach this row's
+  // `totalConstituents.toLocaleString()` and throw during render, which the
+  // dashboard error boundary turned into a whole-page "Something went wrong".
+  // The shared query parses the payload now, so the row takes its existing
+  // error branch instead. This fails on the pre-fix head by throwing here.
+  it('degrades to Unavailable (not a page-level throw) when the 200 body has no voter total', async () => {
+    api.mock('GET /v1/contacts/stats', {
+      status: 200,
+      data: {
+        districtId: 'district-1',
+        totalConstituentsWithCellPhone: 9000,
+        districtPopulation: null,
+        buckets: {
+          age: [],
+          homeowner: [],
+          education: [],
+          presenceOfChildren: [],
+          estimatedIncomeRange: [],
+        },
+      } as never,
+    })
+    setContext({ customSegments: [] })
+
+    render(<ListsIndex />)
+
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument()
+    expect(screen.getByText('All voters')).toBeInTheDocument()
+  })
 })
 
 describe('ListsIndex — new contacts on the universe row', () => {
@@ -147,7 +176,7 @@ describe('ListsIndex — new contacts on the universe row', () => {
       status: 200,
       data: {
         districtId: 'district-1',
-        computedAt: '2026-07-17T00:00:00.000Z',
+        updatedAt: '2026-07-17T00:00:00.000Z',
         totalConstituents,
         totalConstituentsWithCellPhone: 9000,
         districtPopulation: null,

@@ -1,6 +1,26 @@
 import { addSeconds } from 'date-fns'
 import type { CampaignStrategy, PrismaClient } from '@/generated/prisma'
+import { z } from 'zod'
 import type { Opponent } from '../schemas/strategicLandscape.schema'
+
+const RosterCount = z.number().int().nonnegative().max(2_147_483_647)
+const RosterInput = z.object({
+  campaign_strategy_context: z
+    .object({ candidate_count: RosterCount })
+    .optional(),
+  campaignStrategyContext: z.object({ candidateCount: RosterCount }).optional(),
+})
+
+export const oppositionCandidateCountIn = <Input>(
+  input: Input,
+): number | null => {
+  const parsed = RosterInput.safeParse(input)
+  return parsed.success
+    ? (parsed.data.campaignStrategyContext?.candidateCount ??
+        parsed.data.campaign_strategy_context?.candidate_count ??
+        null)
+    : null
+}
 
 type OppositionState = Pick<
   CampaignStrategy,
@@ -41,7 +61,7 @@ export const recoverOppositionProvenance = async (
         createdAt: { lte: addSeconds(persistedAt, 5) },
         ballotpediaUrl: null,
         websiteUrl: null,
-        // Older manual entries can share the exact name and persist stamp.
+        // The old manual writer could advance the plan's persist timestamp.
         NOT: { partyAffiliation: 'Unknown', incumbent: null },
         OR: opponents,
       },

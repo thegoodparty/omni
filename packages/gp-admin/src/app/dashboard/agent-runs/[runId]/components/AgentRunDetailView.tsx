@@ -22,7 +22,7 @@ import {
   parseComplianceSummary,
 } from '../complianceSummary'
 import { useAgentRun } from '../context/AgentRunContext'
-import { RetryRunButton } from './RetryRunButton'
+import { RetryComplianceRunButton } from './RetryComplianceRunButton'
 
 function ComplianceSummaryCard({
   artifact,
@@ -89,9 +89,11 @@ export function AgentRunDetailView() {
         </Box>
         {isComplianceRun &&
           run.status === 'FAILED' &&
-          typeof campaignId === 'number' &&
-          typeof run.params['tcrComplianceId'] === 'string' && (
-            <RetryRunButton campaignId={campaignId} runId={run.runId} />
+          typeof campaignId === 'number' && (
+            <RetryComplianceRunButton
+              campaignId={campaignId}
+              runId={run.runId}
+            />
           )}
       </Flex>
 

@@ -12,8 +12,9 @@ scope:
   - packages/judge/src/armVersion.ts
   - packages/judge/src/pairwise.ts
   - packages/judge/src/reporter.ts
+  - packages/gp-api/src/agents/agents.registry.ts
 supersedes:
-  - 2026-11-30-the-pr-guard-picks-inside-a-code-bound-and-skips-what-it-cannot-compare.md
+  - 2026-12-05-the-pr-guard-checks-the-agent-registry.md
 superseded_by:
 ---
 
@@ -36,10 +37,11 @@ A PR that means to change what a case checks updates or retires that case in
 the same PR. The guard runs the eval files from the PR's own checkout against
 both arms, so the edited case is what both are judged on.
 
-Only "stays green" is replaced. Everything else in the record this supersedes
-stands: the floor and the bounded picker, the 5-addition cap, the preview and
-skew skips, the arm commits and VOID rules, the cancel on close, and the
-`JUDGE_GUARD_ENABLED` kill switch. This also replaces "the guard stays
+Only "stays green" is replaced. Everything else in the record this supersedes,
+and in `2026-11-30-the-pr-guard-picks-inside-a-code-bound-and-skips-what-it-cannot-compare.md`
+before it, stands: the agent registry check, the floor and the bounded picker,
+the 5-addition cap, the preview and skew skips, the arm commits and VOID rules,
+the cancel on close, and the `JUDGE_GUARD_ENABLED` kill switch. This also replaces "the guard stays
 advisory" as restated in
 `2026-11-30-a-suite-is-worse-only-when-a-case-repeats-a-strong-regression.md`,
 whose rule for WORSE is unchanged.

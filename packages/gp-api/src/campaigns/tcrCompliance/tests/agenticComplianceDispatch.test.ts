@@ -1,7 +1,13 @@
-import { addMinutes, subMinutes } from 'date-fns'
+import { addMinutes, getTime, subMinutes } from 'date-fns'
+import { HttpStatus } from '@nestjs/common'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { AGENT_RUN_QUEUE } from '@/agents/agentRunQueue'
+import { JobsService } from '@/jobs/jobs.service'
+import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
   ExperimentRunStatus,
@@ -16,7 +22,7 @@ import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.
 // rollback and a mocked `updateMany` decides its own winner
 // (docs/writing-tests.md § Atomicity, locks, and races). No workers here (no
 // `{ jobs: true }`), so a dispatched job stays queued where a test can see
-// whether it was rolled back, and a real agent worker can never pick it up
+// whether it was rolled back, and a real `agentRun` worker can never pick it up
 // and call a model.
 const service = useTestService()
 
@@ -65,6 +71,7 @@ const seedKickoff = async () => {
       content: publishableContent,
     },
   })
+  const filingCreatedAt = subMinutes(new Date(), 60)
   const record = await service.prisma.tcrCompliance.create({
     data: {
       campaignId: campaign.id,
@@ -76,7 +83,8 @@ const seedKickoff = async () => {
       phone: '555-000-1234',
       email: `candidate-${campaign.id}@example.com`,
       officeLevel: OfficeLevel.local,
-      kickoffSentAt: new Date(),
+      createdAt: filingCreatedAt,
+      kickoffSentAt: addMinutes(filingCreatedAt, 1),
     },
   })
   return {
@@ -91,7 +99,6 @@ const seedKickoff = async () => {
 }
 
 const prepareKickoff = async () => {
-  vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
   return seedKickoff()
 }
 
@@ -102,7 +109,7 @@ const recordOf = (id: string) =>
 
 const agentRunJobs = () =>
   service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
-    SELECT data FROM pgboss.job WHERE name = ${AGENT_RUN_QUEUE}`
+    SELECT data FROM pgboss.job WHERE name = 'agentRunCompat'`
 
 // Postgres, not a test-only branch, decides the pointer write fails: the run,
 // its queued job and the pointer all roll back with it.
@@ -126,6 +133,7 @@ const allowPointerStamp = () =>
   )
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   spies.splice(0).forEach((spy) => spy.mockRestore())
   // DDL outlives the row cleanup between tests.
@@ -308,16 +316,88 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     },
   )
 
-  it('starts exactly one run when two workers handle one kickoff at once', async () => {
+  it.each(['a CV hold', 'an active Peerly submission'])(
+    'rechecks a kickoff when %s appears after the dispatch claim',
+    async (blocker) => {
+      const { record, kickoff } = await prepareKickoff()
+      const change =
+        blocker === 'a CV hold'
+          ? { cvValidationFailedAt: new Date() }
+          : { peerlySubmissionStartedAt: new Date() }
+      const compliance = complianceService()
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const gate = track(
+        vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+      ).mockImplementationOnce(async (scope) => {
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: change,
+        })
+        return findLive(scope)
+      })
+
+      await compliance.handleAgenticKickoff(kickoff)
+
+      expect(gate).toHaveBeenCalledOnce()
+      expect(await recordOf(record.id)).toMatchObject({
+        ...change,
+        agenticRunId: null,
+        agenticDispatchAttemptedAt: null,
+      })
+      expect(await service.prisma.agentRun.count()).toBe(0)
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
+  it.each([TcrComplianceStatus.rejected, TcrComplianceStatus.error])(
+    'leaves a %s filing ineligible for automatic kickoff',
+    async (status) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro: false },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { status },
+      })
+
+      await complianceService().handleAgenticKickoff(kickoff)
+
+      expect(await recordOf(record.id)).toMatchObject({
+        status,
+        kickoffSentAt: record.kickoffSentAt,
+        agenticRunId: null,
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
+  it('dispatches one run when kickoff and continuation overlap', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
+    if (!record.kickoffSentAt) throw new Error('Kickoff was not stamped')
     const compliance = complianceService()
+    const claim = compliance.claimComplianceSetupDispatch.bind(compliance)
+    const bothReady = Promise.withResolvers<void>()
+    let contenders = 0
+    track(
+      vi.spyOn(compliance, 'claimComplianceSetupDispatch'),
+    ).mockImplementation(async (...args) => {
+      contenders += 1
+      if (contenders === 2) bothReady.resolve()
+      await bothReady.promise
+      return claim(...args)
+    })
 
     // Both deliveries run to completion against the one record. The claim is a
     // committed compare-and-swap, so exactly one of them can win it and the
     // other returns before it dispatches anything.
     await Promise.all([
       compliance.handleAgenticKickoff(kickoff),
-      compliance.handleAgenticKickoff(kickoff),
+      compliance.handleAgenticKickoff({
+        ...kickoff,
+        unownedKickoffAt: getTime(record.kickoffSentAt),
+      }),
     ])
 
     const runs = await service.prisma.agentRun.findMany({
@@ -362,41 +442,40 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     expect((await recordOf(record.id)).agenticRunId).not.toBeNull()
   })
 
-  it('writes nothing when a re-claimant takes the slot before the transaction', async () => {
+  it('does not defer or release a claim it lost before the transaction', async () => {
     const { record, kickoff } = await prepareKickoff()
     const compliance = complianceService()
     const realFindLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    const jobs = service.app.get(JobsService)
+    const send = track(vi.spyOn(jobs, 'send'))
 
-    // A re-claimant writes its own timestamp between this caller's claim and
-    // its transaction, which is the window the in-transaction re-check closes.
+    // A re-claimant wrote a newer timestamp while this caller was paused.
+    const newerClaim = new Date()
     track(
       vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
-    ).mockImplementation(async (args) => {
-      const live = await realFindLive(args)
-      const current = await recordOf(record.id)
-      if (!current.agenticDispatchAttemptedAt) {
-        throw new Error('expected this caller to hold the dispatch claim')
-      }
+    ).mockImplementationOnce(async (args) => {
+      vi.setSystemTime(newerClaim)
       await service.prisma.tcrCompliance.update({
         where: { id: record.id },
         data: {
-          agenticDispatchAttemptedAt: addMinutes(
-            current.agenticDispatchAttemptedAt,
-            1,
-          ),
+          agenticDispatchAttemptedAt: newerClaim,
+          peerlySubmissionStartedAt: newerClaim,
         },
       })
-      return live
+      return realFindLive(args)
     })
 
+    vi.useFakeTimers({ toFake: ['Date'], now: subMinutes(newerClaim, 6) })
     await compliance.handleAgenticKickoff(kickoff)
 
     expect(await service.prisma.agentRun.count()).toBe(0)
-    expect(await agentRunJobs()).toHaveLength(0)
-    const after = await recordOf(record.id)
-    expect(after.agenticRunId).toBeNull()
-    // The re-claimant's slot is untouched: nothing rolled it back.
-    expect(after.agenticDispatchAttemptedAt).not.toBeNull()
+    expect(send).not.toHaveBeenCalled()
+    expect(await recordOf(record.id)).toMatchObject({
+      agenticRunId: null,
+      agenticDispatchAttemptedAt: newerClaim,
+      peerlySubmissionStartedAt: newerClaim,
+      kickoffSentAt: record.kickoffSentAt,
+    })
   })
 })
 
@@ -482,6 +561,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     organizationSlug: string,
     campaignId: number,
     status: AgentRunStatus,
+    tcrComplianceId?: string,
   ) =>
     service.prisma.agentRun.create({
       data: {
@@ -490,7 +570,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
         status,
         manifest: {},
         shapeHash: 'fixture',
-        input: { campaignId },
+        input: { campaignId, ...(tcrComplianceId && { tcrComplianceId }) },
       },
     })
 
@@ -563,7 +643,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     })
   })
 
-  it('releases the claim when a live ExperimentRun owns it', async () => {
+  it('does not let a retired PMF run own the campaign', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
     await seedExperimentRun(
       campaign.organizationSlug,
@@ -573,12 +653,14 @@ describe('compliance_setup cross-engine ownership gate', () => {
 
     await complianceService().handleAgenticKickoff(kickoff)
 
-    await assertNoDuplicateDispatch({
-      campaign,
-      record,
-      expectedAgentRuns: 0,
-      expectedExperimentRuns: 1,
-    })
+    const native = await service.prisma.agentRun.findFirstOrThrow()
+    expect(await service.prisma.experimentRun.count()).toBe(1)
+    const jobs = await agentRunJobs()
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]?.data).toEqual({ runId: native.id })
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBe(native.id)
+    expect(after.agenticDispatchAttemptedAt).not.toBeNull()
   })
 
   it('ignores live runs for another campaign or another agent', async () => {
@@ -635,8 +717,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     await service.prisma.$executeRaw`
       INSERT INTO pgboss.job (name, data, start_after)
-      VALUES (${AGENT_RUN_QUEUE},
-        ${JSON.stringify({ runId: successor.id })}::jsonb,
+      VALUES ('agentRunCompat', ${JSON.stringify({ runId: successor.id })}::jsonb,
         now() + interval '30 minutes')`
     await service.prisma.tcrCompliance.update({
       where: { id: record.id },
@@ -705,6 +786,67 @@ describe('compliance_setup cross-engine ownership gate', () => {
     expect(await service.prisma.experimentRun.count()).toBe(1)
   })
 
+  it.each([AgentRunStatus.completed, AgentRunStatus.running])(
+    'keeps a retired pointer when its native successor is %s',
+    async (status) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      const agenticRunId = 'retired-run'
+      const successor = await seedAgentRun(
+        campaign.organizationSlug,
+        campaign.id,
+        status,
+        record.id,
+      )
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticRunId },
+      })
+
+      await complianceService().handleAgenticKickoff(kickoff)
+
+      const runs = await service.prisma.agentRun.findMany({
+        select: { id: true },
+      })
+      expect(runs).toEqual([{ id: successor.id }])
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect((await recordOf(record.id)).agenticRunId).toBe(agenticRunId)
+    },
+  )
+
+  it('keeps a historical pointer if its replacement cannot commit', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    const predecessor = await seedExperimentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      ExperimentRunStatus.FAILED,
+      subMinutes(new Date(), 30),
+    )
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: predecessor.runId },
+    })
+    await failPointerStamp()
+
+    await expect(
+      complianceService().handleAgenticKickoff(kickoff),
+    ).rejects.toThrow('pointer write failed')
+
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      agenticRunId: predecessor.runId,
+      agenticDispatchAttemptedAt: null,
+      kickoffSentAt: record.kickoffSentAt,
+    })
+
+    await allowPointerStamp()
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    const replacement = await service.prisma.agentRun.findFirstOrThrow()
+    expect(await agentRunJobs()).toEqual([{ data: { runId: replacement.id } }])
+    expect((await recordOf(record.id)).agenticRunId).toBe(replacement.id)
+  })
+
   it('re-takes a superseded PMF predecessor onto the gp-api engine', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
     const predecessor = await seedExperimentRun(
@@ -719,9 +861,8 @@ describe('compliance_setup cross-engine ownership gate', () => {
 
     await complianceService().handleAgenticKickoff(kickoff)
 
-    // A superseded run on the engine this deploy no longer reads blocks
-    // nothing on its own, so the record moves off the PMF id onto the fresh
-    // gp-api run that the retake queued.
+    // A superseded run without a completed successor blocks nothing on its
+    // own, so the record moves off the PMF id onto the fresh gp-api run.
     const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: campaign.organizationSlug },
     })
@@ -729,6 +870,20 @@ describe('compliance_setup cross-engine ownership gate', () => {
     expect(runs[0]?.status).toBe(AgentRunStatus.queued)
     expect(await agentRunJobs()).toHaveLength(1)
     expect((await recordOf(record.id)).agenticRunId).toBe(runs[0]?.id)
+  })
+
+  it('re-takes a pointer missing from both run tables', async () => {
+    const { record, kickoff } = await prepareKickoff()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: 'run-from-the-retired-engine' },
+    })
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    const replacement = await service.prisma.agentRun.findFirstOrThrow()
+    expect(await agentRunJobs()).toEqual([{ data: { runId: replacement.id } }])
+    expect((await recordOf(record.id)).agenticRunId).toBe(replacement.id)
   })
 
   it.each([AgentRunStatus.failed, AgentRunStatus.superseded])(
@@ -793,5 +948,394 @@ describe('compliance_setup cross-engine ownership gate', () => {
     )
     expect(await agentRunJobs()).toHaveLength(1)
     expect((await recordOf(record.id)).agenticRunId).toBe(started?.id)
+  })
+})
+
+describe('staff compliance dispatch routes', () => {
+  const postAsMachine = (path: string) => {
+    track(
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ),
+    ).mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
+    return service.client.post<{
+      status?: string
+      runId?: string
+      message?: string
+    }>(path, {}, { headers: { Authorization: 'Bearer mt_test' } })
+  }
+
+  const resubmit = (campaignId: number, runId?: string) => {
+    const path = runId ? `agent-runs/${runId}/retry` : 'resubmit-agentic'
+    return postAsMachine(
+      `/v1/campaigns/tcr-compliance/admin/${campaignId}/${path}`,
+    )
+  }
+
+  const seedFailedRun = async (campaignId: number, filingId: string) => {
+    const campaign = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: campaignId },
+    })
+    return service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug: campaign.organizationSlug,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { campaignId, tcrComplianceId: filingId },
+      },
+    })
+  }
+
+  it('requires a staff identity to resubmit and returns 404 for a missing campaign', async () => {
+    const { campaign } = await seedKickoff()
+    const response = await service.client.post(
+      `/v1/campaigns/tcr-compliance/admin/${campaign.id}/resubmit-agentic`,
+    )
+    expect(response.status).toBe(HttpStatus.FORBIDDEN)
+    expect((await resubmit(-1)).status).toBe(HttpStatus.NOT_FOUND)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+  })
+
+  it.each([
+    { isPro: false, status: TcrComplianceStatus.submitted, reason: 'not Pro' },
+    { isPro: true, status: TcrComplianceStatus.rejected, reason: 'unresolved' },
+    { isPro: true, status: TcrComplianceStatus.error, reason: 'unresolved' },
+  ])(
+    'refuses both entry points before creating a run: %j',
+    async ({ isPro, status, reason }) => {
+      const { campaign, record } = await seedKickoff()
+      const failed = await seedFailedRun(campaign.id, record.id)
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { isPro },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { status },
+      })
+
+      for (const runId of [undefined, failed.id]) {
+        const response = await resubmit(campaign.id, runId)
+        expect(response.status).toBe(HttpStatus.CONFLICT)
+        expect(response.data.message).toContain(reason)
+      }
+      expect(await service.prisma.agentRun.count()).toBe(1)
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
+  it('refuses both staff routes while a Peerly submission is in progress', async () => {
+    const { campaign, record } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, record.id)
+    const peerlySubmissionStartedAt = new Date()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt, agenticRunId: failed.id },
+    })
+
+    for (const runId of [undefined, failed.id]) {
+      const response = await resubmit(campaign.id, runId)
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data.message).toContain(
+        'Peerly submission is in progress',
+      )
+    }
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      peerlySubmissionStartedAt,
+      agenticDispatchAttemptedAt: null,
+      agenticRunId: failed.id,
+    })
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { peerlySubmissionStartedAt: subMinutes(new Date(), 6) },
+    })
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CREATED,
+    )
+    expect(await agentRunJobs()).toHaveLength(1)
+  })
+
+  it('returns 409 for a fresh failed-run claim, then returns the actual queued ID once stale', async () => {
+    const { campaign, record } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, record.id)
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: failed.id, agenticDispatchAttemptedAt: new Date() },
+    })
+
+    const refused = await resubmit(campaign.id)
+    expect(refused.status).toBe(HttpStatus.CONFLICT)
+    expect(refused.data.message).toContain('retry after 5 minutes')
+    expect(await agentRunJobs()).toHaveLength(0)
+
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticDispatchAttemptedAt: subMinutes(new Date(), 6) },
+    })
+    const queued = await resubmit(campaign.id, failed.id)
+    expect(queued.status).toBe(HttpStatus.CREATED)
+    const { runId } = queued.data
+    expect(runId).toBeDefined()
+    expect(runId).not.toBe(failed.id)
+    expect(queued.data).toEqual({ status: 'queued', runId })
+    expect(await agentRunJobs()).toEqual([{ data: { runId } }])
+    expect((await recordOf(record.id)).agenticRunId).toBe(runId)
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await service.prisma.agentRun.count()).toBe(2)
+  })
+
+  it('returns 404 for an unknown run and 409 for a completed run', async () => {
+    const { campaign, record } = await seedKickoff()
+    const run = await seedFailedRun(campaign.id, record.id)
+    await service.prisma.agentRun.update({
+      where: { id: run.id },
+      data: { status: AgentRunStatus.completed },
+    })
+
+    expect((await resubmit(campaign.id, 'missing-run')).status).toBe(
+      HttpStatus.NOT_FOUND,
+    )
+    expect((await resubmit(campaign.id, run.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it.each([
+    { peerlyIdentityId: 'submitted-concurrently' },
+    { cvValidationFailedAt: new Date() },
+  ])('rechecks a concurrent filing change at enqueue: %j', async (change) => {
+    const { campaign, record } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, record.id)
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: failed.id },
+    })
+    const websites = service.app.get(WebsitesService)
+    const getContent = websites.getContentForCampaign.bind(websites)
+    track(vi.spyOn(websites, 'getContentForCampaign')).mockImplementation(
+      async (campaignId) => {
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: change,
+        })
+        return getContent(campaignId)
+      },
+    )
+
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await service.prisma.agentRun.count()).toBe(1)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      ...change,
+      agenticDispatchAttemptedAt: null,
+      agenticRunId: failed.id,
+    })
+  })
+
+  it('refuses retry from a replaced filing', async () => {
+    const { campaign } = await seedKickoff()
+    const failed = await seedFailedRun(campaign.id, 'old-filing')
+
+    expect((await resubmit(campaign.id, failed.id)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it.each(['native', 'historical'])(
+    'serves the old M2M route and returns a normalized run after %s retry',
+    async (source) => {
+      const { campaign, record } = await seedKickoff()
+      const previousId =
+        source === 'native'
+          ? (await seedFailedRun(campaign.id, record.id)).id
+          : (
+              await service.prisma.experimentRun.create({
+                data: {
+                  organizationSlug: campaign.organizationSlug,
+                  experimentType: 'compliance_setup',
+                  status: ExperimentRunStatus.FAILED,
+                  params: { campaign_id: campaign.id },
+                },
+              })
+            ).runId
+      const path = `/v1/admin/agent-runs/${previousId}/retry`
+      expect((await service.client.post(path, {})).status).toBe(
+        HttpStatus.FORBIDDEN,
+      )
+
+      const response = await postAsMachine(path)
+
+      expect(response.status).toBe(HttpStatus.CREATED)
+      const { runId } = response.data
+      expect(runId).toBeTruthy()
+      expect(runId).not.toBe(previousId)
+      expect(response.data).toMatchObject({
+        runId,
+        experimentType: 'compliance_setup',
+        status: ExperimentRunStatus.QUEUED,
+        organizationSlug: campaign.organizationSlug,
+        params: { campaignId: campaign.id, tcrComplianceId: record.id },
+        artifactBucket: null,
+        artifactKey: null,
+      })
+      expect(await agentRunJobs()).toEqual([{ data: { runId } }])
+      expect((await recordOf(record.id)).agenticRunId).toBe(runId)
+      expect(await service.prisma.experimentRun.count()).toBe(
+        source === 'historical' ? 1 : 0,
+      )
+    },
+  )
+
+  it.each(['campaign_id', 'campaignId', 'native'] as const)(
+    'refuses an old M2M retry after a newer completed %s run',
+    async (source) => {
+      const { campaign, record } = await seedKickoff()
+      const now = new Date()
+      const historical = await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: campaign.organizationSlug,
+          experimentType: 'compliance_setup',
+          status: ExperimentRunStatus.FAILED,
+          params: { campaign_id: campaign.id },
+          createdAt: subMinutes(now, 30),
+        },
+      })
+      const createdAt = subMinutes(now, 20)
+      const completedId =
+        source === 'native'
+          ? (
+              await service.prisma.agentRun.create({
+                data: {
+                  organizationSlug: campaign.organizationSlug,
+                  agentName: 'compliance_setup',
+                  status: AgentRunStatus.completed,
+                  manifest: {},
+                  shapeHash: 'fixture',
+                  input: { campaignId: campaign.id },
+                  createdAt,
+                },
+              })
+            ).id
+          : (
+              await service.prisma.experimentRun.create({
+                data: {
+                  organizationSlug: campaign.organizationSlug,
+                  experimentType: 'compliance_setup',
+                  status: ExperimentRunStatus.COMPLETED,
+                  params: { [source]: campaign.id },
+                  createdAt,
+                },
+              })
+            ).runId
+      await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: campaign.organizationSlug,
+          experimentType: 'compliance_setup',
+          status: ExperimentRunStatus.FAILED,
+          params: { campaign_id: campaign.id },
+          createdAt: subMinutes(now, 10),
+        },
+      })
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticRunId: historical.runId },
+      })
+
+      const response = await postAsMachine(
+        `/v1/admin/agent-runs/${historical.runId}/retry`,
+      )
+
+      expect(response.status).toBe(HttpStatus.CONFLICT)
+      expect(response.data.message).toBe(
+        `A newer compliance run (${completedId}) already completed.`,
+      )
+      expect(await service.prisma.agentRun.count()).toBe(
+        source === 'native' ? 1 : 0,
+      )
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: historical.runId,
+        agenticDispatchAttemptedAt: null,
+        kickoffSentAt: record.kickoffSentAt,
+      })
+    },
+  )
+
+  it('does not block a historical retry on older or unrelated completions', async () => {
+    const { campaign, record } = await seedKickoff()
+    const now = new Date()
+    const history = {
+      organizationSlug: campaign.organizationSlug,
+      experimentType: 'compliance_setup',
+      params: { campaign_id: campaign.id },
+    }
+    const historical = await service.prisma.experimentRun.create({
+      data: {
+        ...history,
+        status: ExperimentRunStatus.FAILED,
+        createdAt: subMinutes(now, 20),
+      },
+    })
+    await service.prisma.experimentRun.createMany({
+      data: [
+        {
+          ...history,
+          status: ExperimentRunStatus.COMPLETED,
+          createdAt: subMinutes(now, 30),
+        },
+        {
+          ...history,
+          status: ExperimentRunStatus.COMPLETED,
+          params: { campaign_id: campaign.id + 1 },
+          createdAt: subMinutes(now, 10),
+        },
+      ],
+    })
+
+    const response = await postAsMachine(
+      `/v1/admin/agent-runs/${historical.runId}/retry`,
+    )
+
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(await agentRunJobs()).toEqual([
+      { data: { runId: response.data.runId } },
+    ])
+    expect((await recordOf(record.id)).agenticRunId).toBe(response.data.runId)
+    expect(await service.prisma.experimentRun.count()).toBe(3)
+  })
+
+  it('returns 404 on the compatibility route when neither run table has the ID', async () => {
+    const response = await postAsMachine(
+      '/v1/admin/agent-runs/missing-run/retry',
+    )
+    expect(response.status).toBe(HttpStatus.NOT_FOUND)
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it('can resubmit a filing whose pointer names a retired run', async () => {
+    const { campaign, record } = await seedKickoff()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: 'retired-run' },
+    })
+
+    const response = await resubmit(campaign.id)
+    expect(response.status).toBe(HttpStatus.CREATED)
+    expect(response.data.runId).toBeTruthy()
+    expect(response.data.runId).not.toBe(record.id)
+    expect(await agentRunJobs()).toEqual([
+      { data: { runId: response.data.runId } },
+    ])
   })
 })

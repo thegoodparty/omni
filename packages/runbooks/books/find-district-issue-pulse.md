@@ -1,6 +1,6 @@
 Given a state + district, find the top 5 issues voters there care about and pair each with one recent local news headline. Combines Haystaq priority scores (Databricks) with current local discourse (web).
 
-This is the source runbook — it captures the human-runnable version of the workflow. Once it's stable, port it into a PMF agent experiment by following `books/develop-pmf-experiment.md`. Naming convention: runbook `find-X.md` → experiment `experiments/X/` (kebab-case → snake_case, drop the `find-` prefix).
+This is the source runbook — it captures the human-runnable version of the workflow. It is not registered as a native agent.
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ This is the source runbook — it captures the human-runnable version of the wor
 The voter file lives at `goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq`. Three rules that bite people every time:
 
 1. `Voters_Active = 'A'` (string, not int)
-2. `hs_*` columns are CONTINUOUS 0-100 SCORES regardless of name suffix (`_yes`, `_treat`, `_oppose`, etc.). Threshold with `>= 50` (at or above the state median). Scores are within-state percentile ranks (mean ~50, SD ~29, verified on `int__l2_nationwide_uniform_w_haystaq` 2026-08-04, coverage re-verified 2026-08-14): a voter scoring 60 is more aligned than ~60% of voters in their state, one scoring 50 sits at the state median, and one scoring 35 ranks below ~65% of the state. A score is not a percentage, not an observed survey answer, and not a comparison across states (each state is ranked within itself). A low score is a lean away from the labeled stance relative to the state, not evidence of the opposite stance — negative classes often mix opponents with unsure respondents, so use the `_oppose`-style twin where one exists. A district average near 50, or ~50% of voters clearing a `>= 50` threshold, means "typical for the state" — NOT a 50/50 opinion split and NOT absolute issue support. Report leans as deviation from the state average, never as "X% of voters support Y". Two exceptions: `hs_new_home_buyer`/`hs_any_home_buyer` are propensity models trained on actual 2024 buyers, not survey-stance ranks — they sit at a ~60 baseline in every state, the percentile reading and `>= 50`/`>= 70` thresholds do not apply, and leans read as deviation from 60 (a district average of 55 leans below the state; the experiment instruction excludes the pair from sentiment entirely); and ~51 columns exist only in the 12-state December 2025 delivery — they are null elsewhere, so an all-null or 0%-aligned result can mean no coverage in that state, not opposition. Separately, even covered columns carry nulls: voters registered after the vendor's spring snapshot are unscored everywhere, and Texas (~72% scored) and Utah (~82%) trail every other state (90%+) on the nationwide columns (those outside the 12-state December 2025 set; vendor-side) — read nulls as unscored voters, not errors or opposition.
+2. `hs_*` columns are CONTINUOUS 0-100 SCORES regardless of name suffix (`_yes`, `_treat`, `_oppose`, etc.). Threshold with `>= 50` (at or above the state median). Scores are within-state percentile ranks (mean ~50, SD ~29, verified on `int__l2_nationwide_uniform_w_haystaq` 2026-08-04, coverage re-verified 2026-08-14): a voter scoring 60 is more aligned than ~60% of voters in their state, one scoring 50 sits at the state median, and one scoring 35 ranks below ~65% of the state. A score is not a percentage, not an observed survey answer, and not a comparison across states (each state is ranked within itself). A low score is a lean away from the labeled stance relative to the state, not evidence of the opposite stance — negative classes often mix opponents with unsure respondents, so use the `_oppose`-style twin where one exists. A district average near 50, or ~50% of voters clearing a `>= 50` threshold, means "typical for the state" — NOT a 50/50 opinion split and NOT absolute issue support. Report leans as deviation from the state average, never as "X% of voters support Y". Two exceptions: `hs_new_home_buyer`/`hs_any_home_buyer` are propensity models trained on actual 2024 buyers, not survey-stance ranks — they sit at a ~60 baseline in every state, the percentile reading and `>= 50`/`>= 70` thresholds do not apply, and leans read as deviation from 60 (a district average of 55 leans below the state; the workflow excludes the pair from sentiment entirely); and ~51 columns exist only in the 12-state December 2025 delivery — they are null elsewhere, so an all-null or 0%-aligned result can mean no coverage in that state, not opposition. Separately, even covered columns carry nulls: voters registered after the vendor's spring snapshot are unscored everywhere, and Texas (~72% scored) and Utah (~82%) trail every other state (90%+) on the nationwide columns (those outside the 12-state December 2025 set; vendor-side) — read nulls as unscored voters, not errors or opposition.
 3. The L2 district column is the VALUE of `PARAMS.l2DistrictType` (e.g. `City_Ward`), and the value to match is `PARAMS.l2DistrictName` (e.g. `FAYETTEVILLE CITY WARD 2`). Confirm the district exists in the canonical election-api table before you query — guessed names match zero rows and you measure the whole city by accident.
 
 ## Steps
@@ -134,7 +134,7 @@ Pick the most credible / recent URL per issue. Capture: source name, URL, publis
 
 ### 6. Assemble the output
 
-Format as Markdown for human consumption (the experiment version produces JSON):
+Format as Markdown for human consumption (the native agent version produces JSON):
 
 ```
 # District Issue Pulse — <DISTRICT_NAME>
@@ -159,18 +159,3 @@ That's the runbook output. Done.
 | Total active voters way too high (e.g. whole city) | District name doesn't exist; the WHERE clause matched 0 rows | Re-do step 1 — verify the L2 district name actually exists |
 | `Voters_Active = 1` returns 0 rows | `Voters_Active` is a STRING (`'A'`) | Use `Voters_Active = 'A'` |
 | Databricks query "syntax error" on `COUNT(*) FILTER` | Postgres syntax, not Databricks | Use `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` |
-
-## Promote to a self-service experiment
-
-This runbook is a one-off — you run it manually from your shell. Candidates can't run it themselves.
-
-To make it a self-service experiment available in the dashboard (gp-webapp AI Insights tab), follow `books/develop-pmf-experiment.md`. The naming convention is:
-
-- This runbook: `find-district-issue-pulse.md`
-- The PMF experiment: `experiments/district_issue_pulse/` (drop `find-` prefix, kebab → snake)
-
-The translation effectively encodes everything in this runbook into:
-- `manifest.json` — schema for the JSON artifact + scope (allowed Databricks tables)
-- `instruction.md` — the same steps as above, but written for the agent (with the tool quirks called out as CRITICAL RULES)
-
-See `experiments/CLAUDE.md` for the runbook → experiment translation pattern.

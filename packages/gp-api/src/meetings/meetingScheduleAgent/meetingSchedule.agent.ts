@@ -9,7 +9,7 @@ import {
   MeetingScheduleOutputSchema,
 } from './meetingSchedule.schema'
 
-// The meeting_schedule experiment on gp-api's own agents. The manifest's model
+// The meeting_schedule agent on gp-api's runtime. The original model
 // is "sonnet" with thinking off.
 export const meetingScheduleAgent = defineAgent({
   input: MeetingScheduleInputSchema,

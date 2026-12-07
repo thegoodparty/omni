@@ -1,7 +1,7 @@
 # communityIssues
 
 Serve-side community-issues feature. Ingests a ranked list of civic issues
-from an AI experiment run, surfaces them to elected officials, and lets them
+from an background agent, surfaces them to elected officials, and lets them
 prioritize issues into their elected-office priority list.
 
 This module is the consolidation of two earlier ones: the dead campaign-side
@@ -16,15 +16,15 @@ renamed onto this clean name once the dead module was removed.
 | `communityIssues.module.ts`                    | NestJS module; exports nothing (consumers import the module)   |
 | `controllers/communityIssues.controller.ts`    | HTTP routes under `/v1/community-issues`                       |
 | `schemas/communityIssues.schema.ts`            | Zod DTOs and response schemas                                  |
-| `services/communityIssue.service.ts`           | Root service; handles `onExperimentRunCompleted`               |
+| `services/communityIssue.service.ts`           | Root service; owns the artifacts' persist path (`onArtifact`)    |
 | `services/communityIssueUpsert.service.ts`     | Upsert logic for artifact rows                                 |
 | `services/communityIssueRead.service.ts`       | Read queries (list, detail)                                    |
 | `services/communityIssuePrioritize.service.ts` | Prioritize / de-prioritize an issue                            |
-| `services/communityIssueDispatch.service.ts`   | Dispatch AI experiment runs per org slug (cohort + self-serve) |
+| `services/communityIssueDispatch.service.ts`   | Dispatch AI agent runs per org slug (cohort + self-serve)       |
 | `services/communityIssueSeed.service.ts`       | Preview/dev-only deterministic seeding for e2e tests           |
 | `services/communityIssueStarter.service.ts`    | Quick starter top list for Serve onboarding (Gemini + search)  |
 | `communityIssueBucketing.ts`                   | FNV-1a bucket assignment (deterministic slug → list)           |
-| `communityIssueArtifact.validation.ts`         | Zod validation for S3 artifact JSON                            |
+| `communityIssueArtifact.validation.ts`         | Zod validation for the published issue artifact                            |
 | `trendingIssuesAgent/`                         | `trending_issues` on gp-api's own agents (see below)           |
 | `topCommunityIssuesAgent/`                     | `top_community_issues` on gp-api's own agents (see below)      |
 
@@ -49,21 +49,21 @@ Related fields on other models:
 
 All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
-- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both experiment types for
+- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both agents for
   a list of org slugs (`dispatchForCohort`). Ops/cohort path.
-- `POST /self-dispatch` — authenticated user; dispatches a single experiment
+- `POST /self-dispatch` — authenticated user; dispatches one agent
   type (`{ type }`) for the caller's own elected-office org
   (`dispatchSelfServe`). Staff-only: rejects with `403` unless the caller's
   email ends with `@goodparty.org`. Same in-flight gating as the cohort path. Backs the staff-only buttons on the Serve Community Issues page.
 - `POST /seed` — `@UseElectedOffice()`; deterministic test seeding for the
   caller's own org. Persists issues through the real `upsertFromArtifact` path
-  (one COMPLETED `ExperimentRun` + artifact per list) plus optional related
+  (one COMPLETED `AgentRun` + artifact per list) plus optional related
   `MeetingBriefing` links — no S3 / SQS / agent run. **Disabled on qa/prod**
   (`OTEL_SERVICE_ENVIRONMENT`), so it's reachable only on local/test/preview/dev.
   Exists for the gp-webapp Community Issues e2e suite, which runs against the
   per-PR preview stack (and dev post-merge).
 - `POST /dispatch-if-needed` — any authenticated user; self-serve landing
-  catch-up (`dispatchIfNeeded`). Dispatches both experiment types for the
+  catch-up (`dispatchIfNeeded`). Dispatches both agents for the
   caller's own org if not already in flight, skipping the
   inactivity gate (landing already proves activity) but applying a freshness
   gate: a list whose last completed run is within `INACTIVITY_THRESHOLD_DAYS`
@@ -112,51 +112,40 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   context and skips; with the flag on, this is the dispatch that actually
   fires for those users.
 
-## Both lists on gp-api's agents
+## Both lists run in gp-api
 
-`trending_issues` and `top_community_issues` each run on either engine;
-`AGENTS_ON_GP_API` (a comma-separated list of the two ids) picks gp-api's own
-agents (`src/agents/AGENTS.md`) per type, and a type left out stays on the PMF
-Engine. `trending_issues` is on in dev and prod; `top_community_issues` is on in
-dev only. `startRun` in the dispatch service is the
-one dispatch fork: on gp-api's agents the run is an `AgentRun` with
-`agentName` set to the type, on the PMF Engine an `ExperimentRun` with that
-`experimentType`. Every gate and reader picks its table by
-that same switch, because a gate that queried the other engine's table would
-see nothing and let the type dispatch again: the signup check, the in-flight
-check and the freshness check in `communityIssueDispatch.service.ts`, and the
-refresh status in `communityIssueRead.service.ts`. The
-`topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day
-one go through the same `startRun`, so both schedules work on either engine.
+`trending_issues` and `top_community_issues` are each an `AgentRun` with
+`agentName` set to the type (`src/agents/AGENTS.md`). `startRun` in the dispatch
+service is the one dispatch path. Signup and in-flight gates check native work;
+landing freshness and the refresh status also read native runs. The
+`topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day one go
+through the same `startRun`.
 
-While both engines hold history, the `AgentRun` branch has one cutover
-fallback: an org whose type last ran on the PMF Engine has no
-`AgentRun` yet, so it is judged by its own `CommunityIssue` rows instead — the
-newest `updatedAt` among its non-archived rows on that type's list that an
-ingest wrote (`lastRefreshedRunId` set, so onboarding's starter rows do not
-count as a refresh; every ingest stamps
+`OrganizationLegacyAgentCoverage` preserves signup completion separately for
+`top_community_issues` and `trending_issues`, including completions with no
+result rows. Until the deploy snapshot is verified, signup still checks the
+legacy run history under the same org/type advisory lock. A completion blocks
+a same-office retry. This read is signup-only; manual, landing and scheduled
+dispatch never use it.
+
+A separate fallback survives for orgs whose list was last refreshed before the
+migration: an org with no `AgentRun` for a type is judged by its own
+`CommunityIssue` rows instead — the newest `updatedAt` among its non-archived
+rows on that type's list that an ingest wrote (`lastRefreshedRunId` set, so
+onboarding's starter rows do not count as a refresh; every ingest stamps
 `lastRefreshedRunId` on every row it keeps, which bumps `updatedAt`, unchanged
-ones included). Without it, the first day after the switch re-dispatches every
-active org on landing (the freshness gate finds no completion) and the read path
-reports `running` with `lastCompletedAt: null`, which the webapp banner polls
-forever. An org with no trending rows at all has no completion either way, so
-landing starts its first run as it always did. Once an `AgentRun` exists it wins
-and the rows stop mattering. The fallback measures what the user actually sees
-and never reads the old engine's table, so it is deleted at teardown. The
-in-flight check stays `AgentRun`-only: a run the PMF Engine started just before
-the deploy is invisible there, so one org can get a duplicate run, and that is
-accepted.
+ones included). Without it the freshness gate would find no completion for those
+orgs and re-dispatch every one of them, and the read path would report `running`
+with `lastCompletedAt: null`, which the webapp banner polls forever. This
+freshness fallback has no evidence when there are no issue rows. Once an
+`AgentRun` exists it wins and the rows stop mattering. The
+fallback measures what the user actually sees, so it is deleted with the
+`experiment_run` drop.
 
-- `trendingIssues.prompt.ts` started as the experiment's `instruction.md` with
-  the runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `checkLink`, `fetchPage`, `submitOutput`) and now leads it: the universal
-  judge's sweeps showed this engine grounding claims in unread snippets,
-  trusting snippet dates and padding detail sections, so the copy here requires
-  a `fetchPage` for every cited source, takes `article_date` only from the
-  page's own `published` date, keeps a detail section to what a cited excerpt
-  states, and names the source layers a quiet district's reason fields report
-  missing. While the switch exists, the two copies differ by design; the PMF
-  Engine's copy is what the base arm runs.
+- `trendingIssues.prompt.ts` requires a `fetchPage` for every cited source,
+  takes `article_date` only from the page's published date, and limits each
+  detail to what the cited excerpt supports. A quiet district's reason fields
+  name the source layers that were missing.
 - The office-exists gate is the one rule the judge cost twice, in both
   directions. It first read a seat missing under its own word as a real office
   (filing Hartford city news under a county commission abolished in 1960), so
@@ -167,20 +156,18 @@ accepted.
   by it in a namesake city is how the same rule produced three Fayetteville,
   **Arkansas** issues against a `state: 'NC'` run. Reach for this rule before
   changing either half.
-- `trendingIssues.schema.ts` is the manifest's schemas. The model does not
+- `trendingIssues.schema.ts` is the agent's schema. The model does not
   write `organization_slug` or `generated_for_run_id`; `trendingIssuesArtifact`
-  adds them, so `onArtifact` hands `ingestAgentArtifact` the same artifact
-  the PMF Engine publishes, and the same validation and upsert run.
+  adds them, so `onArtifact` hands `ingestAgentArtifact` the artifact shape the
+  product renders, and the same validation and upsert run.
 - `ingestAgentArtifact` skips a run that already stamped issues, because
   `onArtifact` can run twice for one run.
 
 ### top_community_issues
 
-- `topCommunityIssues.prompt.ts` is the experiment's `instruction.md` with the
-  runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `fetchPage`, `checkLink`, `get_district_issue_signals`, `submitOutput`). Like
-  trending's copy it requires a `fetchPage` for every cited source and takes
-  `article_date` off the page, and it carries trending's office-exists gate.
+- `topCommunityIssues.prompt.ts` requires a `fetchPage` for every cited source,
+  takes `article_date` off the page, and uses the same office-exists gate as
+  `trending_issues`.
 - The fixed `get_district_issue_signals` read covers the run organization's
   authorized district. It returns covered aggregate topic metrics, not raw
   scores or model-written SQL. Missing scope does not fall back to the state;
@@ -240,7 +227,7 @@ existing unconditional-dispatch behavior. The cron's per-org
 `communityIssueDispatch` job (`dispatchScheduled`) is the only caller that passes `skipActivityGate: false` — if the user hasn't
 opened the product in `INACTIVITY_THRESHOLD_DAYS` (30), it fires
 `Community Issues - Top Issues Dispatch Skipped` or `Community Issues -
-Trending Issues Dispatch Skipped` (per experiment type, feeds a HubSpot
+Trending Issues Dispatch Skipped` (per list, feeds a HubSpot
 re-engagement email) instead of dispatching. `dispatchIfNeeded` passes
 `skipActivityGate: true`
 explicitly. The gate itself (`isInactiveUser`, `INACTIVITY_THRESHOLD_DAYS`)
@@ -250,19 +237,16 @@ comparison, just wired through different dispatch flows.
 
 ## Where a real run works
 
-A real run needs `AGENT_DISPATCH_QUEUE_NAME`, and its result returns on the
-env's shared agent-results queue (`src/agentExperiments/AGENTS.md`). The
-exception is a type named in `AGENTS_ON_GP_API`: it
-runs in gp-api's own `agentRun` worker, so it works anywhere gp-api has a
-real `ANTHROPIC_API_KEY`, locally included (`top_community_issues` also needs
-the `PEOPLE_DATABRICKS_*` identity for its lean query).
+A real run executes in gp-api's own agent worker, so it works anywhere
+gp-api has a real `ANTHROPIC_API_KEY`, locally included
+(`top_community_issues` also needs the `PEOPLE_DATABRICKS_*` identity for its
+lean query).
 
-- **Local:** no. Don't vend AWS credentials or point a laptop at
-  `agent-dispatch-dev.fifo`: dev gp-api consumes the result, finds no
-  matching run in its DB, and the local row stays `QUEUED`. Use
-  `POST /seed` for UI work.
-- **PR preview:** no. The queue is unset by design, so dispatch flips the row
-  to `FAILED`.
+- **Local:** yes, when the pg-boss worker is running and gp-api has an
+  `ANTHROPIC_API_KEY`. Use `POST /seed` for UI work that does not need a real
+  model run.
+- **PR preview:** manual dispatch works when the preview has an
+  `ANTHROPIC_API_KEY`; the automation gates are off.
 - **Dev:** yes, but only when triggered by hand. `MEETINGS_AUTOMATION_ENABLED`
   is `true` only in prod, and it gates only `onElectedOfficeCreated` and the
   crons. So a new dev office dispatches nothing. Use the staff buttons on the

@@ -1,5 +1,9 @@
 import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  deployBackfillName,
+  runDeployBackfills,
+} from '@/deployBackfills/runDeployBackfills'
 import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { runMeetingScheduleBackfill } from './meetingScheduleBackfill'
@@ -64,6 +68,79 @@ beforeEach(async () => {
     data: { userId: service.user.id, organizationSlug },
   })
   electedOfficeId = office.id
+})
+
+describe('strict schedule backfill', () => {
+  const compatibilityTag = 'a'.repeat(40)
+  const runtimeTag = 'b'.repeat(40)
+  const strictMarker = deployBackfillName(runtimeTag, 'strict')
+
+  beforeEach(async () => {
+    await service.prisma.deployBackfill.create({
+      data: { name: deployBackfillName(compatibilityTag, 'compat') },
+    })
+  })
+
+  const run = (read: Parameters<typeof runDeployBackfills>[0]['read']) =>
+    runDeployBackfills({
+      prisma: service.prisma,
+      read,
+      readInboxAttributes: async () => ({
+        ApproximateNumberOfMessages: '0',
+        ApproximateNumberOfMessagesNotVisible: '0',
+        ApproximateNumberOfMessagesDelayed: '0',
+      }),
+      lock: { acquire: vi.fn(), release: vi.fn() },
+      migrate: vi.fn(),
+      imageTag: runtimeTag,
+      previousImageTag: compatibilityTag,
+      requireComplete: true,
+    })
+
+  it('copies a legacy schedule with plain and ordinal monthly weekdays', async () => {
+    const artifact = { ...found, rrule: 'FREQ=MONTHLY;BYDAY=TU,3TH' }
+    const pmfRun = await seedPmf('2026-12-04', 'schedule.json')
+    const read = vi.fn().mockResolvedValue(JSON.stringify(artifact))
+
+    await run(read)
+
+    expect(read).toHaveBeenCalledWith(bucket, 'schedule.json')
+    await expect(
+      service.prisma.meetingSchedule.findUniqueOrThrow({
+        where: { electedOfficeId },
+      }),
+    ).resolves.toMatchObject({
+      artifact,
+      sourceRunId: pmfRun.runId,
+      sourceRunCreatedAt: pmfRun.createdAt,
+    })
+    await expect(
+      service.prisma.deployBackfill.findUniqueOrThrow({
+        where: { name: strictMarker },
+      }),
+    ).resolves.toMatchObject({ name: strictMarker })
+  })
+
+  it.each(['FREQ=MONTHLY;BYDAY=TU,0TH', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30'])(
+    'stops the rollout for an unusable rule: %s',
+    async (rrule) => {
+      await seedPmf('2026-12-04', 'schedule.json')
+      const read = vi
+        .fn()
+        .mockResolvedValue(JSON.stringify({ ...found, rrule }))
+
+      await expect(run(read)).rejects.toThrow(
+        'the rollout stops so no office loses its schedule',
+      )
+
+      await expect(service.prisma.meetingSchedule.count()).resolves.toBe(0)
+      await expect(
+        service.prisma.deployBackfill.findUnique({
+          where: { name: strictMarker },
+        }),
+      ).resolves.toBeNull()
+    },
+  )
 })
 
 describe('runMeetingScheduleBackfill', () => {

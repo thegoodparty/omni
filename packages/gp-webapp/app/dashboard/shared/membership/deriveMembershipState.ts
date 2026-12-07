@@ -93,9 +93,23 @@ export interface PlanState {
   // The $10/month Stripe subscription: never offered a plan purchase. Matches
   // gp-api's onLiveSubscription, so a legacy subscriber counts too.
   onSubscription: boolean
+  // The one-time plan counterpart, mirroring holdsOneTimePlan in gp-api's
+  // planState.util: a plan that has not run out. Any subscription-shaped detail
+  // left on such a campaign describes a subscription that no longer exists.
+  onOneTimePlan: boolean
   planEndsAt: Date | null
   creditCents: number
 }
+
+// Mirrors holdsOneTimePlan in gp-api's planState.util: the plan is one-time and
+// still running.
+const holdsOneTimePlan = (campaign: Campaign | null | undefined): boolean =>
+  Boolean(
+    campaign &&
+    campaign.planPricingModel === 'one_time' &&
+    !campaign.planEndedAt &&
+    campaign.plan !== 'free',
+  )
 
 // Mirrors onLiveSubscription in gp-api's campaignPlanPurchase.service, which
 // refuses a plan purchase on these campaigns: a one-time plan outranks a stray
@@ -104,11 +118,7 @@ export interface PlanState {
 // subscription id.
 const onLiveSubscription = (campaign: Campaign | null | undefined): boolean => {
   if (!campaign) return false
-  if (
-    campaign.planPricingModel === 'one_time' &&
-    !campaign.planEndedAt &&
-    campaign.plan !== 'free'
-  ) {
+  if (holdsOneTimePlan(campaign)) {
     return false
   }
   if (campaign.planPricingModel === 'subscription' && !campaign.planEndedAt) {
@@ -135,6 +145,7 @@ export const usePlan = (): PlanState => {
     heldPlan: campaign?.planEndedAt ? 'free' : (campaign?.plan ?? 'free'),
     isPaid: plan !== 'free',
     onSubscription: onLiveSubscription(campaign),
+    onOneTimePlan: holdsOneTimePlan(campaign),
     planEndsAt: campaign?.planEndsAt ? new Date(campaign.planEndsAt) : null,
     creditCents: campaign?.outreachCreditCents ?? 0,
   }

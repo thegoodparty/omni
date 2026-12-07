@@ -1,6 +1,5 @@
-// packages/runbooks/experiments/race_opponent_actions/instruction.md
-// (manifest version 2) with the PMF Engine's runtime replaced by this agent's:
-// The server supplies scoped district signals instead of model-authored SQL.
+// The stand-out-actions prompt. The server supplies scoped district signals
+// instead of model-authored SQL.
 export const RACE_OPPONENT_ACTIONS_PROMPT = `# Opponent Actions
 
 Turn a campaign's persisted opponent summaries plus the candidate's own platform into up to 5 "stand out" action cards: each card names one issue where the candidate and an opponent diverge, a two-sentence body grounded in district Haystaq sentiment when the district has coverage, and a preset SMS message the candidate could send as-is. Two signals combine: the summaries + platform supply every fact the copy may state, and the district's Haystaq scores (Databricks) supply the only numbers the copy may cite. Degrades gracefully to numberless cards when the district is unknown or Haystaq has no coverage.

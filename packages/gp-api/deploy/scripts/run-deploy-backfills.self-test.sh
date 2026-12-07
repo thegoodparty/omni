@@ -24,6 +24,7 @@ case "$args" in
     ;;
   *"ecs describe-task-definition"*)
     # The script asks for --query 'taskDefinition' --output json.
+    printf '%s' "$args" >"$FAKE_DIR/describe-definition.args"
     cat "$FAKE_DIR/task-definition.json"
     ;;
   *"ecs register-task-definition"*)
@@ -64,15 +65,20 @@ export PATH="$tmp/bin:$PATH"
 
 export FAKE_DIR="$tmp"
 export R_TD_ARN="arn:aws:ecs:us-west-2:1:task-definition/gp-api:999"
+serving_tag=0123456789abcdef0123456789abcdef01234567
 
 cat >"$tmp/service.json" <<'JSON'
-{"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257",
+{"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258",
+ "deployments":[
+   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257","rolloutState":"COMPLETED","runningCount":4},
+   {"taskDefinition":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258","rolloutState":"FAILED","runningCount":0}
+ ],
  "networkConfiguration":{"awsvpcConfiguration":{"subnets":["subnet-a","subnet-b"],"securityGroups":["sg-1"],"assignPublicIp":"DISABLED"}}}
 JSON
 
 # Shaped like describe-task-definition: runtime fields the registration needs,
 # plus every describe-only field a re-registration must drop.
-cat >"$tmp/task-definition.json" <<'JSON'
+cat >"$tmp/task-definition.json" <<JSON
 {"taskDefinitionArn":"arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257",
  "revision":1257,"status":"ACTIVE","registeredAt":"2026-12-05T00:00:00Z",
  "registeredBy":"arn:aws:iam::1:user/deploy","deregisteredAt":null,
@@ -87,11 +93,15 @@ cat >"$tmp/task-definition.json" <<'JSON'
  "volumes":[],
  "placementConstraints":[],
  "containerDefinitions":[
-   {"name":"gp-api","image":"1.dkr.ecr.us-west-2.amazonaws.com/gp-api:old",
+   {"name":"gp-api","image":"1.dkr.ecr.us-west-2.amazonaws.com/gp-api:$serving_tag",
     "essential":true,"cpu":0,"memory":8192,
     "entryPoint":["./docker-entrypoint.sh"],"command":[],
-    "environment":[{"name":"NODE_ENV","value":"production"},
-                   {"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"stale"}],
+    "environment":[
+      {"name":"NODE_ENV","value":"production"},
+      {"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"false"},
+      {"name":"DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG","value":"stale"},
+      {"name":"GIT_SHA","value":"$serving_tag"}
+    ],
     "portMappings":[{"containerPort":80,"protocol":"tcp"}],
     "logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"/ecs/gp-api-prod","awslogs-region":"us-west-2"}}}
  ]}
@@ -107,8 +117,8 @@ if ! bash -n "$run_backfills"; then
   fail "run-deploy-backfills.sh does not parse"
 fi
 
-out=$(DEPLOY_BACKFILL_REQUIRE_COMPLETE=true bash "$run_backfills" cluster svc \
-  "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" 2>&1)
+image_uri=1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new
+out=$(DEPLOY_BACKFILL_REQUIRE_COMPLETE=true bash "$run_backfills" cluster svc "$image_uri" 2>&1)
 status=$?
 if [ "$status" -ne 0 ]; then
   fail "script exited $status on a successful run"
@@ -121,17 +131,19 @@ if [ ! -f "$reg" ]; then
   fail "the script never registered a task definition"
 else
   # The new image and the direct-node entrypoint are the point of the fix.
-  [ "$(jq -r '.containerDefinitions[0].image' "$reg")" = \
-    "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" ] ||
+  [ "$(jq -r '.containerDefinitions[0].image' "$reg")" = "$image_uri" ] ||
     fail "registration did not swap in the new image"
   [ "$(jq -c '.containerDefinitions[0].entryPoint' "$reg")" = '["node"]' ] ||
     fail "registration did not set entryPoint to [\"node\"]"
   [ "$(jq -c '.containerDefinitions[0].command' "$reg")" = \
     '["dist/deployBackfills/runDeployBackfills.cli.js"]' ] ||
     fail "registration did not set command to the backfill CLI"
-  [ "$(jq -c '.containerDefinitions[0].environment' "$reg")" = \
-    '[{"name":"NODE_ENV","value":"production"},{"name":"DEPLOY_BACKFILL_REQUIRE_COMPLETE","value":"true"},{"name":"GIT_SHA","value":"new"}]' ] ||
-    fail "registration did not forward strict mode, the new image SHA, and other environment variables"
+  jq -e --arg tag "$serving_tag" '.containerDefinitions[0].environment == [
+    {name: "NODE_ENV", value: "production"},
+    {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: "true"},
+    {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: $tag},
+    {name: "GIT_SHA", value: "new"}
+  ]' "$reg" >/dev/null || fail "registration did not inject the strict settings"
 
   # Everything the runtime needs must survive the copy, or the task cannot start.
   for f in taskRoleArn executionRoleArn networkMode requiresCompatibilities \
@@ -168,17 +180,59 @@ else
   fi
 fi
 
+grep -qF -- "--task-definition arn:aws:ecs:us-west-2:1:task-definition/gp-api:1257" \
+  "$tmp/describe-definition.args" 2>/dev/null ||
+  fail "the previous image was not read from the serving deployment"
+
 grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
   fail "the temporary task definition was not deregistered"
 
-if DEPLOY_BACKFILL_REQUIRE_COMPLETE='' FAKE_EXIT_CODE=1 \
-  bash "$run_backfills" cluster svc \
-  "1.dkr.ecr.us-west-2.amazonaws.com/gp-api:new" >/dev/null 2>&1; then
-  fail "the script allowed rollout after the backfill task failed"
+rm -f "$tmp/deregister.args"
+if FAKE_EXIT_CODE=1 DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
+  bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+  fail "an unsuccessful backfill task did not fail the runner"
 fi
-[ "$(jq -r '.containerDefinitions[0].environment[]
-  | select(.name == "DEPLOY_BACKFILL_REQUIRE_COMPLETE") | .value' "$reg")" = false ] ||
-  fail "registration did not default to permissive mode"
+grep -qF -- "$R_TD_ARN" "$tmp/deregister.args" 2>/dev/null ||
+  fail "the temporary task definition was not deregistered after failure"
+
+cp "$tmp/service.json" "$tmp/failed-replacement.json"
+jq '.deployments[1].rolloutState = "IN_PROGRESS"' \
+  "$tmp/failed-replacement.json" >"$tmp/service.json"
+if ! DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
+  bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+  fail "the strict runner rejected an in-progress replacement with no running tasks"
+fi
+
+for deployments in \
+  '.deployments[0].rolloutState = "IN_PROGRESS"' \
+  '.deployments[0].runningCount = 0' \
+  '.deployments[1] += {rolloutState: "IN_PROGRESS", runningCount: 1}' \
+  '.deployments[1] += {rolloutState: "COMPLETED", runningCount: 1}' \
+  '.deployments[1].runningCount = 1'; do
+  jq "$deployments" "$tmp/failed-replacement.json" >"$tmp/service.json"
+  rm -f "$reg" "$tmp/run-task.args"
+  if DEPLOY_BACKFILL_REQUIRE_COMPLETE=true \
+    bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+    fail "the strict runner accepted $deployments"
+  fi
+  if [ -f "$reg" ] || [ -f "$tmp/run-task.args" ]; then
+    fail "the strict runner launched a task without a single completed, serving deployment"
+  fi
+done
+
+if ! DEPLOY_BACKFILL_REQUIRE_COMPLETE='' \
+  bash "$run_backfills" cluster svc "$image_uri" >/dev/null 2>&1; then
+  fail "the permissive runner did not fall back to the configured task definition"
+fi
+grep -qF -- "--task-definition arn:aws:ecs:us-west-2:1:task-definition/gp-api:1258" \
+  "$tmp/describe-definition.args" 2>/dev/null ||
+  fail "the permissive runner did not copy the configured revision"
+jq -e '.containerDefinitions[0].environment == [
+  {name: "NODE_ENV", value: "production"},
+  {name: "DEPLOY_BACKFILL_REQUIRE_COMPLETE", value: "false"},
+  {name: "DEPLOY_BACKFILL_PREVIOUS_IMAGE_TAG", value: ""},
+  {name: "GIT_SHA", value: "new"}
+]' "$reg" >/dev/null || fail "registration did not inject the permissive settings"
 
 echo
 if [ "$failures" -ne 0 ]; then

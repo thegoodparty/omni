@@ -1,16 +1,9 @@
-import { ExperimentRunStatus } from '../../generated/prisma'
-import { describe, expect, it, vi } from 'vitest'
+import { AgentRunStatus, Prisma } from '../../generated/prisma'
+import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { MeetingBriefingsService } from './meetingBriefings.service'
 
 const service = useTestService()
-
-const mockS3 = (responses: Record<string, string | undefined>) => {
-  vi.spyOn(service.app.get(S3Service), 'getFile').mockImplementation(
-    async (_bucket, key) => responses[key],
-  )
-}
 
 const seedOrgAndElectedOffice = async (orgSlug: string) => {
   await service.prisma.organization.create({
@@ -21,23 +14,21 @@ const seedOrgAndElectedOffice = async (orgSlug: string) => {
   })
 }
 
-const seedBriefingRun = (
-  orgSlug: string,
-  artifactKey: string,
-  electedOfficeId: string,
-) =>
-  service.prisma.experimentRun.create({
+const seedBriefingRun = (orgSlug: string) =>
+  service.prisma.agentRun.create({
     data: {
       organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'briefing-bucket',
-      artifactKey,
-      params: { elected_office_id: electedOfficeId },
+      agentName: 'meeting_briefing',
+      status: AgentRunStatus.running,
+      manifest: {},
+      shapeHash: 'fixture',
+      input: { organizationSlug: orgSlug, meetingDate: '2026-07-15' },
     },
   })
 
-const baseArtifact = {
+type Item = Record<string, string>
+
+const baseArtifact: PrismaJson.MeetingBriefingArtifact = {
   briefing_status: 'briefing_ready',
   meeting_date: '2026-07-15',
   meeting_time: '19:00',
@@ -51,6 +42,22 @@ const baseArtifact = {
   items: [],
   sources: [],
   run_metadata: { run_decisions: [] },
+}
+
+const readyArtifact = (items: Item[]): PrismaJson.MeetingBriefingArtifact => ({
+  ...baseArtifact,
+  executive_summary: { lead_in: 'Items today.', items },
+})
+
+const publish = async (orgSlug: string, artifact: Prisma.InputJsonValue) => {
+  const run = await seedBriefingRun(orgSlug)
+  await service.app
+    .get(MeetingBriefingsService)
+    .onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      artifact as PrismaJson.MeetingBriefingArtifact,
+    )
+  return run
 }
 
 describe('briefingItemLinks: item link writing from stamped artifact', () => {
@@ -81,33 +88,21 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
         },
       })
 
-      const artifactKey = `bil-valid-${suffix}.json`
-      const run = await seedBriefingRun(orgSlug, artifactKey, eo.id)
-
-      mockS3({
-        [artifactKey]: JSON.stringify({
-          ...baseArtifact,
-          executive_summary: {
-            lead_in: 'Two items today.',
-            items: [
-              {
-                item_id: 'item_001',
-                overview: 'Road repairs.',
-                priority_id: priority.id,
-              },
-              {
-                item_id: 'item_002',
-                overview: 'Community issue.',
-                community_issue_id: feed.id,
-              },
-            ],
+      await publish(
+        orgSlug,
+        readyArtifact([
+          {
+            item_id: 'item_001',
+            overview: 'Road repairs.',
+            priority_id: priority.id,
           },
-        }),
-      })
-
-      await service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(run)
+          {
+            item_id: 'item_002',
+            overview: 'Community issue.',
+            community_issue_id: feed.id,
+          },
+        ]),
+      )
 
       const briefing = await service.prisma.meetingBriefing.findUnique({
         where: {
@@ -173,31 +168,21 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
       },
     })
 
-    const artifactKey = `bil-foreign-${suffix}.json`
-    const run = await seedBriefingRun(orgSlug, artifactKey, eo.id)
-
-    mockS3({
-      [artifactKey]: JSON.stringify({
-        ...baseArtifact,
-        executive_summary: {
-          lead_in: 'Two items.',
-          items: [
-            {
-              item_id: 'item_001',
-              overview: 'Foreign priority item.',
-              priority_id: foreignPriority.id,
-            },
-            {
-              item_id: 'item_002',
-              overview: 'Valid feed item.',
-              community_issue_id: validFeed.id,
-            },
-          ],
+    await publish(
+      orgSlug,
+      readyArtifact([
+        {
+          item_id: 'item_001',
+          overview: 'Foreign priority item.',
+          priority_id: foreignPriority.id,
         },
-      }),
-    })
-
-    await service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run)
+        {
+          item_id: 'item_002',
+          overview: 'Valid feed item.',
+          community_issue_id: validFeed.id,
+        },
+      ]),
+    )
 
     const briefing = await service.prisma.meetingBriefing.findUnique({
       where: {
@@ -245,29 +230,16 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
       },
     })
 
-    const artifactKey = `bil-regen-${suffix}.json`
-
-    // First run: item_001 stamped with priority
-    const run1 = await seedBriefingRun(orgSlug, artifactKey, eo.id)
-    mockS3({
-      [artifactKey]: JSON.stringify({
-        ...baseArtifact,
-        executive_summary: {
-          lead_in: 'First run.',
-          items: [
-            {
-              item_id: 'item_001',
-              overview: 'Old priority item.',
-              priority_id: priority.id,
-            },
-          ],
+    await publish(
+      orgSlug,
+      readyArtifact([
+        {
+          item_id: 'item_001',
+          overview: 'Old priority item.',
+          priority_id: priority.id,
         },
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(run1)
+      ]),
+    )
 
     const briefing = await service.prisma.meetingBriefing.findUnique({
       where: {
@@ -286,36 +258,16 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
     expect(linksAfterFirst).toHaveLength(1)
     expect(linksAfterFirst[0]?.briefingItemId).toBe('item_001')
 
-    // Second run: item_002 stamped with community_issue_id only
-    const run2 = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'briefing-bucket',
-        artifactKey,
-        params: { elected_office_id: eo.id },
-      },
-    })
-    mockS3({
-      [artifactKey]: JSON.stringify({
-        ...baseArtifact,
-        executive_summary: {
-          lead_in: 'Second run.',
-          items: [
-            {
-              item_id: 'item_002',
-              overview: 'New feed item.',
-              community_issue_id: newFeed.id,
-            },
-          ],
+    await publish(
+      orgSlug,
+      readyArtifact([
+        {
+          item_id: 'item_002',
+          overview: 'New feed item.',
+          community_issue_id: newFeed.id,
         },
-      }),
-    })
-
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(run2)
+      ]),
+    )
 
     const linksAfterSecond =
       await service.prisma.meetingBriefingItemLink.findMany({
@@ -338,27 +290,15 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
       const orgSlug = `bil-nolink-${suffix}`
       const eo = await seedOrgAndElectedOffice(orgSlug)
 
-      const artifactKey = `bil-nolink-${suffix}.json`
-      const run = await seedBriefingRun(orgSlug, artifactKey, eo.id)
-
-      mockS3({
-        [artifactKey]: JSON.stringify({
-          ...baseArtifact,
-          executive_summary: {
-            lead_in: 'One unstamped item.',
-            items: [
-              {
-                item_id: 'item_001',
-                overview: 'No link needed.',
-              },
-            ],
+      await publish(
+        orgSlug,
+        readyArtifact([
+          {
+            item_id: 'item_001',
+            overview: 'No link needed.',
           },
-        }),
-      })
-
-      await service.app
-        .get(MeetingBriefingsService)
-        .onExperimentRunCompleted(run)
+        ]),
+      )
 
       const briefing = await service.prisma.meetingBriefing.findUnique({
         where: {

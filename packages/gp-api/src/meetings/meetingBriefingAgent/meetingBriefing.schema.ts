@@ -42,8 +42,8 @@ export const MeetingBriefingInputSchema = z.object({
 })
 export type MeetingBriefingInput = z.infer<typeof MeetingBriefingInputSchema>
 
-// The deployed artifact contract, mechanically: the manifest's
-// output_schema is the JSON Schema every reader of a MeetingBriefing row
+// The deployed artifact contract, mechanically: the legacy
+// output schema is the JSON Schema every reader of a MeetingBriefing row
 // already takes, so the run is held to the same document rather than to a
 // second hand-written spelling of it. Zod's own converter supplies every
 // bound the schema states (ids, enums, lengths, item counts, date shapes);

@@ -42,7 +42,7 @@ describe('submitAgendaUrl', () => {
       submitBody = body
       return {
         status: 200,
-        data: { experimentRunId: 'run-1', status: 'processing' as const },
+        data: { runId: 'run-1', status: 'processing' as const },
       }
     })
 
@@ -51,7 +51,7 @@ describe('submitAgendaUrl', () => {
       'https://example.gov/packet.pdf',
     )
 
-    expect(result).toEqual({ experimentRunId: 'run-1', status: 'processing' })
+    expect(result).toEqual({ runId: 'run-1', status: 'processing' })
     expect(submitBody).toMatchObject({
       source: 'URL',
       sourceUrl: 'https://example.gov/packet.pdf',
@@ -71,7 +71,7 @@ describe('submitAgendaFile happy path', () => {
       submitBody = body
       return {
         status: 200,
-        data: { experimentRunId: 'run-7', status: 'processing' as const },
+        data: { runId: 'run-7', status: 'processing' as const },
       }
     })
     const putSpy = mockS3Put(200)
@@ -81,7 +81,7 @@ describe('submitAgendaFile happy path', () => {
       fakeFile('agenda.pdf', 'application/pdf', 4096),
     )
 
-    expect(result).toEqual({ experimentRunId: 'run-7', status: 'processing' })
+    expect(result).toEqual({ runId: 'run-7', status: 'processing' })
     expect(presignBody).toMatchObject({
       contentType: 'application/pdf',
       byteSize: 4096,
@@ -102,7 +102,7 @@ describe('submitAgendaFile happy path', () => {
     }))
     api.mock('POST /v1/meetings/:date/briefing/agenda', () => ({
       status: 200,
-      data: { experimentRunId: 'run-1', status: 'processing' as const },
+      data: { runId: 'run-1', status: 'processing' as const },
     }))
     const putSpy = mockS3Put(200)
 
@@ -143,7 +143,7 @@ describe('submitAgendaFile client-side validation', () => {
     }))
     api.mock('POST /v1/meetings/:date/briefing/agenda', () => ({
       status: 200,
-      data: { experimentRunId: 'run-1', status: 'processing' as const },
+      data: { runId: 'run-1', status: 'processing' as const },
     }))
     mockS3Put(200)
 

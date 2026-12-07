@@ -1,8 +1,6 @@
-// packages/runbooks/experiments/opposition_research/instruction.md
-// (manifest version 10) with the PMF Engine's runtime replaced by this agent's:
-// the input in the first message, webSearch/fetchPage/renderPage for the web,
-// and submitOutput in place of the file, the validator, the assembler and
-// TodoWrite. The assembler's mapping (party normalized to Nonpartisan in a
+// The opposition-research prompt: the input in the first message,
+// webSearch/fetchPage/renderPage for the web, and submitOutput for the
+// artifact. The mapping (party normalized to Nonpartisan in a
 // nonpartisan race, is_incumbent to a boolean or null, dedup by normalized
 // name) moves into the prompt, because gp-api publishes what the model submits.
 // The old copy forbade reading any page, because its only tool was WebSearch and

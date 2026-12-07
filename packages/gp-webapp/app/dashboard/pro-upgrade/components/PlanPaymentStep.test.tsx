@@ -106,6 +106,7 @@ const setup = ({
     heldPlan: held,
     isPaid: legacyPro || held !== 'free',
     onSubscription: false,
+    onOneTimePlan: false,
     planEndsAt: null,
     creditCents: 0,
   })

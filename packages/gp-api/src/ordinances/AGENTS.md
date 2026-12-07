@@ -32,9 +32,9 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt and `readCodePdf` |
-| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run; read a record's artifact (the TOC) from whichever store its provenance names |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances`: the definition, the prompt and `readCodePdf` |
+| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Every gate reads `AgentRun` |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from a run; read a record's artifact (the TOC) from the store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -57,23 +57,30 @@ and the offline eval corpus; the webapp shows no outcome/history UI — per
 the design, the quality report card is the only quality surface, so the
 `quality-iterations` endpoint currently has no webapp consumer).
 
-## Sourcing: one record, two engines (`find_existing_ordinances`)
+## Sourcing: one record, one writer (`find_existing_ordinances`)
 
-`OrdinanceCodeRecord` holds either engine's provenance: a nullable `agentRunId`
-beside the nullable `experimentRunId`, and nullable `artifactBucket`/`artifactKey`
-because a gp-api run keeps its output on the `AgentRun` row and publishes nothing
-to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
+`OrdinanceCodeRecord` carries a nullable `agentRunId`, and nullable
+`artifactBucket`/`artifactKey` on records that reference an S3 artifact. New runs
+keep output on the `AgentRun` row and publish nothing to S3
+(`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
 
-- **Readers ask the record which engine wrote it.** `readArtifactToc` reads the
-  TOC from S3 when the record has coordinates and from `AgentRun.artifact`
-  otherwise, so the chat tool's TOC read works across a flip and a revert.
-- **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
-  in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
-  `ExperimentRun` by org and agent name, which is what
-  [ADR-2026-11-25](../../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
-  requires: a one-table gate finds nothing after a revert and dispatches a
-  duplicate paid run.
-- **The agent is the instruction with this engine's runtime.** Input in the first
+- **Readers ask the record which store holds its artifact.** `readArtifactToc`
+  reads the TOC from S3 when the record has coordinates and from
+  `AgentRun.artifact` otherwise, so the chat tool's TOC read still serves a
+  record written before the retirement.
+- **Only native runs count as in flight.** `onElectedOfficeCreated` also treats a
+  persisted `OrdinanceCodeRecord` as completion, including a not-found result
+  or a record with no native run. Only the scheduled refresh uses the
+  record's age.
+- **Refresh eligibility counts terminal legacy sourcing attempts.** A failed
+  `find_existing_ordinances` run backs off for two days from its terminal
+  `updatedAt`. A completion counts as an attempt even when the never-regress
+  check did not advance the record; it shares the 60-day/14-day windows with
+  native completions. The deploy snapshot records the two most recent
+  terminal timestamps separately in `OrganizationLegacyAgentCoverage`, even
+  for organizations without a code record. The refresh still reads the
+  original run history until the snapshot is verified.
+- **The agent is the instruction with our runtime.** Input in the first
   message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
   `submitOutput` instead of the output file, no workspace. The access kit cannot
   be written here, so `code_capture` is always `{saved: false, files: []}`, the
@@ -114,9 +121,14 @@ to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
   again in the same run slices its parsed text instead of fetching it. The
   cache evicts the least recently used text at the byte limit and drops entries
   idle for 15 minutes. A retry on another task can fetch the document again.
-- **The guards did not move.** The advisory lock, the same-run replay no-op, the
-  older-run-wins guard (across both engines' links), never-regress and the
-  `verifiedAt` clamp live in `persistRecord`, reached from either engine.
+- **Ordering is by dispatch time.** The advisory lock, same-run replay check,
+  stale-result rejection, never-regress and `verifiedAt` clamp live in
+  `persistRecord`. It compares the incoming run to the record's
+  `source_run_created_at`. The `ordinance_code_record_source_run_created_at`
+  trigger stamps that timestamp when a provenance link is written during
+  mixed deploys, including for workers that do not write the column. Deleting
+  a linked run leaves the timestamp intact. Drop the trigger and its function
+  before dropping `experiment_run`; native writes already set the timestamp.
 
 ## Two state machines — do not conflate them
 

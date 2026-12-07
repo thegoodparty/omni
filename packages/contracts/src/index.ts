@@ -729,10 +729,6 @@ export {
   ComplianceStateOutputSchema,
   type ComplianceStateOutput,
 } from './campaigns/ComplianceStateOutput.schema'
-export {
-  ResubmitComplianceOutputSchema,
-  type ResubmitComplianceOutput,
-} from './campaigns/ResubmitCompliance.schema'
 
 export {
   SubmitToPeerlyPinDeliveryChannelsSchema,
@@ -770,6 +766,11 @@ export {
   UpdateFilingUrlOutputSchema,
   type UpdateFilingUrlOutput,
 } from './campaigns/UpdateFilingUrl.schema'
+
+export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
 
 export {
   RaceListItemSchema,
@@ -1731,6 +1732,13 @@ export {
   ResidentVoicesResponseSchema,
   type ResidentVoicesResponse,
 } from './residentVoices/ResidentVoices.schema'
+
+export {
+  ContactStatsBucketSchema,
+  type ContactStatsBucket,
+  ContactsStatsSchema,
+  type ContactsStats,
+} from './people/ContactsStats.schema'
 
 export {
   MAX_OVERLAP_SAVED_FILTER_SETS,

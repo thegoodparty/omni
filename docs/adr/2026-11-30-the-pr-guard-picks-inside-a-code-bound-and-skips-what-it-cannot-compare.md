@@ -13,7 +13,7 @@ scope:
   - packages/judge/src/pairwise.ts
   - packages/judge/src/reporter.ts
 supersedes: ['2026-11-21-the-pr-guard-runs-the-eval-inline.md']
-superseded_by: 2026-12-07-a-required-guard-blocks-only-on-worse.md
+superseded_by: 2026-12-05-the-pr-guard-checks-the-agent-registry.md
 ---
 
 # The PR guard picks inside a code bound and skips what it cannot compare

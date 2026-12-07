@@ -285,16 +285,12 @@ closes that at three layers:
   `packages/gp-api/src/campaigns/tcrCompliance/CLAUDE.md`. The frontend
   collection is the happy path; the gate is the invariant.
 
-## Same endpoints as the agent (carried from Phase 1)
+## Filing submission and kickoff
 
-The wizard's forms call the **same gp-api endpoints the `compliance_setup` agent uses
-through the broker** — there are no wizard-specific endpoints:
-
-- `PUT /websites/mine` — candidate profile (bio/about, policy priorities).
-- `POST /campaigns/tcr-compliance/agentic` — EIN + filing details submission (`createAgentic`).
-
-The gp-api side of this is documented in
-`packages/gp-api/src/campaigns/tcrCompliance/CLAUDE.md`. The key correctness contract:
+The wizard uses `PUT /websites/mine` for the candidate profile and
+`POST /campaigns/tcr-compliance/agentic` for EIN and filing details. The
+[compliance module](../../../../gp-api/src/campaigns/tcrCompliance/AGENTS.md)
+owns both filing state and agent kickoff. The key correctness contract:
 **filing-details submission no longer launches the agent.** Because data is now
 submitted before payment, dispatch was decoupled and moved to the
 `checkout.session.completed` webhook. Nothing client-side enforces that — it's entirely
