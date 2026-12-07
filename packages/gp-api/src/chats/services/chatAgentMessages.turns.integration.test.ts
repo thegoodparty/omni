@@ -1,3 +1,8 @@
+import {
+  BedrockClient,
+  GetInferenceProfileCommand,
+} from '@aws-sdk/client-bedrock'
+import { mockClient } from 'aws-sdk-client-mock'
 import axios from 'axios'
 import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
@@ -8,16 +13,25 @@ import {
   AgentMessageRole,
   AnnotationKind,
   AnnotationResourceType,
+  ChatAttachmentSource,
+  ChatAttachmentStatus,
   ChatMessageSegmentKind,
   ChatScope,
   PrioritySource,
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
+import { bedrockModelArns, bedrockProfileName } from '@/llm/bedrockInference'
+import {
+  bedrockEventStream,
+  scannedPdfFixture,
+} from '@/llm/services/inferenceWire.test-utils'
 import { LlmService } from '@/llm/services/llm.service'
 import { PEOPLE_TOOL_RECEIPT } from '@/llm/tools/peopleDataReceipt'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { useTestService } from '@/test-service'
+import { S3Service } from '@/vendors/aws/services/s3.service'
+import { z } from 'zod'
 
 const service = useTestService()
 
@@ -513,6 +527,266 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
         /(web|brave)_search/,
       )
       expect(get).toHaveBeenCalledTimes(isOrdinance ? 2 : 1)
+    },
+  )
+
+  it.for(Object.values(ChatScope))(
+    'keeps the Brave tool loop, attachments and SSE on native Bedrock in %s',
+    async (scope, { onTestFinished }) => {
+      const sonnet = 'claude-sonnet-4-6'
+      const profileArn =
+        'arn:aws:bedrock:us-west-2:000000000000:application-inference-profile/synthetic-sonnet'
+      const bedrock = mockClient(BedrockClient)
+      bedrock.on(GetInferenceProfileCommand).resolves({
+        inferenceProfileName: bedrockProfileName('chat', sonnet),
+        inferenceProfileArn: profileArn,
+        models: bedrockModelArns(sonnet).map((modelArn) => ({ modelArn })),
+        type: 'APPLICATION',
+        status: 'ACTIVE',
+      })
+      const peopleScope = vi
+        .spyOn(service.app.get(PeopleDataService), 'scope')
+        .mockResolvedValue(null)
+      const llm = service.app.get(LlmService)
+      const nativeStream = llm.streamChatCompletion.bind(llm)
+      const syntheticCap = vi
+        .spyOn(llm, 'streamChatCompletion')
+        .mockImplementation((args) =>
+          nativeStream({ ...args, maxOutputTokens: 8_192 }),
+        )
+      onTestFinished(() => {
+        bedrock.restore()
+        peopleScope.mockRestore()
+        syntheticCap.mockRestore()
+        vi.unstubAllEnvs()
+        vi.unstubAllGlobals()
+      })
+      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
+      vi.stubEnv('AI_INFERENCE_VALIDATION_ENABLED', 'true')
+      vi.stubEnv(
+        'BEDROCK_PRODUCT_VALIDATION_TARGETS',
+        JSON.stringify(['chat:claude-sonnet-4-6', 'chat:claude-opus-4-7']),
+      )
+      vi.stubEnv(
+        'BEDROCK_INFERENCE_PROFILE_ARNS',
+        JSON.stringify({
+          'chat:claude-sonnet-4-6': profileArn,
+          'chat:claude-opus-4-7': profileArn.replace('sonnet', 'opus'),
+        }),
+      )
+      vi.stubEnv('AWS_PROFILE', undefined)
+      vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key')
+      vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key')
+      vi.stubEnv('AWS_SESSION_TOKEN', 'test-task-session')
+      vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
+      const conversationId = await openSearchConversation(scope)
+      const query = 'Example City tree protections'
+      const url = 'https://example.org/trees'
+      const privateText = 'Synthetic private note, do not send to search.'
+      const docText = 'The pilot adds five trees.'
+      const attachment =
+        scope === COS
+          ? await service.prisma.chatAttachment.create({
+              data: {
+                conversationId,
+                ownerUserId: service.user.id,
+                source: ChatAttachmentSource.UPLOAD,
+                storageKey: 'synthetic-text',
+                fileName: 'public-plan.txt',
+                mimeType: 'text/plain',
+                sizeBytes: docText.length,
+                status: ChatAttachmentStatus.ready,
+                extractedText: docText,
+              },
+            })
+          : undefined
+      const pdf =
+        attachment &&
+        (await service.prisma.chatAttachment.create({
+          data: {
+            conversationId,
+            ownerUserId: service.user.id,
+            source: ChatAttachmentSource.UPLOAD,
+            storageKey: 'synthetic-scan',
+            fileName: 'scan.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: scannedPdfFixture.length,
+            status: ChatAttachmentStatus.ready,
+            createdAt: new Date('2027-01-01T00:00:00Z'),
+          },
+        }))
+      if (pdf) {
+        vi.stubEnv('CHAT_ATTACHMENTS_BUCKET', 'synthetic-chat-attachments')
+        const s3 = vi
+          .spyOn(service.app.get(S3Service), 'getFileBytes')
+          .mockResolvedValue(scannedPdfFixture)
+        onTestFinished(() => {
+          s3.mockRestore()
+        })
+      }
+      const search = vi.spyOn(axios, 'get').mockResolvedValue({
+        status: HttpStatus.OK,
+        data: JSON.stringify({
+          web: {
+            results: [{ url, title: 'Trees', description: 'Plant trees.' }],
+          },
+        }),
+      })
+      onTestFinished(() => {
+        search.mockRestore()
+      })
+      const toolName =
+        scope === ChatScope.ordinance_flow ? 'brave_search' : 'web_search'
+      const bodies: z.infer<ReturnType<typeof z.json>>[] = []
+      const answer = `See ${url} for public details.`
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const request = new Request(input, init)
+        expect(request.url).toBe(
+          `https://bedrock-runtime.us-west-2.amazonaws.com/model/${encodeURIComponent(profileArn)}/invoke-with-response-stream`,
+        )
+        expect(request.headers.get('authorization')).toMatch(
+          /^AWS4-HMAC-SHA256 /,
+        )
+        expect(request.headers.get('x-amz-security-token')).toBe(
+          'test-task-session',
+        )
+        bodies.push(z.json().parse(await request.json()))
+        const first = bodies.length === 1
+        const cited = bodies.length === 2 && attachment
+        return bedrockEventStream([
+          {
+            type: 'message_start',
+            message: {
+              id: `message-${bodies.length}`,
+              model: sonnet,
+              role: 'assistant',
+              type: 'message',
+              content: [],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: {
+                input_tokens: 20,
+                output_tokens: 0,
+                cache_read_input_tokens: 40,
+                cache_creation_input_tokens: 10,
+              },
+            },
+          },
+          {
+            type: 'content_block_start',
+            index: 0,
+            content_block: first
+              ? { type: 'tool_use', id: 'search-1', name: toolName, input: {} }
+              : { type: 'text', text: '' },
+          },
+          {
+            type: 'content_block_delta',
+            index: 0,
+            delta: first
+              ? {
+                  type: 'input_json_delta',
+                  partial_json: JSON.stringify({ query, count: 2 }),
+                }
+              : { type: 'text_delta', text: answer },
+          },
+          ...(cited
+            ? [
+                {
+                  type: 'content_block_delta',
+                  index: 0,
+                  delta: {
+                    type: 'citations_delta',
+                    citation: {
+                      type: 'char_location',
+                      cited_text: docText,
+                      document_index: 0,
+                      document_title: attachment.id,
+                      start_char_index: 0,
+                      end_char_index: docText.length,
+                    },
+                  },
+                },
+              ]
+            : []),
+          { type: 'content_block_stop', index: 0 },
+          {
+            type: 'message_delta',
+            delta: {
+              stop_reason: first ? 'tool_use' : 'end_turn',
+              stop_sequence: null,
+            },
+            usage: { output_tokens: 5 },
+          },
+          { type: 'message_stop' },
+        ])
+      })
+      vi.stubGlobal('fetch', fetch)
+      const path = `/v1/chats/${conversationId}`
+      const turn = await service.client.post(
+        `${path}/messages?scope=${scope}`,
+        { content: `Find a public source on street trees. ${privateText}` },
+        headers,
+      )
+      const sse = String(turn.data)
+      expect(sse).toContain('"type":"tool_input_start"')
+      expect(sse).toContain('"type":"tool_result"')
+      expect(sse).toContain('"type":"done"')
+      expect(sse).not.toContain('"type":"error"')
+      expect(bodies[0]).toMatchObject({
+        max_tokens: 8_192,
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name: toolName,
+            input_schema: expect.any(Object),
+          }),
+        ]),
+      })
+      expect(JSON.stringify(bodies[0])).toContain(
+        'Never include chat transcript',
+      )
+      expect(JSON.stringify(bodies[0])).toContain('cache_control')
+      expect(JSON.stringify(bodies[0])).not.toContain('web_search_20250305')
+      expect(JSON.stringify(bodies[1])).toContain(url)
+      expect(search).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(new URLSearchParams({ q: query }).toString()),
+        expect.any(Object),
+      )
+      expect(JSON.stringify(search.mock.calls)).not.toContain(privateText)
+      const rows = await service.prisma.agentMessage.findMany({
+        where: { conversationId },
+      })
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            inputTokens: 70,
+            outputTokens: 5,
+            model: sonnet,
+          }),
+        ]),
+      )
+      if (attachment && pdf) {
+        expect(JSON.stringify(bodies[0])).toContain(
+          scannedPdfFixture.toString('base64'),
+        )
+        expect(sse).toContain('"type":"citation"')
+        expect(sse).toContain('"charRange":[0,' + docText.length + ']')
+        const history = await service.client.get(
+          `${path}?scope=${scope}`,
+          headers,
+        )
+        expect(JSON.stringify(history.data)).toContain(docText)
+        expect(JSON.stringify(history.data)).toContain('"kind":"citation"')
+        await service.client.post(
+          `${path}/messages?scope=${scope}`,
+          { content: 'What did you say before?', attachmentIds: [] },
+          headers,
+        )
+        expect(JSON.stringify(bodies[2])).toContain(answer)
+        expect(JSON.stringify(bodies[2])).not.toContain(
+          scannedPdfFixture.toString('base64'),
+        )
+        expect(JSON.stringify(bodies[2])).not.toContain('search-1')
+      }
     },
   )
 

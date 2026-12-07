@@ -23,12 +23,21 @@ import retry from 'async-retry'
 import { z } from 'zod'
 import { PinoLogger } from 'nestjs-pino'
 import { peopleDataCallerSignal } from '@/peopleDb/query/peopleDataQuery'
+import type { ChatScope } from '@/generated/prisma'
 import {
   type LlmFunctionTool,
   type LlmMessage,
   type LlmToolChoice,
 } from '../types/llmMessages.types'
+import type { InferenceWorkload } from '../inferenceContext'
 import { agentTraceTracer, type AgentTraceIdentity } from './agentTrace'
+import {
+  bedrockMaxOutputTokens,
+  InferenceConfigurationError,
+  resolveAnthropicInference,
+  resolveInferenceModel,
+  useBedrockForProduct,
+} from './inferenceModels'
 import { toModelMessages } from './messageConversion'
 
 export { toModelMessages } from './messageConversion'
@@ -227,6 +236,7 @@ export interface LlmToolCallErrorEvent {
 }
 
 export interface LlmStreamOptions {
+  chatScope?: ChatScope
   messages: LlmMessage[]
   tools?: Record<string, LlmTool>
   models?: string[]
@@ -298,7 +308,7 @@ export const GENERATE_OBJECT_TOKEN = 'LLM_GENERATE_OBJECT_FN'
 export const ANTHROPIC_PROVIDER_FACTORY_TOKEN = 'LLM_ANTHROPIC_PROVIDER_FACTORY'
 
 export interface AnthropicProvider {
-  languageModel: (model: string) => LanguageModel
+  languageModel: (model: string, workload?: InferenceWorkload) => LanguageModel
 }
 
 export type AnthropicProviderFactory = (opts: {
@@ -310,7 +320,8 @@ export const defaultAnthropicProviderFactory: AnthropicProviderFactory = ({
 }) => {
   const provider = createAnthropic({ apiKey })
   return {
-    languageModel: (model: string) => provider(model),
+    languageModel: (model, workload = 'chat') =>
+      resolveAnthropicInference(model, workload, provider).model,
   }
 }
 
@@ -399,10 +410,6 @@ export class LlmService {
     return chain
   }
 
-  private resolveChatModel(model: string): LanguageModel {
-    return this.anthropicProvider.languageModel(model)
-  }
-
   async chatCompletion(
     options: LlmChatCompletionOptions,
   ): Promise<LlmCompletionResult> {
@@ -418,6 +425,7 @@ export class LlmService {
     } = options
 
     const models = this.prepareModelList(providedModels)
+    const bedrock = this.useBedrockForOneOff(models, messages)
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -426,6 +434,7 @@ export class LlmService {
       (currentModel) =>
         this.callChatCompletion({
           model: currentModel,
+          bedrock,
           messages,
           temperature,
           topP,
@@ -459,6 +468,9 @@ export class LlmService {
     } = options
 
     const models = this.prepareModelList(providedModels)
+    const bedrock =
+      !models.includes('claude-opus-4-7') &&
+      this.useBedrockForOneOff(models, messages)
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -467,6 +479,7 @@ export class LlmService {
       (currentModel) =>
         this.callJsonCompletion({
           model: currentModel,
+          bedrock,
           messages,
           schema,
           temperature,
@@ -508,6 +521,7 @@ export class LlmService {
     }
 
     const models = this.prepareModelList(providedModels)
+    const bedrock = this.useBedrockForOneOff(models, messages)
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -516,6 +530,7 @@ export class LlmService {
       (currentModel) =>
         this.callToolCompletion({
           model: currentModel,
+          bedrock,
           messages,
           tools,
           toolChoice,
@@ -534,15 +549,15 @@ export class LlmService {
   /**
    * Streams a chat completion as text deltas, with multi-step tool support.
    *
-   * Model fallback applies only at connect-time (synchronous errors from
-   * streamText). Once the result object is returned, errors during stream
-   * consumption propagate without switching models — you can't restart a
-   * partially-shipped response.
+   * Model fallback applies only before streamText returns: profile lookup
+   * and synchronous setup. Once the SDK owns the stream, errors propagate
+   * without switching models — you can't restart a partially-shipped response.
    */
   async streamChatCompletion(
     options: LlmStreamOptions,
   ): Promise<LlmStreamResult> {
     const {
+      chatScope,
       messages,
       tools,
       models: providedModels,
@@ -566,9 +581,14 @@ export class LlmService {
     const hasPrivatePeopleTools = Object.keys(tools ?? {}).some(
       isPrivatePeopleTool,
     )
+    const bedrock =
+      chatScope !== undefined &&
+      !hasPrivatePeopleTools &&
+      useBedrockForProduct('chat', models)
     const streamSignal = hasPrivatePeopleTools
       ? peopleDataCallerSignal(abortSignal)
       : abortSignal
+    const redactProviderErrors = hasPrivatePeopleTools || bedrock
     const toolSet = tools
       ? this.buildToolSet(
           tools,
@@ -599,9 +619,16 @@ export class LlmService {
       retries,
       'stream chat completion',
       (currentModel) =>
-        Promise.resolve(
+        this.modelOptions(
+          currentModel,
+          'chat',
+          bedrock,
+          maxOutputTokens,
+          userId,
+          streamSignal,
+        ).then((modelOptions) =>
           this.streamTextFn({
-            model: this.resolveChatModel(currentModel),
+            ...modelOptions,
             messages: modelMessages,
             // A turn still calling tools at the step cap would end on a
             // tool-call step and ship an empty assistant message. stopWhen
@@ -632,9 +659,9 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
-              if (hasPrivatePeopleTools && streamSignal?.aborted) return
+              if (redactProviderErrors && streamSignal?.aborted) return
               const status =
-                hasPrivatePeopleTools && isRecord(event.error)
+                redactProviderErrors && isRecord(event.error)
                   ? [event.error.status, event.error.statusCode].find(
                       (value) =>
                         typeof value === 'number' &&
@@ -643,7 +670,7 @@ export class LlmService {
                         value < 600,
                     )
                   : undefined
-              const error = hasPrivatePeopleTools
+              const error = redactProviderErrors
                 ? Object.assign(new Error('Model generation failed'), {
                     ...(status !== undefined && { status }),
                   })
@@ -659,8 +686,6 @@ export class LlmService {
             ...(streamSignal && { abortSignal: streamSignal }),
             ...(temperature !== undefined && { temperature }),
             ...(topP !== undefined && { topP }),
-            ...(maxOutputTokens !== undefined && { maxOutputTokens }),
-            ...(userId && { headers: { 'X-User-Id': userId } }),
             // The model streams a tool call's arguments before the call is
             // complete; surface that start so the client can show a per-tool
             // "generating" indicator.
@@ -891,7 +916,10 @@ export class LlmService {
               throw bailable
             }
 
-            if (this.isPermanentClientError(error)) {
+            if (
+              error instanceof InferenceConfigurationError ||
+              this.isPermanentClientError(error)
+            ) {
               this.logger.error(
                 lastError,
                 `Permanent client error for ${operationLabel} with model ${currentModel}, not retrying`,
@@ -948,8 +976,46 @@ export class LlmService {
     return models && models.length > 0 ? models : this.defaultModels
   }
 
+  private useBedrockForOneOff(models: string[], messages: LlmMessage[]) {
+    return (
+      useBedrockForProduct('one-off', models) &&
+      !messages.some(
+        ({ content }) =>
+          Array.isArray(content) &&
+          content.some((part) => part.type !== 'text'),
+      )
+    )
+  }
+
+  private async modelOptions(
+    modelId: string,
+    workload: 'chat' | 'one-off',
+    bedrock: boolean,
+    maxTokens?: number,
+    userId?: string,
+    abortSignal?: AbortSignal,
+  ) {
+    if (!bedrock) {
+      return {
+        model:
+          workload === 'chat'
+            ? this.anthropicProvider.languageModel(modelId)
+            : this.anthropicProvider.languageModel(modelId, workload),
+        ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
+        ...(userId && { headers: { 'X-User-Id': userId } }),
+      }
+    }
+    const maxOutputTokens = bedrockMaxOutputTokens(modelId, maxTokens)
+    const { model } = await resolveInferenceModel(`bedrock:${modelId}`, {
+      workload,
+      abortSignal,
+    })
+    return { model, maxOutputTokens }
+  }
+
   private async callChatCompletion({
     model,
+    bedrock,
     messages,
     temperature,
     topP,
@@ -958,6 +1024,7 @@ export class LlmService {
     abortSignal,
   }: {
     model: string
+    bedrock: boolean
     messages: LlmMessage[]
     temperature: number
     topP: number
@@ -966,13 +1033,18 @@ export class LlmService {
     abortSignal?: AbortSignal
   }): Promise<Omit<LlmCompletionResult, 'model'>> {
     const result = await this.generateTextFn({
-      model: this.resolveChatModel(model),
+      ...(await this.modelOptions(
+        model,
+        'one-off',
+        bedrock,
+        maxTokens,
+        userId,
+        abortSignal,
+      )),
       messages: toModelMessages(messages),
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.chat-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -983,6 +1055,7 @@ export class LlmService {
 
   private async callJsonCompletion<T>({
     model,
+    bedrock,
     messages,
     schema,
     temperature,
@@ -992,6 +1065,7 @@ export class LlmService {
     abortSignal,
   }: {
     model: string
+    bedrock: boolean
     messages: LlmMessage[]
     schema: z.ZodType<T>
     temperature: number
@@ -1006,14 +1080,24 @@ export class LlmService {
     outputTokens: number
   }> {
     const result = await this.generateObjectFn({
-      model: this.resolveChatModel(model),
+      ...(await this.modelOptions(
+        model,
+        'one-off',
+        bedrock,
+        maxTokens,
+        userId,
+        abortSignal,
+      )),
       messages: toModelMessages(messages),
       schema,
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.json-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
+      ...(bedrock && {
+        providerOptions: {
+          anthropic: { structuredOutputMode: 'outputFormat' },
+        },
+      }),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -1026,6 +1110,7 @@ export class LlmService {
 
   private async callToolCompletion({
     model,
+    bedrock,
     messages,
     tools,
     toolChoice,
@@ -1036,6 +1121,7 @@ export class LlmService {
     abortSignal,
   }: {
     model: string
+    bedrock: boolean
     messages: LlmMessage[]
     tools: LlmFunctionTool[]
     toolChoice?: LlmToolChoice
@@ -1066,15 +1152,20 @@ export class LlmService {
           : { type: 'tool' as const, toolName: toolChoice.function.name }
 
     const result = await this.generateTextFn({
-      model: this.resolveChatModel(model),
+      ...(await this.modelOptions(
+        model,
+        'one-off',
+        bedrock,
+        maxTokens,
+        userId,
+        abortSignal,
+      )),
       messages: toModelMessages(messages),
       tools: toolSet,
       ...(sdkToolChoice && { toolChoice: sdkToolChoice }),
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.tool-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
       ...(abortSignal && { abortSignal }),
     })
 

@@ -12,9 +12,8 @@ All paths below are under `packages/gp-api/`.
 
 Every interactive surface funnels through one wrapper — `src/llm/` (`LlmService`
 plus the `ai`-SDK `tool()` definitions in `src/llm/tools/`) — which calls **Anthropic
-Claude through the Vercel `ai` SDK**. There is a single provider and a single code
-path; a surface is just a controller plus the choices it makes when it calls
-`LlmService`:
+Claude through the Vercel `ai` SDK**. A surface is a controller plus the choices
+it makes when it calls `LlmService`:
 
 - **Prompt source** — assembled in-code from composable blocks (`src/chats/`).
 - **Tools** — a surface may register `ai`-SDK tools for the model to call, or none.
@@ -34,8 +33,10 @@ one class. Dependencies (`package.json`): `ai` and `@ai-sdk/anthropic`.
 setup vends it from `LOCAL_DEV_ENV`; left at its `.env.example` placeholder,
 the API boots and every chat call fails with a 401.
 
-All paths resolve to Anthropic via `@ai-sdk/anthropic` (`resolveChatModel` always
-calls `anthropicProvider.languageModel(model)`). DI tokens:
+By default all chat paths use direct Anthropic via `@ai-sdk/anthropic`. The
+[dev-only Bedrock validation gate](../packages/gp-api/src/llm/README.md#before-any-cutover)
+keeps the same Claude chain and does not change Brave, attachments, or tools.
+DI tokens:
 `STREAM_TEXT_TOKEN` / `GENERATE_TEXT_TOKEN` / `GENERATE_OBJECT_TOKEN` /
 `ANTHROPIC_PROVIDER_FACTORY_TOKEN`.
 

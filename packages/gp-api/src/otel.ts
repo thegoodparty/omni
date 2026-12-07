@@ -34,6 +34,7 @@ import { METRIC_VIEWS } from './observability/otel/metricViews'
 import { otelResourceAttributes } from './observability/otel/resource'
 import { startPyroscope } from './observability/pyroscope'
 import { agentRunSpanProcessor } from './agents/agentRunSpans'
+import { inferenceSpanProcessor } from './llm/services/inferenceSpans'
 
 /**
  * Why we want this:
@@ -261,6 +262,7 @@ if (!headers) {
     views: METRIC_VIEWS,
     spanProcessors: [
       agentRunSpanProcessor,
+      inferenceSpanProcessor,
       cardinalityScrubProcessor,
       new BatchSpanProcessor(traceExporter),
       prismaConnectionMetricProcessor,

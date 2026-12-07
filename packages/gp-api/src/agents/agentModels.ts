@@ -1,6 +1,12 @@
-import { anthropic } from '@ai-sdk/anthropic'
 import { Injectable } from '@nestjs/common'
 import type { LanguageModel } from 'ai'
+import {
+  InferenceConfigurationError,
+  resolveAnthropicInference,
+  resolveInferenceModel,
+  useBedrockForProduct,
+} from '@/llm/services/inferenceModels'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 
 // One agent's model, resolved: what to call, and who serves it.
 export type AgentModel = {
@@ -19,7 +25,22 @@ export type AgentModel = {
 // this with a mock model.
 @Injectable()
 export class AgentModels {
-  resolve(modelId: string): AgentModel {
-    return { model: anthropic(modelId), modelId, provider: 'anthropic' }
+  resolve(
+    modelId: string,
+    toolNames: readonly string[],
+    abortSignal?: AbortSignal,
+  ): AgentModel | Promise<AgentModel> {
+    if (!useBedrockForProduct('background', [modelId])) {
+      return resolveAnthropicInference(modelId, 'background')
+    }
+    if (toolNames.some(isPrivatePeopleTool)) {
+      throw new InferenceConfigurationError(
+        'Bedrock validation is not approved for agents with private people tools',
+      )
+    }
+    return resolveInferenceModel(`bedrock:${modelId}`, {
+      workload: 'background',
+      abortSignal,
+    })
   }
 }

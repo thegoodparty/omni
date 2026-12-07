@@ -268,6 +268,15 @@ without the payload. Chat SSE and chat history still use receipts.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 
+## Bedrock validation
+
+A [dev-only, explicit workload/model opt-in](../llm/README.md#provider-validation)
+can exercise the existing background loop on the same Claude model. Do not
+select agents with private people tools for this validation. Keep the model,
+client tools, cache hint and output cap unchanged. Run only isolated synthetic
+work; finish or discard those runs before changing the opt-in, so a retry does
+not mix transports mid-history. A settled artifact never resolves a provider.
+
 ## Observability
 
 Each attempt runs under an `invoke_agent <name>` span; each tool under
@@ -284,8 +293,10 @@ so a value that is not already a `[a-z0-9_]` code becomes `_OTHER`.
 `gen_ai.conversation.id` (the run id), `gen_ai.agent.name`,
 `gen_ai.agent.version` (the shape hash) and `agento11y.record=true` on
 every span inside the run, the AI SDK's model-call spans included, for
-Grafana Agent Observability's OTLP path. Prompt and reply text are never
-recorded.
+Grafana Agent Observability's OTLP path. Only the model calls carry the
+provider and model used for [usage and cost](../llm/README.md#agent-observability);
+the enclosing run span is not another generation. Prompt and reply text are
+never recorded.
 
 ## Tests
 

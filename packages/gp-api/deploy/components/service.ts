@@ -31,7 +31,7 @@ export interface ServiceConfig {
       Effect: 'Allow' | 'Deny'
       Action: string[]
       Resource: pulumi.Input<pulumi.Input<string>[]>
-      Condition?: Record<string, Record<string, string>>
+      Condition?: Record<string, Record<string, pulumi.Input<string>>>
     }[]
   >
   dependsOn: pulumi.ResourceOptions['dependsOn']

@@ -135,20 +135,25 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         ...validation,
         phase: run.artifact === null ? 'before' : 'after',
       })
-      const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
       // it where the product reads it and never calls the model again.
+      const agentModel =
+        run.artifact === null
+          ? await this.models.resolve(
+              definition.model,
+              Object.keys(definition.tools),
+              timedOut.signal,
+            )
+          : null
       const output =
-        run.artifact !== null
+        agentModel === null
           ? run.artifact
           : await withAgentRunSpan(
               {
                 runId: run.id,
                 agent: run.agentName,
                 shapeHash,
-                model: agentModel.modelId,
-                provider: agentModel.provider,
               },
               async () => {
                 const loopOutput = await this.runLoop(

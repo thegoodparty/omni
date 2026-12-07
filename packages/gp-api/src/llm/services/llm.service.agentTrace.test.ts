@@ -9,6 +9,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { inferenceSpanProcessor } from './inferenceSpans'
 import {
   LlmService,
   type AgentTraceIdentity,
@@ -39,9 +40,9 @@ const streamingModel = (text: string) =>
             usage: {
               inputTokens: {
                 total: 11,
-                noCache: 11,
-                cacheRead: 0,
-                cacheWrite: 0,
+                noCache: 4,
+                cacheRead: 5,
+                cacheWrite: 2,
               },
               outputTokens: { total: 7, text: 7, reasoning: 0 },
             },
@@ -91,7 +92,10 @@ describe('LlmService.streamChatCompletion telemetry', () => {
     vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
     exporter = new InMemorySpanExporter()
     provider = new BasicTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+      spanProcessors: [
+        inferenceSpanProcessor,
+        new SimpleSpanProcessor(exporter),
+      ],
     })
     trace.setGlobalTracerProvider(provider)
   })
@@ -123,7 +127,14 @@ describe('LlmService.streamChatCompletion telemetry', () => {
       'gen_ai.request.model': 'claude-sonnet-4-6',
       'gen_ai.usage.input_tokens': 11,
       'gen_ai.usage.output_tokens': 7,
+      'gen_ai.usage.cache_read.input_tokens': 5,
+      'gen_ai.usage.cache_creation.input_tokens': 2,
     })
+    expect(
+      exporter
+        .getFinishedSpans()
+        .filter((span) => span.attributes['agento11y.record'] === true),
+    ).toEqual([generationSpan()])
   })
 
   it('records no prompt or reply text, because prompts carry voter data', async () => {

@@ -876,6 +876,7 @@ export class ChatStreamService {
     let result: LlmStreamResult
     try {
       result = await this.llm.streamChatCompletion({
+        ...(args.scope && { chatScope: args.scope }),
         messages: effectiveMessages,
         tools: args.tools,
         ...(args.models && { models: args.models }),

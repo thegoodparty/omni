@@ -114,17 +114,13 @@ const inSpan = async <T>(
 
 // The whole attempt, under one invoke_agent span tied to the run.
 export const withAgentRunSpan = <T>(
-  run: AgentRunIdentity & { model: string; provider: string },
+  run: AgentRunIdentity,
   fn: () => Promise<T>,
 ): Promise<T> =>
   withAgentRun(run, () =>
     inSpan(
       `invoke_agent ${run.agent}`,
-      {
-        'gen_ai.operation.name': 'invoke_agent',
-        'gen_ai.provider.name': run.provider,
-        'gen_ai.request.model': run.model,
-      },
+      { 'gen_ai.operation.name': 'invoke_agent' },
       fn,
     ),
   )

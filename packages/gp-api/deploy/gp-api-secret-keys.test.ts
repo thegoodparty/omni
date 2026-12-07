@@ -19,8 +19,20 @@ describe('GP_API_SECRET_KEYS', () => {
     }
   })
 
+  it('declares the Fireworks key once on dev and prod, never on preview', () => {
+    for (const environment of ['dev', 'prod'] as const) {
+      expect(
+        GP_API_SECRET_KEYS[environment].filter(
+          (key) => key === 'FIREWORKS_API_KEY',
+        ),
+      ).toHaveLength(1)
+    }
+    expect(GP_API_SECRET_KEYS.preview).not.toContain('FIREWORKS_API_KEY')
+  })
+
   it('gives previews every other dev key', () => {
     const notOnPreview = [
+      'FIREWORKS_API_KEY',
       'OTEL_EXPORTER_OTLP_HEADERS',
       'S2W_API_KEY_ID',
       'S2W_API_KEY_SECRET',

@@ -138,6 +138,35 @@ Dev and prod share one AWS account and region, so the identities (`outreachmail-
 
 SES allows one active receipt rule set per account and region, so the prod stack owns `outreach-inbound`, with one rule per environment writing to that environment's `goodparty-email-inbound-<env>` bucket (S3 names are global, and plain `email-inbound-<env>` belongs to another account) and publishing to its `email-inbound-<env>` topic. Prod's rule for dev names dev's bucket and topic by fixed name, so the dev stack must deploy first (the release train does), and dev replies start landing only after the first prod deploy. Each stack subscribes its own topic to its gp-api webhook, after the ECS service has stabilized, because the webhook answers 503 until `EMAIL_INBOUND_TOPIC_ARN` is set; that variable is a fixed ARN computed in `index.ts`, and `EMAIL_INBOUND_BUCKET` pins the reply handler to the bucket. The task role reads the bucket (`taskRoleReadOnlyBucketNames`). Don't rename the rule set without updating the bucket policy's `AWS:SourceArn`.
 
+## Inference provider validation
+
+Off by default. The dev-only `bedrockInferenceValidationTargets` Pulumi config
+is an optional array of `{ workload, modelId }` pairs; no target is configured
+by default. Each selected pair gets an Oregon application profile derived from
+the exact Claude US system profile, tagged for [cost attribution](../src/llm/README.md#provider-billing).
+The task gets the non-secret pair-to-ARN map `BEDROCK_INFERENCE_PROFILE_ARNS`
+and `AI_INFERENCE_VALIDATION_ENABLED=true`. Provisioning alone does not change
+routing. A separately approved, isolated dev validation may set
+`bedrockProductValidationTargets` for `background:<model-id>`,
+`one-off:<model-id>`, `chat:<model-id>` or `case-scout:claude-opus-4-7` with matching
+profiles. Don't set chat or Case Scout product targets until their
+[cutover gates](../src/llm/README.md#before-any-cutover) are met. Preview and
+prod get no validation config or grants.
+
+The ECS **task role** can look up and invoke only those application profiles.
+Each foundation-model grant covers only that model’s three US destinations and
+requires the corresponding `bedrock:InferenceProfileArn`. No Bedrock key is
+injected. Before an approved dev pilot, confirm the deploy role can manage
+profiles, the account can invoke the model in its US destinations under SCPs
+and quotas, and the billing account has activated the cost allocation tags.
+`fireworksInferenceValidationModel` is an independent, optional dev config
+for one approved native model. It has no default or product routing. The
+single `FIREWORKS_API_KEY` for each dev and prod stack follows normal ECS
+Secrets Manager injection and is excluded from preview. A key by itself does
+not enable Fireworks traffic: the validation model remains unset by default.
+Both deployment secrets must contain a separately issued value before merge;
+a deploy stops if a key declared for that stack is absent.
+
 ## Gotchas
 
 - VPC ID, subnet IDs, security group IDs, and the hosted zone are **hardcoded** in `index.ts`. They reference the existing AWS account and aren't created by Pulumi. Don't try to make them dynamic.

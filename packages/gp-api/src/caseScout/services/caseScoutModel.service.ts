@@ -10,6 +10,11 @@ import {
   type SystemModelMessage,
 } from 'ai'
 import {
+  resolveAnthropicInference,
+  resolveInferenceModel,
+  useBedrockForProduct,
+} from '@/llm/services/inferenceModels'
+import {
   productMapReference,
   SCORING_MODEL,
   SECOND_READ_PROMPT,
@@ -21,7 +26,10 @@ import {
   type ScoreResponse,
 } from '../schemas/caseScoutModel.schema'
 import { SecondReadCallError } from '../util/gate.util'
-import { measuredCostUsd } from '../util/measuredCost.util'
+import {
+  measuredCostUsd,
+  type CaseScoutInferenceProvider,
+} from '../util/measuredCost.util'
 
 const CALL_TIMEOUT_MS = 60_000
 const SCORE_MAX_TOKENS = 4_096
@@ -37,9 +45,9 @@ export class ScoreParseError extends Error {}
 export type CostMeter = (costUsd: number) => void
 
 const metered =
-  (meter: CostMeter | undefined) =>
+  (meter: CostMeter | undefined, provider: CaseScoutInferenceProvider) =>
   ({ totalUsage }: { totalUsage: LanguageModelUsage }) =>
-    meter?.(measuredCostUsd(totalUsage))
+    meter?.(measuredCostUsd(totalUsage, provider))
 
 // Transcripts are in every prompt here, so spans carry neither inputs nor
 // outputs.
@@ -75,10 +83,28 @@ export const scoringSystem = (scope: string): SystemModelMessage[] => [
 // Python reader made them; the callers own the retry rules.
 @Injectable()
 export class CaseScoutModelService {
-  private model(): LanguageModel {
-    return createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY })(
-      SCORING_MODEL,
-    )
+  private async model(abortSignal: AbortSignal): Promise<{
+    model: LanguageModel
+    provider: CaseScoutInferenceProvider
+  }> {
+    if (useBedrockForProduct('case-scout', [SCORING_MODEL])) {
+      const { model } = await resolveInferenceModel(
+        `bedrock:${SCORING_MODEL}`,
+        {
+          workload: 'case-scout',
+          abortSignal,
+        },
+      )
+      return { model, provider: 'bedrock' }
+    }
+    return {
+      model: resolveAnthropicInference(
+        SCORING_MODEL,
+        'case-scout',
+        createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY }),
+      ).model,
+      provider: 'anthropic',
+    }
   }
 
   async scoreTranscript(
@@ -88,20 +114,22 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<ScoreResponse> {
     try {
+      const abortSignal = withTimeout(signal)
+      const { model, provider } = await this.model(abortSignal)
       const result = await generateText({
-        model: this.model(),
+        model,
         system: scoringSystem(scope),
         prompt: transcript,
         maxOutputTokens: SCORE_MAX_TOKENS,
         maxRetries: 0,
-        abortSignal: withTimeout(signal),
+        abortSignal,
         output: Output.object({ schema: ScoreResponseSchema }),
         // Never fall back to a JSON tool: the scoring call has no tools.
         providerOptions: {
           anthropic: { structuredOutputMode: 'outputFormat' },
         },
         experimental_telemetry: telemetry('caseScout.score'),
-        onFinish: metered(meter),
+        onFinish: metered(meter, provider),
       })
       return result.output
     } catch (err) {
@@ -121,15 +149,17 @@ export class CaseScoutModelService {
     signal: AbortSignal,
     meter?: CostMeter,
   ): Promise<string> {
+    const abortSignal = withTimeout(signal)
+    const { model, provider } = await this.model(abortSignal)
     const result = await generateText({
-      model: this.model(),
+      model,
       system,
       prompt: transcript,
       maxOutputTokens: DRAFT_MAX_TOKENS,
       maxRetries: 0,
-      abortSignal: withTimeout(signal),
+      abortSignal,
       experimental_telemetry: telemetry('caseScout.draft'),
-      onFinish: metered(meter),
+      onFinish: metered(meter, provider),
     })
     return result.text
   }
@@ -141,15 +171,17 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<string> {
     try {
+      const abortSignal = withTimeout(signal)
+      const { model, provider } = await this.model(abortSignal)
       const result = await generateText({
-        model: this.model(),
+        model,
         system: SECOND_READ_PROMPT,
         prompt: secondReadMessage(draftText, sourceText),
         maxOutputTokens: SECOND_READ_MAX_TOKENS,
         maxRetries: 0,
-        abortSignal: withTimeout(signal),
+        abortSignal,
         experimental_telemetry: telemetry('caseScout.secondRead'),
-        onFinish: metered(meter),
+        onFinish: metered(meter, provider),
       })
       return result.text
     } catch (err) {
