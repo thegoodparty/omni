@@ -543,6 +543,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
     organizationSlug: string,
     campaignId: number,
     status: AgentRunStatus,
+    tcrComplianceId?: string,
   ) =>
     service.prisma.agentRun.create({
       data: {
@@ -551,7 +552,7 @@ describe('compliance_setup cross-engine ownership gate', () => {
         status,
         manifest: {},
         shapeHash: 'fixture',
-        input: { campaignId },
+        input: { campaignId, ...(tcrComplianceId && { tcrComplianceId }) },
       },
     })
 
@@ -766,6 +767,33 @@ describe('compliance_setup cross-engine ownership gate', () => {
     expect(await agentRunJobs()).toHaveLength(0)
     expect(await service.prisma.experimentRun.count()).toBe(1)
   })
+
+  it.each([AgentRunStatus.completed, AgentRunStatus.running])(
+    'keeps a retired pointer when its native successor is %s',
+    async (status) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      const agenticRunId = 'retired-run'
+      const successor = await seedAgentRun(
+        campaign.organizationSlug,
+        campaign.id,
+        status,
+        record.id,
+      )
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticRunId },
+      })
+
+      await complianceService().handleAgenticKickoff(kickoff)
+
+      const runs = await service.prisma.agentRun.findMany({
+        select: { id: true },
+      })
+      expect(runs).toEqual([{ id: successor.id }])
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect((await recordOf(record.id)).agenticRunId).toBe(agenticRunId)
+    },
+  )
 
   it('re-takes a superseded PMF predecessor onto the gp-api engine', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
