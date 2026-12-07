@@ -229,8 +229,8 @@ export type DeployBackfillLock = {
 
 /**
  * Runs backfills that cannot run during migration. The marker is written only
- * after the backfill completes, and the advisory lock makes a concurrent train
- * wait and then skip the already-marked work. A failure leaves no new marker.
+ * after the work it names completes, under the deploy advisory lock.
+ * A staged marker only proves PMF cutover once its image is serving.
  */
 export const runDeployBackfills = async ({
   prisma,
@@ -257,35 +257,55 @@ export const runDeployBackfills = async ({
   )
   await lock.acquire()
   try {
+    let cutoverClosed = false
     if (requireComplete) {
       if (!previousImageTag) {
         throw new Error(
           'Strict backfill requires the currently serving image tag',
         )
       }
-      const previousMarkers = [deployBackfillName(previousImageTag, 'strict')]
-      if (previousImageTag !== imageTag) {
-        previousMarkers.push(deployBackfillName(previousImageTag, 'compat'))
-      }
-      const previous = await prisma.deployBackfill.findFirst({
-        where: { name: { in: previousMarkers } },
+      const servingStrict = deployBackfillName(previousImageTag, 'strict')
+      const sameImage = previousImageTag === imageTag
+      const servingMarkers = await prisma.deployBackfill.findMany({
+        where: {
+          name: {
+            in: sameImage
+              ? [servingStrict]
+              : [servingStrict, deployBackfillName(previousImageTag, 'compat')],
+          },
+        },
+        select: { name: true },
       })
-      if (!previous) {
+      if (servingMarkers.length === 0) {
         throw new Error(
           `No successful backfill marker for serving image ${previousImageTag}; deploy and backfill the compatibility release first`,
         )
       }
-      await assertPmfDrained(prisma, readInboxAttributes)
+      cutoverClosed = servingMarkers.some(({ name }) => name === servingStrict)
+      if (!cutoverClosed) await assertPmfDrained(prisma, readInboxAttributes)
     }
 
     migrate()
-    const applied = await prisma.deployBackfill.findUnique({
-      where: { name: backfillName },
-    })
-    if (requireComplete) await assertPmfDrained(prisma, readInboxAttributes)
-    if (applied) {
+    if (requireComplete && !cutoverClosed) {
+      await assertPmfDrained(prisma, readInboxAttributes)
+    } else {
+      const applied = await prisma.deployBackfill.findUnique({
+        where: { name: backfillName },
+      })
+      if (applied) {
+        process.stdout.write(
+          `[deploy-backfills] ${backfillName} already applied at ${applied.appliedAt.toISOString()}\n`,
+        )
+        return
+      }
+    }
+    if (cutoverClosed) {
+      await prisma.deployBackfill.create({
+        data: { name: backfillName },
+      })
       process.stdout.write(
-        `[deploy-backfills] ${backfillName} already applied at ${applied.appliedAt.toISOString()}\n`,
+        `[deploy-backfills] recorded ${backfillName}; ` +
+          `serving image ${previousImageTag} is already past PMF cutover\n`,
       )
       return
     }
@@ -318,8 +338,10 @@ export const runDeployBackfills = async ({
       await reconcileCompatibilitySnapshot(prisma)
       await reconcileRetiredPmfResearch(prisma)
     }
-    await prisma.deployBackfill.create({
-      data: { name: backfillName },
+    await prisma.deployBackfill.upsert({
+      where: { name: backfillName },
+      create: { name: backfillName },
+      update: {},
     })
     process.stdout.write(`[deploy-backfills] recorded ${backfillName}\n`)
   } finally {

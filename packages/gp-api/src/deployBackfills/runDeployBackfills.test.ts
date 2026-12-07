@@ -17,6 +17,7 @@ const emptyInbox = {
 
 const compatibilityTag = 'a'.repeat(40)
 const runtimeTag = 'b'.repeat(40)
+const nextTag = 'c'.repeat(40)
 
 it('names markers by image tag and mode', () => {
   const prefix = `${MEETING_SCHEDULE_BACKFILL}:${compatibilityTag}`
@@ -38,7 +39,11 @@ describe('strict deploy backfill', () => {
     overrides: Partial<
       Pick<
         Parameters<typeof runDeployBackfills>[0],
-        'previousImageTag' | 'read' | 'readInboxAttributes' | 'requireComplete'
+        | 'imageTag'
+        | 'previousImageTag'
+        | 'read'
+        | 'readInboxAttributes'
+        | 'requireComplete'
       >
     > = {},
   ) =>
@@ -68,9 +73,9 @@ describe('strict deploy backfill', () => {
     service.prisma.deployBackfill.create({
       data: { name: `${MEETING_SCHEDULE_BACKFILL}:${tag}` },
     })
-  const strictMarker = () =>
+  const strictMarker = (tag = runtimeTag) =>
     service.prisma.deployBackfill.findUnique({
-      where: { name: deployBackfillName(runtimeTag, 'strict') },
+      where: { name: deployBackfillName(tag, 'strict') },
     })
   const seedPmfRun = async (status: ExperimentRunStatus) => {
     const { slug } = await service.prisma.organization.create({
@@ -93,11 +98,20 @@ describe('strict deploy backfill', () => {
 
   it('rejects a missing marker for the image that is actually serving', async () => {
     await seedMarker(compatibilityTag, 'permissive')
-    await seedMarker('c'.repeat(40), 'compat')
+    await seedMarker(nextTag, 'compat')
+    await seedMarker(nextTag, 'strict')
     await seedLegacyMarker(compatibilityTag)
     await expect(run()).rejects.toThrow(compatibilityTag)
     expect(migrate).not.toHaveBeenCalled()
     expect(await strictMarker()).toBeNull()
+  })
+
+  it('requires the serving tag even when the incoming image is marked', async () => {
+    await seedMarker(runtimeTag, 'strict')
+    await expect(run({ previousImageTag: undefined })).rejects.toThrow(
+      'Strict backfill requires the currently serving image tag',
+    )
+    expect(migrate).not.toHaveBeenCalled()
   })
 
   it('accepts an explicit compatibility marker but does not skip strict work', async () => {
@@ -119,13 +133,47 @@ describe('strict deploy backfill', () => {
     expect(await strictMarker()).toBeNull()
   })
 
-  it('accepts a previous strict marker and a same-image retry after rollout', async () => {
-    await seedMarker(compatibilityTag, 'strict')
-    await run()
-    const applied = await strictMarker()
-    expect(applied).not.toBeNull()
-    await run({ previousImageTag: runtimeTag })
-    expect(await strictMarker()).toEqual(applied)
+  it.each([runtimeTag, nextTag])(
+    'skips PMF work when the strict-marked image is serving (%s)',
+    async (imageTag) => {
+      const applied = await seedMarker(runtimeTag, 'strict')
+      const { organizationSlug } = await seedPmfRun(
+        ExperimentRunStatus.COMPLETED,
+      )
+      await service.prisma.electedOffice.create({
+        data: { organizationSlug, userId: service.user.id },
+      })
+      const readInboxAttributes = vi.fn(async () => ({
+        ...emptyInbox,
+        ApproximateNumberOfMessages: '1',
+      }))
+      const read = vi.fn(async () => undefined)
+
+      await run({
+        imageTag,
+        previousImageTag: runtimeTag,
+        read,
+        readInboxAttributes,
+      })
+
+      expect(migrate).toHaveBeenCalledOnce()
+      expect(readInboxAttributes).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+      expect(await strictMarker(imageTag)).not.toBeNull()
+      expect(await strictMarker()).toEqual(applied)
+    },
+  )
+
+  it('does not mark a later image when migration fails', async () => {
+    await seedMarker(runtimeTag, 'strict')
+    migrate.mockImplementationOnce(() => {
+      throw new Error('migration failed')
+    })
+
+    await expect(
+      run({ imageTag: nextTag, previousImageTag: runtimeTag }),
+    ).rejects.toThrow('migration failed')
+    expect(await strictMarker(nextTag)).toBeNull()
   })
 
   it.each([
@@ -366,8 +414,12 @@ describe('strict deploy backfill', () => {
     },
   )
 
-  it('reconciles product evidence written after the compatibility snapshot', async () => {
+  it('reconciles late product evidence again while compat still serves', async () => {
     await seedMarker(compatibilityTag, 'compat')
+    await run()
+    const staged = await strictMarker()
+    expect(staged).not.toBeNull()
+
     const organizationSlug = 'late-pmf-publication'
     const runStart = parseISO('2026-12-06T12:00:00Z')
     const targetDate = parseISO('2026-12-10T00:00:00Z')
@@ -468,9 +520,25 @@ describe('strict deploy backfill', () => {
       data: { sourceRunCreatedAt: null },
     })
 
+    const readInboxAttributes = vi
+      .fn(async () => emptyInbox)
+      .mockResolvedValueOnce(emptyInbox)
+      .mockResolvedValueOnce(emptyInbox)
+      .mockResolvedValueOnce({
+        ...emptyInbox,
+        ApproximateNumberOfMessages: '1',
+      })
+    await expect(run({ readInboxAttributes })).rejects.toThrow(/not drained/)
+    expect(readInboxAttributes).toHaveBeenCalledTimes(3)
+    expect(
+      await service.prisma.userAgendaUpload.findUnique({
+        where: { id: upload.id },
+      }),
+    ).toMatchObject({ publishedAt: null })
+
     await run()
 
-    expect(await strictMarker()).not.toBeNull()
+    expect(await strictMarker()).toEqual(staged)
     expect(
       await service.prisma.userAgendaUpload.findUnique({
         where: { id: upload.id },
@@ -528,11 +596,14 @@ describe('strict deploy backfill', () => {
     expect(await strictMarker()).toBeNull()
   })
 
-  it('still checks drain on a retry with a strict marker', async () => {
+  it('reopens the drain gate after rollback to the compatibility image', async () => {
+    await seedMarker(compatibilityTag, 'compat')
     await seedMarker(runtimeTag, 'strict')
-    await seedPmfRun(ExperimentRunStatus.RUNNING)
-    await expect(run({ previousImageTag: runtimeTag })).rejects.toThrow(
-      /PMF is not drained/,
+    await seedMarker(nextTag, 'strict')
+    const { runId } = await seedPmfRun(ExperimentRunStatus.RUNNING)
+
+    await expect(run({ imageTag: nextTag })).rejects.toThrow(
+      `PMF is not drained: experiment_run ${runId}`,
     )
     expect(migrate).not.toHaveBeenCalled()
   })
