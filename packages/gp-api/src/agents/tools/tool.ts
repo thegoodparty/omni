@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { Prisma } from '@/generated/prisma'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 
 export type ToolContext = {
@@ -7,6 +8,7 @@ export type ToolContext = {
   // its side effect on runId + stepKey.
   stepKey: string
   organizationSlug: string
+  runInput?: Prisma.JsonValue
   signal: AbortSignal
   get: WorkerContext['get']
 }

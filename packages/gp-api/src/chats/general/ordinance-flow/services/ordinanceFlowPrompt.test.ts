@@ -207,7 +207,6 @@ describe('buildOrdinanceFlowSystemPrompt', () => {
         'get_code_source',
         'fetch_url',
         'save_existing_law',
-        'web_search',
         'brave_search',
         'save_note',
         'offer_next_step',
@@ -547,23 +546,31 @@ describe('buildOrdinanceFlowSystemPrompt', () => {
       expect(prompt).not.toContain('home-rule')
     })
 
-    it('points current-law research at state statutes, not the municipal code record', () => {
-      const prompt = buildOrdinanceFlowSystemPrompt({
-        ctx: stateCtx({ step: 'current_law' }),
-        toolNames: [
-          'read_ordinance',
-          'get_code_source',
-          'fetch_url',
-          'save_existing_law',
-          'web_search',
-          'brave_search',
-          'offer_next_step',
-        ],
-      })
-      expect(prompt).toContain('CURRENT LAW RULES')
-      expect(prompt).toContain("state's current statutes")
-      expect(prompt).not.toContain("where the municipality's code lives")
-    })
+    it.each([true, false])(
+      'uses only available tools for state current-law research (Brave: %s)',
+      (hasBrave) => {
+        const prompt = buildOrdinanceFlowSystemPrompt({
+          ctx: stateCtx({ step: 'current_law' }),
+          toolNames: [
+            'read_ordinance',
+            'get_code_source',
+            'fetch_url',
+            'save_existing_law',
+            ...(hasBrave ? ['brave_search'] : []),
+            'offer_next_step',
+          ],
+        })
+        expect(prompt).toContain('CURRENT LAW RULES')
+        expect(prompt).toContain("state's current statutes")
+        expect(prompt).not.toContain("where the municipality's code lives")
+        expect(prompt).not.toContain('web_search')
+        if (hasBrave) expect(prompt).toContain('brave_search')
+        else {
+          expect(prompt).not.toContain('brave_search')
+          expect(prompt).toContain('Public web search is unavailable')
+        }
+      },
+    )
 
     it('draws comparables from other states, not same-state cities', () => {
       const prompt = buildOrdinanceFlowSystemPrompt({

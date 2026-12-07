@@ -1,0 +1,9 @@
+model TcrComplianceLegacyAgenticRun {
+  filingId     String        @id @map("filing_id")
+  filing       TcrCompliance @relation(fields: [filingId], references: [id], onDelete: Cascade)
+  runId        String        @map("run_id")
+  runCreatedAt DateTime      @map("run_created_at")
+  completed    Boolean
+
+  @@map("tcr_compliance_legacy_agentic_run")
+}

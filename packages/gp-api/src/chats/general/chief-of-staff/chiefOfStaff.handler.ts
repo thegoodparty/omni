@@ -1,11 +1,9 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmTool } from '@/llm/services/llm.service'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import {
-  buildDescribeConstituentDataTool,
-  buildQueryConstituentDataTool,
-} from '@/llm/tools/queryConstituentData.tool'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
+import { chatPeopleTools } from '@/llm/tools/peopleData.tools'
 import { ChatScopeHandler } from '../types/chatScopeHandler'
 import {
   ChiefOfStaffContext,
@@ -17,17 +15,12 @@ import {
   composeAppendix,
   handoffDraftBackstop,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from '../services/guardrailBackstops'
 import {
   ADVICE_SIGNALS,
   SECTION_MARK_SIGNAL,
 } from '../services/professionalAdviceCheck'
 import type { FinalizeTurn } from '@/chats/services/chatStream.service'
-import {
-  buildConstituentDataScope,
-  ConstituentTablesByDataset,
-} from './services/constituentDataScope'
 import { buildCrudPrioritiesTool } from './services/crudPriorities.tool'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import {
@@ -88,16 +81,6 @@ export const CHIEF_OF_STAFF_MODELS = [
   'claude-opus-4-7',
 ] as const
 
-// Token for the aggregate-only Databricks provider. Bound to a factory that
-// reads the SAME shared DATABRICKS_* credential the briefing chat uses, so the
-// tool stays unregistered until that key is configured.
-export const CONSTITUENT_DATA_PROVIDER = 'CONSTITUENT_DATA_PROVIDER'
-
-// Token for the app-layer table/dimension allowlist (lever 1), keyed by people
-// dataset. Injected so prod uses the in-code CONSTITUENT_TABLES_BY_DATASET
-// const while tests can supply a fixture.
-export const CONSTITUENT_TABLES_CONFIG = 'CONSTITUENT_TABLES_CONFIG'
-
 @Injectable()
 export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext> {
   readonly scope = ChatScope.chief_of_staff
@@ -114,11 +97,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     private readonly briefings: ChiefOfStaffBriefingsService,
     @Inject(PRIORITIES_PORT)
     private readonly priorities: PrioritiesToolPort,
-    @Inject(CONSTITUENT_TABLES_CONFIG)
-    private readonly constituentTables: ConstituentTablesByDataset,
     @Optional()
-    @Inject(CONSTITUENT_DATA_PROVIDER)
-    private readonly constituentProvider?: DatabricksProvider,
+    private readonly peopleData?: PeopleDataService,
     @Optional()
     private readonly districtResolver?: DistrictResolverService,
     @Optional()
@@ -194,9 +174,14 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
             ctx.priorities.map((priority) => priority.id),
           )
         : undefined
+    const peopleScope = await this.peopleData?.scope(
+      ctx.organizationSlug,
+      'serve',
+    )
     if (!resolved) {
       return {
         ...ctx,
+        peopleScope,
         peopleDataset,
         outreachFeedbackEnabled,
         managedPanel,
@@ -204,12 +189,6 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
         priorityReads,
       }
     }
-    const districtFilters = this.districtResolver
-      ? this.districtResolver.toMandatoryFilters(resolved)
-      : null
-    const constituentToolEnabled =
-      !!this.constituentProvider &&
-      this.constituentTables[peopleDataset.base].length > 0
     return {
       ...ctx,
       outreachFeedbackEnabled,
@@ -218,8 +197,7 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
       priorityReads,
       jurisdiction: `${resolved.l2DistrictName}, ${resolved.state}`,
       state: resolved.state,
-      districtFilters,
-      constituentToolEnabled,
+      peopleScope,
       peopleDataset,
     }
   }
@@ -255,12 +233,11 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
   // Finish-time backstops for the lines the prompt asks for. The bare section
   // sign is left out of the legal signals, as the briefing chat does: this
   // chat summarizes the same agendas and briefings, where a section number in
-  // a summary is not a legal reading. The small-count and handoff lines are
-  // decided from the turn's tool events, not the text.
+  // a summary is not a legal reading. The handoff line is decided from the
+  // turn's tool events, not the text.
   finalizeAssistantText(text: string, turn: FinalizeTurn): string | null {
     return composeAppendix([
       legalAdviceBackstop(text, 'chief_of_staff', COS_LEGAL_SIGNALS),
-      smallCountBackstop(text, 'chief_of_staff', turn.toolEvents),
       handoffDraftBackstop(text, 'chief_of_staff', turn.toolEvents),
     ])
   }
@@ -298,12 +275,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
 
     tools.ask_clarify_question = buildAskClarifyQuestionTool()
 
-    // Web search runs through Anthropic's native tool (the chat is Claude-only)
-    // so queries stay within the enterprise agreement rather than going to a
-    // third party. Gated on the key here too (not just in the LLM layer) so the
-    // system prompt never advertises a tool that wasn't registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
       // An outside contact is built only from what research found, and the
       // tool forbids inventing a route, so it has nothing to stand on without
       // the search.
@@ -314,25 +287,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     // is configured (shared DATABRICKS_* present), the user's district resolved
     // into server-bound filters, and an approved table is in the in-code
     // allowlist. Any one missing keeps the tool off.
-    if (
-      this.constituentProvider &&
-      ctx.districtFilters &&
-      ctx.constituentToolEnabled
-    ) {
-      const scope = buildConstituentDataScope(
-        ctx.districtFilters,
-        this.constituentTables[ctx.peopleDataset.base],
-        ctx.peopleDataset,
-      )
-      if (scope.allowedTables.size > 0) {
-        tools.query_constituent_data = buildQueryConstituentDataTool({
-          provider: this.constituentProvider,
-          scope,
-        })
-        tools.describe_constituent_data = buildDescribeConstituentDataTool({
-          scope,
-        })
-      }
+    if (this.peopleData && ctx.peopleScope) {
+      Object.assign(tools, chatPeopleTools(this.peopleData, ctx.peopleScope))
     }
 
     // Our own published support articles. Needs no credential and no org

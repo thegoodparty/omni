@@ -127,12 +127,11 @@ const QUEUE_REPORTER_LOCK = 'gp-api:jobs:queue-reporter'
 // that is already gone does nothing.
 const RETIRED_QUEUES = ['jobsLoadTest', 'campaignPlanComplete']
 
-// sendMany() derives each job id from the job name and the item's key with
-// this namespace, so the same key always maps to the same id.
-const SEND_MANY_ID_NAMESPACE = '42bdefc4-b9f4-4820-817b-03f15259366a'
+// A keyed job has the same id across redeliveries of its producer.
+const KEYED_JOB_ID_NAMESPACE = '42bdefc4-b9f4-4820-817b-03f15259366a'
 const SEND_MANY_CHUNK_SIZE = 1000
-const sendManyJobId = (name: string, key: string): string =>
-  uuidv5(`${name}:${key}`, SEND_MANY_ID_NAMESPACE)
+const keyedJobId = (name: string, key: string): string =>
+  uuidv5(`${name}:${key}`, KEYED_JOB_ID_NAMESPACE)
 
 export type JobState = JobWithMetadata['state']
 
@@ -144,6 +143,7 @@ export type JobSendOptions = {
   // with the transaction.
   tx?: PrismaTransactionLike
   startAfter?: Date
+  key?: string
 }
 
 export type JobSendManyItem<T> = {
@@ -313,7 +313,8 @@ export class JobsService
   ): Promise<string> {
     const { schema, maxConcurrent } = this.definitionOf(name)
     const parsed = schema.parse(data)
-    const id = randomUUID()
+    const id =
+      options.key === undefined ? randomUUID() : keyedJobId(name, options.key)
     const group = options.group ?? null
     await this.boss.send(name, parsed, {
       id,
@@ -353,7 +354,7 @@ export class JobsService
   ): Promise<string[]> {
     const { schema, maxConcurrent } = this.definitionOf(name)
     const jobs = items.map((item) => {
-      const id = sendManyJobId(name, item.key)
+      const id = keyedJobId(name, item.key)
       return {
         id,
         data: schema.parse(item.data),
@@ -384,7 +385,7 @@ export class JobsService
   }
 
   /**
-   * The pg-boss state of the job sendMany() queued under this key, or null
+   * The pg-boss state of the job queued under this key, or null
    * when there is no such row. The key names the job, so a reader can ask
    * about it without keeping the id. This reports the row as it is: a null
    * can mean the job never existed, or that pg-boss deleted it after it
@@ -392,7 +393,7 @@ export class JobsService
    */
   async getJobState(name: JobName, key: string): Promise<JobState | null> {
     const [job] = await this.boss.findJobs(name, {
-      id: sendManyJobId(name, key),
+      id: keyedJobId(name, key),
     })
     return job?.state ?? null
   }
@@ -701,7 +702,11 @@ export class JobsService
             },
             'job started',
           )
-          const held = { id: job.id, name, retryCount: job.retryCount }
+          const held: {
+            id: string
+            name: QueueName
+            retryCount: number
+          } = { id: job.id, name, retryCount: job.retryCount }
           this.running.set(job.id, held)
           const finished = new AbortController()
           const graceEnded = new Promise<'grace ended'>((resolve) => {

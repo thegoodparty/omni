@@ -1,7 +1,5 @@
-// packages/runbooks/experiments/race_opponent_summary/instruction.md
-// (manifest version 2) with the PMF Engine's runtime replaced by this agent's:
-// the input is the first message and `submitOutput` stands in for the output
-// file, the validator and the milestones. The instruction's own rule is that
+// The opponent-summary prompt: the input is the first message and
+// `submitOutput` is the artifact. The rule is that
 // there is nothing to browse, search or fetch here - it is a single-pass
 // synthesis over the text it is handed - so this agent has no web tool at all.
 export const RACE_OPPONENT_SUMMARY_PROMPT = `# Opponent Analysis

@@ -1,4 +1,5 @@
-import { Inject, Injectable, Optional } from '@nestjs/common'
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
+import { Injectable, Optional } from '@nestjs/common'
 import {
   CAMPAIGN_MANAGER_PRODUCT_OVERVIEW_SENTINEL,
   CAMPAIGN_MANAGER_START_STORY_SENTINEL,
@@ -17,13 +18,8 @@ import {
   type DistrictResolution,
   DistrictResolverService,
 } from '@/chats/briefing-chats/services/districtResolver.service'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import {
-  buildDescribeConstituentDataTool,
-  buildQueryConstituentDataTool,
-} from '@/llm/tools/queryConstituentData.tool'
-import type { ConstituentTableConfig } from '../chief-of-staff/services/constituentDataScope'
-import { buildWinConstituentDataScope } from './services/constituentDataScope'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
+import { chatPeopleTools } from '@/llm/tools/peopleData.tools'
 import {
   ChatScopeHandler,
   ResolveConversationParams,
@@ -33,7 +29,6 @@ import type { FinalizeTurn } from '@/chats/services/chatStream.service'
 import {
   composeAppendix,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from '../services/guardrailBackstops'
 import { dateCheckFindings, dateCheckLine } from '../services/dateChecks'
 import {
@@ -174,8 +169,6 @@ const buildProductOverview = (textingClosed: boolean): string =>
 
 // Injection tokens for the aggregate-only Databricks provider and the in-code
 // table allowlist, provided by CampaignManagerModule.
-export const CM_CONSTITUENT_DATA_PROVIDER = 'CM_CONSTITUENT_DATA_PROVIDER'
-export const CM_CONSTITUENT_TABLES_CONFIG = 'CM_CONSTITUENT_TABLES_CONFIG'
 
 // All-fields-missing StoryState, used as the safe fallback when the sentinel
 // is intercepted but the campaign context couldn't be resolved (EMPTY_CONTEXT).
@@ -189,10 +182,8 @@ const EMPTY_STORY_STATE: StoryState = {
   missing: ['why', 'background', 'positions'],
 }
 
-// Native web search only exists when the Anthropic key is configured. Read in
-// one place so the prompt's guidance and the tool registration can never
-// disagree about whether the manager can search.
-const webSearchAvailable = (): boolean => !!process.env.ANTHROPIC_API_KEY
+// Read once per turn so prompt guidance and tool registration agree.
+const webSearchAvailable = (): boolean => !!process.env.BRAVE_API_KEY
 
 // The visible date-check line. Off by default: the first week runs log-only
 // so the hits can be read before a candidate sees the line.
@@ -243,8 +234,7 @@ const EMPTY_CONTEXT: CampaignManagerContext = {
   filingPeriodStart: null,
   filingPeriodEnd: null,
   topTasks: [],
-  districtFilters: null,
-  constituentToolEnabled: false,
+  peopleScope: null,
   organization: null,
   crmToolsEnabled: false,
   savedFilterToolsEnabled: false,
@@ -282,11 +272,8 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
     private readonly store: GeneralChatStoreService,
     private readonly campaigns: CampaignsService,
     private readonly chatStore: ChatStoreService,
-    @Inject(CM_CONSTITUENT_TABLES_CONFIG)
-    private readonly constituentTables: ConstituentTableConfig[],
     @Optional()
-    @Inject(CM_CONSTITUENT_DATA_PROVIDER)
-    private readonly constituentProvider?: DatabricksProvider,
+    private readonly peopleData?: PeopleDataService,
     @Optional()
     private readonly districtResolver?: DistrictResolverService,
     @Optional()
@@ -416,28 +403,14 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
       now: new Date(),
     })
 
-    // Scope constituent queries to the campaign's district (from its org's
-    // position), same shape Chief of Staff uses. Folding districtFilters into
-    // constituentToolEnabled (rather than leaving it a separate buildTools
-    // check) keeps prompt advertising and tool registration on one signal,
-    // same as crmToolsEnabled/savedFilterToolsEnabled below.
     const resolved =
       await this.districtResolver?.resolveByOrgSlug(organizationSlug)
-    const districtFilters =
-      resolved && this.districtResolver
-        ? this.districtResolver.toMandatoryFilters(resolved)
-        : null
-    const constituentToolEnabled =
-      !!this.constituentProvider &&
-      this.constituentTables.length > 0 &&
-      districtFilters !== null
-
-    // The org row the CRM contact tools bind counts to, the people dataset
-    // resolves from, and the office name and level come from. The office is
-    // in the prompt on every turn, so the org is always read.
     const organization = await this.campaigns.client.organization.findFirst({
       where: { slug: organizationSlug },
     })
+    const peopleScope = organization
+      ? await this.peopleData?.scope(organization.slug, 'win')
+      : null
     const office = await this.resolveOffice(organization, resolved)
     const crmToolsEnabled = !!this.contacts && !!organization
     // Once per turn, so every people-data tool in it describes and reads the
@@ -502,8 +475,7 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
         title: t.title,
         date: t.date,
       })),
-      districtFilters,
-      constituentToolEnabled,
+      peopleScope,
       peopleDataset,
       organization,
       crmToolsEnabled,
@@ -666,12 +638,8 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   buildTools(ctx: CampaignManagerContext): Record<string, LlmTool> {
     const tools: Record<string, LlmTool> = {}
 
-    // Web search runs through Anthropic's native tool (the scope is Claude-only)
-    // so queries stay within the enterprise agreement. Registration reads the
-    // same ctx flag the prompt's ballot guidance reads, so the prompt can never
-    // advertise a search tool that was not registered.
     if (ctx.webSearchEnabled) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+      tools.web_search = buildChatWebSearchTool()
     }
 
     // Our own published support articles. Needs no credential and no
@@ -687,26 +655,8 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
     // validator + cell-size floor). Registers only when the provider is
     // configured and the campaign's district resolved into server-bound
     // filters — otherwise it stays dark.
-    if (
-      this.constituentProvider &&
-      ctx.districtFilters &&
-      ctx.constituentToolEnabled
-    ) {
-      const scope = buildWinConstituentDataScope(
-        ctx.districtFilters,
-        this.constituentTables,
-        ctx.districtState,
-        ctx.peopleDataset,
-      )
-      if (scope.allowedTables.size > 0) {
-        tools.query_constituent_data = buildQueryConstituentDataTool({
-          provider: this.constituentProvider,
-          scope,
-        })
-        tools.describe_constituent_data = buildDescribeConstituentDataTool({
-          scope,
-        })
-      }
+    if (this.peopleData && ctx.peopleScope) {
+      Object.assign(tools, chatPeopleTools(this.peopleData, ctx.peopleScope))
     }
 
     // BallotReady filing requirements for the candidate's own race, bound to
@@ -838,9 +788,7 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   // finish-time check decides whether a reply is shaped like legal advice (a
   // statute citation, liability language, complaint filing) and carries no
   // caution; when it is, the candidate gets the same registry line the prompt
-  // asks for, so the wording does not depend on which path supplied it. The
-  // small-count line rides the same hook: a data result that reports
-  // suppressed rows gets the disclosure whether or not the model wrote it.
+  // asks for, so the wording does not depend on which path supplied it.
   // The date check rides the same hook. It reads the reply for a weekday
   // that does not match its date and for a day missing from a day-by-day
   // schedule, both of which the model has produced with the right anchors
@@ -854,7 +802,6 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   ): string | null {
     return composeAppendix([
       legalAdviceBackstop(text, 'campaign_assistant'),
-      smallCountBackstop(text, 'campaign_assistant', turn.toolEvents),
       this.dateCheckBackstop(text, turn, ctx),
     ])
   }

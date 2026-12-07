@@ -10,7 +10,6 @@ import {
   agentStatusesFor,
   findComplianceRun,
   findComplianceRunStatuses,
-  isFinishedRunStatus,
   toExperimentRun,
   type ComplianceRunReads,
 } from './complianceRuns.util'
@@ -20,6 +19,7 @@ const pmfRun = (overrides: Partial<ExperimentRun> = {}): ExperimentRun => ({
   organizationSlug: 'campaign-42',
   experimentType: 'compliance_setup',
   status: ExperimentRunStatus.FAILED,
+  dispatchGeneration: 'legacy',
   priority: 'DEFAULT',
   params: { campaign_id: 42 } as Prisma.JsonValue,
   artifactBucket: null,
@@ -41,6 +41,7 @@ const agentRun = (overrides: Partial<AgentRun> = {}): AgentRun => ({
   agentName: 'compliance_setup',
   organizationSlug: 'campaign-42',
   status: AgentRunStatus.running,
+  dispatchGeneration: 'compat',
   manifest: {} as Prisma.JsonValue,
   shapeHash: 'hash',
   input: { campaign_id: 42 } as Prisma.JsonValue,
@@ -187,14 +188,6 @@ describe('complianceRuns.util', () => {
 
     it('maps AWAITING_RESUME to no gp-api status at all', () => {
       expect(agentStatusesFor(ExperimentRunStatus.AWAITING_RESUME)).toEqual([])
-    })
-
-    it('treats only the terminal statuses as finished', () => {
-      expect(isFinishedRunStatus(ExperimentRunStatus.FAILED)).toBe(true)
-      expect(isFinishedRunStatus(ExperimentRunStatus.AWAITING_RESUME)).toBe(
-        false,
-      )
-      expect(isFinishedRunStatus(ExperimentRunStatus.RUNNING)).toBe(false)
     })
   })
 })

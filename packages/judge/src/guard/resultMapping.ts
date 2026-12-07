@@ -29,7 +29,9 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
         note: 'VOID: an arm changed under this suite while it ran, so nothing was compared.',
       }
     case "CAN'T JUDGE":
-      return { note: "CAN'T JUDGE (not enough judged pairs)." }
+      return {
+        note: "CAN'T JUDGE: not every pair the suite needed was judged.",
+      }
     case 'preview not ready':
       return {
         note: "The PR's preview did not serve this commit within 10 minutes, so nothing was judged.",

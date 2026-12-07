@@ -13,13 +13,7 @@ import {
   RaceOpponentThreatTierSchema,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import {
-  ExperimentRun,
-  ExperimentRunStatus,
-  RaceOpponentSourceType,
-} from '@/generated/prisma'
-import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { RaceOpponentSourceType } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import {
   RACE_OPPONENT_ACTIONS,
@@ -30,6 +24,7 @@ import type { RaceOpponentActionsOutput } from '../raceOpponentActionsAgent/race
 import type { RaceOpponentCollectionOutput } from '../raceOpponentCollectionAgent/race_opponent_collection.schema'
 import type { RaceOpponentSummaryOutput } from '../raceOpponentSummaryAgent/race_opponent_summary.schema'
 import { RaceOpponentService } from './raceOpponent.service'
+import { latestChainRun } from './raceOpponentRun'
 
 // The collection agent only ever emits these two web-discovered source types;
 // campaign_plan_db (the Prisma enum's third value) is reserved for a later
@@ -96,9 +91,9 @@ type ArtifactFieldAnalysis = z.infer<typeof ArtifactFieldAnalysisSchema>
 const ArtifactSummaryOpponentSchema = z.object({
   opponent_name: z.string(),
   // The v2 output schema requires this, but a v1 run dispatched before this
-  // deploy (v1 emitted the tier optionally) can complete after it, and
-  // ExperimentRun carries no manifest-version discriminator to branch on — a
-  // missing tier must not fail the whole run.
+  // deploy (v1 emitted the tier optionally) can complete after it, and a run
+  // row carries no manifest-version discriminator to branch on — a missing tier
+  // must not fail the whole run.
   threat_tier: RaceOpponentThreatTierSchema.optional(),
   overview: ArtifactDescriptiveSectionSchema.nullable().optional(),
   why_theyre_running: ArtifactWhyTheyreRunningSchema.nullable().optional(),
@@ -129,77 +124,12 @@ const ArtifactActionsEnvelopeSchema = z.object({
 export class RaceOpponentPersistService extends createPrismaBase(
   MODELS.RaceOpponent,
 ) {
-  constructor(
-    private readonly s3: S3Service,
-    private readonly experimentRuns: ExperimentRunsService,
-    private readonly raceOpponent: RaceOpponentService,
-  ) {
+  constructor(private readonly raceOpponent: RaceOpponentService) {
     super()
   }
 
-  // Queue-consumer hook: route a terminal race_opponent run to its handler.
-  // No-op for any other experiment type. Collection persists on COMPLETED only.
-  // A summary is handled on BOTH terminal states: COMPLETED persists the
-  // analysis, and either outcome re-chains a summary for a newer collection its
-  // in-flight dedup skipped — a FAILED summary that skipped the re-chain would
-  // otherwise strand collectionStatus on 'running' forever (ENG-10614).
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    if (run.experimentType === RACE_OPPONENT_COLLECTION) {
-      if (run.status === ExperimentRunStatus.COMPLETED) {
-        await this.onCollectionCompleted(run)
-      }
-    } else if (run.experimentType === RACE_OPPONENT_SUMMARY) {
-      if (run.status === ExperimentRunStatus.COMPLETED) {
-        await this.onSummaryCompleted(run)
-      } else if (run.status === ExperimentRunStatus.FAILED) {
-        await this.onSummaryFailed(run)
-      }
-    } else if (run.experimentType === RACE_OPPONENT_ACTIONS) {
-      // Mirrors the summary handling: COMPLETED persists the cards, and either
-      // terminal outcome re-chains for a newer summary this run's in-flight
-      // dedup skipped.
-      if (run.status === ExperimentRunStatus.COMPLETED) {
-        await this.onActionsCompleted(run)
-      } else if (run.status === ExperimentRunStatus.FAILED) {
-        await this.onActionsFailed(run)
-      }
-    }
-  }
-
-  // A race_opponent_collection run completed on the PMF Engine. Load its
-  // artifact from S3, then persist it through the same body gp-api's agent uses.
-  private async onCollectionCompleted(run: ExperimentRun): Promise<void> {
-    const campaign = await this.loadCampaign(run.organizationSlug)
-    if (!campaign) return
-
-    // A COMPLETED run with no artifact can never be persisted; fail it so the
-    // derived collection status reports failed rather than sitting completed
-    // with stale rows.
-    if (!run.artifactBucket || !run.artifactKey) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        'completed run has no artifact location',
-      )
-      throw new Error(`run ${run.runId} completed without an artifact location`)
-    }
-
-    try {
-      const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-      if (!raw) throw new Error('artifact is missing or empty')
-      await this.persistCollection(campaign, run.runId, JSON.parse(raw))
-    } catch (error) {
-      await this.experimentRuns.markFailed(
-        run.runId,
-        error instanceof Error ? error.message : String(error),
-      )
-      throw error
-    }
-  }
-
-  // A race_opponent_collection run completed on gp-api's own agents. The
-  // artifact is already the run's validated output, so there is no S3 read. A
-  // throw fails the run (AgentsService marks it failed) without touching the
-  // prior rows, which is what the PMF Engine's markFailed does above.
+  // The collection agent's `onArtifact`: the artifact is already the run's
+  // validated output. A throw fails the run without touching the prior rows.
   async onCollectionArtifact(args: {
     runId: string
     artifact: RaceOpponentCollectionOutput
@@ -214,10 +144,8 @@ export class RaceOpponentPersistService extends createPrismaBase(
     await this.persistCollection(campaign, args.runId, args.artifact)
   }
 
-  // The collection artifact's one write path, shared by both engines. `raw` is
-  // the artifact document as read (PMF Engine: the parsed S3 file; gp-api: the
-  // validated output) and is re-parsed here so one set of rules decides what a
-  // valid collection is.
+  // The collection artifact's write path. `raw` is the validated output and is
+  // re-parsed here so one set of rules decides what a valid collection is.
   private async persistCollection(
     campaign: CampaignWith<'user'>,
     runId: string,
@@ -235,6 +163,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
         { runId },
         'collection found no web sources; completing with no rows written',
       )
+      await this.replaceForCampaign(campaign, runId, [])
       return
     }
 
@@ -246,7 +175,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
       throw new Error('every artifact item failed per-item validation')
     }
 
-    await this.replaceForCampaign(campaign.id, runId, items)
+    if (!(await this.replaceForCampaign(campaign, runId, items))) return
 
     // Fire-and-forget: the structuring run persists on its own completion. A
     // dispatch failure must not fail the collection run — the collection's rows
@@ -262,46 +191,8 @@ export class RaceOpponentPersistService extends createPrismaBase(
     }
   }
 
-  // A race_opponent_summary run completed on the PMF Engine. Load its artifact
-  // from S3, then persist it through the same body gp-api's agent uses.
-  private async onSummaryCompleted(run: ExperimentRun): Promise<void> {
-    const campaign = await this.loadCampaign(run.organizationSlug)
-    if (!campaign) return
-
-    // The re-chain must fire on EVERY terminal outcome of this run — a clean
-    // persist, a missing artifact, or an artifact that fails processing — so it
-    // sits in a finally. Without it, the throw paths below would skip the re-
-    // chain and strand collectionStatus on 'running' when a newer collection is
-    // waiting on the summary this run's dedup skipped (ENG-10614).
-    try {
-      if (!run.artifactBucket || !run.artifactKey) {
-        await this.experimentRuns.markFailed(
-          run.runId,
-          'completed run has no artifact location',
-        )
-        throw new Error(
-          `run ${run.runId} completed without an artifact location`,
-        )
-      }
-
-      try {
-        const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-        if (!raw) throw new Error('artifact is missing or empty')
-        await this.persistSummary(campaign, run.runId, JSON.parse(raw))
-      } catch (error) {
-        await this.experimentRuns.markFailed(
-          run.runId,
-          error instanceof Error ? error.message : String(error),
-        )
-        throw error
-      }
-    } finally {
-      await this.rechainAfterSummary(campaign, run.createdAt)
-    }
-  }
-
-  // A race_opponent_summary run completed on gp-api's own agents. The re-chain
-  // sits in a finally here too: a newer collection may be waiting on the summary
+  // The summary agent's `onArtifact`. The re-chain sits in a finally: a newer
+  // collection may be waiting on the summary
   // this run's in-flight dedup skipped, and that has to be recovered whether or
   // not this artifact persisted.
   async onSummaryArtifact(args: {
@@ -324,10 +215,10 @@ export class RaceOpponentPersistService extends createPrismaBase(
     }
   }
 
-  // The summary artifact's one write path, shared by both engines: resolve each
-  // rich source's URL against the campaign's collected rows, validate against
-  // the contract, then idempotently replace the campaign's persisted summaries
-  // and campaign-level field analysis, and chain the actions run.
+  // The summary artifact's write path: resolve each rich source's URL against
+  // the campaign's collected rows, validate against the contract, then
+  // idempotently replace the campaign's persisted summaries and campaign-level
+  // field analysis, and chain the actions run.
   private async persistSummary(
     campaign: CampaignWith<'user'>,
     runId: string,
@@ -363,8 +254,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     }
   }
 
-  // A race_opponent_summary run FAILED on gp-api's own agents. The agent
-  // engine calls this from its terminal failure path, because a failed link
+  // The summary agent's terminal failure path, because a failed link
   // still has to release the next one: a newer collection may be waiting on the
   // summary this run's in-flight dedup skipped, and without the re-chain the
   // page polls a chain that will never settle (ENG-10614).
@@ -379,9 +269,9 @@ export class RaceOpponentPersistService extends createPrismaBase(
     await this.rechainAfterSummary(campaign, run.createdAt, args.runId)
   }
 
-  // The actions link's terminal failure, on gp-api's own agents, for the same
-  // reason: a fresh summary that landed while this actions run was in flight
-  // had its chained dispatch skipped, and its cards must still be regenerated.
+  // The actions link's terminal failure, for the same reason: a fresh summary
+  // that landed while this actions run was in flight had its chained dispatch
+  // skipped, and its cards must still be regenerated.
   async onActionsFailure(args: { runId: string }): Promise<void> {
     const run = await this.client.agentRun.findUnique({
       where: { id: args.runId },
@@ -393,52 +283,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     await this.rechainAfterActions(campaign, run.createdAt, args.runId)
   }
 
-  // A race_opponent_summary run FAILED at the queue level (no artifact to
-  // persist). Still re-chain: a newer collection may be waiting on the summary
-  // this run's in-flight dedup skipped.
-  private async onSummaryFailed(run: ExperimentRun): Promise<void> {
-    const campaign = await this.loadCampaign(run.organizationSlug)
-    if (!campaign) return
-    await this.rechainAfterSummary(campaign, run.createdAt)
-  }
-
-  // A race_opponent_actions run completed on the PMF Engine. Structured like
-  // onSummaryCompleted: the re-chain sits in a finally so it fires on every
-  // terminal outcome, and a persist failure marks the run FAILED without
-  // touching the prior rows.
-  private async onActionsCompleted(run: ExperimentRun): Promise<void> {
-    const campaign = await this.loadCampaign(run.organizationSlug)
-    if (!campaign) return
-
-    try {
-      if (!run.artifactBucket || !run.artifactKey) {
-        await this.experimentRuns.markFailed(
-          run.runId,
-          'completed run has no artifact location',
-        )
-        throw new Error(
-          `run ${run.runId} completed without an artifact location`,
-        )
-      }
-
-      try {
-        const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-        if (!raw) throw new Error('artifact is missing or empty')
-        await this.persistActions(campaign, run.runId, JSON.parse(raw))
-      } catch (error) {
-        await this.experimentRuns.markFailed(
-          run.runId,
-          error instanceof Error ? error.message : String(error),
-        )
-        throw error
-      }
-    } finally {
-      await this.rechainAfterActions(campaign, run.createdAt)
-    }
-  }
-
-  // A race_opponent_actions run completed on gp-api's own agents. The re-chain
-  // fires on every outcome, as it does on the PMF Engine's path.
+  // The actions agent's `onArtifact`. The re-chain fires on every outcome.
   async onActionsArtifact(args: {
     runId: string
     artifact: RaceOpponentActionsOutput
@@ -457,7 +302,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     }
   }
 
-  // The actions artifact's one write path, shared by both engines.
+  // The actions artifact's write path.
   private async persistActions(
     campaign: CampaignWith<'user'>,
     runId: string,
@@ -477,15 +322,6 @@ export class RaceOpponentPersistService extends createPrismaBase(
     }
 
     await this.replaceStandoutActions(campaign.id, runId, actions)
-  }
-
-  // A race_opponent_actions run FAILED at the queue level (no artifact to
-  // persist; prior cards stay). Still re-chain: a newer summary may be waiting
-  // on the actions run this run's in-flight dedup skipped.
-  private async onActionsFailed(run: ExperimentRun): Promise<void> {
-    const campaign = await this.loadCampaign(run.organizationSlug)
-    if (!campaign) return
-    await this.rechainAfterActions(campaign, run.createdAt)
   }
 
   // Fire-and-forget re-chain, run on every terminal actions outcome. Placed in
@@ -578,11 +414,49 @@ export class RaceOpponentPersistService extends createPrismaBase(
   // leaving either would let GET pair fresh items with stale analysis until
   // the chained summary run lands — indefinitely, if that run fails.
   private async replaceForCampaign(
-    campaignId: number,
+    campaign: CampaignWith<'user'>,
     runId: string,
     items: ArtifactItem[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+  ): Promise<boolean> {
+    const campaignId = campaign.id
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      const [current] = await tx.$queryRaw<
+        Pick<
+          CampaignWith<'user'>,
+          'raceOpponentCollectionRunId' | 'raceOpponentCollectionClaimedAt'
+        >[]
+      >`
+        SELECT "race_opponent_collection_run_id" AS "raceOpponentCollectionRunId",
+               "race_opponent_collection_claimed_at" AS "raceOpponentCollectionClaimedAt"
+        FROM "campaign" WHERE "id" = ${campaignId} FOR NO KEY UPDATE
+      `
+      if (!current) return false
+      if (current.raceOpponentCollectionRunId !== runId) {
+        if (
+          current.raceOpponentCollectionRunId ||
+          current.raceOpponentCollectionClaimedAt
+        ) {
+          return false
+        }
+        // A collection already running before the guard was installed has no binding.
+        const latest = await latestChainRun(
+          tx,
+          RACE_OPPONENT_COLLECTION,
+          campaign.organizationSlug,
+        )
+        if (latest?.runId !== runId) return false
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { raceOpponentCollectionRunId: runId },
+        })
+      }
+      if (
+        items.length === 0 ||
+        (await tx.raceOpponent.count({ where: { campaignId, runId } }))
+      ) {
+        return false
+      }
       await tx.raceOpponent.deleteMany({ where: { campaignId } })
       await tx.raceOpponentSummary.deleteMany({ where: { campaignId } })
       await tx.raceOpponentFieldAnalysis.deleteMany({ where: { campaignId } })
@@ -597,6 +471,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
           content: item.content,
         })),
       })
+      return true
     })
   }
 
@@ -732,6 +607,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
       ...new Map(summaries.map((summary) => [summary.opponentName, summary])),
     ].map(([, summary]) => summary)
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentSummary.deleteMany({ where: { campaignId } })
       // Stand-out cards derive from the summaries being replaced here; clear
       // them in the same transaction so GET never pairs fresh summaries with
@@ -849,6 +725,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     actions: RaceOpponentStandoutAction[],
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentStandoutAction.deleteMany({ where: { campaignId } })
       if (actions.length > 0) {
         await tx.raceOpponentStandoutAction.createMany({

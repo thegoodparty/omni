@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
-  ExperimentRunStatus,
+  AgentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
@@ -260,14 +260,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-complete',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: 'opp-run-complete.json',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -282,10 +282,49 @@ describe('GET /opponents/activity', () => {
     })
   })
 
-  it('reports refresh status running when no run exists yet', async () => {
+  it('falls back to a completed empty pass with no native refresh', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
-    await seedOpponentResearch(campaign.id)
+    const abandoned = await seedOpponentResearch(
+      campaign.id,
+      null,
+      'Older Opponent',
+      'retired-abandoned-run',
+      RaceOpponentResearchStatus.failed,
+    )
+    const completedAt = new Date('2026-12-01T00:00:00Z')
+    const report = await seedOpponentResearch(campaign.id)
+    await service.prisma.raceOpponentResearch.update({
+      where: { id: abandoned.id },
+      data: { updatedAt: new Date('2026-11-01T00:00:00Z') },
+    })
+    await service.prisma.raceOpponentResearch.update({
+      where: { id: report.id },
+      data: { completedAt, updatedAt: completedAt },
+    })
+
+    const headers = { [ORG_SLUG_HEADER]: SLUG }
+    const result = await service.client.get(ACTIVITY_PATH, { headers })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toMatchObject({
+      findings: [],
+      researchStatus: RaceOpponentResearchStatus.completed,
+      refresh: {
+        status: 'completed',
+        lastCompletedAt: completedAt.toISOString(),
+      },
+    })
+    const viewed = await service.prisma.raceOpponentResearch.findUniqueOrThrow({
+      where: { id: report.id },
+    })
+    expect(viewed.lastViewedAt).not.toBeNull()
+    expect(viewed.updatedAt).toEqual(completedAt)
+  })
+
+  it('reports refresh status running when neither a run nor a pass exists', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await seedSelfComplete(campaign.id)
 
     const result = await service.client.get(ACTIVITY_PATH, {
       headers: { [ORG_SLUG_HEADER]: SLUG },
@@ -302,12 +341,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-running',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -326,12 +367,14 @@ describe('GET /opponents/activity', () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-run-failed',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
 
@@ -355,24 +398,26 @@ describe('GET /opponents/activity', () => {
     // two-query design must report status from the latest (failed) AND
     // lastCompletedAt from the latest COMPLETED — the case the single null seed
     // never exercised.
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-completed-then-failed-c',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'bucket',
-        artifactKey: 'c.json',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: completedAt,
         updatedAt: completedAt,
       },
     })
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
-        runId: 'opp-completed-then-failed-f',
+        agentName: 'opponent_research',
         organizationSlug: SLUG,
-        experimentType: 'opponent_research',
-        status: ExperimentRunStatus.FAILED,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
         createdAt: new Date('2026-02-01T00:00:00Z'),
         updatedAt: new Date('2026-02-01T00:00:00Z'),
       },
@@ -385,6 +430,49 @@ describe('GET /opponents/activity', () => {
     expect(result.status).toBe(200)
     expect(result.data.refresh.status).toBe('failed')
     expect(result.data.refresh.lastCompletedAt).toBe(completedAt.toISOString())
+  })
+
+  // The envelope picks the newest run for status and the newest COMPLETED run
+  // (by updatedAt) for the last completion time, so a live refresh cannot hide
+  // the last one that actually landed.
+  it('reports status from the newest run and the last completion separately', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await seedSelfComplete(campaign.id)
+    await seedOpponentResearch(campaign.id)
+    const completedAt = new Date('2026-03-01T00:00:00Z')
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+        createdAt: new Date('2026-02-27T00:00:00Z'),
+        updatedAt: completedAt,
+      },
+    })
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+        createdAt: new Date('2026-03-02T00:00:00Z'),
+      },
+    })
+
+    const result = await service.client.get(ACTIVITY_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data.refresh).toEqual({
+      status: 'running',
+      lastCompletedAt: completedAt.toISOString(),
+    })
   })
 
   it('reports researchStatus not_started when no opponent row exists', async () => {
@@ -404,7 +492,7 @@ describe('GET /opponents/activity', () => {
   it('reports researchStatus from the persisted row, not refresh.status', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedSelfComplete(campaign.id)
-    // An in-flight (running) opponent row with NO ExperimentRun, so refresh.status
+    // An in-flight (running) opponent row with no run, so refresh.status
     // defaults to 'running' too — but researchStatus must come from the row.
     await seedOpponentResearch(
       campaign.id,

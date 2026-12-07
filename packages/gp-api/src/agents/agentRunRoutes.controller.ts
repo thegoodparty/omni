@@ -21,10 +21,10 @@ import {
   StartAgentRunResponseSchema,
 } from './agentRunRoutes.schema'
 
-// One way to run any background agent over HTTP, on whichever engine will run
-// it, so the Universal Judge reaches an agent through a base URL and nothing
-// else. Dev and previews only: a judge run costs a real agent run, and its
-// users are test users the product's own dispatch guards refuse.
+// One way to run any background agent over HTTP, so the Universal Judge
+// reaches an agent through a base URL and nothing else. Dev and previews only:
+// a judge run costs a real agent run, and its users are test users the
+// product's own dispatch guards refuse.
 @Controller('agents')
 @UsePipes(ZodValidationPipe)
 export class AgentRunRoutesController {

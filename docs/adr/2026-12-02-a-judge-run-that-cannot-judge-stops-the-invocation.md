@@ -1,6 +1,6 @@
 ---
 title: A judge run that cannot judge stops the invocation
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-02
 code: ['#4214']
@@ -11,7 +11,7 @@ scope:
   - packages/judge/src/reporter.ts
   - packages/judge/src/guard/**
 supersedes: []
-superseded_by:
+superseded_by: '2026-12-04-every-pairwise-attempt-must-be-judged.md'
 ---
 
 # A judge run that cannot judge stops the invocation

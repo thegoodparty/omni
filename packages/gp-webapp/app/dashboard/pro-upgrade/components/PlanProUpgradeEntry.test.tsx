@@ -54,6 +54,7 @@ const setup = (
     heldPlan,
     isPaid: plan !== 'free',
     onSubscription: false,
+    onOneTimePlan: false,
     planEndsAt: null,
     creditCents: 0,
   })

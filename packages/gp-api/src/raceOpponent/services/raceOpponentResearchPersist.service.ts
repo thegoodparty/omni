@@ -7,21 +7,17 @@ import { parseISO, isValid } from 'date-fns'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   AgentRunStatus,
-  ExperimentRun,
-  ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
-import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { assertPublicHostname, ssrfSafeLookup } from '@/websites/util/ssrf.util'
 import {
+  ACTIVE_OPPONENT_RESEARCH_STATUSES,
   DATASET_SOURCE_SCHEMES,
-  OPPONENT_RESEARCH,
-  SELF_RESEARCH,
 } from '../raceOpponent.constants'
+import type { OpponentResearchOutput } from '../opponentResearchAgent/opponentResearch.schema'
 import { ContrastEngineService } from './contrastEngine.service'
 
 const REACHABILITY_TIMEOUT_MS = 10_000
@@ -78,85 +74,14 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
   MODELS.RaceOpponentResearch,
 ) {
   constructor(
-    private readonly s3: S3Service,
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly analytics: AnalyticsService,
     private readonly contrastEngine: ContrastEngineService,
   ) {
     super()
   }
 
-  // Queue-consumer hook: a self_research / opponent_research run reached a
-  // terminal state. On COMPLETED, load its artifact and replace the matching
-  // research row's findings; on FAILED, flip the row to failed with no partial
-  // findings. No-op for any other experiment type or a non-terminal status.
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    const kind = this.kindForExperiment(run.experimentType)
-    if (!kind) return
-
-    if (run.status === ExperimentRunStatus.FAILED) {
-      // Swallow a markResearchFailed fault: rethrowing here requeues the
-      // message, but the consumer's terminal-status guard (on
-      // experimentRun.status) drops the redelivery, so the research row would
-      // sit running forever and start() could never re-trigger. Log and move on
-      // — the isStuck grace-window backstop is the eventual safety net.
-      await this.safeMarkResearchFailed(run.runId, kind)
-      return
-    }
-    if (run.status !== ExperimentRunStatus.COMPLETED) return
-
-    const research = await this.model.findFirst({
-      where: { runId: run.runId, kind },
-      select: {
-        id: true,
-        campaignId: true,
-        campaign: { select: { userId: true } },
-      },
-    })
-    if (!research) return
-
-    if (!run.artifactBucket || !run.artifactKey) {
-      await this.safeMarkResearchFailed(run.runId, kind)
-      await this.experimentRuns.markFailed(
-        run.runId,
-        'completed run has no artifact location',
-      )
-      throw new Error(`run ${run.runId} completed without an artifact location`)
-    }
-
-    try {
-      const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-      if (!raw) throw new Error('artifact is missing or empty')
-      const envelope = ArtifactEnvelopeSchema.parse(JSON.parse(raw))
-
-      const findings = this.parseFindings(run.runId, kind, envelope.findings)
-      const reachable = await this.dropUnreachable(findings)
-
-      await this.replaceFindings(research.id, reachable)
-
-      // Self-research completion is server truth (the browser only sees the job
-      // start), so fire it here after the pass is persisted completed. Opponent
-      // runs reach completed through this same path but are not the funnel's
-      // self-research step, so they don't fire it.
-      if (kind === RaceOpponentFindingKind.self) {
-        this.trackSelfResearchCompleted(research, reachable)
-      } else if (kind === RaceOpponentFindingKind.opponent) {
-        await this.generateContrasts(research.campaignId)
-      }
-    } catch (error) {
-      await this.safeMarkResearchFailed(run.runId, kind)
-      await this.experimentRuns.markFailed(
-        run.runId,
-        error instanceof Error ? error.message : String(error),
-      )
-      throw error
-    }
-  }
-
-  // The self_research agent's onArtifact (src/agents). Its run is an AgentRun,
-  // not an ExperimentRun, but the artifact, the validation and the replace are
-  // the PMF Engine's. onArtifact can run twice for one run, so a row already
-  // completed is done.
+  // The self_research agent's `onArtifact`. It can run twice for one run, so a
+  // row already completed is done.
   //
   // The row belongs to the run it names, and to that run's successor. An org has
   // one campaign (`Campaign.organizationSlug` is unique) and so one self pass, so
@@ -216,6 +141,40 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
     }
     await this.replaceFindings(research.id, reachable)
     this.trackSelfResearchCompleted(research, reachable)
+  }
+
+  async ingestOpponentAgentArtifact(
+    { runId, organizationSlug }: { runId: string; organizationSlug: string },
+    artifact: OpponentResearchOutput,
+  ): Promise<void> {
+    const research = await this.model.findFirst({
+      where: {
+        runId,
+        kind: RaceOpponentFindingKind.opponent,
+        status: {
+          in: [
+            ...ACTIVE_OPPONENT_RESEARCH_STATUSES,
+            RaceOpponentResearchStatus.completed,
+          ],
+        },
+        campaign: { organizationSlug },
+      },
+      select: { id: true, campaignId: true, status: true },
+    })
+    if (!research) return
+    if (research.status === RaceOpponentResearchStatus.completed) {
+      await this.generateContrasts(research.campaignId)
+      return
+    }
+
+    const reachable = await this.dropUnreachable(artifact.findings)
+    if (await this.replaceFindings(research.id, reachable, runId)) {
+      await this.generateContrasts(research.campaignId)
+    }
+  }
+
+  async onOpponentAgentFailure({ runId }: { runId: string }): Promise<void> {
+    await this.markResearchFailed(runId, RaceOpponentFindingKind.opponent)
   }
 
   // A pass's work belongs to one run, and a run that superseded it took the same
@@ -285,33 +244,6 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
         'auto contrast generation failed after opponent research',
       )
     }
-  }
-
-  private kindForExperiment(
-    experimentType: string,
-  ): RaceOpponentFindingKind | null {
-    if (experimentType === SELF_RESEARCH) {
-      return RaceOpponentFindingKind.self
-    }
-    if (experimentType === OPPONENT_RESEARCH) {
-      return RaceOpponentFindingKind.opponent
-    }
-    return null
-  }
-
-  // markResearchFailed wrapped so a DB fault here can't mask the real error
-  // (which we still rethrow) — experimentRuns.markFailed is what flips the run
-  // terminal, so the consumer's terminal-status guard bounds redelivery.
-  private async safeMarkResearchFailed(
-    runId: string,
-    kind: RaceOpponentFindingKind,
-  ): Promise<void> {
-    await this.markResearchFailed(runId, kind).catch((err: unknown) => {
-      this.logger.error(
-        { err, runId },
-        'markResearchFailed threw; research row may remain running',
-      )
-    })
   }
 
   private parseFindings(
@@ -436,8 +368,27 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
   private async replaceFindings(
     researchId: number,
     findings: ReachableFinding[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+    opponentRunId?: string,
+  ): Promise<boolean> {
+    return this.client.$transaction(async (tx) => {
+      const completed = {
+        status: RaceOpponentResearchStatus.completed,
+        completedAt: new Date(),
+        // The attempt cap bounds consecutive failures, not successful refreshes.
+        attempts: 0,
+      }
+      // Check ownership after asynchronous URL checks, before changing findings.
+      if (opponentRunId) {
+        const { count } = await tx.raceOpponentResearch.updateMany({
+          where: {
+            id: researchId,
+            runId: opponentRunId,
+            status: { in: ACTIVE_OPPONENT_RESEARCH_STATUSES },
+          },
+          data: completed,
+        })
+        if (count === 0) return false
+      }
       await tx.raceOpponentFinding.deleteMany({ where: { researchId } })
       if (findings.length > 0) {
         await tx.raceOpponentFinding.createMany({
@@ -455,18 +406,13 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
           })),
         })
       }
-      await tx.raceOpponentResearch.update({
-        where: { id: researchId },
-        data: {
-          status: RaceOpponentResearchStatus.completed,
-          completedAt: new Date(),
-          // Reset the lifetime attempt counter on success so a row that the
-          // scheduled refresh re-dispatches each day can't accumulate past the
-          // attempts cap and become permanently un-dispatchable. The cap only
-          // exists to bound a row that keeps FAILING.
-          attempts: 0,
-        },
-      })
+      if (!opponentRunId) {
+        await tx.raceOpponentResearch.update({
+          where: { id: researchId },
+          data: completed,
+        })
+      }
+      return true
     })
   }
 
@@ -481,7 +427,13 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
     kind: RaceOpponentFindingKind,
   ): Promise<void> {
     await this.model.updateMany({
-      where: { runId, kind },
+      where: {
+        runId,
+        kind,
+        ...(kind === RaceOpponentFindingKind.opponent && {
+          status: { in: ACTIVE_OPPONENT_RESEARCH_STATUSES },
+        }),
+      },
       data: { status: RaceOpponentResearchStatus.failed },
     })
   }

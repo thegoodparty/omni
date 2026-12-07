@@ -768,6 +768,11 @@ export {
 } from './campaigns/UpdateFilingUrl.schema'
 
 export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
+
+export {
   RaceListItemSchema,
   RaceListItemArraySchema,
   type RaceListItem,
@@ -1727,6 +1732,13 @@ export {
   ResidentVoicesResponseSchema,
   type ResidentVoicesResponse,
 } from './residentVoices/ResidentVoices.schema'
+
+export {
+  ContactStatsBucketSchema,
+  type ContactStatsBucket,
+  ContactsStatsSchema,
+  type ContactsStats,
+} from './people/ContactsStats.schema'
 
 export {
   MAX_OVERLAP_SAVED_FILTER_SETS,

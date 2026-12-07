@@ -6,7 +6,6 @@ import {
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
-  ExperimentRunStatus,
   Prisma,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -16,17 +15,17 @@ import { CampaignWith } from '@/campaigns/campaigns.types'
 import { RaceOpponentService } from './raceOpponent.service'
 import { SelfResearchGateService } from './selfResearchGate.service'
 import { OPPONENT_RESEARCH } from '../raceOpponent.constants'
+import { reconcileOpponentResearch } from './opponentResearchRun'
+import { latestChainRun, type ChainRunStatus } from './raceOpponentRun'
 
 const REFRESH_STATUS_MAP: Record<
-  ExperimentRunStatus,
+  ChainRunStatus,
   'running' | 'completed' | 'failed'
 > = {
-  [ExperimentRunStatus.QUEUED]: 'running',
-  [ExperimentRunStatus.RUNNING]: 'running',
-  [ExperimentRunStatus.AWAITING_RESUME]: 'running',
-  [ExperimentRunStatus.SUPERSEDED]: 'running',
-  [ExperimentRunStatus.COMPLETED]: 'completed',
-  [ExperimentRunStatus.FAILED]: 'failed',
+  in_flight: 'running',
+  completed: 'completed',
+  failed: 'failed',
+  other: 'running',
 }
 
 @Injectable()
@@ -66,19 +65,13 @@ export class RaceOpponentActivityService extends createPrismaBase(
         kind: RaceOpponentFindingKind.opponent,
       },
       orderBy: { updatedAt: Prisma.SortOrder.desc },
-      select: {
-        status: true,
-        lastViewedAt: true,
-        findings: true,
-      },
+      include: { findings: true },
     })
 
-    // Authoritative lifecycle from the persisted row, not the ExperimentRun-
-    // derived refresh.status (which reports 'running' even when no run exists).
-    // With multiple opponent rows, the most-recently-updated one is the active
-    // pass the UI cares about; no row at all means research hasn't started.
-    const researchStatus: RaceOpponentResearchStatus =
-      rows[0]?.status ?? RaceOpponentResearchStatus.not_started
+    const activeRow = rows[0]
+    const researchStatus = activeRow
+      ? (await reconcileOpponentResearch(this.client, activeRow)).status
+      : RaceOpponentResearchStatus.not_started
 
     // The stream is campaign-wide across every opponent row, so the "last
     // visit" reference is the most recent view across them all; the next read's
@@ -94,7 +87,17 @@ export class RaceOpponentActivityService extends createPrismaBase(
       .sort((a, b) => this.compareFindings(a, b))
       .map((finding) => this.toActivityItem(finding, lastVisit, now))
 
-    const refresh = await this.refreshEnvelope(campaign.organizationSlug)
+    const lastProductCompletion = rows.reduce<Date | null>((latest, row) => {
+      if (!row.completedAt) return latest
+      return !latest || isAfter(row.completedAt, latest)
+        ? row.completedAt
+        : latest
+    }, null)
+    const refresh = await this.refreshEnvelope(
+      campaign.organizationSlug,
+      researchStatus === RaceOpponentResearchStatus.completed,
+      lastProductCompletion,
+    )
 
     // Advancing the view marker is a side effect, not part of the payload, so a
     // failure must not 500 the assembled response — but it MUST commit before we
@@ -173,31 +176,27 @@ export class RaceOpponentActivityService extends createPrismaBase(
 
   private async refreshEnvelope(
     organizationSlug: string,
+    hasCompletedPass: boolean,
+    lastProductCompletion: Date | null,
   ): Promise<RaceOpponentActivityResponse['refresh']> {
     const [latestRun, latestCompletedRun] = await Promise.all([
-      this.client.experimentRun.findFirst({
-        where: { organizationSlug, experimentType: OPPONENT_RESEARCH },
-        orderBy: { createdAt: Prisma.SortOrder.desc },
-        select: { status: true },
-      }),
-      this.client.experimentRun.findFirst({
-        where: {
-          organizationSlug,
-          experimentType: OPPONENT_RESEARCH,
-          status: ExperimentRunStatus.COMPLETED,
-        },
-        orderBy: { updatedAt: Prisma.SortOrder.desc },
-        select: { updatedAt: true },
+      latestChainRun(this.client, OPPONENT_RESEARCH, organizationSlug),
+      latestChainRun(this.client, OPPONENT_RESEARCH, organizationSlug, {
+        onlyCompleted: true,
+        newestBy: 'updatedAt',
       }),
     ])
 
+    const lastCompletedAt =
+      latestCompletedRun?.updatedAt ?? lastProductCompletion
     return {
-      // No run yet defaults to 'running', matching the community-issues feed
-      // envelope exactly (the gp-webapp feed component renders both).
-      status: latestRun ? REFRESH_STATUS_MAP[latestRun.status] : 'running',
-      lastCompletedAt: latestCompletedRun
-        ? latestCompletedRun.updatedAt.toISOString()
-        : null,
+      // A retired pass may have completed without findings or a native run.
+      status: latestRun
+        ? REFRESH_STATUS_MAP[latestRun.status]
+        : hasCompletedPass
+          ? 'completed'
+          : 'running',
+      lastCompletedAt: lastCompletedAt?.toISOString() ?? null,
     }
   }
 
@@ -207,13 +206,12 @@ export class RaceOpponentActivityService extends createPrismaBase(
   ): Promise<void> {
     // Monotonic advance: a slower concurrent GET with an earlier snapshot must
     // not regress the high-water mark, or findings in the gap re-read as new.
-    await this.model.updateMany({
-      where: {
-        campaignId,
-        kind: RaceOpponentFindingKind.opponent,
-        OR: [{ lastViewedAt: null }, { lastViewedAt: { lt: viewedAt } }],
-      },
-      data: { lastViewedAt: viewedAt },
-    })
+    // Advancing a cursor must not move a row up in the report selection order.
+    await this.client.$executeRaw`
+      UPDATE "race_opponent_research"
+      SET "last_viewed_at" = ${viewedAt}
+      WHERE "campaign_id" = ${campaignId} AND "kind" = 'opponent'
+        AND ("last_viewed_at" IS NULL OR "last_viewed_at" < ${viewedAt})
+    `
   }
 }

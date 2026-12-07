@@ -1,4 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common'
+import { isPrivatePeopleTool } from '../tools/peopleDataReceipt'
+import { isRecord } from '../tools/util/isRecord.util'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateObject as realGenerateObject,
@@ -11,7 +13,7 @@ import {
   type LanguageModelUsage,
   type ModelMessage,
   type PrepareStepFunction,
-  type Tool,
+  type ToolCallOptions,
   type ToolCallPart,
   type ToolResultPart,
   type ToolSet,
@@ -20,6 +22,7 @@ import {
 import retry from 'async-retry'
 import { z } from 'zod'
 import { PinoLogger } from 'nestjs-pino'
+import { peopleDataCallerSignal } from '@/peopleDb/query/peopleDataQuery'
 import {
   type LlmFunctionTool,
   type LlmMessage,
@@ -77,32 +80,21 @@ export type LlmStreamTool<
       // Method syntax (bivariant params) so concrete-input tools stay
       // assignable to the erased `LlmTool` registry, whose inferred input is
       // `unknown` under zod v4 (it was `any` in v3).
-      execute(input: z.infer<TInput>): Promise<unknown> | unknown
+      execute(
+        input: z.infer<TInput>,
+        options?: ToolCallOptions,
+      ): Promise<unknown> | unknown
     }
   : {
       description: string
       inputSchema: z.ZodType<TInput>
-      execute(input: TInput): Promise<TOutput> | TOutput
+      execute(
+        input: TInput,
+        options?: ToolCallOptions,
+      ): Promise<TOutput> | TOutput
     }
 
-/**
- * Provider-run web search (Anthropic's native `webSearch_20250305`), as opposed
- * to a client `execute()` tool. The provider runs the search server-side, so
- * there's no execute hook — tool-call/result events are surfaced from the
- * stream instead. Only available on the Anthropic (Claude) path; ignored if
- * ANTHROPIC_API_KEY is unset or the resolved model isn't a Claude model.
- */
-export interface NativeWebSearchSpec {
-  kind: 'native_web_search'
-  maxUses?: number
-  allowedDomains?: string[]
-  blockedDomains?: string[]
-}
-
-export type LlmTool = LlmStreamTool<z.ZodTypeAny> | NativeWebSearchSpec
-
-const isNativeWebSearch = (t: LlmTool): t is NativeWebSearchSpec =>
-  'kind' in t && t.kind === 'native_web_search'
+export type LlmTool = LlmStreamTool<z.ZodTypeAny>
 
 // Tool payloads aren't guaranteed JSON-safe — people-db rows carry BigInt,
 // which JSON.stringify rejects — and a throw here would abort the very step
@@ -249,8 +241,7 @@ export interface LlmStreamOptions {
   onToolCallEnd?: (event: LlmToolCallEndEvent) => void
   // Fires when a client tool's execute throws, in place of onToolCallEnd, so
   // a caller that pairs results to calls can tell a failed call from one still
-  // running. A provider-run tool (native web search) reports its failure only
-  // on the full stream, which onChunk does not carry, so it gets no event.
+  // running.
   onToolCallError?: (event: LlmToolCallErrorEvent) => void
   // Fires when the model starts writing a tool call's arguments, before the
   // call is complete. Lets the client show a per-tool "generating" indicator
@@ -308,7 +299,6 @@ export const ANTHROPIC_PROVIDER_FACTORY_TOKEN = 'LLM_ANTHROPIC_PROVIDER_FACTORY'
 
 export interface AnthropicProvider {
   languageModel: (model: string) => LanguageModel
-  webSearchTool: (spec: NativeWebSearchSpec) => Tool
 }
 
 export type AnthropicProviderFactory = (opts: {
@@ -321,12 +311,6 @@ export const defaultAnthropicProviderFactory: AnthropicProviderFactory = ({
   const provider = createAnthropic({ apiKey })
   return {
     languageModel: (model: string) => provider(model),
-    webSearchTool: (spec: NativeWebSearchSpec) =>
-      provider.tools.webSearch_20250305({
-        ...(spec.maxUses !== undefined && { maxUses: spec.maxUses }),
-        ...(spec.allowedDomains && { allowedDomains: spec.allowedDomains }),
-        ...(spec.blockedDomains && { blockedDomains: spec.blockedDomains }),
-      }),
   }
 }
 
@@ -579,22 +563,27 @@ export class LlmService {
     } = options
 
     const models = this.prepareModelList(providedModels)
-    const built = tools
-      ? this.buildToolSet(tools, {
-          onToolCallStart,
-          onToolCallEnd,
-          onToolCallError,
-        })
+    const hasPrivatePeopleTools = Object.keys(tools ?? {}).some(
+      isPrivatePeopleTool,
+    )
+    const streamSignal = hasPrivatePeopleTools
+      ? peopleDataCallerSignal(abortSignal)
+      : abortSignal
+    const toolSet = tools
+      ? this.buildToolSet(
+          tools,
+          { onToolCallStart, onToolCallEnd, onToolCallError },
+          streamSignal,
+        )
       : undefined
-    const toolSet = built?.toolSet
-    const providerToolNames = built?.providerToolNames
     const modelMessages = toModelMessages(messages)
 
     const prepareStep: PrepareStepFunction = ({
       stepNumber,
       messages: stepMessages,
-    }) =>
-      stepNumber >= maxSteps
+    }) => {
+      if (hasPrivatePeopleTools) streamSignal?.throwIfAborted()
+      return stepNumber >= maxSteps
         ? {
             toolChoice: 'none',
             messages: [
@@ -603,6 +592,7 @@ export class LlmService {
             ],
           }
         : undefined
+    }
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -628,9 +618,11 @@ export class LlmService {
             // prompt at a tenth of the price. Only here: a one-shot call
             // never repeats its prompt, so it would pay the write premium on
             // every request and never read it back.
-            providerOptions: {
-              anthropic: { cacheControl: { type: 'ephemeral' } },
-            },
+            ...(!hasPrivatePeopleTools && {
+              providerOptions: {
+                anthropic: { cacheControl: { type: 'ephemeral' } },
+              },
+            }),
             experimental_telemetry: llmTelemetry(
               'llm.stream-chat-completion',
               agentTrace,
@@ -640,30 +632,39 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
+              if (hasPrivatePeopleTools && streamSignal?.aborted) return
+              const status =
+                hasPrivatePeopleTools && isRecord(event.error)
+                  ? [event.error.status, event.error.statusCode].find(
+                      (value) =>
+                        typeof value === 'number' &&
+                        Number.isInteger(value) &&
+                        value >= 100 &&
+                        value < 600,
+                    )
+                  : undefined
+              const error = hasPrivatePeopleTools
+                ? Object.assign(new Error('Model generation failed'), {
+                    ...(status !== undefined && { status }),
+                  })
+                : event.error
               this.logger.error(
-                { err: event.error, userId, model: currentModel },
+                { err: error, userId, model: currentModel },
                 'streamText error during generation',
               )
               onStreamError?.(
-                event.error instanceof Error
-                  ? event.error
-                  : new Error(String(event.error)),
+                error instanceof Error ? error : new Error(String(error)),
               )
             },
-            ...(abortSignal && { abortSignal }),
+            ...(streamSignal && { abortSignal: streamSignal }),
             ...(temperature !== undefined && { temperature }),
             ...(topP !== undefined && { topP }),
             ...(maxOutputTokens !== undefined && { maxOutputTokens }),
             ...(userId && { headers: { 'X-User-Id': userId } }),
             // The model streams a tool call's arguments before the call is
             // complete; surface that start so the client can show a per-tool
-            // "generating" indicator. Provider-run tools (Anthropic web search)
-            // have no execute hook, so also surface their call/result from the
-            // stream to drive the same onToolCallStart/End the client-tool
-            // execute wrapper fires.
-            ...((onToolInputStart ||
-              onSource ||
-              (providerToolNames && providerToolNames.size > 0)) && {
+            // "generating" indicator.
+            ...((onToolInputStart || onSource) && {
               onChunk: ({ chunk }) => {
                 if (chunk.type === 'source') {
                   // The TypeScript type only has sourceType: 'url', but the
@@ -696,31 +697,11 @@ export class LlmService {
                   onToolInputStart?.({ toolName: chunk.toolName })
                   return
                 }
-                if (!providerToolNames || providerToolNames.size === 0) return
-                if (
-                  chunk.type === 'tool-call' &&
-                  providerToolNames.has(chunk.toolName)
-                ) {
-                  onToolCallStart?.({
-                    name: chunk.toolName,
-                    input: chunk.input,
-                    toolCallId: chunk.toolCallId,
-                  })
-                } else if (
-                  chunk.type === 'tool-result' &&
-                  providerToolNames.has(chunk.toolName)
-                ) {
-                  onToolCallEnd?.({
-                    name: chunk.toolName,
-                    input: chunk.input,
-                    output: chunk.output,
-                    toolCallId: chunk.toolCallId,
-                  })
-                }
               },
             }),
           }),
         ),
+      streamSignal,
     )
 
     const finalText = Promise.resolve(result.text)
@@ -789,49 +770,58 @@ export class LlmService {
     }
   }
 
-  // Builds the AI SDK tool set. Client tools wrap their `execute` (and fire the
-  // hooks from there); native provider tools (Anthropic web search) have no
-  // execute — the provider runs them — so their names are returned in
-  // `providerToolNames` for the caller to surface tool events from the stream.
   private buildToolSet(
     tools: Record<string, LlmTool>,
     hooks: Pick<
       LlmStreamOptions,
       'onToolCallStart' | 'onToolCallEnd' | 'onToolCallError'
-    > = {},
-  ): { toolSet: ToolSet; providerToolNames: Set<string> } {
+    >,
+    streamSignal?: AbortSignal,
+  ): ToolSet {
     const set: ToolSet = {}
-    const providerToolNames = new Set<string>()
     for (const [name, t] of Object.entries(tools)) {
-      if (isNativeWebSearch(t)) {
-        set[name] = this.anthropicProvider.webSearchTool(t)
-        providerToolNames.add(name)
-        continue
-      }
       set[name] = tool<unknown, unknown>({
         description: t.description,
         inputSchema: t.inputSchema,
-        execute: async (input, { toolCallId }) => {
+        execute: async (input, options) => {
+          const { toolCallId, abortSignal } = options
+          const privateTool = isPrivatePeopleTool(name)
+          const signal = privateTool
+            ? peopleDataCallerSignal(abortSignal, streamSignal)
+            : (abortSignal ?? streamSignal)
+          signal?.throwIfAborted()
           hooks.onToolCallStart?.({ name, input, toolCallId })
           let result: unknown
           try {
-            result = await t.execute(input)
+            result = await t.execute(
+              input,
+              signal ? { ...options, abortSignal: signal } : options,
+            )
           } catch (err) {
+            signal?.throwIfAborted()
+            const error = privateTool
+              ? new Error('People data tool failed')
+              : err
             this.logger.error(
               {
-                err,
+                err: error,
                 toolName: name,
-                inputPreview: safePreview(toPreviewInput(input)),
+                ...(!privateTool && {
+                  inputPreview: safePreview(toPreviewInput(input)),
+                }),
               },
               'LLM tool execution failed',
             )
-            hooks.onToolCallError?.({ name, input, toolCallId, error: err })
-            throw err
+            hooks.onToolCallError?.({ name, input, toolCallId, error })
+            throw error
           }
+          signal?.throwIfAborted()
           this.logger.info(
             {
               toolName: name,
-              inputPreview: safePreview(toPreviewInput(input)),
+              ...(!privateTool && {
+                inputPreview: safePreview(toPreviewInput(input)),
+              }),
             },
             'LLM tool executed',
           )
@@ -842,7 +832,7 @@ export class LlmService {
         },
       })
     }
-    return { toolSet: set, providerToolNames }
+    return set
   }
 
   private mapAiSdkToolCalls(calls: TypedToolCall<ToolSet>[]): ToolCall[] {

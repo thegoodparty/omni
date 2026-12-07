@@ -648,8 +648,9 @@ export class Nightly10DlcReportService extends createPrismaBase(
     const runIds = stuckSubmissions
       .map((record) => record.agenticRunId)
       .filter((runId): runId is string => runId !== null)
-    // agenticRunId holds whichever engine minted the run, so the status read
-    // covers both tables.
+    // A staff report, so this is read-only history: agenticRunId may name
+    // either engine's run table and the reported status is what happened then,
+    // not a live gate.
     const runStatusById = await findComplianceRunStatuses(this.client, runIds)
     const stuckSubmissionsWithRun = stuckSubmissions.map((record) => ({
       record,

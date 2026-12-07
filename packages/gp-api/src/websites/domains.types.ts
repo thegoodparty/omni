@@ -31,9 +31,9 @@ export interface PatternedDomainSearchResult {
 }
 
 // GoodParty's approved campaign TLD allowlist. Must stay in sync with the
-// compliance_setup agent instruction (runbooks experiments/compliance_setup/
-// instruction.md), which rejects any out-of-allowlist TLD as
-// `unapproved_tld_returned`. .com/.org/.net/.vote are intentionally excluded.
+// compliance_setup agent prompt (complianceSetupAgent/complianceSetup.prompt.ts),
+// which rejects any out-of-allowlist TLD as `unapproved_tld_returned`.
+// .com/.org/.net/.vote are intentionally excluded.
 // Both the search fan-out and the purchase boundary enforce this list, so the
 // `@McpTool` "never offered" promise holds for every code path.
 export const SUPPORTED_TLDS = [

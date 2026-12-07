@@ -1,3 +1,5 @@
+import { RaceOpponentResearchStatus } from '@/generated/prisma'
+
 export const RACE_OPPONENT_COLLECTION = 'race_opponent_collection'
 export const RACE_OPPONENT_SUMMARY = 'race_opponent_summary'
 export const RACE_OPPONENT_ACTIONS = 'race_opponent_actions'
@@ -14,6 +16,11 @@ export const MAX_SELF_RESEARCH_ATTEMPTS = 10
 // failing-and-retried opponent pass can claim at most this many paid Fargate
 // runs before start() surfaces retry instead of re-dispatching.
 export const MAX_OPPONENT_RESEARCH_ATTEMPTS = 10
+
+export const ACTIVE_OPPONENT_RESEARCH_STATUSES: RaceOpponentResearchStatus[] = [
+  RaceOpponentResearchStatus.queued,
+  RaceOpponentResearchStatus.running,
+]
 
 // Dataset-reference findings (e.g. an L2 residency match) carry a stable
 // dataset URI in source_url rather than a fetchable URL. They skip the network

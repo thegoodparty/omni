@@ -240,9 +240,8 @@ Per-area `AGENTS.md` files cover purpose, key files, patterns, and gotchas for t
 | What the chat assistants know about the product          | `src/chats/general/product-knowledge/AGENTS.md`      |
 | SQS producer/consumer / async                            | `src/queue/AGENTS.md`                                |
 | Auth, JWT, Clerk M2M, roles                              | `src/authentication/AGENTS.md`                       |
-| Agent experiments                                        | `src/agentExperiments/AGENTS.md`                     |
-| Agents that run inside gp-api (`AgentsService.run`)      | `src/agents/AGENTS.md`                               |
-| Running any background agent over HTTP (the judge's door) | `src/agents/AGENTS.md` § The judge's run routes      |
+| Agent runtime, authoring, and dev/preview run routes | [Background agents](src/agents/AGENTS.md) |
+| Chat, evals, product modules, and agent operations | [CAP reading order](../../docs/cap.md) |
 | Speech: dictation, text to speech, recordings            | `src/speech/AGENTS.md`                               |
 | Schema / migrations                                      | `prisma/AGENTS.md`                                   |
 | `@goodparty_org/contracts`                               | `contracts/AGENTS.md` + `docs/contracts.md`          |

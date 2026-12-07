@@ -1,7 +1,7 @@
 import type { ReportBackSend } from '@/outreach/services/outreachReportBack.service'
 import { Injectable, NotFoundException } from '@nestjs/common'
 import { ChatScope, type Organization } from '../../../../generated/prisma'
-import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
+import type { PeopleDataScope } from '@/peopleDb/query/peopleDataQuery'
 import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
@@ -39,17 +39,7 @@ export interface ChiefOfStaffContext {
   // every visit.
   isFirstConversation: boolean
   anchor: ChatAnchor | null
-  // Server-bound district predicate for constituent-data queries. The context
-  // service leaves this null; the handler fills it from DistrictResolverService
-  // (which also populates jurisdiction).
-  districtFilters: MandatoryFilter[] | null
-  // Whether the constituent-data tool can register (provider + an approved
-  // table configured). The context service defaults it false; the handler
-  // resolves the real value from the provider + table allowlist.
-  constituentToolEnabled: boolean
-  // Which people table the constituent-data tool reads. The context service
-  // defaults it to 'voters'; the handler resolves it per turn from
-  // PeopleDatasetService for the conversation's org.
+  peopleScope?: PeopleDataScope | null
   peopleDataset: PeopleDataset
   // Whether read_outreach_feedback registers: the serve-citizen-panels flag
   // for the chatting user, resolved per turn by the handler.
@@ -150,8 +140,6 @@ export class ChiefOfStaffContextService extends createPrismaBase(
       priorities,
       isFirstConversation: priorConversations === 0,
       anchor,
-      districtFilters: null,
-      constituentToolEnabled: false,
       peopleDataset: { base: 'voters' },
     }
   }

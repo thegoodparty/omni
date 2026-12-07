@@ -1,4 +1,10 @@
-import { generateObject, type LanguageModel } from 'ai'
+import {
+  APICallError,
+  generateObject,
+  NoObjectGeneratedError,
+  RetryError,
+  type LanguageModel,
+} from 'ai'
 import { z } from 'zod'
 
 // One grading call, through the Vercel AI SDK: never a provider SDK, so
@@ -216,23 +222,107 @@ export type Grader = {
 export type GraderOptions = {
   model: LanguageModel
   generateObjectFn?: GenerateObjectFn
+  // A test's stand-in for the wait between tries.
+  sleep?: (ms: number) => Promise<void>
 }
+
+// A grading call can fail for a reason the next call is unlikely to meet: the
+// model's answer did not parse, it left a criterion out, or the provider is
+// rate limiting. A suite makes 50 to 100+ calls, so one try per call left
+// most suites with an unjudged pair. Every other error is thrown on its first
+// try: a refused credential must still stop the run.
+export type GradingFailure = 'unparseable' | 'incomplete' | 'rate_limited'
+
+export const GRADING_TRIES = 3
+
+const FAILURE_WORDS: Record<GradingFailure, string> = {
+  unparseable: 'an answer that did not parse',
+  incomplete: 'an answer that did not read each criterion once',
+  rate_limited: 'a rate limit',
+}
+
+const BACKOFF_MS = 2_000
+// The AI SDK has already retried a 429 twice, 2 and 4 seconds apart, by the
+// time it reaches here, so a rate limit waits longer than a bad answer.
+const RATE_LIMIT_BACKOFF_MS = 15_000
+const MAX_WAIT_MS = 60_000
+
+// `readSlotVerdict`'s refusal, typed so a retry can tell it from a crash.
+export class IncompleteGradingError extends Error {
+  override name = 'IncompleteGradingError'
+}
+
+const rateLimit = (error: unknown): APICallError | undefined => {
+  const last = RetryError.isInstance(error) ? error.lastError : error
+  return APICallError.isInstance(last) && last.statusCode === 429
+    ? last
+    : undefined
+}
+
+export const gradingFailure = (error: unknown): GradingFailure | undefined => {
+  if (NoObjectGeneratedError.isInstance(error)) return 'unparseable'
+  if (error instanceof IncompleteGradingError) return 'incomplete'
+  if (rateLimit(error) !== undefined) return 'rate_limited'
+  return undefined
+}
+
+const headerMs = (headers: Record<string, string> | undefined) => {
+  const ms = headers?.['retry-after-ms']
+  if (ms !== undefined) return Number(ms)
+  const after = headers?.['retry-after']
+  if (after === undefined) return undefined
+  const seconds = Number(after)
+  return Number.isNaN(seconds) ? Date.parse(after) - Date.now() : seconds * 1000
+}
+
+// `retry` counts from 1. The provider's own wait wins when it sends one.
+export const retryDelayMs = (
+  error: unknown,
+  failure: GradingFailure,
+  retry: number,
+): number => {
+  const fromHeader = headerMs(rateLimit(error)?.responseHeaders)
+  if (fromHeader !== undefined && Number.isFinite(fromHeader))
+    return Math.min(Math.max(fromHeader, 0), MAX_WAIT_MS)
+  const base = failure === 'rate_limited' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS
+  return Math.min(base * 2 ** (retry - 1), MAX_WAIT_MS)
+}
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 export const createGrader = ({
   model,
   generateObjectFn = defaultGenerateObject,
+  sleep = wait,
 }: GraderOptions): Grader => {
+  // Each order retries only its own call, and a call that returned a usable
+  // reading is never made again, so a retry cannot change or double a reading.
   const gradeOrder = async (request: OrderRequest): Promise<GradedOrder> => {
     const schema = gradingSchema(
       request.dimensions,
       !!request.grading.handledWhen,
     )
-    const { object, usage } = await generateObjectFn({
-      model,
-      schema,
-      prompt: buildGradingPrompt(request),
-    })
-    return { verdict: readSlotVerdict(object, request.dimensions), usage }
+    const prompt = buildGradingPrompt(request)
+    for (let tries = 1; ; tries += 1) {
+      try {
+        const { object, usage } = await generateObjectFn({
+          model,
+          schema,
+          prompt,
+        })
+        return { verdict: readSlotVerdict(object, request.dimensions), usage }
+      } catch (error) {
+        const failure = gradingFailure(error)
+        if (failure === undefined) throw error
+        if (tries >= GRADING_TRIES)
+          throw new Error(
+            `The grader failed ${tries} tries, the last on ${FAILURE_WORDS[failure]}: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          )
+        await sleep(retryDelayMs(error, failure, tries))
+      }
+    }
   }
 
   return {
@@ -252,15 +342,19 @@ export const readSlotVerdict = (
   const wanted = new Set(dimensions.map((dimension) => dimension.name))
   const read = new Set(parsed.changes.map((change) => change.criterion))
   if (read.size !== parsed.changes.length) {
-    throw new Error('Grading returned a criterion twice')
+    throw new IncompleteGradingError('Grading returned a criterion twice')
   }
   const unknown = [...read].filter((name) => !wanted.has(name))
   if (unknown.length > 0) {
-    throw new Error(`Grading returned unknown criteria: ${unknown.join(', ')}`)
+    throw new IncompleteGradingError(
+      `Grading returned unknown criteria: ${unknown.join(', ')}`,
+    )
   }
   const missing = [...wanted].filter((name) => !read.has(name))
   if (missing.length > 0) {
-    throw new Error(`Grading returned no reading for: ${missing.join(', ')}`)
+    throw new IncompleteGradingError(
+      `Grading returned no reading for: ${missing.join(', ')}`,
+    )
   }
   return {
     reasoning: parsed.reasoning,

@@ -5,7 +5,7 @@
   "author": "Tomer Almog",
   "license": "MIT",
   "scripts": {
-    "build": "npm run build:contracts && next typegen && tsc --noEmit && next build && serwist build serwist.config.mjs && node scripts/upload-faro-sourcemaps.mjs",
+    "build": "npm run build:contracts && if [ \"$GP_PREVIEW_BUILD\" != true ]; then next typegen && tsc --noEmit; fi && GP_NEXT_BUILD_CACHE=\"${GP_NEXT_BUILD_CACHE:-false}\" next build && serwist build serwist.config.mjs && node scripts/upload-faro-sourcemaps.mjs",
     "build:contracts": "npx tsx ../contracts/scripts/ensure-built.cli.ts",
     "check:use-client": "node scripts/check-use-client-count.mjs",
     "check:legacy-fetch": "node scripts/check-legacy-fetch-count.mjs",
@@ -15,7 +15,6 @@
     "check:design-system": "node scripts/check-design-system-count.mjs",
     "check:env-contract": "tsx scripts/check-env-contract.ts",
     "build-local": "next typegen && tsc --noEmit && cross-env NODE_ENV=production NEXT_PUBLIC_APP_BASE=http://localhost:4000 NEXT_PUBLIC_API_BASE=http://localhost:3000 next build && serwist build serwist.config.mjs",
-    "generate-agent-job-types": "tsx scripts/generate-agent-job-types.ts",
     "dev": "cross-env NODE_OPTIONS=\"--max_old_space_size=8192\" NEXT_PUBLIC_APP_BASE=http://localhost:4000 NEXT_PUBLIC_API_BASE=http://localhost:3000 next dev -p 4000",
     "dev-dev": "cross-env NEXT_PUBLIC_APP_BASE=http://localhost:4000 NEXT_PUBLIC_API_BASE=https://gp-api-dev.goodparty.org  next dev -p 4000",
     "detect-circular-dependencies": "npx madge --circular --extensions ts,tsx app",

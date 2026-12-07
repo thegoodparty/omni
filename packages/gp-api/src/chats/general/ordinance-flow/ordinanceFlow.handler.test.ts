@@ -350,28 +350,20 @@ describe('OrdinanceFlowHandler', () => {
       'read_ordinance',
       'save_existing_law',
       'save_note',
-      'web_search',
     ])
   })
 
-  it('gates brave_search to current_law and to the BRAVE_API_KEY', () => {
+  it('registers only one search tool per step, gated by the Brave key', () => {
     const handler = build()
-    const currentLaw = Object.keys(
-      handler.buildTools({ ...baseCtx(), step: 'current_law' }),
-    )
-    expect(currentLaw).toContain('brave_search')
-    // Only the current_law step reads live pages, so only it gets brave_search.
-    expect(Object.keys(handler.buildTools(baseCtx()))).not.toContain(
-      'brave_search',
-    )
-    expect(
-      Object.keys(handler.buildTools({ ...baseCtx(), step: 'comparables' })),
-    ).not.toContain('brave_search')
-
+    const searchNames = (step: OrdinanceFlowContext['step']) =>
+      Object.keys(handler.buildTools({ ...baseCtx(), step })).filter((name) =>
+        name.endsWith('_search'),
+      )
+    expect(searchNames('current_law')).toEqual(['brave_search'])
+    expect(searchNames('comparables')).toEqual(['web_search'])
     vi.stubEnv('BRAVE_API_KEY', undefined)
-    expect(
-      Object.keys(handler.buildTools({ ...baseCtx(), step: 'current_law' })),
-    ).not.toContain('brave_search')
+    expect(searchNames('current_law')).toEqual([])
+    expect(searchNames('comparables')).toEqual([])
   })
 
   it('gives fetch_url to every step so a user source can be read anywhere', () => {

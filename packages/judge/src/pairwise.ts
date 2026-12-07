@@ -79,6 +79,8 @@ const runArm = async <Input>(
           input,
         )
         runs.push({ runId, status, engine: engine ?? 'not reported' })
+        if (status === 'completed' && result.artifact === null)
+          throw new Error('Agent run completed without an artifact')
         return { runId, status, engine, ...result }
       },
     }
@@ -93,6 +95,7 @@ const runArm = async <Input>(
       const result = await suite.run(theCase.input, ctx)
       if (typeof result !== 'string')
         throw new Error('The suite did not return a string')
+      if (!result.trim()) throw new Error('The suite returned a blank string')
       output = result
     } finally {
       runMs = Date.now() - runStarted
@@ -141,6 +144,16 @@ export type NotJudgedAttempt = {
   side: ArmName | 'grader'
   runs: Pick<AgentRunResult, 'runId' | 'status'>[]
   error: string
+}
+
+// An arm's whole output, or why it has none. The `pairwise-run` annotation
+// carries only an excerpt.
+export type ArmReply = { output?: string; error?: string }
+
+export type PairwiseReply = {
+  attempt: number
+  base: ArmReply
+  candidate: ArmReply
 }
 
 export type PairwiseVitest = VitestGlobals & {
@@ -237,6 +250,10 @@ export const registerPairwiseSuite = <Input>(
         theCase.id,
         async (context) => {
           const annotate = annotateWith(context)
+          // Test meta, not an annotation: Vitest's default reporter prints a
+          // failed test's annotations into the log, and a reply can be long.
+          const replies: PairwiseReply[] = []
+          Object.assign(context.task.meta, { pairwiseReplies: replies })
           const armWatch = watch!
           // A case that arrives after the run stopped schedules nothing: no
           // test user, no agent run, no grading call. Its test fails, because
@@ -253,6 +270,7 @@ export const registerPairwiseSuite = <Input>(
             ...DEFAULT_DIMENSIONS,
             ...grading.dimensions,
           }).map(([name, question]) => ({ name, question }))
+          const missed: NotJudgedAttempt[] = []
           // Pass 2's attempts are numbered 4 to 6, so annotations, the
           // not-judged list and the reporter stay keyed by attempt alone.
           const runPass = async (pass: 1 | 2) => {
@@ -260,7 +278,7 @@ export const registerPairwiseSuite = <Input>(
             await Promise.all(
               Array.from({ length: ATTEMPTS_PER_PASS }, async (_, index) => {
                 const attempt = (pass - 1) * ATTEMPTS_PER_PASS + index + 1
-                if (pass === 1) attempted += 1
+                attempted += 1
                 // An attempt dispatched after the run stopped schedules
                 // nothing: what stopped it is a configuration failure every
                 // later call meets too, so it would only spend again. Attempts
@@ -281,12 +299,20 @@ export const registerPairwiseSuite = <Input>(
                     ),
                   ),
                 )
+                replies.push({
+                  attempt,
+                  base: { output: base!.output, error: base!.error },
+                  candidate: {
+                    output: candidate!.output,
+                    error: candidate!.error,
+                  },
+                })
                 for (const [side, arm] of [
                   ['base', base!],
                   ['candidate', candidate!],
                 ] as const) {
                   if (arm.output === undefined) {
-                    notJudged.push({
+                    missed.push({
                       caseId: theCase.id,
                       attempt,
                       side,
@@ -345,7 +371,7 @@ export const registerPairwiseSuite = <Input>(
                   )
                   pairs.push(pair)
                 } catch (error) {
-                  notJudged.push({
+                  missed.push({
                     caseId: theCase.id,
                     attempt,
                     side: 'grader',
@@ -371,12 +397,12 @@ export const registerPairwiseSuite = <Input>(
                 }
               }),
             )
+            graded += pairs.length
             return pairs
           }
 
           const baseAtStart = await armWatch.observe('base')
           const first = await runPass(1)
-          graded += first.length
           // Nothing is re-checked after a stop: pass 2 spends twice on the same
           // refusal, and a stopped run's readings decide nothing anyway.
           const stoppedAfterPass = suiteStopped()
@@ -388,7 +414,8 @@ export const registerPairwiseSuite = <Input>(
             readCaseVerdict({ caseId: theCase.id, readings: first }).verdict ===
               'WORSE'
           ) {
-            if (rechecks >= MAX_RECHECKS) skipped = 'over_cap'
+            if (first.length < ATTEMPTS_PER_PASS) skipped = 'unjudged_pairs'
+            else if (rechecks >= MAX_RECHECKS) skipped = 'over_cap'
             else {
               rechecks += 1
               skipped = await armsChanged(armWatch, baseAtStart)
@@ -409,16 +436,30 @@ export const registerPairwiseSuite = <Input>(
             skipped,
           })
           cases.push(tally)
+          notJudged.push(...missed)
           // The tally goes in first, so a case that judged nothing is in the
           // report and in the suite's coverage, and then stops the run. Nothing
           // was compared, and no later case can improve on that answer.
           if (first.length === 0 && suiteStopped() === undefined)
-            stopRun(noPairsStop(theCase.id))
+            stopRun(
+              noPairsStop(
+                theCase.id,
+                missed.map(({ side }) => side),
+              ),
+            )
           const stopped = suiteStopped()
           if (stopped !== undefined) {
             const message = stopMessage(suite.name, stopped)
             await annotate(message, 'pairwise-stopped')
             throw new Error(message)
+          }
+          if (missed.length > 0) {
+            const attempts = missed
+              .map(({ attempt, side }) => `attempt ${attempt} (${side})`)
+              .join(', ')
+            throw new Error(
+              `${suite.name}: CAN'T JUDGE case ${theCase.id}: ${attempts}. See Not judged attempts.`,
+            )
           }
         },
         140 * 60_000,

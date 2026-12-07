@@ -65,7 +65,7 @@ const loopArgs = (
   toolContext: {
     runId: 'run-1',
     organizationSlug: 'org',
-    signal: new AbortController().signal,
+    signal: overrides.abortSignal ?? new AbortController().signal,
     get: () => {
       throw new Error('unused')
     },
@@ -236,6 +236,66 @@ describe('runAgentLoop', () => {
       runAgentLoop(loopArgs(model, saved, { stopRequested: () => stop })),
     ).rejects.toThrow(RunStoppedError)
     expect(saved).toHaveLength(2)
+  })
+
+  it('does not advance to fallback output after caller cancellation', async () => {
+    const caller = new AbortController()
+    const abort = new Error('synthetic caller abort')
+    let calls = 0
+    const model = new MockLanguageModelV3({
+      doStream: async () =>
+        ++calls === 1
+          ? callTool('get_district_issue_signals', {})
+          : callTool(SUBMIT_TOOL, {
+              output: { status: 'missing', reason: 'synthetic fallback' },
+            }),
+    })
+    const saved: AgentMessageRow[] = []
+    const args = loopArgs(model, saved, {
+      abortSignal: caller.signal,
+      dataRequiredUnless: { field: 'status', values: ['missing'] },
+      tools: {
+        get_district_issue_signals: {
+          description: 'Read synthetic district signals.',
+          input: z.object({}),
+          readsWarehouse: true,
+          execute: async (_input, { signal }) => {
+            caller.abort(abort)
+            signal.throwIfAborted()
+          },
+        },
+      },
+    })
+
+    await expect(runAgentLoop(args)).rejects.toBe(abort)
+    expect(calls).toBe(1)
+    expect(saved).toEqual([])
+  })
+
+  it('checkpoints a finished submit when a timeout races step persistence', async () => {
+    const caller = new AbortController()
+    const timeout = new Error('synthetic attempt timeout')
+    const output = { status: 'found', minutes: 8 }
+    const model = new MockLanguageModelV3({
+      doStream: async () => callTool(SUBMIT_TOOL, { output }),
+    })
+    const saved: AgentMessageRow[] = []
+    await expect(
+      runAgentLoop(
+        loopArgs(model, saved, {
+          abortSignal: caller.signal,
+          saveRows: async (rows) => {
+            saved.push(...rows)
+            caller.abort(timeout)
+          },
+        }),
+      ),
+    ).rejects.toBe(timeout)
+
+    await expect(
+      runAgentLoop(loopArgs(model, [], { messages: toModelMessages(saved) })),
+    ).resolves.toEqual(output)
+    expect(model.doStreamCalls).toHaveLength(1)
   })
 
   it('fails a run that spends its step budget without submitting', async () => {

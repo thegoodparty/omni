@@ -1,10 +1,9 @@
 import { Module } from '@nestjs/common'
-import { AwsModule } from '@/vendors/aws/aws.module'
-import { SlackModule } from '@/vendors/slack/slack.module'
 import { ExperimentRunsService } from './services/experimentRuns.service'
 
+// The retired engine's run rows, read-only. Kept until the table drops.
 @Module({
-  imports: [AwsModule, SlackModule],
+  imports: [],
   controllers: [],
   providers: [ExperimentRunsService],
   exports: [ExperimentRunsService],

@@ -9,7 +9,7 @@
 # the ones that errored. The assemble step reads the .code files and decides the
 # job's outcome.
 #
-# Usage: ci-plan-root.sh <env>/<root>      e.g. ci-plan-root.sh dev/broker
+# Usage: ci-plan-root.sh <env>/<root>      e.g. ci-plan-root.sh dev/serve-analyze-fargate
 #   optional 3rd arg: a second image tag, for the one root (autopilot-agent-fargate)
 #   with a second, Playwright-installed image variant — passed as
 #   -var docker_image_tag_playwright=<tag>. Every other root ignores it.

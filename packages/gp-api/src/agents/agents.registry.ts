@@ -10,12 +10,13 @@ import { findExistingOrdinancesAgent } from '@/ordinances/findExistingOrdinances
 import { raceOpponentActionsAgent } from '@/raceOpponent/raceOpponentActionsAgent/race_opponent_actions.agent'
 import { raceOpponentCollectionAgent } from '@/raceOpponent/raceOpponentCollectionAgent/race_opponent_collection.agent'
 import { raceOpponentSummaryAgent } from '@/raceOpponent/raceOpponentSummaryAgent/race_opponent_summary.agent'
+import { opponentResearchAgent } from '@/raceOpponent/opponentResearchAgent/opponentResearch.agent'
 import { selfResearchAgent } from '@/raceOpponent/selfResearchAgent/selfResearch.agent'
 import type { AgentDefinition } from './defineAgent'
 
-// Every gp-api agent, by name. The name is the run's AgentRun.agentName. An
-// agent moved from the PMF Engine keeps its experiment id as its name, so every
-// reader of its runs keeps working. Start one with AgentsService.run(name,
+// Every gp-api agent, by name. The name is the run's AgentRun.agentName, and it
+// is the same id the agent had as an experiment, so staff history and every
+// reader of a run keep the one string. Start one with AgentsService.run(name,
 // input).
 export const AGENTS: Record<string, AgentDefinition> = {
   campaign_tracker_tasks: campaignTrackerTasksAgent,
@@ -24,6 +25,7 @@ export const AGENTS: Record<string, AgentDefinition> = {
   meeting_briefing: meetingBriefingAgent,
   meeting_schedule: meetingScheduleAgent,
   opportunities_and_challenges: opportunitiesAndChallengesAgent,
+  opponent_research: opponentResearchAgent,
   opposition_research: oppositionResearchAgent,
   race_opponent_actions: raceOpponentActionsAgent,
   race_opponent_collection: raceOpponentCollectionAgent,
@@ -32,13 +34,3 @@ export const AGENTS: Record<string, AgentDefinition> = {
   top_community_issues: topCommunityIssuesAgent,
   trending_issues: trendingIssuesAgent,
 }
-
-// The per-agent switch while an agent runs on both engines: the experiment
-// ids in AGENTS_ON_GP_API (comma-separated) dispatch here, every other one to
-// the PMF Engine.
-export const runsOnGpApi = (name: string): boolean =>
-  name in AGENTS &&
-  (process.env.AGENTS_ON_GP_API ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .includes(name)

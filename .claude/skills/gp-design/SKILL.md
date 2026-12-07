@@ -1,6 +1,6 @@
 ---
 name: gp-design
-description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket; prefer it over ux-review-options for any design a person asks for. Also use when the person signs off on a design ("I'm good with this"), to capture their corrections into the design memory.
+description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket, asks for UX options, wireframes or a design review for a ticket, or when a Problems Roadmap card moves to committed. Writes the approved design back to the card. Also use when the person signs off on a design ("I'm good with this"), to capture their corrections into the design memory.
 ---
 
 # GP design
@@ -120,11 +120,8 @@ Never ask the user for the measurement baseline: step 4 of
 ## 2. Make it
 
 Follow `reference/options-workflow.md` with the ticket or the description,
-through step 9, then publish and post back per §4 here. It is this skill's own
-copy of the `ux-review-options` pipeline and draws with the real styleguide
-components ("The flow file" in `reference/wireframe-build.md`). Never run or
-edit the `ux-review-options` skill from here: it is a separate skill with its
-own owner.
+through step 9, then publish and post back per §4 here. It draws with the real
+styleguide components ("The flow file" in `reference/wireframe-build.md`).
 
 - **Options.** Steps 1 to 9 as written: three different approaches on one
   clickable page.
@@ -182,6 +179,54 @@ question for a person. Add what the review found and fixed, anything left
 unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
 step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
 unless the person asked not to post.
+
+The page is what the team comments on and decides from at the design shape
+review: live in the weekly product sync, or async in `#design-review` when
+waiting would block (product-os `processes/pm-rituals.md`).
+
+## 5. Write the approved design to the card
+
+When the ticket is a Problems Roadmap card and a person says which direction
+is approved, finish the revision round (Revision rounds in
+`reference/options-workflow.md`) and write the result to the card, so the
+card holds everything the build needs. Never write a direction nobody
+approved, and never change the card's status: moving it to in progress is a
+person's call.
+
+1. **Settle each new piece by number.** List every new component, new variant
+   and mutation the approved design keeps (its Mutations list and every
+   `data-gap`), numbered, each with where it appears and why nothing existing
+   does the job. The designer, or whoever approved the direction, answers each
+   by number: approved, turned down, or a one-time exception with an end date.
+   Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
+   `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
+   redrawn from existing components before anything is written to the card.
+2. **Attach the final screens.** Upload the overview's images of the final
+   design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
+   card with `clickup_request_attachment_upload`.
+3. **Fill the card's Design section.** Read the card's description, change
+   only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
+   to `## 4. Design`), and write it back with `clickup_update_task`. Every other
+   section stays exactly as it is. The section holds:
+   - **How it works**: each moment of the flow in a line or two, phone and
+     desktop where they differ.
+   - **Not chosen**: one line on each option that lost, and why.
+   - **See it**: links to the page, `?view=desktop`, `?view=build` and the
+     overview, and the names of the attached screens.
+   - **New pieces**: the numbered list from step 1 with each answer, or
+     "None".
+   - **Approved by** <name> on <date>.
+4. **Write the Design page.** In the Doc the card links to (from the
+   `product-brief` skill; create one under the board list when the card has
+   none, and add it to the card's reference line), add or replace a page named
+   "Design" holding the options as drawn with their tradeoffs, the answered
+   "Decisions needed", the build shape links, and the work folder's paths.
+5. **Comment on the card** with one line saying the design is approved and
+   written to section 4, with the approver's name.
+
+The card is private, so customer-facing copy and screenshots belong there;
+the work folder stays out of omni as "Public repo" in
+`reference/options-workflow.md` says.
 
 ## When someone corrects the design
 

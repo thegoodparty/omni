@@ -1,9 +1,7 @@
-// packages/runbooks/experiments/self_research/instruction.md, with the PMF
-// Engine's runtime replaced by this agent's: input in the first message,
-// webSearch, fetchPage and renderPage for the web, submitOutput in place of the
-// file, the validator and the milestones, and no subagent fan-out — one
-// conversation works the six angles itself, because a gp-api run is one long
-// conversation
+// The self-research prompt: input in the first message, webSearch, fetchPage
+// and renderPage for the web, and submitOutput for the artifact. There is no
+// subagent fan-out — one conversation works the six angles itself, because a
+// run is one long conversation
 // (docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md).
 //
 // It has since diverged from the instruction on purpose. The first revision

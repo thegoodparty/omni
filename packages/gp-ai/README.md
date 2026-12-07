@@ -25,7 +25,15 @@ Generates comprehensive political campaign plans using Gemini LLM.
 - Web search integration via Tavily API
 - Parallel processing with cost tracking
 
-### 4. Infrastructure (`infrastructure/`)
+### 4. Autopilot (`autopilot/`)
+The conductor Lambda plus its stage-runner agent: scheduled sweeps that drive
+work across ClickUp and the product, and the Playwright-installed agent image
+variant that does the browser work.
+
+### 5. Alert filter (`alert_filter/`) and case scout (`case-scout` module)
+The prod alert triage Lambda, and the bucket the in-gp-api case scout writes to.
+
+### 6. Infrastructure (`infrastructure/`)
 Terraform modules for AWS deployment (ECS Fargate, Step Functions, Lambda triggers, Secrets Manager).
 
 ## Setup
@@ -154,8 +162,7 @@ ENVIRONMENT=development uv run <script>
 
 Docker images are built for ARM64 (Graviton) and deployed via:
 - **ECS Fargate** - Container execution
-- **Step Functions** - Pipeline orchestration with retry logic
-- **Lambda** - S3 trigger for automatic pipeline execution
+- **Lambda** - S3 triggers and scheduled jobs
 - **Secrets Manager** - API key management
 
 See `infrastructure/` for Terraform configurations.

@@ -6,12 +6,17 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { PinoLogger } from 'nestjs-pino'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { AgentMessageRole, AgentRunStatus } from '@/generated/prisma'
+import {
+  AgentMessageRole,
+  AgentRunStatus,
+  type Prisma,
+} from '@/generated/prisma'
 import { JOBS, SCHEDULES } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { useTestService } from '@/test-service'
 import { AgentModels } from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
 import { defineAgent } from './defineAgent'
@@ -160,6 +165,61 @@ describe('an agent run at shutdown', () => {
     ])
   })
 
+  it('publishes a committed submit once when shutdown starts before publication', async () => {
+    const output = { summary: 'synthetic completed output' }
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream({ chunks: submitCall(output) }),
+      }),
+    })
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model,
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+    const onArtifact = vi.spyOn(AGENTS.testAgent!, 'onArtifact')
+    let committed = false
+    const resume = Promise.withResolvers<void>()
+    const messages = service.prisma.agentMessage
+    const createMany = messages.createMany.bind(messages)
+    const write = vi.spyOn(messages, 'createMany').mockImplementation(
+      (args) =>
+        createMany(args).then(async (result: Prisma.BatchPayload) => {
+          committed = true
+          await resume.promise
+          return result
+        }) as ReturnType<typeof createMany>,
+    )
+    await service.prisma.organization.create({
+      data: { slug: 'agents-shutdown-submit', ownerId: service.user.id },
+    })
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('testAgent', { organizationSlug: 'agents-shutdown-submit' })
+    const task = await startTask()
+    let stopping: Promise<void> | undefined
+    try {
+      await waitFor(() => committed)
+      expect(onArtifact).not.toHaveBeenCalled()
+      stopping = task.onModuleDestroy()
+      resume.resolve()
+      await stopping
+
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.completed, artifact: output })
+      expect(model.doStreamCalls).toHaveLength(1)
+      expect(onArtifact).toHaveBeenCalledTimes(1)
+    } finally {
+      resume.resolve()
+      await (stopping ?? task.onModuleDestroy())
+      onArtifact.mockRestore()
+      write.mockRestore()
+    }
+  })
+
   it('leaves the run open when a deploy kills its last attempt', async () => {
     // A deploy never spends an attempt, so the same attempt is requeued. On the
     // last one that means a run marked `failed` here would be stranded: the
@@ -216,7 +276,7 @@ describe('an agent run at shutdown', () => {
     expect(
       await service.prisma.$executeRaw`
         UPDATE pgboss.job SET start_after = now()
-        WHERE name = 'agentRun' AND state = 'retry'`,
+        WHERE name = ${AGENT_RUN_QUEUE} AND state = 'retry'`,
     ).toBe(1)
 
     const second = await startTask()

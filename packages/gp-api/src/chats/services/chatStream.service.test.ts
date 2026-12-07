@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpStatus } from '@nestjs/common'
+import { MockLanguageModelV3 } from 'ai/test'
+import { z } from 'zod'
 import type { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
@@ -1529,6 +1532,80 @@ describe('ChatStreamService', () => {
   })
 
   describe('error path — sanitization', () => {
+    it.each([
+      ['status', HttpStatus.TOO_MANY_REQUESTS, 'rate_limited'],
+      ['statusCode', 529, 'upstream_unavailable'],
+    ] as const)(
+      'keeps %s for retry classification on a private people turn',
+      async (statusField, status, code) => {
+        store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+        const marker = 'synthetic private error marker'
+        const error = Object.assign(
+          new Error(marker, { cause: new Error(marker) }),
+          {
+            [statusField]: status,
+            responseBody: marker,
+            requestBodyValues: { marker },
+          },
+        )
+        const model = new MockLanguageModelV3({
+          doStream: () =>
+            Promise.resolve({
+              stream: new ReadableStream({
+                start(controller) {
+                  controller.enqueue({ type: 'stream-start', warnings: [] })
+                  controller.enqueue({ type: 'error', error })
+                  controller.close()
+                },
+              }),
+            }),
+        })
+        vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
+        vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+        try {
+          const logger = createMockLogger()
+          const realLlm = new LlmService(
+            logger,
+            undefined,
+            undefined,
+            undefined,
+            () => ({
+              languageModel: () => model,
+            }),
+          )
+          const chat = new ChatStreamService(
+            store.asService(),
+            realLlm,
+            createMockLogger(),
+          )
+          const chunks = await collect(
+            chat.stream(
+              baseStreamArgs({
+                tools: {
+                  query_people_data: { ...fakeTool, inputSchema: z.object({}) },
+                },
+              }),
+            ),
+          )
+
+          expect(expectErrorChunk(chunks)).toMatchObject({
+            code,
+            retryable: true,
+          })
+          expect(JSON.stringify(chunks)).not.toContain(marker)
+          const [logged] = firstOrThrow(vi.mocked(logger.error).mock.calls)
+          expect(logged).toMatchObject({
+            err: { message: 'Model generation failed', status },
+          })
+          expect(logged).not.toHaveProperty('err.cause')
+          expect(logged).not.toHaveProperty('err.responseBody')
+          expect(logged).not.toHaveProperty('err.requestBodyValues')
+        } finally {
+          vi.unstubAllEnvs()
+        }
+      },
+    )
+
     it('yields rate_limited with retryable=true and generic message for 429', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
       const err = Object.assign(

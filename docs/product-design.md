@@ -2,7 +2,7 @@
 
 > **Draft, under review.** The root `AGENTS.md` points agents here when they
 > design a screen or flow, and the `gp-design` skill (the way in for design
-> work; `ux-review-options` for options) follows this file directly instead of keeping its own rules, so a change here reaches
+> work) follows this file directly instead of keeping its own rules, so a change here reaches
 > the next prototype. The whole file is under review. Send feedback to
 > Eugene. When this file, `product-copy.md`,
 > `design-memory/learned.md` and a component's `@summary` disagree, this file
@@ -36,8 +36,7 @@ activity feed, the assistants, and the analytics event that records it.
 `design-feature-reach.md` walks through a full trace, civic panels in Serve.
 
 **Write the trace down.** One line per surface: what changes, or why nothing
-does. It goes in the brief `gp-design` writes (`ux-review-options` for
-options) and in the PR body, so a
+does. It goes in the brief `gp-design` writes and in the PR body, so a
 reviewer can see a surface was skipped on purpose rather than by omission.
 Some surfaces won't need a change; that's expected.
 
@@ -425,8 +424,7 @@ Stop at the first that fits:
 2. **A styleguide component, as it ships.** `packages/styleguide/COMPONENTS.md`
    says what job each one is for. Documented props and variants only, never a
    className that changes how it looks. A `gp-design` prototype renders the
-   styleguide components themselves; in a `ux-review-options` canvas, the
-   styleguide is `.claude/skills/ux-review-options/assets/gp-ui.css`.
+   styleguide components themselves.
 3. **Propose a new component or variant,** only if it replaces hand-rolled or
    modified UI in two or more places, or two or more flows need it. The
    designer decides it as below.

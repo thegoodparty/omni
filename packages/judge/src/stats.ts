@@ -67,6 +67,7 @@ export type RecheckSkip =
   | 'base_unreadable'
   | 'candidate_changed'
   | 'too_few_pairs'
+  | 'unjudged_pairs'
   // The run stopped itself before pass 2. Not a per-case reason, so the suite's
   // CAN'T JUDGE comes from the stop, not from an unanswered re-check.
   | 'stopped'
@@ -89,8 +90,7 @@ export type CaseRecheck = {
 export type CaseTally = {
   caseId: string
   verdict: CaseVerdictLabel
-  // Pairs that reached the grader, and attempts of this case that did not.
-  // Pass 1 only, so a re-check never moves the CAN'T JUDGE threshold.
+  // Judged pairs and attempts of this case that went unjudged, for this pass.
   judged: number
   notJudged: number
   confirmed: ConfirmedChange[]
@@ -235,9 +235,11 @@ export const readRecheckedCase = ({
         })
   const reason =
     skipped ??
-    (secondTally === undefined || secondTally.judged < CONFIRMING_ATTEMPTS
-      ? 'too_few_pairs'
-      : undefined)
+    (secondNotJudged > 0
+      ? 'unjudged_pairs'
+      : secondTally === undefined || secondTally.judged < CONFIRMING_ATTEMPTS
+        ? 'too_few_pairs'
+        : undefined)
   const readings = [...first, ...(counted ?? [])]
   const outOf =
     counted === undefined ? ATTEMPTS_PER_PASS : 2 * ATTEMPTS_PER_PASS
@@ -320,17 +322,9 @@ export type SuiteVerdict = {
   possible: PossibleRegression[]
   cases: CaseTally[]
   judged: number
-  // Pairs a failed run kept from the grader. Never a vote, and enough of them
-  // can decide that nothing was measured.
+  // Pairs that did not receive a grade, across both passes.
   notJudged: number
 }
-
-// A suite whose pairs mostly never reached the grader has measured nothing: its
-// readings are the minority of its attempts, and calling it BETTER or NO
-// DIFFERENCE FOUND claims more than the run saw. Zero judged pairs cannot even
-// reach NO DIFFERENCE FOUND, which would say the arms looked alike.
-export const cannotJudge = (judged: number, notJudged: number): boolean =>
-  judged === 0 || notJudged > judged
 
 const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
   left.direction === right.direction
@@ -341,17 +335,12 @@ const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
       ? -1
       : 1
 
-// WORSE if any case confirmed a regression on both passes, whatever else the
-// run found and however much of it did not run.
-//
-// A run that stopped itself is CAN'T JUDGE before any of that: a credential the
-// provider refused, or a case that produced no pair at all, means the harness
-// failed, and whatever it had graded by then is not a comparison of two builds.
-//
-// Otherwise inadequate coverage is a CAN'T JUDGE, not a quiet pass: a suite that
-// mostly did not run cannot say the candidate is better or that it is the same.
+// A stopped run or a run with any unjudged pair is CAN'T JUDGE before it
+// considers quality. The report keeps the evidence but the suite is incomplete.
 // That is an execution status about the run, never a statement about quality.
-// A re-check that could not run is the same: a flagged case was left
+//
+// Otherwise WORSE if any case confirmed a regression on both passes.
+// A re-check that could not run is CAN'T JUDGE: a flagged case was left
 // unanswered. Only the re-check cap is exempt, because it is a spend bound the
 // suite chose, not a failure.
 //
@@ -367,7 +356,11 @@ export const readVerdict = ({
   notJudged: number
   stopped?: SuiteStop
 }): SuiteVerdict => {
-  const judged = cases.reduce((total, tally) => total + tally.judged, 0)
+  const judged = cases.reduce(
+    (total, tally) =>
+      total + tally.judged + (tally.recheck?.second?.judged ?? 0),
+    0,
+  )
   const confirmed = cases.flatMap((tally) => tally.confirmed).sort(bySeverity)
   const possible = cases
     .flatMap((tally) => tally.possible)
@@ -382,17 +375,16 @@ export const readVerdict = ({
       recheck.reason !== 'over_cap' &&
       recheck.reason !== 'stopped',
   )
-  const label: SuiteVerdictLabel = stopped
-    ? "CAN'T JUDGE"
-    : confirmed.some(({ direction }) => direction === 'worse')
-      ? 'WORSE'
-      : unanswered ||
-          cases.some((tally) => tally.judged === 0) ||
-          cannotJudge(judged, notJudged)
-        ? "CAN'T JUDGE"
-        : confirmed.some(({ direction }) => direction === 'better')
-          ? 'BETTER'
-          : 'NO DIFFERENCE FOUND'
+  const label: SuiteVerdictLabel =
+    stopped || notJudged > 0
+      ? "CAN'T JUDGE"
+      : confirmed.some(({ direction }) => direction === 'worse')
+        ? 'WORSE'
+        : unanswered || judged === 0
+          ? "CAN'T JUDGE"
+          : confirmed.some(({ direction }) => direction === 'better')
+            ? 'BETTER'
+            : 'NO DIFFERENCE FOUND'
   return {
     label,
     ...(stopped === undefined ? {} : { stopped }),

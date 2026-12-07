@@ -85,6 +85,7 @@ const buildService = (
     briefingContext.asService(),
     chatStore.asService(),
     notes,
+    {} as never,
   )
 
 const buildNotes = (): BriefingNotesService =>

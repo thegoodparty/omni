@@ -1,3 +1,8 @@
+import {
+  PEOPLE_DATA_PROMPT_RULES,
+  PERSON_LOOKUP_UNAVAILABLE,
+} from '@/llm/tools/peopleData.tools'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns'
 import {
   SAMPLE_TARGET_REPLIES,
@@ -5,7 +10,7 @@ import {
   SOCIAL_PURPOSE_VALUES,
 } from '@goodparty_org/contracts'
 import type { Organization } from '../../../generated/prisma'
-import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
+import type { PeopleDataScope } from '@/peopleDb/query/peopleDataQuery'
 import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import type { StrategicLandscapeResult } from '@/campaignStrategy/schemas/strategicLandscape.schema'
 import type { PublicProfileAddress } from '@/personProfiles/services/public-profile-address.service'
@@ -129,11 +134,7 @@ export interface CampaignManagerContext {
   filingPeriodStart: string | null
   filingPeriodEnd: string | null
   topTasks: { title: string; date: Date }[]
-  // Server-bound district filters for the constituent-data tool (null when the
-  // campaign's district can't be resolved). constituentToolEnabled folds this
-  // in along with the provider + table allowlist being configured.
-  districtFilters: MandatoryFilter[] | null
-  constituentToolEnabled: boolean
+  peopleScope?: PeopleDataScope | null
   // The org's people dataset (PeopleDatasetService): always voters for a
   // campaign, with the imported-contact overlay when serve-import-contacts is
   // on. Undefined when it was not resolved, which reads as plain voters.
@@ -159,9 +160,7 @@ export interface CampaignManagerContext {
   // Whether read_outreach_feedback registers: the issue-capture flag for the
   // chatting user, resolved per turn by the handler.
   outreachFeedbackEnabled?: boolean
-  // Whether the native web-search tool is actually registered (it needs the
-  // Anthropic key). The ballot guidance below reads this so it never tells the
-  // manager to search when it has no search tool.
+  // The ballot guidance must not tell the manager to search without the tool.
   webSearchEnabled: boolean
   // Whether the campaign has Pro, from the campaign row. null when the
   // campaign could not be resolved, and the product map then says nothing
@@ -721,7 +720,7 @@ const NO_RACE_LEAD =
 
 // What to do about the parts BallotReady does not cover, or the whole answer
 // when it has nothing. Split on webSearchEnabled because web_search is only
-// registered when the Anthropic key is set: without it, telling the manager to
+// registered when the Brave key is set: without it, telling the manager to
 // search would advertise a tool that is not there, so the honest instruction is
 // to name the gap and hand the candidate the phone number instead.
 const searchFallback = (hasRace: boolean): string =>
@@ -754,23 +753,16 @@ const partyWord = (state: string | null | undefined): string => {
   return source && source !== 'registration' ? 'Party' : 'Party registration'
 }
 
-// Advertised only when the constituent-data tool is actually registered, so the
-// prompt never promises a tool the model can't call.
-const dataBlock = (ctx: CampaignManagerContext): string | null =>
-  ctx.constituentToolEnabled
-    ? 'You can look up aggregate, anonymized voter data for this ' +
-      'district with query_constituent_data and describe_constituent_data. ' +
-      'Call describe first to see valid dimensions. Results are aggregate ' +
-      'counts only; never claim to identify or contact an individual voter. ' +
-      `${partyWord(ctx.districtState)} and modeled partisanship breakdowns ` +
-      'ARE allowed ' +
-      'for this campaign — being nonpartisan means you favor no party, not ' +
-      'that party data is off-limits. Describe the people in these rows as ' +
-      'voters, never as constituents. If a result reports suppressed rows, ' +
-      'include this line, once, in these exact words: "' +
-      SMALL_COUNT_LINE +
-      '" Never guess at the groups left out.'
-    : null
+const dataBlock = (
+  ctx: CampaignManagerContext,
+  toolNames: readonly string[],
+): string =>
+  ctx.peopleScope && toolNames.includes('query_people_data')
+    ? PEOPLE_DATA_PROMPT_RULES +
+      ' These records are voters, not imported contacts or constituents. Use ' +
+      partyWord(ctx.districtState) +
+      ' accurately when describing party.'
+    : PERSON_LOOKUP_UNAVAILABLE
 
 // Only for a campaign whose people reads join its imported contacts. The
 // people-data tools' routing rules say how to count them apart; this keeps
@@ -790,12 +782,11 @@ const newContactsBlock = (ctx: CampaignManagerContext): string | null =>
 const crmToolsBlock = (ctx: CampaignManagerContext): string | null => {
   if (!ctx.crmToolsEnabled || !ctx.organization) return null
   const readGuidance =
-    'You can explore the voter file in aggregate: call ' +
-    'describe_filter_dimensions to see every filterable dimension and its ' +
-    'allowed values, then count_contacts to count the voters matching a ' +
-    'filter. Always describe before your first count, and only use ' +
-    'dimensions and values the describe call returned. Counts are ' +
-    'aggregate only; never claim to identify or list an individual voter. ' +
+    'For contact counts, call describe_filter_dimensions to see every ' +
+    'filterable dimension and its allowed values, then count_contacts to ' +
+    'count the voters matching a filter. Always describe before your first ' +
+    'count, and only use dimensions and values the describe call returned. ' +
+    'Count and saved-list tools do not return individual voter records. ' +
     'Before quoting any number, name any part of the request the filter ' +
     'could not apply, and name any part you applied by substitution, with ' +
     'the dimension you used instead. Never say a dimension is ' +
@@ -916,7 +907,6 @@ const outreachSamplingBlock = (
     : null
 
 const SEARCH_LINE = guardrailLine('search_provenance', 'campaign_assistant')
-const SMALL_COUNT_LINE = guardrailLine('small_count', 'campaign_assistant')
 const ELECTION_RULE_LINE = guardrailLine(
   'election_rule_verify',
   'campaign_assistant',
@@ -946,6 +936,7 @@ const ELECTION_RULE_RULES = [
 // above (searchFallback), which already carries its own version of this
 // sentence for that one topic.
 const SEARCH_RULES = [
+  PUBLIC_SEARCH_RULES,
   'When a fact, number, or claim about a named person, place, or ' +
     'organization comes from a web search, say so right where it appears ' +
     'in your reply, not only in a footnote. A short phrase is enough, ' +
@@ -1183,7 +1174,7 @@ export const buildCampaignManagerSystemPrompt = (
     storyBlock(ctx),
     planBlock(ctx),
     tasksBlock(ctx),
-    dataBlock(ctx),
+    dataBlock(ctx, toolNames),
     crmToolsBlock(ctx),
     newContactsBlock(ctx),
     listMapBlock(toolNames),

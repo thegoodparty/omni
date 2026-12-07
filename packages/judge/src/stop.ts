@@ -1,5 +1,6 @@
 import { APICallError, LoadAPIKeyError } from 'ai'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { ArmName } from './arm'
 
 // A run that could not judge is not a run that found nothing. A credential the
 // provider refuses, or a case that produced no pair at all, says the harness
@@ -7,15 +8,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 // cannot change the answer. Once a run is in that state it stops scheduling
 // work instead of finishing the sweep.
 //
-// Only a positively identified configuration failure stops a run. A timeout, a
-// 5xx, a malformed answer or one failed attempt is the moment's: a case that
-// still judged pairs is still judgeable, and a regression a case repeats is a
-// real finding, so neither is grounds to stop.
+// Only a refused grader credential or a first pass with no judgments stops the
+// invocation. A partial case fails its suite but does not stop later work, and
+// a regression a case repeats is a real finding, not grounds to stop.
 
 // Which side failed. An arm is not one of them: a 401 at test-user setup is
 // Clerk's per-instance budget far more often than it is a bad secret, so it is
-// not a positively identified failure. An arm that fails every attempt still
-// stops the run, through the case that judged no pair, and the not-judged table
+// not a positively identified failure. An arm that fails every first-pass attempt
+// still stops the run because the case judged no pair, and the not-judged table
 // names the arm and its error.
 export type StopSide = 'grader' | 'suite'
 
@@ -59,11 +59,31 @@ export const readStop = (
   return undefined
 }
 
-export const noPairsStop = (caseId: string): SuiteStop => ({
-  side: 'suite',
-  caseId,
-  reason: 'no pair could be judged for this case',
-})
+const NO_PAIR_CAUSES: Record<ArmName | 'grader', string> = {
+  base: 'the base failed to answer',
+  candidate: 'the candidate failed to answer',
+  grader: 'the grader failed to grade',
+}
+
+// `sides` are the sides that failed this case's attempts. Naming them tells a
+// build that did not answer from a judge that could not grade, also in a
+// suite that learns of the stop only through `JUDGE_STOP_FILE`.
+export const noPairsStop = (
+  caseId: string,
+  sides: readonly (ArmName | 'grader')[] = [],
+): SuiteStop => {
+  const causes = (['base', 'candidate', 'grader'] as const)
+    .filter((side) => sides.includes(side))
+    .map((side) => NO_PAIR_CAUSES[side])
+  return {
+    side: 'suite',
+    caseId,
+    reason:
+      causes.length === 0
+        ? 'no pair could be judged for this case'
+        : `no pair could be judged for this case (${causes.join(', ')})`,
+  }
+}
 
 export const stopMessage = (suite: string, stop: SuiteStop): string =>
   `${suite}: CAN'T JUDGE. ${stop.side} failed on case ${stop.caseId}: ${stop.reason}.`

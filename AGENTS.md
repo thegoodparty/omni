@@ -38,7 +38,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | `packages/contracts`       | `@goodparty_org/contracts` — Zod schemas/types                    | TypeScript        | —    |
 | `packages/test-users`      | `@goodparty_org/test-users` — signed-in test users via the API    | TypeScript        | —    |
 | `packages/judge`           | `@goodparty_org/judge` — pairwise eval runner for agents          | TypeScript        | —    |
-| `packages/runbooks`        | Agent runbooks, PMF experiments                                   | Markdown + Python | —    |
+| `packages/runbooks`        | Agent runbooks, ops procedures                                    | Markdown + Python | —    |
 | `packages/vercel-config`   | Vercel project settings (gp-ui, candidate-sites, gp-marketing)    | Pulumi            | —    |
 
 ## Where to look (read the nearest doc first)
@@ -47,11 +47,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | -------------------------------------- | --------------------------------------------- |
 | **Working inside package X**           | **`packages/X/AGENTS.md`** (then nested ones) |
 | Understanding the system / service map | `docs/architecture.md`                        |
-| Our AI agent platform (CAP) — overview | `docs/cap.md`                                 |
-| Background agents / PMF Engine / evals | `docs/cap-background-agents.md`               |
-| Writing or running an agent eval (pairwise judge or expected-result) | `docs/agent-evals.md` |
-| Judging an agent change (pairwise eval) | `packages/judge/AGENTS.md`                   |
-| Interactive AI chat (the `ai` SDK)     | `docs/cap-interactive-agents.md`              |
+| Product agents (CAP): runtime, chat, evals, operations | [`docs/cap.md`](docs/cap.md) |
 | The Python AI services + their infra   | `packages/gp-ai/AGENTS.md`                    |
 | **Writing any user-facing copy**       | **`docs/product-copy.md`**                    |
 | **Writing copy Win and Serve share**   | **`docs/product-vocabulary.md`** (voters vs constituents) |
@@ -71,7 +67,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | Checking UI you just made (branch, PR, prototype) against the design system | `.claude/skills/design-check/` |
 | Cleaning up design-system drift in shipped UI, one scope at a time | `.claude/skills/design-refactor/` |
 | Design rules + fixtures for Claude Design | `docs/design-memory/`                      |
-| Product briefs, one-pagers, customer quotes | `product-brief`, `product-one-pager`, `voice-of-customer` skills (data stays in private `product-os`) |
+| Product briefs, one-pagers, customer quotes | `product-brief` (one Problems Roadmap card with its Doc in ClickUp) and `voice-of-customer` skills (customer data stays in private `product-os`) |
 | Querying analytics data / Databricks   | `docs/databricks.md`                          |
 | Proposing how to build a feature (options, before any detailed design) | `.claude/skills/build-shape/` |
 | Delegate reviewer blocked a correct PR or missed a bug, and you want it fixed | Hill-climb it from Slack: `docs/hill-climbing.md` in the `thegoodparty/ops` repo |

@@ -14,6 +14,20 @@ const apiErrorBodySchema = z.object({
     .optional(),
 })
 
+export const isPreviewMissingPostRoute = (error: SdkError): boolean => {
+  if (
+    process.env.VERCEL_ENV !== 'preview' ||
+    error.status !== 404 ||
+    !error.response?.url ||
+    error.response.redirected
+  ) {
+    return false
+  }
+  const path = new URL(error.response.url).pathname
+  const body = apiErrorBodySchema.safeParse(error.body)
+  return body.success && body.data.message === `Cannot POST ${path}`
+}
+
 export const extractApiErrorMessage = (
   error: unknown,
   fallback: string

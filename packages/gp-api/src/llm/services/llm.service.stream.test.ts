@@ -3,6 +3,7 @@ import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { ToolCallOptions } from 'ai'
+import { requestAbortSignal } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import {
   LlmService,
   type AnthropicProvider,
@@ -15,7 +16,6 @@ import {
 const stubAnthropicFactory: AnthropicProviderFactory = () =>
   ({
     languageModel: (model: string) => ({ modelId: model }) as never,
-    webSearchTool: () => ({}) as never,
   }) as AnthropicProvider
 
 const USER_MSG = { role: 'user' as const, content: 'Hi' }
@@ -383,7 +383,11 @@ describe('LlmService.streamChatCompletion', () => {
       models: ['claude-sonnet-4-6'],
       retries: 0,
       tools: {
-        web_search: { kind: 'native_web_search', maxUses: 5 },
+        web_search: {
+          description: 'Search the web',
+          inputSchema: z.object({ query: z.string() }),
+          execute: () => ({ results: [] }),
+        },
       },
       maxSteps: 1,
     })
@@ -624,7 +628,6 @@ describe('LlmService.streamChatCompletion', () => {
     }))
     const anthropicProviderFactory: AnthropicProviderFactory = vi.fn(() => ({
       languageModel: anthropicResolve as never,
-      webSearchTool: vi.fn() as never,
     }))
 
     const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
@@ -649,99 +652,6 @@ describe('LlmService.streamChatCompletion', () => {
     expect(firstOrThrow(streamTextFn.mock.calls)[0].model).toEqual({
       provider: 'anthropic',
       modelId: 'claude-sonnet-4-6',
-    })
-  })
-
-  it('registers Anthropic native web search and sets onChunk', async () => {
-    const nativeTool = { __native: true }
-    const webSearchTool = vi.fn(() => nativeTool)
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: webSearchTool as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-
-    const spec = { kind: 'native_web_search' as const, maxUses: 3 }
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: spec },
-      retries: 0,
-    })
-
-    expect(webSearchTool).toHaveBeenCalledWith(spec)
-    const call = firstOrThrow(streamTextFn.mock.calls)[0]
-    expect(call.tools.web_search).toBe(nativeTool)
-    expect(typeof call.onChunk).toBe('function')
-  })
-
-  it('fires tool hooks for native web search from onChunk', async () => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: (() => ({})) as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-    const onToolCallStart = vi.fn()
-    const onToolCallEnd = vi.fn()
-
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: { kind: 'native_web_search' } },
-      onToolCallStart,
-      onToolCallEnd,
-      retries: 0,
-    })
-
-    const { onChunk } = firstOrThrow(streamTextFn.mock.calls)[0]
-    onChunk({
-      chunk: {
-        type: 'tool-call',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        toolCallId: 'native-call-1',
-      },
-    })
-    onChunk({
-      chunk: {
-        type: 'tool-result',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        output: { results: [] },
-        toolCallId: 'native-call-1',
-      },
-    })
-
-    expect(onToolCallStart).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      toolCallId: 'native-call-1',
-    })
-    expect(onToolCallEnd).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      output: { results: [] },
-      toolCallId: 'native-call-1',
     })
   })
 
@@ -934,6 +844,72 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
     })
     expect(onToolCallEnd).not.toHaveBeenCalled()
   })
+
+  it.each(['request', 'sdk', 'neither'] as const)(
+    'cancels rather than exposing a private tool error (%s abort)',
+    async (source) => {
+      const { service, streamTextFn } = buildStreamService()
+      streamTextFn.mockReturnValueOnce(fakeStreamResult())
+      const request = new AbortController()
+      const sdk = new AbortController()
+      const cancellation = new DOMException('synthetic abort', 'AbortError')
+      const privateFailure = new Error('SYNTHETIC_PRIVATE_TOOL_DETAIL')
+      const onToolCallError = vi.fn()
+      const onToolCallEnd = vi.fn()
+      const onStreamError = vi.fn()
+      const execute = (_input: object, options?: ToolCallOptions) => {
+        if (source === 'request') request.abort(cancellation)
+        if (source === 'sdk') sdk.abort(cancellation)
+        options?.abortSignal?.throwIfAborted()
+        throw privateFailure
+      }
+
+      await requestAbortSignal.run(request.signal, () =>
+        service.streamChatCompletion({
+          messages: [USER_MSG],
+          abortSignal: sdk.signal,
+          retries: 0,
+          tools: {
+            query_people_data: {
+              description: 'Read synthetic people data',
+              inputSchema: z.object({ sql: z.string() }),
+              execute,
+            },
+          },
+          onToolCallEnd,
+          onToolCallError,
+          onStreamError,
+        }),
+      )
+      const call = firstOrThrow(
+        streamTextFn.mock.calls,
+      )[0] as Parameters<StreamTextFn>[0]
+      const tool = call.tools?.query_people_data
+      if (!tool?.execute) throw new Error('expected query_people_data tool')
+      const input = { sql: 'SELECT Synthetic FROM people_data' }
+      const pending = tool.execute(input, {
+        ...toolCallOptions,
+        abortSignal: sdk.signal,
+      })
+
+      if (source === 'neither') {
+        await expect(pending).rejects.toThrow(/^People data tool failed$/)
+        expect(onToolCallError).toHaveBeenCalledWith({
+          name: 'query_people_data',
+          input,
+          toolCallId: toolCallOptions.toolCallId,
+          error: new Error('People data tool failed'),
+        })
+      } else {
+        await expect(pending).rejects.toBe(cancellation)
+        expect(call.abortSignal?.aborted).toBe(true)
+        expect(onToolCallError).not.toHaveBeenCalled()
+        await call.onError?.({ error: cancellation })
+        expect(onStreamError).not.toHaveBeenCalled()
+      }
+      expect(onToolCallEnd).not.toHaveBeenCalled()
+    },
+  )
 
   it('does not report a throwing onToolCallEnd hook as a failed tool call', async () => {
     const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())

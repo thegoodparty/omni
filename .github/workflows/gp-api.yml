@@ -94,6 +94,13 @@ jobs:
       - name: Check the deploy verification script
         run: bash packages/gp-api/deploy/scripts/verify-deployed.self-test.sh
 
+      # The release train's deploy backfills. ECS containerOverrides carry no
+      # image and no entryPoint, so the script registers a temporary task
+      # definition; this pins that it swaps the image, bypasses the entrypoint
+      # and drops the describe-only fields register-task-definition rejects.
+      - name: Check the deploy-backfill script
+        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.self-test.sh
+
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -147,6 +154,25 @@ jobs:
             -c 'CREATE DATABASE cdc_guard'
           npx prisma migrate deploy
           npm run check:databricks-lakeflow
+
+      # The trigger and backfill fixtures are the only test of the compatibility
+      # guards (dispatch claims, lease release, manual-delete guard, backfills).
+      # They reuse the cdc_guard database the step above migrated and end in
+      # ROLLBACK, so the leftover check proves nothing leaked.
+      - name: Check runtime compatibility guards
+        working-directory: ${{ env.WORKSPACE }}
+        run: |
+          export PGPASSWORD=prisma
+          psql -h localhost -U prisma -d cdc_guard -X -v ON_ERROR_STOP=1 \
+            -f prisma/runtime-compatibility-guards.test.sql \
+            -f prisma/runtime-compatibility-fences.test.sql \
+            -f prisma/legacy-run-preservation.test.sql
+          leftover=$(psql -h localhost -U prisma -d cdc_guard -tAc \
+            "SELECT count(*) FROM organization WHERE slug LIKE 'runtime-compat-%'")
+          if [ "$leftover" != "0" ]; then
+            echo "::error::runtime compatibility fixtures did not roll back ($leftover test organizations left)"
+            exit 1
+          fi
 
       # election-db migrations run fatally at boot (docker-entrypoint.sh), so a
       # schema that has drifted from its migrations would block every gp-api

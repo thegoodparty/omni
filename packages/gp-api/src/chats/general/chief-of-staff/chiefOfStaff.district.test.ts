@@ -3,7 +3,7 @@ import { ChatScope } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import type { ElectionsService } from '@/elections/services/elections.service'
-import { InMemoryDatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import type { OrganizationsService } from '@/organizations/services/organizations.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
@@ -77,10 +77,13 @@ const seedConversation = async (
     },
   })
 
-const filtersFor = (spec: OfficeSpec) => [
-  { column: 'state_postal_code', value: spec.state },
-  { column: 'City', value: spec.l2Name },
-]
+const scopeFor = (spec: OfficeSpec) => ({
+  mode: 'serve',
+  base: 'voters',
+  state: spec.state,
+  districtType: 'City',
+  districtName: spec.l2Name,
+})
 
 describe('ChiefOfStaffHandler district scoping (two orgs)', () => {
   let handler: ChiefOfStaffHandler
@@ -116,10 +119,11 @@ describe('ChiefOfStaffHandler district scoping (two orgs)', () => {
       {} as ChiefOfStaffBriefingsService,
       port,
       {
-        voters: [{ table: 'constituent_aggregates', dimensions: ['age_band'] }],
-        constituents: [],
-      },
-      new InMemoryDatabricksProvider(new Map()),
+        scope: vi.fn(async (slug: string) => {
+          const district = districtBySlug.get(slug)
+          return district ? scopeFor(district) : null
+        }),
+      } as never as PeopleDataService,
       withPrisma(new DistrictResolverService(organizations, elections)),
     )
   })
@@ -137,10 +141,10 @@ describe('ChiefOfStaffHandler district scoping (two orgs)', () => {
     const ctxB = await handler.loadContext(convB.id, userId)
 
     expect(ctxA.organizationSlug).toBe(slugA)
-    expect(ctxA.districtFilters).toEqual(filtersFor(OFFICE_A))
+    expect(ctxA.peopleScope).toEqual(scopeFor(OFFICE_A))
     expect(ctxA.jurisdiction).toBe('Hendersonville, NC')
     expect(ctxB.organizationSlug).toBe(slugB)
-    expect(ctxB.districtFilters).toEqual(filtersFor(OFFICE_B))
+    expect(ctxB.peopleScope).toEqual(scopeFor(OFFICE_B))
     expect(ctxB.jurisdiction).toBe('Oakland, CA')
   })
 

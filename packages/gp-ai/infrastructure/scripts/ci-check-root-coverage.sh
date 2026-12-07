@@ -25,9 +25,9 @@
 # WHAT THIS DELIBERATELY DOES NOT CHECK is that a root is applied before the
 # roots that read its state, which is the more obvious reading of the failure
 # above. That invariant cannot hold: the dependency graph contains cycles —
-# broker and pmf-engine-control-plane read each other, as do broker and
-# pmf-engine-fargate — so no apply order satisfies it, and a check demanding one
-# fails on twenty pre-existing pairs that are all working fine.
+# serve-analyze-fargate and ddhq-matcher-fargate are read by shared-infra while
+# reading shared state back — so no apply order satisfies it, and a check
+# demanding one fails on pre-existing pairs that are all working fine.
 #
 # They work because every apply runs with `background: true` and reads whatever
 # the PREVIOUS release wrote. Cross-root reads are one release stale by design,
