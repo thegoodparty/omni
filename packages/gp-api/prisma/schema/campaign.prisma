@@ -90,6 +90,7 @@ model Campaign {
   experimentAssignments     CampaignExperimentAssignment[]
 
   legacyTrackerRunCreatedAt       DateTime? @map("legacy_tracker_run_created_at")
+  legacyComplianceCompletion     CampaignLegacyComplianceCompletion?
   raceOpponentCollectionClaimedAt DateTime? @map("race_opponent_collection_claimed_at")
   raceOpponentCollectionRunId     String?   @map("race_opponent_collection_run_id")
 

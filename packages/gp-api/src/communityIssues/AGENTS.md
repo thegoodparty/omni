@@ -121,12 +121,12 @@ landing freshness and the refresh status also read native runs. The
 `topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day one go
 through the same `startRun`.
 
-Signup also checks the run archive for completion under the same org/type
-advisory lock. That completion blocks a same-office retry even when it produced no
-issue rows. This read is signup-only; manual, landing and scheduled dispatch
-never use it. **Final `experiment_run` drop prerequisite:** retain per-org,
-per-list completion evidence for signup, including empty completions, before
-removing this read.
+`OrganizationLegacyAgentCoverage` preserves signup completion separately for
+`top_community_issues` and `trending_issues`, including completions with no
+result rows. Until the deploy snapshot is verified, signup still checks the
+legacy run history under the same org/type advisory lock. A completion blocks
+a same-office retry. This read is signup-only; manual, landing and scheduled
+dispatch never use it.
 
 A separate fallback survives for orgs whose list was last refreshed before the
 migration: an org with no `AgentRun` for a type is judged by its own

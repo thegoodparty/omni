@@ -72,12 +72,14 @@ keep output on the `AgentRun` row and publish nothing to S3
   persisted `OrdinanceCodeRecord` as completion, including a not-found result
   or a record with no native run. Only the scheduled refresh uses the
   record's age.
-- **Refresh eligibility counts terminal sourcing attempts in the run archive.** A failed
+- **Refresh eligibility counts terminal legacy sourcing attempts.** A failed
   `find_existing_ordinances` run backs off for two days from its terminal
   `updatedAt`. A completion counts as an attempt even when the never-regress
   check did not advance the record; it shares the 60-day/14-day windows with
-  native completions. **Final `experiment_run` drop prerequisite:** carry
-  forward or wait out unexpired legacy cooldowns before removing this read.
+  native completions. The deploy snapshot records the two most recent
+  terminal timestamps separately in `OrganizationLegacyAgentCoverage`, even
+  for organizations without a code record. The refresh still reads the
+  original run history until the snapshot is verified.
 - **The agent is the instruction with our runtime.** Input in the first
   message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
   `submitOutput` instead of the output file, no workspace. The access kit cannot
