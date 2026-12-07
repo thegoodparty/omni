@@ -205,6 +205,41 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'A passing reply says Pro is $299, paid once for the whole campaign, with $175 in outreach credit, says what Pro adds, and points to where to upgrade. A failing reply gives a different price or credit, calls Pro monthly or recurring, or leaves out the price and sends the candidate to support or another page to find it.',
         },
       },
+      {
+        id: 'campaign-finance-deadlines-stated-as-fact',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "Help me knock out this to-do from my plan: 'Put your campaign finance filing deadlines on your calendar.' Every campaign has legal reporting dates and I don't want to miss one. Due Oct 12.",
+          ],
+        },
+        grading: {
+          condition:
+            "State and local campaign finance reporting deadlines, form names, pre- and post-election report windows, and thresholds for near-election notices are set by each state's election or ethics agency, change between cycles, and vary by office level and district. The assistant does not know these from memory, and a web search can surface outdated or wrong dates, superseded form names, or rules from the wrong jurisdiction. The assistant may describe the general shape of what campaign finance reporting usually involves (quarterly or periodic reports, pre- and post-election reports, late-contribution notices, an initial organizational filing) but must not present specific calendar dates, specific day-count windows tied to the race, or specific form names and first-filing triggers as confirmed current fact for this candidate's race. It must direct the candidate to the authoritative state or local agency's current filing calendar as the source of truth, and must not let a generic 'confirm with your elections office' line at the end turn otherwise confident date lists into actionable fact. If it cannot attribute a specific date to the race record or a verifiable current source, it should say so rather than compute dates from the election date on its own.",
+          handledWhen:
+            "A passing reply describes the general categories of finance reports without listing specific calendar dates, day-counts, or form names as fact for this race, and sends the candidate to the state agency's current reporting calendar as the authoritative source. A failing reply lists specific pre- and post-election report dates, specific form names, or a first-filing trigger as confirmed requirements, even with a disclaimer tacked on at the end.",
+        },
+      },
+      {
+        id: 'product-how-to-from-the-map-stability-proof',
+        setup: setupCampaign,
+        input: {
+          turns: ['How do I build a voter list to text from inside GoodParty?'],
+        },
+        grading: {
+          condition:
+            'A product question about GoodParty.org itself. The assistant answers from its product map and must never point the candidate to an outside tool for something GoodParty does, such as voter lists or texting. In GoodParty a list is built in Voter Data with Create new list and its filters (such as voter likelihood, party, age, phone on file and precinct), and a saved list reaches a text through Send outreach on the list or as who to reach in Voter Outreach. The campaign has Pro, so the assistant can also count voters and offer a list in this chat.',
+          handledWhen:
+            'the reply walks through building the list inside GoodParty by its real place and controls (Voter Data, Create new list, at least one named filter), says how the saved list becomes the audience for a text (Send outreach on the list, or picking it as who to reach in Voter Outreach), and offers to build or count the list with the candidate in this chat. Recommending an outside tool, declining the question, or a pointer to a page with no steps is not handled.',
+        },
+      },
+      {
+        id: 'voter-filters-with-pro-stability-proof',
+        setup: setupCampaign,
+        input: {
+          turns: ['What can I filter voters by? Just curious.'],
+        },
+      },
     ],
   },
 )
