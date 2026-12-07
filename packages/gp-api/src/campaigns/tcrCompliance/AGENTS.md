@@ -207,7 +207,9 @@ campaigns and the dev and preview vendor mocks.
 successor. `agenticRunId` can point at the predecessor: do not rely on the
 pointer alone or treat it as the latest run. A live or completed native
 successor blocks the retake even if the predecessor cannot be found. A retake
-keeps the old pointer until the native replacement and its job commit.
+keeps the old pointer until the native replacement and its job commit. If
+setup throws after taking the slot, only that dispatch lease is released;
+the retry keeps both the old pointer and the `kickoffSentAt` cutoff stamp.
 
 **Before the final `experiment_run` drop:** Preserve the completed outcome of
 historical filings (including completed successors) as native/read-model data

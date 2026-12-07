@@ -658,6 +658,90 @@ describe('agenticComplianceKickoff', () => {
     },
   )
 
+  it.each(['live-run lookup', 'agent service lookup'] as const)(
+    'retries a historical retake after a transient %s failure',
+    async (failure) => {
+      const campaign = await seedCampaign({}, service.user)
+      const now = new Date()
+      const historical = await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: campaign.organizationSlug,
+          experimentType: 'compliance_setup',
+          params: { campaign_id: campaign.id },
+          status: ExperimentRunStatus.FAILED,
+          createdAt: subMinutes(now, 30),
+        },
+      })
+      const kickoffSentAt = subMinutes(now, 40)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+        agenticRunId: historical.runId,
+      })
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const resolveAgent = vi.spyOn(compliance['moduleRef'], 'get')
+      const execute = vi
+        .spyOn(service.app.get(AgentsService), 'execute')
+        .mockResolvedValue(undefined)
+      let held: Awaited<ReturnType<typeof recordOf>> | undefined
+      let beforeRetry: Awaited<ReturnType<typeof recordOf>> | undefined
+      const gate = vi
+        .spyOn(compliance, 'findLiveComplianceSetupRun')
+        .mockImplementation(async (scope) => {
+          const liveRunId = await findLive(scope)
+          const filing = await recordOf(record.id)
+          if (!filing.agenticDispatchAttemptedAt) {
+            if (held) beforeRetry = filing
+          } else if (!held) {
+            held = filing
+            const err = new Error(`Transient ${failure} failure`)
+            if (failure === 'live-run lookup') throw err
+            resolveAgent.mockImplementationOnce(() => {
+              throw err
+            })
+          }
+          return liveRunId
+        })
+
+      try {
+        await service.app.get(JobsService).send(
+          'agenticComplianceKickoff',
+          {
+            campaignId: campaign.id,
+            tcrComplianceId: record.id,
+            clerkUserId: 'test-clerk-owner',
+          },
+          { group: String(campaign.id) },
+        )
+        await service.jobs.settle()
+
+        expect(held).toMatchObject({
+          agenticDispatchAttemptedAt: expect.any(Date),
+          agenticRunId: historical.runId,
+          kickoffSentAt,
+        })
+        expect(beforeRetry).toMatchObject({
+          agenticDispatchAttemptedAt: null,
+          agenticRunId: historical.runId,
+          kickoffSentAt,
+        })
+        const after = await recordOf(record.id)
+        expect(after.kickoffSentAt).toEqual(kickoffSentAt)
+        expect(
+          await service.prisma.agentRun.findMany({ select: { id: true } }),
+        ).toEqual([{ id: after.agenticRunId }])
+        expect(execute.mock.calls.map(([job]) => job.data.runId)).toEqual([
+          after.agenticRunId,
+        ])
+      } finally {
+        gate.mockRestore()
+        resolveAgent.mockRestore()
+        execute.mockRestore()
+      }
+    },
+  )
+
   it('does not dispatch over a run that is already queued', async () => {
     const campaign = await seedCampaign({}, service.user)
     await service.prisma.agentRun.create({

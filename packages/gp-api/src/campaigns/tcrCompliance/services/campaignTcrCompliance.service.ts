@@ -2742,25 +2742,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       expectedRunId = current.agenticRunId
     }
 
-    // The pointer deliberately stays where it is when another run owns the
-    // work. Releasing only the dispatch slot also preserves the SMS cutoff.
-    const liveRunId = await this.findLiveComplianceSetupRun(scope)
-    if (liveRunId) {
-      await this.releaseComplianceSetupDispatch(
-        tcrComplianceId,
-        claimTimestamp,
-        {
-          requireNoRun: expectedRunId === null,
-        },
-      )
-      this.logger.info(
-        { campaignId, tcrComplianceId, liveRunId },
-        '[TCR Compliance] A compliance_setup run is already live; skipping ' +
-          'dispatch',
-      )
-      return null
-    }
-
     const dispatch = await this.dispatchComplianceSetupRun({
       ...scope,
       tcrComplianceId,
@@ -2923,41 +2904,63 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       requireNoRun:
         target.source === 'kickoff' && target.expectedRunId === null,
     }
-    // `run` does not refuse a synthetic org, and one must not spend a paid run.
-    const organization = await this.client.organization.findUnique({
-      where: { slug: target.organizationSlug },
-      select: {
-        owner: { select: { email: true } },
-        testModeCreatedAt: true,
-      },
-    })
-    if (
-      isTestUser({ email: organization?.owner.email ?? '' }) ||
-      organization?.testModeCreatedAt
-    ) {
-      await this.releaseComplianceSetupDispatch(
-        tcrComplianceId,
-        claimTimestamp,
-        releaseOptions,
-      )
-      this.logger.info(
-        { campaignId, tcrComplianceId },
-        '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
-      )
-      return null
-    }
-
-    const agents = await this.agentsService()
-    const input = {
-      organizationSlug: target.organizationSlug,
-      campaignId,
-      tcrComplianceId,
-      candidateLastName: target.candidateLastName,
-      electionDate: target.electionDate,
-    }
-
     let run: { runId: string } | null = null
     try {
+      if (target.source === 'kickoff') {
+        // The pointer deliberately stays where it is when another run owns the
+        // work. Releasing only the dispatch slot also preserves the SMS cutoff.
+        const liveRunId = await this.findLiveComplianceSetupRun({
+          organizationSlug: target.organizationSlug,
+          campaignId,
+        })
+        if (liveRunId) {
+          await this.releaseComplianceSetupDispatch(
+            tcrComplianceId,
+            claimTimestamp,
+            releaseOptions,
+          )
+          this.logger.info(
+            { campaignId, tcrComplianceId, liveRunId },
+            '[TCR Compliance] A compliance_setup run is already live; ' +
+              'skipping dispatch',
+          )
+          return null
+        }
+      }
+
+      // `run` does not refuse a synthetic org, and one must not spend a paid run.
+      const organization = await this.client.organization.findUnique({
+        where: { slug: target.organizationSlug },
+        select: {
+          owner: { select: { email: true } },
+          testModeCreatedAt: true,
+        },
+      })
+      if (
+        isTestUser({ email: organization?.owner.email ?? '' }) ||
+        organization?.testModeCreatedAt
+      ) {
+        await this.releaseComplianceSetupDispatch(
+          tcrComplianceId,
+          claimTimestamp,
+          releaseOptions,
+        )
+        this.logger.info(
+          { campaignId, tcrComplianceId },
+          '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
+        )
+        return null
+      }
+
+      const agents = await this.agentsService()
+      const input = {
+        organizationSlug: target.organizationSlug,
+        campaignId,
+        tcrComplianceId,
+        candidateLastName: target.candidateLastName,
+        electionDate: target.electionDate,
+      }
+
       // One transaction for the run, its job and the pointer: a claim that
       // expired before the write lands rolls the whole thing back, so no
       // orphaned AgentRun is left behind.
