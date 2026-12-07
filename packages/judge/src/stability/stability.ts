@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { UNREADABLE } from '../armVersion'
-import { ATTEMPTS_PER_PASS } from '../stats'
 
 // A new case joins its suite only once it reads NO DIFFERENCE FOUND on
 // identical code this many times. A run that measured nothing is run again, up
@@ -10,8 +9,6 @@ export const EXTRA_RUNS = 5
 
 const TIE = 'NO DIFFERENCE FOUND'
 const COUNTED_LABELS: readonly string[] = [TIE, 'WORSE', 'BETTER']
-const NOT_HELD =
-  'improvement seen in 2 of 3 pairs, not counted against the case'
 
 export const VerdictRowSchema = z.object({
   suite: z.string(),
@@ -32,6 +29,9 @@ export const RunSchema = z.object({
   run: z.number().int().positive(),
   label: z.string().nullable(),
   possible: z.number().int().nonnegative(),
+  // Improvements read in 2 of 3 first-pass pairs: shown, never counted against
+  // the case, the way a possible regression is not.
+  possibleImprovements: z.number().int().nonnegative(),
   counted: z.boolean(),
   // Why a run was not counted.
   note: z.string().optional(),
@@ -110,17 +110,8 @@ export const whyNotCounted = ({
   return undefined
 }
 
-// Nothing re-checks a BETTER, and on identical code nearly every one the judge
-// confirms holds in only 2 of 3 first-pass pairs, so only an improvement that
-// held in all 3 counts against a new case.
-export const isBetterNotHeld = (run: StabilityRun): boolean =>
-  run.counted &&
-  run.label === 'BETTER' &&
-  run.improvements.length > 0 &&
-  run.improvements.every(({ pairs }) => pairs < ATTEMPTS_PER_PASS)
-
 export const countsAgainst = (run: StabilityRun): boolean =>
-  run.counted && run.label !== TIE && !isBetterNotHeld(run)
+  run.counted && run.label !== TIE
 
 export const caseVerdict = (
   runs: readonly StabilityRun[],
@@ -151,14 +142,18 @@ export const tallyOf = (runs: readonly StabilityRun[]): string => {
       [label, counted.filter((run) => run.label === label).length] as const,
   ).filter(([, count]) => count > 0)
   const withPossible = counted.filter((run) => run.possible > 0).length
-  const notHeld = runs.filter(isBetterNotHeld).length
+  const withPossibleImprovement = counted.filter(
+    (run) => run.possibleImprovements > 0,
+  ).length
   const notCounted = runs.length - counted.length
   return [
     byLabel.length > 0
       ? byLabel.map(([label, count]) => `${count} ${label}`).join(', ')
       : 'no counted runs',
     withPossible > 0 ? `${withPossible} with a possible regression` : undefined,
-    notHeld > 0 ? `${notHeld} with an ${NOT_HELD}` : undefined,
+    withPossibleImprovement > 0
+      ? `${withPossibleImprovement} with a possible improvement`
+      : undefined,
     notCounted > 0 ? `${notCounted} not counted` : undefined,
   ]
     .filter((part) => part !== undefined)
@@ -183,12 +178,10 @@ export const caseReport = ({
   const verdict = caseVerdict(runs, required)
   const counted = runs.filter((run) => run.counted).length
   const ties = runs.filter((run) => run.counted && run.label === TIE).length
-  const notHeld = runs.filter(isBetterNotHeld).length
   const firstAgainst = runs.find(countsAgainst)
   const why =
     verdict === 'stable'
-      ? `${ties} of ${required} counted runs read ${TIE}.` +
-        (notHeld > 0 ? ` ${notHeld} read BETTER on an ${NOT_HELD}.` : '')
+      ? `${ties} of ${required} counted runs read ${TIE}.`
       : verdict === 'flaky' && firstAgainst !== undefined
         ? `Run ${firstAgainst.run} read ${firstAgainst.label} on identical code.`
         : stopped !== undefined
@@ -225,15 +218,20 @@ export const renderMarkdown = (report: StabilityReport): string => {
       '',
     ].join('\n')
   const details = cases.flatMap(({ suite, caseId, verdict, why, runs }) => {
-    const nonTies = runs.filter((run) => run.counted && run.label !== TIE)
+    // A tie with a possible improvement is shown too, so the 2-of-3 reading
+    // that no longer makes a run BETTER can still be audited.
+    const shown = runs.filter(
+      (run) =>
+        run.counted && (run.label !== TIE || run.possibleImprovements > 0),
+    )
     const notCounted = runs.filter((run) => !run.counted)
     return [
       `### \`${suite}\` > \`${caseId}\`: ${verdict}`,
       '',
       why,
       '',
-      ...nonTies.flatMap((run) => [
-        `Run ${run.run}: ${run.label}${isBetterNotHeld(run) ? `, ${NOT_HELD}` : ''}${run.possible > 0 ? `, ${run.possible} possible regression(s)` : ''}`,
+      ...shown.flatMap((run) => [
+        `Run ${run.run}: ${run.label}${run.possibleImprovements > 0 ? `, ${run.possibleImprovements} possible improvement(s)` : ''}${run.possible > 0 ? `, ${run.possible} possible regression(s)` : ''}`,
         '',
         ...fenced(
           run.reasons.length > 0 ? run.reasons : ['No reason recorded.'],

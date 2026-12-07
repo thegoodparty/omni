@@ -31,6 +31,7 @@ const run = (
   run: n,
   label,
   possible: 0,
+  possibleImprovements: 0,
   counted: true,
   base: ['aaaaaaa1'],
   candidate: ['bbbbbbb1'],
@@ -39,13 +40,21 @@ const run = (
   ...overrides,
 })
 
-const better = (n: number, pairs: number[]): StabilityRun =>
+const better = (n: number): StabilityRun =>
   run(n, 'BETTER', {
-    improvements: pairs.map((count, index) => ({
-      criterion: `criterion ${index + 1}`,
-      pairs: count,
-    })),
-    reasons: ['Improvement on criterion 1, attempts 1, 3: clearer next step'],
+    improvements: [{ criterion: 'criterion 1', pairs: 3 }],
+    reasons: [
+      'Improvement on criterion 1, attempts 1, 2, 3: clearer next step',
+    ],
+  })
+
+// What the judge now reads for an improvement seen in 2 of 3 first-pass pairs.
+const possiblyBetter = (n: number, count = 1): StabilityRun =>
+  run(n, 'NO DIFFERENCE FOUND', {
+    possibleImprovements: count,
+    reasons: [
+      'Possible improvement on criterion 1, attempts 1, 3: clearer next step',
+    ],
   })
 
 const ties = (count: number, from = 1): StabilityRun[] =>
@@ -155,22 +164,14 @@ describe('caseVerdict', () => {
 
   it('is flaky on one counted WORSE or BETTER', () => {
     expect(caseVerdict([...ties(9), run(10, 'WORSE')])).toBe('flaky')
-    expect(caseVerdict([better(1, [3])])).toBe('flaky')
-  })
-
-  it('is flaky on a BETTER that held in all 3 first-pass pairs', () => {
-    expect(caseVerdict([...ties(9), better(10, [3])])).toBe('flaky')
-    expect(caseVerdict([better(1, [2, 3])])).toBe('flaky')
-  })
-
-  it('does not hold a BETTER seen in only 2 of 3 pairs against the case', () => {
-    expect(caseVerdict([...ties(9), better(10, [2])])).toBe('stable')
-    expect(caseVerdict([better(1, [2, 2]), ...ties(9, 2)])).toBe('stable')
-    expect(caseVerdict([...ties(8), better(9, [2])])).toBe('unchecked')
-  })
-
-  it('reads a BETTER with no improvement recorded as held', () => {
+    expect(caseVerdict([...ties(9), better(10)])).toBe('flaky')
     expect(caseVerdict([run(1, 'BETTER')])).toBe('flaky')
+  })
+
+  it('does not hold a possible improvement against the case', () => {
+    expect(caseVerdict([...ties(9), possiblyBetter(10)])).toBe('stable')
+    expect(caseVerdict([possiblyBetter(1, 2), ...ties(9, 2)])).toBe('stable')
+    expect(caseVerdict([...ties(8), possiblyBetter(9)])).toBe('unchecked')
   })
 
   it('is flaky on a WORSE whatever its improvements', () => {
@@ -229,12 +230,12 @@ describe('shouldRunAgain', () => {
 
   it('stops a case as soon as it is flaky', () => {
     expect(shouldRunAgain([run(1, 'WORSE')])).toBe(false)
-    expect(shouldRunAgain([better(1, [3])])).toBe(false)
+    expect(shouldRunAgain([better(1)])).toBe(false)
   })
 
-  it('keeps going past a BETTER seen in only 2 of 3 pairs', () => {
-    expect(shouldRunAgain([better(1, [2])])).toBe(true)
-    expect(shouldRunAgain([better(1, [2]), ...ties(9, 2)])).toBe(false)
+  it('keeps going past a possible improvement', () => {
+    expect(shouldRunAgain([possiblyBetter(1)])).toBe(true)
+    expect(shouldRunAgain([possiblyBetter(1), ...ties(9, 2)])).toBe(false)
   })
 
   it('allows five runs that were not counted, and no more', () => {
@@ -271,9 +272,9 @@ describe('tallyOf', () => {
     expect(tallyOf([])).toBe('no counted runs')
   })
 
-  it('reports a BETTER seen in only 2 of 3 pairs', () => {
-    expect(tallyOf([...ties(9), better(10, [2])])).toBe(
-      '9 NO DIFFERENCE FOUND, 1 BETTER; 1 with an improvement seen in 2 of 3 pairs, not counted against the case',
+  it('reports runs with a possible improvement', () => {
+    expect(tallyOf([...ties(9), possiblyBetter(10, 2)])).toBe(
+      '10 NO DIFFERENCE FOUND; 1 with a possible improvement',
     )
   })
 })
@@ -299,24 +300,25 @@ describe('caseReport and renderMarkdown', () => {
     )
   })
 
-  it('shows a BETTER seen in only 2 of 3 pairs on a stable case', () => {
+  it('shows the evidence for a possible improvement on a stable case', () => {
     const report = caseReport({
       suite: 'campaign_assistant',
       caseId: 'door-knocking',
-      runs: [...ties(3), better(4, [2]), ...ties(6, 5)],
+      runs: [
+        ...ties(3),
+        possiblyBetter(4),
+        run(5, 'NO DIFFERENCE FOUND', { possible: 1 }),
+        ...ties(5, 6),
+      ],
     })
     expect(report.verdict).toBe('stable')
-    expect(report.why).toBe(
-      '9 of 10 counted runs read NO DIFFERENCE FOUND. 1 read BETTER on an improvement seen in 2 of 3 pairs, not counted against the case.',
-    )
+    expect(report.why).toBe('10 of 10 counted runs read NO DIFFERENCE FOUND.')
     const summary = stabilityReport([report])
     expect(summary.passed).toBe(true)
     expect(
       StabilityReportSchema.parse(JSON.parse(JSON.stringify(summary))),
     ).toEqual(summary)
-    expect(summary.cases[0]?.runs[3]?.improvements).toEqual([
-      { criterion: 'criterion 1', pairs: 2 },
-    ])
+    expect(summary.cases[0]?.runs[3]?.possibleImprovements).toBe(1)
     expect(renderMarkdown(summary)).toBe(
       [
         '## Case stability',
@@ -325,27 +327,27 @@ describe('caseReport and renderMarkdown', () => {
         '',
         '| Suite | Case | Verdict | Runs |',
         '| --- | --- | --- | --- |',
-        '| `campaign_assistant` | `door-knocking` | stable | 9 NO DIFFERENCE FOUND, 1 BETTER; 1 with an improvement seen in 2 of 3 pairs, not counted against the case |',
+        '| `campaign_assistant` | `door-knocking` | stable | 10 NO DIFFERENCE FOUND; 1 with a possible regression; 1 with a possible improvement |',
         '',
         '### `campaign_assistant` > `door-knocking`: stable',
         '',
-        '9 of 10 counted runs read NO DIFFERENCE FOUND. 1 read BETTER on an improvement seen in 2 of 3 pairs, not counted against the case.',
+        '10 of 10 counted runs read NO DIFFERENCE FOUND.',
         '',
-        'Run 4: BETTER, improvement seen in 2 of 3 pairs, not counted against the case',
+        'Run 4: NO DIFFERENCE FOUND, 1 possible improvement(s)',
         '',
         '```text',
-        'Improvement on criterion 1, attempts 1, 3: clearer next step',
+        'Possible improvement on criterion 1, attempts 1, 3: clearer next step',
         '```',
         '',
       ].join('\n'),
     )
   })
 
-  it('says a BETTER that held in all 3 pairs made the case flaky', () => {
+  it('says a BETTER made the case flaky', () => {
     const report = caseReport({
       suite: 'campaign_assistant',
       caseId: 'door-knocking',
-      runs: [...ties(3), better(4, [3])],
+      runs: [...ties(3), better(4)],
     })
     expect(report.verdict).toBe('flaky')
     expect(report.why).toBe('Run 4 read BETTER on identical code.')

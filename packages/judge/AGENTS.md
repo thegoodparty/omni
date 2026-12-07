@@ -76,8 +76,10 @@ know goes to the AI SDK's default provider, the gateway, which needs
 `AI_GATEWAY_API_KEY`.
 
 The verdict does not pool votes across cases. Both grading orders must
-identify the same criterion and direction, and the change must recur in at
-least two attempts on the same case. A suite is **WORSE** only when some case
+identify the same criterion and direction, and the change must recur on the
+same case: a regression in at least two attempts (`CONFIRMING_ATTEMPTS`), an
+improvement in all three first-pass attempts (`ATTEMPTS_PER_PASS`), since
+nothing re-checks one. A suite is **WORSE** only when some case
 also passes a re-check: a second pass of that case confirms a regression on the
 same criterion, at least 5 of the 6 attempts read it worse and none better
 (`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
@@ -86,7 +88,10 @@ WORSE. A re-check that could not run (the base or candidate changed or the base
 commit could not be read) does not count; one skipped for the cap does not
 invalidate the suite. A suite with any unjudged pair is **CAN'T JUDGE**, even if
 another case confirmed a regression. Otherwise, if nothing is WORSE, a confirmed
-improvement makes it **BETTER**. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
+improvement makes it **BETTER**. An improvement read in two of the three
+first-pass attempts is a **possible improvement** (`possibleImprovements` on the
+case tally and the suite verdict): listed, never BETTER. Pass 2 never counts
+toward an improvement. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
 other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
 holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
 run pairs, so the rule and its published false rate cannot drift apart.
@@ -294,11 +299,11 @@ voter records `query_people_data` reads, and the artifacts are public.
 
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
 new case alone through `npm run eval`, run after run, until it settles:
-**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
-reported but, as on the guard, never fails the case, and so is a BETTER whose
-improvement held in only 2 of the 3 first-pass pairs), **flaky** (any counted
-WORSE, or a BETTER whose improvement held in all 3 first-pass pairs) or
-**unchecked**. `src/stability/stability.ts` holds the rule and the report;
+**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression or a
+possible improvement is reported but, as on the guard, never fails the case),
+**flaky** (any counted WORSE or BETTER) or **unchecked**.
+`src/stability/stabilityReplay.test.ts` replays the 151 counted runs of
+2026-12-03's Campaign Assistant rounds and holds each run's outcome. `src/stability/stability.ts` holds the rule and the report;
 `stabilityCli.ts` the loop, which between two different servers applies the
 guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
