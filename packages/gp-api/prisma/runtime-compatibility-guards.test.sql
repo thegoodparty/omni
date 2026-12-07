@@ -4,6 +4,7 @@ SET LOCAL plpgsql.check_asserts = on;
 SET LOCAL app.compat_dispatch = 'off';
 SET LOCAL app.allow_manual_opponent_delete = 'off';
 SET LOCAL app.allow_retired_collection_recheck = 'off';
+SET LOCAL app.opponent_replacement = 'off';
 
 DO $$
 DECLARE
@@ -14,6 +15,7 @@ DECLARE
     run_type TEXT;
     predecessor_id TEXT;
     conflict_detail TEXT;
+    changed_rows BIGINT;
     test_time CONSTANT TIMESTAMP(3) := now();
 BEGIN
     INSERT INTO "user" ("email", "updated_at") VALUES ('runtime-compat-guard@example.invalid', test_time)
@@ -25,13 +27,13 @@ BEGIN
     VALUES (campaign_id, 'race', test_time) RETURNING "id" INTO strategy_id;
 
     INSERT INTO "campaign_strategy_opponent" (
-        "campaign_strategy_id", "full_name", "party_affiliation", "incumbent", "ballotpedia_url", "website_url"
+        "campaign_strategy_id", "full_name", "party_affiliation", "incumbent", "ballotpedia_url", "website_url", "generated"
     ) VALUES
-        (strategy_id, 'Legacy manual', 'Unknown', NULL, NULL, NULL),
-        (strategy_id, 'Legacy Ballotpedia', 'Independent', false, 'https://ballotpedia.org/Candidate', NULL),
-        (strategy_id, 'Legacy website', 'Independent', false, NULL, 'https://example.invalid'),
-        (strategy_id, 'Legacy generated', 'Independent', NULL, NULL, NULL),
-        (strategy_id, 'Legacy incumbent', 'Unknown', false, NULL, NULL);
+        (strategy_id, 'Legacy manual', 'Unknown', NULL, NULL, NULL, false),
+        (strategy_id, 'Legacy Ballotpedia', 'Independent', false, 'https://ballotpedia.org/Candidate', NULL, false),
+        (strategy_id, 'Legacy website', 'Independent', false, NULL, 'https://example.invalid', false),
+        (strategy_id, 'Legacy generated', 'Independent', NULL, NULL, NULL, true),
+        (strategy_id, 'Legacy incumbent', 'Unknown', false, NULL, NULL, true);
     SET LOCAL app.compat_dispatch = 'on';
     INSERT INTO "campaign_strategy_opponent" (
         "campaign_strategy_id", "full_name", "party_affiliation", "generated", "source_run_id"
@@ -55,6 +57,7 @@ BEGIN
     DELETE FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id;
     ASSERT NOT EXISTS (SELECT 1 FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id);
     SET LOCAL app.allow_manual_opponent_delete = 'off';
+    SET LOCAL app.opponent_replacement = 'off';
 
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "updated_at")
     VALUES ('compat-opposition-pmf', org, 'opposition_research', '{"race_id":"race"}', test_time);
@@ -263,7 +266,8 @@ BEGIN
         jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'initial'), 0, test_time, test_time);
     BEGIN
         INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
-        VALUES ('compat-legacy-unlinked-predecessor', org, 'compliance_setup', jsonb_build_object('campaign_id', campaign_id), 1, test_time + INTERVAL '1 minute', test_time);
+        VALUES ('compat-legacy-unlinked-predecessor', org, 'compliance_setup',
+            jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
         RAISE EXCEPTION 'Expected an unlinked parked predecessor to be rejected';
     EXCEPTION WHEN unique_violation THEN
         ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
@@ -290,7 +294,7 @@ BEGIN
             jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 2, test_time + INTERVAL '2 minutes', test_time);
         RAISE EXCEPTION 'Expected the wrong resume attempt to be rejected';
     EXCEPTION WHEN unique_violation THEN
-        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
+        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup legacy resume requires exactly one matching parked predecessor%';
     END;
     BEGIN
         INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
@@ -307,10 +311,22 @@ BEGIN
             jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
         RAISE EXCEPTION 'Expected a legacy resume without a predecessor claim to be rejected';
     EXCEPTION WHEN unique_violation THEN
-        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup resume requires the filing%s current parked predecessor%';
+        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup legacy resume requires exactly one matching parked predecessor%';
+    END;
+    UPDATE "experiment_run" SET "resume_scheduled_for" = NULL WHERE "run_id" = 'compat-legacy-kickoff';
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "created_at", "updated_at")
+    VALUES ('ambiguous-parked-run', org, 'compliance_setup', 'AWAITING_RESUME',
+        jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), test_time, test_time);
+    BEGIN
+        INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
+        VALUES ('ambiguous-legacy-resume', org, 'compliance_setup',
+            jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
+        RAISE EXCEPTION 'Expected a legacy resume with two matching parked runs to be rejected';
+    EXCEPTION WHEN unique_violation THEN
+        ASSERT SQLERRM LIKE 'Compatibility dispatch rejected: compliance_setup legacy resume requires exactly one matching parked predecessor%';
     END;
     ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'compat-filing') = 'compat-legacy-kickoff';
-    UPDATE "experiment_run" SET "resume_scheduled_for" = NULL WHERE "run_id" = 'compat-legacy-kickoff';
+    UPDATE "experiment_run" SET "status" = 'SUPERSEDED' WHERE "run_id" = 'ambiguous-parked-run';
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
     VALUES ('compat-legacy-resume', org, 'compliance_setup',
         jsonb_build_object('campaign_id', campaign_id, 'clerk_user_id', 'owner', 'trigger', 'recovery_resume'), 1, test_time + INTERVAL '1 minute', test_time);
@@ -350,6 +366,11 @@ BEGIN
         END;
         ASSERT (SELECT "agentic_run_id" FROM "tcr_compliance" WHERE "id" = 'replacement-filing') = 'replacement-filing-parked';
     END LOOP;
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "created_at", "updated_at") VALUES
+        ('replacement-filing-duplicate', org, 'compliance_setup', 'AWAITING_RESUME',
+            jsonb_build_object('campaign_id', campaign_id), test_time + INTERVAL '2 minutes', test_time),
+        ('replacement-filing-other-duplicate', org, 'compliance_setup', 'AWAITING_RESUME',
+            jsonb_build_object('campaign_id', campaign_id), test_time + INTERVAL '2 minutes', test_time);
     UPDATE "experiment_run" SET "resume_scheduled_for" = test_time WHERE "run_id" = 'replacement-filing-parked';
     SET LOCAL app.compat_resume_predecessor = 'replacement-filing-parked';
     INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "params", "resume_attempts", "created_at", "updated_at")
@@ -374,12 +395,40 @@ BEGIN
     ASSERT (SELECT "published_at" IS NULL AND "published_meeting_date" IS NULL FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
     UPDATE "meeting_briefing" SET "experiment_run_id" = NULL, "agent_run_id" = 'compat-briefing-agent', "updated_at" = test_time WHERE "id" = 'compat-briefing';
     ASSERT (SELECT ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03') FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+    UPDATE "user_agenda_upload" SET "experiment_run_id" = 'compat-briefing-pmf' WHERE "id" = 'compat-upload';
+    GET DIAGNOSTICS changed_rows = ROW_COUNT;
+    ASSERT changed_rows = 0;
+    ASSERT (SELECT "agent_run_id" = 'compat-briefing-agent' AND "experiment_run_id" IS NULL
+        AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03')
+        FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+
+    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "updated_at")
+    VALUES ('compat-briefing-detached-pmf', org, 'meeting_briefing', test_time);
+    INSERT INTO "user_agenda_upload" (
+        "id", "elected_office_id", "meeting_date", "source", "uploaded_by_user_id", "agent_run_id", "experiment_run_id",
+        "published_at", "published_meeting_date", "updated_at"
+    ) VALUES
+        ('compat-dual-native-upload', 'compat-office', DATE '2099-02-01', 'URL', owner_id,
+            'compat-briefing-agent', 'compat-briefing-detached-pmf', test_time, DATE '2099-02-01', test_time),
+        ('compat-dual-pmf-upload', 'compat-office', DATE '2099-02-02', 'URL', owner_id,
+            'compat-briefing-agent', 'compat-briefing-pmf', test_time, DATE '2099-02-02', test_time);
+    DELETE FROM "experiment_run" WHERE "run_id" = 'compat-briefing-detached-pmf';
+    ASSERT (SELECT "agent_run_id" = 'compat-briefing-agent' AND "experiment_run_id" IS NULL
+        AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-02-01')
+        FROM "user_agenda_upload" WHERE "id" = 'compat-dual-native-upload');
     DELETE FROM "meeting_briefing" WHERE "id" = 'compat-briefing';
     DELETE FROM "agent_run" WHERE "id" = 'compat-briefing-agent';
+    ASSERT (SELECT "agent_run_id" IS NULL AND "experiment_run_id" = 'compat-briefing-pmf'
+        AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-02-02')
+        FROM "user_agenda_upload" WHERE "id" = 'compat-dual-pmf-upload');
     ASSERT (SELECT "agent_run_id" IS NULL AND "experiment_run_id" IS NULL
         AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03')
         FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
-    UPDATE "user_agenda_upload" SET "experiment_run_id" = 'compat-briefing-pmf', "published_at" = test_time + INTERVAL '1 minute' WHERE "id" = 'compat-upload';
+    UPDATE "user_agenda_upload" SET "experiment_run_id" = 'compat-briefing-pmf' WHERE "id" = 'compat-upload';
+    ASSERT (SELECT "experiment_run_id" = 'compat-briefing-pmf'
+        AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-01-03')
+        FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
+    UPDATE "user_agenda_upload" SET "published_at" = test_time + INTERVAL '1 minute' WHERE "id" = 'compat-upload';
     ASSERT (SELECT "published_at" FROM "user_agenda_upload" WHERE "id" = 'compat-upload') = test_time + INTERVAL '1 minute';
     UPDATE "user_agenda_upload" SET "submission_id" = 'submission-two', "experiment_run_id" = NULL WHERE "id" = 'compat-upload';
     ASSERT (SELECT "published_at" IS NULL AND "published_meeting_date" IS NULL FROM "user_agenda_upload" WHERE "id" = 'compat-upload');
@@ -403,6 +452,7 @@ BEGIN
         (strategy_id, 'Generated with source', 'Unknown', true, 'new-opposition');
     DELETE FROM "campaign_strategy" WHERE "id" = strategy_id;
     ASSERT NOT EXISTS (SELECT 1 FROM "campaign_strategy_opponent" WHERE "campaign_strategy_id" = strategy_id);
+    SET LOCAL app.opponent_replacement = 'off';
 
     INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "artifact", "updated_at")
     VALUES ('compat-opposition-backfill', org, 'opposition_research', 'completed',

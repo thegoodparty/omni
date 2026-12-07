@@ -107,6 +107,10 @@ const ingest = async (
         list,
       ),
     )
+  await service.prisma.agentRun.update({
+    where: { id: run.id },
+    data: { status: AgentRunStatus.completed },
+  })
   return run
 }
 

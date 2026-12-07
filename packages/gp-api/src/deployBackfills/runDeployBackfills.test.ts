@@ -537,6 +537,42 @@ describe('strict deploy backfill', () => {
     expect(migrate).not.toHaveBeenCalled()
   })
 
+  it('leaves no strict marker when a referenced opposition artifact is missing', async () => {
+    await seedMarker(compatibilityTag, 'compat')
+    const organizationSlug = 'missing-opposition-artifact'
+    await service.prisma.organization.create({
+      data: { slug: organizationSlug, ownerId: service.user.id },
+    })
+    const campaign = await service.prisma.campaign.create({
+      data: {
+        slug: organizationSlug,
+        organizationSlug,
+        userId: service.user.id,
+      },
+    })
+    const opposition = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug,
+        experimentType: 'opposition_research',
+        status: ExperimentRunStatus.COMPLETED,
+        params: { campaign_strategy_context: { candidate_count: 2 } },
+        artifactBucket: 'opposition-archive',
+        artifactKey: 'missing.json',
+      },
+    })
+    await service.prisma.campaignStrategy.create({
+      data: {
+        campaignId: campaign.id,
+        oppositionRunId: opposition.runId,
+        oppositionPersistedAt: new Date(),
+      },
+    })
+
+    await run({ requireComplete: false })
+    await expect(run()).rejects.toThrow('Opposition artifact missing')
+    expect(await strictMarker()).toBeNull()
+  })
+
   it('leaves no strict marker for an unreadable schedule and retries the same image', async () => {
     await seedMarker(compatibilityTag, 'compat')
     const { organizationSlug } = await seedPmfRun(ExperimentRunStatus.COMPLETED)

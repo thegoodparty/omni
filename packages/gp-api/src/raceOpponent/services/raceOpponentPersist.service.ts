@@ -420,6 +420,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
   ): Promise<boolean> {
     const campaignId = campaign.id
     return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const [current] = await tx.$queryRaw<
         Pick<
           CampaignWith<'user'>,
@@ -606,6 +607,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
       ...new Map(summaries.map((summary) => [summary.opponentName, summary])),
     ].map(([, summary]) => summary)
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentSummary.deleteMany({ where: { campaignId } })
       // Stand-out cards derive from the summaries being replaced here; clear
       // them in the same transaction so GET never pairs fresh summaries with
@@ -723,6 +725,7 @@ export class RaceOpponentPersistService extends createPrismaBase(
     actions: RaceOpponentStandoutAction[],
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       await tx.raceOpponentStandoutAction.deleteMany({ where: { campaignId } })
       if (actions.length > 0) {
         await tx.raceOpponentStandoutAction.createMany({

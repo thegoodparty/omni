@@ -71,7 +71,16 @@ export const backfillCampaignOpposition = async (
         opponents = parseOpponentsArtifact(native.artifact)
       } else if (legacy?.artifactBucket && legacy.artifactKey) {
         const raw = await read(legacy.artifactBucket, legacy.artifactKey)
-        if (raw) opponents = parseOpponents(raw)
+        if (!raw) {
+          if (requireComplete) {
+            throw new Error(
+              `Opposition artifact missing on plan ${plan.id} ` +
+                `(s3://${legacy.artifactBucket}/${legacy.artifactKey})`,
+            )
+          }
+          continue
+        }
+        opponents = parseOpponents(raw)
       }
     } catch (err) {
       if (requireComplete) throw err
@@ -81,7 +90,12 @@ export const backfillCampaignOpposition = async (
       )
       continue
     }
-    if (!opponents) continue
+    if (!opponents) {
+      if (requireComplete) {
+        throw new Error(`Opposition artifact invalid on plan ${plan.id}`)
+      }
+      continue
+    }
 
     await recoverOppositionProvenance(prisma, plan, candidateCount, opponents)
   }
