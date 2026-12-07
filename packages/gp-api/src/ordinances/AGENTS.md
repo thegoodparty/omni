@@ -68,6 +68,15 @@ keep output on the `AgentRun` row and publish nothing to S3
   reads the TOC from S3 when the record has coordinates and from
   `AgentRun.artifact` otherwise, so the chat tool's TOC read still serves a
   record written before the retirement.
+- **Native results also write a product-owned TOC.** The accepted record,
+  `tocSourceRunId`, and `OrdinanceCodeTocEntry` rows commit under the same
+  advisory lock. Entries follow zero-based `ordinal` and cascade with the
+  record. An accepted result without a TOC clears the entries but still
+  stamps the producing run; rejected results leave both unchanged.
+  Previous-release workers can advance the record without that stamp. The
+  reader stays on artifacts until a later release reconciles the projection
+  against current provenance after those workers drain. A stamp alone,
+  including on a record with no remaining source link, is not proof of coverage.
 - **Only native runs count as in flight.** `onElectedOfficeCreated` also treats a
   persisted `OrdinanceCodeRecord` as completion, including a not-found result
   or a record with no native run. Only the scheduled refresh uses the

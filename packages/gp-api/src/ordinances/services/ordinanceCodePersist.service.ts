@@ -150,7 +150,6 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       const existing = await tx.ordinanceCodeRecord.findUnique({
         where: { organizationSlug: source.organizationSlug },
         select: {
-          id: true,
           agentRunId: true,
           experimentRunId: true,
           sourceRunCreatedAt: true,
@@ -227,14 +226,33 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         agentRunId: source.runId,
         experimentRunId: null,
         sourceRunCreatedAt: source.createdAt,
+        tocSourceRunId: source.runId,
         supersededNote: null,
       }
 
-      await tx.ordinanceCodeRecord.upsert({
-        where: { organizationSlug: source.organizationSlug },
-        create: { organizationSlug: source.organizationSlug, ...data },
-        update: data,
-      })
+      const { id: ordinanceCodeRecordId } = await tx.ordinanceCodeRecord.upsert(
+        {
+          where: { organizationSlug: source.organizationSlug },
+          create: { organizationSlug: source.organizationSlug, ...data },
+          update: data,
+          select: { id: true },
+        },
+      )
+      if (existing) {
+        await tx.ordinanceCodeTocEntry.deleteMany({
+          where: { ordinanceCodeRecordId },
+        })
+      }
+      if (artifact.toc?.length) {
+        await tx.ordinanceCodeTocEntry.createMany({
+          data: artifact.toc.map(({ title, number }, ordinal) => ({
+            ordinanceCodeRecordId,
+            ordinal,
+            title,
+            number: number ?? null,
+          })),
+        })
+      }
     })
   }
 }
