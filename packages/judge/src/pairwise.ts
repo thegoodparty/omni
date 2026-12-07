@@ -146,6 +146,16 @@ export type NotJudgedAttempt = {
   error: string
 }
 
+// An arm's whole output, or why it has none. The `pairwise-run` annotation
+// carries only an excerpt.
+export type ArmReply = { output?: string; error?: string }
+
+export type PairwiseReply = {
+  attempt: number
+  base: ArmReply
+  candidate: ArmReply
+}
+
 export type PairwiseVitest = VitestGlobals & {
   beforeAll: typeof beforeAll
   afterAll: typeof afterAll
@@ -240,6 +250,10 @@ export const registerPairwiseSuite = <Input>(
         theCase.id,
         async (context) => {
           const annotate = annotateWith(context)
+          // Test meta, not an annotation: Vitest's default reporter prints a
+          // failed test's annotations into the log, and a reply can be long.
+          const replies: PairwiseReply[] = []
+          Object.assign(context.task.meta, { pairwiseReplies: replies })
           const armWatch = watch!
           // A case that arrives after the run stopped schedules nothing: no
           // test user, no agent run, no grading call. Its test fails, because
@@ -285,6 +299,14 @@ export const registerPairwiseSuite = <Input>(
                     ),
                   ),
                 )
+                replies.push({
+                  attempt,
+                  base: { output: base!.output, error: base!.error },
+                  candidate: {
+                    output: candidate!.output,
+                    error: candidate!.error,
+                  },
+                })
                 for (const [side, arm] of [
                   ['base', base!],
                   ['candidate', candidate!],

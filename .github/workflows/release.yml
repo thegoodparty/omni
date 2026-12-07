@@ -415,6 +415,15 @@ jobs:
         with:
           app: gp-webapp
           build-contracts: 'true'
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            gp-webapp-next-cache-v1-${{ runner.os }}-
+
       - name: Deploy to Vercel
         uses: ./.github/actions/vercel-deploy
         with:
@@ -424,6 +433,14 @@ jobs:
           target: preview
           git-branch: main
           alias-domain: dev.goodparty.org
+          build-cache: 'true'
+
+      - name: Save Next build cache
+        if: success() && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
   dev-candidate-sites:
     name: Dev candidate-sites

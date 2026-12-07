@@ -5,7 +5,7 @@
   "author": "Tomer Almog",
   "license": "MIT",
   "scripts": {
-    "build": "npm run build:contracts && next typegen && tsc --noEmit && next build && serwist build serwist.config.mjs && node scripts/upload-faro-sourcemaps.mjs",
+    "build": "npm run build:contracts && if [ \"$GP_PREVIEW_BUILD\" != true ]; then next typegen && tsc --noEmit; fi && GP_NEXT_BUILD_CACHE=\"${GP_NEXT_BUILD_CACHE:-false}\" next build && serwist build serwist.config.mjs && node scripts/upload-faro-sourcemaps.mjs",
     "build:contracts": "npx tsx ../contracts/scripts/ensure-built.cli.ts",
     "check:use-client": "node scripts/check-use-client-count.mjs",
     "check:legacy-fetch": "node scripts/check-legacy-fetch-count.mjs",

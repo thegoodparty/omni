@@ -67,9 +67,21 @@ const confirmed = readVerdict({
   notJudged: 1,
 })
 
+// Longer than any excerpt the judge takes, so a cut shows.
+const longLine = 'y'.repeat(5_000)
+
 const cases = [
   {
     name: 'a1-baseline',
+    meta: () => ({
+      pairwiseReplies: [
+        {
+          attempt: 1,
+          base: { output: `# Plan\n\nKnock doors first.\n${longLine}` },
+          candidate: { output: 'Knock doors.' },
+        },
+      ],
+    }),
     annotations: () => [
       {
         type: 'pairwise-run',
@@ -477,6 +489,87 @@ describe('PairwiseReporter', () => {
         },
       ])
       expect(JSON.stringify(suite)).not.toMatch(/pBetter|pWorse|sign|alpha/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("writes both arms' whole replies beside the grader's reading to JUDGE_REPLIES_FILE", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
+    try {
+      const repliesPath = join(dir, 'replies.md')
+      const resultsPath = join(dir, 'results.json')
+      vi.stubEnv('JUDGE_REPLIES_FILE', repliesPath)
+      vi.stubEnv('JUDGE_RESULTS_FILE', resultsPath)
+      vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
+      const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+      // The suite's not-judged attempt is a2-thin's second, so give that case
+      // the reply that run left.
+      const [suite] = [...modules[0]!.children.allSuites()]
+      const thinCase = {
+        name: 'a2-thin',
+        meta: () => ({
+          pairwiseReplies: [
+            {
+              attempt: 2,
+              base: { error: 'the run failed: run superseded' },
+              candidate: { output: 'Call voters.' },
+            },
+          ],
+        }),
+        annotations: () => [],
+      }
+      const withThin = [
+        {
+          children: {
+            allSuites: () => [
+              {
+                fullName: suite!.fullName,
+                meta: () => suite!.meta(),
+                children: { allTests: () => [...cases, thinCase] },
+              },
+            ],
+          },
+        },
+      ] as unknown as TestModule[]
+      new PairwiseReporter().onTestRunEnd(withThin, [], 'failed')
+      const replies = readFileSync(repliesPath, 'utf8')
+      const [baseline, thin] = replies.split('## suite | name > ').slice(1)
+      expect(baseline).toMatch(/^a1-baseline\n/)
+      expect(thin).toMatch(/^a2-thin\n/)
+      const [first] = baseline!.split('### Attempt ').slice(1)
+      const [second] = thin!.split('### Attempt ').slice(1)
+      expect(first).toMatch(/^1\n/)
+      expect(first).toContain(
+        `#### Base\n\n> # Plan\n>\n> Knock doors first.\n> ${longLine}\n`,
+      )
+      expect(first).toContain('#### Candidate\n\n> Knock doors.\n')
+      expect(first).toContain(
+        'Both orders read the candidate worse on grounding.',
+      )
+      expect(first).toContain(
+        '**Order 1, A is the base.** handledWhen: base yes, candidate no.\n\nB dropped the source.',
+      )
+      expect(first).toContain(
+        '**Order 2, A is the candidate.** handledWhen: base yes, candidate no.\n\nA dropped the source.',
+      )
+      expect(second).toMatch(/^2\n/)
+      expect(second).toContain(
+        '#### Base\n\nNo reply: the run failed: run superseded',
+      )
+      expect(second).toContain('#### Candidate\n\n> Call voters.\n')
+      expect(second).toContain(
+        'Not graded: base: the run failed: run superseded',
+      )
+      // Only the file asked for carries the replies: the results file and the
+      // table go to other artifacts, a PR comment and the log.
+      for (const elsewhere of [
+        readFileSync(resultsPath, 'utf8'),
+        String(write.mock.calls[0]?.[0]),
+      ]) {
+        expect(elsewhere).not.toContain('Knock doors')
+        expect(elsewhere).not.toContain('Call voters')
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

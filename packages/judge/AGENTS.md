@@ -44,7 +44,7 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
 | `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
 | `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, the results JSON, and the replies file             |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
 | `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
 | `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
@@ -173,8 +173,11 @@ finished WORSE.
    errored. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
-5. Full per-run records are the `pairwise-run` annotations, printed by the
-   default reporter on a local run; CI does not keep them.
+5. Full per-run records are the `pairwise-run` annotations. Vitest's default
+   reporter prints them only for a failed test (`--reporter=verbose` prints
+   them for every test), and CI keeps none of them. Their `output` is an
+   excerpt; the whole replies are in a local stability run's
+   `run-NN.replies.md` (`--replies`).
 6. The **Re-check** column explains why a re-check did not run or did not count.
    A base or candidate change between passes is fixed by running again; pass 2's
    failed attempts are in the not-judged table as attempts 4 to 6.
@@ -260,19 +263,33 @@ prints no attempt readings at all. `judge-eval.yml` uploads it as the
 shadow run keeps the same evidence a requested run does. Read either with
 `gh run download <run id> -n <artifact>`.
 
+`JUDGE_REPLIES_FILE` is the replies file: every attempt's whole output from
+both arms, next to the grader's reading of that pair, rendered from the
+`pairwiseReplies` each case test leaves in its Vitest meta. Test meta rather
+than an annotation, because the default reporter prints a failed test's
+annotations into the log. Only the case stability check sets it, and only
+with `--replies`, so no CI artifact carries replies: a reply can hold the
+voter records `query_people_data` reads, and the artifacts are public.
+
 ## The case stability check
 
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
 new case alone through `npm run eval`, run after run, until it settles:
 **stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
-reported but, as on the guard, never fails the case), **flaky** (any counted
-WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
+reported but, as on the guard, never fails the case, and so is a BETTER whose
+improvement held in only 2 of the 3 first-pass pairs), **flaky** (any counted
+WORSE, or a BETTER whose improvement held in all 3 first-pass pairs) or
+**unchecked**. `src/stability/stability.ts` holds the rule and the report;
 `stabilityCli.ts` the loop, which between two different servers applies the
 guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
 `.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
 with dev on both arms: the case is in the eval file the runner executes, so
-neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+neither arm needs the PR's code. Each run keeps its verdicts and results file.
+A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
+is audited without the arms' logs. The artifact is public and a reply can
+carry voter records, so CI never passes `--replies` and does not upload
+`run-NN.log`, which prints a failed case's reply excerpts. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 
