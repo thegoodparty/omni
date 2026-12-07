@@ -3,7 +3,7 @@ title: Test-owned organizations' agents read stand-in voter identities
 status: active
 decided_by: [dealvz]
 date: 2026-12-07
-code: ['#TBD']
+code: ['#4305']
 scope:
   - packages/gp-api/src/peopleDb/query/fakeIdentities.ts
   - packages/gp-api/src/peopleDb/query/peopleDataQuery.ts
