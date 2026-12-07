@@ -19,4 +19,10 @@ export class AdminAgentRunsResource extends BaseResource {
 
   get = (runId: string): Promise<AgentRunDetail> =>
     this.getRequest<AgentRunDetail>(`${this.resourceBasePath}/${runId}`)
+
+  retry = (runId: string): Promise<AgentRunListItem> =>
+    this.postRequest<AgentRunListItem>(
+      `${this.resourceBasePath}/${runId}/retry`,
+      {}
+    )
 }
