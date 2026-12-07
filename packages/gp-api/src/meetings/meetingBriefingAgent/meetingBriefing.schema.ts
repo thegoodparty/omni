@@ -52,9 +52,8 @@ const ConvertedArtifactSchema = z.fromJSONSchema(
   MEETING_BRIEFING_ARTIFACT_SCHEMA,
 )
 
-// The one keyword the converter drops: `claims` is `maxItems: 0` with no
-// `items`, and a bare maxItems on an untyped array is not applied. A
-// placeholder that carries claims is the shape the PMF Engine's gate refused.
+// The converter drops a bare maxItems on an untyped array. Enforce empty
+// claims on placeholders here so they cannot carry unsupported evidence.
 const PLACEHOLDER_STATUSES = new Set([
   'awaiting_agenda',
   'no_meeting_found',

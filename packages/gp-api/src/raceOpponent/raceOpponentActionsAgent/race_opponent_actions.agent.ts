@@ -24,8 +24,7 @@ export const raceOpponentActionsAgent = defineAgent({
   tools: {
     ...agentPeopleTools('win'),
   },
-  // The actions persist, shared with the PMF Engine's result consumer. Resolved
-  // lazily for the same import cycle the other two chain agents avoid that way.
+  // Resolve persistence lazily to avoid a cycle through the registry.
   onArtifact: async (output, run, context) => {
     const { RaceOpponentPersistService } =
       await import('../services/raceOpponentPersist.service.js')

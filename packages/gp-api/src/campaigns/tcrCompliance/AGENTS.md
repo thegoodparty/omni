@@ -41,12 +41,11 @@ run returns 409. Both routes refuse to retry while a Peerly submission or
 another compliance run is in progress. A recent dispatch claim can block a
 failed run for up to 5 minutes; check for an active run before trying again.
 
-During rollout, the M2M `POST /v1/admin/agent-runs/:runId/retry` returns the
-new native run in `ExperimentRun` shape. It uses the same retry path for native
-runs, and the resubmit path for failed historical PMF compliance runs. Under
-the dispatch claim, historical retries refuse if a later run completed for
-that organization and campaign on either engine. The route never starts PMF
-work.
+The M2M `POST /v1/admin/agent-runs/:runId/retry` returns the new run in the
+`ExperimentRun` response shape. It retries a failed current run or
+resubmits from a failed archive ID. Under the dispatch claim, archive retries
+refuse if a later run completed for that organization and campaign in either
+run table.
 
 The kickoff enqueue and actual dispatch, including the stranded sweep and staff
 retry, require a Pro campaign with a submitted filing, no Peerly identity, no
@@ -214,8 +213,7 @@ or prove none still depend on this fallback. Remove the kickoff's scoped
 historical completion read and retire or replace the historical M2M retry and
 its later-completion read. Migrate or remove the staff agent run list/detail and
 nightly report history reads, and remove the campaign-scoped retry's historical
-ID lookup. These are read-only dependencies; no PMF dispatch or workers are
-needed.
+ID lookup. These are read-only dependencies.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
@@ -943,7 +941,7 @@ Verify recovery worked by reading back `getProfile().profile.campaign_verify_tok
 - `src/payments/CLAUDE.md` — the paid-invoice webhook that triggers deferred dispatch.
 - `src/jobs/AGENTS.md` — the pg-boss jobs and schedules that run the kickoff, the
   sweeps, the CV scans, the nightly report and the vendor escalation.
-- `src/agentExperiments/CLAUDE.md` — the read-only `experiment_run` history.
+- [Legacy run archive](../../agentExperiments/AGENTS.md) — remaining readers.
 - `packages/runbooks/books/recover-rejected-10dlc-compliance.md` — the operator
   procedure for clearing a rejected record.
 - Epic plan (local): `~/.claude/plans/86ah2ezny-plan.md` — full task-by-task history.

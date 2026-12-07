@@ -23,8 +23,7 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 - **No page replay, no pinned data version.** Both arms run at once, so the web
   and the voter mart are the same for both.
 - **A suite never writes an org.** It writes the input shape the run route takes
-  (`organization_slug` included, from `ctx.org.slug`), so one suite judges a run
-  on either engine.
+  (`organization_slug` included, from `ctx.org.slug`) for both arms.
 
 ## Implementation
 

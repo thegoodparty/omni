@@ -86,11 +86,11 @@ its exact run ID. The persister uses that binding to reject an older run's
 results, and the terminal-run trigger clears the matching lease. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
-strict passes dispatch the same way (see below). After the final PMF drain
-check, the strict deploy backfill refreshes the compatibility snapshot of
-PMF discovery and collection on `RaceOpponentRetiredOutcome` and marks queued
-or running research still bound to PMF runs failed. This means
-a completed empty collection stays completed even on ordinary `collect`, and a
+strict passes dispatch the same way (see below). After the drain check, the
+strict deploy backfill snapshots archived discovery and collection in
+`RaceOpponentRetiredOutcome` and marks queued or running research still bound
+to archived runs as failed. A completed empty collection stays completed even
+on ordinary `collect`, and a
 failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
 native collection wins by dispatch time. For a completed retired collection,
 `get` waits only for a queued or running native summary dispatched after the
@@ -107,7 +107,7 @@ the plan has that claim, since the dispatcher still needs to bind its run.
 
 The deploy backfill's `ExperimentRun` reads and the rollout SQL guards that
 consult that table are final-drop dependencies. The retired outcome snapshot
-is product data; the runtime reader does not depend on the retired run table.
+is product data; the runtime reader does not need the archive.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the

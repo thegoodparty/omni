@@ -17,8 +17,7 @@ import {
   BackgroundAgentRunListItemSchema,
 } from './schemas/adminBackgroundAgentRuns.schema'
 
-// Read-only: the runs of gp-api's own background agents (`src/agents`). The
-// PMF Engine's `ExperimentRun` page is `admin/agent-runs`, next door.
+// Staff inspect these runs here; compliance retries use campaign-scoped routes.
 @Controller('admin/background-agent-runs')
 @UsePipes(ZodValidationPipe)
 export class AdminBackgroundAgentRunsController {

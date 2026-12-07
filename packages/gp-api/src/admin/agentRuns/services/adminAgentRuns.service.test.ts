@@ -246,8 +246,7 @@ describe('AdminAgentRunsService', () => {
           where: { agentName: 'compliance_setup' },
         }),
       )
-      // The page holds the newest run overall, and its status speaks the PMF
-      // Engine's vocabulary so gp-admin's badge map still applies.
+      // The newest run uses the status vocabulary gp-admin’s badges expect.
       expect(result.data.map((run) => run.runId)).toEqual(['run-sdk'])
       expect(result.data[0]?.status).toBe(ExperimentRunStatus.COMPLETED)
       expect(result.meta.total).toBe(2)

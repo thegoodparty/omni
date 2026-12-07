@@ -32,8 +32,6 @@ export const findExistingOrdinancesAgent = defineAgent({
     readCodePdf,
     renderPage,
   },
-  // The same ingest the PMF Engine's result consumer runs, so a flip of the
-  // engine switch changes nothing about what lands in the record.
   onArtifact: (output, run, { get }) =>
     get(OrdinanceCodePersistService)
       .onAgentArtifact(

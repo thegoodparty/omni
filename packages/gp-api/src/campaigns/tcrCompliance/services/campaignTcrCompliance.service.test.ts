@@ -1528,9 +1528,8 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       },
       { tx: mockPrisma },
     )
-    // The snake_case vocabulary is the PMF Engine's. gp-api's agent input is
-    // camelCase and carries no clerk_user_id / trigger, so a leak here fails
-    // in the worker on the real schema rather than in this assertion.
+    // The worker validates camelCase input and rejects unexpected actor
+    // or trigger fields; this mock does not validate the input itself.
     const [, input] = firstOrThrow(mockAgents.run.mock.calls)
     expect(Object.keys(input).sort()).toEqual([
       'campaignId',

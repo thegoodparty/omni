@@ -81,8 +81,7 @@ export const SelfResearchOutputSchema = z.strictObject({
 })
 export type SelfResearchOutput = z.infer<typeof SelfResearchOutputSchema>
 
-// The artifact the PMF Engine's run publishes, so the persist path and the
-// judge read one shape from either engine.
+// Keep the artifact shape the product and judge consume.
 export const selfResearchArtifact = (output: SelfResearchOutput) => ({
   generated_at: new Date().toISOString(),
   findings: output.findings,

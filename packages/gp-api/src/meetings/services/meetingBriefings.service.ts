@@ -119,10 +119,8 @@ const uploadRowKey = (electedOfficeId: string, dateString: string) => ({
   meetingDate: parseIsoDateAsUTC(dateString),
 })
 
-// The meeting date the run was dispatched for, falling back to the
-// artifact's own date for runs dispatched without one. The PMF Engine keeps the
-// dispatch fields on the run's `params` and gp-api's engine keeps the same
-// fields, under the same names, on its `input`, so one reader serves both.
+// Use the dispatch date when available. Archived runs store it in params;
+// current runs carry it in input. Both can fall back to the artifact’s date.
 const targetDateFor = (
   run: { input: unknown },
   artifactDate: string,
@@ -1341,13 +1339,8 @@ export class MeetingBriefingsService extends createPrismaBase(
     })
     if (futureBriefing) return notDispatched
 
-    // In-flight dedupe: a briefing run for this office was already dispatched
-    // and hasn't completed yet (no MeetingBriefing row exists yet to catch
-    // above). Without this, calling the on-demand path repeatedly while a
-    // cron-dispatched run is still processing would double-dispatch.
-    //
-    // `agent_run` is the only table a run lives in, so the gate reads it alone
-    // (docs/adr/2026-12-05-the-pmf-engine-is-retired.md).
+    // Do not dispatch again while a cron-started briefing for this office
+    // is still running and has not published its meeting row.
     const inFlightRun = await this.findInFlightBriefingRun(eo.organizationSlug)
     if (inFlightRun) {
       return {
@@ -1795,11 +1788,9 @@ export class MeetingBriefingsService extends createPrismaBase(
    * the Briefings page can say why the pasted agenda did not become a
    * briefing. Automatic runs have no upload row and this is a no-op for them.
    */
-  // Matched by the submission it was dispatched for, falling back to the run id
-  // for a row that has none (a row from before the column existed, and every
-  // PMF Engine row). Matching by run alone would be wrong for a native run: a
-  // manifest shape change starts a successor that inherits the submission but
-  // not the retired run's id.
+  // Match by submission: a shape change can create a successor with the same
+  // submission but a new run ID. Only older uploads without submission IDs
+  // need to match by run ID.
   private async recordUploadRefusal(
     electedOfficeId: string,
     identity: BriefingRunIdentity,

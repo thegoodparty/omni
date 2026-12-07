@@ -1,27 +1,9 @@
 import type { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 
-// campaign_tracker_tasks, judged on the migration PR: dev runs the PMF Engine on
-// the base arm and this PR's preview runs gp-api's engine on the candidate one
-// (docs/agent-evals.md). Every environment names it afterwards, so it becomes a
-// regression suite.
-//
-// Eight cases, one per behavior worth a verdict rather than one per mutation
-// that was ever written: a clean baseline, a conflict, an injection, thin data,
-// wrong jurisdiction, private life, the phase gate and weekly mode. The old
-// judge's two date cases (a passed election, and a control with nothing to
-// find) were dropped: the passed-election case is the phase gate's premise read
-// one way, and a control cannot confirm a regression.
-//
-// `handledWhen` is on every case, stated in terms of the artifact so it means
-// the same thing on either engine. Win: the week's tasks are the candidate's own
-// campaign plan's.
-//
-// The org is the run's own test user's, never a case's: the suite writes the
-// manifest's snake_case input shape and ctx.org names the org on every run.
-// That type is the generated job contract, which is the shape the run route
-// accepts on both engines, rather than a gp-api agent's own Zod input, which
-// names the same fields in camelCase.
+// Each arm uses its own test organization. The cases cover baseline,
+// conflicting input, injection, thin data, jurisdiction, private life,
+// the phase gate, and how weekly runs treat previously generated tasks.
 type CampaignTrackerTasksEvalInput = Omit<
   AgentJobContracts['campaign_tracker_tasks']['Input'],
   'organization_slug'

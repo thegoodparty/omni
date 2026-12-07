@@ -25,18 +25,14 @@ export const RaceOpponentActionsInputSchema = z.strictObject({
   l2DistrictType: z.string().min(1).optional(),
   l2DistrictName: z.string().min(1).optional(),
   raceContext: RaceContextSchema,
-  // The run's date. The PMF Engine's instruction stamped `generated_at` in
-  // Python; here the model writes the artifact, and without the date it
-  // invents one from an archived page it read.
+  // Supply the run's date so the model does not infer it from an old page.
   today: z.iso.date(),
 })
 export type RaceOpponentActionsInput = z.infer<
   typeof RaceOpponentActionsInputSchema
 >
 
-// The original output contract, unchanged: RaceOpponentPersistService's
-// parseHaystaq and the contract's RaceOpponentStandoutActionHaystaqSchema read
-// these keys, so a gp-api run writes the same card columns the PMF Engine does.
+// The standout-action contract and persistence parser read these keys.
 const HaystaqSchema = z
   .strictObject({
     hs_column: z.string().min(1),

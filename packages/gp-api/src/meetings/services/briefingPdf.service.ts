@@ -161,10 +161,7 @@ export class BriefingPdfService extends createPrismaBase(
       throw new NotFoundException()
     }
 
-    // The row first: a gp-api run keeps its artifact in the JSONB column and
-    // writes no object, so a native briefing renders from the row it already
-    // read. The S3 read below is the fallback for a PMF Engine row, or one
-    // whose cache was never filled.
+    // Rows with an inline artifact can render without a second read.
     const raw = await this.artifactBody(row)
     if (!raw) {
       // Intentionally leave the bucket/key out of the warn line: artifact

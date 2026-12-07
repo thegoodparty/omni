@@ -281,8 +281,7 @@ describe('self_research on gp-api agents', () => {
     expect(status.data.status).toBe(RaceOpponentResearchStatus.failed)
   })
 
-  // A rollback moves the NEXT dispatch back to the PMF Engine; the run already
-  // bound to the row is still gp-api's, and nothing else settles it.
+  // Settle the product row from the exact current run it names.
   it('settles a run the row is bound to with the switch off', async () => {
     await seedCampaign()
     stubRaceContext()

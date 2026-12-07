@@ -605,8 +605,7 @@ describe('Self-research dispatch + persist + opponent gate', () => {
       expect(result.data.status).toBe('completed')
     })
 
-    // The rollback half: after the switch goes back to the PMF Engine, a row
-    // bound to an AgentRun is still gp-api's and nothing else settles it.
+    // Settle the row from the current run it already names.
     it('settles an AgentRun-bound row with the switch off', async () => {
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.agentRun.create({
@@ -632,12 +631,8 @@ describe('Self-research dispatch + persist + opponent gate', () => {
       expect(result.data.status).toBe(RaceOpponentResearchStatus.failed)
     })
 
-    // The other direction: a row the PMF Engine was still running when the switch
-    // flipped must settle here too, or it hangs `running` forever.
-    //
-    // But NOT off the run's own COMPLETED, which the consumer writes before it
-    // persists the findings. Settling there sees `completed` with no findings and
-    // opens the opponent gate on an empty report.
+    // Archived completion alone is insufficient: release the opponent gate
+    // only once findings are persisted.
 
     it('leaves an in-flight run in flight', async () => {
       const campaign = await seedCampaign({ isPro: true })

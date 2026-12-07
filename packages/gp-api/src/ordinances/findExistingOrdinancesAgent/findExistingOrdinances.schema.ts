@@ -56,10 +56,8 @@ export const FindExistingOrdinancesOutputSchema = z
       'ambiguous',
     ]),
     toc: z.array(TocEntrySchema).max(200).optional(),
-    // The PMF Engine's run shipped an access kit of files from a workspace.
-    // This engine has no workspace and uploads nothing, so the field stays in
-    // the contract at its honest value and `note` carries what a future reader
-    // needs instead.
+    // Preserve the shape for readers. Put access instructions in note;
+    // this agent never creates an attachment bundle.
     code_capture: z.object({
       saved: z.literal(false),
       files: z.array(z.never()).max(0),

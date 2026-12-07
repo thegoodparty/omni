@@ -43,11 +43,11 @@ as persisted before the dispatcher links its run.
 The deploy backfill only marks an exact artifact match generated if it was
 created by the persist timestamp, has no manual URL hints, and does not have the
 manual-entry defaults. Strict mode fails the backfill on an artifact read or
-parse error; permissive mode skips that plan. The backfill's `ExperimentRun`
-and PMF artifact reads are final-drop dependencies.
+parse error; permissive mode skips that plan. Before dropping the run archive,
+remove the backfill reads that depend on it.
 Polls also repair missing or out-of-date provenance from the linked native run
 before story or roster resets, covering old native writers during deploy drain.
-Ambiguous rows are retained; the product does not read retired runs or S3.
+Ambiguous rows are retained; the product does not read the run archive or S3.
 See [the decision record](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
 
 `superseded` is not in flight. `supersede` starts a successor under a new run id

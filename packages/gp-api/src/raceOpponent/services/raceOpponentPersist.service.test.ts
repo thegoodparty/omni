@@ -52,8 +52,7 @@ const card = (overrides: Record<string, unknown> = {}) => ({
 
 const persist = () => service.app.get(RaceOpponentPersistService)
 
-// The gp-api hooks receive the run's validated output, so this is the agent's
-// own output type, not the looser snake_case JSON the PMF path reads from S3.
+// Completion hooks receive validated output, not a parsed S3 object.
 const actionsArtifact = (): RaceOpponentActionsOutput => ({
   generated_at: '2026-11-25T00:00:00Z',
   haystaq_status: 'no_district',
@@ -187,9 +186,7 @@ describe('RaceOpponentPersistService haystaq persistence', () => {
   })
 })
 
-// The gp-api completion hooks: the engine hands them the run's already-validated
-// output, so there is no S3 read. They are the whole reason a gp-api run lands
-// where a PMF run does, and until now nothing drove them.
+// Exercise the publication hooks using already-validated run output.
 describe('the gp-api completion hooks persist where the PMF consumer does', () => {
   let campaign: { id: number }
 
@@ -394,8 +391,7 @@ describe('the gp-api completion hooks persist where the PMF consumer does', () =
     ).toHaveLength(0)
   })
 
-  // The summary hook runs the shared persist body and then chains actions off
-  // it, so the summary rows land where the PMF consumer's do.
+  // The summary hook persists before it starts the actions run.
   it('persists the summary artifact and chains the actions run', async () => {
     const run = await seedAgentRun(RACE_OPPONENT_SUMMARY)
     await service.prisma.raceOpponent.create({

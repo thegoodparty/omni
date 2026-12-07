@@ -27,9 +27,8 @@ export const campaignTrackerTasksAgent = defineAgent({
     fetchPage,
     renderPage,
   },
-  // The same append the PMF Engine's result consumer makes: this run's rows
-  // land as the next generation, stamped with its id so a second onArtifact (a
-  // crash after this, before the run is marked complete) appends nothing.
+  // Stamp each generation with its run ID so replaying onArtifact after a
+  // crash cannot append a duplicate generation.
   onArtifact: (output, run, { get }) =>
     get(CampaignTrackerTasksService).onTrackerArtifact(
       { runId: run.runId, organizationSlug: run.input.organizationSlug },

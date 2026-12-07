@@ -190,9 +190,7 @@ describe('meeting_schedule on gp-api agents', () => {
     expect(hint?.description).toBe(FOUND.discovered_schedule_location)
   })
 
-  // A hint can already point at a PMF Engine run, written before the switch
-  // flipped. The gp-api run rewrites the description, and the stale pointer
-  // would credit the schedule it replaced.
+  // Clear prior run provenance when the new schedule replaces the hint.
   it('clears the retired run pointer when an AgentRun writes over its hint', async () => {
     const pmfRun = await service.prisma.experimentRun.create({
       data: {

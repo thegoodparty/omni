@@ -1087,9 +1087,8 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
       retired.collectionStartedAt &&
       (!run || !isAfter(run.createdAt, retired.collectionStartedAt))
     ) {
-      // PMF could finish collection but chain the summary on the native
-      // engine. Empty collections leave older rows in place, so only await
-      // a summary dispatched after rows from this collection cycle landed.
+      // A summary may follow an archived collection. An empty collection
+      // leaves older rows, so only wait on a summary from the same cycle.
       if (
         retired.collectionStatus === RaceOpponentRetiredStatus.completed &&
         lastCollectedAt &&

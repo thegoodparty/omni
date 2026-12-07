@@ -861,8 +861,8 @@ describe('compliance_setup cross-engine ownership gate', () => {
 
     await complianceService().handleAgenticKickoff(kickoff)
 
-    // A superseded run without a completed successor blocks nothing on its
-    // own, so the record moves off the PMF id onto the fresh gp-api run.
+    // A superseded run with no completed successor does not block moving
+    // the filing to a newly queued run.
     const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: campaign.organizationSlug },
     })

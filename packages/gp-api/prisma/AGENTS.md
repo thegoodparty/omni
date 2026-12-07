@@ -20,21 +20,20 @@ Postgres schema, migrations, and the Prisma client surface. Schema is split per-
 - **Pending-migration check** runs on every `npm run start:dev` via `scripts/check-pending-migrations.ts`. If you see the yellow warning banner, run `migrate:dev` before continuing.
 - **`prisma-json-types-generator`** turns `Json` columns into typed fields if you have a matching `<model>.jsonTypes.d.ts` and a `///` comment annotation in the `.prisma` file (e.g. `/// [CampaignData]`). The generator is run as part of `npm run generate`.
 
-## PMF runtime compatibility
+## Legacy run compatibility
 
-The runtime compatibility migrations add product-side evidence without
-stopping PMF dispatch or settling in-flight research. The SQL backfills
-tracker coverage, retired research outcomes, agenda publication, and briefing
-and ordinance run timestamps. After the final PMF drain check, the runtime's
-strict deploy backfill reconciles that snapshot and fails queued or running
-research still tied to PMF runs before recording its strict marker. Keep the
-compatibility migrations in runtime's migration history. The SQL opposition
-backfill can recover the roster count from either
-engine's input; it only stamps opponent provenance from valid inline native
-artifacts. Both the SQL backfill and the app's provenance repair allow five
-seconds after the persistence stamp for legacy opponent inserts, since the
-legacy writer stamps the plan before it creates its rows. The app backfill
-handles S3 artifacts, and ambiguous opponent rows remain unmarked.
+The compatibility migrations preserve tracker coverage, historical research
+outcomes, agenda publication, and briefing and ordinance run timestamps while
+older writers can still finish work. After the [drain check](../deploy/AGENTS.md#deploy-backfills),
+the strict deploy backfill reconciles that evidence and marks queued or running
+research still linked to archived runs as failed before recording its marker.
+Keep the compatibility migrations in the applied migration history.
+
+The SQL opposition backfill recovers roster counts from current or archived
+run inputs, but stamps opponent provenance only from valid inline artifacts.
+Both SQL and the app's provenance repair allow five seconds after publication
+for older writers that stamped the plan before inserting opponent rows.
+The app backfill handles S3 objects; ambiguous rows remain unmarked.
 
 Opponents default to manual. A delete statement on the plan's opponents marks
 its transaction as a roster replacement, so inserts that follow it are
@@ -50,25 +49,25 @@ Dispatch leases store the exact run ID without an engine prefix. Legacy
 writers cannot dispatch or relink over an active linked run or a published
 compat-owned plan section, and cannot stamp persistence for a compat-owned
 section. Community issue dispatches serialize on the same per-organization,
-per-type advisory lock as the compat dispatcher and reject a blocking run on
-either engine. A completed retired collection with no result rows can only be
-rechecked by a legacy writer using `app.allow_retired_collection_recheck = 'on'`.
-The retired outcome backfill records terminal PMF statuses without replacing
+per-type advisory lock as the compat dispatcher and reject a blocking run in
+either run table. A legacy writer can recheck a completed historical collection
+with no rows only with `app.allow_retired_collection_recheck = 'on'`.
+The retired outcome backfill records terminal archive statuses without replacing
 them with in-flight observations.
 
 Writers may use transaction-local `app.compat_dispatch = 'on'` when they
 enforce their own dispatch, persistence or reset checks. Inserts with this GUC
 mark the run's dispatch generation as compat. The bypass does not disable the
-run outcome triggers or the Pro and Peerly compliance gates. A PMF compliance
+run outcome triggers or the Pro and Peerly compliance gates. A legacy compliance
 resume can move ownership only from the filing's current parked run. An
 unlinked filing stays unlinked. Compat passes the exact predecessor in
 transaction-local `app.compat_resume_predecessor`. Legacy resumes must resolve
 exactly one parked run with a cleared resume schedule and matching params
 (except `trigger`), and it must be the run linked to the filing. Agenda
-publication is reconciled for both engines, using submission identity for
-native runs that carry one. A stale PMF link cannot attach to an upload already
-published by its current native run. A new submission or a replacement run can
-clear publication; an initial attachment or FK unlink alone preserves it.
+publication uses evidence from both run tables and matches by submission
+identity when present. A stale archive link cannot attach to an upload
+already published by its current run. A new submission or a replacement run
+can clear publication; an initial attachment or FK unlink alone preserves it.
 
 Before a later migration drops `experiment_run`, remove or narrow the runtime
 compatibility guards, ownership triggers, and run lookup helpers that read it. Drop
@@ -101,7 +100,7 @@ the next `prisma migrate deploy` without a manual step.
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.
 - **Drop a column or table one deploy after the code stops using it.** `prisma migrate deploy` runs when each new task boots (`packages/gp-api/deploy/docker-entrypoint.sh`), and prod keeps the previous deploy's tasks serving until the new ones are healthy, then drains them for 120s (`deploymentMinimumHealthyPercent` and `deregistrationDelay` in `packages/gp-api/deploy/components/service.ts`). So for minutes the old code runs against the new schema. Prisma names every mapped column in its SELECT and in a `create`'s or `update`'s RETURNING, so an old task fails on a dropped column even when nothing reads its value and the table is empty. Ship it in two PRs: first remove every use from the code and the Prisma model with no migration, then, once that is live in prod, the drop migration. The same holds for a rename and for a new NOT NULL column without a default. #3891 and #3893 are the worked example.
 - **The additive mirror is its own release too.** A new nullable column and a `DROP NOT NULL` are invisible to the old release, but the _reader_ that depends on them is not: the old release is what serves during the drain, so if it only understands the old shape (a NOT NULL pointer pair, one engine's provenance column) a row the new code writes is one it cannot read. Land the additive schema and the two-shape readers in a compatibility release that changes no behavior, then the writer and its switch
-  ([`../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+  ([deploy-order decision](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
 - **Secrets stay out of Databricks.** The `databricks_federation` role reads every table in `public`, including future ones, except `user.password`, `user.password_reset_token`, `peerly_phone_list.token` and `outreach_email_sender.pending_forward_token_hash`. Those three tables have column-level grants instead, so a new column on either is unreadable until a migration runs `GRANT SELECT (<column>) ON <table> TO databricks_federation`. A migration that adds a secret column (token, hash, key) to any other table must revoke that table, grant its other columns, and add the column to the federation check in `scripts/check-databricks-lakeflow.sql`, which fails CI while the role can read a listed secret column. See `deploy/databricks/federation/README.md`. The `databricks_lakeflow` role (CDC to Databricks) reads every column of `public` on purpose, and the pipeline's `exclude_columns` in gp-terraform-dataplatform is what keeps secrets out of `raw`. A migration that adds a secret column must add it to that `exclude_columns` local and run a full refresh of the table in the same update; `scripts/check-databricks-lakeflow.sql` fails CI on a new column whose name looks like a secret until someone decides. Every table in `public` also needs a primary key; see `deploy/AGENTS.md`, "Postgres objects".
 - **`map:` and snake_case** — DB columns are `snake_case`, Prisma fields are `camelCase`, joined by `@map()`. Match the existing style on adjacent fields when adding columns.
 - **`Json` columns are an anti-pattern** for known-shape data (Rule 25). Several legacy models (`Campaign.data`, `Campaign.details`) use them — don't replicate that for new models. Prefer proper columns or relations.

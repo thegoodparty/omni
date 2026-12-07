@@ -20,11 +20,8 @@ type CampaignStoryParam = StrategicLandscapeInput['campaign_story']
 type Candidate =
   StrategicLandscapeInput['campaign_strategy_context']['candidates'][number]
 
-// The PMF Engine rejects dispatch params over 6000 bytes (it serializes them
-// the spaced way Postgres jsonb / Python json.dumps do). A filed primary roster
-// of 40-60 candidates pushes the payload past that, failing every opposition /
-// opportunities run for that campaign. Budget against compact JSON.stringify
-// well under 6000 so the agent's wider, spaced count still fits.
+// Keep a 40–60-candidate primary roster from crowding out the rest of the
+// input. The compact JSON limit leaves headroom below the 6 KB budget.
 const MAX_PARAMS_BYTES = 5000
 
 const paramsBytes = (params: StrategicLandscapeInput): number =>

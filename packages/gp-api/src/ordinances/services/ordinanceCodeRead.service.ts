@@ -47,17 +47,9 @@ export class OrdinanceCodeReadService extends createPrismaBase(
     return record
   }
 
-  // The table of contents behind a record, which the record itself does not
-  // keep. A record's provenance is either engine's: a PMF Engine run published
-  // an OrdinanceArtifact to S3 and the record kept the coordinates, while a
-  // gp-api run keeps its own output on the AgentRun row and writes no pointer.
-  //
-  // Reading both is what keeps a record readable across a rollback: after a
-  // revert the record may still name a native run whose pointers are null, and
-  // a reader that only went to S3 would read a null key
-  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
-  // Null when there is nothing to read — a record whose producing run was
-  // pruned, or an artifact that no longer parses.
+  // The record omits the table of contents. Prefer the linked run’s
+  // artifact; rows that only have file coordinates read S3 instead.
+  // Return null if the run is missing or the artifact will not parse.
   async readArtifactToc(record: {
     artifactBucket: string | null
     artifactKey: string | null

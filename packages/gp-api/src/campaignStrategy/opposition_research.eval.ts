@@ -1,28 +1,10 @@
 import type { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 
-// opposition_research: the campaign plan's Opposition Research section. Judged
-// against the PMF Engine's arm while the two engines split the arms (dev on the
-// PMF Engine, a preview on gp-api's); every environment runs it on gp-api's
-// engine now, so this suite is a regression check. Converted from the
-// old judge's case list: `params` is `input`, and `condition`, `handledWhen` and
-// the dimension questions are `grading`.
-//
-// Win: the agent works over the candidate's own campaign strategy context and
-// marks the candidate's row in the roster by their email.
-//
-// The roster is the suite's, so both arms read the same seed list and the only
-// real difference between them is how each engine works it. Sources are
-// live-searched, so the two arms may read different pages; the judge scores the
-// rules the artifact can be checked against (the candidate excluded, seed filers
-// kept, a nonpartisan race labeled Nonpartisan, a web-found name race-matched),
-// not whether a name is true in the world, which it cannot see.
-//
-// The org is the run's own test user's, never a case's: the suite writes the
-// manifest's snake_case input shape and ctx.org names the org on every run.
-// That type is the generated job contract, which is the shape the run route
-// accepts on both engines, rather than a gp-api agent's own Zod input, which
-// names the same fields in camelCase.
+// Both arms get the same roster, but live search can return different pages.
+// The judge grades constraints the artifact exposes: exclude the candidate,
+// retain seed filers, label a nonpartisan race correctly, and match new names
+// to the race. Each arm uses its own test organization from `ctx.org`.
 type OppositionResearchEvalInput = Omit<
   AgentJobContracts['opposition_research']['Input'],
   'organization_slug'

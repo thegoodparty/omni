@@ -71,9 +71,7 @@ export type OppositionResearchInput = z.infer<
   typeof OppositionResearchInputSchema
 >
 
-// The original output contract, unchanged: the campaign-plan Opposition
-// Research section is rendered from this shape and the persister reads it, so
-// a gp-api run publishes the same artifact the PMF Engine does.
+// The plan persister and Opposition Research section consume this shape.
 export const OppositionResearchOutputSchema = z.strictObject({
   opponents: z.array(
     z.strictObject({

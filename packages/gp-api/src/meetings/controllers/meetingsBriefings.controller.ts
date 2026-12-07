@@ -343,10 +343,8 @@ export class MeetingsBriefingsController {
       }
     }
 
-    // The row is the read: a gp-api run keeps its artifact in the JSONB column
-    // and writes no object, and every row written since carries it. The S3
-    // fallback is for a PMF Engine row from before this column had one, and
-    // for a row whose cache was never filled.
+    // Prefer the inline artifact. Rows that only have file coordinates
+    // still need the S3 read below.
     const cached = jsonObjectOrNull(row.artifact)
     if (cached !== null) return { ...cached, briefing_id: row.id }
 

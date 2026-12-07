@@ -1,37 +1,33 @@
-# Agent Experiments
+# Legacy run archive
 
-`experiment_run` is the retired engine's run table. Nothing here dispatches,
-resumes or writes: the table is read-only history.
+`experiment_run` holds read-only run history. `AgentRun` is the source of truth
+for new runs.
 
-## What is left
+## Key files
 
 | Path                                 | What                                                                                           |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
 | `agentExperiments.module.ts`         | Provides and exports `ExperimentRunsService`                                                   |
 | `services/experimentRuns.service.ts` | `ExperimentRunsService`, a `createPrismaBase(MODELS.ExperimentRun)` with no methods of its own |
 
-## Who reads it
+## Readers
 
-Only staff history and the product rows that still name a run of it:
+- `src/admin/agentRuns/` lists and shows staff run history. Its retry wrapper
+  can resolve a failed archive ID to queue a new compliance run.
+- `src/shared/util/complianceRuns.util.ts` resolves an existing filing's
+  `TcrCompliance.agenticRunId` in both run tables for the staff status page and
+  nightly 10DLC report.
+- Meetings, community issues and ordinance sourcing still read linked failure,
+  signup completion and cooldown evidence, respectively. Their module docs
+  define what must survive once those reads are removed.
+- The [strict deploy backfill](../../deploy/AGENTS.md#deploy-backfills) checks
+  the legacy run drain and finalizes product evidence while the compatibility
+  image is still serving.
 
-- `src/admin/agentRuns/` — the staff run console (`GET /v1/admin/agent-runs`,
-  `GET /v1/admin/agent-runs/:runId`). Its M2M retry wrapper can read a failed
-  historical compliance run to start native resubmission, never PMF work.
-- `src/shared/util/complianceRuns.util.ts` — the nightly 10DLC report and the
-  staff status surface resolve `TcrCompliance.agenticRunId` in both tables,
-  because a pointer set before the migration names the old one.
-The [strict deploy backfill](../../prisma/AGENTS.md#pmf-runtime-compatibility)
-reads this table to finalize product evidence after the PMF drain check.
+## Before dropping the archive
 
-Every write path is gone. `deploy/index.ts` no longer configures a dispatch
-queue, and the SQS consumer has no result inbox for this table.
-
-## Dropping it
-
-The table, its enum and the four nullable provenance columns that reference it
-(`meeting_briefing.experiment_run_id`, `meeting_resource_location`,
-`user_agenda_upload`, `ordinance_code_record`) drop in their own PR, once the
-staff export of the history is done. First drop
-`ordinance_code_record_source_run_created_at` on `ordinance_code_record` and
-its function `set_ordinance_source_run_created_at()`: it looks up PMF provenance
-for mixed-version writers. The native writer sets the timestamp itself.
+Confirm the staff export and remove archive readers before dropping the table,
+its enum and provenance FKs (`meeting_briefing`, `meeting_resource_location`,
+`user_agenda_upload`, `ordinance_code_record`). See the
+[compatibility guards](../../prisma/AGENTS.md#legacy-run-compatibility) for
+triggers that must be removed or narrowed in the schema migration.

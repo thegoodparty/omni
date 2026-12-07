@@ -6,8 +6,7 @@ const getCommunityIssuesInput = z.object({
   list: z.enum(['top_community', 'trending']),
 })
 
-// The run's own organization's live feed, as the PMF Engine's
-// GET_community_issues MCP tool reads it (GET /v1/community-issues).
+// Derive the feed’s organization from the run, not from model input.
 export const getCommunityIssues = defineTool({
   description:
     "List the organization's current community issues on one list, with each issue's id, title, category, priority, rank and whether the official prioritized it.",
