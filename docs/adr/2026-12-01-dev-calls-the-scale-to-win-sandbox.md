@@ -1,6 +1,6 @@
 ---
 title: Dev calls the Scale to Win sandbox; prod holds no S2W keys yet
-status: active
+status: superseded
 decided_by: [tomer-tgp]
 date: 2026-12-01
 code: ['#4186']
@@ -11,7 +11,7 @@ scope:
   - packages/gp-api/src/vendors/scaleToWin/**
   - packages/gp-api/src/vendors/vendorDriftProbe.service.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-07-prod-calls-the-scale-to-win-main-account.md
 ---
 
 # Dev calls the Scale to Win sandbox; prod holds no S2W keys yet
