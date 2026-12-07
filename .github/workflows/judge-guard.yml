@@ -5,9 +5,10 @@ name: Universal judge guard
 # suites the preview cannot run or that dev's newer main would skew, then runs the
 # rest inline against dev and this PR's preview, and puts the verdict in the job
 # summary and one upserted PR comment. The job is the check, "Universal judge".
-# It fails on a WORSE verdict and on nothing else, after the comment and the job
-# summary are written: CAN'T JUDGE, VOID, possible regressions, no suite reached,
-# a slow preview or a judge crash all stay green. Whether the check is required
+# It fails when any suite's verdict is WORSE and on nothing else, after the
+# comment and the job summary are written: CAN'T JUDGE, VOID, possible
+# regressions, no suite reached, a slow preview or a judge crash all stay green,
+# but none of them hides a WORSE from another suite. Whether the check is required
 # is the `main` ruleset's call, made by a repo admin, never this file's.
 #
 # KILL SWITCH: the job runs only while the repository variable
@@ -416,11 +417,11 @@ jobs:
             }
 
       # The only red outcome, last, so the comment and the summary that hold the
-      # evidence are already written. `fails` comes from the verdict step alone
-      # (`failsCheck` in src/guard/resultMapping.ts), so a crashed verdict step
-      # leaves it unset and the check green.
+      # evidence are already written. `fails` comes from the verdict step alone:
+      # true when any suite read WORSE, even under another headline. A crashed
+      # verdict step leaves it unset and the check green.
       - name: Fail on WORSE
         if: ${{ !cancelled() && steps.verdict.outputs.fails == 'true' }}
         run: |
-          echo "::error::The guard's verdict is WORSE. The PR comment and the job summary name the case and its evidence. If the change is intended, update or retire the case in this PR."
+          echo "::error::A suite the guard judged is WORSE. The PR comment and the job summary name the suite and its evidence. If the change is intended, update or retire the case in this PR."
           exit 1

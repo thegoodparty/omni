@@ -158,8 +158,8 @@ On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example
 `judge-guard.yml` judges a PR's agent changes without a comment. It runs on every
 non-draft, same-repository PR as a `pull_request` workflow, but only while the
 repository variable `JUDGE_GUARD_ENABLED` is `true`; with it unset the workflow
-does nothing. Its one job is the check "Universal judge". The check fails on a
-WORSE verdict and on nothing else; see [When the guard fails](#when-the-guard-fails).
+does nothing. Its one job is the check "Universal judge". The check fails when a
+suite reads WORSE and on nothing else; see [When the guard fails](#when-the-guard-fails).
 
 1. **The floor.** A suite is reached when the diff touches its `*.eval.ts` file
    or any path under that file's directory (`.github/scripts/judge-path-floor.sh`).
@@ -213,14 +213,19 @@ WORSE verdict and on nothing else; see [When the guard fails](#when-the-guard-fa
 
 ### When the guard fails
 
-The job's last step fails it when the final verdict is WORSE, after the comment
-and the job summary are written, so the evidence is on the PR it blocks.
-`failsCheck` in `packages/judge/src/guard/resultMapping.ts` is the rule.
-Everything else stays green: BETTER, NO DIFFERENCE FOUND, possible regressions,
-CAN'T JUDGE, VOID, no suite reached, suites skipped, a preview that was not
-ready, and a judge crash. Those say the run could not compare two builds, not
-that the PR made an agent worse. A stop makes the headline CAN'T JUDGE even when
-another suite finished WORSE, so that run stays green too. Decision record:
+The job's last step fails it when any suite's own verdict is WORSE, after the
+comment and the job summary are written, so the evidence is on the PR it blocks.
+The rule reads each suite, not the headline: when a crash in another suite
+outranks the WORSE in the comment's headline, the check still fails and the
+comment names the WORSE suite. `failsCheck` in
+`packages/judge/src/guard/resultMapping.ts`, applied per suite in
+`guardVerdict.ts`, is the rule. Everything else stays green: BETTER, NO
+DIFFERENCE FOUND, possible regressions, CAN'T JUDGE, VOID, no suite reached,
+suites skipped, a preview that was not ready, and a judge crash. Those say the
+run could not compare two builds, not that the PR made an agent worse. Two
+exceptions keep a WORSE green: a suite a base move voided reads VOID, and a
+stop makes the whole run CAN'T JUDGE, since a run that could not finish is not
+a comparison of two builds. Decision record:
 `docs/adr/2026-12-07-a-required-guard-blocks-only-on-worse.md`.
 
 **An intended behavior change.** The guard runs the eval files from the PR's

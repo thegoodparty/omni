@@ -45,7 +45,7 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
 
 // A required guard blocks a PR on a regression a case repeated, never on a run
 // that could not compare: CAN'T JUDGE, VOID, a crash or a slow preview is about
-// the run, not the PR.
+// the run, not the PR. Read per suite, so the headline cannot hide a WORSE.
 export const failsCheck = (outcome: GuardOutcome): boolean =>
   outcome === 'WORSE'
 

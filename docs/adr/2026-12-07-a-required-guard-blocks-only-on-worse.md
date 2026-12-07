@@ -21,13 +21,16 @@ superseded_by:
 
 ## Decision
 
-The guard's check, renamed "Universal judge", fails when the final guard
+The guard's check, renamed "Universal judge", fails when any suite's own
 verdict is WORSE and on nothing else. CAN'T JUDGE, possible regressions, NO
 DIFFERENCE FOUND, BETTER, no suite reached, skipped suites, a preview that was
-not ready, VOID and a judge crash all stay green. The job fails in its last
-step, after the PR comment and the job summary are written, so the author reads
-the evidence on the PR the check blocks. `failsCheck` in
-`packages/judge/src/guard/resultMapping.ts` holds the rule.
+not ready, VOID and a judge crash all stay green, but none of them hides a
+WORSE: the rule reads each suite, not the comment's headline, which still ranks
+a crash above WORSE. A stopped run is the exception: it is CAN'T JUDGE and
+fails nothing, as before. The job fails in its last step, after the PR comment
+and the job summary are written, so the author reads the evidence on the PR the
+check blocks. `failsCheck` in `packages/judge/src/guard/resultMapping.ts`,
+applied per suite in `guardVerdict.ts`, holds the rule.
 
 A PR that means to change what a case checks updates or retires that case in
 the same PR. The guard runs the eval files from the PR's own checkout against
@@ -64,6 +67,6 @@ come from dev, the preview or the judge as often as from the PR.
 
 ## Revisit if
 
-A real regression ships behind a CAN'T JUDGE or a crash headline, or WORSE
+A real regression ships behind a CAN'T JUDGE or a stopped run, or WORSE
 fires on PRs whose diff could not reach the suite often enough that authors
 bypass the check.

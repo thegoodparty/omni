@@ -271,9 +271,11 @@ the full per-case results to
 `JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
 
-The check fails on the guard's final verdict being WORSE and on nothing else:
-`failsCheck` in `src/guard/resultMapping.ts`, written as the verdict step's
-`fails` output and read by the job's last step, after the comment. CAN'T JUDGE,
+The check fails when any suite's own outcome is WORSE and on nothing else:
+`failsCheck` in `src/guard/resultMapping.ts`, applied per suite by
+`resolveGuardVerdict` (`worseSuites`), so a crash that outranks the WORSE in the
+headline cannot hide it. The verdict step writes it as `fails`, read by the
+job's last step after the comment. A stopped run fails nothing. CAN'T JUDGE,
 VOID, a crash and every other outcome stay green. See
 [When the guard fails](../../docs/agent-evals.md#when-the-guard-fails).
 

@@ -227,6 +227,20 @@ describe('the guard step writes whether the check fails', () => {
     })
   })
 
+  it('fails on WORSE when another suite crashed', () => {
+    expect(run([row('WORSE')], 'true', 'a,b')).toMatchObject({
+      outcome: 'judge crashed',
+      fails: 'true',
+    })
+  })
+
+  it('fails on WORSE when the headline is preview not ready', () => {
+    expect(run([row('WORSE')], 'false')).toMatchObject({
+      outcome: 'preview not ready',
+      fails: 'true',
+    })
+  })
+
   it('stays green when the judge wrote no verdict', () => {
     expect(run([])).toMatchObject({ outcome: 'judge crashed', fails: 'false' })
   })
