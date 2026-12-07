@@ -76,11 +76,12 @@ Create the card in backlog before writing anything long, so the work has a home 
 - `clickup_create_task` in list `901327608453`, named after **the problem, from the user's point
   of view** (Step 6 covers naming). Assign it to the person running the skill (resolve `"me"` with
   `clickup_resolve_assignees`), and set the same person on **1- D - Driver**.
-- Leave the description as one line for now: the reference line from Step 6.
 - Never set or change the card's status. A new card takes the list default.
 - `clickup_create_document` named after the card, parent the board list (`type: "6"`, id
   `901327608453`), visibility `PUBLIC`, `create_page: false`. The Doc's pages are added in
   Steps 4 and 7.
+- Set the card's description to one line linking the Doc: `> Doc: [<problem>](<doc url>)`. The
+  Brief link joins it in Step 7, once the page exists.
 
 ## Step 3: Do the research
 
