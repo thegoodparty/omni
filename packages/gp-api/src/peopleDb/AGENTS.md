@@ -537,6 +537,25 @@ payloads. Background runs store calls and results as ordinary messages for
 retry replay and staff-only admin run detail. Agent logs and telemetry omit
 private tool payloads. See [the decision](../../../../docs/adr/2026-12-03-agents-share-scoped-people-data-tools.md).
 
+### Test-owned organizations read stand-in identities
+
+When the organization's owner is a synthetic test user (`isTestUser`: the
+`@test.goodparty.org` users `createTestUser` and the judge make, and the
+`qa-<uuid>` fixture users), `resolveAgentScope` sets `fakeIdentities` and
+`query/fakeIdentities.ts` swaps `FirstName`, `LastName`,
+`Residence_Addresses_AddressLine` and both phone columns for made-up values
+in the scoped projection, before the model's SELECT runs. Its WHERE,
+GROUP BY and ORDER BY see only the stand-ins, so no SQL it can write reaches
+a real value, and a name it was shown finds the same row again. Each
+stand-in is a hash of the real value into a small built-in list, so it is
+the same on every read; first names follow `Gender`, phones keep the area
+code and fall in 555-0100 to 555-0199, blanks stay blank. Every other
+column is real, and so is any count that neither groups nor filters on a
+swapped column. Staff `@goodparty.org` accounts and
+test-mode orgs read real values. This exists because eval replies land in
+public PR comments, logs and CI artifacts from this public repo. See
+[the decision](../../../../docs/adr/2026-12-07-test-owned-agents-read-stand-in-voter-identities.md).
+
 ## Testing
 
 All tests here are **mock-based** — nothing in this module talks to a

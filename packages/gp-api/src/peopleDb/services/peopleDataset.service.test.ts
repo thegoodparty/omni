@@ -15,6 +15,7 @@ const ORG = {
   ownerId: 7,
   overrideDistrictId: null,
   positionId: 'position-1',
+  owner: { email: 'owner@example.com' },
 }
 
 const setup = (flags: string[], { hasUploads = true } = {}) => {
@@ -175,6 +176,44 @@ describe('PeopleDatasetService.resolveAgentScope', () => {
       user: ORG.ownerId,
       feature: SERVE_CONSUMER_DATA_FLAG,
     })
+  })
+
+  it.each([
+    ['a synthetic test user', 'test-1+clerk_test@test.goodparty.org', true],
+    [
+      'a QA fixture user',
+      'qa-0b6d2a8e-6f4c-4a8e-9d3b-1c2e3f4a5b6c+clerk_test@goodparty.org',
+      true,
+    ],
+    ['a staff account', 'someone@goodparty.org', false],
+    ['a real candidate', 'candidate@example.com', false],
+  ] as const)(
+    'fakes identities only when the owner is %s',
+    async (_, email, fakes) => {
+      const { service, findUnique } = setup([])
+      findUnique.mockResolvedValue({
+        ...ORG,
+        slug: 'win-1',
+        campaign: { isPro: true },
+        owner: { email },
+      })
+      const scope = await service.resolveAgentScope('win-1', 'win')
+      expect(scope).toMatchObject({ mode: 'win', base: 'voters' })
+      expect(scope?.fakeIdentities).toBe(fakes ? true : undefined)
+    },
+  )
+
+  it('asks Prisma for the owner email', async () => {
+    const { service, findUnique } = setup([])
+    findUnique.mockResolvedValue(null)
+    await service.resolveAgentScope(ORG.slug, 'serve')
+    expect(findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          owner: { select: { email: true } },
+        }),
+      }),
+    )
   })
 
   it.each([
