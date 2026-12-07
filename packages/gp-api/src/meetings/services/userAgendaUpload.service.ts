@@ -8,6 +8,7 @@ import {
 import {
   AgentRunStatus,
   ElectedOffice,
+  ExperimentRunStatus,
   UserAgendaSource,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -327,6 +328,25 @@ export class UserAgendaUploadService extends createPrismaBase(
         agentRun: { select: { status: true, organizationSlug: true } },
       },
     })
+    const unresolvedLegacyRunIds = rows.flatMap((row) =>
+      row.agentRunId === null &&
+      row.experimentRunId !== null &&
+      !row.refusalReason &&
+      !row.publishedAt
+        ? [row.experimentRunId]
+        : [],
+    )
+    const failedLegacyRuns = unresolvedLegacyRunIds.length
+      ? await this.client.experimentRun.findMany({
+          where: {
+            runId: { in: unresolvedLegacyRunIds },
+            experimentType: BRIEFING_AGENT,
+            status: ExperimentRunStatus.FAILED,
+          },
+          select: { runId: true },
+        })
+      : []
+    const failedLegacyRunIds = new Set(failedLegacyRuns.map((run) => run.runId))
     const out = new Map<string, UserAgendaRowStatus>()
     const set = (
       date: string,
@@ -335,8 +355,24 @@ export class UserAgendaUploadService extends createPrismaBase(
     ) => out.set(date, { status, reason })
     for (const row of rows) {
       const date = row.meetingDate.toISOString().slice(0, 10)
-      if (row.agentRunId === null && row.experimentRunId !== null) {
-        set(date, ...this.legacyRowStatus(row))
+      if (row.agentRunId === null) {
+        // The product outcome survives an FK unlink. A newer run could have
+        // overwritten the briefing before the publication backfill, so a
+        // linked legacy run without a stamp is not evidence of success.
+        if (row.refusalReason) {
+          set(date, 'rejected', row.refusalReason)
+        } else if (row.publishedAt) {
+          set(date, 'completed')
+        } else if (
+          row.experimentRunId === null ||
+          failedLegacyRunIds.has(row.experimentRunId)
+        ) {
+          // With no run or saved outcome, let the official retry just as
+          // for a run that failed.
+          set(date, 'failed')
+        } else {
+          set(date, 'unknown')
+        }
         continue
       }
       let runStatus = row.agentRun?.status
@@ -369,33 +405,10 @@ export class UserAgendaUploadService extends createPrismaBase(
         set(date, 'rejected', row.refusalReason)
       } else if (runStatus === AgentRunStatus.completed) {
         set(date, 'completed')
-      } else if (row.experimentRunId === null && row.agentRunId === null) {
-        // Upload row exists with no run linked: dispatch failed (or is racing
-        // mid-finalize). From the user's POV the upload didn't kick off a
-        // briefing, so surface as `failed` rather than `unknown` — the modal
-        // re-opens for a retry. The brief window between row upsert and run
-        // linkage during a successful finalize is short; users seeing a
-        // momentary `failed` that flips to `processing` on next refresh is
-        // acceptable.
-        set(date, 'failed')
       } else {
         set(date, 'unknown')
       }
     }
     return out
-  }
-
-  // A row dispatched before the engine moved to gp-api names an
-  // `ExperimentRun`, whose table is read-only history now. Its run's own status
-  // is not a live signal, so the row is settled from the product's side: a
-  // refusal is terminal, and only a briefing produced by this run counts as
-  // success. The artifact can have a different date than the upload. A newer
-  // run could have overwritten that briefing before the publication backfill.
-  private legacyRowStatus(row: {
-    refusalReason: string | null
-    publishedAt: Date | null
-  }): [UserAgendaStatus, string | null] {
-    if (row.refusalReason) return ['rejected', row.refusalReason]
-    return [row.publishedAt ? 'completed' : 'unknown', null]
   }
 }

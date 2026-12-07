@@ -789,6 +789,17 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
           collectionStartedAt: new Date('2026-06-30T10:00:00Z'),
         },
       })
+      await service.prisma.agentRun.create({
+        data: {
+          organizationSlug: SLUG,
+          agentName: 'race_opponent_summary',
+          status: AgentRunStatus.running,
+          createdAt: new Date('2026-06-30T10:05:00Z'),
+          manifest: {},
+          shapeHash: 'fixture',
+          input: { organizationSlug: SLUG },
+        },
+      })
 
       const result = await service.client.get(GET_PATH, {
         headers: { [ORG_SLUG_HEADER]: SLUG },
@@ -800,6 +811,86 @@ describe('GET /v1/campaigns/mine/race-opponent', () => {
         lastCollectedAt: null,
         opponents: [],
       })
+    },
+  )
+
+  it.each([
+    [AgentRunStatus.queued, AgentRunStatus.completed],
+    [AgentRunStatus.running, AgentRunStatus.failed],
+  ] as const)(
+    'polls a retired collection through its native %s summary until %s',
+    async (inFlight, terminal) => {
+      const campaign = await seedCampaign({
+        slug: SLUG,
+        ownerId: service.user.id,
+        isPro: true,
+      })
+      await service.prisma.raceOpponentRetiredOutcome.create({
+        data: {
+          campaignId: campaign.id,
+          collectionStatus: RaceOpponentRetiredStatus.completed,
+          collectionStartedAt: new Date('2026-06-30T10:00:00Z'),
+        },
+      })
+      const row = await service.prisma.raceOpponent.create({
+        data: {
+          campaignId: campaign.id,
+          runId: 'previous-collection',
+          opponentName: JANE,
+          sourceType: BALLOTPEDIA,
+          sourceUrl: 'https://ballotpedia.org/Jane_Rival',
+          content: { text: 'collected bio' },
+          createdAt: new Date('2026-06-30T09:55:00Z'),
+        },
+      })
+      const nativeSummary = {
+        organizationSlug: SLUG,
+        agentName: 'race_opponent_summary',
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
+      }
+      await service.prisma.agentRun.create({
+        data: {
+          ...nativeSummary,
+          status: AgentRunStatus.running,
+          createdAt: new Date('2026-06-30T10:05:00Z'),
+        },
+      })
+      const headers = { [ORG_SLUG_HEADER]: SLUG }
+      const preserved = await service.client.get(GET_PATH, { headers })
+      expect(preserved.status).toBe(200)
+      expect(preserved.data.collectionStatus).toBe('completed')
+
+      await service.prisma.raceOpponent.update({
+        where: { id: row.id },
+        data: {
+          runId: 'retired-collection',
+          createdAt: new Date('2026-06-30T10:10:00Z'),
+        },
+      })
+      const older = await service.client.get(GET_PATH, { headers })
+      expect(older.status).toBe(200)
+      expect(older.data.collectionStatus).toBe('completed')
+
+      const summary = await service.prisma.agentRun.create({
+        data: {
+          ...nativeSummary,
+          status: inFlight,
+          createdAt: new Date('2026-06-30T10:15:00Z'),
+        },
+      })
+      const pending = await service.client.get(GET_PATH, { headers })
+      expect(pending.status).toBe(200)
+      expect(pending.data.collectionStatus).toBe('running')
+
+      await service.prisma.agentRun.update({
+        where: { id: summary.id },
+        data: { status: terminal },
+      })
+      const settled = await service.client.get(GET_PATH, { headers })
+      expect(settled.status).toBe(200)
+      expect(settled.data.collectionStatus).toBe('completed')
     },
   )
 

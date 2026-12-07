@@ -1016,6 +1016,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     findUnique: ReturnType<typeof vi.fn>
     update: ReturnType<typeof vi.fn>
     updateMany: ReturnType<typeof vi.fn>
+    updateManyAndReturn: ReturnType<typeof vi.fn>
   }
   let mockAgents: { run: ReturnType<typeof vi.fn> }
   let mockPrisma: {
@@ -1075,6 +1076,9 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       findUnique: vi.fn().mockResolvedValue(tcrRecord),
       update: vi.fn().mockResolvedValue(tcrRecord),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      updateManyAndReturn: vi
+        .fn()
+        .mockResolvedValue([{ peerlySubmissionStartedAt: null }]),
     }
     mockAgents = { run: vi.fn().mockResolvedValue(dispatchedRun) }
     mockPrisma = {
@@ -1368,30 +1372,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockAgents.run).not.toHaveBeenCalled()
   })
 
-  it('clears a pointer at a run no table holds and retakes', async () => {
-    const recordWithRun = {
-      ...tcrRecord,
-      agenticRunId: 'run-from-the-retired-engine',
-    }
-    mockModel.findUnique
-      .mockResolvedValueOnce(recordWithRun)
-      .mockResolvedValueOnce({ ...recordWithRun, agenticRunId: null })
-    mockPrisma.agentRun.findUnique.mockResolvedValueOnce(null)
-
-    await service.handleAgenticKickoff(kickoff)
-
-    // The pointer is cleared so the retry's claim can take the slot, rather
-    // than the record reading as a dispatch already in progress forever.
-    expect(mockModel.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: tcrRecord.id,
-        agenticRunId: 'run-from-the-retired-engine',
-      }),
-      data: { agenticRunId: null },
-    })
-    expect(mockAgents.run).toHaveBeenCalledTimes(1)
-  })
-
   it('skips when claim fails because another worker holds an in-flight claim', async () => {
     mockModel.updateMany.mockResolvedValueOnce({ count: 0 })
     mockModel.findUnique.mockResolvedValueOnce({
@@ -1531,21 +1511,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       },
       data: { agenticDispatchAttemptedAt: null },
     })
-    expect(mockModel.update).not.toHaveBeenCalled()
-  })
-
-  it('rolls back the claim and acks when the claim expired mid-dispatch', async () => {
-    // Initial claim succeeds; the transaction's re-read finds the claim gone
-    // (a TTL re-claimant overwrote the timestamp), so it writes nothing.
-    mockModel.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 })
-
-    await expect(service.handleAgenticKickoff(kickoff)).resolves.toBeUndefined()
-
-    // The run is written inside the transaction that re-reads the claim, so a
-    // claim that expired first leaves no orphaned run behind.
-    expect(mockAgents.run).not.toHaveBeenCalled()
     expect(mockModel.update).not.toHaveBeenCalled()
   })
 

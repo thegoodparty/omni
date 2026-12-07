@@ -550,6 +550,22 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       status: 'unknown',
     },
     {
+      scenario: 'a linked legacy briefing run that failed',
+      hasBriefing: false,
+      runStatus: ExperimentRunStatus.FAILED,
+      published: false,
+      refusalReason: null,
+      status: 'failed',
+    },
+    {
+      scenario: 'an unsettled legacy briefing run',
+      hasBriefing: false,
+      runStatus: ExperimentRunStatus.RUNNING,
+      published: false,
+      refusalReason: null,
+      status: 'unknown',
+    },
+    {
       scenario: 'a publication with a shifted artifact date',
       published: true,
       refusalReason: null,
@@ -561,8 +577,30 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       refusalReason: 'no_briefing:awaiting_agenda',
       status: 'rejected',
     },
+    {
+      scenario: 'a publication with a cleared run pointer',
+      clearRunPointer: true,
+      published: true,
+      refusalReason: null,
+      status: 'completed',
+    },
+    {
+      scenario: 'a refusal with a cleared run pointer',
+      clearRunPointer: true,
+      hasBriefing: false,
+      published: false,
+      refusalReason: 'no_briefing:awaiting_agenda',
+      status: 'rejected',
+    },
   ])('reports $status for $scenario', async (testCase) => {
-    const { hasBriefing = true, published, refusalReason, status } = testCase
+    const {
+      clearRunPointer = false,
+      hasBriefing = true,
+      published,
+      refusalReason,
+      runStatus = ExperimentRunStatus.COMPLETED,
+      status,
+    } = testCase
     const orgSlug = 'gm-legacy-provenance'
     const eo = await seedOrgAndElectedOffice(orgSlug)
     const selectedDate = formatInTimeZone(
@@ -582,7 +620,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       data: {
         organizationSlug: orgSlug,
         experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
+        status: runStatus,
       },
     })
     const briefing = hasBriefing
@@ -597,7 +635,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         })
       : null
     const publication = published ? briefing : null
-    await service.prisma.userAgendaUpload.create({
+    const upload = await service.prisma.userAgendaUpload.create({
       data: {
         electedOfficeId: eo.id,
         meetingDate,
@@ -610,6 +648,12 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         refusalReason,
       },
     })
+    if (clearRunPointer) {
+      await service.prisma.userAgendaUpload.update({
+        where: { id: upload.id },
+        data: { experimentRunId: null },
+      })
+    }
 
     const result = await service.client.get('/v1/meetings', orgHeader(orgSlug))
     expect(result.status).toBe(200)

@@ -15,6 +15,7 @@ import {
   AgentRunStatus,
   CommunityIssueList,
   ElectedOffice,
+  ExperimentRunStatus,
   Prisma,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -136,8 +137,8 @@ export class CommunityIssueDispatchService extends createPrismaBase(
   /**
    * Called when a new elected office is created. Dispatches one run of each
    * community-issue agent for the org. A failed-only prior run is not blocking:
-   * the first attempt did not succeed and nothing else re-dispatches it. A
-   * queued, running or completed run blocks.
+   * the first attempt did not succeed and nothing else re-dispatches it.
+   * A queued or running native run, or a completion on either engine, blocks.
    */
   async onElectedOfficeCreated(electedOffice: ElectedOffice): Promise<void> {
     if (!isAutomationEnabled()) {
@@ -164,9 +165,9 @@ export class CommunityIssueDispatchService extends createPrismaBase(
   /**
    * Admin/ops path: dispatch both experiment types for a list of org slugs,
    * applying an in-flight-run check per type.
-   * Blocks QUEUED + RUNNING + AWAITING_RESUME (in-flight) to prevent
-   * duplicate concurrent runs. Terminal runs (COMPLETED/FAILED) are
-   * intentionally re-dispatchable — manual refresh is the endpoint's purpose.
+   * Blocks queued or running native work to prevent duplicate concurrent runs.
+   * Terminal runs are intentionally re-dispatchable — manual refresh is the
+   * endpoint's purpose.
    */
   async dispatchForCohort(orgSlugs: string[]): Promise<DispatchSummary> {
     let dispatched = 0
@@ -304,6 +305,24 @@ export class CommunityIssueDispatchService extends createPrismaBase(
           'dispatchTypeForOrg: skipping org with in-flight run',
         )
         return false
+      }
+
+      if (signup) {
+        const completedLegacyRun = await tx.experimentRun.findFirst({
+          where: {
+            organizationSlug: orgSlug,
+            experimentType,
+            status: ExperimentRunStatus.COMPLETED,
+          },
+          select: { runId: true },
+        })
+        if (completedLegacyRun) {
+          this.logger.info(
+            { orgSlug, experimentType, runId: completedLegacyRun.runId },
+            'dispatchTypeForOrg: skipping signup with a completed legacy run',
+          )
+          return false
+        }
       }
 
       // Freshness gate (on-demand landing path only): skip if a completed run is

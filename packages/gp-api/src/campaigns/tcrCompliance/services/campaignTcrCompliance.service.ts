@@ -9,9 +9,13 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import {
+  addMilliseconds,
+  addMinutes,
   differenceInHours,
   formatISO,
+  getTime,
   isAfter,
+  isEqual,
   isValid,
   parseISO,
   startOfHour,
@@ -20,6 +24,7 @@ import {
 import {
   AgentRunStatus,
   Campaign,
+  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrCompliance,
@@ -30,6 +35,7 @@ import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { JobsService } from '@/jobs/jobs.service'
+import { findLaterFinishedComplianceRun } from '@/shared/util/complianceRuns.util'
 import {
   getUserFullName,
   isInternalUser,
@@ -64,6 +70,7 @@ import {
   CreateAgenticTcrCompliancePayload,
   CreateTcrCompliancePayload,
 } from '../campaignTcrCompliance.types'
+import type { ComplianceKickoffPayload } from '../schemas/agenticComplianceKickoff.schema'
 import { CampaignsService } from '../../services/campaigns.service'
 import { CampaignWith } from '../../campaigns.types'
 import { CrmCampaignsService } from '../../services/crmCampaigns.service'
@@ -179,6 +186,15 @@ const kickoffQueueEligibility = (): Prisma.TcrComplianceWhereInput => ({
   ],
 })
 
+const retryAfterClaim = (claimedAt: Date, ttlMinutes: number) =>
+  addMilliseconds(addMinutes(claimedAt, ttlMinutes), 1)
+
+const isFreshPeerlySubmission = (claimedAt: Date) =>
+  !isAfter(
+    subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+    claimedAt,
+  )
+
 const complianceDispatchRefusal = (
   campaign: Campaign,
   record: TcrCompliance,
@@ -212,10 +228,7 @@ const complianceDispatchRefusal = (
   }
   if (
     record.peerlySubmissionStartedAt &&
-    !isAfter(
-      subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
-      record.peerlySubmissionStartedAt,
-    )
+    isFreshPeerlySubmission(record.peerlySubmissionStartedAt)
   ) {
     return PEERLY_SUBMISSION_IN_PROGRESS
   }
@@ -232,6 +245,24 @@ const AGENT_RUN_STAGE = {
   [AgentRunStatus.superseded]: 'superseded',
 } as const
 
+type StaffComplianceRetry =
+  | { runId: string }
+  | { historicalRun: { createdAt: Date } }
+
+type PaidComplianceSetupRequest = ComplianceKickoffPayload & {
+  source: 'kickoff'
+  jobId?: string
+}
+
+type ComplianceSetupRequest =
+  | PaidComplianceSetupRequest
+  | {
+      source: 'staff'
+      campaignId: number
+      tcrComplianceId: string
+      retry?: StaffComplianceRetry
+    }
+
 type ComplianceSetupDispatchTarget = {
   organizationSlug: string
   campaignId: number
@@ -239,7 +270,15 @@ type ComplianceSetupDispatchTarget = {
   candidateLastName: string
   electionDate: string
   claimTimestamp: Date
-} & ({ source: 'kickoff'; kickoffSentAt: Date | null } | { source: 'staff' })
+} & (
+  | {
+      source: 'kickoff'
+      kickoff: PaidComplianceSetupRequest
+      kickoffSentAt: Date | null
+      expectedRunId: string | null
+    }
+  | { source: 'staff' }
+)
 
 export type ComplianceSetupRunRef = {
   runId: string
@@ -994,8 +1033,12 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
   }
 
-  async resubmitAgenticCompliance(campaignId: number, retryRunId?: string) {
-    if (retryRunId !== undefined) {
+  async resubmitAgenticCompliance(
+    campaignId: number,
+    retry?: StaffComplianceRetry,
+  ) {
+    if (retry && 'runId' in retry) {
+      const retryRunId = retry.runId
       const run = await this.client.agentRun.findUnique({
         where: { id: retryRunId },
         select: { agentName: true, status: true },
@@ -1022,17 +1065,19 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
     const record = await this.fetchByCampaignId(campaignId)
     if (!record) {
-      if (retryRunId !== undefined) {
+      if (retry) {
         throw new ConflictException('The compliance filing has been replaced.')
       }
       throw new NotFoundException(
         `TCR Compliance record not found for campaignId=${campaignId}`,
       )
     }
-    const dispatch = await this.kickoffComplianceSetup(
-      { campaignId, tcrComplianceId: record.id },
-      { retryRunId },
-    )
+    const dispatch = await this.kickoffComplianceSetup({
+      source: 'staff',
+      campaignId,
+      tcrComplianceId: record.id,
+      retry,
+    })
     if (!dispatch) {
       throw new ConflictException(
         'No compliance run was queued. Refresh compliance status and try again.',
@@ -2355,26 +2400,44 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
   }
 
-  // The agenticComplianceKickoff job's worker. Every refusal below completes
-  // the job with a log line; a throw retries it.
-  async handleAgenticKickoff(payload: {
-    campaignId: number
-    tcrComplianceId: string
-    clerkUserId: string
-  }): Promise<void> {
-    await this.kickoffComplianceSetup(payload)
+  // A throw retries the kickoff or continuation.
+  async handleAgenticKickoff(
+    payload: ComplianceKickoffPayload,
+    jobId?: string,
+  ): Promise<void> {
+    await this.kickoffComplianceSetup({ ...payload, source: 'kickoff', jobId })
   }
 
-  private async kickoffComplianceSetup(
+  private async deferAgenticKickoff(
     {
       campaignId,
       tcrComplianceId,
-    }: {
-      campaignId: number
-      tcrComplianceId: string
-    },
-    staff?: { retryRunId?: string },
-  ) {
+      clerkUserId,
+      unownedKickoffAt,
+      jobId,
+    }: PaidComplianceSetupRequest,
+    startAfter?: Date,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.jobs.send(
+      'agenticComplianceKickoffContinuation',
+      {
+        campaignId,
+        tcrComplianceId,
+        clerkUserId,
+        ...(unownedKickoffAt !== undefined && { unownedKickoffAt }),
+      },
+      {
+        group: String(campaignId),
+        startAfter,
+        tx,
+        ...(jobId && { key: `continue:${jobId}` }),
+      },
+    )
+  }
+
+  private async kickoffComplianceSetup(request: ComplianceSetupRequest) {
+    const { campaignId, tcrComplianceId } = request
     const record = await this.model.findUnique({
       where: { id: tcrComplianceId },
     })
@@ -2383,6 +2446,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Kickoff for unknown or mismatched record; dropping',
       )
+      return null
+    }
+    if (
+      request.source === 'kickoff' &&
+      request.unownedKickoffAt !== undefined &&
+      (record.agenticRunId ||
+        !record.kickoffSentAt ||
+        !isEqual(record.kickoffSentAt, request.unownedKickoffAt))
+    ) {
       return null
     }
 
@@ -2403,7 +2475,19 @@ export class CampaignTcrComplianceService extends createPrismaBase(
 
     const refusal = complianceDispatchRefusal(campaign, record)
     if (refusal) {
-      if (staff) throw new ConflictException(refusal)
+      if (request.source === 'staff') throw new ConflictException(refusal)
+      if (
+        refusal === PEERLY_SUBMISSION_IN_PROGRESS &&
+        record.peerlySubmissionStartedAt
+      ) {
+        await this.deferAgenticKickoff(
+          request,
+          retryAfterClaim(
+            record.peerlySubmissionStartedAt,
+            PEERLY_SUBMISSION_CLAIM_TTL_MINUTES,
+          ),
+        )
+      }
       if (!campaign.isPro && record.kickoffSentAt && !record.agenticRunId) {
         await this.clearUnpaidKickoff({
           id: tcrComplianceId,
@@ -2434,7 +2518,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'campaign.details.electionDate is missing or not a valid ' +
           'YYYY-MM-DD date',
       )
-      if (staff) {
+      if (request.source === 'staff') {
         throw new ConflictException(
           'Set a valid election date before retrying.',
         )
@@ -2456,7 +2540,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         '[TCR Compliance] Cannot dispatch compliance_setup: ' +
           'the campaign owner has no last name',
       )
-      if (staff) {
+      if (request.source === 'staff') {
         throw new ConflictException(
           "Set the owner's last name before retrying.",
         )
@@ -2483,7 +2567,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'campaign.placeId is missing and the record has no manual ' +
           'filing address; Peerly requires a postal address',
       )
-      if (staff) {
+      if (request.source === 'staff') {
         throw new ConflictException('Add a filing address before retrying.')
       }
       await this.model.updateMany({
@@ -2493,23 +2577,23 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return null
     }
 
-    if (staff) {
+    if (request.source === 'staff') {
       return this.dispatchStaffComplianceSetup({
         campaign,
         user: campaign.user,
         record,
         candidateLastName,
         electionDate,
-        retryRunId: staff.retryRunId,
+        retry: request.retry,
       })
     }
 
     // The agent buys a domain and publishes this campaign's website but can't
     // create one or author missing copy. Legacy-Pro candidates reach this flow
     // without the pre-payment candidate-profile step that builds the site, so
-    // guarantee a publishable site before dispatch. Runs before the claim:
-    // same-campaign kickoffs are serialized by the job's campaign group, and
-    // a failure here retries cleanly with no claim to roll back.
+    // guarantee a publishable site before dispatch. A failure here retries
+    // cleanly with no claim to roll back. Campaign groups are per queue;
+    // the dispatch claim below fences kickoff and continuation overlap.
     await this.websitesService.ensureCompliancePublishableWebsite(
       campaign.user,
       campaign,
@@ -2526,10 +2610,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // rollback is scoped to the claim timestamp this kickoff was enqueued
     // under (and to no run having been dispatched) so a newer claim isn't
     // cleared. First-pass records only (`agenticRunId` null): a record with
-    // a prior run must fall through to the FAILED/SUPERSEDED retake logic
-    // below — deferring it here would no-op the rollback (its agenticRunId
-    // is set) and strand it with kickoffSentAt stamped, invisible to the
-    // sweep.
+    // a prior run skips this profile rollback so a retake does not discard
+    // its stamped kickoff or lose the old run's provenance.
     if (!record.agenticRunId) {
       const persistedContent =
         await this.websitesService.getContentForCampaign(campaignId)
@@ -2552,229 +2634,124 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       }
     }
 
-    // The claim below requires `agenticRunId` to be null. A record whose
-    // pointer names a run the retired engine wrote can never satisfy that —
-    // the run is gone and cannot act on the record again — so the kickoff
-    // would skip every time and the record could never be resubmitted. Clear
-    // it here only after the newest native run has had the same say a failed
-    // native predecessor gets: a completed successor means the work already
-    // landed, and a live successor still owns it.
-    if (record.agenticRunId) {
-      const existingRun = await this.findComplianceSetupRunById(
-        record.agenticRunId,
-      )
-      if (!existingRun) {
-        const latestRun = await this.findLatestComplianceSetupRun({
-          organizationSlug: campaign.organizationSlug,
-          campaignId,
-        })
-        if (latestRun?.stage === 'completed') {
-          this.logger.info(
-            { tcrComplianceId, runId: latestRun.runId },
-            '[TCR Compliance] A successor run already completed for this ' +
-              'campaign; not re-dispatching the retired predecessor',
-          )
-          return null
-        }
-        if (latestRun?.stage === 'live') {
-          this.logger.info(
-            { tcrComplianceId, liveRunId: latestRun.runId },
-            '[TCR Compliance] A live successor run owns this campaign; ' +
-              'not retaking the retired predecessor',
-          )
-          return null
-        }
-        const cleared = await this.model.updateMany({
-          where: {
-            id: tcrComplianceId,
-            agenticRunId: record.agenticRunId,
-            OR: [
-              { agenticDispatchAttemptedAt: null },
-              {
-                agenticDispatchAttemptedAt: {
-                  lt: subMinutes(
-                    new Date(),
-                    AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
-                  ),
-                },
-              },
-            ],
-          },
-          data: { agenticRunId: null },
-        })
-        if (cleared.count === 0) return
-      }
-    }
-
-    // Atomic claim before the run starts, to prevent duplicate dispatches under
-    // at-least-once job delivery (worker crashes, retries, concurrent
-    // workers). Pattern mirrors the Peerly submission claim above. The claim
-    // is keyed by agenticRunId being null (no successful dispatch yet) and
-    // either no in-flight claim or a stale one past TTL. Staff retries take
-    // the same claim with `requireNoRun: false`.
+    // The kickoff and staff retry share a dispatch slot. A stale attempt
+    // cannot create a run after another caller wins that slot.
     const { claimed, claimTimestamp } =
       await this.claimComplianceSetupDispatch(tcrComplianceId)
-    const claimStaleBefore = subMinutes(
-      claimTimestamp,
-      AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
-    )
+    const scope = { organizationSlug: campaign.organizationSlug, campaignId }
+    let expectedRunId: string | null = null
 
     if (!claimed) {
-      // Idempotency branches intentionally exclude FAILED from the skip path.
-      // Per gp-api/CLAUDE.md "Idempotency check breadth", FAILED runs must
-      // remain eligible for re-dispatch — the run is created RUNNING and a
-      // failed `agentRun` job settles it FAILED, so including
-      // FAILED here would permanently strand it.
       const current = await this.model.findUnique({
         where: { id: tcrComplianceId },
       })
-      if (!current) {
+      if (!current?.agenticRunId) {
+        if (
+          current?.kickoffSentAt &&
+          record.kickoffSentAt &&
+          isEqual(current.kickoffSentAt, record.kickoffSentAt)
+        ) {
+          // The winner can still release without a run, after or even before
+          // this read. Keep the paid kickoff alive without taking its claim.
+          const lease = current.agenticDispatchAttemptedAt
+          await this.deferAgenticKickoff(
+            { ...request, unownedKickoffAt: getTime(record.kickoffSentAt) },
+            lease
+              ? retryAfterClaim(lease, AGENTIC_DISPATCH_CLAIM_TTL_MINUTES)
+              : undefined,
+          )
+        }
         return null
       }
-      if (current.agenticRunId) {
-        const existingRun = await this.findComplianceSetupRunById(
-          current.agenticRunId,
-        )
-        // A live run already owns this record, so skip. SUPERSEDED falls
-        // through to the retake block below: `supersede` starts a successor
-        // under a new id nothing points at, so a superseded predecessor whose
-        // successor later FAILED would otherwise strand the record forever —
-        // it stays re-dispatchable, exactly as FAILED is.
-        if (
-          existingRun &&
-          (existingRun.stage === 'live' || existingRun.stage === 'completed')
-        ) {
-          this.logger.info(
-            {
-              tcrComplianceId,
-              existingRunId: existingRun.runId,
-              stage: existingRun.stage,
-            },
-            '[TCR Compliance] Agent run already dispatched for record; skipping',
-          )
-          return null
-        }
-        if (
-          existingRun &&
-          (existingRun.stage === 'failed' || existingRun.stage === 'superseded')
-        ) {
-          // Nothing repoints `agenticRunId` at a successor, so a FAILED or
-          // SUPERSEDED pointer can belong to a predecessor whose successor
-          // already finished the work. Re-dispatching over that success would
-          // buy a second domain and submit the brand twice, so ask the newest
-          // run of this campaign first.
-          const latestRun = await this.findLatestComplianceSetupRun({
-            organizationSlug: campaign.organizationSlug,
-            campaignId,
-          })
-          if (
-            latestRun?.stage === 'completed' &&
-            latestRun.runId !== current.agenticRunId
-          ) {
-            this.logger.info(
-              {
-                tcrComplianceId,
-                runId: latestRun.runId,
-              },
-              '[TCR Compliance] A successor run already completed for this ' +
-                'campaign; not re-dispatching the failed predecessor',
-            )
-            return null
-          }
-          // A delayed successor can own the work while the pointer still names
-          // its predecessor. Preserve the pointer for reporting and recovery.
-          const liveRunId = await this.findLiveComplianceSetupRun({
-            organizationSlug: campaign.organizationSlug,
-            campaignId,
-          })
-          if (liveRunId) {
-            this.logger.info(
-              {
-                tcrComplianceId,
-                liveRunId,
-                existingRunId: current.agenticRunId,
-              },
-              '[TCR Compliance] A live successor run owns this campaign; ' +
-                'not retaking the dead predecessor',
-            )
-            return null
-          }
-          const retake = await this.model.updateMany({
-            where: {
-              id: tcrComplianceId,
-              agenticRunId: current.agenticRunId,
-              // The retake IS this caller's claim, so it needs the same
-              // staleness guard: a staff retry that just took the slot with
-              // `requireNoRun: false` wrote a fresh timestamp, and clearing
-              // it would let a second run start beside theirs.
-              OR: [
-                { agenticDispatchAttemptedAt: null },
-                { agenticDispatchAttemptedAt: { lt: claimStaleBefore } },
-              ],
-            },
-            data: {
-              agenticRunId: null,
-              agenticDispatchAttemptedAt: claimTimestamp,
-            },
-          })
-          if (retake.count === 0) {
-            this.logger.info(
-              { tcrComplianceId },
-              '[TCR Compliance] Lost race to re-dispatch prior run; skipping',
-            )
-            return null
-          }
-        } else {
-          // The run row is missing — a concurrent caller is mid-dispatch
-          // between its claim and the row it creates (the transaction that
-          // writes the AgentRun and the pointer together). That caller's job
-          // retries if it crashes, and the claim TTL clears the slot in <=5min.
-          this.logger.info(
-            { tcrComplianceId, existingRunId: current.agenticRunId },
-            '[TCR Compliance] Concurrent dispatch in progress; skipping',
-          )
-          return null
-        }
-      } else {
-        this.logger.info(
-          { tcrComplianceId },
-          '[TCR Compliance] Concurrent claim in progress; skipping',
-        )
-        return null
-      }
-    }
+      if (request.unownedKickoffAt !== undefined) return null
 
-    // Duplicate gate. The record's pointer can lag a run started by another
-    // caller, so ask by org and campaign before spending a run. The pointer is
-    // deliberately NOT repointed at a run this caller did not start.
-    const liveRunId = await this.findLiveComplianceSetupRun({
-      organizationSlug: campaign.organizationSlug,
-      campaignId,
-    })
-    if (liveRunId) {
-      // Only this caller's dispatch slot is released. The persisted
-      // `kickoffSentAt` is left exactly as it was: clearing it here would race
-      // the next producer into enqueueing another kickoff and could undo the
-      // grandfathering the cutoff check already gave a record, while the live
-      // run above is the thing that already owns this campaign's work.
-      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
-      this.logger.info(
-        { campaignId, tcrComplianceId, liveRunId },
-        '[TCR Compliance] A compliance_setup run is already live; skipping ' +
-          'dispatch',
+      const existingRun = await this.findComplianceSetupRunById(
+        current.agenticRunId,
       )
-      return null
+      if (existingRun?.stage === 'live' || existingRun?.stage === 'completed') {
+        this.logger.info(
+          { tcrComplianceId, existingRunId: existingRun.runId },
+          '[TCR Compliance] Agent run already dispatched for record; skipping',
+        )
+        return null
+      }
+      if (!existingRun) {
+        const historical = await this.client.experimentRun.findFirst({
+          where: {
+            runId: current.agenticRunId,
+            organizationSlug: scope.organizationSlug,
+            experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+            OR: [
+              { params: { path: ['campaign_id'], equals: campaignId } },
+              { params: { path: ['campaignId'], equals: campaignId } },
+            ],
+          },
+          select: { status: true, createdAt: true },
+        })
+        if (
+          historical?.status === ExperimentRunStatus.COMPLETED ||
+          (historical &&
+            (await findLaterFinishedComplianceRun(
+              this.client,
+              scope.organizationSlug,
+              campaignId,
+              historical.createdAt,
+            )))
+        ) {
+          this.logger.info(
+            { tcrComplianceId, historicalRunId: current.agenticRunId },
+            '[TCR Compliance] Legacy run or its successor already completed',
+          )
+          return null
+        }
+      }
+
+      // A successor can own the work without being linked from this filing.
+      const latest = await this.findLatestComplianceSetupRun(scope)
+      if (latest?.stage === 'completed' || latest?.stage === 'live') {
+        this.logger.info(
+          { tcrComplianceId, successorRunId: latest.runId },
+          '[TCR Compliance] A successor owns this campaign; not re-dispatching',
+        )
+        return null
+      }
+      if (await this.findLiveComplianceSetupRun(scope)) return null
+
+      // FAILED and SUPERSEDED runs are retryable. Keep the predecessor linked
+      // until the new run and its job commit, even if the predecessor is gone.
+      const retake = await this.model.updateMany({
+        where: {
+          id: tcrComplianceId,
+          agenticRunId: current.agenticRunId,
+          kickoffSentAt: record.kickoffSentAt,
+          OR: [
+            { agenticDispatchAttemptedAt: null },
+            {
+              agenticDispatchAttemptedAt: {
+                lt: subMinutes(
+                  claimTimestamp,
+                  AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
+                ),
+              },
+            },
+          ],
+        },
+        data: { agenticDispatchAttemptedAt: claimTimestamp },
+      })
+      if (retake.count === 0) return null
+      expectedRunId = current.agenticRunId
     }
 
     const dispatch = await this.dispatchComplianceSetupRun({
-      organizationSlug: campaign.organizationSlug,
-      campaignId,
+      ...scope,
       tcrComplianceId,
       candidateLastName,
       electionDate,
       claimTimestamp,
       source: 'kickoff',
+      kickoff: request,
       kickoffSentAt: record.kickoffSentAt,
+      expectedRunId,
     })
 
     if (!dispatch) {
@@ -2794,14 +2771,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     record,
     candidateLastName,
     electionDate,
-    retryRunId,
+    retry,
   }: {
     campaign: CampaignWith<'campaignPositions'>
     user: User
     record: TcrCompliance
     candidateLastName: string
     electionDate: string
-    retryRunId?: string
+    retry?: StaffComplianceRetry
   }): Promise<{ runId: string } | null> {
     const { claimed, claimTimestamp } = await this.claimComplianceSetupDispatch(
       record.id,
@@ -2840,10 +2817,23 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         ],
         select: { id: true, status: true },
       })
-      if (retryRunId && latest?.id !== retryRunId) {
+      if (retry && 'runId' in retry && latest?.id !== retry.runId) {
         throw new ConflictException(
           'Only the latest failed run for the current filing can be retried.',
         )
+      }
+      if (retry && 'historicalRun' in retry) {
+        const laterFinished = await findLaterFinishedComplianceRun(
+          this.client,
+          scope.organizationSlug,
+          scope.campaignId,
+          retry.historicalRun.createdAt,
+        )
+        if (laterFinished) {
+          throw new ConflictException(
+            `A newer compliance run (${laterFinished}) already completed.`,
+          )
+        }
       }
       if (latest && latest.status !== AgentRunStatus.failed) {
         throw new ConflictException(
@@ -2905,44 +2895,72 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     })
   }
 
-  // Dispatches one run. Returns null when nothing was dispatched and the caller
-  // should complete the job (a synthetic org, or a claim that expired). A throw
-  // releases the claim and propagates, so the job retries.
+  // Dispatches one run. A throw releases the claim and lets the job retry.
   private async dispatchComplianceSetupRun(
     target: ComplianceSetupDispatchTarget,
   ): Promise<{ runId: string } | null> {
     const { campaignId, tcrComplianceId, claimTimestamp } = target
-    // `run` does not refuse a synthetic org, and one must not spend a paid run.
-    const organization = await this.client.organization.findUnique({
-      where: { slug: target.organizationSlug },
-      select: {
-        owner: { select: { email: true } },
-        testModeCreatedAt: true,
-      },
-    })
-    if (
-      isTestUser({ email: organization?.owner.email ?? '' }) ||
-      organization?.testModeCreatedAt
-    ) {
-      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
-      this.logger.info(
-        { campaignId, tcrComplianceId },
-        '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
-      )
-      return null
+    const releaseOptions = {
+      requireNoRun:
+        target.source === 'kickoff' && target.expectedRunId === null,
     }
-
-    const agents = await this.agentsService()
-    const input = {
-      organizationSlug: target.organizationSlug,
-      campaignId,
-      tcrComplianceId,
-      candidateLastName: target.candidateLastName,
-      electionDate: target.electionDate,
-    }
-
     let run: { runId: string } | null = null
     try {
+      if (target.source === 'kickoff') {
+        // The pointer deliberately stays where it is when another run owns the
+        // work. Releasing only the dispatch slot also preserves the SMS cutoff.
+        const liveRunId = await this.findLiveComplianceSetupRun({
+          organizationSlug: target.organizationSlug,
+          campaignId,
+        })
+        if (liveRunId) {
+          await this.releaseComplianceSetupDispatch(
+            tcrComplianceId,
+            claimTimestamp,
+            releaseOptions,
+          )
+          this.logger.info(
+            { campaignId, tcrComplianceId, liveRunId },
+            '[TCR Compliance] A compliance_setup run is already live; ' +
+              'skipping dispatch',
+          )
+          return null
+        }
+      }
+
+      // `run` does not refuse a synthetic org, and one must not spend a paid run.
+      const organization = await this.client.organization.findUnique({
+        where: { slug: target.organizationSlug },
+        select: {
+          owner: { select: { email: true } },
+          testModeCreatedAt: true,
+        },
+      })
+      if (
+        isTestUser({ email: organization?.owner.email ?? '' }) ||
+        organization?.testModeCreatedAt
+      ) {
+        await this.releaseComplianceSetupDispatch(
+          tcrComplianceId,
+          claimTimestamp,
+          releaseOptions,
+        )
+        this.logger.info(
+          { campaignId, tcrComplianceId },
+          '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
+        )
+        return null
+      }
+
+      const agents = await this.agentsService()
+      const input = {
+        organizationSlug: target.organizationSlug,
+        campaignId,
+        tcrComplianceId,
+        candidateLastName: target.candidateLastName,
+        electionDate: target.electionDate,
+      }
+
       // One transaction for the run, its job and the pointer: a claim that
       // expired before the write lands rolls the whole thing back, so no
       // orphaned AgentRun is left behind.
@@ -2957,21 +2975,36 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           agenticDispatchAttemptedAt: claimTimestamp,
           ...(target.source === 'kickoff' && {
             kickoffSentAt: target.kickoffSentAt,
-            agenticRunId: null,
+            agenticRunId: target.expectedRunId,
           }),
         }
-        const held = await tx.tcrCompliance.updateMany({
-          where: {
-            ...where,
-            ...COMPLIANCE_DISPATCH_ELIGIBILITY,
-            AND: noFreshPeerlySubmission(),
-          },
+        const [held] = await tx.tcrCompliance.updateManyAndReturn({
+          where: { ...where, ...COMPLIANCE_DISPATCH_ELIGIBILITY },
           data: { agenticDispatchAttemptedAt: claimTimestamp },
+          select: { peerlySubmissionStartedAt: true },
         })
-        if (held.count === 0) {
+        if (!held) {
           if (target.source === 'kickoff' && target.kickoffSentAt) {
             await this.clearUnpaidKickoff(where, tx)
           }
+          return null
+        }
+        const peerlyClaim = held.peerlySubmissionStartedAt
+        if (peerlyClaim && isFreshPeerlySubmission(peerlyClaim)) {
+          if (target.source === 'staff') {
+            throw new ConflictException(PEERLY_SUBMISSION_IN_PROGRESS)
+          }
+          // The requeued job and release must commit together: a leftover
+          // dispatch claim could still be fresh when the Peerly claim expires.
+          await this.deferAgenticKickoff(
+            target.kickoff,
+            retryAfterClaim(peerlyClaim, PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+            tx,
+          )
+          await tx.tcrCompliance.update({
+            where: { id: tcrComplianceId },
+            data: { agenticDispatchAttemptedAt: null },
+          })
           return null
         }
         const { runId } = await agents.run(
@@ -2993,6 +3026,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         await this.releaseComplianceSetupDispatch(
           tcrComplianceId,
           claimTimestamp,
+          releaseOptions,
         )
       } else if (
         isPrismaError(err, 'P2002') &&
@@ -3017,7 +3051,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
 
     if (!run) {
-      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      await this.releaseComplianceSetupDispatch(
+        tcrComplianceId,
+        claimTimestamp,
+        releaseOptions,
+      )
       this.logger.info(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Claim or filing eligibility changed before dispatch',
@@ -3135,8 +3173,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       : null
   }
 
-  // One run's row. A run id minted before the migration names the retired
-  // table, so a record's pointer can still resolve to nothing.
+  // Native by-id read. Historic completions are considered only on a kickoff
+  // retake or the legacy staff retry path.
   async findComplianceSetupRunById(
     runId: string,
   ): Promise<ComplianceSetupRunRef | null> {

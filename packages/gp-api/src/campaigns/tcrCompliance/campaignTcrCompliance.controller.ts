@@ -198,10 +198,9 @@ export class CampaignTcrComplianceController {
     @Param('campaignId', ParseIntPipe) campaignId: number,
     @Param('runId') runId: string,
   ) {
-    return this.tcrComplianceService.resubmitAgenticCompliance(
-      campaignId,
+    return this.tcrComplianceService.resubmitAgenticCompliance(campaignId, {
       runId,
-    )
+    })
   }
 
   // Staff committee rename (ENG-11169): updates both persisted copies of the

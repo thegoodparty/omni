@@ -92,15 +92,22 @@ PMF discovery and collection on `RaceOpponentRetiredOutcome` and marks queued
 or running research still bound to PMF runs failed. This means
 a completed empty collection stays completed even on ordinary `collect`, and a
 failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
-native collection wins by dispatch time, and manual entry can still start a
-collection. Before any collection, retired discovery applies only while the
+native collection wins by dispatch time. For a completed retired collection,
+`get` waits only for a queued or running native summary dispatched after the
+collection started and no earlier than its collected rows. An empty result does
+not wait on a previous cycle's summary, and a failed summary settles to the
+collected rows. Before any collection, retired discovery applies only while the
 plan still names that discovery: completion requires the plan's persistence
 marker. A persisted empty pass is complete, but a roster still needs collection
 and reports idle so the page can start it.
 
-Ordinary `collect` reuses an empty retired collection outcome. `collectManual`
-sets `app.allow_retired_collection_recheck` only in the transaction that inserts
-its run, on either engine, so users can explicitly retry with supplied names.
+Manual entry can still start a collection and add names while Campaign Plan
+opposition research is claimed. It does not stamp `oppositionPersistedAt` while
+the plan has that claim, since the dispatcher still needs to bind its run.
+
+The deploy backfill's `ExperimentRun` reads and the rollout SQL guards that
+consult that table are final-drop dependencies. The retired outcome snapshot
+is product data; the runtime reader does not depend on the retired run table.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the

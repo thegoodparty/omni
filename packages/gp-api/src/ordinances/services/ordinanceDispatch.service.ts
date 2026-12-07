@@ -3,6 +3,7 @@ import { isBefore, max, subDays } from 'date-fns'
 import {
   AgentRunStatus,
   ElectedOffice,
+  ExperimentRunStatus,
   OrdinanceConfidence,
   type PrismaClient,
 } from '../../generated/prisma'
@@ -319,7 +320,7 @@ export class OrdinanceDispatchService extends createPrismaBase(
     const recheckCutoff = subDays(now, LOW_CONFIDENCE_RECHECK_DAYS)
     const failedBackoffCutoff = subDays(now, FAILED_RETRY_BACKOFF_DAYS)
 
-    const [offices, records, runs] = await Promise.all([
+    const [offices, records, nativeRuns, legacyRuns] = await Promise.all([
       this.client.electedOffice.findMany({
         where: { onboardingCompletedAt: { not: null } },
         select: { organizationSlug: true },
@@ -334,8 +335,35 @@ export class OrdinanceDispatchService extends createPrismaBase(
         },
       }),
       agentRunsFor(this.client, { failedSince: failedBackoffCutoff }),
+      this.client.experimentRun.findMany({
+        where: {
+          experimentType: FIND_EXISTING_ORDINANCES,
+          OR: [
+            {
+              status: ExperimentRunStatus.COMPLETED,
+              updatedAt: { gte: staleCutoff },
+            },
+            {
+              status: ExperimentRunStatus.FAILED,
+              updatedAt: { gte: failedBackoffCutoff },
+            },
+          ],
+        },
+        select: { organizationSlug: true, status: true, updatedAt: true },
+      }),
     ])
 
+    const runs: AgentRunForOrg[] = [
+      ...nativeRuns,
+      ...legacyRuns.map((run) => ({
+        organizationSlug: run.organizationSlug,
+        phase:
+          run.status === ExperimentRunStatus.COMPLETED
+            ? ('completed' as const)
+            : ('failed' as const),
+        updatedAt: run.updatedAt,
+      })),
+    ]
     const recordBySlug = new Map(records.map((r) => [r.organizationSlug, r]))
     const inFlightSlugs = new Set<string>()
     const recentlyFailedSlugs = new Set<string>()

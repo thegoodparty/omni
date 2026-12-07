@@ -116,13 +116,19 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
 `trending_issues` and `top_community_issues` are each an `AgentRun` with
 `agentName` set to the type (`src/agents/AGENTS.md`). `startRun` in the dispatch
-service is the one dispatch path, and every gate and reader queries that same
-table: the signup check, the in-flight check and the freshness check in
-`communityIssueDispatch.service.ts`, and the refresh status in
-`communityIssueRead.service.ts`. The `topCommunityIssuesDaily` 28-day bucket and
-the `trendingIssuesDaily` 7-day one go through the same `startRun`.
+service is the one dispatch path. Signup and in-flight gates check native work;
+landing freshness and the refresh status also read native runs. The
+`topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day one go
+through the same `startRun`.
 
-One fallback survives for orgs whose list was last refreshed before the
+Signup also checks for a completed PMF run under the same org/type advisory
+lock. That completion blocks a same-office retry even when it produced no
+issue rows. This read is signup-only; manual, landing and scheduled dispatch
+never use it. **Final `experiment_run` drop prerequisite:** retain per-org,
+per-list completion evidence for signup, including empty completions, before
+removing this read.
+
+A separate fallback survives for orgs whose list was last refreshed before the
 migration: an org with no `AgentRun` for a type is judged by its own
 `CommunityIssue` rows instead — the newest `updatedAt` among its non-archived
 rows on that type's list that an ingest wrote (`lastRefreshedRunId` set, so
@@ -130,9 +136,9 @@ onboarding's starter rows do not count as a refresh; every ingest stamps
 `lastRefreshedRunId` on every row it keeps, which bumps `updatedAt`, unchanged
 ones included). Without it the freshness gate would find no completion for those
 orgs and re-dispatch every one of them, and the read path would report `running`
-with `lastCompletedAt: null`, which the webapp banner polls forever. An org with
-no rows at all has no completion either way, so its first run starts as it
-always did. Once an `AgentRun` exists it wins and the rows stop mattering. The
+with `lastCompletedAt: null`, which the webapp banner polls forever. This
+freshness fallback has no evidence when there are no issue rows. Once an
+`AgentRun` exists it wins and the rows stop mattering. The
 fallback measures what the user actually sees, so it is deleted with the
 `experiment_run` drop.
 

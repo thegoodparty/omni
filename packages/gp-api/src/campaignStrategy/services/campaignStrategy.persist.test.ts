@@ -441,6 +441,72 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     },
   )
 
+  it('binds opposition despite manual entry during the claim', async () => {
+    const campaign = await seedCampaign()
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { isPro: true },
+    })
+    const plan = await seedPlan(campaign.id, {
+      opportunitiesPersistedAt: new Date(),
+    })
+    setupGrowingRoster()
+    stub(
+      vi.spyOn(service.app.get(RaceContextService), 'getRaceContext'),
+    ).mockRejectedValueOnce(new Error('race context unavailable'))
+
+    type DispatchClaimed = CampaignStrategyService['dispatchClaimedOpposition']
+    const strategy = service.app.get<{
+      dispatchClaimedOpposition: DispatchClaimed
+    }>(CampaignStrategyService)
+    const bindRun = strategy.dispatchClaimedOpposition.bind(strategy)
+    const claimed = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const dispatch = stub(vi.spyOn(strategy, 'dispatchClaimedOpposition'))
+    dispatch.mockImplementationOnce(async (...args) => {
+      claimed.resolve()
+      await resume.promise
+      return bindRun(...args)
+    })
+
+    const pending = postPlan()
+    try {
+      await Promise.race([claimed.promise, pending])
+      expect(await planOf(campaign.id)).toMatchObject({
+        oppositionRegenerationClaimedAt: expect.any(Date),
+        oppositionRunId: null,
+        oppositionPersistedAt: null,
+        oppositionCandidateCount: null,
+      })
+      const manual = await service.client.post(
+        '/v1/campaigns/mine/race-opponent/opponents/manual',
+        { opponents: [{ name: RIVAL.full_name }] },
+        { headers: { 'x-organization-slug': SLUG } },
+      )
+      expect(manual.status).toBe(HttpStatus.CREATED)
+      expect(await planOf(campaign.id)).toMatchObject({
+        oppositionPersistedAt: null,
+      })
+    } finally {
+      resume.resolve()
+      expect((await pending).status).toBe(HttpStatus.ACCEPTED)
+    }
+
+    const run = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: SLUG, agentName: 'opposition_research' },
+    })
+    expect(await planOf(campaign.id)).toMatchObject({
+      oppositionRunId: run.id,
+      oppositionRegenerationClaimedAt: null,
+      oppositionPersistedAt: null,
+    })
+    expect(
+      await service.prisma.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId: plan.id },
+      }),
+    ).toMatchObject([{ fullName: RIVAL.full_name, generated: false }])
+  })
+
   it('reclaims an expired roster lease and releases it if dispatch fails', async () => {
     const campaign = await seedCampaign()
     await seedPlan(campaign.id, {

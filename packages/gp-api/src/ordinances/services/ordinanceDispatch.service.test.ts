@@ -3,6 +3,7 @@ import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
+  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
 } from '../../generated/prisma'
@@ -712,6 +713,73 @@ describe('the ordinanceRefreshDaily schedule', () => {
       expect.objectContaining({ organizationSlug: orgSlug }),
     )
   })
+
+  it.each([
+    {
+      scenario: 'holds a recent failure',
+      status: ExperimentRunStatus.FAILED,
+      daysAgo: 1,
+      dispatches: false,
+    },
+    {
+      scenario: 'retries after the failure backoff',
+      status: ExperimentRunStatus.FAILED,
+      daysAgo: 3,
+      dispatches: true,
+    },
+    {
+      scenario: 'holds a recently completed attempt over a stale record',
+      status: ExperimentRunStatus.COMPLETED,
+      daysAgo: 5,
+      dispatches: false,
+    },
+    {
+      scenario: 'retries after the completed attempt goes stale',
+      status: ExperimentRunStatus.COMPLETED,
+      daysAgo: 61,
+      dispatches: true,
+    },
+    {
+      scenario: 'ignores failures for other experiment types',
+      experimentType: 'meeting_briefing',
+      status: ExperimentRunStatus.FAILED,
+      daysAgo: 1,
+      dispatches: true,
+    },
+    {
+      scenario: 'does not treat a historical running row as in flight',
+      status: ExperimentRunStatus.RUNNING,
+      daysAgo: 1,
+      dispatches: true,
+    },
+  ])(
+    '$scenario for a legacy run',
+    async ({
+      experimentType = FIND_EXISTING_ORDINANCES,
+      status,
+      daysAgo,
+      dispatches,
+    }) => {
+      const orgSlug = 'ord-cron-legacy-cooldown'
+      const now = new Date()
+      await seedOrgWithOffice(orgSlug)
+      await seedRecord(orgSlug, { verifiedAt: subDays(now, 100) })
+      await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: orgSlug,
+          experimentType,
+          status,
+          createdAt: subDays(now, 101),
+          updatedAt: subDays(now, daysAgo),
+        },
+      })
+      const dispatchSpy = mockDispatchRun()
+
+      await service.jobs.runSchedule('ordinanceRefreshDaily')
+
+      expect(dispatchSpy).toHaveBeenCalledTimes(dispatches ? 1 : 0)
+    },
+  )
 
   it('holds the leash when a recent completed run outdates a stale record', async () => {
     const orgSlug = `ord-cron-maxbranch-${Date.now()}`

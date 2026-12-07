@@ -1,8 +1,18 @@
-import { BadGatewayException } from '@nestjs/common'
+import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { addDays, format, subDays, subMinutes } from 'date-fns'
+import {
+  addDays,
+  addMilliseconds,
+  addMinutes,
+  addSeconds,
+  format,
+  getTime,
+  subDays,
+  subMinutes,
+  subSeconds,
+} from 'date-fns'
 import {
   afterEach,
   beforeEach,
@@ -16,6 +26,10 @@ import { useTestService } from '@/test-service'
 import { AgentModels } from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  type AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
@@ -29,6 +43,7 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
+  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -130,6 +145,7 @@ const ineligibleFilings = [
   {
     label: 'submitting to Peerly',
     filing: () => ({ peerlySubmissionStartedAt: new Date() }),
+    temporary: true,
   },
 ]
 
@@ -350,7 +366,7 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
-  it.each(ineligibleFilings)(
+  it.each(ineligibleFilings.filter(({ temporary }) => !temporary))(
     'drops a queued kickoff when the filing is $label',
     async ({ isPro, filing }) => {
       const campaign = await seedCampaign(
@@ -372,6 +388,357 @@ describe('agenticComplianceKickoff', () => {
       expect(dispatchRun).not.toHaveBeenCalled()
       expect((await recordOf(record.id)).agenticRunId).toBeNull()
       expect(await service.prisma.website.count()).toBe(0)
+    },
+  )
+
+  it.each(['on delivery', 'before commit'] as const)(
+    'requeues the paid kickoff at Peerly claim expiry when blocked %s',
+    async (when) => {
+      const campaign = await seedCampaign({}, service.user)
+      const expiry = addSeconds(new Date(), 1)
+      const peerlySubmissionStartedAt = subMinutes(expiry, 5)
+      const kickoffSentAt = subMinutes(expiry, 20)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+        ...(when === 'on delivery' && { peerlySubmissionStartedAt }),
+      })
+      const data = {
+        campaignId: campaign.id,
+        tcrComplianceId: record.id,
+        clerkUserId: 'test-clerk-owner',
+      }
+      const group = String(campaign.id)
+      const jobs = service.app.get(JobsService)
+      const sendJob = jobs.send.bind(jobs)
+      const send = vi.spyOn(jobs, 'send').mockImplementation((...args) => {
+        if (args[0] === 'agenticComplianceKickoffContinuation') {
+          // The continuation can start before the original worker returns.
+          vi.useRealTimers()
+        }
+        return sendJob(...args)
+      })
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const gate = vi.spyOn(compliance, 'findLiveComplianceSetupRun')
+      if (when === 'before commit') {
+        gate.mockImplementationOnce(async (scope) => {
+          await service.prisma.tcrCompliance.update({
+            where: { id: record.id },
+            data: { peerlySubmissionStartedAt },
+          })
+          return findLive(scope)
+        })
+      }
+      dispatchRun.mockResolvedValue({ runId: 'run-after-peerly' } as never)
+
+      try {
+        // Keep the first delivery inside the lease even on a busy runner.
+        // pg-boss uses the real database clock for the scheduled delivery.
+        vi.useFakeTimers({ toFake: ['Date'], now: subSeconds(expiry, 10) })
+        await jobs.send('agenticComplianceKickoff', data, { group })
+        await service.jobs.settle()
+
+        expect(send).toHaveBeenCalledTimes(2)
+        expect(send).toHaveBeenNthCalledWith(
+          2,
+          'agenticComplianceKickoffContinuation',
+          data,
+          expect.objectContaining({
+            group,
+            startAfter: addMilliseconds(expiry, 1),
+          }),
+        )
+        expect(dispatchRun).toHaveBeenCalledOnce()
+        expect(await recordOf(record.id)).toMatchObject({
+          kickoffSentAt,
+          peerlySubmissionStartedAt,
+          agenticRunId: 'run-after-peerly',
+        })
+      } finally {
+        vi.useRealTimers()
+        gate.mockRestore()
+        send.mockRestore()
+      }
+    },
+  )
+
+  it.each([true, false])(
+    'keeps a kickoff that loses its dispatch claim to staff (still Pro: %s)',
+    async (isPro) => {
+      const campaign = await seedCampaign({}, service.user)
+      const kickoffSentAt = subMinutes(new Date(), 20)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+      })
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const staffClaimed = Promise.withResolvers<void>()
+      const resumeStaff = Promise.withResolvers<void>()
+      const gate = vi
+        .spyOn(compliance, 'findLiveComplianceSetupRun')
+        .mockImplementationOnce(async (scope) => {
+          staffClaimed.resolve()
+          await resumeStaff.promise
+          return findLive(scope)
+        })
+      const handle = compliance.handleAgenticKickoff.bind(compliance)
+      const delivered = Promise.withResolvers<void>()
+      const continued = Promise.withResolvers<void>()
+      const kickoff = vi
+        .spyOn(compliance, 'handleAgenticKickoff')
+        .mockImplementationOnce(async (...args) => {
+          try {
+            await handle(...args)
+            // A redelivery must not enqueue another continuation.
+            await handle(...args)
+          } finally {
+            delivered.resolve()
+          }
+        })
+        .mockImplementationOnce(async (...args) => {
+          try {
+            await handle(...args)
+          } finally {
+            continued.resolve()
+          }
+        })
+      const auth = vi
+        .spyOn(
+          service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+          'verifyM2MToken',
+        )
+        .mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
+      dispatchRun.mockResolvedValue({ runId: 'run-after-staff' } as never)
+
+      const staff = service.client.post<{ message: string }>(
+        `/v1/campaigns/tcr-compliance/admin/${campaign.id}/resubmit-agentic`,
+        {},
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
+      try {
+        expect(
+          await Promise.race([
+            staffClaimed.promise.then(() => true),
+            staff.then(() => false),
+          ]),
+        ).toBe(true)
+        const { agenticDispatchAttemptedAt: staffClaim } = await recordOf(
+          record.id,
+        )
+        if (!staffClaim) throw new Error('Staff did not claim the filing')
+
+        const group = String(campaign.id)
+        const jobs = service.app.get(JobsService)
+        const data = {
+          campaignId: campaign.id,
+          tcrComplianceId: record.id,
+          clerkUserId: 'test-clerk-owner',
+        }
+        await jobs.send('agenticComplianceKickoff', data, { group })
+        await delivered.promise
+        const peerlySubmissionStartedAt = new Date()
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: { peerlySubmissionStartedAt },
+        })
+        resumeStaff.resolve()
+
+        const response = await staff
+        expect(response.status).toBe(HttpStatus.CONFLICT)
+        expect(response.data.message).toContain(
+          'Peerly submission is in progress',
+        )
+        expect(dispatchRun).not.toHaveBeenCalled()
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticDispatchAttemptedAt: null,
+          agenticRunId: null,
+          kickoffSentAt,
+        })
+
+        const activateDeferred = (startAfter: Date) =>
+          service.prisma.$queryRaw<
+            Array<{ name: string; data: Prisma.JsonValue }>
+          >`
+            UPDATE pgboss.job SET start_after = now()
+            WHERE name IN (
+              'agenticComplianceKickoff', 'agenticComplianceKickoffContinuation'
+            ) AND singleton_key = ${group}
+              AND state = 'created' AND start_after = ${startAfter}
+            RETURNING name, data
+          `
+        const continuation = {
+          name: 'agenticComplianceKickoffContinuation',
+          data: { ...data, unownedKickoffAt: getTime(kickoffSentAt) },
+        }
+        expect(
+          await activateDeferred(addMilliseconds(addMinutes(staffClaim, 5), 1)),
+        ).toEqual([continuation])
+        jobs.wakeWorkersForTest([continuation.name])
+        await continued.promise
+        expect(dispatchRun).not.toHaveBeenCalled()
+
+        await service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro },
+        })
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: { peerlySubmissionStartedAt: null },
+        })
+        expect(
+          await activateDeferred(
+            addMilliseconds(addMinutes(peerlySubmissionStartedAt, 5), 1),
+          ),
+        ).toEqual([continuation])
+        await service.jobs.settle()
+
+        expect(dispatchRun).toHaveBeenCalledTimes(isPro ? 1 : 0)
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticRunId: isPro ? 'run-after-staff' : null,
+          kickoffSentAt: isPro ? kickoffSentAt : null,
+        })
+      } finally {
+        resumeStaff.resolve()
+        await staff
+        gate.mockRestore()
+        kickoff.mockRestore()
+        auth.mockRestore()
+      }
+    },
+  )
+
+  it.each([ExperimentRunStatus.COMPLETED, ExperimentRunStatus.FAILED])(
+    'does not replay paid work when a %s legacy pointer has a completed outcome',
+    async (status) => {
+      const campaign = await seedCampaign({}, service.user)
+      const now = new Date()
+      const run = {
+        organizationSlug: campaign.organizationSlug,
+        experimentType: 'compliance_setup',
+        params: { campaign_id: campaign.id },
+      }
+      const historical = await service.prisma.experimentRun.create({
+        data: { ...run, status, createdAt: subMinutes(now, 30) },
+      })
+      if (status === ExperimentRunStatus.FAILED) {
+        await service.prisma.experimentRun.create({
+          data: {
+            ...run,
+            status: ExperimentRunStatus.COMPLETED,
+            createdAt: subMinutes(now, 20),
+          },
+        })
+      }
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(now, 45),
+        kickoffSentAt: subMinutes(now, 40),
+        agenticRunId: historical.runId,
+      })
+      await service.app.get(JobsService).send(
+        'agenticComplianceKickoff',
+        {
+          campaignId: campaign.id,
+          tcrComplianceId: record.id,
+          clerkUserId: 'test-clerk-owner',
+        },
+        { group: String(campaign.id) },
+      )
+
+      await service.jobs.settle()
+
+      expect(dispatchRun).not.toHaveBeenCalled()
+      expect(await service.prisma.agentRun.count()).toBe(0)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: historical.runId,
+        agenticDispatchAttemptedAt: null,
+        kickoffSentAt: record.kickoffSentAt,
+      })
+    },
+  )
+
+  it.each(['live-run lookup', 'agent service lookup'] as const)(
+    'retries a historical retake after a transient %s failure',
+    async (failure) => {
+      const campaign = await seedCampaign({}, service.user)
+      const now = new Date()
+      const historical = await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: campaign.organizationSlug,
+          experimentType: 'compliance_setup',
+          params: { campaign_id: campaign.id },
+          status: ExperimentRunStatus.FAILED,
+          createdAt: subMinutes(now, 30),
+        },
+      })
+      const kickoffSentAt = subMinutes(now, 40)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+        agenticRunId: historical.runId,
+      })
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const resolveAgent = vi.spyOn(compliance['moduleRef'], 'get')
+      const execute = vi
+        .spyOn(service.app.get(AgentsService), 'execute')
+        .mockResolvedValue(undefined)
+      let held: Awaited<ReturnType<typeof recordOf>> | undefined
+      let beforeRetry: Awaited<ReturnType<typeof recordOf>> | undefined
+      const gate = vi
+        .spyOn(compliance, 'findLiveComplianceSetupRun')
+        .mockImplementation(async (scope) => {
+          const liveRunId = await findLive(scope)
+          const filing = await recordOf(record.id)
+          if (!filing.agenticDispatchAttemptedAt) {
+            if (held) beforeRetry = filing
+          } else if (!held) {
+            held = filing
+            const err = new Error(`Transient ${failure} failure`)
+            if (failure === 'live-run lookup') throw err
+            resolveAgent.mockImplementationOnce(() => {
+              throw err
+            })
+          }
+          return liveRunId
+        })
+
+      try {
+        await service.app.get(JobsService).send(
+          'agenticComplianceKickoff',
+          {
+            campaignId: campaign.id,
+            tcrComplianceId: record.id,
+            clerkUserId: 'test-clerk-owner',
+          },
+          { group: String(campaign.id) },
+        )
+        await service.jobs.settle()
+
+        expect(held).toMatchObject({
+          agenticDispatchAttemptedAt: expect.any(Date),
+          agenticRunId: historical.runId,
+          kickoffSentAt,
+        })
+        expect(beforeRetry).toMatchObject({
+          agenticDispatchAttemptedAt: null,
+          agenticRunId: historical.runId,
+          kickoffSentAt,
+        })
+        const after = await recordOf(record.id)
+        expect(after.kickoffSentAt).toEqual(kickoffSentAt)
+        expect(
+          await service.prisma.agentRun.findMany({ select: { id: true } }),
+        ).toEqual([{ id: after.agenticRunId }])
+        expect(execute.mock.calls.map(([job]) => job.data.runId)).toEqual([
+          after.agenticRunId,
+        ])
+      } finally {
+        gate.mockRestore()
+        resolveAgent.mockRestore()
+        execute.mockRestore()
+      }
     },
   )
 

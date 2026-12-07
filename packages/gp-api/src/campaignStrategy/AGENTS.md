@@ -36,12 +36,15 @@ replaces generated rows, and preserves and deduplicates candidate-entered names.
 Roster reset takes a five-minute plan lease before clearing the section.
 Each section dispatch claims an attempt and a lease, then queues and binds its
 native run in one transaction. The lease clears on link or on failure; a
-linked run uses the usual run-status checks.
+linked run uses the usual run-status checks. Manual opponent entry still adds
+candidate-supplied names during the lease but cannot stamp the pending section
+as persisted before the dispatcher links its run.
 
 The deploy backfill only marks an exact artifact match generated if it was
 created by the persist timestamp, has no manual URL hints, and does not have the
 manual-entry defaults. Strict mode fails the backfill on an artifact read or
-parse error; permissive mode skips that plan.
+parse error; permissive mode skips that plan. The backfill's `ExperimentRun`
+and PMF artifact reads are final-drop dependencies.
 Polls also repair missing or out-of-date provenance from the linked native run
 before story or roster resets, covering old native writers during deploy drain.
 Ambiguous rows are retained; the product does not read retired runs or S3.

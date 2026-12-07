@@ -223,7 +223,7 @@ export class AdminAgentRunsService extends createPrismaBase(
     })
     const queued = await compliance.resubmitAgenticCompliance(
       campaignId,
-      native?.id,
+      historical ? { historicalRun: historical } : { runId },
     )
     return toExperimentRun(
       await this.client.agentRun.findUniqueOrThrow({

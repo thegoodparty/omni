@@ -1,8 +1,10 @@
+import { HttpStatus } from '@nestjs/common'
 import {
   AgentRunStatus,
   CommunityIssueCategory,
   CommunityIssueList,
   CommunityIssuePriority,
+  ExperimentRunStatus,
 } from '../../generated/prisma'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +18,7 @@ import { AnalyticsService } from '@/analytics/analytics.service'
 import { DispatchRequestSchema } from '../schemas/communityIssues.schema'
 import { CommunityIssueDispatchService } from './communityIssueDispatch.service'
 import { INACTIVITY_THRESHOLD_DAYS } from '@/shared/util/userActivity.util'
+import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 
 const service = useTestService({ jobs: true })
 
@@ -65,7 +68,13 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
   })
   afterEach(() => {
     vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    const resolveServeContext =
+      service.app.get(OrganizationsService).resolveServeContext
+    const run = service.app.get(AgentsService).run
+    if (vi.isMockFunction(resolveServeContext)) {
+      resolveServeContext.mockRestore()
+    }
+    if (vi.isMockFunction(run)) run.mockRestore()
   })
 
   it('dispatches one run of each type for a new elected office', async () => {
@@ -136,6 +145,54 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
 
     expect(dispatchSpy).not.toHaveBeenCalled()
   })
+
+  it.each([
+    { completed: 'top_community_issues', failed: 'trending_issues' },
+    { completed: 'trending_issues', failed: 'top_community_issues' },
+  ])(
+    'an office-create retry skips an empty $completed completion',
+    async ({ completed, failed }) => {
+      vi.stubEnv('ORDINANCES_AUTOMATION_ENABLED', 'false')
+      const orgSlug = 'ci-legacy-signup'
+      await seedOrg(orgSlug)
+      const term = { termStartDate: '2025-01-01', termEndDate: '2029-01-01' }
+      const office = await service.prisma.electedOffice.create({
+        data: {
+          userId: service.user.id,
+          organizationSlug: orgSlug,
+          termStartDate: parseIsoDateAsUTC(term.termStartDate),
+          termEndDate: parseIsoDateAsUTC(term.termEndDate),
+          onboardingCompletedAt: new Date(),
+        },
+      })
+      await service.prisma.experimentRun.createMany({
+        data: [
+          {
+            organizationSlug: orgSlug,
+            experimentType: completed,
+            status: ExperimentRunStatus.COMPLETED,
+          },
+          {
+            organizationSlug: orgSlug,
+            experimentType: failed,
+            status: ExperimentRunStatus.FAILED,
+          },
+        ],
+      })
+      mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
+      const dispatchSpy = mockDispatchRun()
+
+      const result = await service.client.post('/v1/elected-office', term)
+
+      expect(result.status).toBe(HttpStatus.OK)
+      expect(result.data).toMatchObject({ id: office.id })
+      expect(
+        dispatchSpy.mock.calls
+          .map(([name]) => name)
+          .filter((name) => name === completed || name === failed),
+      ).toEqual([failed])
+    },
+  )
 
   it('re-dispatches when only a FAILED prior run exists', async () => {
     const suffix = Date.now()
