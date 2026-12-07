@@ -80,11 +80,14 @@ deletion. The archive does not own agent work. Existing staff permissions and
 S3 reads stay as they are. `legacy-run-preservation.test.sql` in gp-api CI
 checks row fidelity, permissions, product projections and organization cascade.
 
-Verify the marker and exact archived/source parity in dev and prod before
-switching any reader. Verify archived list, detail, artifact and conversation
-lookup through the existing staff scopes before removing the source. Deploy the
-reader-free app first, then use a new migration for the table, enum and still
-referenced provenance/trigger cleanup. Leave the retained S3 buckets in place.
+The staff list, detail, artifact and transcript lookups and 10DLC reports now
+read the private archive alongside native runs. Product gates use only the
+bounded projections. Verify the marker and archive/source parity in each
+environment before switching readers. After the reader deploy serves in dev
+and prod, verify those surfaces under existing staff scopes and confirm
+external reporting readers before removing the remaining SQL dependencies,
+source table and enum in a new migration. Leave the retained S3 buckets in
+place.
 
 ## Gotchas
 

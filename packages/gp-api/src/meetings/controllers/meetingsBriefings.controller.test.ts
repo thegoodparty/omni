@@ -1,6 +1,7 @@
 import { AgentsService } from '@/agents/agents.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
+import { HttpStatus } from '@nestjs/common'
 import { AgentRunStatus, ExperimentRunStatus } from '../../generated/prisma'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { addDays, getDay, parseISO, subDays } from 'date-fns'
@@ -863,113 +864,69 @@ describe('GET /v1/meetings/:date/briefing', () => {
     })
   })
 
-  it('returns 404 when S3 object is missing', async () => {
-    const orgSlug = 'eo-missing-s3'
-    const eo = await seedElectedOffice(orgSlug)
-    await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'missing-key.json',
-    })
-    mockS3({ 'missing-key.json': undefined })
+  it.each([
+    ['absent', null],
+    ['an array', []],
+    ['a string', 'not an object'],
+  ])(
+    'returns 404 when the stored artifact is %s despite S3 pointers',
+    async (_, artifact) => {
+      const orgSlug = 'eo-invalid-stored-artifact'
+      const eo = await seedElectedOffice(orgSlug)
+      const seeded = await seedBriefing(eo.id, orgSlug, {
+        meetingDate: '2026-06-08',
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'legacy.json',
+      })
+      if (artifact !== null) {
+        await service.prisma.$executeRaw`
+        UPDATE meeting_briefing SET artifact = ${JSON.stringify(artifact)}::jsonb
+        WHERE id = ${seeded.id}
+      `
+      }
+      const getFile = vi
+        .spyOn(service.app.get(S3Service), 'getFile')
+        .mockResolvedValue(JSON.stringify(validBriefingArtifact))
 
-    const result = await service.client.get(
-      '/v1/meetings/2026-06-08/briefing',
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
+      const result = await service.client.get(
+        '/v1/meetings/2026-06-08/briefing',
+        { headers: { 'x-organization-slug': orgSlug } },
+      )
 
-    expect(result.status).toBe(404)
-  })
+      expect(result.status).toBe(HttpStatus.NOT_FOUND)
+      expect(getFile).not.toHaveBeenCalled()
+    },
+  )
 
-  it('returns the artifact JSON augmented with the Prisma row briefing_id', async () => {
-    const orgSlug = 'eo-passthrough'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'partial.json',
-    })
-    mockS3({
-      'partial.json': JSON.stringify({ id: 'b1', status: 'briefing_ready' }),
-    })
+  it.each([
+    ['with legacy pointers', 'briefing-bucket', 'legacy.json'],
+    ['without pointers', null, null],
+  ])(
+    'returns the full database artifact and row ID %s',
+    async (_, artifactBucket, artifactKey) => {
+      const orgSlug = 'eo-stored-artifact'
+      const eo = await seedElectedOffice(orgSlug)
+      const seeded = await seedBriefing(eo.id, orgSlug, {
+        meetingDate: '2026-06-08',
+        artifactBucket,
+        artifactKey,
+        artifact: { ...validBriefingArtifact, briefing_id: 'not-the-row-id' },
+      })
+      const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
 
-    const result = await service.client.get(
-      '/v1/meetings/2026-06-08/briefing',
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
+      const result = await service.client.get(
+        '/v1/meetings/2026-06-08/briefing',
+        { headers: { 'x-organization-slug': orgSlug } },
+      )
 
-    expect(result.status).toBe(200)
-    // The controller passes the artifact through verbatim and tacks the
-    // Prisma row UUID onto it so the share URL can be built without a
-    // second round-trip.
-    expect(result.data).toEqual({
-      id: 'b1',
-      status: 'briefing_ready',
-      briefing_id: seeded.id,
-    })
-  })
-
-  it('returns the JSONB artifact of a native row with both S3 pointers null', async () => {
-    const orgSlug = 'eo-native-row'
-    const eo = await seedElectedOffice(orgSlug)
-    const seeded = await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: null,
-      artifactKey: null,
-      artifact: validBriefingArtifact,
-    })
-    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
-
-    const result = await service.client.get(
-      '/v1/meetings/2026-06-08/briefing',
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
-
-    expect(result.status).toBe(200)
-    expect(result.data).toEqual({
-      ...validBriefingArtifact,
-      briefing_id: seeded.id,
-    })
-    expect(getFile).not.toHaveBeenCalled()
-  })
-
-  it('returns 404 for a row with neither a JSONB artifact nor pointers', async () => {
-    const orgSlug = 'eo-no-artifact'
-    const eo = await seedElectedOffice(orgSlug)
-    await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: null,
-      artifactKey: null,
-    })
-
-    const result = await service.client.get(
-      '/v1/meetings/2026-06-08/briefing',
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
-
-    expect(result.status).toBe(404)
-  })
-
-  it('returns the parsed briefing artifact on success', async () => {
-    const orgSlug = 'eo-success'
-    const eo = await seedElectedOffice(orgSlug)
-    await seedBriefing(eo.id, orgSlug, {
-      meetingDate: '2026-06-08',
-      artifactBucket: 'briefing-bucket',
-      artifactKey: 'good.json',
-    })
-    mockS3({ 'good.json': JSON.stringify(validBriefingArtifact) })
-
-    const result = await service.client.get(
-      '/v1/meetings/2026-06-08/briefing',
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
-
-    expect(result.status).toBe(200)
-    expect(result.data.slug).toBe('city-council-june-8-2026')
-    expect(result.data.readingTimeMinutes).toBe(8)
-    expect(result.data.meeting.scheduledAt).toBe('2026-06-08T19:00:00-06:00')
-  })
+      expect(result.status).toBe(HttpStatus.OK)
+      expect(result.data).toEqual({
+        ...validBriefingArtifact,
+        briefing_id: seeded.id,
+      })
+      expect(getFile).not.toHaveBeenCalled()
+    },
+  )
 })
 
 describe('POST /v1/meetings/briefings/dispatch', () => {

@@ -207,14 +207,13 @@ keeps the old pointer until the native replacement and its job commit. If
 setup throws after taking the slot, only that dispatch lease is released;
 the retry keeps both the old pointer and the `kickoffSentAt` cutoff stamp.
 
-The deploy snapshot records the latest completed historical compliance run
-for each campaign and the scoped historical run linked to each filing. The
-filing evidence applies only while its run ID matches `agenticRunId`; a newer
-completed native run can still supersede it. Neither snapshot starts work.
-Keep the existing kickoff, M2M retry, campaign retry, nightly report, and
-staff history reads until the snapshot is verified. Switch the product checks
-to the scoped evidence and the staff history reads to the archive before
-dropping `experiment_run`.
+Kickoff checks `TcrComplianceLegacyAgenticRun` only while its run ID matches
+`agenticRunId`. A strictly newer completed run in
+`CampaignLegacyComplianceCompletion` or native compliance history blocks a
+retake from that predecessor. Staff retries from archive IDs use the same
+campaign completion check. The campaign-scoped retry still rejects archived
+IDs, and the nightly report and gp-admin snapshot resolve the same saved IDs
+and statuses without feeding them back into dispatch.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
@@ -942,7 +941,7 @@ Verify recovery worked by reading back `getProfile().profile.campaign_verify_tok
 - `src/payments/CLAUDE.md` — the paid-invoice webhook that triggers deferred dispatch.
 - `src/jobs/AGENTS.md` — the pg-boss jobs and schedules that run the kickoff, the
   sweeps, the CV scans, the nightly report and the vendor escalation.
-- [Legacy run archive](../../agentExperiments/AGENTS.md) — remaining readers.
+- [Legacy run history](../../agentExperiments/AGENTS.md) — staff archive and product projections.
 - `packages/runbooks/books/recover-rejected-10dlc-compliance.md` — the operator
   procedure for clearing a rejected record.
 - Epic plan (local): `~/.claude/plans/86ah2ezny-plan.md` — full task-by-task history.

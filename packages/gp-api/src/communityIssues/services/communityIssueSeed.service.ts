@@ -207,13 +207,7 @@ export class CommunityIssueSeedService extends createPrismaBase(
       // by this code, and an own-prefix key was written by it.
       const writesPointers = repairsPreFixPointer || reseedsOwnRow
 
-      // The row this creates only exists to anchor the MeetingBriefingItemLink
-      // below, but it is a fully-fledged briefing pointer as far as every
-      // reader is concerned: `GET /meetings/:date/briefing` and the PDF
-      // renderer fetch artifactBucket/artifactKey from S3 unconditionally. So
-      // the object goes up before the row that points at it, and only when
-      // this call is actually going to write pointers — leaving someone else's
-      // briefing alone means having nothing to upload.
+      // Upload the fixture object only if this call owns the briefing row.
       const artifact = {
         executive_summary: {
           items: linked.map((item) => ({

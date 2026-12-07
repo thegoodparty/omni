@@ -15,7 +15,6 @@ import {
   AgentRunStatus,
   CommunityIssueList,
   ElectedOffice,
-  ExperimentRunStatus,
   Prisma,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -308,17 +307,20 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       }
 
       if (signup) {
-        const completedLegacyRun = await tx.experimentRun.findFirst({
-          where: {
-            organizationSlug: orgSlug,
-            experimentType,
-            status: ExperimentRunStatus.COMPLETED,
+        const coverage = await tx.organizationLegacyAgentCoverage.findUnique({
+          where: { organizationSlug: orgSlug },
+          select: {
+            topCommunityIssuesCompletedAt: true,
+            trendingIssuesCompletedAt: true,
           },
-          select: { runId: true },
         })
-        if (completedLegacyRun) {
+        const completedAt =
+          experimentType === 'top_community_issues'
+            ? coverage?.topCommunityIssuesCompletedAt
+            : coverage?.trendingIssuesCompletedAt
+        if (completedAt) {
           this.logger.info(
-            { orgSlug, experimentType, runId: completedLegacyRun.runId },
+            { orgSlug, experimentType, completedAt },
             'dispatchTypeForOrg: skipping signup with a completed legacy run',
           )
           return false

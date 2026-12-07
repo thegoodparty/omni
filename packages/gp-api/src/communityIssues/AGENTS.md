@@ -123,10 +123,9 @@ through the same `startRun`.
 
 `OrganizationLegacyAgentCoverage` preserves signup completion separately for
 `top_community_issues` and `trending_issues`, including completions with no
-result rows. Until the deploy snapshot is verified, signup still checks the
-legacy run history under the same org/type advisory lock. A completion blocks
-a same-office retry. This read is signup-only; manual, landing and scheduled
-dispatch never use it.
+result rows. Signup checks only the matching type's completion stamp under the
+same org/type advisory lock. A completion blocks a same-office retry. This read
+is signup-only; manual, landing and scheduled dispatch never use it.
 
 A separate fallback survives for orgs whose list was last refreshed before the
 migration: an org with no `AgentRun` for a type is judged by its own

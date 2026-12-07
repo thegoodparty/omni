@@ -3,7 +3,6 @@ import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
 } from '../../generated/prisma'
@@ -715,62 +714,63 @@ describe('the ordinanceRefreshDaily schedule', () => {
   })
 
   it.each([
+    { scenario: 'holds a recent failure', failedDaysAgo: 1, dispatches: false },
     {
-      scenario: 'holds a recent failure',
-      status: ExperimentRunStatus.FAILED,
-      daysAgo: 1,
+      scenario: 'retries after failure backoff',
+      failedDaysAgo: 3,
+      dispatches: true,
+    },
+    {
+      scenario: 'holds a recent completion over a stale record',
+      completedDaysAgo: 5,
       dispatches: false,
     },
     {
-      scenario: 'retries after the failure backoff',
-      status: ExperimentRunStatus.FAILED,
-      daysAgo: 3,
-      dispatches: true,
-    },
-    {
-      scenario: 'holds a recently completed attempt over a stale record',
-      status: ExperimentRunStatus.COMPLETED,
-      daysAgo: 5,
+      scenario: 'holds a recent completion with no code record',
+      completedDaysAgo: 5,
+      hasRecord: false,
       dispatches: false,
     },
     {
-      scenario: 'retries after the completed attempt goes stale',
-      status: ExperimentRunStatus.COMPLETED,
-      daysAgo: 61,
+      scenario: 'retries when completion goes stale',
+      completedDaysAgo: 61,
       dispatches: true,
     },
     {
-      scenario: 'ignores failures for other experiment types',
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.FAILED,
-      daysAgo: 1,
-      dispatches: true,
+      scenario: 'honors a recent failure after a stale completion',
+      failedDaysAgo: 1,
+      completedDaysAgo: 61,
+      dispatches: false,
     },
     {
-      scenario: 'does not treat a historical running row as in flight',
-      status: ExperimentRunStatus.RUNNING,
-      daysAgo: 1,
-      dispatches: true,
+      scenario: 'honors a recent completion despite older failure',
+      failedDaysAgo: 3,
+      completedDaysAgo: 5,
+      dispatches: false,
     },
+    { scenario: 'does not read unrelated issue coverage', dispatches: true },
   ])(
-    '$scenario for a legacy run',
+    '$scenario from bounded legacy coverage',
     async ({
-      experimentType = FIND_EXISTING_ORDINANCES,
-      status,
-      daysAgo,
+      failedDaysAgo,
+      completedDaysAgo,
+      hasRecord = true,
       dispatches,
     }) => {
       const orgSlug = 'ord-cron-legacy-cooldown'
       const now = new Date()
       await seedOrgWithOffice(orgSlug)
-      await seedRecord(orgSlug, { verifiedAt: subDays(now, 100) })
-      await service.prisma.experimentRun.create({
+      if (hasRecord) {
+        await seedRecord(orgSlug, { verifiedAt: subDays(now, 100) })
+      }
+      await service.prisma.organizationLegacyAgentCoverage.create({
         data: {
           organizationSlug: orgSlug,
-          experimentType,
-          status,
-          createdAt: subDays(now, 101),
-          updatedAt: subDays(now, daysAgo),
+          trendingIssuesCompletedAt: now,
+          ordinanceCompletedAt: completedDaysAgo
+            ? subDays(now, completedDaysAgo)
+            : null,
+          ordinanceFailedAt: failedDaysAgo ? subDays(now, failedDaysAgo) : null,
         },
       })
       const dispatchSpy = mockDispatchRun()
