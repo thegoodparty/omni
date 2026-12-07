@@ -1,6 +1,6 @@
 ---
 title: The PR guard picks inside a code bound and skips what it cannot compare
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-11-30
 code: ['#4141']
@@ -13,7 +13,7 @@ scope:
   - packages/judge/src/pairwise.ts
   - packages/judge/src/reporter.ts
 supersedes: ['2026-11-21-the-pr-guard-runs-the-eval-inline.md']
-superseded_by:
+superseded_by: 2026-12-07-a-required-guard-blocks-only-on-worse.md
 ---
 
 # The PR guard picks inside a code bound and skips what it cannot compare

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { parseRows } from './guardVerdictCli'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { main, parseRows } from './guardVerdictCli'
 import { resolveGuardVerdict } from './guardVerdict'
 
 const SHA_A = 'a'.repeat(40)
@@ -140,5 +143,91 @@ describe('the guard reads why pairs went unjudged', () => {
     expect(verdict.note).toContain(
       'Not judged: the judge failed to grade 4 pairs after retries.',
     )
+  })
+})
+
+describe('the guard step writes whether the check fails', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const run = (
+    rows: readonly object[],
+    previewReady = 'true',
+    suites = 'a',
+  ): Record<string, string> => {
+    const dir = mkdtempSync(join(tmpdir(), 'guard-verdict-'))
+    const verdicts = join(dir, 'verdicts.json')
+    const output = join(dir, 'output')
+    writeFileSync(verdicts, JSON.stringify(rows))
+    writeFileSync(output, '')
+    vi.stubEnv('GUARD_SUITES', suites)
+    vi.stubEnv('GUARD_VERDICTS_FILE', verdicts)
+    vi.stubEnv('GUARD_EVAL_FILES_FILE', join(dir, 'missing'))
+    vi.stubEnv('GUARD_PREVIEW_READY', previewReady)
+    vi.stubEnv('GITHUB_OUTPUT', output)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    main()
+    const written: Record<string, string> = {}
+    const pattern = /^(\w+)<<(ghadelim_\w+)\n([\s\S]*?)\n\2$/gm
+    for (const [, key, , value] of readFileSync(output, 'utf8').matchAll(
+      pattern,
+    )) {
+      if (key !== undefined && value !== undefined) written[key] = value
+    }
+    return written
+  }
+
+  const row = (label: string) => ({
+    suite: 'a',
+    label,
+    arms: { base: [SHA_A], candidate: [SHA_B] },
+    possible: 0,
+  })
+
+  it('fails on WORSE', () => {
+    expect(run([row('WORSE')])).toMatchObject({
+      outcome: 'WORSE',
+      fails: 'true',
+    })
+  })
+
+  it.each(['BETTER', 'NO DIFFERENCE FOUND', 'VOID', "CAN'T JUDGE"])(
+    'stays green on %s',
+    (label) => {
+      expect(run([row(label)])).toMatchObject({
+        outcome: label,
+        fails: 'false',
+      })
+    },
+  )
+
+  it('stays green on a possible regression', () => {
+    expect(run([{ ...row('NO DIFFERENCE FOUND'), possible: 2 }])).toMatchObject(
+      { outcome: 'NO DIFFERENCE FOUND', fails: 'false' },
+    )
+  })
+
+  it('stays green when the preview was not ready', () => {
+    expect(run([], 'false')).toMatchObject({
+      outcome: 'preview not ready',
+      fails: 'false',
+    })
+  })
+
+  it('stays green when a stop outranks a WORSE', () => {
+    const stopped = {
+      ...row("CAN'T JUDGE"),
+      suite: 'b',
+      stopped: { side: 'suite', caseId: 'b1', reason: 'no pair' },
+    }
+    expect(run([row('WORSE'), stopped], 'true', 'a,b')).toMatchObject({
+      outcome: "CAN'T JUDGE",
+      fails: 'false',
+    })
+  })
+
+  it('stays green when the judge wrote no verdict', () => {
+    expect(run([])).toMatchObject({ outcome: 'judge crashed', fails: 'false' })
   })
 })

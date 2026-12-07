@@ -271,6 +271,12 @@ the full per-case results to
 `JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
 
+The check fails on the guard's final verdict being WORSE and on nothing else:
+`failsCheck` in `src/guard/resultMapping.ts`, written as the verdict step's
+`fails` output and read by the job's last step, after the comment. CAN'T JUDGE,
+VOID, a crash and every other outcome stay green. See
+[When the guard fails](../../docs/agent-evals.md#when-the-guard-fails).
+
 Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
 `JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
 guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
@@ -279,7 +285,7 @@ suite's per-attempt evidence and both grading orders' reasoning: the verdict
 table truncates evidence to 300 characters, and CI's `github-actions` reporter
 prints no attempt readings at all. `judge-eval.yml` uploads it as the
 `judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
-shadow run keeps the same evidence a requested run does. Read either with
+guard run keeps the same evidence a requested run does. Read either with
 `gh run download <run id> -n <artifact>`.
 
 `JUDGE_REPLIES_FILE` is the replies file: every attempt's whole output from
