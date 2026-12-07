@@ -4,7 +4,6 @@ import {
   CommunityIssueCategory,
   CommunityIssueList,
   CommunityIssuePriority,
-  ExperimentRunStatus,
 } from '../../generated/prisma'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -165,19 +164,13 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
           onboardingCompletedAt: new Date(),
         },
       })
-      await service.prisma.experimentRun.createMany({
-        data: [
-          {
-            organizationSlug: orgSlug,
-            experimentType: completed,
-            status: ExperimentRunStatus.COMPLETED,
-          },
-          {
-            organizationSlug: orgSlug,
-            experimentType: failed,
-            status: ExperimentRunStatus.FAILED,
-          },
-        ],
+      await service.prisma.organizationLegacyAgentCoverage.create({
+        data: {
+          organizationSlug: orgSlug,
+          ...(completed === 'top_community_issues'
+            ? { topCommunityIssuesCompletedAt: new Date() }
+            : { trendingIssuesCompletedAt: new Date() }),
+        },
       })
       mockResolveServeContext({ state: 'MN', positionName: 'City Council' })
       const dispatchSpy = mockDispatchRun()

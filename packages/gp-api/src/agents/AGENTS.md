@@ -307,9 +307,9 @@ and `createdBefore`, paginated with `limit`/`offset`; duration is derived from
 returns the run plus its `AgentMessage` rows in `index` order, each with its
 `parts` and, on assistant rows, the model and its four token counts. There is
 no retry: re-running an agent from here would bypass the dispatcher's gates.
-`admin/agent-runs` reads current compliance runs and the `ExperimentRun`
-archive, using the same response shape for both. Its M2M retry calls the
-compliance dispatcher. The background-agent surface uses the contracts in
+`admin/agent-runs` reads current compliance runs and the private staff
+archive (`staff_agent_history.archived_run`), using the same response shape for
+both. Its M2M retry calls the compliance dispatcher. The background-agent surface uses the contracts in
 `backgroundAgentRuns/`.
 
 ## The judge's run routes

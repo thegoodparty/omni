@@ -552,28 +552,41 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     {
       scenario: 'a linked legacy briefing run that failed',
       hasBriefing: false,
-      runStatus: ExperimentRunStatus.FAILED,
+      failedEvidence: true,
       published: false,
       refusalReason: null,
       status: 'failed',
     },
     {
-      scenario: 'an unsettled legacy briefing run',
+      scenario: 'a stale failure stamp for an older upload link',
       hasBriefing: false,
-      runStatus: ExperimentRunStatus.RUNNING,
+      failedEvidence: true,
+      staleEvidence: true,
       published: false,
       refusalReason: null,
       status: 'unknown',
     },
     {
-      scenario: 'a publication with a shifted artifact date',
+      scenario: 'no link and no product outcome',
+      hasBriefing: false,
+      failedEvidence: true,
+      clearRunPointer: true,
+      published: false,
+      refusalReason: null,
+      status: 'failed',
+    },
+    {
+      scenario:
+        'a publication with a shifted artifact date despite a failure stamp',
       published: true,
+      failedEvidence: true,
       refusalReason: null,
       status: 'completed',
     },
     {
       scenario: 'a refusal even when publication evidence exists',
       published: true,
+      failedEvidence: true,
       refusalReason: 'no_briefing:awaiting_agenda',
       status: 'rejected',
     },
@@ -598,7 +611,8 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       hasBriefing = true,
       published,
       refusalReason,
-      runStatus = ExperimentRunStatus.COMPLETED,
+      failedEvidence = false,
+      staleEvidence = false,
       status,
     } = testCase
     const orgSlug = 'gm-legacy-provenance'
@@ -620,7 +634,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       data: {
         organizationSlug: orgSlug,
         experimentType: 'meeting_briefing',
-        status: runStatus,
+        status: ExperimentRunStatus.COMPLETED,
       },
     })
     const briefing = hasBriefing
@@ -646,6 +660,13 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         publishedAt: publication?.updatedAt ?? null,
         publishedMeetingDate: publication?.meetingDate ?? null,
         refusalReason,
+      },
+    })
+    await service.prisma.userAgendaUploadLegacyBriefingRun.create({
+      data: {
+        uploadId: upload.id,
+        runId: staleEvidence ? oldRun.runId : replacement.runId,
+        failed: failedEvidence,
       },
     })
     if (clearRunPointer) {

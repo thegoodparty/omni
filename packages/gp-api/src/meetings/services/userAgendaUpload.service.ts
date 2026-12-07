@@ -8,7 +8,6 @@ import {
 import {
   AgentRunStatus,
   ElectedOffice,
-  ExperimentRunStatus,
   UserAgendaSource,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -326,27 +325,9 @@ export class UserAgendaUploadService extends createPrismaBase(
         refusalReason: true,
         publishedAt: true,
         agentRun: { select: { status: true, organizationSlug: true } },
+        legacyBriefingRun: { select: { runId: true, failed: true } },
       },
     })
-    const unresolvedLegacyRunIds = rows.flatMap((row) =>
-      row.agentRunId === null &&
-      row.experimentRunId !== null &&
-      !row.refusalReason &&
-      !row.publishedAt
-        ? [row.experimentRunId]
-        : [],
-    )
-    const failedLegacyRuns = unresolvedLegacyRunIds.length
-      ? await this.client.experimentRun.findMany({
-          where: {
-            runId: { in: unresolvedLegacyRunIds },
-            experimentType: BRIEFING_AGENT,
-            status: ExperimentRunStatus.FAILED,
-          },
-          select: { runId: true },
-        })
-      : []
-    const failedLegacyRunIds = new Set(failedLegacyRuns.map((run) => run.runId))
     const out = new Map<string, UserAgendaRowStatus>()
     const set = (
       date: string,
@@ -365,7 +346,8 @@ export class UserAgendaUploadService extends createPrismaBase(
           set(date, 'completed')
         } else if (
           row.experimentRunId === null ||
-          failedLegacyRunIds.has(row.experimentRunId)
+          (row.legacyBriefingRun?.runId === row.experimentRunId &&
+            row.legacyBriefingRun.failed)
         ) {
           // With no run or saved outcome, let the official retry just as
           // for a run that failed.

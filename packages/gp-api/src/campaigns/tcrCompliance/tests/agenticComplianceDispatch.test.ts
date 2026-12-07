@@ -7,6 +7,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { JobsService } from '@/jobs/jobs.service'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
@@ -1160,14 +1161,14 @@ describe('staff compliance dispatch routes', () => {
         source === 'native'
           ? (await seedFailedRun(campaign.id, record.id)).id
           : (
-              await service.prisma.experimentRun.create({
-                data: {
-                  organizationSlug: campaign.organizationSlug,
-                  experimentType: 'compliance_setup',
-                  status: ExperimentRunStatus.FAILED,
+              await seedArchivedAgentRun(
+                service.prisma,
+                campaign.organizationSlug,
+                {
+                  status: 'FAILED',
                   params: { campaign_id: campaign.id },
                 },
-              })
+              )
             ).runId
       const path = `/v1/admin/agent-runs/${previousId}/retry`
       expect((await service.client.post(path, {})).status).toBe(
@@ -1191,26 +1192,24 @@ describe('staff compliance dispatch routes', () => {
       })
       expect(await agentRunJobs()).toEqual([{ data: { runId } }])
       expect((await recordOf(record.id)).agenticRunId).toBe(runId)
-      expect(await service.prisma.experimentRun.count()).toBe(
-        source === 'historical' ? 1 : 0,
-      )
+      expect(await service.prisma.experimentRun.count()).toBe(0)
     },
   )
 
-  it.each(['campaign_id', 'campaignId', 'native'] as const)(
-    'refuses an old M2M retry after a newer completed %s run',
+  it.each(['projection', 'native'] as const)(
+    'refuses an old M2M retry after a newer completed run in %s',
     async (source) => {
       const { campaign, record } = await seedKickoff()
       const now = new Date()
-      const historical = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: campaign.organizationSlug,
-          experimentType: 'compliance_setup',
-          status: ExperimentRunStatus.FAILED,
-          params: { campaign_id: campaign.id },
+      const historical = await seedArchivedAgentRun(
+        service.prisma,
+        campaign.organizationSlug,
+        {
+          status: 'FAILED',
+          params: { campaignId: campaign.id },
           createdAt: subMinutes(now, 30),
         },
-      })
+      )
       const createdAt = subMinutes(now, 20)
       const completedId =
         source === 'native'
@@ -1228,25 +1227,14 @@ describe('staff compliance dispatch routes', () => {
               })
             ).id
           : (
-              await service.prisma.experimentRun.create({
+              await service.prisma.campaignLegacyComplianceCompletion.create({
                 data: {
-                  organizationSlug: campaign.organizationSlug,
-                  experimentType: 'compliance_setup',
-                  status: ExperimentRunStatus.COMPLETED,
-                  params: { [source]: campaign.id },
-                  createdAt,
+                  campaignId: campaign.id,
+                  runId: 'preserved-successor',
+                  runCreatedAt: createdAt,
                 },
               })
             ).runId
-      await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: campaign.organizationSlug,
-          experimentType: 'compliance_setup',
-          status: ExperimentRunStatus.FAILED,
-          params: { campaign_id: campaign.id },
-          createdAt: subMinutes(now, 10),
-        },
-      })
       await service.prisma.tcrCompliance.update({
         where: { id: record.id },
         data: { agenticRunId: historical.runId },
@@ -1272,35 +1260,33 @@ describe('staff compliance dispatch routes', () => {
     },
   )
 
-  it('does not block a historical retry on older or unrelated completions', async () => {
+  it('ignores same-time and unrelated campaign completions for historical retry', async () => {
     const { campaign, record } = await seedKickoff()
-    const now = new Date()
-    const history = {
-      organizationSlug: campaign.organizationSlug,
-      experimentType: 'compliance_setup',
-      params: { campaign_id: campaign.id },
-    }
-    const historical = await service.prisma.experimentRun.create({
+    const createdAt = subMinutes(new Date(), 20)
+    const historical = await seedArchivedAgentRun(
+      service.prisma,
+      campaign.organizationSlug,
+      {
+        status: 'FAILED',
+        params: { campaign_id: campaign.id },
+        createdAt,
+      },
+    )
+    await service.prisma.campaignLegacyComplianceCompletion.create({
       data: {
-        ...history,
-        status: ExperimentRunStatus.FAILED,
-        createdAt: subMinutes(now, 20),
+        campaignId: campaign.id,
+        runId: 'tied-completion',
+        runCreatedAt: createdAt,
       },
     })
-    await service.prisma.experimentRun.createMany({
-      data: [
-        {
-          ...history,
-          status: ExperimentRunStatus.COMPLETED,
-          createdAt: subMinutes(now, 30),
-        },
-        {
-          ...history,
-          status: ExperimentRunStatus.COMPLETED,
-          params: { campaign_id: campaign.id + 1 },
-          createdAt: subMinutes(now, 10),
-        },
-      ],
+
+    const { campaign: other } = await seedKickoff()
+    await service.prisma.campaignLegacyComplianceCompletion.create({
+      data: {
+        campaignId: other.id,
+        runId: 'other-completion',
+        runCreatedAt: addMinutes(createdAt, 1),
+      },
     })
 
     const response = await postAsMachine(
@@ -1312,10 +1298,64 @@ describe('staff compliance dispatch routes', () => {
       { data: { runId: response.data.runId } },
     ])
     expect((await recordOf(record.id)).agenticRunId).toBe(response.data.runId)
-    expect(await service.prisma.experimentRun.count()).toBe(3)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
   })
 
-  it('returns 404 on the compatibility route when neither run table has the ID', async () => {
+  it('rejects archived IDs on the campaign route but distinguishes unknown IDs', async () => {
+    const { campaign } = await seedKickoff()
+    const { runId } = await seedArchivedAgentRun(
+      service.prisma,
+      campaign.organizationSlug,
+      {
+        status: 'FAILED',
+        params: { campaign_id: campaign.id },
+      },
+    )
+    expect((await resubmit(campaign.id, runId)).status).toBe(
+      HttpStatus.CONFLICT,
+    )
+    expect((await resubmit(campaign.id, 'unknown-run')).status).toBe(
+      HttpStatus.NOT_FOUND,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
+  it.each([
+    { experimentType: 'meeting_briefing', status: 'FAILED', campaignId: 'own' },
+    {
+      experimentType: 'compliance_setup',
+      status: 'COMPLETED',
+      campaignId: 'own',
+    },
+    {
+      experimentType: 'compliance_setup',
+      status: 'FAILED',
+      campaignId: 'other',
+    },
+  ] as const)(
+    'rejects unowned or non-failed/non-compliance archive retries: %j',
+    async ({ experimentType, status, campaignId }) => {
+      const { campaign } = await seedKickoff()
+      const org =
+        campaignId === 'own' ? campaign.organizationSlug : 'other-archive-org'
+      if (org !== campaign.organizationSlug) {
+        await service.prisma.organization.create({
+          data: { slug: org, ownerId: service.user.id },
+        })
+      }
+      const { runId } = await seedArchivedAgentRun(service.prisma, org, {
+        experimentType,
+        status,
+        params: { campaign_id: campaign.id },
+      })
+      expect(
+        (await postAsMachine(`/v1/admin/agent-runs/${runId}/retry`)).status,
+      ).toBe(HttpStatus.CONFLICT)
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
+  it('returns 404 on the compatibility route when neither engine has the ID', async () => {
     const response = await postAsMachine(
       '/v1/admin/agent-runs/missing-run/retry',
     )
