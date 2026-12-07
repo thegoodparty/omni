@@ -68,7 +68,13 @@ describe('CommunityIssueDispatchService.onElectedOfficeCreated', () => {
   })
   afterEach(() => {
     vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    const resolveServeContext =
+      service.app.get(OrganizationsService).resolveServeContext
+    const run = service.app.get(AgentsService).run
+    if (vi.isMockFunction(resolveServeContext)) {
+      resolveServeContext.mockRestore()
+    }
+    if (vi.isMockFunction(run)) run.mockRestore()
   })
 
   it('dispatches one run of each type for a new elected office', async () => {
