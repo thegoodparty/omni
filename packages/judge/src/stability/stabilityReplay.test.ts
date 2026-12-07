@@ -48,7 +48,6 @@ const replayed = (recorded: ReplayRun) => {
     base: [],
     candidate: [],
     reasons: [],
-    improvements: [],
   }
   return { recorded, verdict, run }
 }

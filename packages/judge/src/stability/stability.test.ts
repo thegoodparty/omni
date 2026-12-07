@@ -36,19 +36,17 @@ const run = (
   base: ['aaaaaaa1'],
   candidate: ['bbbbbbb1'],
   reasons: [],
-  improvements: [],
   ...overrides,
 })
 
 const better = (n: number): StabilityRun =>
   run(n, 'BETTER', {
-    improvements: [{ criterion: 'criterion 1', pairs: 3 }],
     reasons: [
       'Improvement on criterion 1, attempts 1, 2, 3: clearer next step',
     ],
   })
 
-// What the judge now reads for an improvement seen in 2 of 3 first-pass pairs.
+// A run whose only finding is an improvement seen in 2 of 3 first-pass pairs.
 const possiblyBetter = (n: number, count = 1): StabilityRun =>
   run(n, 'NO DIFFERENCE FOUND', {
     possibleImprovements: count,
@@ -174,20 +172,13 @@ describe('caseVerdict', () => {
     expect(caseVerdict([...ties(8), possiblyBetter(9)])).toBe('unchecked')
   })
 
-  it('is flaky on a WORSE whatever its improvements', () => {
-    expect(
-      caseVerdict([
-        run(1, 'WORSE', {
-          improvements: [{ criterion: 'tone', pairs: 2 }],
-        }),
-      ]),
-    ).toBe('flaky')
-    expect(
-      caseVerdict([
-        ...ties(9),
-        run(10, 'WORSE', { improvements: [], possible: 1 }),
-      ]),
-    ).toBe('flaky')
+  it('is flaky on a WORSE whatever else it read', () => {
+    expect(caseVerdict([run(1, 'WORSE', { possibleImprovements: 1 })])).toBe(
+      'flaky',
+    )
+    expect(caseVerdict([...ties(9), run(10, 'WORSE', { possible: 1 })])).toBe(
+      'flaky',
+    )
   })
 
   it('is stable on ten ties even when some carried a possible regression', () => {

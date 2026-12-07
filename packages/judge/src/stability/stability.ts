@@ -39,13 +39,6 @@ export const RunSchema = z.object({
   candidate: z.array(z.string()),
   // What the grader read on a counted run that was not a clean tie.
   reasons: z.array(z.string()),
-  // Each improvement the judge confirmed, and how many first-pass pairs read it.
-  improvements: z.array(
-    z.object({
-      criterion: z.string(),
-      pairs: z.number().int().nonnegative(),
-    }),
-  ),
 })
 
 export type StabilityRun = z.infer<typeof RunSchema>
@@ -218,8 +211,8 @@ export const renderMarkdown = (report: StabilityReport): string => {
       '',
     ].join('\n')
   const details = cases.flatMap(({ suite, caseId, verdict, why, runs }) => {
-    // A tie with a possible improvement is shown too, so the 2-of-3 reading
-    // that no longer makes a run BETTER can still be audited.
+    // A tie with a possible improvement is shown too, so its 2-of-3 evidence
+    // can be audited in the comment.
     const shown = runs.filter(
       (run) =>
         run.counted && (run.label !== TIE || run.possibleImprovements > 0),
