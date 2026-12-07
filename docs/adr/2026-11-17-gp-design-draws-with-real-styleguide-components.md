@@ -1,13 +1,13 @@
 ---
 title: gp-design prototypes render the real styleguide components, never a hand copy
-status: active
+status: superseded
 decided_by: [eugenebazdyriev]
 date: 2026-11-17
 code: ['#3865']
 scope:
   - .claude/skills/gp-design/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-07-gp-design-is-the-one-design-pipeline.md
 ---
 
 # gp-design prototypes render the real styleguide components, never a hand copy
