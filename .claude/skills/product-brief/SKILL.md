@@ -109,7 +109,9 @@ Play the summary back, and check it is the right problem before writing the one-
 
 ## Step 4: Write the brief page
 
-`clickup_create_document_page` in the card's Doc, named "Brief". Plain, direct voice. Sections:
+`clickup_create_document_page` in the card's Doc, named "Brief". Match the voice and citation
+discipline of product-os `docs/research-briefs/serve-solving-issues-research.md`, the model brief.
+Sections:
 
 1. **Scope and method**: what archive, roughly how many calls, the citation discipline, the gaps.
 2. **Thesis**: the core insight in a few sentences, and the strategic wedge (how this connects to
