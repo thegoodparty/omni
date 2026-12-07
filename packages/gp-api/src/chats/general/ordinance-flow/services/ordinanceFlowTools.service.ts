@@ -424,8 +424,8 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
         reason: 'no_record',
         guidance:
           'No verified code source is on file for this municipality yet. ' +
-          'Use web_search to locate the municipal code, and ask the user to ' +
-          'confirm the source before relying on it.',
+          'If public web search is available, use it to locate the code. ' +
+          'Ask the user to confirm the source before relying on it.',
       }
     }
     const toc = await this.readArtifactToc(record, organizationSlug)

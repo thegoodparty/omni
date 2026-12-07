@@ -81,14 +81,14 @@ describe('BriefingAnnotationHandler', () => {
   let briefingContext: FakeBriefingContext
   let notes: FakeBriefingNotes
 
-  // web_search is gated on the Anthropic key (the scope is Claude-only).
-  const originalAnthropicKey = process.env.ANTHROPIC_API_KEY
+  // web_search is gated on the Brave key.
+  const originalBraveKey = process.env.BRAVE_API_KEY
   afterAll(() => {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicKey
+    process.env.BRAVE_API_KEY = originalBraveKey
   })
 
   beforeEach(() => {
-    process.env.ANTHROPIC_API_KEY = 'test-key'
+    process.env.BRAVE_API_KEY = 'test-key'
     briefingContext = new FakeBriefingContext()
     notes = new FakeBriefingNotes()
   })

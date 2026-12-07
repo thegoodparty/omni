@@ -84,13 +84,13 @@ describe('PriorityFlowHandler', () => {
   let outreach: PriorityFlowOutreachService
   let priorityStatus: PriorityStatusService
 
-  const originalAnthropicKey = process.env.ANTHROPIC_API_KEY
+  const originalBraveKey = process.env.BRAVE_API_KEY
   afterAll(() => {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicKey
+    process.env.BRAVE_API_KEY = originalBraveKey
   })
 
   beforeEach(() => {
-    process.env.ANTHROPIC_API_KEY = 'test-key'
+    process.env.BRAVE_API_KEY = 'test-key'
     store = {
       findByAnchorResource: vi.fn(() => Promise.resolve([])),
       createScopedConversation: vi.fn(() => Promise.resolve({ id: 'fresh' })),

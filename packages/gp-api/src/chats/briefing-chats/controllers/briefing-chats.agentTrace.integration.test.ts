@@ -5,7 +5,6 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base'
-import { createAnthropic } from '@ai-sdk/anthropic'
 import { type LanguageModel } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -108,14 +107,11 @@ describe('briefing chat turns in Agent Observability', () => {
     conversationId = conversation.id
     headers = { headers: { 'X-Organization-Slug': slug } }
 
-    const anthropic = createAnthropic({ apiKey: 'test' })
     const llm = service.app.get(LlmService) as unknown as ProviderSlot
     originalProvider = llm.anthropicProvider
     const model = streamingModel()
     llm.anthropicProvider = {
       languageModel: () => model as LanguageModel,
-      webSearchTool: (spec: { maxUses?: number }) =>
-        anthropic.tools.webSearch_20250305(spec),
     }
 
     exporter = new InMemorySpanExporter()

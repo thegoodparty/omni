@@ -63,13 +63,13 @@ describe('ChiefOfStaffHandler', () => {
 
   // The CoS chat is Claude-only and requires this key to run; web_search is
   // gated on it, so set it for the tool-set assertions.
-  const originalAnthropicKey = process.env.ANTHROPIC_API_KEY
+  const originalBraveKey = process.env.BRAVE_API_KEY
   afterAll(() => {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicKey
+    process.env.BRAVE_API_KEY = originalBraveKey
   })
 
   beforeEach(() => {
-    process.env.ANTHROPIC_API_KEY = 'test-key'
+    process.env.BRAVE_API_KEY = 'test-key'
     port = buildPort()
     context = {
       load: vi.fn(() =>
@@ -110,7 +110,7 @@ describe('ChiefOfStaffHandler', () => {
     const ctx = await handler.loadContext('c1', USER_ID)
     const tools = handler.buildTools(ctx)
     // web_search is always present now (Anthropic native, gated at the LLM
-    // layer on ANTHROPIC_API_KEY, not on an injected provider).
+    // layer on BRAVE_API_KEY, not on an injected provider).
     expect(Object.keys(tools).sort()).toEqual([
       'ask_clarify_question',
       'compose_handoff',
@@ -783,7 +783,7 @@ describe('ChiefOfStaffHandler', () => {
     })
 
     it('omits the outside contact when there is no web search', async () => {
-      delete process.env.ANTHROPIC_API_KEY
+      delete process.env.BRAVE_API_KEY
       const handler = buildPastOutreachHandler(undefined)
       const tools = handler.buildTools(await handler.loadContext('c1', USER_ID))
       expect(Object.keys(tools)).not.toContain('present_outside_contact')
