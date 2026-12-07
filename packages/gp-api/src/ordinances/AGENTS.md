@@ -68,9 +68,16 @@ run keeps its output on the `AgentRun` row and publishes nothing to S3
   reads the TOC from S3 when the record has coordinates and from
   `AgentRun.artifact` otherwise, so the chat tool's TOC read still serves a
   record written before the retirement.
-- **The gates read `AgentRun`.** `onElectedOfficeCreated` also treats a persisted
-  `OrdinanceCodeRecord` as completion, including a not-found result or a record
-  with no native run. Only the scheduled refresh uses the record's age.
+- **Only native runs count as in flight.** `onElectedOfficeCreated` also treats a
+  persisted `OrdinanceCodeRecord` as completion, including a not-found result
+  or a record with no native run. Only the scheduled refresh uses the
+  record's age.
+- **Refresh eligibility counts terminal PMF sourcing attempts.** A failed
+  `find_existing_ordinances` run backs off for two days from its terminal
+  `updatedAt`. A completion counts as an attempt even when the never-regress
+  check did not advance the record; it shares the 60-day/14-day windows with
+  native completions. **Final `experiment_run` drop prerequisite:** carry
+  forward or wait out unexpired legacy cooldowns before removing this read.
 - **The agent is the instruction with our runtime.** Input in the first
   message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
   `submitOutput` instead of the output file, no workspace. The access kit cannot
