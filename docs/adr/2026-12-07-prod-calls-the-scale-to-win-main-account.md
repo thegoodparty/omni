@@ -3,7 +3,7 @@ title: Prod calls the Scale to Win main account; dev keeps the sandbox
 status: active
 decided_by: [tomer-tgp]
 date: 2026-12-07
-code: ['#PRNUM']
+code: ['#4326']
 scope:
   - packages/gp-api/src/shared/util/appEnvironment.util.ts
   - packages/gp-api/deploy/index.ts
