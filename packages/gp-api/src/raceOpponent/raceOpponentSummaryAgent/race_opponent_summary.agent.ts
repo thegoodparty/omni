@@ -16,7 +16,10 @@ export const raceOpponentSummaryAgent = defineAgent({
   model: 'claude-sonnet-4-6',
   prompt: RACE_OPPONENT_SUMMARY_PROMPT,
   tools: {},
-  // Resolve persistence lazily to avoid a cycle through the registry.
+  // The summary's own persist, shared with the PMF Engine's result consumer: it
+  // replaces the campaign's summary and field-analysis rows and chains the
+  // actions run. Resolved lazily for the same import cycle the collection agent
+  // avoids that way.
   onArtifact: async (output, run, context) => {
     const { RaceOpponentPersistService } =
       await import('../services/raceOpponentPersist.service.js')

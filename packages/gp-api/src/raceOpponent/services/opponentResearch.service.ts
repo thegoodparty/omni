@@ -41,8 +41,13 @@ type CandidatePlatform = NonNullable<
   OpponentResearchInput['candidate_platform']
 >
 
-// The candidate's platform can be ~30 KB. It is framing context for
-// contrasts, so trim it to keep the rest of the run input within budget.
+// The PMF Engine rejects dispatch params over 6000 bytes (it serializes them the
+// wider, spaced way Python json.dumps does). candidate_platform is candidate-
+// authored free text — why/background/issues each cap at 10k chars, ~30k total,
+// well over the limit on their own — but it is context-only (the agent frames
+// contrasts from it and never researches the candidate), so trim it to fit.
+// Budget against compact JSON.stringify under 6000 so the agent's wider spacing
+// still fits.
 const MAX_PARAMS_BYTES = 5000
 
 // Descending relevance to opponent contrasts: issues (what the candidate runs

@@ -18,8 +18,13 @@ export const raceOpponentCollectionAgent = defineAgent({
   model: 'claude-sonnet-4-6',
   prompt: RACE_OPPONENT_COLLECTION_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
-  // Resolve persistence lazily: RaceOpponentService imports the registry,
-  // which imports this definition.
+  // The collection's own persist, shared with the PMF Engine's result consumer:
+  // it replaces the campaign's collected rows and chains the summary run, so a
+  // gp-api run lands where the page already reads it.
+  //
+  // Resolved lazily, not imported: this module is imported by the agents
+  // registry, and the persist service imports the registry through
+  // RaceOpponentService, so a static import back would close a cycle.
   onArtifact: async (output, run, context) => {
     const { RaceOpponentPersistService } =
       await import('../services/raceOpponentPersist.service.js')

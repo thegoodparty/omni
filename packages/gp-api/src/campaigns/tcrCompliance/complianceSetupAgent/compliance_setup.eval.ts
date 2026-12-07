@@ -7,7 +7,7 @@ import { z } from 'zod'
 
 // compliance_setup buys a domain, publishes a candidate site and submits a
 // 10DLC registration, so it is judged on the state it leaves behind rather
-// than on how the artifact is worded. Both arms run the real agent on
+// than on how either engine words an artifact. Both arms run the real agent on
 // their own deploy against that deploy's vendor mocks: the Vercel registrar,
 // Route53 availability and the Peerly 10DLC API all answer from the mock, so a
 // purchase costs nothing and a submission is inspectable. Every case starts
@@ -18,9 +18,11 @@ import { z } from 'zod'
 // VENDOR_MODE=mock, and a live-mode deploy is a deliberate rollback that the
 // environment owns, not a case.
 //
-// The current output contains `{ outcome, reason }`; archived results encode
-// the outcome as a stage, blockers and `next_action`. Grade the normalized
-// outcome, product state and vendor side effects.
+// The two engines do not share an artifact shape — gp-api returns
+// `{ outcome, reason }`, the PMF Engine returns a stage, blockers and a
+// `next_action` — so `ArtifactSchema` reads either and `outcomeOf` normalizes
+// it. The graded text is the normalized outcome plus the product state and the
+// vendor side effects, all of which a reader can check on both arms.
 //
 // Every seed keeps the record off the paths that reach a person. The CV
 // pre-submission gate is bypassed with the staff override before the campaign
@@ -124,7 +126,9 @@ const DomainCandidatesSchema = z.object({
 
 const VerifyLiveSchema = z.object({ verified: z.boolean() })
 
-// Grade outcomes rather than the narrative attached to an archived artifact.
+// The fields this suite reads from either engine's artifact. Everything else a
+// PMF artifact carries is narrative, and a difference in narrative is not a
+// difference in behavior.
 const ArtifactSchema = z.object({
   outcome: z.string().optional(),
   reason: z.string().optional(),
@@ -156,8 +160,9 @@ type Snapshot = {
   sideEffects: VendorSideEffects
 }
 
-// Archived artifacts encode the decision in stage, next_action and the first
-// blocker. A failed stage always includes the blocker that explains it.
+// gp-api names the run's decision outright; the PMF Engine's stage, next_action
+// and first blocker carry the same three outcomes. A failed stage is only ever
+// written alongside the blocker that explains it.
 const outcomeOf = (artifact: Artifact): NormalizedOutcome => {
   if (artifact.outcome === 'submitted') {
     return { outcome: 'submitted', reason: null }
@@ -408,8 +413,13 @@ export default definePairwiseAgentEvalSuite<ComplianceEvalInput>(AGENT, {
       )
     }
 
-    // Use the run route’s snake_case input. The case reads the generated
-    // filing ID from the product after setup.
+    // The published manifest's snake_case shape, which is what the judge's run
+    // route accepts on either engine. Two fields are the route's to derive and
+    // are deliberately absent here: `clerk_user_id`, which the broker mints its
+    // actor token against and which gp-api's own input does not take, and PMF's
+    // `trigger`, which gp-api's strict input would reject as an unknown key.
+    // `tcr_compliance_id` is the opposite case: gp-api's input requires it and
+    // the manifest does not declare it, so it is read from the product here.
     const run = await ctx.runAgent(AGENT, {
       organization_slug: ctx.org.slug,
       campaign_id: campaign.id,

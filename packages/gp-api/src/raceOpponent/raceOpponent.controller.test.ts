@@ -381,8 +381,10 @@ describe('POST /v1/campaigns/mine/race-opponent/collect', () => {
     expect(result.status).toBe(404)
   })
 
-  // A missing AgentRun lookup settles discovery to idle too early and
-  // stops the UI polling before it can start collection.
+  // Discovery is opposition_research, which now always runs on gp-api's agents,
+  // so its run is an AgentRun. A status reader left on the PMF Engine's table
+  // finds no run and settles the page to idle mid-run, so the page stops
+  // polling and never auto-fires collection.
   it('reads the discovery run from AgentRun, not the PMF table', async () => {
     const campaign = await seedCampaign({
       slug: SLUG,

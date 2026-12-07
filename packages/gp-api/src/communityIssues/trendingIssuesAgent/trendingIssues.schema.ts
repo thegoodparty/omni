@@ -102,7 +102,8 @@ export const TrendingIssuesOutputSchema = z.strictObject({
 })
 export type TrendingIssuesOutput = z.infer<typeof TrendingIssuesOutputSchema>
 
-// Add server-owned metadata before ingestion into the organization's feed.
+// The artifact the PMF Engine's run publishes, so the ingest path and the
+// judge read one shape from either engine.
 export const trendingIssuesArtifact = (
   output: TrendingIssuesOutput,
   run: { runId: string; organizationSlug: string },

@@ -149,8 +149,10 @@ export const EVENTS = {
     // the nudge email off it. Replaces the ClickUp reminder automation.
     SendReminderTriggered: 'Campaign Plan - Send Reminder Triggered',
   },
-  // The two campaign plan sections generate independently. The frontend
-  // tracks its own views under `Dashboard - Campaign Plan:`.
+  // Server-side generation for the V2 onboarding campaign plan. The strategic
+  // landscape (CAP/PMF engine) fans out into two independent agent jobs, so it
+  // gets four events. The webapp's view of these is tracked separately under
+  // `Dashboard - Campaign Plan:` in gp-webapp.
   CampaignPlanV2: {
     MediaGenerationStarted: 'Campaign Plan V2 - Media Generation Started',
     MediaGenerationCompleted: 'Campaign Plan V2 - Media Generation Completed',

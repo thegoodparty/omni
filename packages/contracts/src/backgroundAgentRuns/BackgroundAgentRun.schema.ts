@@ -6,7 +6,9 @@ import {
 import { zCoerceDate } from '../shared/Date.schema'
 import { PaginationOptionsSchema } from '../shared/Pagination.schema'
 
-// The staff detail view exposes one conversation per background run.
+// The background agents of `src/agents` in gp-api: one conversation per run,
+// no stages. The PMF Engine's `ExperimentRun` is the other, older admin
+// surface (`agentRuns/AgentRun.schema.ts`); the two share no columns.
 export {
   AGENT_MESSAGE_ROLE_VALUES,
   AgentMessageRoleSchema,

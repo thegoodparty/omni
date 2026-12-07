@@ -608,7 +608,8 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     ).toHaveLength(2)
   })
 
-  // Attribute the completion event to the run that actually produced it.
+  // The mirror of the PMF Engine case: gp-api's agent wrote this section, so its
+  // completion is gp-api's even if the switch flips off before the event fires.
   it('labels the completion gp-api even with the switch already off', async () => {
     const campaign = await seedCampaign()
     const plan = await seedPlan(campaign.id, {

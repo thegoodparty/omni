@@ -233,9 +233,8 @@ without the payload. Chat SSE and chat history still use receipts.
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the job to `agentRunCompat`. The `agentRun` worker still
-  drains previously enqueued jobs. The queues cap concurrent runs at 50 and 10,
-  respectively, both per task and fleet-wide.
+  row, then sends the job to `agentRunCompat`, capped at 50 concurrent runs
+  both per task and fleet-wide.
 - The worker loads the run's messages and calls the loop (120-minute
   attempts, five attempts). Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,

@@ -31,7 +31,9 @@ export type RaceOpponentCollectionInput = z.infer<
   typeof RaceOpponentCollectionInputSchema
 >
 
-// The persister takes content and source URLs directly from this shape.
+// The original output contract, unchanged: `race_opponent.content` and
+// `race_opponent.source_url` are written from it, so a gp-api run publishes the
+// artifact the PMF Engine does.
 export const RaceOpponentCollectionItemSchema = z.strictObject({
   opponent_name: z.string().min(1),
   source_type: z.enum(['ballotpedia', 'opponent_website']),

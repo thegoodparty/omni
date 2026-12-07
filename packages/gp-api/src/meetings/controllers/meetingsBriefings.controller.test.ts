@@ -381,8 +381,9 @@ describe('GET /v1/meetings', () => {
     vi.unstubAllEnvs()
   })
 
-  // A backfilled schedule must be readable from its product row without
-  // fetching the S3 artifact again.
+  // A schedule that only ever ran on the PMF Engine has its artifact in S3 and
+  // nothing on the run row, so the product row is the only place a reader can
+  // find it. This is the backfilled state.
   it('serves a schedule that only ever ran on the PMF Engine', async () => {
     const orgSlug = 'eo-pmf-only-schedule'
     const office = await seedElectedOffice(orgSlug)

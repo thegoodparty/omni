@@ -86,12 +86,10 @@ its exact run ID. The persister uses that binding to reject an older run's
 results, and the terminal-run trigger clears the matching lease. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
-strict passes dispatch the same way (see below). After the drain check, the
-strict deploy backfill snapshots archived discovery and collection in
-`RaceOpponentRetiredOutcome` and marks queued or running research still bound
-to archived runs as failed. A completed empty collection stays completed even
-on ordinary `collect`, and a
-failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
+strict passes dispatch the same way (see below). Historical discovery and
+collection outcomes live in `RaceOpponentRetiredOutcome`. A completed empty
+collection stays completed even on ordinary `collect`, and a failed or
+abandoned run stays retryable without an archive read. A newer
 native collection wins by dispatch time. For a completed retired collection,
 `get` waits only for a queued or running native summary dispatched after the
 collection started and no earlier than its collected rows. An empty result does
@@ -105,7 +103,7 @@ Manual entry can still start a collection and add names while Campaign Plan
 opposition research is claimed. It does not stamp `oppositionPersistedAt` while
 the plan has that claim, since the dispatcher still needs to bind its run.
 
-The deploy backfill's `ExperimentRun` reads and the rollout SQL guards that
+The deploy backfill's `ExperimentRun` reads and the SQL guards that
 consult that table are final-drop dependencies. The retired outcome snapshot
 is product data; the runtime reader does not need the archive.
 
@@ -122,7 +120,7 @@ run without touching prior rows — while a validly-empty `actions: []` clears
 them and stays completed). `get()` serves the cards as `standoutActions`,
 ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
 Replacement transactions set `app.compat_dispatch` locally so they can clean
-up rows the rollout's delete guard protects from older writers.
+up rows protected by the schema's delete guard.
 
 The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 `raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary

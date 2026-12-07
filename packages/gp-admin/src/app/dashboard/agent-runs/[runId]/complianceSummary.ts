@@ -1,6 +1,10 @@
-// The artifact is opaque to the API. Staff history accepts archived staged
-// artifacts and current `{ outcome, reason }` results. Fields can be absent
-// while a run is incomplete or has failed partway through.
+// The artifact is opaque to gp-api (typed `Record<string, unknown>`); the known
+// compliance_setup fields are interpreted here. Every field is optional because
+// a RUNNING or partially-failed run may not have written it yet.
+//
+// Two shapes reach this: the PMF Engine's staged artifact (`stage`, `domain`,
+// `tcr_submission`, `blockers_encountered`) and the gp-api engine's
+// `{ outcome: 'submitted' | 'wait' | 'blocked', reason? }`.
 
 export const COMPLIANCE_SETUP_EXPERIMENT = 'compliance_setup'
 

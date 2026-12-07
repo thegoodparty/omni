@@ -152,8 +152,9 @@ export class CommunityIssueSeedService extends createPrismaBase(
       // the two is a row carrying the exact pair it wrote before the fix below
       // — bucket "seed", key "seed" — which is an
       // unambiguous signature rather than a heuristic. No writer in the repo
-      // can produce that pair now: new agent briefings store their artifact
-      // inline, and the seeds use SEED_BUCKET and a prefixed key. "seed" is also a real bucket owned by someone else in
+      // can produce that pair now: the agent path copies the bucket the broker
+      // reports (gp-agent-artifacts-*), and both seeds write SEED_BUCKET under
+      // a prefixed key. "seed" is also a real bucket owned by someone else in
       // ap-south-1, so no run of ours could ever have published there. A row
       // matching it is therefore broken, and broken by this code.
       //

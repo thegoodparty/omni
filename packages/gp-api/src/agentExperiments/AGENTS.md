@@ -20,9 +20,12 @@ for new runs.
 - Meetings, community issues and ordinance sourcing still read linked failure,
   signup completion and cooldown evidence, respectively. Their module docs
   define what must survive once those reads are removed.
-- The [strict deploy backfill](../../deploy/AGENTS.md#deploy-backfills) checks
-  the legacy run drain and finalizes product evidence while the compatibility
-  image is still serving.
+
+The [backfill code](../deployBackfills/runDeployBackfills.ts) still depends on
+the archive; remove that dependency before dropping the table. Staff history
+and some product rows still point to artifacts in S3, so dropping the table
+does not make those objects disposable. New uploads such as agenda packets
+use a separate S3 input store.
 
 ## Before dropping the archive
 

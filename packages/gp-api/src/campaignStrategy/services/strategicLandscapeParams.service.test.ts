@@ -218,11 +218,14 @@ describe('StrategicLandscapeParamsService', () => {
   })
 
   describe('oversized primary roster', () => {
-    // Assert the service's budget, which includes headroom for whitespace.
+    // The service's internal compact-bytes invariant. It budgets below the PMF
+    // Engine's raw 6000-byte cap so the agent's spaced (json.dumps) serialization
+    // still fits; asserting against the raw 6000 would be tautological.
     const PARAMS_CAP = 5000
 
-    // Model a large filed primary. Index 7 is the candidate; some others
-    // are incumbents.
+    // A filed primary roster large enough that the serialized params exceed the
+    // PMF Engine's param-size cap (the 47- and 60-candidate primaries seen in
+    // prod). Index 7 is the user; a few are incumbents.
     const bigPrimary = (n: number) => ({
       candidate_count: n,
       candidates: Array.from({ length: n }, (_, i) => ({

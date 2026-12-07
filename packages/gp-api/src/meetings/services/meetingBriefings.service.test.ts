@@ -77,7 +77,9 @@ const mockResolveServeContext = (
 }
 
 /**
- * Seed the schedule product row together with its archived run and artifact.
+ * Seed an office's schedule: the product row the readers serve from, plus a
+ * completed meeting_schedule ExperimentRun whose S3 artifact the PMF
+ * completion path ingests.
  *
  * Defaults: FREQ=DAILY with time 23:59 in America/Chicago — guarantees
  * the schedule projects a meeting inside any reasonable test window so

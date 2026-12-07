@@ -230,7 +230,7 @@ export type DeployBackfillLock = {
 /**
  * Runs backfills that cannot run during migration. The marker is written only
  * after the work it names completes, under the deploy advisory lock.
- * A staged marker proves cutover only once its image is serving.
+ * A staged marker only proves PMF cutover once its image is serving.
  */
 export const runDeployBackfills = async ({
   prisma,

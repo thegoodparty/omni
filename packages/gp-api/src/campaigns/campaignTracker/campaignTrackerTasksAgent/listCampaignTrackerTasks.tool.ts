@@ -5,8 +5,14 @@ import { CampaignTrackerTasksService } from '../services/campaignTrackerTasks.se
 
 const listCampaignTrackerTasksInput = z.object({})
 
-// Derive the campaign from the run’s organization, not model input. The
-// route’s response schema keeps bookkeeping such as sourceRunId internal.
+// The run's own campaign's tracker tasks, exactly as the PMF Engine's
+// GET_v1_campaigns_tracker_tasks MCP tool reads them (the GET
+// /v1/campaigns/tracker-tasks response): every row, static and dynamic, open
+// and completed. The campaign comes from the run's organization, never from
+// the model, and the rows are projected through the endpoint's response schema
+// so both readers hand out the same payload — the run's bookkeeping columns,
+// such as the `sourceRunId` that makes a replayed append a no-op, stay inside
+// the service.
 export const listCampaignTrackerTasks = defineTool({
   description:
     "List the candidate's current campaign tracker tasks, each with its " +

@@ -38,7 +38,9 @@ const raceContext = {
 const bytesOf = (out: unknown) => Buffer.byteLength(JSON.stringify(out))
 
 describe('OpponentResearchService.buildParams', () => {
-  // Assert the compact byte budget, including the serialization headroom.
+  // The service's internal compact-bytes invariant. It budgets below the PMF
+  // Engine's raw 6000-byte cap so the agent's spaced (json.dumps) serialization
+  // still fits; asserting against the raw 6000 would be tautological.
   const PARAMS_CAP = 5000
 
   let service: OpponentResearchService

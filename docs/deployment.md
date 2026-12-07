@@ -280,17 +280,6 @@ The stages:
    the source of truth for "what is in prod" and is what the daily release summary
    (`post_release_summary.py`) reads.
 
-Ship the compatibility release through dev and prod before replacing it with
-the runtime release. The [strict deploy backfill](../packages/gp-api/deploy/AGENTS.md#deploy-backfills)
-requires a `:compat` marker for the compatibility image's exact serving SHA.
-It repeats the legacy run drain and final reconciliation on every attempt,
-including after a failed rollout or a rollback to the compatibility image.
-An incoming marker alone does not prove
-cutover. Only a `:strict` marker for the verified serving SHA lets subsequent
-releases skip the drain and artifact backfills; they still run migrations and
-record an incoming marker. Unsuffixed, permissive, and unrelated markers do
-not qualify.
-
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
 under a 10-minute timeout, and it writes the service's new spec *before* it
