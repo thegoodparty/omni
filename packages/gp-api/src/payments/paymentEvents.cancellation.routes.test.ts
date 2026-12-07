@@ -133,7 +133,10 @@ let campaignSeq = 0
 // A Pro campaign in the state a completed Pro checkout leaves behind:
 // `isPro` set and `details.subscriptionId` pointing at the live subscription,
 // which is the only mapping from a subscription back to an account.
-const seedProCampaign = async (subscriptionId: string) => {
+const seedProCampaign = async (
+  subscriptionId: string,
+  details: Record<string, unknown> = {},
+) => {
   campaignSeq += 1
   const slug = `pro-cancellation-${campaignSeq}`
   await service.prisma.organization.create({
@@ -150,6 +153,7 @@ const seedProCampaign = async (subscriptionId: string) => {
       details: {
         electionDate: format(addDays(new Date(), 30), 'yyyy-MM-dd'),
         subscriptionId,
+        ...details,
       },
     },
   })
@@ -282,6 +286,37 @@ describe('POST /v1/payments/events — customer.subscription.deleted', () => {
       planEndedAt: null,
     })
     expect(updated.details.subscriptionId).toBeNull()
+  })
+
+  // The portal books `cancel_at` on the row first (the `updated` event below),
+  // then support ends the subscription early with a refund. The date describes a
+  // subscription that no longer exists, and it re-surfaces as a pending
+  // cancellation on the account page the moment the campaign holds Pro again —
+  // which is what the one-time plan bought after a support cancellation does.
+  // `subscriptionCanceledAt` stays: it is what marks the campaign as having
+  // been Pro once.
+  it('clears the scheduled cancel date along with the subscription pointer', async () => {
+    const cancelAt = nowInSeconds() + 60 * 60 * 24 * 20
+    const campaign = await seedProCampaign(CANCELLATION_REQUESTED_SUB, {
+      subscriptionCancelAt: cancelAt,
+    })
+    spyOnSlack()
+
+    const res = await deliverStripeEvent(
+      subscriptionEvent({
+        type: WebhookEventType.CustomerSubscriptionDeleted,
+        subscriptionId: CANCELLATION_REQUESTED_SUB,
+        customerId: CANCELLATION_REQUESTED_CUSTOMER,
+        status: 'canceled',
+        cancellationReason: 'cancellation_requested',
+        canceledAt: nowInSeconds(),
+      }),
+    )
+
+    expect(res.status).toBe(200)
+    const updated = await readCampaign(campaign.id)
+    expect(updated.details.subscriptionCancelAt).toBeNull()
+    expect(updated.details.subscriptionCanceledAt).toEqual(expect.any(Number))
   })
 
   it('zeroes the outreach credit balance when the subscription ends', async () => {
