@@ -201,7 +201,10 @@ stays green whatever the verdict.
    verdict (BETTER, NO DIFFERENCE FOUND, CAN'T JUDGE, VOID, WORSE or judge
    crashed) goes in the job summary and one upserted PR comment, with the suites
    skipped and why, each arm's commits, and each suite's count of possible
-   regressions. A PR that reaches no suite, or that
+   regressions. When pairs went unjudged, the comment says how many because
+   this PR's preview failed to answer, how many because dev failed to answer,
+   and how many the judge failed to grade, so a finding about the PR reads
+   apart from a judge failure. Those counts never change the verdict. A PR that reaches no suite, or that
    is the case scout's own (only `*.eval.ts` files, authored by its bot), writes
    "No suite reached" to the summary and stops. The comment links the
    `guard-results` artifact when the reporter wrote one.
@@ -328,7 +331,7 @@ The verdict table is a summary: it shortens each confirmed change's evidence to 
 gh run download <run> -n guard-results
 ```
 
-The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, plus the not-judged attempts. It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
+The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, plus the not-judged attempts and `notJudgedBy`, their count by side (`base`, `candidate`, `grader`, and `notRun` for attempts a stop never ran). It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
 
 ## Read the results
 
@@ -350,7 +353,7 @@ A change must be observable in the outputs, not a preference about presentation.
 
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after any retries. A judged tie is not a missing judgment. Read **Not judged attempts** for the case, attempt, side, run IDs and error. Fix the cause and run again.
+**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after its retries. A grading call whose answer does not parse, leaves out a criterion or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's own `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged tie is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer, the pairs the judge failed to grade, and the attempts a stop never ran: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. Fix the cause and run again.
 
 A first pass that judges no pairs, or a grader whose provider refuses its
 credentials, stops the invocation before it schedules more work. The

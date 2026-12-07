@@ -80,3 +80,65 @@ describe('the guard reads the stop reason from the verdicts file', () => {
     expect(resolveGuardVerdict(['a'], parseRows(legacy)).outcome).toBe('BETTER')
   })
 })
+
+describe('the guard reads why pairs went unjudged', () => {
+  const unjudged = (notJudgedBy: object) =>
+    JSON.stringify([
+      {
+        suite: 'a',
+        label: "CAN'T JUDGE",
+        arms: { base: [SHA_A], candidate: [SHA_B] },
+        possible: 0,
+        notJudgedBy,
+      },
+    ])
+
+  it('says the preview failed to answer, apart from the judge', () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      parseRows(unjudged({ base: 0, candidate: 2, grader: 0, notRun: 0 })),
+    )
+    expect(verdict.outcome).toBe("CAN'T JUDGE")
+    expect(verdict.note.split('\n')[0]).toBe(
+      "CAN'T JUDGE: not every pair the suite needed was judged. This PR's preview failed to answer 2 attempts.",
+    )
+    expect(verdict.note).toContain(
+      "Not judged: this PR's preview failed to answer 2 attempts.",
+    )
+    expect(verdict.note).not.toContain('the judge failed')
+  })
+
+  it('says the judge failed to grade, apart from the arms', () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      parseRows(unjudged({ base: 1, candidate: 0, grader: 1, notRun: 3 })),
+    )
+    expect(verdict.outcome).toBe("CAN'T JUDGE")
+    expect(verdict.note.split('\n')[0]).toBe(
+      "CAN'T JUDGE: not every pair the suite needed was judged. Dev (the base) failed to answer 1 attempt; the judge failed to grade 1 pair after retries; 3 attempts never ran because the run stopped.",
+    )
+    expect(verdict.note).not.toContain('preview failed')
+  })
+
+  it('changes no outcome', () => {
+    const rows = parseRows(
+      JSON.stringify([
+        {
+          suite: 'a',
+          label: 'VOID',
+          arms: { base: [SHA_A], candidate: [SHA_B] },
+          possible: 0,
+          notJudgedBy: { base: 0, candidate: 0, grader: 4, notRun: 0 },
+        },
+      ]),
+    )
+    const verdict = resolveGuardVerdict(['a'], rows)
+    expect(verdict.outcome).toBe('VOID')
+    expect(verdict.note.split('\n')[0]).toBe(
+      'VOID: an arm changed under this suite while it ran, so nothing was compared.',
+    )
+    expect(verdict.note).toContain(
+      'Not judged: the judge failed to grade 4 pairs after retries.',
+    )
+  })
+})

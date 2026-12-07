@@ -441,7 +441,12 @@ export const registerPairwiseSuite = <Input>(
           // report and in the suite's coverage, and then stops the run. Nothing
           // was compared, and no later case can improve on that answer.
           if (first.length === 0 && suiteStopped() === undefined)
-            stopRun(noPairsStop(theCase.id))
+            stopRun(
+              noPairsStop(
+                theCase.id,
+                missed.map(({ side }) => side),
+              ),
+            )
           const stopped = suiteStopped()
           if (stopped !== undefined) {
             const message = stopMessage(suite.name, stopped)

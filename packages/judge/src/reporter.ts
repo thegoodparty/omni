@@ -105,6 +105,38 @@ const recheckWords = ({ recheck }: CaseTally): string => {
   }
 }
 
+// Why a suite's pairs went unjudged, by side. A base or candidate that did not
+// answer is about that build; a grader that could not grade, after its
+// retries, is about the judge. Kept apart so a reader can tell a finding from
+// a judge failure without reading every row of the not-judged table.
+export type NotJudgedBy = {
+  // Attempts on which that arm produced no usable output.
+  base: number
+  candidate: number
+  // Attempts both arms answered that the grader could not grade.
+  grader: number
+  // Attempts never run because the invocation stopped.
+  notRun: number
+}
+
+export const countNotJudged = (
+  attempts: readonly NotJudgedAttempt[],
+  notJudged: number,
+): NotJudgedBy => {
+  const pairs = (side?: NotJudgedAttempt['side']) =>
+    new Set(
+      attempts
+        .filter((attempt) => side === undefined || attempt.side === side)
+        .map(({ caseId, attempt }) => JSON.stringify([caseId, attempt])),
+    ).size
+  return {
+    base: pairs('base'),
+    candidate: pairs('candidate'),
+    grader: pairs('grader'),
+    notRun: Math.max(0, notJudged - pairs()),
+  }
+}
+
 export const renderPairwiseVerdicts = (
   modules: ReadonlyArray<TestModule>,
 ): string => {
@@ -115,6 +147,7 @@ export const renderPairwiseVerdicts = (
   const notJudgedRows: string[] = []
   const armRows: string[] = []
   const stopRows: string[] = []
+  const causeRows: string[] = []
   let anyVoid = false
   for (const module of modules) {
     for (const suite of module.children.allSuites()) {
@@ -139,8 +172,8 @@ export const renderPairwiseVerdicts = (
             ].join(' | '),
           )
       }
+      let attempts: NotJudgedAttempt[] = []
       if (pairwiseNotJudged) {
-        let attempts: NotJudgedAttempt[] = []
         try {
           attempts = JSON.parse(pairwiseNotJudged.message)
         } catch (error) {
@@ -169,6 +202,18 @@ export const renderPairwiseVerdicts = (
       if (!pairwiseVerdict) continue
       const verdict = JSON.parse(pairwiseVerdict.message) as SuiteVerdict
       const { confirmed, cases, judged, notJudged } = verdict
+      if (notJudged > 0) {
+        const by = countNotJudged(attempts, notJudged)
+        causeRows.push(
+          [
+            escapeCell(suite.fullName),
+            by.base,
+            by.candidate,
+            by.grader,
+            by.notRun,
+          ].join(' | '),
+        )
+      }
       const possible = verdict.possible ?? []
       const label = pairwiseVoid ? VOID_LABEL : verdict.label
       if (pairwiseVoid) anyVoid = true
@@ -281,6 +326,18 @@ export const renderPairwiseVerdicts = (
           '',
         ]
       : []),
+    ...(causeRows.length
+      ? [
+          '### Why pairs were not judged',
+          '',
+          'A base or candidate that failed to answer is about that build: on a PR, the candidate is its preview and the base is dev. A grader that failed to grade, after its retries, is about the judge and says nothing about either build. Each error is in **Not judged attempts**.',
+          '',
+          '| Suite | Base failed to answer | Candidate failed to answer | Judge failed to grade | Not run (stopped) |',
+          '| --- | ---: | ---: | ---: | ---: |',
+          ...causeRows.sort().map((row) => `| ${row} |`),
+          '',
+        ]
+      : []),
     '### Arm versions',
     '',
     'The commit each arm served, in the order seen.',
@@ -381,6 +438,7 @@ export type PairwiseSuiteResult = {
   verdict: SuiteVerdict
   cases: PairwiseCaseResult[]
   notJudged: NotJudgedAttempt[]
+  notJudgedBy: NotJudgedBy
 }
 
 // An annotation is JSON this reporter writes, but a run can hand it one it
@@ -452,6 +510,10 @@ export const collectPairwiseResults = (
         | SuiteVerdict
         | undefined
       if (!verdict) continue
+      const notJudged =
+        ((pairwiseNotJudged
+          ? parseJson(pairwiseNotJudged.message)
+          : undefined) as NotJudgedAttempt[] | undefined) ?? []
       results.push({
         suite: suite.fullName,
         label: pairwiseVoid ? VOID_LABEL : verdict.label,
@@ -461,10 +523,8 @@ export const collectPairwiseResults = (
           case: test.name,
           attempts: readAttempts(test),
         })),
-        notJudged:
-          ((pairwiseNotJudged
-            ? parseJson(pairwiseNotJudged.message)
-            : undefined) as NotJudgedAttempt[] | undefined) ?? [],
+        notJudged,
+        notJudgedBy: countNotJudged(notJudged, verdict.notJudged),
       })
     }
   return results.sort((left, right) => left.suite.localeCompare(right.suite))
@@ -581,16 +641,23 @@ export default class PairwiseReporter implements Reporter {
       // The guard reads only the label, the arm commits and how many possible
       // regressions to mention; nothing about the evidence belongs in a file
       // whose one consumer is a switch.
-      const verdicts = results.map(({ suite, label, arms, verdict }) => ({
-        suite,
-        label,
-        arms,
-        possible: verdict.possible?.length ?? 0,
-        // Why the invocation stopped, when it did. The guard names it in the
-        // PR comment, so a reader does not have to open the run to learn which
-        // side failed.
-        ...(verdict.stopped === undefined ? {} : { stopped: verdict.stopped }),
-      }))
+      const verdicts = results.map(
+        ({ suite, label, arms, verdict, notJudgedBy }) => ({
+          suite,
+          label,
+          arms,
+          possible: verdict.possible?.length ?? 0,
+          // Which side left pairs unjudged, so the guard can say whether a build
+          // failed to answer or the judge failed to grade.
+          notJudgedBy,
+          // Why the invocation stopped, when it did. The guard names it in the
+          // PR comment, so a reader does not have to open the run to learn which
+          // side failed.
+          ...(verdict.stopped === undefined
+            ? {}
+            : { stopped: verdict.stopped }),
+        }),
+      )
       writeFileSync(verdictsFile, JSON.stringify(verdicts))
     }
     const resultsFile = process.env.JUDGE_RESULTS_FILE
