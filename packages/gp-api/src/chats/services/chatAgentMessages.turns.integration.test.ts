@@ -1,4 +1,4 @@
-import { createAnthropic } from '@ai-sdk/anthropic'
+import axios from 'axios'
 import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { simulateReadableStream } from 'ai'
@@ -6,8 +6,11 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentMessageRole,
+  AnnotationKind,
+  AnnotationResourceType,
   ChatMessageSegmentKind,
   ChatScope,
+  PrioritySource,
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
 import { LlmService } from '@/llm/services/llm.service'
@@ -24,13 +27,9 @@ type ScriptCall = {
   id: string
   name: string
   input: Record<string, unknown>
-  providerExecuted?: boolean
 }
 
-// One model step as Anthropic streams it. A web search's result arrives at
-// the start of the step after its call, as it does from the real API.
 type ScriptStep = {
-  providerResults?: string[]
   text?: string
   calls?: ScriptCall[]
   failMidStream?: boolean
@@ -44,23 +43,6 @@ const scriptedModel = (script: ScriptStep[], prompts: unknown[]) => {
       const s = script[step] ?? {}
       step += 1
       const chunks: unknown[] = [{ type: 'stream-start', warnings: [] }]
-      for (const id of s.providerResults ?? []) {
-        chunks.push({
-          type: 'tool-result',
-          toolCallId: id,
-          toolName: 'web_search',
-          result: [
-            {
-              type: 'web_search_result',
-              url: 'https://example.gov/agenda',
-              title: 'Council agenda',
-              pageAge: null,
-              encryptedContent: 'enc',
-            },
-          ],
-          providerExecuted: true,
-        })
-      }
       if (s.text !== undefined) {
         chunks.push({ type: 'text-start', id: `t-${step}` })
         chunks.push({ type: 'text-delta', id: `t-${step}`, delta: s.text })
@@ -75,7 +57,6 @@ const scriptedModel = (script: ScriptStep[], prompts: unknown[]) => {
           toolCallId: call.id,
           toolName: call.name,
           input: JSON.stringify(call.input),
-          ...(call.providerExecuted && { providerExecuted: true }),
         })
       }
       chunks.push({
@@ -105,6 +86,8 @@ type ProviderSlot = { anthropicProvider: unknown }
 
 describe('chat turns stored on AgentMessage from the real model loop', () => {
   let headers: { headers: Record<string, string> }
+  let organizationSlug: string
+  let electedOfficeId: string
   let originalProvider: unknown
 
   beforeEach(async () => {
@@ -112,9 +95,11 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     await service.prisma.organization.create({
       data: { slug, ownerId: service.user.id, customPositionName: 'Mayor' },
     })
-    await service.prisma.electedOffice.create({
+    const office = await service.prisma.electedOffice.create({
       data: { organizationSlug: slug, userId: service.user.id },
     })
+    organizationSlug = slug
+    electedOfficeId = office.id
     headers = { headers: { 'X-Organization-Slug': slug } }
     originalProvider = (service.app.get(LlmService) as unknown as ProviderSlot)
       .anthropicProvider
@@ -126,28 +111,29 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     ).anthropicProvider = originalProvider
   })
 
-  const send = async (
-    script: ScriptStep[],
-    content: string,
-    sendTo?: { conversationId: string; id: string },
-  ) => {
-    const anthropic = createAnthropic({ apiKey: 'test' })
+  const mockModel = (script: ScriptStep[]) => {
     const prompts: unknown[] = []
     const model = scriptedModel(script, prompts)
     ;(
       service.app.get(LlmService) as unknown as ProviderSlot
-    ).anthropicProvider = {
-      languageModel: () => model,
-      webSearchTool: (spec: { maxUses?: number }) =>
-        anthropic.tools.webSearch_20250305(spec),
-    }
+    ).anthropicProvider = { languageModel: () => model }
+    return { prompts, model }
+  }
+
+  const send = async (
+    script: ScriptStep[],
+    content: string,
+    sendTo?: { conversationId: string; id?: string },
+    scope: ChatScope = COS,
+  ) => {
+    const { prompts, model } = mockModel(script)
     const conversationId =
       sendTo?.conversationId ??
       ((await service.client.post('/v1/chats', { scope: COS }, headers)).data
         .conversationId as string)
     const sent = await service.client.post(
-      `/v1/chats/${conversationId}/messages?scope=${COS}`,
-      { content, ...(sendTo && { id: sendTo.id }) },
+      `/v1/chats/${conversationId}/messages?scope=${scope}`,
+      { content, ...(sendTo?.id && { id: sendTo.id }) },
       headers,
     )
     expect(sent.status).toBe(HttpStatus.OK)
@@ -156,7 +142,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       orderBy: { index: 'asc' },
     })
     const history = await service.client.get(
-      `/v1/chats/${conversationId}?scope=${COS}`,
+      `/v1/chats/${conversationId}?scope=${scope}`,
       headers,
     )
     return {
@@ -164,6 +150,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       rows,
       history: history.data,
       prompts,
+      model,
       sse: sent.data,
     }
   }
@@ -324,45 +311,420 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     },
   )
 
-  it('stores a web search whose result arrives in the next step', async () => {
-    const { rows, history } = await send(
+  const openSearchConversation = async (scope: ChatScope) => {
+    const userId = service.user.id
+    if (scope === ChatScope.briefing_annotation) {
+      const briefing = await service.prisma.meetingBriefing.create({
+        data: {
+          electedOfficeId,
+          meetingDate: new Date('2026-06-01T00:00:00Z'),
+          meetingTime: '18:00',
+          meetingTimezone: 'America/New_York',
+          artifact: { fixture: 'Example council briefing' },
+        },
+      })
+      const conversation = await service.prisma.chatConversation.create({
+        data: { ownerUserId: userId, organizationSlug, scope },
+      })
+      await service.prisma.annotation.create({
+        data: {
+          authorUserId: userId,
+          kind: AnnotationKind.chat,
+          resourceId: briefing.id,
+          resourceType: AnnotationResourceType.briefing,
+          chatConversationId: conversation.id,
+        },
+      })
+      return conversation.id
+    }
+    if (scope === ChatScope.campaign_assistant) {
+      await service.prisma.campaign.create({
+        data: { userId, organizationSlug, slug: organizationSlug },
+      })
+    }
+    const priority =
+      scope === ChatScope.priority_flow
+        ? await service.prisma.priority.create({
+            data: {
+              electedOfficeId,
+              title: 'Street trees',
+              description: 'Protect street trees',
+              source: PrioritySource.user_stated,
+            },
+          })
+        : null
+    const ordinance =
+      scope === ChatScope.ordinance_flow
+        ? await service.prisma.ordinance.create({
+            data: {
+              electedOfficeId,
+              goalText: 'Protect street trees',
+              seedType: 'new',
+            },
+          })
+        : null
+    const anchor = priority
+      ? {
+          resourceType: 'priority',
+          resourceId: priority.id,
+          url: 'https://goodparty.org/dashboard/priorities',
+          snapshot: { title: priority.title, summary: 'Protect street trees' },
+        }
+      : ordinance
+        ? {
+            resourceType: 'ordinance',
+            resourceId: ordinance.id,
+            url: 'https://goodparty.org/dashboard/ordinances',
+            snapshot: {
+              title: 'Street trees',
+              summary: 'Protect street trees',
+            },
+            step: 'current_law',
+          }
+        : undefined
+    const created = await service.client.post(
+      '/v1/chats',
+      { scope, anchor },
+      headers,
+    )
+    expect(created.status).toBe(HttpStatus.CREATED)
+    return created.data.conversationId as string
+  }
+
+  it.each(Object.values(ChatScope))(
+    'registers only Brave search when configured and grounds results in %s',
+    async (scope) => {
+      vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
+      vi.stubEnv('ANTHROPIC_API_KEY', undefined)
+      const query = 'Example City street tree ordinance'
+      const url = 'https://example.org/ordinance'
+      const isOrdinance = scope === ChatScope.ordinance_flow
+      const name = isOrdinance ? 'brave_search' : 'web_search'
+      const privateText = 'Synthetic confidential contact note: fixture-person'
+      const get = vi
+        .spyOn(axios, 'get')
+        .mockImplementation(async (requestUrl) => {
+          const request = new URL(requestUrl)
+          if (request.hostname === 'api.search.brave.com') {
+            return {
+              status: HttpStatus.OK,
+              data: JSON.stringify({
+                web: {
+                  results: [
+                    {
+                      title: 'Tree ordinance',
+                      url,
+                      description: 'Protects street trees.',
+                    },
+                  ],
+                },
+              }),
+            }
+          }
+          expect(requestUrl).toBe(url)
+          return {
+            status: HttpStatus.OK,
+            headers: { 'content-type': 'text/html' },
+            data: '<p>Section 9 requires a permit before removing a street tree.</p>',
+          }
+        })
+      const conversationId = await openSearchConversation(scope)
+      const answer = `See the [tree ordinance](${url}).`
+      const turn = await send(
+        [
+          {
+            calls: [{ id: 'public-search', name, input: { query, count: 2 } }],
+          },
+          ...(isOrdinance
+            ? [
+                {
+                  calls: [
+                    { id: 'read-source', name: 'fetch_url', input: { url } },
+                  ],
+                },
+              ]
+            : []),
+          { text: answer },
+        ],
+        `Find Example City's street tree ordinance. ${privateText}`,
+        { conversationId },
+        scope,
+      )
+      expect(
+        turn.model.doStreamCalls[0]?.tools?.filter((tool) =>
+          /^(web|brave)_search$/.test(tool.name),
+        ),
+      ).toMatchObject([{ name, type: 'function' }])
+      expect(JSON.stringify(turn.prompts[0])).toContain(
+        'Never include chat transcript',
+      )
+      expect(get).toHaveBeenNthCalledWith(
+        1,
+        `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: '2', extra_snippets: 'true' })}`,
+        expect.objectContaining({
+          headers: {
+            Accept: 'application/json',
+            'X-Subscription-Token': 'fake-brave-key',
+          },
+        }),
+      )
+      expect(JSON.stringify(get.mock.calls)).not.toContain(privateText)
+      expect(JSON.stringify(turn.prompts[1])).toContain(url)
+      if (isOrdinance) {
+        expect(get).toHaveBeenNthCalledWith(2, url, expect.any(Object))
+        expect(JSON.stringify(turn.prompts[2])).toContain(
+          'Section 9 requires a permit',
+        )
+      }
+      expect(turn.sse).toContain('tool_result')
+      expect(turn.sse).toContain(answer)
+      expect(turn.rows.flatMap((row) => partTypes(row.parts))).toContain(
+        'tool-result:public-search',
+      )
+      expect(turn.history.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            content: answer,
+            segments: expect.arrayContaining([
+              expect.objectContaining({
+                toolName: name,
+                toolCallId: 'public-search',
+              }),
+            ]),
+          }),
+        ]),
+      )
+
+      vi.stubEnv('ANTHROPIC_API_KEY', 'fake-anthropic-key')
+      vi.stubEnv('BRAVE_API_KEY', undefined)
+      const followUp = await send(
+        [{ text: 'I cannot run another search.' }],
+        'Can you look for another source?',
+        { conversationId },
+        scope,
+      )
+      expect(
+        followUp.model.doStreamCalls[0]?.tools?.filter((tool) =>
+          /^(web|brave)_search$/.test(tool.name),
+        ),
+      ).toEqual([])
+      expect(JSON.stringify(followUp.prompts[0])).toContain(answer)
+      expect(JSON.stringify(followUp.prompts[0])).not.toMatch(
+        /(web|brave)_search/,
+      )
+      expect(get).toHaveBeenCalledTimes(isOrdinance ? 2 : 1)
+    },
+  )
+
+  it('keeps the web_search request cap within one turn', async () => {
+    vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
+    const get = vi
+      .spyOn(axios, 'get')
+      .mockResolvedValue({ status: HttpStatus.OK, data: '{}' })
+    const turn = await send(
+      [
+        {
+          calls: Array.from({ length: 6 }, (_, index) => ({
+            id: `search-${index}`,
+            name: 'web_search',
+            input: { query: `Example City meeting ${index}` },
+          })),
+        },
+        { text: 'I could not verify all the dates.' },
+      ],
+      'Find the public council meeting dates.',
+    )
+    expect(get).toHaveBeenCalledTimes(5)
+    expect(turn.sse).toContain('search_limit')
+    await send(
       [
         {
           calls: [
-            { id: 'brief-2', name: 'list_briefings', input: {} },
             {
-              id: 'srv-1',
+              id: 'search-next-turn',
               name: 'web_search',
-              input: { query: 'council agenda' },
-              providerExecuted: true,
+              input: { query: 'Example City meeting dates' },
             },
           ],
         },
-        { providerResults: ['srv-1'], text: 'The council meets Tuesday.' },
+        { text: 'I looked for the dates again.' },
       ],
-      'When does the council meet?',
+      'Try another search.',
+      { conversationId: turn.conversationId },
     )
-    expect(rows.map((r) => r.role)).toEqual([
-      AgentMessageRole.user,
-      AgentMessageRole.assistant,
-      AgentMessageRole.tool,
-      AgentMessageRole.assistant,
+    expect(get).toHaveBeenCalledTimes(6)
+  })
+
+  it('surfaces a failed search as unavailable and keeps the turn usable', async () => {
+    vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+      data: 'rate limited',
+    })
+    const answer = 'I could not verify the meeting date.'
+    const turn = await send(
+      [
+        {
+          calls: [
+            {
+              id: 'failed-search',
+              name: 'web_search',
+              input: { query: 'Example City meeting date' },
+            },
+          ],
+        },
+        { text: answer },
+      ],
+      'When does Example City council meet?',
+    )
+    expect(get).toHaveBeenCalledOnce()
+    expect(turn.sse).toContain('http_error')
+    expect(turn.sse).toContain(answer)
+    expect(turn.sse).toContain('"type":"done"')
+    expect(turn.sse).not.toContain('"type":"error"')
+  })
+
+  it('cancels the Brave request when the chat client disconnects', async () => {
+    vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
+    const started = Promise.withResolvers<void>()
+    const cancelled = Promise.withResolvers<void>()
+    vi.spyOn(axios, 'get').mockImplementation(
+      (_url, config) =>
+        new Promise((_, reject) => {
+          config?.signal?.addEventListener?.(
+            'abort',
+            () => {
+              cancelled.resolve()
+              reject(new Error('aborted'))
+            },
+            { once: true },
+          )
+          started.resolve()
+        }),
+    )
+    const conversationId = await openSearchConversation(COS)
+    const { model } = mockModel([
+      {
+        calls: [
+          {
+            id: 'abort-search',
+            name: 'web_search',
+            input: { query: 'Example City meeting date' },
+          },
+        ],
+      },
+      { text: 'This should never generate.' },
     ])
-    expect(partTypes(rows[1]!.parts)).toEqual([
-      'tool-call:brief-2',
-      'tool-call:srv-1',
-    ])
-    expect(partTypes(rows[2]!.parts)).toEqual(['tool-result:brief-2'])
-    expect(partTypes(rows[3]!.parts)).toEqual(['tool-result:srv-1', 'text'])
-    expect(
-      history.messages[1].segments.map(
-        (s: { kind: string; toolName: string | null }) => [s.kind, s.toolName],
-      ),
-    ).toEqual([
-      [ChatMessageSegmentKind.tool, 'list_briefings'],
-      [ChatMessageSegmentKind.tool, 'web_search'],
-      [ChatMessageSegmentKind.text, null],
-    ])
+    const controller = new AbortController()
+    const request = service.client.post(
+      `/v1/chats/${conversationId}/messages?scope=${COS}`,
+      { content: 'When does Example City council meet?' },
+      { ...headers, signal: controller.signal },
+    )
+    const disconnected = expect(request).rejects.toMatchObject({
+      code: 'ERR_CANCELED',
+    })
+    try {
+      await started.promise
+    } finally {
+      controller.abort()
+    }
+    await disconnected
+    await cancelled.promise
+    expect(model.doStreamCalls).toHaveLength(1)
+  })
+
+  it('replays both historical search IDs and leaves persisted outputs intact', async () => {
+    vi.stubEnv('BRAVE_API_KEY', undefined)
+    const scope = ChatScope.ordinance_flow
+    const conversationId = await openSearchConversation(scope)
+    const url = 'https://example.org/archived-code'
+    const parts = [
+      {
+        type: 'tool-call',
+        toolName: 'web_search',
+        toolCallId: 'srv-1',
+        input: { query: 'archived code' },
+        providerExecuted: true,
+      },
+      {
+        type: 'tool-result',
+        toolName: 'web_search',
+        toolCallId: 'srv-1',
+        output: {
+          type: 'json',
+          value: [{ encryptedContent: 'opaque-old-result', url }],
+        },
+        providerExecuted: true,
+      },
+      {
+        type: 'tool-call',
+        toolName: 'brave_search',
+        toolCallId: 'brave-1',
+        input: { query: 'archived code' },
+      },
+    ]
+    const braveResult = [
+      {
+        type: 'tool-result',
+        toolName: 'brave_search',
+        toolCallId: 'brave-1',
+        output: {
+          type: 'json',
+          value: {
+            ok: true,
+            query: 'archived code',
+            results: [{ title: 'Archived code', url, description: '' }],
+          },
+        },
+      },
+    ]
+    await service.prisma.agentMessage.createMany({
+      data: [
+        {
+          conversationId,
+          index: 0,
+          role: AgentMessageRole.user,
+          parts: [{ type: 'text', text: 'Find the archived code.' }],
+        },
+        { conversationId, index: 1, role: AgentMessageRole.assistant, parts },
+        {
+          conversationId,
+          index: 2,
+          role: AgentMessageRole.tool,
+          parts: braveResult,
+        },
+        {
+          conversationId,
+          index: 3,
+          role: AgentMessageRole.assistant,
+          parts: [{ type: 'text', text: `The archived code is at ${url}.` }],
+        },
+      ],
+    })
+    const turn = await send(
+      [{ text: 'That link points to the archived code.' }],
+      'What was that link?',
+      { conversationId },
+      scope,
+    )
+    expect(turn.history.messages[1].segments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolName: 'web_search',
+          toolCallId: 'srv-1',
+        }),
+        expect.objectContaining({
+          toolName: 'brave_search',
+          toolCallId: 'brave-1',
+        }),
+      ]),
+    )
+    expect(turn.rows[1]?.parts).toEqual(parts)
+    expect(turn.rows[2]?.parts).toEqual(braveResult)
+    const prompt = JSON.stringify(turn.prompts[0])
+    expect(prompt).toContain(url)
+    expect(prompt).not.toContain('opaque-old-result')
   })
 
   it('stores a card turn that ends on an empty step and keeps its usage', async () => {

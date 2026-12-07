@@ -1132,15 +1132,15 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
       {} as CampaignsService,
       {} as ChatStoreService,
     )
-    const previous = process.env.ANTHROPIC_API_KEY
-    process.env.ANTHROPIC_API_KEY = 'sk-test'
+    const previous = process.env.BRAVE_API_KEY
+    process.env.BRAVE_API_KEY = 'sk-test'
     try {
       const ctx = await handler.loadContext('missing', 1)
       expect(ctx.webSearchEnabled).toBe(true)
       expect(Object.keys(handler.buildTools(ctx))).toContain('web_search')
     } finally {
-      if (previous === undefined) delete process.env.ANTHROPIC_API_KEY
-      else process.env.ANTHROPIC_API_KEY = previous
+      if (previous === undefined) delete process.env.BRAVE_API_KEY
+      else process.env.BRAVE_API_KEY = previous
     }
   })
 

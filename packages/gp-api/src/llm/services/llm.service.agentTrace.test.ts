@@ -60,7 +60,6 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   const serviceFor = (model: MockLanguageModelV3) => {
     const anthropicProviderFactory: AnthropicProviderFactory = () => ({
       languageModel: () => model as LanguageModel,
-      webSearchTool: () => ({}) as never,
     })
     return new LlmService(
       createMockLogger(),

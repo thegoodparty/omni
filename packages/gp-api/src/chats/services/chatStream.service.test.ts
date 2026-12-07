@@ -1571,7 +1571,6 @@ describe('ChatStreamService', () => {
             undefined,
             () => ({
               languageModel: () => model,
-              webSearchTool: () => ({}) as never,
             }),
           )
           const chat = new ChatStreamService(
