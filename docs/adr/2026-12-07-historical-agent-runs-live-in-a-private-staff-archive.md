@@ -3,7 +3,7 @@ title: Historical agent runs live in a private staff archive
 status: active
 decided_by: [agent]
 date: 2026-12-07
-code: []
+code: ['#4316']
 scope:
   - packages/gp-api/src/admin/agentRuns/**
   - packages/gp-api/src/deployBackfills/**
