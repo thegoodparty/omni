@@ -2,14 +2,14 @@
 
 ## Pick the test that answers your question
 
-| What are you testing?                                                                          | Use                                                                                                                                                  | What it needs                                                                                  |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Does one version give a known right answer? Examples: a PII gate, classifier, or guardrail.    | Expected-result suite                                                                                                                                | Runs in process, without a deployment. Needs a judge model only if `judge` calls `judgeModel`. |
-| Did a prompt change, model swap, or engine migration make the agent better or worse than main? | Pairwise suite (the universal judge)                                                                                                                 | Two running gp-api instances, normally deployed dev and a PR preview.                          |
-| Is deterministic code correct without a model?                                                 | Plain unit test, not an eval                                                                                                                         | See [testing](testing.md).                                                                     |
-| Did a change make a chat agent better or worse than main?                                      | Pairwise suite that drives the chat routes (`chatTurns`)                                                                                             | Two running instances, as for any pairwise suite. See [Chat suites](#chat-suites).             |
-| Does a chat prompt meet a behavioral contract against a real LLM?                              | [Chat prompt evals](../packages/gp-api/src/chats/evals/README.md)                                                                                    | Opt-in Vitest tests for existing chat contracts.                                               |
-| Is the Chief of Staff meeting an existing golden benchmark?                                    | [Chief of Staff golden bench](../packages/gp-api/src/chats/general/chief-of-staff/evals/README.md)                                                   | Use its curated conversation cases and rubric for that benchmark.                              |
+| What are you testing?                                                                          | Use                                                                                                | What it needs                                                                                  |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Does one version give a known right answer? Examples: a PII gate, classifier, or guardrail.    | Expected-result suite                                                                              | Runs in process, without a deployment. Needs a judge model only if `judge` calls `judgeModel`. |
+| Did a prompt change, model swap, or engine migration make the agent better or worse than main? | Pairwise suite (the universal judge)                                                               | Two running gp-api instances, normally deployed dev and a PR preview.                          |
+| Is deterministic code correct without a model?                                                 | Plain unit test, not an eval                                                                       | See [testing](testing.md).                                                                     |
+| Did a change make a chat agent better or worse than main?                                      | Pairwise suite that drives the chat routes (`chatTurns`)                                           | Two running instances, as for any pairwise suite. See [Chat suites](#chat-suites).             |
+| Does a chat prompt meet a behavioral contract against a real LLM?                              | [Chat prompt evals](../packages/gp-api/src/chats/evals/README.md)                                  | Opt-in Vitest tests for existing chat contracts.                                               |
+| Is the Chief of Staff meeting an existing golden benchmark?                                    | [Chief of Staff golden bench](../packages/gp-api/src/chats/general/chief-of-staff/evals/README.md) | Use its curated conversation cases and rubric for that benchmark.                              |
 
 ## Expected-result suites
 
@@ -223,8 +223,11 @@ touches them.
 A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
 code 10 times, like a flaky end-to-end test kept out until it holds still. A
 case that reads WORSE or BETTER with nothing changed raises false alarms on
-every PR the guard judges. Decision record:
-`docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md`.
+every PR the guard judges. A BETTER gets no re-check, and on identical code
+nearly every one holds in only 2 of the 3 first-pass pairs (10 of 11 across 151
+same-code Campaign Assistant runs), so only an improvement that holds in all 3
+counts against a new case. Decision record:
+`docs/adr/2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md`.
 
 **Locally.** From a worktree with the new case in its eval file, with the
 pairwise environment set (two arm URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and
@@ -249,11 +252,11 @@ case stops as unchecked before spending.
 | Counted     | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                           |
 | Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case |
 
-| Verdict   | Means                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression on a run is reported in the tally but does not count against the case |
-| flaky     | Any counted run read WORSE or BETTER. The case stops at the first one                                                                 |
-| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                             |
+| Verdict   | Means                                                                                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression, or a BETTER whose improvement held in only 2 of the 3 first-pass pairs, is reported in the tally and the comment but does not count against the case |
+| flaky     | Any counted run read WORSE, or BETTER with an improvement that held in all 3 first-pass pairs. The case stops at the first one                                                                                        |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                                                                                                             |
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
