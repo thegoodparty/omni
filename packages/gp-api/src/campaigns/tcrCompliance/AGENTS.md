@@ -211,14 +211,13 @@ keeps the old pointer until the native replacement and its job commit. If
 setup throws after taking the slot, only that dispatch lease is released;
 the retry keeps both the old pointer and the `kickoffSentAt` cutoff stamp.
 
-**Before the final `experiment_run` drop:** Preserve the completed outcome of
-historical filings (including completed successors) as native/read-model data
-or prove none still depend on this fallback. Remove the kickoff's scoped
-historical completion read and retire or replace the historical M2M retry and
-its later-completion read. Migrate or remove the staff agent run list/detail and
-nightly report history reads, and remove the campaign-scoped retry's historical
-ID lookup. These are read-only dependencies; no PMF dispatch or workers are
-needed.
+The deploy snapshot records the latest completed historical compliance run
+for each campaign and the scoped historical run linked to each filing. The
+filing evidence applies only while its run ID matches `agenticRunId`; a newer
+completed native run can still supersede it. Neither snapshot owns a new
+filing or starts work. Kickoff and retry use the existing run reads until the
+snapshot is verified; the nightly report and staff details retain their
+historical status vocabulary and use the staff archive after reader cutover.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 

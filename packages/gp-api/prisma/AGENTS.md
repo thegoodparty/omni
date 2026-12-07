@@ -96,6 +96,28 @@ compatibility columns and guard functions idempotently. A database that applied
 an earlier version of the guards (a preview stack, a local clone) is repaired by
 the next `prisma migrate deploy` without a manual step.
 
+## Legacy run preservation
+
+The strict deploy runner builds the snapshot only after the exact serving image
+has its own strict cutover marker. A release that runs the initial PMF cutover
+can deploy the schema but defers the snapshot until a later run sees that image
+serving. The marker `2026-12-07-legacy-run-preservation` is written in the same
+transaction as the archive and product evidence. The one-time check refuses
+active or parked PMF rows; a retry after a successful snapshot is a no-op.
+
+`staff_agent_history.archived_run` keeps the original IDs, parameters, status,
+metadata and S3 pointers. It is outside Prisma's public schema and the public
+Lakeflow publication, denied to both Databricks roles, and follows organization
+deletion. The archive does not own agent work. Existing staff permissions and
+S3 reads stay as they are. `legacy-run-preservation.test.sql` in gp-api CI
+checks row fidelity, permissions, product projections and organization cascade.
+
+Verify the marker and exact archived/source parity in dev and prod before
+switching any reader. Verify archived list, detail, artifact and conversation
+lookup through the existing staff scopes before removing the source. Deploy the
+reader-free app first, then use a new migration for the table, enum and still
+referenced provenance/trigger cleanup. Leave the retained S3 buckets in place.
+
 ## Gotchas
 
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.

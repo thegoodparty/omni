@@ -77,6 +77,10 @@ describe('strict deploy backfill', () => {
     service.prisma.deployBackfill.findUnique({
       where: { name: deployBackfillName(tag, 'strict') },
     })
+  const preservationMarker = () =>
+    service.prisma.deployBackfill.findUnique({
+      where: { name: '2026-12-07-legacy-run-preservation' },
+    })
   const seedPmfRun = async (status: ExperimentRunStatus) => {
     const { slug } = await service.prisma.organization.create({
       data: { slug: 'legacy-pmf-office', ownerId: service.user.id },
@@ -120,6 +124,7 @@ describe('strict deploy backfill', () => {
     await seedMarker(runtimeTag, 'permissive')
     await run()
     expect(await strictMarker()).not.toBeNull()
+    expect(await preservationMarker()).toBeNull()
   })
 
   it('requires a strict marker to retry the currently serving runtime image', async () => {
@@ -134,10 +139,10 @@ describe('strict deploy backfill', () => {
   })
 
   it.each([runtimeTag, nextTag])(
-    'skips PMF work when the strict-marked image is serving (%s)',
+    'preserves history without rerunning cutover work (%s)',
     async (imageTag) => {
       const applied = await seedMarker(runtimeTag, 'strict')
-      const { organizationSlug } = await seedPmfRun(
+      const { organizationSlug, runId } = await seedPmfRun(
         ExperimentRunStatus.COMPLETED,
       )
       await service.prisma.electedOffice.create({
@@ -161,8 +166,30 @@ describe('strict deploy backfill', () => {
       expect(read).not.toHaveBeenCalled()
       expect(await strictMarker(imageTag)).not.toBeNull()
       expect(await strictMarker()).toEqual(applied)
+      const preserved = await preservationMarker()
+      expect(preserved).not.toBeNull()
+      const archived = await service.prisma.$queryRaw<
+        Array<{ run_id: string }>
+      >`
+        SELECT run_id FROM staff_agent_history.archived_run
+      `
+      expect(archived).toEqual([{ run_id: runId }])
+
+      await run({ imageTag, previousImageTag: runtimeTag })
+      expect(await preservationMarker()).toEqual(preserved)
     },
   )
+
+  it('does not preserve history if a legacy run is still active', async () => {
+    await seedMarker(runtimeTag, 'strict')
+    await seedPmfRun(ExperimentRunStatus.AWAITING_RESUME)
+
+    await expect(
+      run({ imageTag: nextTag, previousImageTag: runtimeTag }),
+    ).rejects.toThrow('Cannot preserve legacy run history')
+    expect(await strictMarker(nextTag)).toBeNull()
+    expect(await preservationMarker()).toBeNull()
+  })
 
   it('does not mark a later image when migration fails', async () => {
     await seedMarker(runtimeTag, 'strict')

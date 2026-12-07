@@ -286,6 +286,9 @@ export const runDeployBackfills = async ({
     }
 
     migrate()
+    if (cutoverClosed) {
+      await prisma.$executeRaw`SELECT staff_agent_history.preserve_legacy_runs()`
+    }
     if (requireComplete && !cutoverClosed) {
       await assertPmfDrained(prisma, readInboxAttributes)
     } else {

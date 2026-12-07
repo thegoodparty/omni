@@ -121,9 +121,11 @@ landing freshness and the refresh status also read native runs. The
 `topCommunityIssuesDaily` 28-day bucket and the `trendingIssuesDaily` 7-day one go
 through the same `startRun`.
 
-Signup also checks for a completed PMF run under the same org/type advisory
-lock. That completion blocks a same-office retry even when it produced no
-issue rows. This read is signup-only; manual, landing and scheduled dispatch
+`OrganizationLegacyAgentCoverage` preserves signup completion separately for
+`top_community_issues` and `trending_issues`, including completions with no
+result rows. Until the deploy snapshot is verified, signup still checks for a
+completed PMF run under the same org/type advisory lock. This read is
+signup-only; manual, landing and scheduled dispatch
 never use it. **Final `experiment_run` drop prerequisite:** retain per-org,
 per-list completion evidence for signup, including empty completions, before
 removing this read.
