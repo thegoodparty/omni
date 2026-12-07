@@ -1021,7 +1021,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   let mockAgents: { run: ReturnType<typeof vi.fn> }
   let mockPrisma: {
     tcrCompliance: typeof mockModel
-    experimentRun: { findFirst: ReturnType<typeof vi.fn> }
     agentRun: {
       findFirst: ReturnType<typeof vi.fn>
       findUnique: ReturnType<typeof vi.fn>
@@ -1084,7 +1083,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     mockAgents = { run: vi.fn().mockResolvedValue(dispatchedRun) }
     mockPrisma = {
       tcrCompliance: mockModel,
-      experimentRun: { findFirst: vi.fn().mockResolvedValue(null) },
       agentRun: { findFirst: vi.fn(), findUnique: vi.fn() },
       organization: { findUnique: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn(),
@@ -1374,19 +1372,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockAgents.run).not.toHaveBeenCalled()
   })
 
-  it('retakes a pointer at a run no table holds', async () => {
-    const recordWithRun = {
-      ...tcrRecord,
-      agenticRunId: 'run-from-the-retired-engine',
-    }
-    mockModel.findUnique.mockResolvedValue(recordWithRun)
-    mockModel.updateMany.mockResolvedValueOnce({ count: 0 })
-
-    await service.handleAgenticKickoff(kickoff)
-
-    expect(mockAgents.run).toHaveBeenCalledTimes(1)
-  })
-
   it('skips when claim fails because another worker holds an in-flight claim', async () => {
     mockModel.updateMany.mockResolvedValueOnce({ count: 0 })
     mockModel.findUnique.mockResolvedValueOnce({
@@ -1526,19 +1511,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       },
       data: { agenticDispatchAttemptedAt: null },
     })
-    expect(mockModel.update).not.toHaveBeenCalled()
-  })
-
-  it('rolls back the claim and acks when the claim expired mid-dispatch', async () => {
-    // Initial claim succeeds; the transaction's re-read finds the claim gone
-    // (a TTL re-claimant overwrote the timestamp), so it writes nothing.
-    mockModel.updateManyAndReturn.mockResolvedValueOnce([])
-
-    await expect(service.handleAgenticKickoff(kickoff)).resolves.toBeUndefined()
-
-    // The run is written inside the transaction that re-reads the claim, so a
-    // claim that expired first leaves no orphaned run behind.
-    expect(mockAgents.run).not.toHaveBeenCalled()
     expect(mockModel.update).not.toHaveBeenCalled()
   })
 

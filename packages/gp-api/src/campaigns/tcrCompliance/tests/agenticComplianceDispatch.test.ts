@@ -872,6 +872,20 @@ describe('compliance_setup cross-engine ownership gate', () => {
     expect((await recordOf(record.id)).agenticRunId).toBe(runs[0]?.id)
   })
 
+  it('re-takes a pointer missing from both run tables', async () => {
+    const { record, kickoff } = await prepareKickoff()
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: 'run-from-the-retired-engine' },
+    })
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    const replacement = await service.prisma.agentRun.findFirstOrThrow()
+    expect(await agentRunJobs()).toEqual([{ data: { runId: replacement.id } }])
+    expect((await recordOf(record.id)).agenticRunId).toBe(replacement.id)
+  })
+
   it.each([AgentRunStatus.failed, AgentRunStatus.superseded])(
     're-takes a %s predecessor with nothing live after it',
     async (status) => {
