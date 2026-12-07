@@ -9,12 +9,10 @@ name: Judge eval
 # The sweep it replaced (two arm worktrees, S3 staging, SQS dispatch, page
 # replay) is deleted; this workflow is how every agent is judged now.
 #
-# BOTH ARMS ARE gp-api ORIGINS, which is what makes a migration PR judge itself:
-# dev's task definition leaves `AGENTS_ON_GP_API` unset for an agent still on the
-# PMF Engine, and a preview names every agent gp-api has, so the two arms run the
-# two engines on the same input. `packages/judge/src/apiRoot.ts` is what lets a
-# gp-api origin be an arm at all: it serves `/v1` at its own root, where the
-# webapp proxies gp-api at `/api`.
+# BOTH ARMS ARE gp-api ORIGINS: dev running main (base) against this PR's
+# gp-api preview (candidate), on the same native runtime. `packages/judge/src/apiRoot.ts`
+# is what lets a gp-api origin be an arm at all: it serves `/v1` at its own root,
+# where the webapp proxies gp-api at `/api`.
 
 on:
   issue_comment:

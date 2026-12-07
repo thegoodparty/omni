@@ -181,9 +181,12 @@ export class CampaignTcrComplianceController {
   @UseGuards(AdminOrM2MGuard)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ResubmitComplianceOutputSchema)
-  resubmitAgenticComplianceForCampaign(
+  async resubmitAgenticComplianceForCampaign(
     @Param('campaignId', ParseIntPipe) campaignId: number,
   ) {
+    await this.campaignsService.findUniqueOrThrow({
+      where: { id: campaignId },
+    })
     return this.tcrComplianceService.resubmitAgenticCompliance(campaignId)
   }
 
@@ -191,7 +194,7 @@ export class CampaignTcrComplianceController {
   @UseGuards(AdminOrM2MGuard)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ResubmitComplianceOutputSchema)
-  retryComplianceRun(
+  async retryComplianceRun(
     @Param('campaignId', ParseIntPipe) campaignId: number,
     @Param('runId') runId: string,
   ) {

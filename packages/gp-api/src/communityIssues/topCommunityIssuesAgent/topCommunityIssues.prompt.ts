@@ -1,6 +1,5 @@
-// packages/runbooks/experiments/top_community_issues/instruction.md
-// (manifest version 9) with the PMF Engine's runtime replaced by this
-// agent's: input in the first message, getCommunityIssues for the feed,
+// The prompt that finds an official's top community issues: input in the
+// first message, getCommunityIssues for the feed,
 // webSearch, fetchPage and checkLink for the web, district signals for the
 // internal lean, and submitOutput in place of the file, the validator, the
 // milestones and TodoWrite. Like trending_issues, every cited source is read

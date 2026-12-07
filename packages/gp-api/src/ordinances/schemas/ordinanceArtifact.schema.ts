@@ -64,7 +64,7 @@ export const OrdinanceArtifactSchema = z
       note: z.string().nullish(),
     }),
   })
-  // Mirror the manifest's allOf invariant: a found result must carry the
+  // Mirror the original allOf invariant: a found result must carry the
   // source it was found at, so a code_found:true artifact with a null
   // code_source is malformed, not a valid uncodified pointer.
   .superRefine((artifact, ctx) => {

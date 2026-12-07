@@ -88,7 +88,6 @@ import { DevEnvModule } from '@/devEnv/devEnv.module'
 import { VendorMocksModule } from '@/vendorMocks/vendorMocks.module'
 import { JobsModule } from '@/jobs/jobs.module'
 import { CaseScoutModule } from '@/caseScout/caseScout.module'
-import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult.module'
 
 @Module({
   imports: [
@@ -183,9 +182,6 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     TestModeModule,
     DevEnvModule,
     VendorMocksModule,
-    // The agentExperimentResult job's handler. Loaded in tests too, unlike
-    // the SQS consumer that forwards to it.
-    AgentExperimentResultModule,
   ]
     // Today, the QueueConsumerModule can't really work in the unit test environment,
     // because it needs a real SQS queue to work.

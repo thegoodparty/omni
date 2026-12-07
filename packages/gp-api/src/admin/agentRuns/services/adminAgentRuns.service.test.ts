@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common'
-import { ModuleRef } from '@nestjs/core'
+import type { ModuleRef } from '@nestjs/core'
 import {
   AgentRun,
   AgentRunStatus,
@@ -89,7 +89,6 @@ describe('AdminAgentRunsService', () => {
     agentMessage: { findMany: ReturnType<typeof vi.fn> }
   }
   const s3 = { getFile: vi.fn() }
-  const moduleRef = { get: vi.fn() }
   const logger = createMockLogger()
 
   beforeEach(() => {
@@ -101,8 +100,8 @@ describe('AdminAgentRunsService', () => {
       findUniqueOrThrow: vi.fn(),
     }
 
-    // Default: every run lives on the PMF Engine's table, so the pre-existing
-    // cases keep exercising the pmf path.
+    // Default: every run is the retired engine's, on the read-only history
+    // table, until a case says otherwise.
     mockClient = {
       experimentRun: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -118,7 +117,7 @@ describe('AdminAgentRunsService', () => {
     }
     service = new AdminAgentRunsService(
       s3 as unknown as S3Service,
-      moduleRef as unknown as ModuleRef,
+      {} as ModuleRef,
     )
     Object.defineProperty(service, 'model', {
       get: () => mockModel,

@@ -26,11 +26,12 @@ user flickers into the wrong state on first paint:
 isPro:
   running/discovering, idle-mid-  → <OpponentResearchProgress/>   (4-step cosmetic screen)
     run, or never-ran auto-start
-  completed, opponents > 0        → the report (list + threat tiers + issue contrasts)
+  failed                          → failure card + "Try again" (re-dispatches collect),
+                                     alongside the previous report if present
+  opponents > 0                   → the report (list + threat tiers + issue contrasts)
   settled empty, non-failed       → <AddOpponentsForm/>  (manual entry, shown directly) —
     (completed-0 OR uncontested       "we looked and found nobody, add them by hand"
      idle that already ran)
-  failed                          → failure card + "Try again" (re-dispatches collect)
 ```
 
 There is **no "Collect now" / "Refresh" control** and no idle "start" prompt: a Pro

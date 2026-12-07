@@ -10,7 +10,10 @@ import { CampaignWith } from '@/campaigns/campaigns.types'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
 import { isTestUser } from '@/users/util/users.util'
-import { OPPONENT_RESEARCH } from '../raceOpponent.constants'
+import {
+  MAX_OPPONENT_RESEARCH_ATTEMPTS,
+  OPPONENT_RESEARCH,
+} from '../raceOpponent.constants'
 import { OpponentResearchService } from './opponentResearch.service'
 import { findInFlightChainRun } from './raceOpponentRun'
 
@@ -60,6 +63,7 @@ export class OpponentResearchScheduleService extends createPrismaBase(
       where: {
         kind: RaceOpponentFindingKind.opponent,
         status: { in: SETTLED },
+        attempts: { lt: MAX_OPPONENT_RESEARCH_ATTEMPTS },
         // The schedule bypasses assertAccess (no request context), so the Pro
         // gate the user path enforces must live in the query: a campaign whose
         // Pro lapsed after its rows were created must not get a paid re-dispatch.

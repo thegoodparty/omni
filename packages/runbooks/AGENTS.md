@@ -1,11 +1,12 @@
 # Runbooks
 
-Reusable runbooks, the scripts behind omni's ClickUp skills, and the agent experiment
-manifests gp-api still generates its job contracts from.
+Reusable runbooks and the scripts behind omni's ClickUp skills.
 Lives in omni as `packages/runbooks`. `books/` is written
-to be portable (clone-anywhere, no paths outside this package); `experiments/` is
-coupled to omni — its `manifest.json` schemas drive TS codegen in `gp-api` and
-`gp-webapp` (`scripts/generate-agent-job-types.ts`).
+to be portable (clone-anywhere, no paths outside this package).
+
+The background agents themselves live in `packages/gp-api/src/` now: each agent's
+prompt and schemas sit beside its definition, and `packages/gp-api/src/agents/`
+runs them.
 
 ## Project Structure
 
@@ -29,9 +30,9 @@ runbooks/
 
 When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to books and to the runbooks skills.
 
-## CAP experiment authoring
+## Agent authoring
 
-One top-level Claude Code skill (auto-discovered, in `.claude/skills/`) owns the CAP agent authoring workflow: **`build-cap-agent`** — author or port a runbook into a deployed gp-api agent (`experiments/<id>/{manifest.json, instruction.md}`), including the instruction skeleton, manifest/schema discipline, cloud Databricks querying, and prompt-porting discipline.
+A runbook starts in `books/`. A production background agent lives in `packages/gp-api/src/` with its prompt, schemas and `defineAgent` definition. There is no manifest or codegen step.
 
 ## Analytics governance surfaces
 

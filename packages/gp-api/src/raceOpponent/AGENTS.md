@@ -33,10 +33,10 @@ change "opponent research", be explicit about which one.
 | `raceOpponent.controller.ts` | All routes (`campaigns/mine/race-opponent`). HTTP only; gating + service dispatch. Heavily commented — the routes are the spec. |
 | `raceOpponent.constants.ts` | Experiment-type strings, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES` |
 | `services/raceOpponent.service.ts` | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches the chain and reads the summary |
-| `services/raceOpponentRun.ts` | One chain link's newest run and its in-flight check, read from BOTH engine tables (dispatch is the only switch-picked path), and the one status vocabulary both map onto |
-| `services/raceOpponentPersist.service.ts` | The chain's writes, shared by both engines' completion paths |
+| `services/raceOpponentRun.ts` | One chain link's newest run and its in-flight check, and the status vocabulary it maps onto |
+| `services/raceOpponentPersist.service.ts` | The chain's writes, called from each link's `onArtifact` |
 | `services/opponentResearch.service.ts` | **Strict engine** dispatch: `identify` / `start` / `profile`; builds `candidate_platform` from `Website.content.about` (NOT CampaignStory — see ENG-10607) |
-| `services/selfResearch.service.ts` | Strict engine front door: `start` / `status` / `report` of the candidate's own pass. Dispatches through `runsOnGpApi('self_research')` |
+| `services/selfResearch.service.ts` | Strict engine front door: `start` / `status` / `report` of the candidate's own pass |
 | `services/selfResearchGate.service.ts` | The hard 403 gate (PRD Requirement B). `assertSelfResearchComplete` |
 | `services/contrastEngine.service.ts` | Pairs findings with the candidate's positions into contrasts; category allowlist enforced |
 | `services/contrastTone.service.ts` | Deterministic inflation-term strip; a draft that still reads near-the-line routes to fair-line review |
@@ -70,41 +70,51 @@ that:
   skips owner scope — it acts on one contrast across campaigns and needs a reviewer
   identity (no pure-M2M caller).
 
-## Experiments it dispatches (CAP / agentExperiments)
+## Agents it runs
 
 `race_opponent_collection`, `race_opponent_summary`, `race_opponent_actions`,
-`self_research`, `opponent_research` — manifests in
-`packages/runbooks/experiments/<id>/`. In-flight
+`self_research`, `opponent_research` — each native, defined in its own agent
+directory under `src/raceOpponent/`. In-flight
 dedup on the run table keyed by type+status prevents double paid runs; the
 auto-dispatch trigger (Pro upgrade) and the daily cron reuse the same guard. Per-row
 lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) surface
-`retry` instead of looping paid Fargate runs.
+`retry` instead of looping paid runs.
 
-**The relaxed chain runs on either engine, per link.** `runsOnGpApi(link)` is read
-by the DISPATCH side only: `dispatchChain` picks `AgentsService.run` or the PMF
-Engine's `dispatchRun`. Every reader reads BOTH tables: `services/raceOpponentRun.ts`'s
-`latestChainRun` and `findInFlightChainRun` query `AgentRun` and `ExperimentRun`
-and take the newer run (`collectionStatus`, `postCollectionStatus`, and both
-re-chain readers go through them). A reader that picked one table from the switch,
-or that chose the table from it, sees no run the other engine wrote — so the chain
-looks idle and the page re-dispatches a paid run, and after a revert the gate
-cannot see the runs gp-api left behind. Two-way reads are what make reverting this
-migration's `deploy/agentsOnGpApi.ts` lines a safe rollback
-(`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
-The strict passes also dispatch on gp-api (see below).
+**The relaxed chain runs in gp-api, per link.** `dispatchChain` calls
+`AgentsService.run`. Collection locks the campaign while it checks and binds
+its exact run ID. The persister uses that binding to reject an older run's
+results, and the terminal-run trigger clears the matching lease. Every reader goes through `services/raceOpponentRun.ts`'s
+`latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
+(`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
+strict passes dispatch the same way (see below). After the final PMF drain
+check, the strict deploy backfill refreshes the compatibility snapshot of
+PMF discovery and collection on `RaceOpponentRetiredOutcome` and marks queued
+or running research still bound to PMF runs failed. This means
+a completed empty collection stays completed even on ordinary `collect`, and a
+failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
+native collection wins by dispatch time. For a completed retired collection,
+`get` waits only for a queued or running native summary dispatched after the
+collection started and no earlier than its collected rows. An empty result does
+not wait on a previous cycle's summary, and a failed summary settles to the
+collected rows. Before any collection, retired discovery applies only while the
+plan still names that discovery: completion requires the plan's persistence
+marker. A persisted empty pass is complete, but a roster still needs collection
+and reports idle so the page can start it.
 
-Ordinary `collect` reuses an empty retired collection outcome. `collectManual`
-sets `app.allow_retired_collection_recheck` only in the transaction that inserts
-its run, on either engine, so users can explicitly retry with supplied names.
+Manual entry can still start a collection and add names while Campaign Plan
+opposition research is claimed. It does not stamp `oppositionPersistedAt` while
+the plan has that claim, since the dispatcher still needs to bind its run.
+
+The deploy backfill's `ExperimentRun` reads and the rollout SQL guards that
+consult that table are final-drop dependencies. The retired outcome snapshot
+is product data; the runtime reader does not depend on the retired run table.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
 campaign's, then `dispatchSummary` reads those rows back into the summary input; a
 completed summary persists `RaceOpponentSummary` rows, then `dispatchActions`
-flattens them into the actions input. Each link's `onArtifact` calls the SAME
-`persistCollection` / `persistSummary` / `persistActions` body the PMF Engine's
-result consumer calls, so a gp-api run lands exactly where a PMF run does. A
-completed actions run
+flattens them into the actions input. Each link's `onArtifact` calls
+`persistCollection` / `persistSummary` / `persistActions`. A completed actions run
 persists its cards into `RaceOpponentStandoutAction` (delete+createMany in one
 transaction, `order` = artifact index; per-card contract validation drops a bad
 card, but a non-empty artifact whose EVERY card fails is malformed and fails the
@@ -127,7 +137,7 @@ widen the read.
 Only the fixed aggregate counts as evidence; numberless cards
 can still use the existing no-district or no-coverage carve-outs.
 
-Each link's gp-api completion releases the next one from `onArtifact` and from
+Each link's completion releases the next one from `onArtifact` and from
 `onFailure`, and both re-chains exclude their own run id: the engine calls them
 before the run is marked terminal, so the finishing row still looks in flight and
 would answer its own dedup. A summary run also skips a collected source the
@@ -135,73 +145,52 @@ summary input schema cannot accept (a non-http URL, empty text) rather than
 failing the whole dispatch for it; each skip is logged, because a dropped source
 is evidence that did not reach the summary.
 
-**The chain's readers are two-way, not switch-picked.** `raceOpponentRun.ts`'s
-`latestChainRun` and `findInFlightChainRun` query `AgentRun` and `ExperimentRun`
-both and take the newer one, instead of choosing a table from `runsOnGpApi`. The
-switch still decides where a *new* run is dispatched; it never decides where a
-reader looks. This is the rollback promise
-(`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`):
-reverting this migration's `deploy/agentsOnGpApi.ts` lines only restores the PMF
-Engine if a reader still sees the runs gp-api wrote across the flip, or the gate
-finds no run for an org that has one and dispatches a duplicate. The judge never
-tests a revert, so this is review's job.
+## `self_research`
 
-## `self_research` on gp-api
+`SelfResearchService` dispatches `self_research` through `AgentsService.run`.
 
-`SelfResearchService` dispatches through `runsOnGpApi('self_research')`, and
-this PR names the agent in the preview, dev and prod lists, so the experiment
-runs on gp-api's engine in every environment. Reverting those list lines is the
-rollback (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
+Three pieces hold it together:
 
-Three pieces hold on the gp-api side:
-
-- **`selfResearchAgent/selfResearch.schema.ts` is the manifest's schemas.** The
+- **`selfResearchAgent/selfResearch.schema.ts` is the output contract.** The
   model never writes `generated_at`; `selfResearchArtifact` stamps it, so
-  `onArtifact` hands the persist the same artifact the PMF Engine publishes.
-- **The run and the row bind together.** `start()` claims the row, then on this
-  engine creates the `AgentRun` and writes its id onto the claim in one
+  `onArtifact` hands the persist a complete artifact.
+- **The run and the row bind together.** `start()` claims the row, then
+  creates the `AgentRun` and writes its id onto the claim in one
   transaction, so no worker can pick the run up before the row names it.
   `ingestAgentArtifact` persists to the row bound to that exact run id, and
   adopts it when this run superseded the one it names (see below).
-- **A research row is settled from whichever engine ran it.** The persist marks
+- **A research row is settled from the run it is bound to.** The persist marks
   it `completed` on success. Nothing flips it on an `AgentRun` failure — there is
   no completion callback — so `SelfResearchService`'s own read
-  (`reconciledSelfRow`) settles it from the run the row is bound to, reading that
-  id in BOTH run tables, with no switch check: `runsOnGpApi` picks the engine for
-  the *next* run, and a rollback must not strand a row bound either way.
-  A completed pass is settled only off the write that persists its findings: an
-  `AgentRun` is `completed` after `onArtifact` returns, while the PMF Engine
-  writes `COMPLETED` before its consumer persists, so that branch leaves the row
-  in flight and lets the consumer set it.
-  `superseded` is read in each engine's own vocabulary, the way
-  `raceOpponentRun.ts` and `sectionRun.ts` read it. The PMF Engine's resume sweep
-  writes it on a predecessor whose successor shares the run id, so that work is
-  still in flight. gp-api's `supersede` starts a successor under a new id nothing
-  links, so there the predecessor is followed to that successor and the row
-  rebinds to it — the successor runs the same input and is the run that will
-  actually produce the artifact. `ingestAgentArtifact` makes the same adoption for
-  the same reason: a replacement can finish before any read settles the row, and
-  dropping its findings would throw away a paid run.
-- **No subagent fan-out.** The manifest has six researcher subagents; a gp-api
-  run is one conversation, so the prompt works the six categories in sequence.
+  (`reconciledSelfRow`) settles it from that run. A completed pass is settled
+  only off the write that persists its findings. `superseded` is not in flight:
+  `supersede` starts a successor under a new id nothing links, so the predecessor
+  is followed to that successor and the row rebinds to it — the successor runs
+  the same input and is the run that will actually produce the artifact.
+  `ingestAgentArtifact` makes the same adoption for the same reason: a
+  replacement can finish before any read settles the row, and dropping its
+  findings would throw away a paid run.
+- **No subagent fan-out.** The original experiment had six researcher
+  subagents; a run is one conversation, so the prompt works the six categories in
+  sequence.
 
-## `opponent_research` on gp-api
+## `opponent_research`
 
-`OpponentResearchService` uses `runsOnGpApi('opponent_research')` only to choose
-where to dispatch. Preview, dev and prod select gp-api; reverting those list
-entries restores PMF dispatch and keeps its QA gate. Profile and start reconcile
-failures against the row's bound run in either table. The activity envelope and
-scheduled refresh gate check both engines, including PMF's in-flight
-`SUPERSEDED` state. PMF completion does not settle the product row before its
-consumer saves findings.
+`OpponentResearchService` dispatches through `AgentsService.run`. Profile and
+start reconcile failures against the row's bound run. The activity envelope and
+scheduled refresh gate read `AgentRun`, `SUPERSEDED` included. With no native
+refresh, a completed product pass settles the activity feed even if it found
+nothing. Migration settlement and activity view marks leave `updatedAt` alone,
+since it determines which research pass is active. The daily refresh chooses
+the oldest settled pass below the lifetime cap per campaign.
 
-The native job and opponent row bind in one transaction. A native shape change
+The job and opponent row bind in one transaction. A native shape change
 rebinds that exact row in the replacement job's transaction as well: the
 organization can have several opponent rows and unbound judge runs. Both
 engines check the active run binding inside the findings write transaction,
 after asynchronous URL validation. Late results cannot overwrite a refresh.
-The native hooks release the shared PDF cache on completion, terminal failure
-and supersession.
+The hooks release the shared PDF cache on completion, terminal failure and
+supersession.
 
 `opponentResearchAgent/` uses the existing web and public PDF readers and the
 shared scoped Win `describe_people_data` and `query_people_data` tools. The
@@ -251,7 +240,7 @@ self|opponent) · `RaceOpponentFinding` (sourced, `source_url` required) ·
   (ClickUp `86aj9z8g4`) that ships only after the expand reaches prod. Don't `select`
   `campaign_story.issues` as a research input.
 - **The daily refresh cron dispatches `opponent_research`, not
-  `race_opponent_collection`** — they are different experiments and never double-fire the
+  `race_opponent_collection`** — they are different agents and never double-fire the
   relaxed collection.
 - **DI cycle**: importing `RaceOpponentService` into `CampaignsService`/`PaymentsModule`
   closes a module cycle. The Pro-upgrade auto-dispatch trigger resolves the service

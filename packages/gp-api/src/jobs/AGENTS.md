@@ -86,6 +86,9 @@ await this.jobs.send('myJob', { thingId }, { group, tx })
 ...)`. The job commits or rolls back with your writes, so a row that says
   "queued" always has a job. Use it whenever a status change and a job go
   together (`contactUploads.service.ts` is the reference).
+- `startAfter` (optional): the earliest time the job can run.
+- `key` (optional): derives a stable job id, as in `sendMany()`. Sending the
+  same key again skips the insert while the job remains in the queue.
 
 ## Sending many (`sendMany`)
 
@@ -111,8 +114,8 @@ await this.jobs.sendMany(
   a retry fills in the rest.
 - `group` per item works as on `send()`. One `jobs sent` log line per call,
   with the count and chunk count, not each payload.
-- `getJobState(name, key)` returns the pg-boss state of the job `sendMany()`
-  queued under that key (`created`, `retry`, `active`, `completed`,
+- `getJobState(name, key)` returns the pg-boss state of the job queued
+  under that key (`created`, `retry`, `active`, `completed`,
   `cancelled` or `failed`), or null when there is no row. It reports the row
   and nothing more: a settled job is deleted a minute later, so null can mean
   the job finished, or never existed, and `failed` and a deleted job look the
@@ -266,7 +269,14 @@ retries within about two minutes, spending the attempt.
 Old and new code run side by side during a deploy, and both work the same
 queues. A payload change must be readable by the previous release: add
 fields as optional, never rename or remove one in the same release that
-starts sending the new shape.
+starts sending the new shape. When correct handling requires the new code,
+use a new queue rather than an optional field on a shared one.
+
+Paid compliance kickoffs keep the original `agenticComplianceKickoff`
+payload. Native workers send all deferred kickoffs to
+`agenticComplianceKickoffContinuation`, which compat workers never consume.
+FIFO groups and keyed dedup are scoped to one queue; both queues rely on
+the same filing claim and row lock to prevent duplicate agent dispatch.
 
 ## Logs
 

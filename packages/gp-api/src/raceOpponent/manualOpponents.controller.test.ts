@@ -1,10 +1,7 @@
-import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs'
-import { mockClient } from 'aws-sdk-client-mock'
+import { AgentsService } from '@/agents/agents.service'
 import { useTestService } from '@/test-service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { ExperimentRunStatus } from '@/generated/prisma'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RACE_OPPONENT_COLLECTION } from './raceOpponent.constants'
+import { AgentRunStatus } from '@/generated/prisma'
+import { describe, expect, it, vi } from 'vitest'
 
 const service = useTestService()
 
@@ -34,16 +31,10 @@ const post = (body: unknown) =>
   })
 
 describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
-  afterEach(() => {
-    const dispatchRun = service.app.get(ExperimentRunsService).dispatchRun
-    if (vi.isMockFunction(dispatchRun)) dispatchRun.mockRestore()
-    vi.unstubAllEnvs()
-  })
-
   it('dispatches race_opponent_collection with names + URL hints in params', async () => {
     await seedCampaign({ isPro: true })
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'run-manual' } as never)
 
     const result = await post({
@@ -61,105 +52,56 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
     expect(result.data).toEqual({ runId: 'run-manual', status: 'running' })
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'race_opponent_collection',
+      'race_opponent_collection',
+      {
         organizationSlug: SLUG,
-        params: expect.objectContaining({
-          opponents: [
-            {
-              full_name: JANE,
-              ballotpedia_url: 'https://ballotpedia.org/Jane_Rival',
-              // website is reduced to its apex domain (scheme + www. stripped).
-              website_url: 'janerival.com',
-            },
-            { full_name: 'John Foe' },
-          ],
-        }),
-      }),
+        opponents: [
+          {
+            fullName: JANE,
+            ballotpediaUrl: 'https://ballotpedia.org/Jane_Rival',
+            // website is reduced to its apex domain (scheme + www. stripped).
+            websiteUrl: 'janerival.com',
+          },
+          { fullName: 'John Foe' },
+        ],
+        raceContext: expect.anything(),
+      },
+      { tx: expect.anything() },
     )
   })
 
-  it.each(['pmf', 'native'])(
-    'settles a retired empty collection unless manually retried on %s',
-    async (engine) => {
-      const campaign = await seedCampaign({ isPro: true })
-      const native = engine === 'native'
-      vi.stubEnv('AGENTS_ON_GP_API', native ? RACE_OPPONENT_COLLECTION : '')
-      vi.stubEnv('AGENT_DISPATCH_QUEUE_NAME', 'agent-dispatch.fifo')
-      const sqs = mockClient(SQSClient)
-      sqs.onAnyCommand().resolves({
-        QueueUrl: 'https://sqs.us-west-2.amazonaws.com/123/agent-dispatch.fifo',
-        MessageId: 'manual-retry',
-      })
-      try {
-        await service.prisma.raceOpponentRetiredOutcome.create({
-          data: {
-            campaignId: campaign.id,
-            collectionStartedAt: new Date('2026-01-01T00:00:00Z'),
-            collectionStatus: 'completed',
-          },
-        })
-        const ordinary = await service.client.post(
-          COLLECT_PATH,
-          {},
-          {
-            headers: { [ORG_SLUG_HEADER]: SLUG },
-          },
-        )
-        expect(ordinary.data).toEqual({ runId: null, status: 'completed' })
-        expect(await service.prisma.agentRun.count()).toBe(0)
-        expect(await service.prisma.experimentRun.count()).toBe(0)
-
-        await service.prisma.$executeRaw`
-          CREATE FUNCTION require_manual_collection_recheck() RETURNS trigger
-          LANGUAGE plpgsql AS $$ BEGIN
-            IF current_setting('app.allow_retired_collection_recheck', true)
-                IS DISTINCT FROM 'on' THEN
-              RAISE EXCEPTION 'Missing manual collection recheck setting';
-            END IF;
-            RETURN NEW;
-          END; $$
-        `
-        await service.prisma.$executeRaw`
-          CREATE TRIGGER require_manual_collection_recheck
-          BEFORE INSERT ON agent_run
-          FOR EACH ROW EXECUTE FUNCTION require_manual_collection_recheck()
-        `
-        await service.prisma.$executeRaw`
-          CREATE TRIGGER require_manual_collection_recheck
-          BEFORE INSERT ON experiment_run
-          FOR EACH ROW EXECUTE FUNCTION require_manual_collection_recheck()
-        `
-        const result = await post({ opponents: [{ name: JANE }] })
-        expect(result.status).toBe(201)
-        const run = native
-          ? await service.prisma.agentRun.findFirstOrThrow({
-              where: { agentName: RACE_OPPONENT_COLLECTION },
-            })
-          : await service.prisma.experimentRun.findFirstOrThrow({
-              where: { experimentType: RACE_OPPONENT_COLLECTION },
-            })
-        const runId = 'runId' in run ? run.runId : run.id
-        expect(result.data).toEqual({ runId, status: 'running' })
-        expect(run.dispatchGeneration).toBe('compat')
-        expect(sqs.commandCalls(SendMessageCommand)).toHaveLength(
-          native ? 0 : 1,
-        )
-      } finally {
-        sqs.restore()
-        await service.prisma.$executeRaw`
-          DROP FUNCTION IF EXISTS require_manual_collection_recheck() CASCADE
-        `
-      }
-    },
-  )
+  it('settles a retired empty collection unless the candidate submits opponents', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await service.prisma.raceOpponentRetiredOutcome.create({
+      data: {
+        campaignId: campaign.id,
+        collectionStartedAt: new Date('2026-01-01T00:00:00Z'),
+        collectionStatus: 'completed',
+      },
+    })
+    const dispatch = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'explicit-retry' } as never)
+    const ordinary = await service.client.post(
+      COLLECT_PATH,
+      {},
+      {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      },
+    )
+    expect(ordinary.data).toEqual({ runId: null, status: 'completed' })
+    expect(dispatch).not.toHaveBeenCalled()
+    expect((await post({ opponents: [{ name: JANE }] })).data).toEqual({
+      runId: 'explicit-retry',
+      status: 'running',
+    })
+  })
 
   it('persists manual opponents so a later read resolves the same roster', async () => {
     const campaign = await seedCampaign({ isPro: true })
-    vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    ).mockResolvedValue({ runId: 'run-manual' } as never)
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'run-manual',
+    })
 
     await post({
       opponents: [
@@ -195,7 +137,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
   it('round-trips persisted URL hints into a later collect() re-dispatch', async () => {
     const campaign = await seedCampaign({ isPro: true })
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .spyOn(service.app.get(AgentsService), 'run')
       .mockResolvedValue({ runId: 'run-manual' } as never)
 
     await post({
@@ -224,18 +166,17 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
     expect(result.status).toBe(201)
     expect(dispatchRun).toHaveBeenCalledTimes(1)
     expect(dispatchRun).toHaveBeenCalledWith(
+      'race_opponent_collection',
       expect.objectContaining({
-        type: 'race_opponent_collection',
-        params: expect.objectContaining({
-          opponents: [
-            {
-              full_name: JANE,
-              ballotpedia_url: 'https://ballotpedia.org/Jane_Rival',
-              website_url: 'janerival.com',
-            },
-          ],
-        }),
+        opponents: [
+          {
+            fullName: JANE,
+            ballotpediaUrl: 'https://ballotpedia.org/Jane_Rival',
+            websiteUrl: 'janerival.com',
+          },
+        ],
       }),
+      { tx: expect.anything() },
     )
   })
 
@@ -252,10 +193,9 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
         partyAffiliation: 'Democratic',
       },
     })
-    vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    ).mockResolvedValue({ runId: 'run-manual' } as never)
+    vi.spyOn(service.app.get(AgentsService), 'run').mockResolvedValue({
+      runId: 'run-manual',
+    })
 
     await post({ opponents: [{ name: JANE }, { name: 'John Foe' }] })
 
@@ -270,32 +210,28 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
 
   it('reuses an in-flight collection run instead of dispatching a duplicate', async () => {
     await seedCampaign({ isPro: true })
-    await service.prisma.experimentRun.create({
+    const inFlight = await service.prisma.agentRun.create({
       data: {
-        runId: 'run-inflight',
+        agentName: 'race_opponent_collection',
         organizationSlug: SLUG,
-        experimentType: 'race_opponent_collection',
-        status: ExperimentRunStatus.RUNNING,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: SLUG },
       },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await post({ opponents: [{ name: JANE }] })
 
     expect(result.status).toBe(201)
-    expect(result.data).toEqual({ runId: 'run-inflight', status: 'running' })
+    expect(result.data).toEqual({ runId: inFlight.id, status: 'running' })
     expect(dispatchRun).not.toHaveBeenCalled()
   })
 
   it('403s when the campaign is not Pro', async () => {
     await seedCampaign({ isPro: false })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await post({ opponents: [{ name: JANE }] })
 
@@ -305,10 +241,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
 
   it('400s an empty opponents list', async () => {
     await seedCampaign({ isPro: true })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await post({ opponents: [] })
 
@@ -318,10 +251,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
 
   it('400s a blank name', async () => {
     await seedCampaign({ isPro: true })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await post({ opponents: [{ name: '   ' }] })
 
@@ -331,10 +261,7 @@ describe('POST /v1/campaigns/mine/race-opponent/opponents/manual', () => {
 
   it('400s a non-https URL', async () => {
     await seedCampaign({ isPro: true })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     const result = await post({
       opponents: [{ name: JANE, website: 'http://janerival.com' }],

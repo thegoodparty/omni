@@ -4,7 +4,7 @@ import { RRuleSet } from 'rrule'
 import { z } from 'zod'
 import { parseMeetingRecurrence } from '../util/meetingRecurrence.util'
 
-// The manifest's input_schema, in gp-api's names, plus the run's date.
+// The original input contract, in gp-api's names, plus the run's date.
 // `elected_office_id` is left out: the office that owns the location hint and
 // the chained briefing is the run's organization's, and
 // ElectedOffice.organizationSlug is unique.
@@ -25,7 +25,7 @@ const SourceSchema = z.strictObject({
   note: z.string().min(1).max(500),
 })
 
-// The manifest's output_schema, which the artifact's readers already take
+// The original output contract, which the artifact's readers already take
 // (src/generated/agent-job-contracts.ts). `generated_at` is a plain string
 // rather than a datetime because nothing reads it; the prompt has the model
 // write the run's `today` into it.

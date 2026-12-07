@@ -75,10 +75,7 @@ gp-api (53 controllers, 20+ Prisma models)
   │
   ├── SQS inbox (single FIFO queue; other systems send, each message becomes a pg-boss job)
   │     POLL_ANALYSIS_COMPLETE   → Process poll results from gp-ai-projects
-  │     AGENT_EXPERIMENT_RESULT, FEEDBACK_SYNTHESIS_COMPLETE, PANEL_REPLIES_UPLOADED
-  │
-  ├── SQS agent dispatch (agent-dispatch-{env}.fifo)
-  │     experiment_run           → PMF Engine: dispatch a runbook to the agent worker
+  │     FEEDBACK_SYNTHESIS_COMPLETE, PANEL_REPLIES_UPLOADED
   │
   ├── pg-boss jobs and schedules (src/jobs/, queues in the gp-api database)
   │     pollCreation             → Sample contacts + send CSV to Tevyn via Slack
@@ -137,7 +134,6 @@ Guard detail and decorators: `gp-api/src/authentication/CLAUDE.md`.
 | Domain                  | Routes                                                                                                                                     | Purpose                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Campaigns               | `/campaigns`, `/public-campaigns`, `/campaigns/:id/positions`, `/campaigns/tasks`, `/campaigns/mine/update-history`, `/campaigns/map`      | Core campaign CRUD, positions, weekly tasks, history, map                                                                                                                         |
-| Agent Experiments       | `/agent-experiments` (PMF Engine)                                                                                                          | Dispatches `experiment_run` to SQS; a Lambda/Fargate worker runs the matching runbook and returns results on the agent-results queue. See `gp-api/src/agentExperiments/CLAUDE.md` |
 | Auth                    | `/authentication`                                                                                                                          | Login, social login (Google OAuth), JWT tokens                                                                                                                                    |
 | Users                   | `/users`, `/admin/users`                                                                                                                   | User management, admin user operations                                                                                                                                            |
 | Elections               | `/elections`                                                                                                                               | District and turnout data from the election database                                                                                                                              |
@@ -675,7 +671,7 @@ aws s3 ls | grep -i assets
 
 ### SQS (FIFO queues)
 
-Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews. Per-developer: `{DevName}-campaign-queue.fifo` + DLQ (one per team member). Plus agent-experiment / agent-results queues for the PMF Engine.
+Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews. Per-developer: `{DevName}-campaign-queue.fifo` + DLQ (one per team member).
 
 ### Lambda Functions
 
@@ -685,7 +681,6 @@ Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews.
 | `ddhq-matcher-trigger-{dev,prod}`  | Trigger DDHQ matcher ECS tasks                                |
 | `databricks-s3-ingest` (x2)        | S3 → Databricks ingestion                                     |
 | `s3-ballotready`                   | BallotReady S3 processing                                     |
-| agent-experiment worker            | PMF Engine: runs the matching runbook for an `experiment_run` |
 
 ### ECR Repositories
 
@@ -767,7 +762,7 @@ aws ec2 describe-security-groups --filters "Name=vpc-id,Values=<vpc-id>" --query
 | L2 (voter data) | gp-data-platform → Databricks `mart_gp_api` (200M+ voter records)                                | SFTP → S3 → Databricks                                                     |
 | Databricks      | gp-data-platform (warehouse), gp-ai-projects (read-only queries)                                 | `DATABRICKS_API_KEY`, `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH` |
 | Gemini AI       | gp-ai-projects (all LLM calls — no OpenAI)                                                       | `GEMINI_API_KEY`                                                           |
-| Anthropic       | gp-ai-projects/broker (Anthropic proxy for PMF engine runs)                                      | `ANTHROPIC_API_KEY`                                                        |
+| Anthropic       | gp-api `LlmService` and the gp-ai services that call Anthropic directly                            | `ANTHROPIC_API_KEY`                                                        |
 | Tavily          | gp-ai-projects (web search for campaign plans)                                                   | `TAVILY_API_KEY`                                                           |
 | Braintrust      | gp-api, gp-ai-projects (LLM eval/observability)                                                  | `BRAINTRUST_API_KEY`                                                       |
 | Vercel          | gp-webapp, gp-admin, candidate-sites (hosting), gp-api (domain registration/DNS)                 | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`                      |

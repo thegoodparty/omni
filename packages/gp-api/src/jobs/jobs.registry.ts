@@ -17,11 +17,7 @@ import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service
 import { FeedbackSynthesisIngestService } from '@/constituentFeedback/services/feedbackSynthesisIngest.service'
 import { OutreachPanelRepliesService } from '@/outreach/services/outreachPanelReplies.service'
 import { PollAnalysisCompleteService } from '@/polls/services/pollAnalysisComplete.service'
-import { AgentExperimentResultService } from '@/queue/inbox/agentExperimentResult.service'
-import {
-  AgentExperimentResultSchema,
-  PollAnalysisCompleteEventSchema,
-} from '@/queue/queue.types'
+import { PollAnalysisCompleteEventSchema } from '@/queue/queue.types'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
 import { DomainsService } from '@/websites/services/domains.service'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
@@ -39,10 +35,13 @@ import { OutreachEmailInboundService } from '@/emailOutreach/services/outreachEm
 import { OutreachEmailLifecycleService } from '@/emailOutreach/services/outreachEmailLifecycle.service'
 import { OutreachEmailPrepareService } from '@/emailOutreach/services/outreachEmailPrepare.service'
 import { OutreachEmailSendSweepService } from '@/emailOutreach/services/outreachEmailSendSweep.service'
+import {
+  agenticComplianceKickoffContinuationSchema,
+  agenticComplianceKickoffSchema,
+} from '@/campaigns/tcrCompliance/schemas/agenticComplianceKickoff.schema'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import { CvStatusPollService } from '@/campaigns/tcrCompliance/services/cvStatusPoll.service'
 import { Nightly10DlcReportService } from '@/campaigns/tcrCompliance/services/nightly10DlcReport.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { PersonIdReconcileService } from '@/personProfiles/services/person-id-reconcile.service'
 import { ScheduledMessagingService } from '@/scheduled-messaging/scheduled-messaging.service'
 import { VendorMockRecordAuditService } from '@/vendorMocks/vendorMockRecordAudit.service'
@@ -289,13 +288,6 @@ export const JOBS = {
       get(OutreachPanelRepliesService).handleUpload(job.data),
     alertAfterWaitingMinutes: 30,
   }),
-  agentExperimentResult: defineJob({
-    schema: AgentExperimentResultSchema,
-    worker: (job, { get }) =>
-      get(AgentExperimentResultService).handleAgentExperimentResult(job.data),
-    // A run's user is waiting on its result.
-    alertAfterWaitingMinutes: 10,
-  }),
   // Sent on every campaign story write (the story page, the website about
   // section, the Campaign Manager chat), so the plan can be regenerated once
   // the story is complete. The worker decides completeness and is cheap when
@@ -534,14 +526,17 @@ export const JOBS = {
   // Launches the compliance_setup agent for a paid registration. Sent in the
   // transaction that claims kickoffSentAt, grouped by campaign.
   agenticComplianceKickoff: defineJob({
-    schema: z.object({
-      campaignId: z.number().int(),
-      tcrComplianceId: z.cuid(),
-      clerkUserId: z.string().min(1),
-    }),
+    schema: agenticComplianceKickoffSchema,
     worker: (job, { get }) =>
-      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data),
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     // The candidate just paid and is waiting for their texting setup.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // Compat workers on the initial queue cannot honor deferred claim waits.
+  agenticComplianceKickoffContinuation: defineJob({
+    schema: agenticComplianceKickoffContinuationSchema,
+    worker: (job, { get }) =>
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     alertAfterWaitingMinutes: 15,
   }),
   // Polls one campaign's fresh CV submission now, unpaced: the fresh scan
@@ -556,16 +551,6 @@ export const JOBS = {
         signal: job.signal,
       }),
     alertAfterWaitingMinutes: 10,
-  }),
-  // One AWAITING_RESUME agent run whose resume came due. Each resume is a
-  // paid agent run, so a run that fails here retries on its own.
-  experimentRunResume: defineJob({
-    schema: z.object({ runId: z.uuid() }),
-    worker: (job, { get }) => get(ExperimentRunsService).resumeDueRun(job),
-    alertAfterWaitingMinutes: 30,
-    // A retry that finds an earlier attempt's claim still fresh throws until
-    // the claim is stale, which can take a few backoffs.
-    attempts: 5,
   }),
   // Serve and ops hygiene, one record each, fanned out by the schedules of
   // the same name below. None is waited on by a user.
@@ -1113,13 +1098,6 @@ export const SCHEDULES = {
     worker: (_job, { get }) =>
       get(Nightly10DlcReportService).runVendorEscalations(),
     alertAfterWaitingMinutes: 60,
-  }),
-  // Every 5 minutes: sends one experimentRunResume job per agent run whose
-  // resume is due.
-  experimentRunResumeSweep: defineSchedule({
-    cron: '*/5 * * * *',
-    worker: (_job, { get }) => get(ExperimentRunsService).sweepResumableRuns(),
-    alertAfterWaitingMinutes: 30,
   }),
   // 04:00 UTC, off-peak: links unlinked users to their person and re-checks
   // linked profile owners, a bounded batch of each.

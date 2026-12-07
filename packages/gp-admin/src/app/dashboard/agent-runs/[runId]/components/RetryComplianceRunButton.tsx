@@ -3,14 +3,14 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@radix-ui/themes'
-import { ProtectedContent } from '@/components/ProtectedContent'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ProtectedContent } from '@/components/ProtectedContent'
 import { useToast } from '@/components/Toast'
 import { PERMISSIONS } from '@/lib/permissions'
 import { describeActionFailure } from '@/shared/util/actionFailure.util'
 import { retryComplianceRun } from '../../actions'
 
-export const RetryRunButton = ({
+export const RetryComplianceRunButton = ({
   campaignId,
   runId,
 }: {
@@ -20,14 +20,14 @@ export const RetryRunButton = ({
   const router = useRouter()
   const { showToast } = useToast()
   const [loading, setLoading] = useState(false)
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [open, setOpen] = useState(false)
 
-  const handleRetry = async () => {
+  const retry = async () => {
     setLoading(true)
     try {
       const result = await retryComplianceRun(campaignId, runId)
       if (result.runId) {
-        setConfirmOpen(false)
+        setOpen(false)
         router.push(`/dashboard/agent-runs/${result.runId}`)
       } else {
         showToast(result.error ?? 'No compliance run was confirmed.')
@@ -44,13 +44,13 @@ export const RetryRunButton = ({
       requiredPermission={PERMISSIONS.WRITE_AGENT_RUNS}
       hideWhenUnauthorized
     >
-      <Button variant="outline" onClick={() => setConfirmOpen(true)}>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         Retry compliance run
       </Button>
       <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        onConfirm={handleRetry}
+        open={open}
+        onOpenChange={setOpen}
+        onConfirm={retry}
         title="Retry compliance run?"
         description="Start a new run from the current filing and website."
         confirmLabel="Retry compliance run"
