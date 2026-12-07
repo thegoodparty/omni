@@ -6,6 +6,7 @@ import { CampaignsService } from './campaigns.service'
 
 describe('CrmCampaignsService.trackCampaign', () => {
   const findUniqueOrThrow = vi.fn()
+  const send = vi.fn()
 
   const buildService = (isConfigured: boolean) =>
     new CrmCampaignsService(
@@ -16,6 +17,7 @@ describe('CrmCampaignsService.trackCampaign', () => {
       {} as never,
       {} as never,
       {} as never,
+      { send } as never,
       createMockLogger(),
     )
 
@@ -37,6 +39,16 @@ describe('CrmCampaignsService.trackCampaign', () => {
       'stop here',
     )
     expect(findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 123 } })
+  })
+
+  // The save path calls this instead of trackCampaign: the HubSpot work has to
+  // run behind the queue, never inside the request that saved the campaign
+  // (ENG-11842).
+  it('queues the sync instead of doing it', async () => {
+    await buildService(true).scheduleCampaignTrack(123)
+
+    expect(send).toHaveBeenCalledWith('crmCampaignSync', { campaignId: 123 })
+    expect(findUniqueOrThrow).not.toHaveBeenCalled()
   })
 })
 
@@ -80,6 +92,7 @@ describe('CrmCampaignsService 10DLC filing properties', () => {
         findUnique: vi.fn().mockResolvedValue({ testModeCreatedAt: null }),
       } as never,
       { canDownload: vi.fn().mockReturnValue(false) } as never,
+      {} as never,
       createMockLogger(),
     )
 
@@ -186,6 +199,7 @@ describe('CrmCampaignsService association labels (ENG-11031)', () => {
         },
       } as unknown as HubspotService,
       { resolveLabelId } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -297,6 +311,7 @@ describe('CrmCampaignsService.trackCampaign test-user guard', () => {
       {} as never,
       { findUnique: organizationFindUnique } as never,
       {} as never,
+      {} as never,
       createMockLogger(),
     )
 
@@ -366,6 +381,7 @@ describe('CrmCampaignsService.getCrmCompanyOwnerName', () => {
           },
         },
       } as unknown as HubspotService,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

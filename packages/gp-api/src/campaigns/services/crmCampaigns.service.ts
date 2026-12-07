@@ -34,6 +34,7 @@ import {
 } from '@goodparty_org/contracts'
 import { PinoLogger } from 'nestjs-pino'
 import { chunk, uniq } from 'es-toolkit'
+import { JobsService } from '@/jobs/jobs.service'
 
 const HUBSPOT_COMPANY_PROPERTIES = Object.values(HubSpot.IncomingProperty)
 
@@ -63,6 +64,7 @@ export class CrmCampaignsService {
     private readonly crmUsers: WrapperType<CrmUsersService>,
     private readonly organizations: OrganizationsService,
     private readonly voterFile: VoterFileDownloadAccessService,
+    private readonly jobs: JobsService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(this.constructor.name)
@@ -538,6 +540,15 @@ export class CrmCampaignsService {
         error,
       })
     }
+  }
+
+  // Queues the sync for a caller that must not wait on HubSpot. The save path
+  // used to await trackCampaign, so one stalled outbound call held the
+  // candidate's response past the gateway's 120s idle timeout and the browser
+  // got no status (ENG-11842). The crmCampaignSync job runs the same
+  // trackCampaign behind the queue's retries.
+  async scheduleCampaignTrack(campaignId: number) {
+    await this.jobs.send('crmCampaignSync', { campaignId })
   }
 
   async trackCampaign(campaignId: number) {
