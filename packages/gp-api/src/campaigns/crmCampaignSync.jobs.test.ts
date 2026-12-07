@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
+import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -24,12 +25,19 @@ const seedCampaign = async () => {
 }
 
 describe('crmCampaignSync job (ENG-11842)', () => {
-  // The save must answer without the HubSpot write, and the queued job must
+  // The save must queue the HubSpot write, not run it, and the queued job must
   // still perform it. Spying on trackCampaign also keeps the HubSpot client
   // out of the test: the job's outcome is that the sync ran for this campaign.
-  it('saves without the sync and then syncs the campaign from the queue', async () => {
+  //
+  // The assertion is the queue send, not "the sync has not run yet": with
+  // workers on, `useListenNotify` lets the send's NOTIFY wake the job, which can
+  // finish before the PUT resolves. The send happens inside the request, so it
+  // is the deterministic half; the next case covers the timing.
+  it('queues the sync for the campaign and runs it after the save', async () => {
     const { org, campaign } = await seedCampaign()
+    const jobs = service.app.get(JobsService)
     const crm = service.app.get(CrmCampaignsService)
+    const sendSpy = vi.spyOn(jobs, 'send')
     const trackSpy = vi.spyOn(crm, 'trackCampaign').mockResolvedValue(undefined)
 
     const result = await service.client.put(
@@ -39,7 +47,11 @@ describe('crmCampaignSync job (ENG-11842)', () => {
     )
 
     expect(result.status).toBe(200)
-    expect(trackSpy).not.toHaveBeenCalled()
+    expect(sendSpy).toHaveBeenCalledWith(
+      'crmCampaignSync',
+      { campaignId: campaign.id },
+      { group: `crm-campaign:${campaign.id}` },
+    )
 
     await service.jobs.settle()
 
