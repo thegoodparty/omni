@@ -13,7 +13,9 @@ import {
   addMinutes,
   differenceInHours,
   formatISO,
+  getTime,
   isAfter,
+  isEqual,
   isValid,
   parseISO,
   startOfHour,
@@ -183,6 +185,9 @@ const kickoffQueueEligibility = (): Prisma.TcrComplianceWhereInput => ({
   ],
 })
 
+const retryAfterClaim = (claimedAt: Date, ttlMinutes: number) =>
+  addMilliseconds(addMinutes(claimedAt, ttlMinutes), 1)
+
 const isFreshPeerlySubmission = (claimedAt: Date) =>
   !isAfter(
     subMinutes(new Date(), PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
@@ -247,10 +252,16 @@ type ComplianceKickoff = {
   campaignId: number
   tcrComplianceId: string
   clerkUserId: string
+  unownedKickoffAt?: number
+}
+
+type PaidComplianceSetupRequest = ComplianceKickoff & {
+  source: 'kickoff'
+  jobId?: string
 }
 
 type ComplianceSetupRequest =
-  | ({ source: 'kickoff' } & ComplianceKickoff)
+  | PaidComplianceSetupRequest
   | {
       source: 'staff'
       campaignId: number
@@ -268,7 +279,7 @@ type ComplianceSetupDispatchTarget = {
 } & (
   | {
       source: 'kickoff'
-      kickoff: ComplianceKickoff
+      kickoff: PaidComplianceSetupRequest
       kickoffSentAt: Date | null
       expectedRunId: string | null
     }
@@ -2396,25 +2407,37 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   }
 
   // The agenticComplianceKickoff job's worker. A throw retries the job.
-  async handleAgenticKickoff(payload: ComplianceKickoff): Promise<void> {
-    await this.kickoffComplianceSetup({ ...payload, source: 'kickoff' })
+  async handleAgenticKickoff(
+    payload: ComplianceKickoff,
+    jobId?: string,
+  ): Promise<void> {
+    await this.kickoffComplianceSetup({ ...payload, source: 'kickoff', jobId })
   }
 
   private async deferAgenticKickoff(
-    { campaignId, tcrComplianceId, clerkUserId }: ComplianceKickoff,
-    peerlyClaim: Date,
+    {
+      campaignId,
+      tcrComplianceId,
+      clerkUserId,
+      unownedKickoffAt,
+      jobId,
+    }: PaidComplianceSetupRequest,
+    startAfter?: Date,
     tx?: Prisma.TransactionClient,
-  ) {
+  ): Promise<void> {
     await this.jobs.send(
       'agenticComplianceKickoff',
-      { campaignId, tcrComplianceId, clerkUserId },
+      {
+        campaignId,
+        tcrComplianceId,
+        clerkUserId,
+        ...(unownedKickoffAt !== undefined && { unownedKickoffAt }),
+      },
       {
         group: String(campaignId),
-        startAfter: addMilliseconds(
-          addMinutes(peerlyClaim, PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
-          1,
-        ),
+        startAfter,
         tx,
+        ...(jobId && { key: `continue:${jobId}` }),
       },
     )
   }
@@ -2429,6 +2452,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Kickoff for unknown or mismatched record; dropping',
       )
+      return null
+    }
+    if (
+      request.source === 'kickoff' &&
+      request.unownedKickoffAt !== undefined &&
+      (record.agenticRunId ||
+        !record.kickoffSentAt ||
+        !isEqual(record.kickoffSentAt, request.unownedKickoffAt))
+    ) {
       return null
     }
 
@@ -2456,7 +2488,10 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       ) {
         await this.deferAgenticKickoff(
           request,
-          record.peerlySubmissionStartedAt,
+          retryAfterClaim(
+            record.peerlySubmissionStartedAt,
+            PEERLY_SUBMISSION_CLAIM_TTL_MINUTES,
+          ),
         )
       }
       if (!campaign.isPro && record.kickoffSentAt && !record.agenticRunId) {
@@ -2616,7 +2651,25 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       const current = await this.model.findUnique({
         where: { id: tcrComplianceId },
       })
-      if (!current?.agenticRunId) return null
+      if (!current?.agenticRunId) {
+        if (
+          current?.kickoffSentAt &&
+          record.kickoffSentAt &&
+          isEqual(current.kickoffSentAt, record.kickoffSentAt)
+        ) {
+          // The winner can still release without a run, after or even before
+          // this read. Keep the paid kickoff alive without taking its claim.
+          const lease = current.agenticDispatchAttemptedAt
+          await this.deferAgenticKickoff(
+            { ...request, unownedKickoffAt: getTime(record.kickoffSentAt) },
+            lease
+              ? retryAfterClaim(lease, AGENTIC_DISPATCH_CLAIM_TTL_MINUTES)
+              : undefined,
+          )
+        }
+        return null
+      }
+      if (request.unownedKickoffAt !== undefined) return null
 
       const existingRun = await this.findComplianceSetupRunById(
         current.agenticRunId,
@@ -2946,7 +2999,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           }
           // The requeued job and release must commit together: a leftover
           // dispatch claim could still be fresh when the Peerly claim expires.
-          await this.deferAgenticKickoff(target.kickoff, peerlyClaim, tx)
+          await this.deferAgenticKickoff(
+            target.kickoff,
+            retryAfterClaim(peerlyClaim, PEERLY_SUBMISSION_CLAIM_TTL_MINUTES),
+            tx,
+          )
           await tx.tcrCompliance.update({
             where: { id: tcrComplianceId },
             data: { agenticDispatchAttemptedAt: null },

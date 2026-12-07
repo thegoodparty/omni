@@ -1,10 +1,11 @@
-import { BadGatewayException } from '@nestjs/common'
+import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import {
   addDays,
   addMilliseconds,
+  addMinutes,
   addSeconds,
   format,
   subDays,
@@ -24,6 +25,10 @@ import { useTestService } from '@/test-service'
 import { AgentModels } from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  type AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
@@ -409,9 +414,9 @@ describe('agenticComplianceKickoff', () => {
       const handle = compliance.handleAgenticKickoff.bind(compliance)
       const kickoff = vi
         .spyOn(compliance, 'handleAgenticKickoff')
-        .mockImplementationOnce(async (payload) => {
+        .mockImplementationOnce(async (...args) => {
           try {
-            await handle(payload)
+            await handle(...args)
           } finally {
             vi.useRealTimers()
           }
@@ -457,6 +462,125 @@ describe('agenticComplianceKickoff', () => {
         gate.mockRestore()
         kickoff.mockRestore()
         send.mockRestore()
+      }
+    },
+  )
+
+  it.each([true, false])(
+    'keeps a kickoff that loses its dispatch claim to staff (still Pro: %s)',
+    async (isPro) => {
+      const campaign = await seedCampaign({}, service.user)
+      const kickoffSentAt = subMinutes(new Date(), 20)
+      const record = await seedRecord(campaign.id, {
+        createdAt: subMinutes(kickoffSentAt, 1),
+        kickoffSentAt,
+      })
+      const compliance = service.app.get(CampaignTcrComplianceService)
+      const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+      const staffClaimed = Promise.withResolvers<void>()
+      const resumeStaff = Promise.withResolvers<void>()
+      const gate = vi
+        .spyOn(compliance, 'findLiveComplianceSetupRun')
+        .mockImplementationOnce(async (scope) => {
+          staffClaimed.resolve()
+          await resumeStaff.promise
+          return findLive(scope)
+        })
+      const handle = compliance.handleAgenticKickoff.bind(compliance)
+      const delivered = Promise.withResolvers<void>()
+      const kickoff = vi
+        .spyOn(compliance, 'handleAgenticKickoff')
+        .mockImplementationOnce(async (...args) => {
+          try {
+            await handle(...args)
+            // A redelivery must not enqueue another continuation.
+            await handle(...args)
+          } finally {
+            delivered.resolve()
+          }
+        })
+      const auth = vi
+        .spyOn(
+          service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+          'verifyM2MToken',
+        )
+        .mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
+      dispatchRun.mockResolvedValue({ runId: 'run-after-staff' } as never)
+
+      const staff = service.client.post<{ message: string }>(
+        `/v1/campaigns/tcr-compliance/admin/${campaign.id}/resubmit-agentic`,
+        {},
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
+      try {
+        expect(
+          await Promise.race([
+            staffClaimed.promise.then(() => true),
+            staff.then(() => false),
+          ]),
+        ).toBe(true)
+        const { agenticDispatchAttemptedAt: staffClaim } = await recordOf(
+          record.id,
+        )
+        if (!staffClaim) throw new Error('Staff did not claim the filing')
+
+        const group = String(campaign.id)
+        await service.app.get(JobsService).send(
+          'agenticComplianceKickoff',
+          {
+            campaignId: campaign.id,
+            tcrComplianceId: record.id,
+            clerkUserId: 'test-clerk-owner',
+          },
+          { group },
+        )
+        await delivered.promise
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: { peerlySubmissionStartedAt: new Date() },
+        })
+        resumeStaff.resolve()
+
+        const response = await staff
+        expect(response.status).toBe(HttpStatus.CONFLICT)
+        expect(response.data.message).toContain(
+          'Peerly submission is in progress',
+        )
+        expect(dispatchRun).not.toHaveBeenCalled()
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticDispatchAttemptedAt: null,
+          agenticRunId: null,
+          kickoffSentAt,
+        })
+
+        await service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { isPro },
+        })
+        await service.prisma.tcrCompliance.update({
+          where: { id: record.id },
+          data: { peerlySubmissionStartedAt: null },
+        })
+        const startAfter = addMilliseconds(addMinutes(staffClaim, 5), 1)
+        const activated = await service.prisma.$executeRaw`
+          UPDATE pgboss.job SET start_after = now()
+          WHERE name = 'agenticComplianceKickoff' AND singleton_key = ${group}
+            AND state = 'created' AND start_after = ${startAfter}
+        `
+        expect(activated).toBe(1)
+        await service.jobs.settle()
+
+        expect(dispatchRun).toHaveBeenCalledTimes(isPro ? 1 : 0)
+        expect(await recordOf(record.id)).toMatchObject({
+          agenticRunId: isPro ? 'run-after-staff' : null,
+          kickoffSentAt: isPro ? kickoffSentAt : null,
+        })
+      } finally {
+        resumeStaff.resolve()
+        await staff
+        gate.mockRestore()
+        kickoff.mockRestore()
+        auth.mockRestore()
       }
     },
   )

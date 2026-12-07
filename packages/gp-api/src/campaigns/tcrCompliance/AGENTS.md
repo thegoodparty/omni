@@ -147,9 +147,10 @@ precedes payment. Deferred records >24h old surface in the nightly report's
 
 `handleAgenticKickoff` is the `agenticComplianceKickoff` job's worker
 (`src/jobs/jobs.registry.ts`, grouped by campaign). The worker logs a refusal
-and completes the job unless it queues a delayed continuation for a fresh
-Peerly claim. A throw (website write, the dispatch) retries it and, after the
-last attempt, dead-letters and pages. In order it:
+and completes the job unless it queues a continuation for a fresh Peerly or
+dispatch claim. Continuations are keyed to the job that sent them, so a
+redelivery doesn't enqueue another copy. A throw (website write, the dispatch)
+retries it and, after the last attempt, dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
    expands it into domain-name placeholders; a bad value would poison generation).
@@ -181,7 +182,11 @@ last attempt, dead-letters and pages. In order it:
 5. **Atomic dispatch claim** on the existing `agenticRunId` value (+ TTL on
    `agenticDispatchAttemptedAt`). The dispatch queues the `AgentRun` and saves
    `agenticRunId` together, so a queued, running or waiting run keeps
-   ownership.
+   ownership. If the kickoff loses the claim and the filing still has its
+   original `kickoffSentAt` but no run, it queues a continuation at claim
+   expiry (or immediately if the claim was already released). That
+   continuation requires the same kickoff stamp and no committed run, and
+   rechecks the filing and payment before dispatch.
 
 The SDK agent lives in `complianceSetupAgent/`. Its seven TypeScript tools
 call the website, domain and TCR services directly for the campaign and

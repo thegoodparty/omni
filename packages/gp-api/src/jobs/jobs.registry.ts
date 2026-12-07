@@ -526,9 +526,10 @@ export const JOBS = {
       campaignId: z.number().int(),
       tcrComplianceId: z.cuid(),
       clerkUserId: z.string().min(1),
+      unownedKickoffAt: z.number().int().optional(),
     }),
     worker: (job, { get }) =>
-      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data),
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     // The candidate just paid and is waiting for their texting setup.
     alertAfterWaitingMinutes: 15,
   }),
