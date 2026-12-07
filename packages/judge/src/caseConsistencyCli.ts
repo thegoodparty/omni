@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
+import { UNREADABLE } from './armVersion'
 import { HandledSchema, type HandledValue } from './grade'
 
 // Only what this reads from the reporter's results file. Unknown fields are
@@ -72,11 +73,12 @@ export const tallyConsistency = (
     for (const { suite, arms, cases } of suites) {
       // Two arms on different code (a guard run: dev against a PR preview)
       // would read a clean regression as an inconsistent assistant, so only
-      // dev, the deployed assistant, is counted. Unknown commits count as
-      // different.
+      // dev, the deployed assistant, is counted. An arm with no readable
+      // commit counts as different, as the stability check reads it.
+      const base = arms.base.filter((commit) => commit !== UNREADABLE)
+      const candidate = arms.candidate.filter((commit) => commit !== UNREADABLE)
       const sameCode =
-        arms.base.length > 0 &&
-        JSON.stringify(arms.base) === JSON.stringify(arms.candidate)
+        base.length > 0 && JSON.stringify(base) === JSON.stringify(candidate)
       const replyArms = sameCode
         ? (['base', 'candidate'] as const)
         : (['base'] as const)

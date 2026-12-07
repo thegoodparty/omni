@@ -194,6 +194,20 @@ describe('arms on different code', () => {
     expect(row).toMatchObject({ replies: 6, met: 6 })
   })
 
+  it('counts only the base replies when neither arm could be read', () => {
+    const [row] = tally(
+      resultsFile(
+        'ordinance_flow',
+        [{ case: 'off-topic', attempts: regression }],
+        {
+          base: ['unreadable'],
+          candidate: ['unreadable'],
+        },
+      ),
+    )
+    expect(row).toMatchObject({ replies: 6, met: 6 })
+  })
+
   it('pools both arms when they served the same commits', () => {
     const [row] = tally(
       resultsFile('ordinance_flow', [
