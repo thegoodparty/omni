@@ -584,8 +584,10 @@ export const JOBS = {
   }),
   // One campaign's HubSpot company sync. The save path queues this instead of
   // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
-  // response (ENG-11842). A retry re-reads the campaign and rewrites the same
-  // properties, so running it twice leaves the same company record.
+  // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
+  // syncs run in order and a create cannot race the save that follows it. A
+  // retry re-reads the campaign: an update rewrites the same properties, and a
+  // create is only retried by the campaign's next sync.
   crmCampaignSync: defineJob({
     schema: z.object({ campaignId: z.number().int().positive() }),
     worker: async (job, { get }) => {
