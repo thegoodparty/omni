@@ -31,9 +31,10 @@ research still tied to PMF runs before recording its strict marker. Keep the
 compatibility migrations in runtime's migration history. The SQL opposition
 backfill can recover the roster count from either
 engine's input; it only stamps opponent provenance from valid inline native
-artifacts. The SQL backfill allows five seconds after the persistence stamp for
-legacy opponent inserts. The app backfill handles S3 artifacts, and ambiguous
-opponent rows remain unmarked.
+artifacts. Both the SQL backfill and the app's provenance repair allow five
+seconds after the persistence stamp for legacy opponent inserts, since the
+legacy writer stamps the plan before it creates its rows. The app backfill
+handles S3 artifacts, and ambiguous opponent rows remain unmarked.
 
 Opponents default to manual. A delete statement on the plan's opponents marks
 its transaction as a roster replacement, so inserts that follow it are
@@ -75,9 +76,25 @@ compatibility guards, ownership triggers, and run lookup helpers that read it. D
 `set_ordinance_source_run_created_at()`; it keeps legacy ordinance writers
 compatible and retains the stamp when the run FK is cleared.
 
-To verify the guards against a disposable migrated Postgres database, run
-`psql -X -v ON_ERROR_STOP=1 -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql`.
-The fixtures roll back.
+The two fixtures run in gp-api CI's `Checks` job, in the `Check runtime
+compatibility guards` step: it reuses the `cdc_guard` database that step's
+`prisma migrate deploy` fills, runs both files, then fails if any fixture row
+survived. `psql` runs with `ON_ERROR_STOP=1`, and an `ASSERT` failure exits
+non-zero, so the job fails. Both files end in `ROLLBACK`, so a run leaves the
+database untouched. To run them by hand against a disposable migrated database:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 \
+  -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql \
+  -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql
+```
+
+Each file opens its own transaction and ends in `ROLLBACK`.
+
+Migration `20261206190400_runtime_compatibility_guard_repair` reasserts the
+compatibility columns and guard functions idempotently. A database that applied
+an earlier version of the guards (a preview stack, a local clone) is repaired by
+the next `prisma migrate deploy` without a manual step.
 
 ## Gotchas
 

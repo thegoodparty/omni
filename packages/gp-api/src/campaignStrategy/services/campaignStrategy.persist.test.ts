@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { subDays, subMinutes } from 'date-fns'
+import { addMilliseconds, subDays, subMinutes } from 'date-fns'
 import {
   AgentRunStatus,
   CampaignStrategy,
@@ -572,4 +572,75 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
     expect((await planOf(campaign.id)).oppositionPersistedAt).not.toBeNull()
     expect(plan.oppositionPersistedAt).toBeNull()
   })
+})
+
+it('recovers a legacy row created just after the persist stamp, but not one outside the window', async () => {
+  const lateRival = {
+    fullName: 'Justine Halloran',
+    partyAffiliation: 'Independent',
+    incumbent: false,
+  }
+  const campaign = await seedCampaign()
+  const persistTime = subDays(new Date(), 1)
+  const legacy = await service.prisma.experimentRun.create({
+    data: {
+      organizationSlug: SLUG,
+      experimentType: 'opposition_research',
+      status: ExperimentRunStatus.COMPLETED,
+      params: { campaign_strategy_context: { candidate_count: 2 } },
+      artifactBucket: 'pmf-bucket',
+      artifactKey: 'opposition.json',
+    },
+  })
+  const plan = await seedPlan(campaign.id, {
+    oppositionRunId: legacy.runId,
+    oppositionPersistedAt: persistTime,
+  })
+  const inside = await service.prisma.campaignStrategyOpponent.create({
+    data: {
+      campaignStrategyId: plan.id,
+      createdAt: addMilliseconds(persistTime, 250),
+      fullName: RIVAL.full_name,
+      partyAffiliation: RIVAL.party_affiliation,
+      incumbent: RIVAL.incumbent,
+      generated: false,
+    },
+  })
+  const outside = await service.prisma.campaignStrategyOpponent.create({
+    data: {
+      campaignStrategyId: plan.id,
+      createdAt: addMilliseconds(persistTime, 5_001),
+      fullName: lateRival.fullName,
+      partyAffiliation: lateRival.partyAffiliation,
+      incumbent: lateRival.incumbent,
+      generated: false,
+    },
+  })
+
+  await backfillCampaignOpposition(
+    service.prisma,
+    async () =>
+      JSON.stringify({
+        opponents: [
+          RIVAL,
+          {
+            full_name: lateRival.fullName,
+            party_affiliation: lateRival.partyAffiliation,
+            incumbent: lateRival.incumbent,
+          },
+        ],
+      }),
+    true,
+  )
+
+  expect(
+    await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({
+      where: { id: inside.id },
+    }),
+  ).toMatchObject({ generated: true })
+  expect(
+    await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({
+      where: { id: outside.id },
+    }),
+  ).toMatchObject({ generated: false })
 })
