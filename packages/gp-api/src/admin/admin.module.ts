@@ -3,7 +3,6 @@ import { AuthenticationModule } from 'src/authentication/authentication.module'
 import { EmailModule } from 'src/email/email.module'
 import { OrganizationsModule } from 'src/organizations/organizations.module'
 import { AwsModule } from 'src/vendors/aws/aws.module'
-import { AgentExperimentsModule } from 'src/agentExperiments/agentExperiments.module'
 import { ArtifactReviewModule } from 'src/artifactReview/artifactReview.module'
 import { ElectedOfficeModule } from 'src/electedOffice/electedOffice.module'
 import { ElectionsModule } from 'src/elections/elections.module'
@@ -30,7 +29,6 @@ import { AdminJobDeadLettersService } from './jobDeadLetters/services/adminJobDe
     AuthenticationModule,
     OrganizationsModule,
     AwsModule,
-    AgentExperimentsModule,
     ArtifactReviewModule,
     ElectedOfficeModule,
     ElectionsModule,
