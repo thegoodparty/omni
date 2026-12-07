@@ -524,6 +524,7 @@ describe('OrganizationsService', () => {
       expect(result).toEqual({
         state: 'CA',
         positionName: 'Mayor',
+        districtId: 'district-1',
         l2DistrictType: 'City',
         l2DistrictName: 'Poway city',
       })
