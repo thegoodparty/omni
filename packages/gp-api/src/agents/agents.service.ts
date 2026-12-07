@@ -43,10 +43,21 @@ const definitionOf = (name: string): AgentDefinition => {
   return definition
 }
 
+// Postgres jsonb refuses U+0000 and Prisma refuses a lone UTF-16 surrogate,
+// and fetched pages, search snippets and PDF text can carry both. A retry
+// fetches the same text, so one would fail every attempt of the run.
+const storableString = (value: string) =>
+  value.replaceAll('\u0000', '\uFFFD').toWellFormed()
+
 // Agent inputs and message parts are JSON by construction: the input schema
 // parsed them, or the model produced them.
 const toJson = (value: unknown): Prisma.InputJsonValue => {
-  const json = z.json().parse(JSON.parse(JSON.stringify(value)))
+  const text = JSON.stringify(
+    value,
+    (_key, item: Prisma.JsonValue | undefined) =>
+      typeof item === 'string' ? storableString(item) : item,
+  )
+  const json = z.json().parse(JSON.parse(text))
   if (json === null) throw new Error('agent run state cannot be null')
   return json
 }

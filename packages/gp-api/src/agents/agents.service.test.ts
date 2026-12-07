@@ -471,6 +471,50 @@ describe('AgentsService', () => {
     }
   })
 
+  it('stores a tool result carrying a NUL and a lone surrogate', async () => {
+    const snippet = 'Agenda\u0000item 4 \ud83d of 9'
+    AGENTS.unstorableTextTest = {
+      ...testAgent,
+      tools: {
+        webSearch: {
+          description: 'Search the web.',
+          input: z.object({}),
+          execute: async () => ({ ok: true, results: [{ snippet }] }),
+        },
+      },
+    }
+    try {
+      scriptedModel({ tool: { name: 'webSearch', input: {} } })
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('unstorableTextTest', await seedOrg('agents-unstorable-text'))
+      await service.jobs.settle()
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.completed })
+      const persisted = await service.prisma.agentMessage.findFirstOrThrow({
+        where: { agentRunId: runId, index: 2 },
+      })
+      expect(persisted.parts).toMatchObject([
+        {
+          type: 'tool-result',
+          toolName: 'webSearch',
+          output: {
+            type: 'json',
+            value: {
+              ok: true,
+              results: [{ snippet: 'Agenda\uFFFDitem 4 \uFFFD of 9' }],
+            },
+          },
+        },
+      ])
+    } finally {
+      delete AGENTS.unstorableTextTest
+    }
+  })
+
   it('resumes a run whose saved messages end on an assistant reply with a nudge, not a prefill', async () => {
     let textReplies = 0
     const lastRoles: string[] = []

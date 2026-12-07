@@ -240,6 +240,10 @@ without the payload. Chat SSE and chat history still use receipts.
   order: the assistant message (its text and tool calls) and, when tools ran,
   the tool message holding their results. Only assistant rows carry the model
   and its four token counts, because only they are a model call.
+- Every string in a stored row, the input and the artifact has U+0000 and
+  lone UTF-16 surrogates replaced with U+FFFD before the write. Postgres jsonb
+  refuses the first and Prisma the second, search snippets and fetched text
+  can carry both, and the retry would fetch the same text and fail again.
 - A retry loads those rows and calls the loop again. Only completed steps are
   saved; a step in flight is redone. A saved accepted submit goes straight to
   artifact publication without a model call.
