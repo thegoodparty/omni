@@ -38,6 +38,12 @@ export const reportClientError = (
  * declined, not a defect in our code. It goes to Faro as a log line, never as
  * an exception, because the exception stream is what the front-end error alerts
  * page on and neither is an error anyone here can fix (ENG-11724, ENG-11776).
+ *
+ * A guard that had to engage also belongs here rather than on that stream: it
+ * is doing its job, and what a reader needs is the numbers it saw. The walk's
+ * route fit logs the canvas and sheet heights behind its band this way
+ * (ENG-11804), because an exception there would have paged on every device the
+ * guard protects.
  */
 export const reportClientInterruption = (
   message: string,
