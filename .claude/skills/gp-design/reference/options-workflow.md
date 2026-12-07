@@ -1,10 +1,8 @@
 # Design workflow
 
 How `gp-design` (`../SKILL.md`) makes a design: three options, or one design
-("One design" below). Paths are relative to `.claude/skills/gp-design/`. This
-is gp-design's own copy of the `ux-review-options` pipeline, drawn with the
-real styleguide components; `ux-review-options` itself is a separate skill and
-is not changed by this one.
+("One design" below). Paths are relative to `.claude/skills/gp-design/`.
+Everything is drawn with the real styleguide components.
 
 Produce three design options for a feature, as one page the team can open, click
 through and comment on. The user gives you a ticket (ClickUp URL) or a plain
@@ -323,12 +321,7 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    after the senior review's fixes, because any edit to an option makes its
    build shape stale: run this step once, on the final options. Run the `build-shape`
    skill (`.claude/skills/build-shape/SKILL.md`) in UX mode on
-   `<work>/page/src.html` and the flow files. **build-shape is written for
-   ux-review-options: wherever it names a
-   script under `.claude/skills/ux-review-options/scripts/` (`option_section.py`,
-   `build.py`), run the one with the same name under
-   `.claude/skills/gp-design/scripts/` instead: only it hashes the flow file,
-   and `check.py` here rejects a fragment hashed any other way.** build-shape's
+   `<work>/page/src.html` and the flow files. build-shape's
    own scripts (its `check.py` on the fragments) run as it says. It writes one fragment per option to `<work>/build/`,
    which is reserved for those fragments: backups and tools go elsewhere.
    Its notes go to `<work>/build-shape-notes.md`. A risk it reports about an
@@ -375,7 +368,8 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
 11. **Post back.** Comment on the ticket (with no ticket, reply in chat; and reply
     in the Slack thread, if one asked) with the artifact link, the `?view=build` link for engineers,
     one line per option, the feedback we want, the new
-    components each option needs (or "None"), the skip line from
+    components, variants and mutations each option needs, numbered so each
+    can be answered by number (or "None"), the skip line from
     `no-build-shape.txt` if there is one, every line under "Decisions needed"
     as a question for a person, and the "Rulebook vs code" lines as FYI. Add any cheap
     variants worth testing later. Say that viewing needs a Good Party Vercel
@@ -420,6 +414,8 @@ When people comment after the first publish:
    revision that skips them drifts. Say in
    the post-back that they ran.
 6. Post which screens are today's and which are new, and ping the Slack thread.
+7. When the direction is approved, write it to the card as §5 of `../SKILL.md`
+   says.
 
 ## Staying in sync with the design system
 

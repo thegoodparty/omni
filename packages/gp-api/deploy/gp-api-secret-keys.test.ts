@@ -56,7 +56,7 @@ describe('GP_API_SECRET_KEYS', () => {
     expect(GP_API_SECRET_KEYS.prod).toContain('OTEL_EXPORTER_OTLP_HEADERS')
   })
 
-  it('declares the Scale to Win sandbox keys on dev only', () => {
+  it('declares the Scale to Win keys on dev and prod, never on previews', () => {
     const s2wKeys = [
       'S2W_API_KEY_ID',
       'S2W_API_KEY_SECRET',
@@ -64,7 +64,7 @@ describe('GP_API_SECRET_KEYS', () => {
     ]
     for (const key of s2wKeys) {
       expect(GP_API_SECRET_KEYS.dev).toContain(key)
-      expect(GP_API_SECRET_KEYS.prod).not.toContain(key)
+      expect(GP_API_SECRET_KEYS.prod).toContain(key)
       expect(GP_API_SECRET_KEYS.preview).not.toContain(key)
     }
   })
