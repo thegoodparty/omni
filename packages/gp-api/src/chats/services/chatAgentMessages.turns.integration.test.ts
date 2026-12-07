@@ -20,6 +20,7 @@ import {
   PrioritySource,
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
 import { bedrockModelArns, bedrockProfileName } from '@/llm/bedrockInference'
 import {
   bedrockEventStream,
@@ -742,7 +743,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
         ]),
       })
       expect(JSON.stringify(bodies[0])).toContain(
-        'Never include chat transcript',
+        JSON.stringify(PUBLIC_SEARCH_RULES).slice(1, -1),
       )
       expect(JSON.stringify(bodies[0])).toContain('cache_control')
       expect(JSON.stringify(bodies[0])).not.toContain('web_search_20250305')
