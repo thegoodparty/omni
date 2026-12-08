@@ -69,6 +69,21 @@ psql -X -v ON_ERROR_STOP=1 \
 
 Each file opens its own transaction and ends in `ROLLBACK`.
 
+The detachment migration acquires its table locks before DDL. If a `NOWAIT`
+lock fails, it releases the whole batch and backs off 100 ms before retrying.
+After 50 failed attempts it aborts with `55P03`; any other lock wait during
+execution has a one-second `lock_timeout` per lock. If Prisma records a failed
+migration, clear the blocker and resolve it as rolled back before deploying again.
+
+The two-session check runs and commits the migration SQL directly. Use separate
+throwaway loopback databases migrated through
+`20261207170000_add_ordinance_code_toc`, not the app database:
+
+```bash
+node packages/gp-api/prisma/legacy-run-detachment-locks.test.mjs "$FINALIZE_DB_URL" finalize
+node packages/gp-api/prisma/legacy-run-detachment-locks.test.mjs "$BRIEFING_DB_URL" briefing
+```
+
 Migration `20261206190400_runtime_compatibility_guard_repair` reasserts the
 compatibility columns and guard functions idempotently.
 

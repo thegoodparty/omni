@@ -1,5 +1,41 @@
 BEGIN;
 
+SET LOCAL lock_timeout = '1s';
+
+-- Writers take the briefing/upload and run locks in different orders. An
+-- exception rolls back the entire lock attempt before we sleep or retry.
+DO $$
+BEGIN
+    FOR attempt IN 1..50 LOOP
+        BEGIN
+            -- Replacing a trigger and adding an FK take SHARE ROW EXCLUSIVE.
+            LOCK TABLE ONLY public.agent_run, ONLY public.organization
+                IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+
+            -- Dropping an FK also takes ACCESS EXCLUSIVE on the referenced table.
+            LOCK TABLE ONLY public.experiment_run, ONLY public.meeting_briefing,
+                ONLY public.meeting_resource_location, ONLY public.user_agenda_upload,
+                ONLY public.ordinance_code_record IN ACCESS EXCLUSIVE MODE NOWAIT;
+
+            LOCK TABLE ONLY public.campaign_strategy, ONLY public.race_opponent,
+                ONLY public.race_opponent_summary, ONLY public.race_opponent_field_analysis,
+                ONLY public.race_opponent_standout_action IN ACCESS SHARE MODE NOWAIT;
+
+            IF to_regclass('legacy_run_guard.protected_owner') IS NOT NULL THEN
+                LOCK TABLE ONLY legacy_run_guard.protected_owner
+                    IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+            END IF;
+            EXIT;
+        EXCEPTION WHEN lock_not_available THEN
+            IF attempt = 50 THEN
+                RAISE;
+            END IF;
+            PERFORM pg_sleep(0.1);
+        END;
+    END LOOP;
+END;
+$$;
+
 CREATE SCHEMA IF NOT EXISTS legacy_run_guard;
 
 CREATE TABLE IF NOT EXISTS legacy_run_guard.protected_owner (
