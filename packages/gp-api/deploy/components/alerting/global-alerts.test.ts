@@ -353,13 +353,15 @@ const MAX_REREAD_FACTOR = 24
  * quarter of an allowance of ~1,250 GB/day (12.5 GB/day of ingest averaged
  * over the month), leaving the rest for humans and agents.
  *
- * The set totals 101 today: 18 for the rules at the floor of 1 (the event
- * rules, the two job rules among them, the shed rule, and the hourly HubSpot
- * sync and poll review rules), 2 for the two route rules, 1 for the
- * door-knocking recording rule, and 79 for the six that need a window wider than
- * their interval (the two ratio rules at 20 each, admin impersonation at 10,
- * the two 6h rules at 12 each, the email lookup at 5). Before the move to instant queries and the removal
- * of dev alerting the same rules cost about 340 per environment, twice over.
+ * The set totals 102 today, counted from `scheduledLokiReads()` rather than
+ * added up by hand: 19 `GLOBAL_ALERTS` at the floor of 1 (the event rules, the
+ * two job rules among them, and the hourly HubSpot sync and poll review
+ * rules), 2 for the two route rules, 1 for the shed rule, 1 for the
+ * door-knocking recording rule, and 79 for the six that need a window wider
+ * than their interval (the two ratio rules at 20 each, admin impersonation at
+ * 10, the two 6h rules at 12 each, the email lookup at 5). Before the move to
+ * instant queries and the removal of dev alerting the same rules cost about
+ * 340 per environment, twice over.
  *
  * A rule that fires on any occurrence of a line belongs at the floor: a [1m]
  * window every minute with `keepFiringFor` (EVENT RULES in alerts.ts). A rule
