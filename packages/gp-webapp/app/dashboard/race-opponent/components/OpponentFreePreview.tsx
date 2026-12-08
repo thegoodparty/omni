@@ -9,7 +9,6 @@ import {
   FileTextIcon,
   FlagIcon,
   LockIcon,
-  SearchIcon,
   StarIcon,
   TriangleAlertIcon,
 } from '@styleguide/components/ui/icons'
@@ -40,9 +39,9 @@ const PRO_BENEFITS: ReadonlyArray<{
 }> = [
   {
     icon: FileTextIcon,
-    label: 'A brief on everyone who files',
+    label: 'A brief on every opponent',
     description:
-      "Their background, the issues they care about and why they're running, with sources.",
+      "Their background, issues and why they're running, with sources, even before they file.",
   },
   {
     icon: ChartColumnIncreasingIcon,
@@ -53,11 +52,6 @@ const PRO_BENEFITS: ReadonlyArray<{
     icon: StarIcon,
     label: 'Ways to stand out',
     description: 'Actions that help you show voters where you stand out.',
-  },
-  {
-    icon: SearchIcon,
-    label: 'Add candidates you expect',
-    description: "Research anyone running who hasn't filed yet.",
   },
 ]
 

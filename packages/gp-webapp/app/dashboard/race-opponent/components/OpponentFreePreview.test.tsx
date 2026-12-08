@@ -116,13 +116,13 @@ describe('<OpponentFreePreview>', () => {
       screen.getByRole('heading', { name: 'What you get with Pro' }),
     ).toBeInTheDocument()
     for (const label of [
-      'A brief on everyone who files',
+      'A brief on every opponent',
       'A threat level for each',
       'Ways to stand out',
-      'Add candidates you expect',
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument()
     }
+    expect(screen.queryByText('Add candidates you expect')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Upgrade' })).toBeNull()
   })
 
