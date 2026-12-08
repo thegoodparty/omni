@@ -503,7 +503,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
 
   // On to Done with motion on. Everything on screen fades out where it is,
   // nothing covers the stage, and home is the next page: the welcome's empty
-  // frame stays up for as long as home takes.
+  // frame stays up until home takes over.
   await pressDock(page, 'Skip for now')
   await expect(focusCards(page).first()).toBeVisible({ timeout: 30_000 })
   if ((await page.locator('.ww .picks .pk.on').count()) === 0) {
@@ -514,7 +514,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   await expect(recap.locator('.rline').last()).toHaveCSS('opacity', '1', {
     timeout: 30_000,
   })
-  const done = await doneToHome(page, { pictures: 'done', holdMs: 6000 })
+  const done = await doneToHome(page, { pictures: 'done', holdMs: 3500 })
   recordTiming(testInfo, 'done-to-home', { ...done })
 
   rating.stop()
