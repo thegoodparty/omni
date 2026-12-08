@@ -371,7 +371,9 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     components, variants and mutations each option needs, numbered so each
     can be answered by number (or "None"), the skip line from
     `no-build-shape.txt` if there is one, every line under "Decisions needed"
-    as a question for a person, and the "Rulebook vs code" lines as FYI. Add any cheap
+    as a question for a person, and the "Rulebook vs code" lines as FYI. Say
+    that comments on the card, the page or any frame of the overview all get
+    picked up. Add any cheap
     variants worth testing later. Say that viewing needs a Good Party Vercel
     sign-in.
 
@@ -401,8 +403,8 @@ When people comment after the first publish:
 1. Once a direction is picked, drop the other options. Keep only the chosen one,
    and mark it on the page (`<main class="page" data-picked="a">`) so `check.py`
    checks one option.
-2. Read every open thread, on Vercel (see the `artifacts` skill) and on the
-   ticket. Reply to each and resolve it.
+2. Read every open comment, wherever it was left (Comments, below). Act on
+   each, and reply and resolve where the place allows it.
 3. Ambiguity: apply a comment's fix everywhere the same pattern appears and say so
    in the reply, or ask. Never take the narrowest reading.
 4. Rebuild the appendix to cover every state the build will need, and add the
@@ -416,6 +418,25 @@ When people comment after the first publish:
 6. Post which screens are today's and which are new, and ping the Slack thread.
 7. When the direction is approved, write it to the card as §5 of `../SKILL.md`
    says.
+
+### Comments
+
+Reviewers comment in three places. Read all three every round, before the
+card is written (§5 of `../SKILL.md`), and whenever the person says "check
+the comments".
+
+- **The card.** `clickup_get_task_comments` on the ticket, with
+  `clickup_get_threaded_comments` for replies. Answer in the same thread.
+- **The overview canvas** (a Claude artifact). A comment sent to Claude
+  (Send to Claude or @claude) reaches the session at once; plain ones are
+  read with `ArtifactComments`. Reply on and resolve the ones sent to Claude;
+  report the plain ones in chat, since only sent ones take a reply.
+- **The page.** On Vercel, read, reply and resolve with the `artifacts`
+  skill's "Read and answer comments". Published as a Claude artifact, it
+  works like the canvas.
+
+A comment on a screen names that screen; apply its fix on the page, then
+rerun step 7 so the canvas and the attached JPGs show it too.
 
 ## Staying in sync with the design system
 

@@ -180,9 +180,13 @@ unfixed and why, and its "Skill feedback". What goes in `#questions` and how it 
 step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
 unless the person asked not to post.
 
-The page is what the team comments on and decides from at the design shape
-review: live in the weekly product sync, or async in `#design-review` when
-waiting would block (product-os `processes/pm-rituals.md`).
+The page and the overview are what the team comments on and decides from at
+the design shape review. Tell reviewers in the hand-back that they can
+comment on the card, the page or any frame of the overview, and that you
+pick them all up ("Comments" in Revision rounds of
+`reference/options-workflow.md`). The review happens live in the weekly
+product sync, or async in `#design-review` when waiting would block
+(product-os `processes/pm-rituals.md`).
 
 ## 5. Write the approved design to the card
 
@@ -201,27 +205,33 @@ person's call.
    Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
    `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
    redrawn from existing components before anything is written to the card.
-2. **Attach the final screens.** Upload the overview's images of the final
+2. **Pick up the last comments.** Read every open comment on the card and on
+   the canvas, as "Comments" in Revision rounds of
+   `reference/options-workflow.md` says, and settle each before writing.
+3. **Attach the final screens.** Upload the overview's images of the final
    design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
    card with `clickup_request_attachment_upload`.
-3. **Fill the card's Design section.** Read the card's description, change
+4. **Fill the card's Design section.** Read the card's description, change
    only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
    to `## 4. Design`), and write it back with `clickup_update_task`. Every other
    section stays exactly as it is. The section holds:
    - **How it works**: each moment of the flow in a line or two, phone and
      desktop where they differ.
    - **Not chosen**: one line on each option that lost, and why.
-   - **See it**: links to the page, `?view=desktop`, `?view=build` and the
-     overview, and the names of the attached screens.
+   - **See it**: the names of the attached screens, and next to them the
+     overview link (the canvas with every screen, desktop above phone, for
+     a flow) and, when the design is something people click through, the
+     clickable prototype (the page) and its `?view=desktop`. Then
+     `?view=build` for engineers.
    - **New pieces**: the numbered list from step 1 with each answer, or
      "None".
    - **Approved by** <name> on <date>.
-4. **Write the Design page.** In the Doc the card links to (from the
+5. **Write the Design page.** In the Doc the card links to (from the
    `product-brief` skill; create one under the board list when the card has
    none, and add it to the card's reference line), add or replace a page named
    "Design" holding the options as drawn with their tradeoffs, the answered
    "Decisions needed", the build shape links, and the work folder's paths.
-5. **Comment on the card** with one line saying the design is approved and
+6. **Comment on the card** with one line saying the design is approved and
    written to section 4, with the approver's name.
 
 The card is private, so customer-facing copy and screenshots belong there;
