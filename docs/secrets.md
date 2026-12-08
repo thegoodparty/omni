@@ -31,10 +31,11 @@ string keys. There is no per-key secret and no SSM parameter for app secrets.
 | `LOCAL_DEV_ENV`                      | laptops, via `POST /v1/dev-env/bundle`   | dev only             |
 
 Preview stacks share the `*_DEV` secrets. gp-api omits the Grafana token,
-Case Scout webhook credentials, and the Fireworks and Scale to Win keys from
-previews. Deployed gp-api calls Claude on Bedrock using the ECS task role, so
-its secret allowlist no longer injects the direct Anthropic key. Local and
-separate eval callers still manage their own keys.
+Case Scout webhook credentials, and Scale to Win keys from previews. Previews
+use the dev Fireworks key for agent evals. Deployed gp-api calls Claude on
+Bedrock using the ECS task role, so its secret allowlist does not inject
+the direct Anthropic key. Local and separate eval callers still manage
+their own keys.
 
 ### `LOCAL_DEV_ENV`
 
