@@ -4,7 +4,6 @@
 // undefined during Nest's module scan and bootstrap fails.
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { ElectionsModule } from '@/elections/elections.module'
-import { AwsModule } from '@/vendors/aws/aws.module'
 import { OrdinancesModule } from '@/ordinances/ordinances.module'
 import { Module } from '@nestjs/common'
 import { GeneralChatStoreService } from '../services/generalChatStore.prisma'
@@ -28,7 +27,7 @@ export { ORDINANCE_FLOW_MODELS }
 // same way Chief of Staff does. OrdinancesModule supplies the quality-loop
 // service for the saveDraft auto-start and hash-input supersession hooks.
 @Module({
-  imports: [OrganizationsModule, ElectionsModule, AwsModule, OrdinancesModule],
+  imports: [OrganizationsModule, ElectionsModule, OrdinancesModule],
   providers: [
     OrdinanceFlowHandler,
     OrdinanceFlowContextService,

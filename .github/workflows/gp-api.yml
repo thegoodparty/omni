@@ -94,9 +94,6 @@ jobs:
       - name: Check the deploy verification script
         run: bash packages/gp-api/deploy/scripts/verify-deployed.self-test.sh
 
-      - name: Check the ordinance TOC backfill launcher
-        run: bash packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.self-test.sh
-
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
