@@ -30,7 +30,8 @@ import {
 import { agentTraceTracer, type AgentTraceIdentity } from './agentTrace'
 import {
   InferenceConfigurationError,
-  resolveClaudeInference,
+  isFireworksModelRef,
+  resolveInferenceModel,
 } from './inferenceModels'
 import { toModelMessages } from './messageConversion'
 
@@ -300,7 +301,10 @@ export const GENERATE_TEXT_TOKEN = 'LLM_GENERATE_TEXT_FN'
 export const GENERATE_OBJECT_TOKEN = 'LLM_GENERATE_OBJECT_FN'
 export const MODEL_RESOLVER_TOKEN = 'LLM_MODEL_RESOLVER'
 
-export type ModelResolver = (modelId: string) => LanguageModel
+export type ModelResolver = (
+  modelId: string,
+  workload?: 'chat' | 'one-off',
+) => LanguageModel
 
 // The AI SDK emits generation spans — model, token counts, finish reason —
 // into whatever tracer is globally registered, which is the one otel.ts already
@@ -368,7 +372,8 @@ export class LlmService {
     }
 
     this.resolveModel =
-      modelResolver ?? ((id) => resolveClaudeInference(id).model)
+      modelResolver ??
+      ((id, workload = 'chat') => resolveInferenceModel(id, workload))
 
     this.streamTextFn = streamTextFn ?? realStreamText
     this.generateTextFn = generateTextFn ?? realGenerateText
@@ -579,10 +584,10 @@ export class LlmService {
       'stream chat completion',
       async (currentModel) => {
         const model = this.resolveModel(currentModel)
-        const usesBedrock =
-          typeof model !== 'string' &&
-          model.provider === 'bedrock.anthropic.messages'
-        const redactProviderErrors = hasPrivatePeopleTools || usesBedrock
+        const redactProviderErrors =
+          hasPrivatePeopleTools ||
+          (typeof model !== 'string' &&
+            model.provider === 'bedrock.anthropic.messages')
         return this.streamTextFn({
           model,
           messages: modelMessages,
@@ -643,7 +648,7 @@ export class LlmService {
           ...(temperature !== undefined && { temperature }),
           ...(topP !== undefined && { topP }),
           ...(maxOutputTokens !== undefined && { maxOutputTokens }),
-          ...(userId && !usesBedrock && { headers: { 'X-User-Id': userId } }),
+          ...this.userHeaders(model, userId),
           // The model streams a tool call's arguments before the call is
           // complete; surface that start so the client can show a per-tool
           // "generating" indicator.
@@ -931,13 +936,20 @@ export class LlmService {
   }
 
   private prepareModelList(models?: string[]): string[] {
-    return models && models.length > 0 ? models : this.defaultModels
+    const chain = models && models.length > 0 ? models : this.defaultModels
+    if (chain.some(isFireworksModelRef) && !chain.every(isFireworksModelRef)) {
+      throw new InferenceConfigurationError(
+        'Cannot mix inference providers in a model chain',
+      )
+    }
+    return chain
   }
 
   private userHeaders(model: LanguageModel, userId?: string) {
     return userId &&
       (typeof model === 'string' ||
-        model.provider !== 'bedrock.anthropic.messages')
+        (model.provider !== 'bedrock.anthropic.messages' &&
+          model.provider !== 'fireworks.chat'))
       ? { headers: { 'X-User-Id': userId } }
       : {}
   }
@@ -959,7 +971,7 @@ export class LlmService {
     userId?: string
     abortSignal?: AbortSignal
   }): Promise<Omit<LlmCompletionResult, 'model'>> {
-    const resolved = this.resolveModel(model)
+    const resolved = this.resolveModel(model, 'one-off')
     const result = await this.generateTextFn({
       model: resolved,
       ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
@@ -1000,7 +1012,7 @@ export class LlmService {
     inputTokens: number
     outputTokens: number
   }> {
-    const resolved = this.resolveModel(model)
+    const resolved = this.resolveModel(model, 'one-off')
     const result = await this.generateObjectFn({
       model: resolved,
       ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
@@ -1061,7 +1073,7 @@ export class LlmService {
           ? toolChoice
           : { type: 'tool' as const, toolName: toolChoice.function.name }
 
-    const resolved = this.resolveModel(model)
+    const resolved = this.resolveModel(model, 'one-off')
     const result = await this.generateTextFn({
       model: resolved,
       ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),

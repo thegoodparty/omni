@@ -36,9 +36,10 @@ is not grounds to restart a turn on another model. Scoped queries, no-cache
 behavior and private-tool receipts remain unchanged. No user-ID header is
 sent to Bedrock.
 
-Fireworks is callable only through `resolveFireworksInference` with an explicit
-hosted `accounts/fireworks/models/...` ID and the deployment's `FIREWORKS_API_KEY`.
-No default model, Claude substitution, or automatic fallback. Its annotations
+The shared resolver accepts an explicit `fireworks:accounts/fireworks/models/...`
+reference for Fireworks using the deployment's `FIREWORKS_API_KEY`. No shipped
+model points there; a fallback chain cannot mix providers. Sensitive scopes
+still use only the configured Claude models. Its annotations
 split usage, while the [billed USD report](https://docs.fireworks.ai/api-reference/query-usage-costs)
 groups by the deployment key. Bedrock system profiles don't supply separate
 billed costs per gp-api workload or per environment.

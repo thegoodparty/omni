@@ -76,11 +76,17 @@ export const resolveClaudeInference = (modelId: string, env = process.env) => {
   }
 }
 
-export const resolveFireworksInference = (
-  modelId: string,
+export const isFireworksModelRef = (model: string): boolean =>
+  model.startsWith('fireworks:')
+
+export const resolveInferenceModel = (
+  ref: string,
   workload: InferenceWorkload,
   env = process.env,
 ) => {
+  if (!isFireworksModelRef(ref)) return resolveClaudeInference(ref, env).model
+
+  const modelId = ref.slice('fireworks:'.length)
   if (!FireworksModelIdSchema.safeParse(modelId).success) {
     throw new InferenceConfigurationError(
       'Expected a hosted Fireworks model ID',

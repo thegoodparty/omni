@@ -464,7 +464,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
         ),
       ).toMatchObject([{ name, type: 'function' }])
       expect(JSON.stringify(turn.prompts[0])).toContain(
-        'Never include chat transcript',
+        JSON.stringify(PUBLIC_SEARCH_RULES).slice(1, -1),
       )
       expect(get).toHaveBeenNthCalledWith(
         1,

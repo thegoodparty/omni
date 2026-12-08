@@ -13,7 +13,7 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { agentTraceTracer } from './agentTrace'
 import {
   resolveClaudeInference,
-  resolveFireworksInference,
+  resolveInferenceModel,
 } from './inferenceModels'
 import {
   bedrockEventStream,
@@ -370,14 +370,20 @@ it.each(['stream', 'generate'] as const)(
 
 it('calls Fireworks only with an explicit hosted model and its own key', async () => {
   const modelId = 'accounts/fireworks/models/synthetic-open-model'
-  expect(() => resolveFireworksInference(modelId, 'one-off', {})).toThrow(
+  const ref = `fireworks:${modelId}`
+  expect(() => resolveInferenceModel(ref, 'one-off', {})).toThrow(
     'Missing Fireworks API key',
   )
   expect(() =>
-    resolveFireworksInference(sonnet, 'one-off', {
-      FIREWORKS_API_KEY: 'test-only',
-    }),
+    resolveInferenceModel(
+      `fireworks:accounts/fireworks/models/${sonnet}`,
+      'one-off',
+      {
+        FIREWORKS_API_KEY: 'test-only',
+      },
+    ),
   ).toThrow('Expected a hosted Fireworks model ID')
+  vi.stubEnv('FIREWORKS_API_KEY', 'test-only')
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
     Response.json({
       id: 'synthetic',
@@ -394,13 +400,15 @@ it('calls Fireworks only with an explicit hosted model and its own key', async (
     }),
   )
   vi.stubGlobal('fetch', fetch)
-  const model = resolveFireworksInference(modelId, 'one-off', {
-    FIREWORKS_API_KEY: 'test-only',
-    OTEL_SERVICE_ENVIRONMENT: 'dev',
-  })
+  const llm = new LlmService(createMockLogger())
+  const messages = [{ role: 'user' as const, content: 'Synthetic input.' }]
   await expect(
-    generateText({ model, prompt: 'Synthetic input.', maxRetries: 0 }),
-  ).resolves.toMatchObject({ text: 'Ready.' })
+    llm.chatCompletion({ messages, models: [sonnet, ref], retries: 0 }),
+  ).rejects.toThrow('Cannot mix inference providers')
+  expect(fetch).not.toHaveBeenCalled()
+  await expect(
+    llm.chatCompletion({ messages, models: [ref], retries: 0 }),
+  ).resolves.toMatchObject({ content: 'Ready.', model: ref })
   const [input, init] = fetch.mock.calls[0] ?? []
   if (!input) throw new Error('Missing Fireworks request')
   const request = new Request(input, init)
