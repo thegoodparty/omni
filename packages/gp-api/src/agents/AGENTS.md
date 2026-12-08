@@ -302,12 +302,16 @@ never recorded.
 
 A model call that fails on a run with private people tools is the one failure
 the loop replaces, with `Model generation failed`, because the provider's own
-text can echo the prompt. It logs the provider's name, message, HTTP status and
-cause on an `agent model call failed` line with the run id, the agent and the
-model (`modelCallFailure` in `aiSdkLoop.ts`), and hands over those fields
-rather than the error object, which carries the request body. Everything else
-is thrown as the provider threw it and reaches the queue's dead-letter log
-intact.
+text can echo the prompt. It reports the failure on an `agent model call failed`
+line with the run id, the agent and the model (`modelCallFailure` in
+`aiSdkLoop.ts`): the provider error's name and HTTP status always, and its
+message and cause only for a 401, 403 or 404, the refusals whose text names the
+fix and carries no prompt content. Every other error type — a validation error
+quoting the bad value, a parse error quoting the stream — is logged by type and
+status alone, as the chat path in `llm.service.ts` does. It hands over those
+fields rather than the error object, which carries the request body.
+Everything else is thrown as the provider threw it and reaches the queue's
+dead-letter log intact.
 
 ## Tests
 

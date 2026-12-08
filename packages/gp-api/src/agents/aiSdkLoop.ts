@@ -1,4 +1,5 @@
 import {
+  APICallError,
   dynamicTool,
   jsonSchema,
   type JSONSchema7,
@@ -46,12 +47,20 @@ const FINISH_NUDGE = `You ended your turn without calling \`${SUBMIT_TOOL}\`. Ca
 // never the error itself.
 export type ModelCallFailure = {
   name: string
-  message: string
   status?: number
+  // Provider text, only for the refusals below: see `modelCallFailure`.
+  message?: string
   cause?: string
 }
 
 const MAX_FAILURE_TEXT = 500
+
+// The refusals that name a fix and do not carry prompt content: Bedrock answers
+// an unentitled or wrong-region model with a 403 whose text is the whole
+// diagnosis. Everything else — a validation error quoting the bad value, a
+// parse error quoting the stream, a retry wrapper — is logged as its type and
+// status only, matching the chat path in llm.service.ts.
+const REPORTED_REFUSALS = [401, 403, 404]
 
 const errorName = (value: unknown): string =>
   value instanceof Error ? value.name : 'UnknownError'
@@ -76,15 +85,35 @@ const httpStatus = (value: unknown): number | undefined => {
   )
 }
 
+// The provider call itself, under the SDK's retry wrapper when there is one:
+// the refused call carries the status and the text, the wrapper only repeats
+// them.
+const providerCall = (error: unknown): unknown => {
+  if (APICallError.isInstance(error)) return error
+  if (isRecord(error) && APICallError.isInstance(error.lastError)) {
+    return error.lastError
+  }
+  return undefined
+}
+
 export const modelCallFailure = (error: unknown): ModelCallFailure => {
-  const status = httpStatus(error)
-  // A retry wrapper keeps the error it gave up on in `lastError`; everything
-  // else, the provider included, uses `cause`.
-  const cause = isRecord(error) ? (error.cause ?? error.lastError) : undefined
-  return {
-    name: errorName(error),
-    message: errorMessage(error).slice(0, MAX_FAILURE_TEXT),
+  const call = providerCall(error)
+  const status = httpStatus(call) ?? httpStatus(error)
+  const named = {
+    name: call === undefined ? errorName(error) : errorName(call),
     ...(status !== undefined && { status }),
+  }
+  if (
+    call === undefined ||
+    status === undefined ||
+    !REPORTED_REFUSALS.includes(status)
+  ) {
+    return named
+  }
+  const cause = isRecord(call) ? call.cause : undefined
+  return {
+    ...named,
+    message: errorMessage(call).slice(0, MAX_FAILURE_TEXT),
     ...(cause !== undefined && {
       cause: `${errorName(cause)}: ${errorMessage(cause)}`.slice(
         0,
@@ -444,8 +473,8 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       ],
       onError: ({ error }) => {
         if (hasPrivatePeopleTools && !(error instanceof RunStoppedError)) {
-          args.onModelCallError?.(modelCallFailure(error))
           streamError = new Error('Model generation failed')
+          args.onModelCallError?.(modelCallFailure(error))
           return
         }
         streamError = error

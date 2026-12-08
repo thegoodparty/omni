@@ -715,7 +715,7 @@ describe('the trace of a run', () => {
   // reached the logs only as "Model generation failed", which is why the
   // diagnosis took a Tempo trace. The prompt is in the provider error's own
   // request body, so what the loop reports is fields, never the error.
-  it('reports the provider failure a private-tools run replaces, without the prompt', async () => {
+  it('reports the entitlement refusal a private-tools run replaces, without the prompt', async () => {
     const promptMarker = 'PRIVATE-ROW-7f3a'
     const reported: ModelCallFailure[] = []
     const model = new MockLanguageModelV3({
@@ -753,11 +753,50 @@ describe('the trace of a run', () => {
     expect(reported).toHaveLength(1)
     expect(reported[0]).toEqual({
       name: 'AI_APICallError',
-      message: expect.stringContaining('Marketplace actions'),
       status: 403,
+      message: expect.stringContaining('Marketplace actions'),
       cause: 'Error: Your AWS Marketplace subscription cannot be completed',
     })
     expect(JSON.stringify(reported)).not.toContain(promptMarker)
+  })
+
+  // Provider text is withheld for every other failure: a validation error
+  // quotes the value it refused, a parse error quotes the stream, and a retry
+  // wrapper repeats its last error. A refusal is the one class whose text names
+  // the fix and carries no prompt content.
+  it('reports only the type and status of a failure whose text may quote the prompt', async () => {
+    const marker = 'PRIVATE-ROW-7f3a'
+    const reported: ModelCallFailure[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new APICallError({
+          message: `messages.1.content: ${marker}`,
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+          cause: new Error(marker),
+        })
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          tools: {
+            query_people_data: {
+              description: 'Read people rows.',
+              input: z.object({}),
+              execute: async () => 'rows',
+            },
+          },
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model generation failed')
+
+    expect(reported).toEqual([{ name: 'AI_APICallError', status: 400 }])
+    expect(JSON.stringify(reported)).not.toContain(marker)
   })
 
   // Everything else already reaches the queue's dead-letter log as itself, so
