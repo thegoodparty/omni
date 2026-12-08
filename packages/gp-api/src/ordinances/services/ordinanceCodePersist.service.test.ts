@@ -5,6 +5,7 @@ import {
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
+  Prisma,
 } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import type { FindExistingOrdinancesOutput } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
@@ -123,6 +124,12 @@ const persist = () => service.app.get(OrdinanceCodePersistService)
 const findRecord = () =>
   service.prisma.ordinanceCodeRecord.findUnique({
     where: { organizationSlug: ORG },
+    include: {
+      tocEntries: {
+        orderBy: { ordinal: Prisma.SortOrder.asc },
+        select: { ordinal: true, title: true, number: true },
+      },
+    },
   })
 
 beforeEach(async () => {
@@ -140,10 +147,20 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
   ) =>
     persist().onAgentArtifact({ runId: run.id, organizationSlug: ORG }, output)
 
-  it('writes the record with the agent run as its provenance and no S3 pointer', async () => {
+  it('writes the record and ordered TOC with the agent run as provenance and no S3 pointer', async () => {
     const run = await seedAgentRun({ id: 'agent-run-persist-1' })
 
-    await write(run, municodeArtifact())
+    await write(
+      run,
+      municodeArtifact({
+        toc: [
+          { title: 'Zoning', number: '17' },
+          { title: 'Appendix' },
+          { title: 'Business Licenses', number: '6' },
+          { title: 'Supplement', number: '17' },
+        ],
+      }),
+    )
 
     expect(await findRecord()).toMatchObject({
       organizationSlug: ORG,
@@ -164,8 +181,91 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       agentRunId: run.id,
       experimentRunId: null,
       sourceRunCreatedAt: run.createdAt,
+      tocSourceRunId: run.id,
       supersededNote: null,
     })
+    expect((await findRecord())?.tocEntries).toEqual([
+      { ordinal: 0, title: 'Zoning', number: '17' },
+      { ordinal: 1, title: 'Appendix', number: null },
+      { ordinal: 2, title: 'Business Licenses', number: '6' },
+      { ordinal: 3, title: 'Supplement', number: '17' },
+    ])
+  })
+
+  it.each([{ toc: undefined }, { toc: [] }])(
+    'replaces entries and then clears them for a newer result with %j',
+    async (withoutToc) => {
+      const first = await seedAgentRun({ createdAt: subHours(new Date(), 2) })
+      await write(first, municodeArtifact())
+
+      const replacement = await seedAgentRun({
+        createdAt: subHours(new Date(), 1),
+      })
+      await write(
+        replacement,
+        municodeArtifact({ toc: [{ title: 'New Chapter' }] }),
+      )
+      expect(await findRecord()).toMatchObject({
+        agentRunId: replacement.id,
+        tocSourceRunId: replacement.id,
+        tocEntries: [{ ordinal: 0, title: 'New Chapter', number: null }],
+      })
+
+      const latest = await seedAgentRun({})
+      await write(latest, municodeArtifact(withoutToc))
+      expect(await findRecord()).toMatchObject({
+        agentRunId: latest.id,
+        tocSourceRunId: latest.id,
+        tocEntries: [],
+      })
+    },
+  )
+
+  it('rolls back the source update and prior TOC deletion if an entry cannot be written', async () => {
+    const first = await seedAgentRun({ createdAt: subHours(new Date(), 1) })
+    await write(first, municodeArtifact())
+    const before = await findRecord()
+    const replacement = await seedAgentRun({})
+
+    await service.prisma.$executeRaw`
+      CREATE FUNCTION test_fail_toc_entry() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'TOC entry write failed'; END;
+      $$ LANGUAGE plpgsql
+    `
+    try {
+      await service.prisma.$executeRaw`
+        CREATE TRIGGER test_fail_toc_entry
+        BEFORE INSERT ON ordinance_code_toc_entry
+        FOR EACH ROW EXECUTE FUNCTION test_fail_toc_entry()
+      `
+      await expect(write(replacement, municodeArtifact())).rejects.toThrow(
+        'TOC entry write failed',
+      )
+      expect(await findRecord()).toEqual(before)
+    } finally {
+      await service.prisma
+        .$executeRaw`DROP FUNCTION test_fail_toc_entry() CASCADE`
+    }
+  })
+
+  it('keeps entries when the run is deleted and cascades them with the record', async () => {
+    const run = await seedAgentRun({})
+    await write(run, municodeArtifact())
+    const { id } = await service.prisma.ordinanceCodeRecord.findUniqueOrThrow({
+      where: { organizationSlug: ORG },
+    })
+    const where = { ordinanceCodeRecordId: id }
+    await service.prisma.agentRun.delete({ where: { id: run.id } })
+
+    expect(await findRecord()).toMatchObject({
+      agentRunId: null,
+      tocSourceRunId: run.id,
+    })
+    expect(await service.prisma.ordinanceCodeTocEntry.count({ where })).toBe(2)
+
+    await service.prisma.organization.delete({ where: { slug: ORG } })
+
+    expect(await service.prisma.ordinanceCodeTocEntry.count({ where })).toBe(0)
   })
 
   it('persists an uncodified found:false artifact keeping its pointer url', async () => {
@@ -221,6 +321,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       createdAt: new Date('2026-07-01T11:00:00Z'),
     })
     await write(foundRun, municodeArtifact())
+    const before = await findRecord()
 
     const regressRun = await seedAgentRun({
       id: 'agent-run-regress',
@@ -235,6 +336,8 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       url: 'https://library.municode.com/co/leadville',
       dataQuality: OrdinanceDataQuality.OK,
       agentRunId: foundRun.id,
+      tocSourceRunId: foundRun.id,
+      tocEntries: before?.tocEntries,
     })
     expect(record?.supersededNote).toContain(regressRun.id)
     expect(record?.supersededNote).toContain('uncodified')
@@ -245,7 +348,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     await write(run, municodeArtifact())
     const first = await findRecord()
 
-    await write(run, municodeArtifact())
+    await write(run, municodeArtifact({ toc: [{ title: 'Replayed Chapter' }] }))
 
     expect(await findRecord()).toEqual(first)
   })
@@ -275,6 +378,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       createdAt: new Date('2026-07-05T11:00:00Z'),
     })
     await write(newerRun, municodeArtifact())
+    const before = await findRecord()
 
     const olderRun = await seedAgentRun({
       id: 'agent-run-older',
@@ -287,13 +391,30 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
           host_type: 'ecode360',
           url: 'https://ecode360.com/LE1234',
         },
+        toc: [{ title: 'Stale Chapter' }],
       }),
     )
 
+    expect(await findRecord()).toEqual(before)
+  })
+
+  it('keeps a previous-release overwrite distinguishable from a projected result', async () => {
+    const projected = await seedAgentRun({})
+    await write(projected, municodeArtifact())
+    const before = await findRecord()
+    const oldWorkerRun = await seedAgentRun({ createdAt: projected.createdAt })
+
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { organizationSlug: ORG },
+      data: { agentRunId: oldWorkerRun.id },
+    })
+    await write(oldWorkerRun, municodeArtifact({ toc: [] }))
+
     expect(await findRecord()).toMatchObject({
-      hostType: OrdinanceHostType.MUNICODE,
-      url: 'https://library.municode.com/co/leadville',
-      agentRunId: newerRun.id,
+      agentRunId: oldWorkerRun.id,
+      sourceRunCreatedAt: projected.createdAt,
+      tocSourceRunId: projected.id,
+      tocEntries: before?.tocEntries,
     })
   })
 
@@ -430,6 +551,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
             host_type: 'city_gov',
             url: 'https://stale.example.gov/old-code',
           },
+          toc: [{ title: 'Stale Chapter' }],
         }),
       ),
     ])
@@ -437,6 +559,11 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     expect(await findRecord()).toMatchObject({
       agentRunId: newerRun.id,
       hostType: OrdinanceHostType.MUNICODE,
+      tocSourceRunId: newerRun.id,
+      tocEntries: [
+        { ordinal: 0, title: 'Business Licenses', number: '6' },
+        { ordinal: 1, title: 'Zoning', number: '17' },
+      ],
     })
   })
 
