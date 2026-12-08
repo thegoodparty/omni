@@ -336,6 +336,17 @@ TypeScript ones:
   Emptying a root's configuration removes its infrastructure on the next
   release. There is no separate destroy path and no manual teardown step. See
   `docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md`.
+- **A root another root reads goes in two releases, consumer first.** Prod
+  `shared-infra` reads `alert-filter` and `ddhq-matcher-fargate` outputs to build
+  its ALB rules, with direct `.outputs.*` access. Emptying one of those producers
+  before its consumer stops using it destroys a live Lambda and then fails
+  `shared-infra`'s plan on the missing attribute, blocking every later prod
+  gp-ai release. Remove the consumer's use, merge, then empty the producer —
+  keeping its `backend "s3"` block, or there is no state to diff and the
+  resources are orphaned instead of deleted.
+- **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
+  re-planned after its apply. A prod destroy or replace is first visible in the
+  release train's apply log, next to the apply that made it.
 
 Details worth knowing:
 

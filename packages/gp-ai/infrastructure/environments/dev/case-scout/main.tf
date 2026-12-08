@@ -39,9 +39,11 @@ output "bucket_name" {
 }
 
 # The Python reader's resources, dropped from the module when the reader moved
-# into gp-api. Forgotten rather than destroyed: the release train refuses any
-# plan that deletes (scripts/ci-apply-root.sh), and these sit idle and cost
-# nothing, so they stay in AWS until someone deletes them by hand.
+# into gp-api. Forgotten rather than destroyed, under a release-train rule that
+# refused any plan containing a delete; that rule is retired, so setting
+# destroy = true here now takes them in the ordinary release. They sit idle and
+# cost nothing, so there is no hurry. See
+# docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md.
 removed {
   from = module.case_scout.aws_iam_role_policy.lambda_ecs_run_task
   lifecycle {

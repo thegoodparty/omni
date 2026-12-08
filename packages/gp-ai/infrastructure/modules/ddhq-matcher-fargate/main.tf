@@ -603,10 +603,12 @@ output "sns_topic_arn" {
 }
 
 # Slack used to be the destination for these failures; the swarm triages them as
-# bugs now. The release train refuses any plan that deletes, so the old
-# subscription and its invoke permission are forgotten here rather than removed:
-# they stay in AWS, still delivering to shared-slack-notifier, until an operator
-# deletes them by hand.
+# bugs now. The old subscription and its invoke permission were forgotten here
+# rather than removed, because the release train then refused any plan that
+# deletes; that rule is retired, so they stay in AWS only until someone sets
+# destroy = true. They still deliver to shared-slack-notifier, which no longer
+# exists, so nothing reads them. See
+# docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

@@ -25,6 +25,42 @@ Retiring a resource is therefore an ordinary PR. Empty the root's configuration,
 or drop one resource from it, and the release train removes the infrastructure.
 No second script, no allowlist, no console session.
 
+## Retiring a root that another root reads
+
+Emptying a root is ordinary only when nothing consumes it. A root whose outputs
+another root reads through `terraform_remote_state` has to go in two releases,
+consumer first:
+
+1. **Remove the consumer's use of it** in one PR, and merge.
+2. **Empty the producer** in the next, keeping its `backend "s3"` block.
+
+Removing the backend block along with the config is the one way to lose the
+resources silently: with no state there is nothing to diff, so terraform plans
+nothing and the objects are orphaned rather than deleted. `ci-check-root-coverage.sh`
+separately fails a PR that deletes a root directory while its apply and reverify
+steps remain in `release.yml`, so those come out in the same PR as the directory.
+
+**Why the order is not optional.** Prod `shared-infra` reads
+`lambda_function_arn` and `lambda_function_name` from `alert-filter` and
+`ddhq-matcher-fargate` state to build an ALB target group, attachment, invoke
+permission and listener rule, using direct `.outputs.*` access with no `try()`.
+It applies in the same job, after those roots. Empty a producer in one release
+and three things break at once: its apply destroys the live Lambda, the ALB rule
+is left forwarding to a target group whose function no longer exists, and
+`shared-infra`'s plan then fails on the missing output attribute — which blocks
+every later prod gp-ai release, not just the retired root's.
+
+That is the 2026-11-12 shape: a dependency dropped while its consumers are still
+live, with the only sequencing in prose. The prose is above, and the guards are
+the reverify pass and the convergence check, which is why step 1 has to actually
+land before step 2 is opened.
+
+**Prod is not planned at PR time.** `gp-ai.yml` plans dev roots only; prod roots
+are re-planned after their apply. So a prod destroy or replace is first visible
+in the apply log line, not in a PR comment. This decision accepts that rather
+than adding a prod plan job: the review for a prod teardown is the PR itself and
+the apply log beside it.
+
 ## Context
 
 The guard read: "Destroys and replaces never apply unattended... the operator

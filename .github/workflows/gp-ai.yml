@@ -523,10 +523,17 @@ jobs:
             let head = `### Terraform plan — dev (${rows.length} roots)\n\n`
             head += `${changed.length} with changes, ${rows.length - changed.length - errored.length} clean`
             head += errored.length ? `, **${errored.length} errored**\n\n` : `\n\n`
+            // PROD IS NOT PLANNED HERE, and saying so is the point. This job
+            // plans dev roots only; the prod roots are planned after their apply,
+            // in release.yml's reverify pass. A prod delete or replace is
+            // therefore first visible in the apply log line ci-apply-root.sh
+            // prints just before applying it. Saying that plainly is more useful
+            // than a warning that implies this comment covered the change.
+            head += `_Dev roots only. Prod is applied on merge before it is re-planned, so a prod destroy or replace first appears in the [release train](https://github.com/thegoodparty/omni/actions/workflows/release.yml) log, not here._\n\n`
             if (destroying.length || replacing.length) {
               head += `> [!WARNING]\n> This plan would `
               head += [destroying.length && 'destroy', replacing.length && 'replace'].filter(Boolean).join(' and ')
-              head += ` resources. Neither is applied automatically — an operator must review and apply by hand.\n\n`
+              head += ` resources. **It is applied automatically on merge.** Read the plans below before you merge; this comment is the review.\n\n`
             }
             head += `| root | result |\n| --- | --- |\n`
             for (const r of rows) head += `| \`${r.slug.replace(/^dev-/, '')}\` | ${label(r)} |\n`

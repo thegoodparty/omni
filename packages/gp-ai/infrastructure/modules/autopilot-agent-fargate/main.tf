@@ -446,10 +446,12 @@ resource "aws_sns_topic_policy" "agent_failures" {
 
 # The shared Slack notifier is gone (its incoming webhook was revoked, and
 # Swain decided autopilot-agent no longer reports failures there). These are
-# Terraform-managed, not deleted here: the release train refuses any plan that
-# deletes (scripts/ci-apply-root.sh), so the subscription and its invoke
-# permission are forgotten from state with destroy = false. They keep working
-# in AWS until an admin deletes them once (the PR body has the commands).
+# Terraform-managed, so they are forgotten from state with destroy = false
+# rather than deleted: they were left in AWS for an admin to remove once, under
+# a rule that has since been retired. `scripts/ci-apply-root.sh` now applies
+# deletes, so the next change here may set destroy = true and take them in the
+# ordinary release. See
+# docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

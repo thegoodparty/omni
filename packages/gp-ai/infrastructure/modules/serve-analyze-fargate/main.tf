@@ -691,9 +691,12 @@ resource "aws_lambda_permission" "allow_sns_invoke_swarm_forwarder" {
 }
 
 # Slack used to be the destination for these failures; the swarm triages them as
-# bugs now. The release train refuses any plan that deletes, so the old
-# subscription is forgotten here rather than unsubscribed: it stays in AWS, still
-# delivering to shared-slack-notifier, until an operator deletes it by hand.
+# bugs now. The old subscription was forgotten here rather than unsubscribed,
+# because the release train then refused any plan that deletes; that rule is
+# retired, so it stays in AWS only until someone sets destroy = true. It still
+# delivers to shared-slack-notifier, which no longer exists, so nothing reads
+# it. See
+# docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

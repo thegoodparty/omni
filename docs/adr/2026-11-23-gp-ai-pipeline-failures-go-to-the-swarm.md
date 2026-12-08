@@ -43,9 +43,11 @@ reads another root's state to find the function it subscribes — the pattern
 is a hard plan failure, not an empty result.
 
 The old subscription is dropped with a `removed { lifecycle { destroy = false } }`
-block rather than unsubscribed, because the release train refuses any plan with a
-delete (`scripts/ci-apply-root.sh`). It stays in AWS, still delivering to
-`shared-slack-notifier`, until an operator removes it by hand.
+block rather than unsubscribed, because the release train then refused any plan
+with a delete (`scripts/ci-apply-root.sh`). It stays in AWS, still delivering to
+`shared-slack-notifier`, until someone sets `destroy = true`; that rule was
+retired on 2026-12-08 and this leftover is now an ordinary teardown. See
+`2026-12-08-terraform-destroys-apply-from-the-release-train.md`.
 
 ## Alternatives rejected
 
