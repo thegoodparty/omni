@@ -213,3 +213,15 @@ output "alb_dns_name" {
   value       = module.alb.alb_dns_name
   description = "DNS name of the shared ALB, which the Route53 records alias"
 }
+
+# gp-ai-projects' retention. The repository itself is console-managed (see the
+# module's header), so this root owns only its lifecycle policy — the same class
+# of account-wide, environment-less resource as the ALB and its DNS records,
+# which is why it belongs here rather than in any one environment's root.
+#
+# The policy is applied by the release train like everything else in this root.
+# The first apply expires about 5,000 images; see the ADR
+# (docs/adr/2026-12-07-gp-ai-projects-retention-is-terraform.md).
+module "ecr_lifecycle" {
+  source = "../../../modules/ecr-lifecycle"
+}

@@ -190,6 +190,13 @@ def _s3_bucket_arn(after: dict[str, Any], acct: str, region: str) -> str:
     return f"arn:aws:s3:::{bucket}" if bucket else "*"
 
 
+def _ecr_repository_arn(after: dict[str, Any], acct: str, region: str) -> str:
+    # aws_ecr_lifecycle_policy's `repository` accepts a bare name, and the
+    # provider resolves it to the repository ARN. Same shape as the SNS/SQS
+    # helpers: an already-ARN value passes through via _as_arn_or.
+    return _as_arn_or(_s(after, "repository"), lambda n: f"arn:aws:ecr:{region}:{acct}:repository/{n}")
+
+
 def _secretsmanager_secret_arn(after: dict[str, Any], acct: str, region: str) -> str:
     # aws_secretsmanager_secret_version.secret_id is commonly a direct
     # reference to the parent aws_secretsmanager_secret's `id` (which the
@@ -361,6 +368,12 @@ TYPE_MAP: dict[str, ResourceMapping] = {
     "aws_s3_bucket_versioning": ResourceMapping(create=["s3:PutBucketVersioning"], arn=_s3_bucket_arn),
     "aws_s3_bucket_lifecycle_configuration": ResourceMapping(
         create=["s3:PutLifecycleConfiguration"], arn=_s3_bucket_arn
+    ),
+    "aws_ecr_lifecycle_policy": ResourceMapping(
+        create=["ecr:PutLifecyclePolicy"],
+        update=["ecr:PutLifecyclePolicy"],
+        delete=["ecr:DeleteLifecyclePolicy"],
+        arn=_ecr_repository_arn,
     ),
     "aws_s3_bucket_policy": ResourceMapping(create=["s3:PutBucketPolicy"], arn=_s3_bucket_arn),
     "aws_s3_bucket_notification": ResourceMapping(create=["s3:PutBucketNotification"], arn=_s3_bucket_arn),
@@ -854,6 +867,43 @@ def run_self_test() -> int:
         all(
             c.resource_arn == f"arn:aws:secretsmanager:{region}:{account_id}:secret:broker-AbCdEf"
             for c in secret_checks
+        ),
+    )
+
+    # aws_ecr_lifecycle_policy was unmapped until the gp-ai-projects retention
+    # policy added one, which meant the guard skipped it with a warning and the
+    # first real check of ecr:PutLifecyclePolicy would have been the release
+    # train's apply. The repository argument is a bare name resolved against the
+    # account and region, so the predicted ARN is what the deploy role's policy
+    # is actually scoped to.
+    ecr_plan = {
+        "resource_changes": [
+            {
+                # A data source read of the same repository: must stay a read,
+                # never become a check.
+                "address": "data.aws_ecr_repository.this",
+                "mode": "data",
+                "type": "aws_ecr_repository",
+                "change": {"actions": ["read"], "after": {"name": "gp-ai-projects"}},
+            },
+            {
+                "address": "aws_ecr_lifecycle_policy.this",
+                "mode": "managed",
+                "type": "aws_ecr_lifecycle_policy",
+                "change": {"actions": ["create"], "after": {"repository": "gp-ai-projects"}},
+            },
+        ]
+    }
+    ecr_checks = collect_checks(ecr_plan, account_id, region, warnings.append)
+    check(
+        "aws_ecr_lifecycle_policy maps to ecr:PutLifecyclePolicy",
+        any(c.action == "ecr:PutLifecyclePolicy" for c in ecr_checks),
+    )
+    check(
+        "ecr repository ARN is predicted from the bare name",
+        all(
+            c.resource_arn == f"arn:aws:ecr:{region}:{account_id}:repository/gp-ai-projects"
+            for c in ecr_checks
         ),
     )
 
