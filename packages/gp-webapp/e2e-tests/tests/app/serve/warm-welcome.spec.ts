@@ -127,8 +127,6 @@ test.afterEach(async ({ page }, testInfo) => {
   ).catch(() => undefined)
 })
 
-// Yes to everything: every screen in order, to Done and the dashboard.
-// `onScreen` runs once a screen (or a state inside one) is fully on show.
 // One click inside the invite, on the blank line between its two paragraphs,
 // starts editing. Only the letters used to take the click, so a click there
 // did nothing and the next one, on a word, worked.
@@ -152,6 +150,8 @@ const startEditingFromBlankLine = async (page: Page): Promise<void> => {
   ).toBeFocused()
 }
 
+// Yes to everything: every screen in order, to Done and the dashboard.
+// `onScreen` runs once a screen (or a state inside one) is fully on show.
 const yesToEverything = async (
   page: Page,
   { meetingDay, openedAt }: WelcomeWinner,

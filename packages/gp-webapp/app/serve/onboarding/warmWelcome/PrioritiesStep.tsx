@@ -52,6 +52,34 @@ const WIN_CLASS: Record<FirstWin, string> = {
   year_or_more: 'year',
 }
 
+// How many of a meter's three marks are filled: more bars for more
+// resident interest, more dots for a longer wait.
+const INTEREST_MARKS: Record<ResidentInterest, number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+}
+const WIN_MARKS: Record<FirstWin, number> = {
+  weeks: 1,
+  months: 2,
+  year_or_more: 3,
+}
+
+// Decoration beside the word, which is what gets read out.
+const Meter = ({
+  kind,
+  filled,
+}: {
+  kind: 'm-interest' | 'm-time'
+  filled: number
+}): React.JSX.Element => (
+  <span className={kind} aria-hidden>
+    {[1, 2, 3].map((mark) => (
+      <i key={mark} className={mark <= filled ? 'f' : undefined} />
+    ))}
+  </span>
+)
+
 // "Let's get another win under your belt." The word win swells once as it
 // lands, a blue to red sweep runs through it, and confetti pops out of it.
 // Where the cards end too close to the footer for a pile to fit, as on a
@@ -319,11 +347,20 @@ const CardFacts = ({ card }: { card: FocusCard }): React.JSX.Element => {
         <span className="facts">
           <span className="row">
             <span className="k">{copy.interest}</span>
-            <b>{copy.interestWord[residentInterest]}</b>
+            <b>
+              <Meter
+                kind="m-interest"
+                filled={INTEREST_MARKS[residentInterest]}
+              />
+              {copy.interestWord[residentInterest]}
+            </b>
           </span>
           <span className="row">
             <span className="k">{copy.firstWin}</span>
-            <b className={WIN_CLASS[firstWin]}>{copy.firstWinWord[firstWin]}</b>
+            <b className={WIN_CLASS[firstWin]}>
+              <Meter kind="m-time" filled={WIN_MARKS[firstWin]} />
+              {copy.firstWinWord[firstWin]}
+            </b>
           </span>
         </span>
       )}

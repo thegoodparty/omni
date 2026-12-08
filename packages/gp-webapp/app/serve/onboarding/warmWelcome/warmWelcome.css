@@ -2071,8 +2071,11 @@
   justify-content: space-between;
   gap: 12px;
 }
+/* The title and the values are in Open Sans, the typeface the rest of the
+   product reads in (Outfit at this size read as a small headline), and each
+   value carries a small meter so three cards compare at a glance. */
 .ww .pk .t {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
   font-size: var(--t-body);
   line-height: var(--lh-heading);
@@ -2122,11 +2125,53 @@
   white-space: nowrap;
 }
 .ww .pk .row b {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
-  font-size: var(--t-body);
+  font-size: var(--t-small);
   line-height: 1.25;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Resident interest: three rising bars, filled to the level. Time to first
+   win: three dots, filled to how long, in the value's own color. */
+.ww .pk .m-interest {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.ww .pk .m-interest i {
+  width: 4px;
+  border-radius: 1px;
+  background: var(--border-subtle);
+}
+.ww .pk .m-interest i:nth-child(1) {
+  height: 6px;
+}
+.ww .pk .m-interest i:nth-child(2) {
+  height: 10px;
+}
+.ww .pk .m-interest i:nth-child(3) {
+  height: 14px;
+}
+.ww .pk .m-interest i.f {
+  background: var(--primary);
+}
+.ww .pk .m-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ww .pk .m-time i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--border-subtle);
+}
+.ww .pk .m-time i.f {
+  background: currentColor;
 }
 .ww .pk .row b.weeks {
   color: var(--success);
@@ -2164,22 +2209,27 @@
 }
 /* The day cards keep the width they have four across and center as a row,
    so three of them (no day in office to offer) do not hang to the left.
-   The date menu shares the word "days" and is left as it is. */
+   They are sized from the row, not the viewport: a scrollbar or a notch
+   takes room the viewport's width does not know about. A column here is
+   only as wide as what is in it, which would make a share of the row
+   circular, so the day screen's column takes the full width first. The
+   date menu shares the word "days" and is left as it is. */
+.ww .ls-when {
+  width: 100%;
+}
 .ww .days:not(.menu) {
-  --days-w: min(760px, calc(100vw - 32px));
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  width: var(--days-w);
 }
 .ww .days:not(.menu) .day {
   flex: 0 0 auto;
-  width: calc((var(--days-w) - 30px) / 4);
+  width: calc((100% - 30px) / 4);
   min-width: 0;
 }
 @media (max-width: 640px) {
   .ww .days:not(.menu) .day {
-    width: calc((var(--days-w) - 10px) / 2);
+    width: calc((100% - 10px) / 2);
   }
 }
 .ww .day {

@@ -421,7 +421,7 @@ export const ResidentsStep = ({
         )}
         {shown === 'when' && offer && (
           <div
-            className={cx('col center', handoffClass(handoff))}
+            className={cx('col center ls-when', handoffClass(handoff))}
             style={{ gap: 18 }}
           >
             <h1 style={{ maxWidth: '20ch' }}>

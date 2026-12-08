@@ -584,6 +584,21 @@ describe('the warm welcome', () => {
     expect(cards[0]).toHaveTextContent('Time to first winWeeks')
     expect(cards[1]).toHaveTextContent('Time to first winA year or more')
     expect(cards[2]).toHaveTextContent('Resident interestLow')
+    // Each value carries a meter: bars for interest, dots for the wait. They
+    // are decoration, so the word is still what gets read out.
+    const filled = (card: HTMLElement, meter: string): number =>
+      card.querySelectorAll(`.${meter} i.f`).length
+    expect(
+      cards.map((card) => [filled(card, 'm-interest'), filled(card, 'm-time')]),
+    ).toEqual([
+      [3, 1],
+      [3, 3],
+      [1, 2],
+    ])
+    for (const meter of cards[0]!.querySelectorAll('.m-interest, .m-time')) {
+      expect(meter).toHaveAttribute('aria-hidden', 'true')
+      expect(meter.querySelectorAll('i')).toHaveLength(3)
+    }
     expect(
       screen.queryByRole('button', { name: 'Start with this' }),
     ).not.toBeInTheDocument()
@@ -1273,6 +1288,7 @@ describe('the warm welcome', () => {
       ])
       expect(screen.queryByText('Resident interest')).not.toBeInTheDocument()
       expect(screen.queryByText('Time to first win')).not.toBeInTheDocument()
+      expect(document.querySelector('.m-interest, .m-time')).toBeNull()
 
       await user.click(cards[0]!)
       expect(await screen.findByRole('status')).toHaveTextContent(
