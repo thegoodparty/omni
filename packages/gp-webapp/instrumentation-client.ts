@@ -7,6 +7,10 @@ import {
 import { TracingInstrumentation } from '@grafana/faro-web-tracing'
 import { isProductRoute } from 'app/shared/utils/isProductRoute'
 import { deploymentEnvironment } from 'app/shared/observability/deploymentEnvironment'
+import {
+  isChunkRetryPending,
+  retryChunkLoadOnce,
+} from 'app/shared/observability/chunkLoadRecovery'
 
 // Every automated browser would start its own billed Faro session, and the
 // test-user pause in app/shared/observability/ObservabilityIdentifier.tsx only
@@ -44,16 +48,41 @@ if (process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL && !isAutomatedBrowser) {
     ],
     beforeSend: (item) => {
       const pathname = window.location.pathname
-      if (isProductRoute(pathname)) return item
-      // A replay is one DOM snapshot plus the changes after it, so dropping
-      // the part recorded on a non-product page (the sign-in page a recording
-      // usually starts on) breaks the rest of it. /email/* URLs carry a
-      // credential and stay out (docs/adr/2026-10-29-email-public-pages-render-without-trackers.md).
-      const isReplayEvent =
-        item.type === TransportItemType.EVENT &&
-        'name' in item.payload &&
-        item.payload.name.startsWith('faro.session_recording')
-      return isReplayEvent && !pathname.startsWith('/email/') ? item : null
+      if (!isProductRoute(pathname)) {
+        // A replay is one DOM snapshot plus the changes after it, so dropping
+        // the part recorded on a non-product page (the sign-in page a recording
+        // usually starts on) breaks the rest of it. /email/* URLs carry a
+        // credential and stay out (docs/adr/2026-10-29-email-public-pages-render-without-trackers.md).
+        const isReplayEvent =
+          item.type === TransportItemType.EVENT &&
+          'name' in item.payload &&
+          item.payload.name.startsWith('faro.session_recording')
+        return isReplayEvent && !pathname.startsWith('/email/') ? item : null
+      }
+
+      // A script chunk that failed to load is recoverable, and the recovery has
+      // to see the failure wherever it is raised: the route boundaries only see
+      // the ones that reach them, and the tracked chunk-load errors that filed
+      // tickets all went straight to this filter instead (ENG-11849). This is
+      // the one point every error passes on its way out, so the policy in
+      // app/shared/observability/chunkLoadRecovery.ts is applied here as well as
+      // in the boundaries that keep the retry working without a tracker.
+      if (
+        item.type === TransportItemType.EXCEPTION &&
+        'type' in item.payload &&
+        'value' in item.payload
+      ) {
+        const { type, value } = item.payload
+        const error = new Error(value)
+        error.name = type
+        retryChunkLoadOnce(error)
+        // Held: the failure is logged and a reload is on its way, so it is not
+        // an exception we shipped. A second failure inside the minute reaches
+        // this filter with no retry pending and is reported.
+        if (isChunkRetryPending()) return null
+      }
+
+      return item
     },
   })
 }

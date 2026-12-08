@@ -234,10 +234,15 @@ E2E or QA test user is signed in.
 - **Report an error.** Faro catches uncaught errors and unhandled
   rejections on its own. The `error.tsx` boundaries (`app/error.tsx`,
   `app/dashboard/error.tsx`, `app/global-error.tsx`) report what they catch,
-  except when a route boundary can retry a script chunk load. The root route
-  and dashboard boundaries log the retry as a warning and reload once per
-  route per tab in a minute. If loading fails again within that window, or
-  the browser cannot store the retry marker, they report the exception.
+  except when a script chunk load is retryable. That retry is one policy in
+  `app/shared/observability/chunkLoadRecovery.ts`: it logs the interruption,
+  reloads once per page per tab in a minute, and reports the exception when a
+  reload already happened inside that window or the browser cannot store the
+  retry marker. Two callers apply it — the route boundaries, so the retry works
+  without a tracker, and Faro's `beforeSend` filter, so a failure that never
+  reaches a boundary (the browser's own handlers, the global error page, a call
+  site reporting its own import rejection) still gets the retry instead of a
+  ticket (ENG-11849).
   Code that catches an error it still wants seen calls
   `reportClientError` (`app/shared/observability/reportClientError.tsx`),
   the one way to push an error to Faro. A failure the browser raises about
