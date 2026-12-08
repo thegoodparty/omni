@@ -1,0 +1,122 @@
+{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "Expire untagged images after 30 days",
+      "selection": {
+        "tagStatus": "untagged",
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 30
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 2,
+      "description": "Keep the 400 most recent autopilot-agent images: the base variant and its Playwright sibling interleaved, so about 200 of each, about 10 days of main pushes. One rule for both because autopilot-agent- is a prefix of autopilot-agent-playwright- and ECR rejects duplicate prefixes in one storage class. The depth is a stall budget, not a rollback budget: gp-ai.yml pushes one per main commit and the release train pins the newest, so this is how long prod may sit on an old SHA before its image expires. Nothing caps that stall, so the number has to be generous rather than tight.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "autopilot-agent-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 400
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 3,
+      "description": "Keep the 300 most recent serve-analyze images, about 18 days of main pushes. This is a stall budget, not a rollback budget: the live feedback-synthesis path pulls the tag the release train pinned, and a frozen or failing train leaves prod on an old one for as long as it lasts. Nothing caps that stall.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "serve-analyze-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 300
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 4,
+      "description": "Keep the 5 most recent pmf-engine images. The runtime is torn down; the images stay only long enough to roll back a teardown if one goes wrong.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "pmf-engine-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 5,
+      "description": "Keep the 5 most recent broker images. The egress proxy is torn down.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "broker-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 6,
+      "description": "Keep the 5 most recent engineer-agent images. Nothing has deployed it since 2026-10-20.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "engineer-agent-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 7,
+      "description": "Keep the 300 most recent ddhq-matcher images, about 18 days of main pushes. The matcher has not run since 2026-04, but gp-ai.yml still pushes one per main commit and a prod task definition pins the newest, so this is a stall budget rather than a measure of use.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "ddhq-matcher-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 300
+      },
+      "action": {
+        "type": "expire"
+      }
+    },
+    {
+      "rulePriority": 8,
+      "description": "Keep the 5 most recent case-scout images. The publisher Lambda is gone; the scout runs in gp-api and builds no image.",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "case-scout-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": 5
+      },
+      "action": {
+        "type": "expire"
+      }
+    }
+  ]
+}
