@@ -77,10 +77,24 @@ run_case "output updated, not removed"                                  prod/ale
 # autopilot-bot reads autopilot-agent-fargate's outputs and the two apply
 # concurrently. The gate still refuses emptying the producer because the
 # consumer's config names the outputs; the case the gate cannot see is the
-# same-release one, and the ADR says so. Assert the covered half here.
-drops_task_role='{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"task_role_arn":{"actions":["delete"]}}}'
-run_case "prod/autopilot-agent-fargate drops an output autopilot-bot reads" prod/autopilot-agent-fargate "$drops_task_role" 1
-run_case "dev/autopilot-agent-fargate drops an output autopilot-bot reads"  dev/autopilot-agent-fargate  "$drops_task_role" 1
+# same-release one, and the ADR says so. Assert the covered half here, using the
+# output names THIS root actually declares and autopilot-bot actually reads —
+# cluster_arn, task_role_arn, security_group_id, task_definition_family. A
+# fixture reusing the lambda outputs would pass for the wrong reason.
+drops_agent_outputs='{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"cluster_arn":{"actions":["delete"]},"task_role_arn":{"actions":["delete"]},"security_group_id":{"actions":["delete"]},"task_definition_family":{"actions":["delete"]}}}'
+run_case "prod/autopilot-agent-fargate drops outputs autopilot-bot reads" prod/autopilot-agent-fargate "$drops_agent_outputs" 1
+run_case "dev/autopilot-agent-fargate drops outputs autopilot-bot reads"  dev/autopilot-agent-fargate  "$drops_agent_outputs" 1
+
+# The negative that proves the check keys on names rather than on "some output
+# moved": autopilot-agent-fargate declares ecr_repository_url, which no consumer
+# reads. Losing it must be allowed.
+drops_unread_agent_output='{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"ecr_repository_url":{"actions":["delete"]}}}'
+run_case "prod/autopilot-agent-fargate drops an output nobody reads"     prod/autopilot-agent-fargate "$drops_unread_agent_output" 0
+
+# --- dev/serve-analyze-fargate, read by dev/shared-infra ---------------
+# It declares lambda_function_arn and lambda_function_name, which is what
+# dev/shared-infra names, so this is the same shape as the alert-filter case.
+run_case "dev/serve-analyze-fargate drops lambda outputs"                dev/serve-analyze-fargate  "$drops_lambda_arn" 1
 
 # --- roots nothing reads ----------------------------------------------
 run_case "prod/case-scout, nothing reads it"                            prod/case-scout           "$drops_lambda_arn" 0
