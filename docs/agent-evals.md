@@ -320,6 +320,33 @@ gh run download <run> -p 'case-stability-*'
 
 It is not a required check, and the guard still does nothing on these PRs.
 
+## Pass rule consistency
+
+A flaky case is not always the judge. When the assistant breaks a case's
+`handledWhen` rule in every reply, or meets it in only some, that is a problem
+in the agent, and the backlog for improving it. Every results file already holds
+both grading orders' reading of both replies, so this costs no run:
+
+```sh
+gh run download <run> -p 'case-stability-*'   # or -n guard-results
+npm run eval:consistency -w packages/judge -- $(find <dir> -name '*results.json')
+```
+
+It prints one row per case: replies read, met, partly, not met and mixed. A
+reply is the value both grading orders agree on, else mixed. Re-check attempts
+count, and every saved run counts, VOID and CAN'T JUDGE ones included. Base and
+candidate replies are pooled only when both arms served the same commits, as in
+the stability check. When they differ, as in a guard run (dev against a PR
+preview), only base replies, from dev, are counted: pooled, a clean regression
+would read as an assistant that meets the rule half the time. Rows are sorted by
+the share of replies that met the rule, lowest first, so cases that never meet
+it and cases that meet it only some of the time come before cases that always
+do. There is no pass threshold. Cases a run did not select are skipped, and so
+is a case none of whose attempts was graded (the results file keeps only graded
+attempts); cases with no `handledWhen` are listed under **No pass rule**. The
+guard and stability artifacts expire after 14 days (`judge-eval-results` after
+30), so download the runs you want to compare before then.
+
 ## Get results as an agent
 
 The job summary is not in the API, and `gh run view --log` does not include it. The reporter prints the same verdict table to stdout, so read it from the log:

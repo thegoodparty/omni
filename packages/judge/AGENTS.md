@@ -49,6 +49,7 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
 | `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
 | `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
+| `src/caseConsistencyCli.ts`       | How consistently each case's replies meet its pass rule, read from saved results files   |
 
 ## The grader
 
@@ -322,6 +323,19 @@ A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
 is audited without the arms' logs. The artifact is public and a reply can
 carry voter records, so CI never passes `--replies` and does not upload
 `run-NN.log`, which prints a failed case's reply excerpts. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+
+## Pass rule consistency
+
+`npm run eval:consistency -w packages/judge -- <results.json>...` reads saved
+results files (`guard-results.json`, a stability run's `run-NN.results.json`)
+and prints, per case, how often the assistant's replies met the case's
+`handledWhen` rule. It is the list of cases where the assistant itself always
+fails or is inconsistent, as opposed to the judge. Each grading order reads both
+replies of its pair, so a reply is the value both orders agree on (yes, partly,
+no), else mixed. Both arms are pooled only when they served the same commits
+(the stability check); otherwise (a guard run) only base, dev, counts, since
+pooling two builds would read a regression as an inconsistent assistant. It
+spends nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
 
 ## Tests
 
