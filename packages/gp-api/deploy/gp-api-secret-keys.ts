@@ -10,7 +10,7 @@
 // signs a handoff. The Scale to Win keys are dev and prod: dev's belong to the
 // S2W sandbox account, prod's to the main account. Previews leave them out,
 // since a preview runs any open pull request's code.
-// Fireworks credentials are also excluded from preview stacks.
+// Previews use the dev Fireworks key for agent evals.
 const SHARED = [
   'AGENT_MCP_TOKEN_SECRET',
   'AI_CAMPAIGN_MANAGER_BASE',
@@ -109,7 +109,6 @@ const SHARED = [
 const NOT_ON_PREVIEW: readonly string[] = [
   'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
   'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
-  'FIREWORKS_API_KEY',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'S2W_API_KEY_ID',
   'S2W_API_KEY_SECRET',

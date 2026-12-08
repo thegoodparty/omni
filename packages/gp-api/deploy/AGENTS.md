@@ -146,9 +146,10 @@ metadata alone does not show a task can invoke. IAM remains invocation-only;
 operators bootstrap entitlement separately. This does not use BYOM, imported
 models, Bifrost, or Anthropic keys on the deployed Claude path.
 
-A separately issued `FIREWORKS_API_KEY` must exist in each of `GP_API_DEV` and
-`GP_API_PROD` before merge; the deploy stops on missing declared secrets.
-Previews get no Fireworks key. The credential alone does not select a model.
+`GP_API_DEV` and `GP_API_PROD` hold separately issued `FIREWORKS_API_KEY`
+values. PR previews use the dev key so Universal Judge can compare an agent
+that selects Fireworks to its current dev model. The credential alone does
+not select a model.
 
 ## Gotchas
 
