@@ -6,11 +6,10 @@ SET LOCAL lock_timeout = '1s';
 -- exception rolls back the entire lock attempt before we sleep or retry.
 DO $$
 BEGIN
-    FOR attempt IN 1..50 LOOP
+    FOR attempt IN 1..250 LOOP
         BEGIN
-            -- Replacing a trigger and adding an FK take SHARE ROW EXCLUSIVE.
-            LOCK TABLE ONLY public.agent_run, ONLY public.organization
-                IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+            -- Replacing a trigger takes SHARE ROW EXCLUSIVE.
+            LOCK TABLE ONLY public.agent_run IN SHARE ROW EXCLUSIVE MODE NOWAIT;
 
             -- Dropping an FK also takes ACCESS EXCLUSIVE on the referenced table.
             LOCK TABLE ONLY public.experiment_run, ONLY public.meeting_briefing,
@@ -25,9 +24,13 @@ BEGIN
                 LOCK TABLE ONLY legacy_run_guard.protected_owner
                     IN SHARE ROW EXCLUSIVE MODE NOWAIT;
             END IF;
+
+            -- The backfill's FK takes row locks. Exclude row-locking readers as
+            -- well as writers, without blocking ordinary SELECTs.
+            LOCK TABLE ONLY public.organization IN EXCLUSIVE MODE NOWAIT;
             EXIT;
         EXCEPTION WHEN lock_not_available THEN
-            IF attempt = 50 THEN
+            IF attempt = 250 THEN
                 RAISE;
             END IF;
             PERFORM pg_sleep(0.1);
