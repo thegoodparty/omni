@@ -92,6 +92,34 @@ Every PR preview routes through one ALB, `gp-api-previews`. A preview stack crea
 - If the ALB is missing (before the first dev deploy that creates it), `index.ts` falls back to a per-PR ALB and DNS record, so previews keep deploying.
 - An ALB holds 100 listener rules by default, so ~100 concurrent previews is the ceiling before a quota raise. The stale-stack sweep keeps the count well under that.
 
+## Municipal-code TOC cutover
+
+`scripts/run-ordinance-toc-backfill.sh` tries the cutover before Pulumi in
+both serialized dev and prod deploys. Its read-only ECS task checks
+`municipal-code-toc-v1` before any writer/drain proof or S3 work. On a miss,
+at least one completed deployment must be serving and every revision still
+running or able to start must contain the #4324 writer. That includes a
+stalled replacement with zero tasks unless it has failed and drained. A
+second task then reconciles; neither applies migrations or depends on the
+PMF hook. Logs contain aggregate counts and reason codes only.
+
+A missing writer proof, incomplete parity, or task failure warns in the
+release step and summary, but does not stop Pulumi. Without the marker, chat
+keeps reading artifacts. Check the warning and retry on the next normal
+train, or dispatch the current `release` workflow on `main` with the default
+SHA and `force` off; do not run a task or write the marker by hand.
+
+An explicitly selected SHA must descend from the #4324 writer, be an
+ancestor of the running workflow and retain the artifact fallback. This
+check is separate from reconciliation and still blocks unsafe targets on
+`force`; a compatible SHA from before this backfill skips reconciliation.
+Dispatch the current workflow for recovery, not a rerun of an old workflow
+that lacks the writer floor. In a separate PR, remove the fallback, marker
+probe, reconciler, launcher and their temporary tests only after real dev and
+prod runs record the marker and serve the marker-aware reader. Preserve the
+rollback writer floor when removing the launcher; remove source columns only
+in a later deploy.
+
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 
 The persistent Aurora PostgreSQL Serverless v2 cluster (`gp-api-preview-shared-db`) that all PR previews share is provisioned by the **dev stack** — `index.ts` calls `createPreviewSharedCluster(...)` when `environment === 'dev'`, so it deploys automatically with `main` (the dev deploy). Per-PR databases (`gpdb_pr_<n>`) are created on it by the preview entrypoint (`docker-entrypoint.sh`), which then runs `prisma migrate deploy` against the fresh database; the per-PR stacks reference the cluster by identifier via `aws.rds.getCluster` and never provision their own.

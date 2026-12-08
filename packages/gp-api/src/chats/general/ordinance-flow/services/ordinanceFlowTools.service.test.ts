@@ -9,6 +9,7 @@ import {
 } from '@/generated/prisma'
 import { firstOrThrow } from '@/shared/test-utils'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { MUNICIPAL_CODE_TOC_MARKER } from '@/ordinances/ordinances.constants'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
 import { OrdinanceFlowToolsService } from './ordinanceFlowTools.service'
 import { OrdinanceFlowFetchService } from './ordinanceFlowFetch.service'
@@ -209,8 +210,11 @@ describe('OrdinanceFlowToolsService', () => {
     expect(dumped).not.toContain('kept over run-0')
   })
 
-  it('includes the table of contents from the S3 artifact when present', async () => {
-    await seedCodeRecord(organizationSlug)
+  it('reads the S3 TOC instead of an unproven projection before cutover', async () => {
+    const record = await seedCodeRecord(organizationSlug)
+    await service.prisma.ordinanceCodeTocEntry.create({
+      data: { ordinanceCodeRecordId: record.id, ordinal: 0, title: 'Unproven' },
+    })
     vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
       artifactJson(organizationSlug),
     )
@@ -227,20 +231,21 @@ describe('OrdinanceFlowToolsService', () => {
     ])
   })
 
-  it('omits the toc when the artifact is missing or malformed', async () => {
-    await seedCodeRecord(organizationSlug)
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-      'not json',
-    )
+  it.each([undefined, 'not json'])(
+    'omits the TOC for a missing or malformed artifact (%s)',
+    async (raw) => {
+      await seedCodeRecord(organizationSlug)
+      vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(raw)
 
-    const result = await tools.getCodeSource(
-      ordinanceId,
-      electedOfficeId,
-      organizationSlug,
-    )
-    if (!result.available) throw new Error('expected available')
-    expect(result.toc).toBeUndefined()
-  })
+      const result = await tools.getCodeSource(
+        ordinanceId,
+        electedOfficeId,
+        organizationSlug,
+      )
+      if (!result.available) throw new Error('expected available')
+      expect(result).not.toHaveProperty('toc')
+    },
+  )
 
   it('handles a record with a null source pointer group', async () => {
     await service.prisma.ordinanceCodeRecord.create({
@@ -273,7 +278,7 @@ describe('OrdinanceFlowToolsService', () => {
     })
   })
 
-  it('degrades to unavailable when S3 rejects while reading the toc', async () => {
+  it('keeps the source but omits the TOC when S3 rejects', async () => {
     await seedCodeRecord(organizationSlug)
     vi.spyOn(service.app.get(S3Service), 'getFile').mockRejectedValue(
       new Error('s3 down'),
@@ -286,7 +291,7 @@ describe('OrdinanceFlowToolsService', () => {
     )
     // An S3 outage drops only the toc; the source pointer still resolves.
     if (!result.available) throw new Error('expected available')
-    expect(result.toc).toBeUndefined()
+    expect(result).not.toHaveProperty('toc')
     expect(result.source.url).toBe(
       'https://library.municode.com/nc/hendersonville',
     )
@@ -369,9 +374,130 @@ describe('OrdinanceFlowToolsService', () => {
       )
 
       if (!result.available) throw new Error('expected available')
-      expect(result.toc).toBeUndefined()
+      expect(result).not.toHaveProperty('toc')
     })
   })
+
+  it('returns ordered stored TOC entries without reading an artifact', async () => {
+    await service.prisma.deployBackfill.create({
+      data: { name: MUNICIPAL_CODE_TOC_MARKER },
+    })
+    const record = await seedCodeRecord(organizationSlug)
+    await service.prisma.ordinanceCodeTocEntry.createMany({
+      data: [
+        { ordinanceCodeRecordId: record.id, ordinal: 2, title: 'Third' },
+        {
+          ordinanceCodeRecordId: record.id,
+          ordinal: 0,
+          title: 'First',
+          number: '9',
+        },
+        {
+          ordinanceCodeRecordId: record.id,
+          ordinal: 1,
+          title: 'Second',
+          number: '9',
+        },
+      ],
+    })
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+    const result = await tools.getCodeSource(
+      ordinanceId,
+      electedOfficeId,
+      organizationSlug,
+    )
+    if (!result.available) throw new Error('expected available')
+    expect(result.toc).toEqual([
+      { title: 'First', number: '9' },
+      { title: 'Second', number: '9' },
+      { title: 'Third' },
+    ])
+    expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('omits the TOC when the verified projection has no entries', async () => {
+    await service.prisma.deployBackfill.create({
+      data: { name: MUNICIPAL_CODE_TOC_MARKER },
+    })
+    await seedCodeRecord(organizationSlug)
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+    const result = await tools.getCodeSource(
+      ordinanceId,
+      electedOfficeId,
+      organizationSlug,
+    )
+    expect(result.available).toBe(true)
+    expect(result).not.toHaveProperty('toc')
+    expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the native TOC readable after its run is pruned', async () => {
+    await service.prisma.deployBackfill.create({
+      data: { name: MUNICIPAL_CODE_TOC_MARKER },
+    })
+    const record = await seedCodeRecord(organizationSlug)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape-hash',
+        input: { organizationSlug },
+        artifact: { toc: [{ title: 'Different artifact contents' }] },
+      },
+    })
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { id: record.id },
+      data: {
+        artifactBucket: null,
+        artifactKey: null,
+        agentRunId: run.id,
+        tocSourceRunId: run.id,
+        tocEntries: {
+          create: { ordinal: 0, title: 'Chapter 3 - Noise', number: '3' },
+        },
+      },
+    })
+    const getSource = () =>
+      tools.getCodeSource(ordinanceId, electedOfficeId, organizationSlug)
+    const stored = {
+      available: true,
+      toc: [{ title: 'Chapter 3 - Noise', number: '3' }],
+    }
+    await expect(getSource()).resolves.toMatchObject(stored)
+    await service.prisma.agentRun.delete({ where: { id: run.id } })
+    await expect(getSource()).resolves.toMatchObject(stored)
+  })
+
+  it.each([false, true])(
+    'does not return another office’s record (cutover: %s)',
+    async (cutover) => {
+      if (cutover) {
+        await service.prisma.deployBackfill.create({
+          data: { name: MUNICIPAL_CODE_TOC_MARKER },
+        })
+      }
+      const other = await seedOrdinance(service.user.id)
+      await seedCodeRecord(other.organizationSlug)
+      await expect(
+        tools.getCodeSource(
+          ordinanceId,
+          electedOfficeId,
+          other.organizationSlug,
+        ),
+      ).resolves.toMatchObject({ available: false, reason: 'no_record' })
+      await expect(
+        tools.getCodeSource(
+          ordinanceId,
+          other.electedOfficeId,
+          other.organizationSlug,
+        ),
+      ).rejects.toThrow(NotFoundException)
+    },
+  )
 
   it('persists current-law findings readable by later steps', async () => {
     await tools.saveExistingLaw(ordinanceId, electedOfficeId, {

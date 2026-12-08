@@ -257,6 +257,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
         with:
@@ -346,6 +347,21 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
+      - name: Check explicitly selected gp-api release target
+        id: toc-target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
+          bash -c "$launcher" -- check-target
+      - name: Try municipal-code TOC cutover
+        if: steps.toc-target.outputs.skip != 'true'
+        run: |
+          if ! launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh") ||
+            ! timeout 15m bash -c "$launcher" -- gp-develop-fargateCluster gp-api-develop "$IMAGE_URI"; then
+            message="Municipal-code TOC cutover not verified in dev; continuing deployment with the existing reader policy."
+            echo "::warning::$message"
+            echo "$message See this step for diagnostics; retry on the next release train." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1000,6 +1016,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
         with:
@@ -1015,6 +1032,21 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+      - name: Check explicitly selected gp-api release target
+        id: toc-target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
+          bash -c "$launcher" -- check-target
+      - name: Try municipal-code TOC cutover
+        if: steps.toc-target.outputs.skip != 'true'
+        run: |
+          if ! launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh") ||
+            ! timeout 15m bash -c "$launcher" -- gp-master-fargateCluster gp-api-master "$IMAGE_URI"; then
+            message="Municipal-code TOC cutover not verified in prod; continuing deployment with the existing reader policy."
+            echo "::warning::$message"
+            echo "$message See this step for diagnostics; retry on the next release train." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:

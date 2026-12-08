@@ -67,6 +67,7 @@ export class OrdinanceCodeReadService extends createPrismaBase(
       const raw = await this.s3.getFile(
         record.artifactBucket,
         record.artifactKey,
+        { redactErrors: true },
       )
       if (!raw) return null
       const parsed = OrdinanceArtifactSchema.safeParse(parseJson(raw))
