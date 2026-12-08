@@ -431,6 +431,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       data: {
         organizationSlug: ORG,
         experimentRunId: pmf.runId,
+        sourceRunCreatedAt: pmf.createdAt,
         artifactBucket: 'legacy-bucket',
         artifactKey: 'ordinances/legacy.json',
         codeFound: true,
@@ -468,7 +469,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     })
   })
 
-  it('keeps the later start when a previous-release write leaves both links and provenance is later deleted', async () => {
+  it('keeps the historical run ID and start when both producing runs are pruned', async () => {
     const native = await seedAgentRun({
       createdAt: new Date('2026-07-01T00:00:00Z'),
     })
@@ -483,7 +484,10 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     })
     await service.prisma.ordinanceCodeRecord.update({
       where: { organizationSlug: ORG },
-      data: { experimentRunId: pmf.runId },
+      data: {
+        experimentRunId: pmf.runId,
+        sourceRunCreatedAt: pmf.createdAt,
+      },
     })
     expect(await findRecord()).toMatchObject({
       agentRunId: native.id,
@@ -494,14 +498,14 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     await service.prisma.experimentRun.delete({ where: { runId: pmf.runId } })
     expect(await findRecord()).toMatchObject({
       agentRunId: native.id,
-      experimentRunId: null,
+      experimentRunId: pmf.runId,
       sourceRunCreatedAt: pmf.createdAt,
     })
 
     await service.prisma.agentRun.delete({ where: { id: native.id } })
     expect(await findRecord()).toMatchObject({
       agentRunId: null,
-      experimentRunId: null,
+      experimentRunId: pmf.runId,
       sourceRunCreatedAt: pmf.createdAt,
     })
   })

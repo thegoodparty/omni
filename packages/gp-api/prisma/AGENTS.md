@@ -40,16 +40,25 @@ check uses the submission ID when present; a new submission or replacement run
 can clear publication, but a stale archive link cannot override a current
 publication.
 
-Before a later migration drops `experiment_run`, remove or narrow the runtime
-compatibility guards, ownership triggers, and run lookup helpers that read it. Drop
-`ordinance_code_record_source_run_created_at` on `ordinance_code_record`, then
-`set_ordinance_source_run_created_at()`; it keeps legacy ordinance writers
-compatible and retains the stamp when the run FK is cleared.
+The four historical `experiment_run_id` fields are provenance, not foreign
+keys. The native relations are unchanged. Native write guards read `agent_run`
+and product evidence: the filing's matching `tcr_compliance_legacy_agentic_run`
+for ownership ordering, the campaign's saved tracker coverage, and stored
+briefing and ordinance publication stamps. Terminal superseded PMF runs do not
+block native dispatch. The ordinance trigger stamps native link changes only.
+
+Strategy publication and race-opponent delete fences also consult
+`legacy_run_guard.protected_owner`. It preserves only the compatibility IDs
+bound to those product rows at cutover and their organization, for cascade.
+It is outside the public publication and inaccessible to Databricks. The
+preservation function and the legacy-only compliance owner trigger still rely
+on `experiment_run`; the source table and status enum remain in place.
 
 The compatibility and archive fixtures run in gp-api CI's `Checks` job, in the
 `Check runtime compatibility guards and legacy run preservation` step. It reuses
 the migrated `cdc_guard` database and checks that no fixture organizations
-remain. To run them against a disposable migrated database:
+remain. The fence fixture also runs `legacy-run-detachment.test.sql`. To run
+them against a disposable migrated database:
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 \
@@ -80,12 +89,16 @@ projections and organization cascade.
 
 The staff list, detail, artifact and transcript lookups and 10DLC reports now
 read the private archive alongside native runs. Product gates use only the
-bounded projections. Verify the marker, exact archive/source parity, and all
-four product projections in each environment before switching readers. After
-the reader deploy serves in dev and prod, verify those surfaces under existing
-staff scopes and confirm external reporting readers before removing the
-remaining SQL dependencies, source table and enum in a new migration. Leave the
-retained S3 buckets in place.
+bounded projections. Before applying the detachment migration, verify that
+both environments serve native-only writers and the archive readers with the
+old deploy hook absent. Verify the preservation marker, archive/source parity,
+product evidence, and that no PMF work is active. The marker-aware ordinance
+reader and TOC backfill work with bare IDs: neither requires the legacy FK,
+and both still compare the exact source. Do not release pre-native images.
+
+Before a separate source-table drop, reconcile external Airbyte, Lakeflow,
+federation, and Databricks/dbt reporting dependencies. Keep the private archive
+unavailable to those consumers and leave the retained S3 buckets in place.
 
 ## Gotchas
 

@@ -140,10 +140,10 @@ keep output on the `AgentRun` row and publish nothing to S3
   stale-result rejection, never-regress and `verifiedAt` clamp live in
   `persistRecord`. It compares the incoming run to the record's
   `source_run_created_at`. The `ordinance_code_record_source_run_created_at`
-  trigger stamps that timestamp when a provenance link is written during
-  mixed deploys, including for workers that do not write the column. Deleting
-  a linked run leaves the timestamp intact. Drop the trigger and its function
-  before dropping `experiment_run`; native writes already set the timestamp.
+  trigger stamps that timestamp when a native link is written, including for
+  writers that do not set the column. A pruned native run leaves the timestamp
+  intact. Historical PMF IDs and timestamps are retained without a foreign key;
+  the TOC backfill still compares the exact historical source.
 
 ## Two state machines — do not conflate them
 
