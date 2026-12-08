@@ -119,15 +119,15 @@ test('Community Issues: dismiss from a row, the detail page and Priorities', asy
   await expect(
     page.getByRole('heading', { name: 'What your community is raising' }),
   ).toBeVisible()
-  await expect(page.getByText(pothole)).toHaveCount(0)
-  await expect(page.getByText(library)).toHaveCount(0)
-  await expect(page.getByText(busStop)).toBeVisible()
+  await expect(page.getByText(pothole, { exact: true })).toHaveCount(0)
+  await expect(page.getByText(library, { exact: true })).toHaveCount(0)
+  await expect(page.getByText(busStop, { exact: true })).toBeVisible()
 
   const laneDismissed = waitForDismiss(page, idOf(crosswalk))
   await page.getByRole('button', { name: `Dismiss ${crosswalk}` }).click()
   expect((await laneDismissed).ok()).toBeTruthy()
-  await expect(page.getByText(crosswalk)).toHaveCount(0)
-  await expect(page.getByText(busStop)).toBeVisible()
+  await expect(page.getByText(crosswalk, { exact: true })).toHaveCount(0)
+  await expect(page.getByText(busStop, { exact: true })).toBeVisible()
   await analytics.expectEvent(DISMISSED_EVENT, {
     communityIssueId: idOf(crosswalk),
     source: 'priorities',
