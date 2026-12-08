@@ -15,7 +15,7 @@
     },
     {
       "rulePriority": 2,
-      "description": "Keep the 400 most recent autopilot-agent images: the base variant and its Playwright sibling interleaved, so about 200 of each, about 10 days of main pushes. One rule for both because autopilot-agent- is a prefix of autopilot-agent-playwright- and ECR rejects duplicate prefixes in one storage class. The depth is a stall budget, not a rollback budget: gp-ai.yml pushes one per main commit and the release train pins the newest, so this is how long prod may sit on an old SHA before its image expires. Nothing caps that stall, so the number has to be generous rather than tight.",
+      "description": "Keep 400 autopilot-agent images (base + playwright). See module README.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
@@ -30,7 +30,7 @@
     },
     {
       "rulePriority": 3,
-      "description": "Keep the 300 most recent serve-analyze images, about 18 days of main pushes. This is a stall budget, not a rollback budget: the live feedback-synthesis path pulls the tag the release train pinned, and a frozen or failing train leaves prod on an old one for as long as it lasts. Nothing caps that stall.",
+      "description": "Keep 300 serve-analyze images. See module README.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
@@ -90,7 +90,7 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep the 300 most recent ddhq-matcher images, about 18 days of main pushes. The matcher has not run since 2026-04, but gp-ai.yml still pushes one per main commit and a prod task definition pins the newest, so this is a stall budget rather than a measure of use.",
+      "description": "Keep 300 ddhq-matcher images. See module README.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
