@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai'
+import { APICallError, RetryError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { SpanStatusCode, trace } from '@opentelemetry/api'
 import {
@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { type AgentMessageRow, toModelMessages } from './agentMessages'
 import {
   type AgentLoopArgs,
+  modelCallFailure,
   type ModelCallFailure,
   runAgentLoop,
   RunBudgetError,
@@ -824,5 +825,67 @@ describe('the trace of a run', () => {
       ),
     ).rejects.toThrow('Model access is denied')
     expect(reported).toEqual([])
+  })
+})
+
+// The SDK wraps a retryable failure, so the wrapper repeats its last error and
+// only that call's status decides whether provider text is logged.
+describe('modelCallFailure', () => {
+  it('unwraps a retry to the refused call it repeats', () => {
+    const retryError = new RetryError({
+      message: 'Failed after 3 attempts',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message:
+            'Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions',
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: {},
+          statusCode: 403,
+          isRetryable: true,
+          cause: new Error(
+            'Your AWS Marketplace subscription cannot be completed',
+          ),
+        }),
+      ],
+    })
+
+    expect(modelCallFailure(retryError)).toEqual({
+      name: 'AI_APICallError',
+      status: 403,
+      message: expect.stringContaining('Marketplace actions'),
+      cause: 'Error: Your AWS Marketplace subscription cannot be completed',
+    })
+  })
+
+  it('withholds the text of a retry that is not a refusal', () => {
+    const marker = 'PRIVATE-ROW-7f3a'
+    const retryError = new RetryError({
+      message: `Failed after 2 attempts: ${marker}`,
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: `messages.1.content: ${marker}`,
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: { prompt: marker },
+          statusCode: 400,
+          isRetryable: true,
+          cause: new Error(marker),
+        }),
+      ],
+    })
+
+    const failure = modelCallFailure(retryError)
+
+    expect(failure).toEqual({ name: 'AI_APICallError', status: 400 })
+    expect(JSON.stringify(failure)).not.toContain(marker)
+  })
+
+  it('reads the status of an error that is no provider call from the error', () => {
+    const refused = Object.assign(new Error('the request was refused'), {
+      status: 403,
+    })
+
+    expect(modelCallFailure(refused)).toEqual({ name: 'Error', status: 403 })
   })
 })
