@@ -1,6 +1,6 @@
 ---
 title: PMF runtime removal needs a compatibility release
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-06
 code: ['#4300', '#4303']
@@ -16,6 +16,7 @@ scope:
   - packages/gp-api/src/ordinances/**
   - packages/gp-api/src/campaigns/tcrCompliance/**
 supersedes: []
+superseded_by: 2026-12-08-background-agents-return-to-one-queue.md
 ---
 
 # PMF runtime removal needs a compatibility release
