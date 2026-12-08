@@ -1,6 +1,6 @@
 ---
 title: Ordinance chat reads the verified code record's Postgres TOC
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-07
 code: ['#4330']
@@ -8,6 +8,7 @@ scope:
   - packages/gp-api/src/chats/general/ordinance-flow/services/ordinanceFlowTools.service.ts
   - packages/gp-api/src/ordinances/deploy/**
   - .github/workflows/release.yml
+superseded_by: 2026-12-08-ordinance-chat-reads-only-the-verified-postgres-toc.md
 ---
 
 # Ordinance chat reads the verified code record's Postgres TOC

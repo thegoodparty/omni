@@ -68,7 +68,7 @@ keep output on the `AgentRun` row and publish nothing to S3
   scopes the read to the ordinance's office and reads the source and its
   ordered entries from the same Postgres snapshot. It omits `toc` for zero
   entries. The owner-only REST response does not expose it. See
-  [the TOC read decision](../../../../docs/adr/2026-12-07-ordinance-chat-reads-the-postgres-toc.md).
+  [the Postgres-only TOC read decision](../../../../docs/adr/2026-12-08-ordinance-chat-reads-only-the-verified-postgres-toc.md).
 - **The writer replaces projections atomically.** The accepted record,
   `tocSourceRunId`, and `OrdinanceCodeTocEntry` rows commit under the same
   advisory lock. Entries follow zero-based `ordinal` and cascade with the
