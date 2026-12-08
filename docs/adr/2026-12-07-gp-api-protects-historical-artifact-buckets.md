@@ -3,7 +3,7 @@ title: gp-api owns the historical artifact buckets through protected imports
 status: active
 decided_by: [agent]
 date: 2026-12-07
-code: []
+code: ['#4333']
 scope:
   - packages/gp-api/deploy/components/agent-artifacts-bucket.ts
   - packages/gp-api/deploy/scripts/agent-artifacts-adoption.jq
