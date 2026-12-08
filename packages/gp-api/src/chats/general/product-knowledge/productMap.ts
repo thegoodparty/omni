@@ -179,7 +179,7 @@ const WIN_AREAS: ProductArea[] = [
     inside: [
       'Five channels: SMS, Robocall, Social media, Phone banking, and Door knocking',
       'Door knocking opens its own page rather than a flow here',
-      'Each channel tile shows its price: $0.035/text, $0.045/call, $0.01/email, and Free for social media, phone banking and door knocking. Where per-campaign pricing is on, the email tile reads 1¢ each, 50¢ minimum',
+      'Each channel tile shows its price: $0.035/text, $0.045/call, $0.01/email, $0.02/door for door knocking, and Free for social media and phone banking. Where per-campaign pricing is on, the email tile reads 1¢ each, 50¢ minimum',
       'Where per-campaign pricing is on, the top of Voter Outreach is headed Send outreach, with Outreach credit and the balance beside the title, or under it on a phone, and no texts estimate; the history below is titled Your outreach, and an empty value in it shows a dash. Review for a text, robocall or email is headed Review and pay and shows Cost, the outreach credit taken off it (the row names the credit left after the send) and the Total. A send the credit covers has nothing to pay; a bigger one pays the rest by card. On a text, Schedule outreach or Complete purchase is in the footer beside Back, and the payment details sit above Preview message. There is no Add credit button. The screen after booking shows the credit used and Charged today',
       'To add turfs to a door knocking outreach, open it in the outreach history and press Add turf beside Turfs in this outreach. The new turfs use its list and talking points',
       'Each channel starts by asking who to reach, which reads from your saved lists',
