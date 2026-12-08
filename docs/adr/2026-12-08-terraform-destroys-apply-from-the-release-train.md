@@ -65,6 +65,10 @@ nothing and the objects are orphaned rather than deleted. `ci-check-root-coverag
 separately fails a PR that deletes a root directory while its apply and reverify
 steps remain in `release.yml`, so those come out in the same PR as the directory.
 
+**The readers today**, so the shape is not hypothetical: `{dev,prod}/shared-infra`
+read `alert-filter`, `ddhq-matcher-fargate` and (dev) `serve-analyze-fargate`, and
+`{dev,prod}/autopilot-bot` reads `autopilot-agent-fargate`.
+
 **Why the order is not optional.** Prod `shared-infra` reads
 `lambda_function_arn` and `lambda_function_name` from `alert-filter` and
 `ddhq-matcher-fargate` state to build an ALB target group, attachment, invoke
