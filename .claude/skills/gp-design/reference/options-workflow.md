@@ -359,9 +359,18 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     share the raw deployment URL, tell the person their Vercel account needs
     that access, and hand back the local `index.html` meanwhile. When the
     person asked not to use Vercel, or there is no `vercel login` and no
-    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `index.html` as a Claude artifact instead, or hand
-    back its local path when the session has no Artifact tool.
-    Then open the published page, `?view=desktop` and `?view=build`, at 1280
+    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish one
+    Claude artifact instead, or hand back the local `index.html` when the
+    session has no Artifact tool. A Claude artifact drops `?view=`, so the
+    page, the overview and the views go in that one artifact: copy
+    `screens/overview.html` and `screens/overview/` into `<work>/page/`, set
+    `<main data-publish="artifact" data-overview="overview.html">` in
+    `src.html`, rerun `build.py`, and publish `index.html`, `overview.html`
+    and `overview/*.jpg` together with the Artifact tool's publish-from-files.
+    Desktop preview, Show how it's built and Overview then open in place as
+    `#desktop`, `#build` and `#overview`, each with Back to the design. Skip
+    the separate overview artifact above, and give the one link.
+    Then open the published page and its desktop and build views at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page
     that passed locally can still break here.
