@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Skeleton } from '@styleguide'
+import { Button, IconButton, Skeleton } from '@styleguide'
 import { Alert, AlertAction, AlertTitle } from '@styleguide/components/ui/alert'
 import {
   ChartColumnIncreasingIcon,
   FileTextIcon,
-  FlagIcon,
   LockIcon,
   StarIcon,
   TriangleAlertIcon,
@@ -175,20 +174,42 @@ const FieldEmpty = ({
   onResearch: () => void
 }): React.JSX.Element => (
   <>
-    <EmptyState
-      icon={<FlagIcon className="size-6" aria-hidden />}
-      title="No one else has filed for this seat yet"
-      message="Join Pro to research everyone who files and add the candidates you expect."
-      action={
-        <Button size="small" onClick={onResearch}>
-          Unlock with Pro
-        </Button>
-      }
-    />
+    {/* The filled page's structure with nobody in it: its header, then two
+        outlined rows where candidates will appear. */}
     <section className="flex flex-col gap-4">
-      {/* h3: it follows EmptyState's own h3 title, with no h2 above. */}
-      <h3 className="text-lg font-semibold text-foreground">
-        What you get with Pro
+      <div className="flex flex-col gap-0.5">
+        <h2 className="text-lg font-semibold text-foreground">
+          No one else has filed for this seat yet
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Your opponents will show up here when they file.
+        </p>
+      </div>
+      <div className="flex flex-col gap-3" aria-hidden="true">
+        {[
+          ['w-40', 'w-30'],
+          ['w-32', 'w-24'],
+        ].map(([nameWidth, detailWidth]) => (
+          <div
+            key={nameWidth}
+            className="flex items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-2.5 md:px-4 md:py-3"
+          >
+            <span className="size-12 shrink-0 rounded-full bg-muted" />
+            <span className="flex flex-col gap-2">
+              <span className={`h-3 rounded-md bg-muted ${nameWidth}`} />
+              <span className={`h-2.5 rounded-md bg-muted ${detailWidth}`} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+    <section
+      aria-label="Research everyone running against you"
+      className="flex flex-col items-start gap-4 rounded-2xl border border-dashed border-border bg-card p-6"
+    >
+      <ProLockedLockup />
+      <h3 className="text-base font-semibold text-foreground">
+        Research everyone running against you
       </h3>
       <ul className="flex list-none flex-col gap-4 pl-0">
         {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
@@ -203,6 +224,9 @@ const FieldEmpty = ({
           </li>
         ))}
       </ul>
+      <Button size="small" onClick={onResearch}>
+        Unlock with Pro
+      </Button>
     </section>
   </>
 )

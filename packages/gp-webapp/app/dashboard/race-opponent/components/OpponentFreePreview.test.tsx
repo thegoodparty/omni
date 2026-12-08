@@ -98,30 +98,42 @@ describe('<OpponentFreePreview>', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the empty state and what Pro gives when nobody else filed', async () => {
+  it('shows the empty field and one locked research card when nobody else filed', async () => {
     mockField({ candidates: [] })
     render(<OpponentFreePreview />)
 
     expect(
       await screen.findByRole('heading', {
+        level: 2,
         name: 'No one else has filed for this seat yet',
       }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Join Pro to research everyone who files and add the candidates you expect.',
-      ),
+      screen.getByText('Your opponents will show up here when they file.'),
     ).toBeInTheDocument()
+    // The placeholder rows are decoration: nothing in them reaches a reader.
+    expect(screen.queryAllByRole('listitem')).toHaveLength(3)
+
+    const card = screen.getByRole('region', {
+      name: 'Research everyone running against you',
+    })
+    expect(within(card).getByLabelText('Locked')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'What you get with Pro' }),
+      within(card).getByRole('heading', {
+        name: 'Research everyone running against you',
+      }),
     ).toBeInTheDocument()
     for (const label of [
       'A brief on every opponent',
       'A threat level for each',
       'Ways to stand out',
     ]) {
-      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(within(card).getByText(label)).toBeInTheDocument()
     }
+    expect(
+      within(card).getByRole('button', { name: 'Unlock with Pro' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('What you get with Pro')).toBeNull()
     expect(screen.queryByText('Add candidates you expect')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Upgrade' })).toBeNull()
   })

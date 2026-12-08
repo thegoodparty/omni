@@ -57,10 +57,14 @@ party and incumbency only, never research. Its states:
   overlay makes the whole row its hit area, then
   Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
   dashed card, "Upgrade"). No Export brief.
-- **Empty** (nobody else filed, no filing data, or no race match): `EmptyState`
-  ("No one else has filed for this seat yet", "Unlock with Pro"), then a
-  "What you get with Pro" list. No Ways to stand out: it compares you to
-  opponents, and there are none yet.
+- **Empty** (nobody else filed, no filing data, or no race match): the
+  candidates state's structure with nobody in it. The same section header
+  ("No one else has filed for this seat yet" / "Your opponents will show up
+  here when they file."), two dashed placeholder rows (`aria-hidden`, muted
+  circle and bars), then one locked card in the Ways to stand out pattern
+  (dashed, `ProLockedLockup`): "Research everyone running against you", the
+  three Pro benefit lines and "Unlock with Pro". No Ways to stand out card: it
+  compares you to opponents, and there are none yet.
 - **Failed**: a destructive `Alert`, "We couldn't load who filed for this seat",
   with Try again.
 
