@@ -401,11 +401,10 @@ for (const { oid, kind, key } of keys) {
       const shot = await page.screenshot({
         path: path.join(out, `${name}.png`),
       })
-      const full = await shootFull(
-        page,
-        path.join(out, `${name}-full.png`),
-        where,
-      )
+      const fullFile = path.join(out, `${name}-full.png`)
+      const full = await shootFull(page, fullFile, where)
+      // A -full.png left by an earlier run would be picked up by the canvas.
+      if (!full) rmSync(fullFile, { force: true })
       // Once the frame is full height: a frame wider than its box, or an open
       // overlay past the grown frame, is cut off in the shot too.
       const wide = await page.evaluate(() =>
