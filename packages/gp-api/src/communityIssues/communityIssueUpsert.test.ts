@@ -574,6 +574,24 @@ describe('CommunityIssueService analytics events', () => {
     ).toHaveLength(0)
   })
 
+  it('leaves a dismissed issue out of the refresh email', async () => {
+    await generate('top_community_issues', 'top_community', [makeIssue(1)])
+    await generate('trending_issues', 'trending', [makeIssue(1)])
+    await service.prisma.communityIssue.updateMany({
+      where: { organizationSlug: ORG, list: CommunityIssueList.top_community },
+      data: { dismissedAt: new Date() },
+    })
+    trackSpy.mockClear()
+
+    await generate('top_community_issues', 'top_community', [makeIssue(2)])
+    const refreshed = callsFor(EVENTS.CommunityIssues.TopIssuesRefreshed)
+    expect(refreshed[0]?.[2]).toMatchObject({
+      topIssueCount: 1,
+      topIssue1Title: 'Issue 2',
+      leadIssueTitle: 'Issue 2',
+    })
+  })
+
   it('fires Trending Issues Refreshed (not Top Issues Refreshed) on a later trending refresh', async () => {
     await generate('top_community_issues', 'top_community', [makeIssue(1)])
     await generate('trending_issues', 'trending', [makeIssue(1)])
