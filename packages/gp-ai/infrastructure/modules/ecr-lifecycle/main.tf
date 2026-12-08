@@ -17,6 +17,31 @@
 # The rules live in lifecycle-policy.json rather than in HCL so the exact
 # document that reaches AWS is the one in this file, reviewable as JSON diff,
 # with no interpolation between the two.
+#
+# WHY THE DESCRIPTIONS ARE SHORT, and where the reasoning went. ECR caps each
+# rule's `description` at 255 characters and rejects the whole policy otherwise
+# — `InvalidParameterException: ... is too long (length: 578, maximum allowed:
+# 255)` — which failed prod/shared-infra's apply on 2026-12-08 and blocked every
+# later prod gp-ai release. Three rules carried their full rationale inline and
+# were 578, 302 and 261 characters. The numbers and the reasoning are load
+# bearing, so they moved here rather than being deleted.
+#
+# The depth figures are a STALL BUDGET, not a rollback budget. gp-ai.yml pushes
+# one image per main commit and the release train pins the newest; a frozen or
+# failing train leaves prod on an older tag while new ones keep arriving, and
+# nothing caps that stall. So the count is how long prod may sit on an old SHA
+# before its pinned image expires and the next task launch fails with
+# CannotPullContainerError. 400 autopilot-agent images is the base variant and
+# its Playwright sibling interleaved (about 200 each, about 10 days of main
+# pushes); one rule covers both because `autopilot-agent-` is a prefix of
+# `autopilot-agent-playwright-` and ECR rejects duplicate prefixes in one
+# storage class. 300 serve-analyze and 300 ddhq-matcher are each about 18 days.
+# ddhq-matcher has not run since 2026-04 but gp-ai.yml still pushes it per main
+# commit and a prod task definition pins the newest, so its depth is the same
+# stall budget rather than a measure of use.
+#
+# `ci-check-ecr-retention.sh` enforces the 255 limit now, so this cannot silently
+# regress.
 
 variable "repository_name" {
   description = "Name of the console-managed ECR repository whose retention this owns."
