@@ -84,3 +84,43 @@ if [ "$fail" -ne 0 ]; then
 fi
 
 echo "every service gp-ai.yml builds ($(echo $services | tr '\n' ' '))has a retention rule covering its tag prefix"
+
+# A rule that keeps a prefix is not the same as a rule that keeps the image prod
+# is RUNNING. gp-ai.yml pushes one tag per main commit and prod pins the newest,
+# so N images per prefix is N pushes of stall tolerance: a frozen or failing
+# release train leaves prod on an old tag while new ones keep arriving, and
+# nothing caps that stall. Below this floor a prefix in daily use survives only a
+# few days, and expiring the pinned tag fails the next task launch with
+# CannotPullContainerError.
+#
+# 100 is a floor, not a target. The live services sit well above it; this only
+# catches someone trimming a number without knowing what the number means.
+MIN_KEPT=100
+for rule in $(python3 -c "
+import json
+for rule in json.load(open('$POLICY'))['rules']:
+    for prefix in rule['selection'].get('tagPrefixList') or []:
+        print(str(rule['rulePriority']) + ':' + prefix + ':' + str(rule['selection']['countNumber']))
+"); do
+  priority=${rule%%:*}
+  rest=${rule#*:}
+  prefix=${rest%%:*}
+  count=${rest##*:}
+  # Only prefixes still being built need stall tolerance; a torn-down service's
+  # five images are a rollback copy, and nothing pins them.
+  live=0
+  for service in $services; do
+    case "$service-" in
+      "$prefix"*) live=1 ;;
+    esac
+  done
+  if [ "$live" -eq 1 ] && [ "$count" -lt "$MIN_KEPT" ]; then
+    echo "::error::rule $priority ('$prefix') keeps only $count images, under the $MIN_KEPT floor. gp-ai.yml pushes this prefix on every main commit and prod pins the newest, so $count images is a few days of release-train stall before the deployed tag expires and the next task launch cannot pull it. See docs/adr/2026-12-07-gp-ai-projects-retention-is-terraform.md." >&2
+    fail=1
+  fi
+done
+
+if [ "$fail" -ne 0 ]; then
+  echo "ecr retention coverage check failed" >&2
+  exit 1
+fi

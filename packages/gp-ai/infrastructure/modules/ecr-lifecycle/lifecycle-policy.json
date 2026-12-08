@@ -15,14 +15,14 @@
     },
     {
       "rulePriority": 2,
-      "description": "Keep the 200 most recent autopilot-agent images: the base variant and its Playwright sibling, interleaved, so about 100 of each. One rule for both because autopilot-agent- is a prefix of autopilot-agent-playwright-, and ECR requires the rule set to hold no duplicate prefixes: a second rule for the Playwright tags would never match anything, since every one of them is already claimed by this prefix at a higher priority. Two hundred rather than a smaller count because the ECS circuit breaker reverts a crash-on-boot by pulling the previous task definition's image, and gp-ai.yml rebuilds all four services on every main push.",
+      "description": "Keep the 400 most recent autopilot-agent images: the base variant and its Playwright sibling interleaved, so about 200 of each, about 10 days of main pushes. One rule for both because autopilot-agent- is a prefix of autopilot-agent-playwright- and ECR rejects duplicate prefixes in one storage class. The depth is a stall budget, not a rollback budget: gp-ai.yml pushes one per main commit and the release train pins the newest, so this is how long prod may sit on an old SHA before its image expires. Nothing caps that stall, so the number has to be generous rather than tight.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
           "autopilot-agent-"
         ],
         "countType": "imageCountMoreThan",
-        "countNumber": 200
+        "countNumber": 400
       },
       "action": {
         "type": "expire"
@@ -30,14 +30,14 @@
     },
     {
       "rulePriority": 3,
-      "description": "Keep the 100 most recent serve-analyze images. The one live gp-ai service: gp-api hands constituent feedback synthesis to it, so a recent tag is worth more here than elsewhere.",
+      "description": "Keep the 300 most recent serve-analyze images, about 18 days of main pushes. This is a stall budget, not a rollback budget: the live feedback-synthesis path pulls the tag the release train pinned, and a frozen or failing train leaves prod on an old one for as long as it lasts. Nothing caps that stall.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
           "serve-analyze-"
         ],
         "countType": "imageCountMoreThan",
-        "countNumber": 100
+        "countNumber": 300
       },
       "action": {
         "type": "expire"
@@ -90,14 +90,14 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep the 100 most recent ddhq-matcher images, about 5 days of main pushes, because gp-ai.yml still pushes one per main commit and the release train pins the newest. The matcher itself has not run since 2026-04; the depth is for the tag, not the workload.",
+      "description": "Keep the 300 most recent ddhq-matcher images, about 18 days of main pushes. The matcher has not run since 2026-04, but gp-ai.yml still pushes one per main commit and a prod task definition pins the newest, so this is a stall budget rather than a measure of use.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
           "ddhq-matcher-"
         ],
         "countType": "imageCountMoreThan",
-        "countNumber": 100
+        "countNumber": 300
       },
       "action": {
         "type": "expire"

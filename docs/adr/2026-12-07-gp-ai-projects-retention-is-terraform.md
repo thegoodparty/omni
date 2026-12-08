@@ -26,13 +26,22 @@ resources no single environment owns (the shared ALB, its Route53 records).
 Retention has the same shape: one repository, one policy, no dev/prod split.
 
 A count must exceed one release's worth of pushes for any prefix still being
-built. `gp-ai.yml` rebuilds every service on every main push, so a count is a
-window measured in commits, not in days of inactivity: `ddhq-matcher-` at 5
-images was about 30 hours, and the release train pins the newest tag, so a busy
-day of merges could expire the image prod was running.
+built, and the number is a **stall budget, not a rollback budget**. `gp-ai.yml`
+rebuilds every service on every main push and the release train pins the newest
+tag on the prod task definition, so N images is N pushes of tolerance for prod
+sitting on an old SHA. Nothing caps that stall: `vars.PROMOTION_FROZEN` has no
+time limit, and a failing train can leave prod behind indefinitely. If the pinned
+tag falls out of the newest-N window, ECR expires it and the next task launch
+fails with `CannotPullContainerError` on the live serve-analyze path.
+
+So the live prefixes keep 19 days of pushes (`serve-analyze-`, `ddhq-matcher-`
+at 300) and autopilot keeps 11 (400 across both variants). The first version of
+this policy kept 5 `ddhq-matcher-` images — about 30 hours — which a review
+correctly refused.
 
 `ci-check-ecr-retention.sh` fails the PR that adds a service to the build matrix
-without a rule covering its prefix.
+without a rule covering its prefix, and fails one that shrinks a live prefix
+under 100 images.
 
 ## Context
 
@@ -59,8 +68,13 @@ them, so adding a service silently added an unbounded prefix.
   expects an apply and a reverify step for each.
 - **Expiring only by age.** gp-ai.yml rebuilds all four services on every main
   push, so age and count are interchangeable here; count is what the existing
-  hand-written rules used, and it makes the surviving rollback window a number
+  hand-written rules used, and it makes the surviving stall window a number
   someone can read off the policy.
+- **A mutable `<service>-deployed` tag that no rule matches.** It would keep the
+  image prod runs, but only while the train is running well enough to move the
+  tag. The failure mode this protects against is precisely the train not running,
+  so it would be absent exactly when it is needed. Sizing the windows is the
+  version that fails safe.
 - **A smaller autopilot count.** 30 per variant is under two days at 21 builds a
   day, which is shorter than the window the ECS circuit breaker needs to revert a
   crash-on-boot. 200 catches both variants together (~100 each, 5.3 days).
