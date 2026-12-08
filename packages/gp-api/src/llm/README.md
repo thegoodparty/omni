@@ -21,14 +21,12 @@ ECS task role. No bearer token or per-call metadata lookup. Calls use the
 AWS-owned US profiles rather than bare model IDs, which AWS exposes only via
 an inference profile. gp-api creates no application profiles.
 
-| Application model | Bedrock system profile | Output limit |
-| --- | --- | --- |
-| `claude-sonnet-4-6` | `us.anthropic.claude-sonnet-4-6` | 64,000 |
-| `claude-sonnet-5-5` | `us.anthropic.claude-sonnet-5-5` | 128,000 |
-| `claude-opus-4-7` | `us.anthropic.claude-opus-4-7` | 128,000 |
-
-Model order stays the same. The resolver supplies the Bedrock cap explicitly
-and keeps any smaller caller limit. Structured calls use native
+The AI SDK provider registry resolves explicit references such as
+`bedrock:us.anthropic.claude-sonnet-4-6`. Existing bare Claude IDs keep their
+model and fallback order: deployed gp-api resolves them to the matching US
+system profile; local runs resolve them to direct Anthropic. `LlmService`
+uses a 64,000-token Bedrock output budget when a caller supplies none.
+Structured calls use native
 [`output_config.format`](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-structured-outputs.html)
 (including strict Opus 4.7), not a JSON tool. PDF uploads still use native
 vision and chat citations are still persisted for replay. A streaming failure
@@ -39,10 +37,9 @@ sent to Bedrock.
 The shared resolver accepts an explicit `fireworks:accounts/fireworks/models/...`
 reference for Fireworks using the deployment's `FIREWORKS_API_KEY`. No shipped
 model points there; a fallback chain cannot mix providers. Sensitive scopes
-still use only the configured Claude models. Its annotations
-split usage, while the [billed USD report](https://docs.fireworks.ai/api-reference/query-usage-costs)
-groups by the deployment key. Bedrock system profiles don't supply separate
-billed costs per gp-api workload or per environment.
+still use only Claude models. Fireworks reports billed costs by deployment
+key and model. Bedrock system profiles do not separate billed costs by gp-api
+workload or environment.
 
 ## Prompt caching
 

@@ -5,6 +5,7 @@ import {
   generateObject as realGenerateObject,
   generateText as realGenerateText,
   jsonSchema,
+  NoSuchProviderError,
   stepCountIs,
   streamText as realStreamText,
   tool,
@@ -28,11 +29,7 @@ import {
   type LlmToolChoice,
 } from '../types/llmMessages.types'
 import { agentTraceTracer, type AgentTraceIdentity } from './agentTrace'
-import {
-  InferenceConfigurationError,
-  isFireworksModelRef,
-  resolveInferenceModel,
-} from './inferenceModels'
+import { resolveInferenceModel } from './inferenceModels'
 import { toModelMessages } from './messageConversion'
 
 export { toModelMessages } from './messageConversion'
@@ -301,10 +298,7 @@ export const GENERATE_TEXT_TOKEN = 'LLM_GENERATE_TEXT_FN'
 export const GENERATE_OBJECT_TOKEN = 'LLM_GENERATE_OBJECT_FN'
 export const MODEL_RESOLVER_TOKEN = 'LLM_MODEL_RESOLVER'
 
-export type ModelResolver = (
-  modelId: string,
-  workload?: 'chat' | 'one-off',
-) => LanguageModel
+export type ModelResolver = (modelId: string) => LanguageModel
 
 // The AI SDK emits generation spans — model, token counts, finish reason —
 // into whatever tracer is globally registered, which is the one otel.ts already
@@ -371,9 +365,7 @@ export class LlmService {
       this.chatFallbackModel = fallback
     }
 
-    this.resolveModel =
-      modelResolver ??
-      ((id, workload = 'chat') => resolveInferenceModel(id, workload))
+    this.resolveModel = modelResolver ?? resolveInferenceModel
 
     this.streamTextFn = streamTextFn ?? realStreamText
     this.generateTextFn = generateTextFn ?? realGenerateText
@@ -647,8 +639,7 @@ export class LlmService {
           ...(streamSignal && { abortSignal: streamSignal }),
           ...(temperature !== undefined && { temperature }),
           ...(topP !== undefined && { topP }),
-          ...(maxOutputTokens !== undefined && { maxOutputTokens }),
-          ...this.userHeaders(model, userId),
+          ...this.requestOptions(model, maxOutputTokens, userId),
           // The model streams a tool call's arguments before the call is
           // complete; surface that start so the client can show a per-tool
           // "generating" indicator.
@@ -880,7 +871,7 @@ export class LlmService {
             }
 
             if (
-              error instanceof InferenceConfigurationError ||
+              NoSuchProviderError.isInstance(error) ||
               this.isPermanentClientError(error)
             ) {
               this.logger.error(
@@ -937,21 +928,27 @@ export class LlmService {
 
   private prepareModelList(models?: string[]): string[] {
     const chain = models && models.length > 0 ? models : this.defaultModels
-    if (chain.some(isFireworksModelRef) && !chain.every(isFireworksModelRef)) {
-      throw new InferenceConfigurationError(
-        'Cannot mix inference providers in a model chain',
-      )
+    const fireworks = chain.filter((model) => model.startsWith('fireworks:'))
+    if (fireworks.length > 0 && fireworks.length !== chain.length) {
+      throw new Error('Cannot mix inference providers in a model chain')
     }
     return chain
   }
 
-  private userHeaders(model: LanguageModel, userId?: string) {
-    return userId &&
-      (typeof model === 'string' ||
-        (model.provider !== 'bedrock.anthropic.messages' &&
-          model.provider !== 'fireworks.chat'))
-      ? { headers: { 'X-User-Id': userId } }
-      : {}
+  private requestOptions(
+    model: LanguageModel,
+    budget?: number,
+    userId?: string,
+  ) {
+    const provider = typeof model === 'string' ? undefined : model.provider
+    const maxOutputTokens =
+      budget ?? (provider === 'bedrock.anthropic.messages' ? 64_000 : undefined)
+    return {
+      ...(maxOutputTokens !== undefined && { maxOutputTokens }),
+      ...(userId &&
+        provider !== 'bedrock.anthropic.messages' &&
+        provider !== 'fireworks.chat' && { headers: { 'X-User-Id': userId } }),
+    }
   }
 
   private async callChatCompletion({
@@ -971,11 +968,10 @@ export class LlmService {
     userId?: string
     abortSignal?: AbortSignal
   }): Promise<Omit<LlmCompletionResult, 'model'>> {
-    const resolved = this.resolveModel(model, 'one-off')
+    const resolved = this.resolveModel(model)
     const result = await this.generateTextFn({
       model: resolved,
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...this.userHeaders(resolved, userId),
+      ...this.requestOptions(resolved, maxTokens, userId),
       messages: toModelMessages(messages),
       temperature,
       topP,
@@ -1012,11 +1008,16 @@ export class LlmService {
     inputTokens: number
     outputTokens: number
   }> {
-    const resolved = this.resolveModel(model, 'one-off')
+    const resolved = this.resolveModel(model)
     const result = await this.generateObjectFn({
       model: resolved,
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...this.userHeaders(resolved, userId),
+      ...this.requestOptions(resolved, maxTokens, userId),
+      ...(typeof resolved !== 'string' &&
+        resolved.provider === 'bedrock.anthropic.messages' && {
+          providerOptions: {
+            bedrock: { structuredOutputMode: 'outputFormat' },
+          },
+        }),
       messages: toModelMessages(messages),
       schema,
       temperature,
@@ -1073,11 +1074,10 @@ export class LlmService {
           ? toolChoice
           : { type: 'tool' as const, toolName: toolChoice.function.name }
 
-    const resolved = this.resolveModel(model, 'one-off')
+    const resolved = this.resolveModel(model)
     const result = await this.generateTextFn({
       model: resolved,
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...this.userHeaders(resolved, userId),
+      ...this.requestOptions(resolved, maxTokens, userId),
       messages: toModelMessages(messages),
       tools: toolSet,
       ...(sdkToolChoice && { toolChoice: sdkToolChoice }),

@@ -20,10 +20,12 @@ superseded_by:
 Use SigV4 ECS task-role credentials and native Claude `InvokeModel` and
 `InvokeModelWithResponseStream` from Oregon. Use AWS-owned US system profile
 IDs directly for the existing Claude models in dev, prod and preview; keep
-the same model chains and never fall back to another provider. Preview identity
-policy mirrors the invocation-only Ops boundary and creates no profiles.
-Fireworks is an independent explicit hosted-model call with one key per
-non-preview deployment, not a route for Claude.
+the same model chains and never fall back to another provider. Use the AI SDK
+provider registry for model references. Preview and dev share the same
+invocation-only grant. The preview role also has the Ops boundary and creates
+no profiles; prod remains scoped to the three Claude profiles. Fireworks is
+an explicit hosted-model reference with one key per non-preview deployment,
+not a route for Claude.
 
 ## Context
 

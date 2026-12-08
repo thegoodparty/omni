@@ -11,10 +11,7 @@ import { resolveAgentModel } from '@/agents/agentModels'
 import { agentRunSpanProcessor, withAgentRunSpan } from '@/agents/agentRunSpans'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { agentTraceTracer } from './agentTrace'
-import {
-  resolveClaudeInference,
-  resolveInferenceModel,
-} from './inferenceModels'
+import { resolveInferenceModel } from './inferenceModels'
 import {
   bedrockEventStream,
   scannedPdfFixture,
@@ -132,15 +129,12 @@ it.each(['dev', 'prod', 'preview'])(
   },
 )
 
-it('rejects unknown model and deployment without invoking anything', () => {
+it('rejects a provider the SDK registry does not know before invoking it', () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  expect(() => resolveClaudeInference('claude-unknown')).toThrow(
-    'No Bedrock profile',
+  expect(() => resolveInferenceModel('unregistered:model')).toThrow(
+    /unregistered/,
   )
-  expect(() =>
-    resolveClaudeInference(sonnet, { NODE_ENV: 'production' }),
-  ).toThrow('Invalid inference deployment')
   expect(fetch).not.toHaveBeenCalled()
 })
 
@@ -252,7 +246,7 @@ it('keeps one-off tool schema and ordered same-provider fallback', async () => {
     invokeUrl(opus),
   ])
   expect(z.json().parse(await new Request(input, init).json())).toMatchObject({
-    max_tokens: 128_000,
+    max_tokens: 64_000,
     tools: [{ name: 'submit', input_schema: parameters }],
     tool_choice: { type: 'tool', name: 'submit' },
   })
@@ -371,18 +365,14 @@ it.each(['stream', 'generate'] as const)(
 it('calls Fireworks only with an explicit hosted model and its own key', async () => {
   const modelId = 'accounts/fireworks/models/synthetic-open-model'
   const ref = `fireworks:${modelId}`
-  expect(() => resolveInferenceModel(ref, 'one-off', {})).toThrow(
-    'Missing Fireworks API key',
-  )
-  expect(() =>
-    resolveInferenceModel(
-      `fireworks:accounts/fireworks/models/${sonnet}`,
-      'one-off',
-      {
-        FIREWORKS_API_KEY: 'test-only',
-      },
-    ),
-  ).toThrow('Expected a hosted Fireworks model ID')
+  vi.stubEnv('FIREWORKS_API_KEY', undefined)
+  await expect(
+    generateText({
+      model: resolveInferenceModel(ref),
+      prompt: 'Synthetic prompt.',
+      maxRetries: 0,
+    }),
+  ).rejects.toThrow(/Fireworks API key/i)
   vi.stubEnv('FIREWORKS_API_KEY', 'test-only')
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
     Response.json({
@@ -416,8 +406,5 @@ it('calls Fireworks only with an explicit hosted model and its own key', async (
     'https://api.fireworks.ai/inference/v1/chat/completions',
   )
   expect(request.headers.get('authorization')).toBe('Bearer test-only')
-  expect(request.headers.get('Fireworks-Annotations')).toBe(
-    'team=platform,project=gp-api-one-off,environment=dev',
-  )
   expect(z.json().parse(await request.json())).toMatchObject({ model: modelId })
 })

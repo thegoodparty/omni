@@ -29,11 +29,6 @@ import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
-import {
-  BedrockModelIdSchema,
-  bedrockModelArns,
-  bedrockSystemProfileArn,
-} from '../src/llm/bedrockInference'
 
 export = async () => {
   const config = new pulumi.Config()
@@ -583,7 +578,7 @@ export = async () => {
     'bedrock:InvokeModelWithResponseStream',
   ]
   const bedrockInvocations =
-    environment === 'preview'
+    environment !== 'prod'
       ? [
           {
             Effect: 'Allow' as const,
@@ -601,24 +596,29 @@ export = async () => {
             ],
           },
         ]
-      : BedrockModelIdSchema.options.flatMap((modelId) => {
-          const arn = bedrockSystemProfileArn(accountId, modelId)
-          return [
-            {
-              Effect: 'Allow' as const,
-              Action: bedrockInvokeActions,
-              Resource: [arn],
-            },
-            {
-              Effect: 'Allow' as const,
-              Action: bedrockInvokeActions,
-              Resource: bedrockModelArns(modelId),
-              Condition: {
-                StringEquals: { 'bedrock:InferenceProfileArn': arn },
+      : ['claude-sonnet-4-6', 'claude-sonnet-5-5', 'claude-opus-4-7'].flatMap(
+          (modelId) => {
+            const arn = `arn:aws:bedrock:${region}:${accountId}:inference-profile/us.anthropic.${modelId}`
+            return [
+              {
+                Effect: 'Allow' as const,
+                Action: bedrockInvokeActions,
+                Resource: [arn],
               },
-            },
-          ]
-        })
+              {
+                Effect: 'Allow' as const,
+                Action: bedrockInvokeActions,
+                Resource: ['us-east-1', 'us-east-2', region].map(
+                  (destination) =>
+                    `arn:aws:bedrock:${destination}::foundation-model/anthropic.${modelId}`,
+                ),
+                Condition: {
+                  StringEquals: { 'bedrock:InferenceProfileArn': arn },
+                },
+              },
+            ]
+          },
+        )
 
   // Previews send through the vendor mock and get no SES resources.
   const emailOutreach =

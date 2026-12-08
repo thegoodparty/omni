@@ -25,7 +25,7 @@ describe('ChatScopeRegistry', () => {
     )
   })
 
-  it.each(['llama-3-70b', 'claude-unconfigured'])(
+  it.each(['llama-3-70b', 'fireworks:accounts/fireworks/models/open-model'])(
     'fails closed when a sensitive scope has an unsupported model: %s',
     (model) => {
       expect(
@@ -33,13 +33,13 @@ describe('ChatScopeRegistry', () => {
           new ChatScopeRegistry([
             handler({ models: ['claude-sonnet-4-6', model] }),
           ]),
-      ).toThrowError(/supported Claude model chain/)
+      ).toThrowError(/non-empty Claude model chain/)
     },
   )
 
   it('fails closed when a sensitive scope has an empty model chain', () => {
     expect(() => new ChatScopeRegistry([handler({ models: [] })])).toThrowError(
-      /supported Claude model chain/,
+      /non-empty Claude model chain/,
     )
   })
 

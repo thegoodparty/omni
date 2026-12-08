@@ -7,7 +7,7 @@ import {
   type LanguageModelUsage,
   type SystemModelMessage,
 } from 'ai'
-import { resolveClaudeInference } from '@/llm/services/inferenceModels'
+import { resolveInferenceModel } from '@/llm/services/inferenceModels'
 import {
   productMapReference,
   SCORING_MODEL,
@@ -20,10 +20,7 @@ import {
   type ScoreResponse,
 } from '../schemas/caseScoutModel.schema'
 import { SecondReadCallError } from '../util/gate.util'
-import {
-  measuredCostUsd,
-  type CaseScoutInferenceProvider,
-} from '../util/measuredCost.util'
+import { measuredCostUsd } from '../util/measuredCost.util'
 
 const CALL_TIMEOUT_MS = 60_000
 const SCORE_MAX_TOKENS = 4_096
@@ -39,9 +36,14 @@ export class ScoreParseError extends Error {}
 export type CostMeter = (costUsd: number) => void
 
 const metered =
-  (meter: CostMeter | undefined, provider: CaseScoutInferenceProvider) =>
+  (meter: CostMeter | undefined, provider: string) =>
   ({ totalUsage }: { totalUsage: LanguageModelUsage }) =>
-    meter?.(measuredCostUsd(totalUsage, provider))
+    meter?.(
+      measuredCostUsd(
+        totalUsage,
+        provider === 'bedrock.anthropic.messages' ? 'bedrock' : 'anthropic',
+      ),
+    )
 
 // Transcripts are in every prompt here, so spans carry neither inputs nor
 // outputs.
@@ -85,7 +87,7 @@ export class CaseScoutModelService {
   ): Promise<ScoreResponse> {
     try {
       const abortSignal = withTimeout(signal)
-      const { model, provider } = resolveClaudeInference(SCORING_MODEL)
+      const model = resolveInferenceModel(SCORING_MODEL)
       const result = await generateText({
         model,
         system: scoringSystem(scope),
@@ -99,7 +101,7 @@ export class CaseScoutModelService {
           anthropic: { structuredOutputMode: 'outputFormat' },
         },
         experimental_telemetry: telemetry('caseScout.score'),
-        onFinish: metered(meter, provider),
+        onFinish: metered(meter, model.provider),
       })
       return result.output
     } catch (err) {
@@ -120,7 +122,7 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<string> {
     const abortSignal = withTimeout(signal)
-    const { model, provider } = resolveClaudeInference(SCORING_MODEL)
+    const model = resolveInferenceModel(SCORING_MODEL)
     const result = await generateText({
       model,
       system,
@@ -129,7 +131,7 @@ export class CaseScoutModelService {
       maxRetries: 0,
       abortSignal,
       experimental_telemetry: telemetry('caseScout.draft'),
-      onFinish: metered(meter, provider),
+      onFinish: metered(meter, model.provider),
     })
     return result.text
   }
@@ -142,7 +144,7 @@ export class CaseScoutModelService {
   ): Promise<string> {
     try {
       const abortSignal = withTimeout(signal)
-      const { model, provider } = resolveClaudeInference(SCORING_MODEL)
+      const model = resolveInferenceModel(SCORING_MODEL)
       const result = await generateText({
         model,
         system: SECOND_READ_PROMPT,
@@ -151,7 +153,7 @@ export class CaseScoutModelService {
         maxRetries: 0,
         abortSignal,
         experimental_telemetry: telemetry('caseScout.secondRead'),
-        onFinish: metered(meter, provider),
+        onFinish: metered(meter, model.provider),
       })
       return result.text
     } catch (err) {
