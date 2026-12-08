@@ -99,7 +99,13 @@ const TrendingCard = ({ feed }: { feed: CommunityIssueListResponse }) => {
   )
 }
 
-const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
+const TopSection = ({
+  feed,
+  dismissible,
+}: {
+  feed: CommunityIssueListResponse
+  dismissible: boolean
+}) => {
   // Dismissed issues are already gone, so renumber to keep the ranks
   // unbroken.
   const issues = [...feed.issues]
@@ -121,7 +127,11 @@ const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
         <div className="overflow-hidden rounded-lg border border-border bg-card">
           <div className="divide-y divide-border">
             {issues.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} />
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                dismissible={dismissible}
+              />
             ))}
             <Link
               href="/dashboard/community-issues/all"
@@ -180,7 +190,7 @@ const IssueFeedList = ({
           />
           <TrendingCard feed={trending} />
         </section>
-        <TopSection feed={topCommunity} />
+        <TopSection feed={topCommunity} dismissible={!devPreview} />
       </div>
       <CommunityIssuesChatDock />
     </div>

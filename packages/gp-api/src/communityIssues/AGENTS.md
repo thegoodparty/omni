@@ -80,7 +80,9 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   carries the issue's id keeps it dismissed. The list and detail reads report
   it as `dismissed` and do not filter on it, because the top-issues agent
   reads the list through the same service: an issue missing from its view
-  would come back as a new, undismissed row. The webapp filters instead.
+  would come back as a new, undismissed row. The webapp filters instead, and
+  so does the Chief of Staff's `read_community_issues` list
+  (`CommunityIssueReadAdapter`), so the assistant stops raising them.
 
 - `POST /onboarding` — `@UseElectedOffice()`; called by Serve onboarding the
   moment the office is on the org (on load for a prefilled or resumed

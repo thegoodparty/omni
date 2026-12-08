@@ -548,7 +548,11 @@ import { dirname, join, relative } from 'node:path'
 // rather than surfacing as an unhandled rejection, ENG-11671); the effect is
 // why it cannot stay a server component. Everything it imports — Serwist's
 // provider and Faro — is already in the client graph, so nothing new ships.
-const BASELINE = 602
+// 2026-12-08: 602 -> 603 for IssueCard. Each community issue row now carries
+// a Dismiss button with its own pending and error state, and the rows also
+// render under the server pages /all and /trending, so the row itself is the
+// client boundary. It was already in the client graph under IssueFeedList.
+const BASELINE = 603
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

@@ -1,10 +1,19 @@
 import { describe, it, expect, vi } from 'vitest'
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import { router } from 'helpers/test-utils/router-mocking'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import type { CommunityIssueCard } from 'gpApi/api-endpoints'
 import IssueFeedList from './IssueFeedList'
 
 vi.mock('./CommunityIssuesChatDock', () => ({ default: () => null }))
+
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent: vi.fn(),
+}))
 
 vi.mock('@shared/hooks/useUser', () => ({
   useUser: () => [null, vi.fn(), false],
@@ -116,5 +125,72 @@ describe('IssueFeedList', () => {
     expect(screen.getByText('No trending issues yet.')).toBeInTheDocument()
     const rankBadges = screen.getAllByText(/^\d+$/)
     expect(rankBadges.map((b) => b.textContent)).toEqual(['1', '2'])
+  })
+
+  it('dismisses an issue from its row and re-reads the list', async () => {
+    const dismiss = vi.fn(() => ({ status: 200 as const, data: undefined }))
+    api.mock('POST /v1/community-issues/:id/dismiss', dismiss)
+    const topCommunity = {
+      issues: [
+        makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 }),
+        makeCard({ id: 'tc-2', title: 'Second Issue', rank: 2 }),
+      ],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(<IssueFeedList topCommunity={topCommunity} trending={emptyFeed} />)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Dismiss First Issue' }),
+    )
+
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(screen.queryByText('First Issue')).not.toBeInTheDocument()
+    expect(screen.getByText('Second Issue')).toBeInTheDocument()
+    expect(router.refresh).toHaveBeenCalled()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.CommunityIssues.IssueDismissed,
+      { communityIssueId: 'tc-1', rank: 1, source: 'issue_list' },
+    )
+  })
+
+  it('keeps the row and says so when dismissing fails', async () => {
+    api.mock('POST /v1/community-issues/:id/dismiss', {
+      status: 500,
+      data: undefined,
+    })
+    const topCommunity = {
+      issues: [makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 })],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(<IssueFeedList topCommunity={topCommunity} trending={emptyFeed} />)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Dismiss First Issue' }),
+    )
+
+    expect(
+      await screen.findByText(
+        'Could not dismiss this issue. Please try again.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('First Issue')).toBeInTheDocument()
+  })
+
+  it('offers no dismiss in the dev preview', () => {
+    const topCommunity = {
+      issues: [makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 })],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(
+      <IssueFeedList
+        topCommunity={topCommunity}
+        trending={emptyFeed}
+        devPreview
+      />,
+    )
+
+    expect(
+      screen.queryByRole('button', { name: /Dismiss/ }),
+    ).not.toBeInTheDocument()
   })
 })

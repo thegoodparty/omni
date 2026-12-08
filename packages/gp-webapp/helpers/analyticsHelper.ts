@@ -894,7 +894,8 @@ export const EVENTS = {
     AskAIStarted: 'Community Issues - Ask AI Started',
     RunPollClicked: 'Community Issues - Run Poll Clicked',
     // An issue the official took off their lists: { communityIssueId, rank,
-    // source: priorities | issue_detail }.
+    // source: priorities | issue_detail |
+    // issue_list }.
     IssueDismissed: 'Community Issues - Issue Dismissed',
   },
   // Serve Priorities. Creates, archives, and step and check moves are server

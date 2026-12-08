@@ -435,7 +435,7 @@ const SERVE_AREAS: ProductArea[] = [
     inside: [
       'View all issues and View all open the full lists',
       'An issue’s detail page shows its category, rank, sources, and the briefings it touches',
-      'Dismiss on an issue’s detail page takes it off these lists and Priorities for good, for an issue already handled or not yours',
+      'Dismiss on an issue in the lists or on its detail page takes it off these lists and Priorities for good, for an issue already handled or not yours',
     ],
   },
   {
