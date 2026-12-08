@@ -90,7 +90,7 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep the 300 most recent ddhq-matcher images, about 18 days of main pushes. Still built and pinned by prod, so the window has to outlast a frozen release train.",
+      "description": "Keep the 300 most recent ddhq-matcher images, about 18 days of main pushes. Nothing has run it since April 2026, but gp-ai.yml still pushes one per commit and prod pins the newest.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
