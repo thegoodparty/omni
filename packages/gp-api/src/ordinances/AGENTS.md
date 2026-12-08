@@ -34,8 +34,7 @@ state bill back into ordinance style.
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
 | `findExistingOrdinancesAgent/` | `find_existing_ordinances`: the definition, the prompt and `readCodePdf` |
 | `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Every gate reads `AgentRun` |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from a run; scope the owner-only REST read and read source artifacts for chat before cutover |
-| `deploy/ordinanceTocBackfill.ts` | Verify and project TOCs from the records' exact producing sources before marking the environment ready for the Postgres chat reader |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from a run and scope the owner-only REST read |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -65,25 +64,16 @@ the design, the quality report card is the only quality surface, so the
 keep output on the `AgentRun` row and publish nothing to S3
 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
 
-- **Chat switches only after verified parity.** Until the environment has the
-  `municipal-code-toc-v1` marker, `get_code_source` reads the legacy S3 or
-  native `AgentRun` artifact as before. With the marker, it reads the verified
-  source and its ordered children from the same Postgres snapshot. Both paths
-  scope the read to the ordinance's office and omit `toc` for zero entries.
-  The owner-only REST response does not expose it.
+- **Chat reads the verified record's projected TOC.** `get_code_source`
+  scopes the read to the ordinance's office and reads the source and its
+  ordered entries from the same Postgres snapshot. It omits `toc` for zero
+  entries. The owner-only REST response does not expose it. See
+  [the Postgres-only TOC read decision](../../../../docs/adr/2026-12-08-ordinance-chat-reads-only-the-verified-postgres-toc.md).
 - **The writer replaces projections atomically.** The accepted record,
   `tocSourceRunId`, and `OrdinanceCodeTocEntry` rows commit under the same
   advisory lock. Entries follow zero-based `ordinal` and cascade with the
   record. An accepted result without a TOC clears the entries but still
   stamps the producing run; rejected results leave both unchanged.
-- **Incomplete parity blocks only the chat cutover.** The release hook checks
-  the exact historic S3 pointer (whose canonical key identifies the run even
-  after its FK is cleared) or the linked native run. Stamps from the additive
-  rollout alone are not proof. Completely pointerless rows with no entries
-  preserve the old reader's no-TOC result. An unproven nonempty projection
-  or a broken legacy pointer prevents the marker without clearing entries
-  or blocking deployment. Once verified, the marker skips subsequent
-  reconciliation. See [the TOC read decision](../../../../docs/adr/2026-12-07-ordinance-chat-reads-the-postgres-toc.md).
 - **Only native runs count as in flight.** `onElectedOfficeCreated` also treats a
   persisted `OrdinanceCodeRecord` as completion, including a not-found result
   or a record with no native run. Only the scheduled refresh uses the
@@ -142,8 +132,7 @@ keep output on the `AgentRun` row and publish nothing to S3
   `source_run_created_at`. The `ordinance_code_record_source_run_created_at`
   trigger stamps that timestamp when a native link is written, including for
   writers that do not set the column. A pruned native run leaves the timestamp
-  intact. Historical PMF IDs and timestamps are retained without a foreign key;
-  the TOC backfill still compares the exact historical source.
+  intact. Historical PMF IDs and timestamps are retained without a foreign key.
 
 ## Two state machines — do not conflate them
 

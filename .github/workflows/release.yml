@@ -58,6 +58,8 @@ permissions:
 env:
   AWS_REGION: us-west-2
   ECR_REPO: 333022194791.dkr.ecr.us-west-2.amazonaws.com/gp-api
+  # Writers before #4324 could change a code record without replacing its TOC.
+  GP_API_TOC_WRITER_SHA: b65aa3d97f1175c0e87806cc5f1200b5a0f5968d
 
 jobs:
   await-checks:
@@ -259,6 +261,14 @@ jobs:
           ref: ${{ needs.await-checks.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check explicitly selected gp-api release target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          if ! git merge-base --is-ancestor "$GP_API_TOC_WRITER_SHA" HEAD ||
+            ! git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA"; then
+            echo "::error::The gp-api release target must contain the municipal-code TOC writer and be an ancestor of this workflow commit."
+            exit 1
+          fi
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -347,21 +357,6 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
-      - name: Check explicitly selected gp-api release target
-        id: toc-target
-        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
-        run: |
-          launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
-          bash -c "$launcher" -- check-target
-      - name: Try municipal-code TOC cutover
-        if: steps.toc-target.outputs.skip != 'true'
-        run: |
-          if ! launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh") ||
-            ! timeout 15m bash -c "$launcher" -- gp-develop-fargateCluster gp-api-develop "$IMAGE_URI"; then
-            message="Municipal-code TOC cutover not verified in dev; continuing deployment with the existing reader policy."
-            echo "::warning::$message"
-            echo "$message See this step for diagnostics; retry on the next release train." >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1018,6 +1013,14 @@ jobs:
           ref: ${{ needs.await-checks.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check explicitly selected gp-api release target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          if ! git merge-base --is-ancestor "$GP_API_TOC_WRITER_SHA" HEAD ||
+            ! git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA"; then
+            echo "::error::The gp-api release target must contain the municipal-code TOC writer and be an ancestor of this workflow commit."
+            exit 1
+          fi
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -1032,21 +1035,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - name: Check explicitly selected gp-api release target
-        id: toc-target
-        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
-        run: |
-          launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
-          bash -c "$launcher" -- check-target
-      - name: Try municipal-code TOC cutover
-        if: steps.toc-target.outputs.skip != 'true'
-        run: |
-          if ! launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh") ||
-            ! timeout 15m bash -c "$launcher" -- gp-master-fargateCluster gp-api-master "$IMAGE_URI"; then
-            message="Municipal-code TOC cutover not verified in prod; continuing deployment with the existing reader policy."
-            echo "::warning::$message"
-            echo "$message See this step for diagnostics; retry on the next release train." >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:

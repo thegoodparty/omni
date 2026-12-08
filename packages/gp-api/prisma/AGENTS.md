@@ -115,9 +115,9 @@ read the private archive alongside native runs. Product gates use only the
 bounded projections. Before applying the detachment migration, verify that
 both environments serve native-only writers and the archive readers with the
 old deploy hook absent. Verify the preservation marker, archive/source parity,
-product evidence, and that no PMF work is active. The marker-aware ordinance
-reader and TOC backfill work with bare IDs: neither requires the legacy FK,
-and both still compare the exact source. Do not release pre-native images.
+product evidence, and that no PMF work is active. Ordinance chat reads the
+verified record and its TOC entries without a legacy run lookup. Do not release
+pre-native images.
 
 Before a separate source-table drop, reconcile external Airbyte, Lakeflow,
 federation, and Databricks/dbt reporting dependencies. Keep the private archive
