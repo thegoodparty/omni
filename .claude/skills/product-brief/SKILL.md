@@ -189,17 +189,17 @@ Fill each from the brief. Leave a field blank rather than invent it.
 - **4. Design**: the heading and nothing under it. `gp-design` fills it once a direction is
   approved. Never write a sentence saying it is coming.
 - **5. Who it's for**: the primary user or segment and when in their journey it matters.
-- **6. Scope**: In scope by phase, then Out of scope as a bulleted list. Write each item as the
-  capability being built. Write only phases that are committed; one phase is a complete answer, and
-  later work that is real but not agreed goes in Out of scope with a reason. Do not commit an item
+- **6. Scope**: In scope, then Out of scope, each a bulleted list. No phases. Write each item as
+  the capability being built. In scope holds only what is committed; later work that is real but
+  not agreed goes in Out of scope with a reason. Do not commit an item
   to a platform, device or UI affordance nobody decided. Name the existing surface each item lands
   in (from Step 3), and invent a new one only when nothing fits, saying why.
 - **7. What it changes**: what it replaces or retires, what it pairs or overlaps with, and what is
   deprecated. When the feature moves or retires a route, or retires or renames a tracked event, add
   "Links and tracking other teams depend on": a table of old route to new home, a rule that every
   old URL lands on the same thing (redirects keep IDs and UTM parameters), and a rule that marketing
-  signs off on the change list before it ships. Add a Phase 1 scope line making that a gate on every
-  phase.
+  signs off on the change list before it ships. Add an In scope line making that a gate on the
+  release.
 - **8. Constraints**: the rules any solution must live within, each with where it comes from: an
   ADR, a pricing or plan rule, a compliance limit, an earlier decision on another card.
 - **9. How we measure success**: the top-level metric first, then the primary metric and leading

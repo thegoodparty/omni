@@ -925,13 +925,13 @@ if (!only) {
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--muted:#999;--line:#333}}
 :root[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#999;--line:#333}
 body{margin:0;padding:24px 16px;width:max-content;min-width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
-h1{font-size:20px;margin:0 0 24px}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
+h1{font-size:20px;margin:0 0 4px}.how{margin:0 0 24px;color:var(--muted)}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
 .row{display:flex;gap:16px}
 figure{margin:0;flex:none}figure img{display:block;border:1px solid var(--line);border-radius:8px}
 figure{width:400px}figure.desktop img{width:400px}figure.phone img{width:200px;margin:0 auto}
 .states figure{width:200px}
 figcaption{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
-</style></head><body><h1>${esc(title)}: every screen</h1>${sections.join('')}</body></html>\n`,
+</style></head><body><h1>${esc(title)}: every screen</h1><p class="how">Comment on any screen. Send it to Claude to have it acted on now, or leave it and say "check the comments" in chat.</p>${sections.join('')}</body></html>\n`,
   )
 }
 await browser.close()
