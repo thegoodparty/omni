@@ -222,8 +222,6 @@ export const uploadErrorMessage = (err: unknown): string => {
       return "Doesn't match its file type"
     case 'attachment_limit_reached':
       return 'Attachment limit reached'
-    case 'attachment_already_processed':
-      return 'Already attached'
     default:
       return 'Upload failed'
   }

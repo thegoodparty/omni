@@ -137,7 +137,6 @@ describe('uploadErrorMessage', () => {
     ['unreadable_pdf', "Couldn't read that PDF"],
     ['content_type_mismatch', "Doesn't match its file type"],
     ['attachment_limit_reached', 'Attachment limit reached'],
-    ['attachment_already_processed', 'Already attached'],
   ])('maps %s to the correct message', (code, expected) => {
     expect(uploadErrorMessage(rejection(code))).toBe(expected)
   })
