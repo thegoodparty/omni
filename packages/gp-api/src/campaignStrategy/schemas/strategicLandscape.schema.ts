@@ -99,9 +99,6 @@ const OpportunitiesChallengesArtifactSchema = z.object({
     .transform((a) => a.slice(0, MAX_BULLETS)),
 })
 
-// The artifact itself, whichever engine produced it: the PMF Engine publishes
-// it to S3 and gp-api's agents keep it on the run, so both a parsed file and a
-// submitted output come through here.
 export const parseOpponentsArtifact = (artifact: unknown): Opponent[] =>
   OppositionArtifactSchema.parse(artifact)
 
@@ -109,6 +106,3 @@ export const parseOpportunitiesChallengesArtifact = (
   artifact: unknown,
 ): { opportunities: string[]; challenges: string[] } =>
   OpportunitiesChallengesArtifactSchema.parse(artifact)
-
-export const parseOpponents = (raw: string): Opponent[] =>
-  parseOpponentsArtifact(JSON.parse(raw))

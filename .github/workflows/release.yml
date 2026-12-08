@@ -346,19 +346,6 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-develop-fargateCluster
-          SERVICE: gp-api-develop
-          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
-        run: |
-          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
-          if [ ! -f "$script" ]; then
-            echo "::warning::this commit predates deploy backfills; nothing to run"
-            exit 0
-          fi
-          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1028,19 +1015,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-master-fargateCluster
-          SERVICE: gp-api-master
-          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
-        run: |
-          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
-          if [ ! -f "$script" ]; then
-            echo "::warning::this commit predates deploy backfills; nothing to run"
-            exit 0
-          fi
-          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
