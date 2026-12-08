@@ -79,6 +79,23 @@ steps remain in `release.yml`, so those come out in the same PR as the directory
 read `alert-filter`, `ddhq-matcher-fargate` and (dev) `serve-analyze-fargate`, and
 `{dev,prod}/autopilot-bot` reads `autopilot-agent-fargate`.
 
+**Two of those pairs also apply in the same parallel batch**, and the gate cannot
+help them. `prod/shared-infra` is ordered after its producers by an explicit
+comment and a separate step, but `prod/autopilot-bot` and
+`prod/autopilot-agent-fargate` are both `background: true` in the same batch with
+no ordering between them, in dev and prod alike. The gate reads state that the
+producer's own apply writes, so it sees the pre-release world for both, and a
+consumer-first PR that merged yesterday is indistinguishable from one that has
+not applied yet.
+
+What that means in practice: emptying `autopilot-agent-fargate` is refused by the
+gate, because `autopilot-bot`'s config still names its outputs — that case is
+covered. What is NOT covered is a producer apply that replaces or removes a
+resource behind an output while the consumer in the same batch still reads it.
+Neither ordering the step would fix that either, since both read stale state by
+design. It is a documented limitation, and the fix if it ever bites is to move
+`autopilot-bot` after its producer the way `shared-infra` already is.
+
 **Why the order is not optional.** Prod `shared-infra` reads
 `lambda_function_arn` and `lambda_function_name` from `alert-filter` and
 `ddhq-matcher-fargate` state to build an ALB target group, attachment, invoke

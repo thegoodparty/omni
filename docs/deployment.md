@@ -339,8 +339,11 @@ TypeScript ones:
 - **A root another root reads goes in two releases, consumer first.**
   `{dev,prod}/shared-infra` reads `alert-filter`, `ddhq-matcher-fargate` and
   (dev) `serve-analyze-fargate` outputs, and `{dev,prod}/autopilot-bot` reads
-  `autopilot-agent-fargate`, all with direct `.outputs.*` access. Emptying one of
-  those producers before its consumer stops using it destroys a live Lambda and
+  `autopilot-agent-fargate`, all with direct `.outputs.*` access. `autopilot-bot`
+  and its producer apply in the SAME parallel batch with no ordering, so that
+  pair's ordering is documentation only; `shared-infra` at least applies after
+  its producers. Emptying one of those producers before its consumer stops using
+  it destroys a live Lambda and
   then fails `shared-infra`'s plan on the missing attribute, blocking every later
   prod gp-ai release. Remove the consumer's use, merge, then empty the producer —
   keeping its `backend "s3"` block, or there is no state to diff and the
