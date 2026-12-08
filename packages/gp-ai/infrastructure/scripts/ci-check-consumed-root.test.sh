@@ -3,15 +3,15 @@
 # Fixture test for ci-check-consumed-root.sh.
 #
 # WHY A TEST EXISTS HERE AND NOTHING ELSE LIKE IT DOES. This script is the only
-# thing standing between the release train and a destroyed producer root, and it
-# is called from a shell script that CI exercises exactly once per release. A bug
-# in it is invisible until a real deploy fails or, worse, does not. It already
-# shipped one: `ci-apply-root.sh` passed the plan JSON text where this script
-# expects a path, so every apply that had changes was refused — a gate that
-# blocks ordinary work rather than the thing it was written for.
+# thing standing between the release train and a producer root whose removal
+# breaks its reader's next plan, and CI exercises it exactly once per release, in
+# the apply itself. A bug is invisible until a real deploy fails or — worse — does
+# not. It has already shipped two: the caller passed plan JSON text where the
+# script expects a path (so every apply with changes was refused), and the gate
+# refused every delete in a consumed root rather than only the ones that remove a
+# read output (so the ordinary cleanup its own comments recommended was blocked).
 #
-# Runs with no AWS, no terraform and no network: every case is a fixture plan
-# JSON plus the committed environment config. `bash scripts/ci-check-consumed-root.test.sh`.
+# Fixtures only: no AWS, no terraform, no network. `bash ci-check-consumed-root.test.sh`.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,72 +40,67 @@ run_case() {
   fi
 }
 
-destroy_one='{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}]}'
 noop='{"resource_changes":[{"address":"x","change":{"actions":["no-op"]}}]}'
-ecs_replace='{"resource_changes":[{"address":"y","type":"aws_ecs_task_definition","change":{"actions":["delete","create"]}}]}'
-ecs_and_real_destroy='{"resource_changes":[{"address":"y","type":"aws_ecs_task_definition","change":{"actions":["delete","create"]}},{"address":"z","change":{"actions":["delete"]}}]}'
 
-# --- refuses a consumed producer -------------------------------------------
-# prod/shared-infra reads both of these; emptying either destroys a live Lambda
-# and then blocks every later prod release on the missing output attribute.
-run_case "prod/alert-filter, read by prod/shared-infra"         prod/alert-filter          "$destroy_one" 1
-run_case "prod/ddhq-matcher-fargate, read by prod/shared-infra" prod/ddhq-matcher-fargate  "$destroy_one" 1
-run_case "dev/serve-analyze-fargate, read by dev/shared-infra"  dev/serve-analyze-fargate  "$destroy_one" 1
-run_case "dev/ddhq-matcher-fargate, read by dev/shared-infra"   dev/ddhq-matcher-fargate   "$destroy_one" 1
+# Removing a read output: the case this guard exists for.
+drops_lambda_arn='{"resource_changes":[{"address":"aws_lambda_function.alert_filter","change":{"actions":["delete"]}}],"output_changes":{"lambda_function_arn":{"actions":["delete"]},"lambda_function_name":{"actions":["delete"]}}}'
 
-# --- allows an ordinary teardown -------------------------------------------
-# Nothing reads these, so emptying one in a single merge is the normal case the
-# whole PR exists to unblock.
-run_case "prod/case-scout, nothing reads it"        prod/case-scout             "$destroy_one" 0
-run_case "prod/autopilot-bot, nothing reads it"     prod/autopilot-bot          "$destroy_one" 0
-run_case "prod/agent-run-inputs, nothing reads it"  prod/agent-run-inputs       "$destroy_one" 0
-run_case "dev/case-scout, nothing reads it"         dev/case-scout              "$destroy_one" 0
+# A delete that removes NO output a reader names. This is the ordinary cleanup
+# the module comments recommend, and it must pass.
+drops_unread_sns='{"resource_changes":[{"address":"aws_sns_topic_subscription.shared_slack_notifier","type":"aws_sns_topic_subscription","change":{"actions":["delete"]}}],"output_changes":{"failure_sns_topic_arn":{"actions":["no-op"]}}}'
 
-# --- non-destructive plans are never refused --------------------------------
-run_case "clean plan on a consumed producer"        prod/alert-filter           "$noop" 0
+# An output that merely changes value is not a removal.
+updates_output='{"resource_changes":[{"address":"x","change":{"actions":["update"]}}],"output_changes":{"lambda_function_arn":{"actions":["update"]}}}'
 
-# --- the ECS task-definition exemption --------------------------------------
-# Every ECS deploy replaces its task definition. Counting that would refuse
-# routine releases of any root that happens to be a producer.
-run_case "ECS task-definition replace only"         prod/alert-filter           "$ecs_replace" 0
-run_case "ECS replace alongside a real destroy"     prod/alert-filter           "$ecs_and_real_destroy" 1
+# ECS task-definition replace: every image-tag deploy. Must never trip.
+ecs_replace='{"resource_changes":[{"address":"y","type":"aws_ecs_task_definition","change":{"actions":["delete","create"]}}],"output_changes":{"task_definition_family":{"actions":["update"]}}}'
 
-# --- fails closed ------------------------------------------------------------
-run_case "unparseable plan JSON"                    dev/shared-infra            'not json' 1
+# --- refuses removing a read output ------------------------------------
+# prod/shared-infra reads the two lambda outputs; dev/shared-infra reads the two
+# dev equivalents; autopilot-bot reads the agent-fargate key.
+run_case "prod/alert-filter drops lambda outputs read by shared-infra"  prod/alert-filter         "$drops_lambda_arn" 1
+run_case "prod/ddhq-matcher-fargate drops lambda outputs"               prod/ddhq-matcher-fargate "$drops_lambda_arn" 1
+run_case "dev/ddhq-matcher-fargate drops lambda outputs"                dev/ddhq-matcher-fargate  "$drops_lambda_arn" 1
 
-# A root that does not exist has no readable backend key, so a destructive plan
-# against it must refuse rather than pass.
-run_case "unknown root, destructive"                prod/does-not-exist         "$destroy_one" 1
+# --- allows deletes that remove no read output -------------------------
+# This is the regression the gate shipped once: the SNS subscription cleanup in a
+# consumed root was refused even though no reader names that output.
+run_case "prod/alert-filter deletes unread SNS subscription"            prod/alert-filter         "$drops_unread_sns" 0
+run_case "prod/ddhq-matcher-fargate deletes unread resource"            prod/ddhq-matcher-fargate "$drops_unread_sns" 0
 
-# --- missing planfile --------------------------------------------------------
+# --- untouched by an ordinary deploy ----------------------------------
+run_case "ECS task-definition replace only"                             prod/alert-filter         "$ecs_replace" 0
+run_case "clean plan"                                                   prod/alert-filter         "$noop" 0
+run_case "output updated, not removed"                                  prod/alert-filter         "$updates_output" 0
+
+# --- roots nothing reads ----------------------------------------------
+run_case "prod/case-scout, nothing reads it"                            prod/case-scout           "$drops_lambda_arn" 0
+run_case "prod/autopilot-bot, nothing reads it"                         prod/autopilot-bot        "$drops_lambda_arn" 0
+
+# --- fails closed ------------------------------------------------------
+run_case "unparseable plan JSON"                                        dev/shared-infra          'not json' 1
+run_case "unknown root, destructive"                                    prod/does-not-exist       "$drops_lambda_arn" 1
+run_case "unknown root, clean plan"                                     prod/does-not-exist       "$noop" 0
+
+# --- missing planfile --------------------------------------------------
 if bash "$script" prod/case-scout "$tmp/absent.json" >/dev/null 2>&1; then
-  echo "FAIL missing planfile should fail closed"
-  fail=$((fail + 1))
+  echo "FAIL missing planfile should fail closed"; fail=$((fail + 1))
 else
-  echo "ok   missing planfile fails closed"
-  pass=$((pass + 1))
+  echo "ok   missing planfile fails closed"; pass=$((pass + 1))
 fi
 
-# --- the caller passes a path, not JSON text --------------------------------
-# This is the bug that shipped in the first version. `ci-apply-root.sh` handed
-# the script the JSON string, so an unreadable path refused every apply. Assert
-# the property directly: real JSON text as the second argument is not a file.
-if bash "$script" prod/case-scout "$destroy_one" >/dev/null 2>&1; then
-  echo "FAIL JSON text as an argument must not be treated as a readable plan"
-  fail=$((fail + 1))
+# --- the caller passes a path, not JSON text ---------------------------
+# The first bug this gate shipped. Assert the property directly.
+if bash "$script" prod/case-scout "$drops_lambda_arn" >/dev/null 2>&1; then
+  echo "FAIL JSON text as an argument must not be treated as a readable plan"; fail=$((fail + 1))
 else
-  echo "ok   JSON text as an argument is refused, as it should be"
-  pass=$((pass + 1))
+  echo "ok   JSON text as an argument is refused"; pass=$((pass + 1))
 fi
 
-# And that the apply script writes the plan to a real file before calling it, so
-# the two never disagree about which form is expected.
 if grep -q 'echo "$json" >"$plan_json"' "$here/scripts/ci-apply-root.sh"; then
-  echo "ok   ci-apply-root.sh writes the planfile the check reads"
-  pass=$((pass + 1))
+  echo "ok   ci-apply-root.sh writes the planfile the check reads"; pass=$((pass + 1))
 else
-  echo "FAIL ci-apply-root.sh does not write the planfile the check reads"
-  fail=$((fail + 1))
+  echo "FAIL ci-apply-root.sh does not write the planfile the check reads"; fail=$((fail + 1))
 fi
 
 echo

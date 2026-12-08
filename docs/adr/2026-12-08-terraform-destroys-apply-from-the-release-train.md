@@ -36,10 +36,28 @@ consumer first:
 
 **The order is enforced in code, not just written down here.**
 `scripts/ci-check-consumed-root.sh` runs in `ci-apply-root.sh` before every
-destructive apply. It derives the reader set from the config itself — every root
-holding a `terraform_remote_state` block naming this root's backend key — and
-refuses the apply while any of them still does. A prose-only rule is what the
-2026-11-12 post-mortem found after it failed, so the rule has a mechanism.
+destructive apply. It derives the reader set two ways — every root whose
+`main.tf` holds a `terraform_remote_state` block naming this root's backend key,
+and every root whose **applied state** still records that key — and refuses the
+apply when the plan removes an output those readers still name.
+
+TWO SOURCES, because either alone has a hole. Config catches a dependency
+declared but not yet applied. State catches the same-release case: if the
+consumer's PR and the producer's PR merge before one release, HEAD no longer
+names the key and a config-only check would pass while the deployed consumer is
+still reading it — then the producer batch applies before `shared-infra` and the
+Lambda dies before the rule is removed. That is the 2026-11-12 shape: treating a
+merged consumer PR as proof the deployed side is compatible.
+
+IT KEYS ON OUTPUTS, NOT ON "THIS PLAN HAS A DELETE". A consumed root can and
+should still delete resources its reader never touches — an SNS subscription, an
+IAM policy, a log group, a replaced task definition. Refusing those would block
+the ordinary cleanup that the module comments in this repo recommend, and a gate
+that fires on normal work is one people route around.
+
+A prose-only rule is what the 2026-11-12 post-mortem found after it failed, so
+the rule has a mechanism and a fixture test
+(`ci-check-consumed-root.test.sh`) that runs in the PR job.
 
 Removing the backend block along with the config is the one way to lose the
 resources silently: with no state there is nothing to diff, so terraform plans

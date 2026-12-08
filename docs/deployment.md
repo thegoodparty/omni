@@ -344,8 +344,10 @@ TypeScript ones:
   gp-ai release. Remove the consumer's use, merge, then empty the producer —
   keeping its `backend "s3"` block, or there is no state to diff and the
   resources are orphaned instead of deleted. **The order is enforced, not just
-  documented:** `ci-check-consumed-root.sh` refuses a destructive apply while any
-  root still holds a `terraform_remote_state` block naming this root's key.
+  documented:** `ci-check-consumed-root.sh` refuses a plan that removes an output
+  another root still reads, finding readers from both `main.tf` and their applied
+  state. It keys on outputs, so deleting an SNS subscription or replacing a task
+  definition in a consumed root still works.
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
   release train's apply log, next to the apply that made it.
