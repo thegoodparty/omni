@@ -38,13 +38,10 @@ is an email subscriber on that topic, not a new shared notifier.
 
 The orphaned SNS subscriptions and lambda invoke permissions are dropped from
 Terraform state with `removed { lifecycle { destroy = false } }` rather than
-destroyed, which left an admin to unsubscribe the leftovers once. That was the
-cheapest option at the time because the release train then refused any plan
-containing a delete or a replace (`scripts/ci-apply-root.sh`), so a real delete
-would have blocked every root touching these topics until an admin applied by
-hand. It is not the shape to copy: the guard is gone, so a teardown like this
-one now removes its own infrastructure from an ordinary PR. See
-`2026-12-08-terraform-destroys-apply-from-the-release-train.md`.
+destroyed: the release train refuses any plan containing a delete or a replace
+(`scripts/ci-apply-root.sh`), so a real delete would block every root that
+touches one of these topics until an admin applied by hand. An admin deletes
+the Lambda root and unsubscribes the leftovers once.
 
 ## Context
 
@@ -65,10 +62,7 @@ reporting through it. The members that used it either have their own alerting
   migration for the two pipelines whose failures a swarm can diagnose
   (serve-analyze, DDHQ matcher); the rest do not have a swarm story.
 - **Destroy the subscriptions with `removed { destroy = true }`.** The default
-  is a real `delete`, which `ci-apply-root.sh` counted and refused. That refusal
-  was removed on 2026-12-08, so this option is open to the next retirement — it
-  is listed as rejected here only because it did not apply when this decision
-  was made.
+  is a real `delete`, which `ci-apply-root.sh` counts and refuses.
 
 ## Revisit if
 

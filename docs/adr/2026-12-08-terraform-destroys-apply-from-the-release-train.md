@@ -151,6 +151,27 @@ deletes is how the last nine review rounds went. If a gp-ai bucket teardown ever
 matters, that check is the work: it belongs in its own PR, with its own tests, and
 it should name the three buckets above rather than discovering them.
 
+## What this makes stale in earlier records
+
+Two merged records were written when `ci-apply-root.sh` refused any plan
+containing a delete, and each says so as the reason for leaving resources in AWS
+behind `removed { lifecycle { destroy = false } }`:
+
+- `2026-11-23-the-shared-slack-notifier-is-decommissioned.md`
+- `2026-11-23-gp-ai-pipeline-failures-go-to-the-swarm.md`
+
+Their statements about the guard are now false. **They are left byte-identical
+rather than edited**, per `docs/adr/AGENTS.md`: a merged record is superseded, not
+rewritten, and the rule exists so a reader can trust that a record says what was
+decided at the time. This record is the supersession for the guard both of them
+relied on.
+
+What changes for them in practice: the leftovers they describe — the orphaned SNS
+subscriptions and invoke permissions in the alert-filter, autopilot-bot,
+autopilot-agent-fargate, ddhq-matcher-fargate and serve-analyze-fargate modules,
+and the dev case-scout resources — can now be taken by setting `destroy = true`
+in an ordinary PR instead of waiting for an admin.
+
 ## Context
 
 The guard read: "Destroys and replaces never apply unattended... the operator
