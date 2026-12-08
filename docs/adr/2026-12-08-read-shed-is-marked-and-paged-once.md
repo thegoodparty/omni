@@ -3,7 +3,7 @@ title: A by-design read shed is marked on its completion line and paged once, no
 status: active
 decided_by: [agent]
 date: 2026-12-08
-code: ['#4346']
+code: ['#4346', '#4362']
 scope:
   - packages/gp-api/deploy/components/alerting/**
   - packages/gp-api/src/observability/logging/logger-module.ts
