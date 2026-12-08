@@ -64,7 +64,14 @@ resource "aws_lb" "serve_messages_alb" {
 
 # S3 bucket for ALB access logs
 resource "aws_s3_bucket" "alb_logs" {
-  bucket        = "ai-alb-logs-${var.environment}-${random_string.bucket_suffix.result}"
+  bucket = "ai-alb-logs-${var.environment}-${random_string.bucket_suffix.result}"
+
+  # force_destroy DELETES EVERY OBJECT when this bucket goes, which is why the
+  # lifecycle block below matters more here than anywhere else in the repo: a
+  # rename would otherwise take the access logs with it rather than failing on a
+  # non-empty bucket. Kept true because a teardown of a logs bucket should not
+  # need an empty-bucket step first; prevent_destroy is what stops it happening
+  # by accident.
   force_destroy = true
 
   tags = {
