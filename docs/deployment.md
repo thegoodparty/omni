@@ -346,9 +346,10 @@ TypeScript ones:
   keeping its `backend "s3"` block, or there is no state to diff and the
   resources are orphaned instead of deleted. **The order is enforced, not just
   documented:** `ci-check-consumed-root.sh` refuses a plan that removes an output
-  another root still reads, finding readers from both `main.tf` and their applied
-  state. It keys on outputs, so deleting an SNS subscription or replacing a task
-  definition in a consumed root still works.
+  another root still names in its `main.tf`. It keys on outputs, so deleting an
+  SNS subscription or replacing a task definition in a consumed root still works.
+  It reads config only: if the consumer's read and the producer's emptying land in
+  the same release, nothing catches it, so that ordering is still on the reviewer.
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
   release train's apply log, next to the apply that made it.

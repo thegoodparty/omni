@@ -36,18 +36,9 @@ consumer first:
 
 **The order is enforced in code, not just written down here.**
 `scripts/ci-check-consumed-root.sh` runs in `ci-apply-root.sh` before every
-destructive apply. It derives the reader set two ways — every root whose
-`main.tf` holds a `terraform_remote_state` block naming this root's backend key,
-and every root whose **applied state** still records that key — and refuses the
-apply when the plan removes an output those readers still name.
-
-TWO SOURCES, because either alone has a hole. Config catches a dependency
-declared but not yet applied. State catches the same-release case: if the
-consumer's PR and the producer's PR merge before one release, HEAD no longer
-names the key and a config-only check would pass while the deployed consumer is
-still reading it — then the producer batch applies before `shared-infra` and the
-Lambda dies before the rule is removed. That is the 2026-11-12 shape: treating a
-merged consumer PR as proof the deployed side is compatible.
+destructive apply. It finds every root whose `main.tf` holds a
+`terraform_remote_state` block naming this root's backend key, and refuses the
+apply when the plan removes an output those readers name.
 
 IT KEYS ON OUTPUTS, NOT ON "THIS PLAN HAS A DELETE". A consumed root can and
 should still delete resources its reader never touches — an SNS subscription, an
@@ -55,9 +46,28 @@ IAM policy, a log group, a replaced task definition. Refusing those would block
 the ordinary cleanup that the module comments in this repo recommend, and a gate
 that fires on normal work is one people route around.
 
-A prose-only rule is what the 2026-11-12 post-mortem found after it failed, so
-the rule has a mechanism and a fixture test
-(`ci-check-consumed-root.test.sh`) that runs in the PR job.
+**What the check covers, and what it does not.** It reads CONFIG only: a
+producer cannot be emptied while another root's `main.tf` still names an output
+it declares. That catches the ordinary retirement.
+
+It does NOT catch the same-release case, and this is stated rather than papered
+over: if the consumer's PR removes the read and the producer's PR empties in the
+same release, HEAD names nothing and the check passes while the deployed consumer
+is still reading. That remains a documented ordering rule, not an enforced one.
+
+An earlier version also consulted each consumer's applied state to close that
+gap, and was cut for making things worse. A consumer's `terraform_remote_state`
+state records the producer's ENTIRE output map, not the outputs it uses, so the
+gate refused removals of outputs nobody read — and unclearably, because the
+reader's next refresh re-records the same map. Worse, once it fired it WEDGED
+prod: `shared-infra` applies after `wait-all` on the producer batch, `wait-all`
+stops on a failed apply, so the consumer never applied, its state never dropped
+the read, and every later release was refused the same way. A gate whose failure
+mode is "prod deploys stop until a human intervenes" is worse than the ordering
+rule it enforces.
+
+The rule remains in the docs and is the reviewer's job. What is enforced is the
+common case, by a fixture test (`ci-check-consumed-root.test.sh`) in the PR job.
 
 Removing the backend block along with the config is the one way to lose the
 resources silently: with no state there is nothing to diff, so terraform plans
@@ -79,13 +89,23 @@ is left forwarding to a target group whose function no longer exists, and
 `shared-infra`'s plan then fails on the missing output attribute — which blocks
 every later prod gp-ai release, not just the retired root's.
 
-**Prod is not planned at PR time.** `gp-ai.yml` plans dev roots only; prod roots
-are re-planned after their apply. So a prod destroy or replace is first visible
-in the apply log line, not in a PR comment. This decision accepts that rather
-than adding a prod plan job: the review for a prod teardown is the PR itself and
-the apply log beside it. The consumed-root check above is what makes that
-acceptable, because the one case where the log is too late is now refused
-before the apply instead of reported after it.
+**Prod is not planned at PR time, and stateful resources have no type-aware
+stop.** `gp-ai.yml` plans dev roots only; prod roots are re-planned after their
+apply. So a prod destroy or replace is first visible in the apply log line, not
+in a PR comment, and nothing pauses there.
+
+That means a rename or a `for_each` key change is enough to delete and recreate a
+DynamoDB table (`alert-filter-dedup`, `autopilot-bot`'s) or an S3 bucket with no
+`force_destroy` — which fails at the AWS call if non-empty, but drops an empty
+one. Only `case-scout` carries `prevent_destroy`.
+
+The consumed-root check covers exactly one failure mode: a reader losing an
+output. Everything else in a prod root applies unattended. **What makes that
+acceptable is that no prod root currently holds unrecreatable data**: the dedup
+tables hold short-lived TTL keys, and the buckets are either empty-tolerant or
+already gated on `force_destroy`. If that stops being true, the fix is the check
+this record's "Revisit if" describes, and it should land before the data does,
+not after it is lost.
 
 ## Context
 

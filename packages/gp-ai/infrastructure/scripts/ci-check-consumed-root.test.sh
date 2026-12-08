@@ -103,65 +103,27 @@ else
   echo "FAIL ci-apply-root.sh does not write the planfile the check reads"; fail=$((fail + 1))
 fi
 
-# --- the applied-state half, actually executed -----------------------------
-# Everything above runs with no AWS, so the state loop is skipped and only the
-# config path is exercised. That is how a wrong S3 key survived a review round:
-# the half of the gate the ADR relies on for the same-release case never ran. So
-# this case puts a stub `aws` on PATH that serves one consumer's tfstate and
-# records what it was asked for.
-T="$tmp/applied"
-mkdir -p "$T/infrastructure" "$T/bin" "$T/data"
-cp -R "$here/environments" "$T/infrastructure/environments"
-cp -R "$here/scripts" "$T/infrastructure/scripts"
-
-producer_key=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$here/environments/prod/alert-filter/main.tf")
-
-cat >"$T/bin/aws" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$3" >>"$AWS_STUB_LOG"
-case "$3" in
-  *"$AWS_STUB_KEY"*) cat "$AWS_STUB_STATE"; exit 0 ;;
-  *) echo "NoSuchKey" >&2; exit 1 ;;
-esac
-STUB
-chmod +x "$T/bin/aws"
-
-cat >"$T/data/consumer.tfstate" <<JSON
-{"version":4,"resources":[{"mode":"data","type":"terraform_remote_state","name":"producer",
- "instances":[{"attributes":{"config":{"value":{"key":"$producer_key"}},
- "outputs":{"value":{"lambda_function_arn":"arn","lambda_function_name":"name"}}}}]}]}
-JSON
-
-printf '%s' '{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"lambda_function_arn":{"actions":["delete"]}}}' >"$T/plan.json"
-
-log="$T/requested.log"
-: >"$log"
-out=$(
-  PATH="$T/bin:$PATH" \
-  AWS_STUB_LOG="$log" \
-  AWS_STUB_KEY="$producer_key" \
-  AWS_STUB_STATE="$T/data/consumer.tfstate" \
-  AWS_REGION=us-west-2 \
-  bash "$T/infrastructure/scripts/ci-check-consumed-root.sh" prod/alert-filter "$T/plan.json" 2>&1
-)
-rc=$?
-if [ "$rc" -eq 1 ]; then
-  echo "ok   applied state contributes a reader when config already has one"; pass=$((pass + 1))
+# --- the scope this gate does NOT cover, asserted so it stays stated ---------
+# An earlier version also consulted applied state and was cut: a consumer's
+# remote-state records the producer's ENTIRE output map, so it refused removals
+# of outputs nobody reads, and once it fired it wedged prod — shared-infra
+# applies after the producer batch, so the consumer never applied, its state
+# never dropped the read, and every later release was refused the same way.
+#
+# Assert the state half is gone, so nobody reintroduces it without reading why.
+if grep -qE 'aws s3 cp|state_bucket' "$here/scripts/ci-check-consumed-root.sh"; then
+  echo "FAIL the gate reads applied state again; see its header for why that was cut"; fail=$((fail + 1))
 else
-  printf 'FAIL applied state was not consulted (rc=%s)\n  %s\n' "$rc" "$out"; fail=$((fail + 1))
+  echo "ok   the gate reads config only, as documented"; pass=$((pass + 1))
 fi
 
-consumer_key=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$here/environments/prod/shared-infra/main.tf")
-if grep -qF "$consumer_key" "$log" 2>/dev/null; then
-  echo "ok   the check requested the consumer's real backend key"; pass=$((pass + 1))
+# And that the ADR states the same-release case as a documented rule rather than
+# claiming it is enforced, which is what it says today.
+adr="$here/../../../docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md"
+if [ -f "$adr" ] && grep -qi 'same-release\|config only\|documented ordering rule' "$adr"; then
+  echo "ok   the ADR states the same-release case honestly"; pass=$((pass + 1))
 else
-  printf 'FAIL never requested %s; asked: %s\n' "$consumer_key" "$(tr '\n' ' ' <"$log" 2>/dev/null)"; fail=$((fail + 1))
-fi
-
-if grep -qE 's3://\$state_bucket/\$consumer/terraform' "$here/scripts/ci-check-consumed-root.sh"; then
-  echo "FAIL state keys are still built from the directory name"; fail=$((fail + 1))
-else
-  echo "ok   state keys come from the consumer's backend block, not its directory"; pass=$((pass + 1))
+  echo "FAIL the ADR does not state the same-release limitation"; fail=$((fail + 1))
 fi
 
 echo
