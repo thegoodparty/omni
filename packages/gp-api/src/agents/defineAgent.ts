@@ -78,6 +78,7 @@ export type AgentDefinition<
     replacementId: string,
     tx: Prisma.TransactionClient,
   ) => Promise<void>
+  allowDeadLetterRedrive?: true
   // A run that ended `failed` after a completion decision or its last attempt.
   // An agent whose product chains off its completion needs this:
   // without it a failed link leaves the next one waiting on a run that never

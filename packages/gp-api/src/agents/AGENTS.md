@@ -103,6 +103,11 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
   the failed row.
+- Set `allowDeadLetterRedrive: true` only when resuming the same failed run
+  is safe after its failure hook and any newer product work. Meeting briefing
+  opts in because it rechecks ownership, won't overwrite a newer briefing,
+  and its failure hook only releases documents. Other failed agent runs need
+  their product-specific recovery path.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).

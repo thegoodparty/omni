@@ -113,6 +113,7 @@ export const meetingBriefingAgent = defineAgent({
   output: MeetingBriefingOutputSchema,
   model: 'claude-sonnet-5-5',
   prompt: MEETING_BRIEFING_PROMPT,
+  allowDeadLetterRedrive: true,
   dataRequiredUnless: {
     field: 'briefing_status',
     values: ['awaiting_agenda', 'no_meeting_found', 'error'],

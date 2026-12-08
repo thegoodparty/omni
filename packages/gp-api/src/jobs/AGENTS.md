@@ -402,6 +402,11 @@ queueing it twice. A source queue that no longer exists, or that still holds
 a job under the dead letter's `singletonKey`, answers 409 and leaves the dead
 letter in place.
 
+Redrive agent jobs in gp-admin, not from the CLI. For an agent that opts in,
+redrive reopens a failed run and requeues its job in one transaction. The run
+keeps its messages and any saved artifact. Failed runs that do not opt in
+return 409 and keep their dead letter for product-specific recovery.
+
 ## Scaling
 
 Dev and prod scale out on **wait pressure**: per queue, how long the oldest
