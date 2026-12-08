@@ -12,7 +12,7 @@ done this term, and where they open one to work it forward. Gated by
 | `page.tsx`                       | The list. Priorities are required; the issue feed is best-effort so a feed miss cannot blank the page                                      |
 | `components/PrioritiesHub.tsx`   | The list: lane chips, rows, archive, and the community-issue seed lane below. Adding a priority (form or seed lane) opens its conversation |
 | `components/AddPriorityForm.tsx` | Inline create, opened by the header button                                                                                                 |
-| `data/priorities-api.ts`         | List, create, update, archive, and prioritize-an-issue, all through `gpApi/typed-request`                                                  |
+| `data/priorities-api.ts`         | List, create, update, archive, prioritize-an-issue and dismiss-an-issue, all through `gpApi/typed-request`                                 |
 | `priorityFormCopy.ts`            | The add form's questions and limits, shared with Serve onboarding's priorities step                                                        |
 
 `[priorityId]/` is the detail view and carries its own doc.
@@ -67,6 +67,16 @@ it is, what to do next, and where it has got to.
 - **Archive is per row and takes one click.** gp-api soft-archives, so the
   record survives; the row leaves the list.
 
+## The seed lane
+
+"What your community is raising" shows up to four `top_community` issues the
+official has neither prioritized nor dismissed. **Dismiss** takes one click
+and stamps `dismissedAt` on the issue (`POST /v1/community-issues/:id/dismiss`),
+so the next issue moves up. Officials asked for it because the lane kept
+offering issues they had already tackled or had decided were not theirs. A
+dismissed issue stays on the Community Issues pages: dismissing is about this
+lane, not about whether the issue is real.
+
 ## Analytics
 
 Everything fires under `Priorities -`. The browser fires what only it sees:
@@ -74,8 +84,9 @@ Everything fires under `Priorities -`. The browser fires what only it sees:
 opened on, whether the thread is new, its `entry` and the read it opened
 with: `readStatus` waiting or good, `groupsHeard` of `groupsTotal`),
 `Get Answers Clicked` (`source` strip, rail or results_page, only when the
-turn is actually queued, with `readStatus` and `groupsShort`) and
-`Outreach Proposed` (each proposal card the agent draws live: `round` one or
+turn is actually queued, with `readStatus` and `groupsShort`),
+`Community Issue Dismissed` (`communityIssueId`, `rank`) and `Outreach
+Proposed` (each proposal card the agent draws live: `round` one or
 follow_up, `sampleSize`, `targetGroup` main, contrast, unreached_areas or
 everyone, `channel` text, door or call; never a report back or a social
 post). What the official types or picks in a

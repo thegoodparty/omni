@@ -27,6 +27,7 @@ export const CommunityIssueCardSchema = z.object({
   summary: z.string(),
   rank: z.number().int().nullable(),
   prioritized: z.boolean(),
+  dismissed: z.boolean(),
 })
 
 export const CommunityIssueListResponseSchema = z.object({

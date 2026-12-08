@@ -910,6 +910,9 @@ export const EVENTS = {
     // A proposal card the agent drew on a priority: { round: one |
     // follow_up, sampleSize, targetGroup, channel: text | door | call }.
     OutreachProposed: 'Priorities - Outreach Proposed',
+    // A community issue taken out of the seed lane: { communityIssueId,
+    // rank }.
+    CommunityIssueDismissed: 'Priorities - Community Issue Dismissed',
   },
   Ordinances: {
     ClarifyViewed: 'Ordinances - Clarify Viewed',

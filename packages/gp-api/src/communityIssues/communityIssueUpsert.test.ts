@@ -256,6 +256,30 @@ describe('CommunityIssueService.ingestAgentArtifact', () => {
     expect(row?.title).toBe('Resurrected Issue')
   })
 
+  it('keeps a dismissed row dismissed when a refresh carries it', async () => {
+    const dismissedAt = new Date('2026-12-01')
+    const dismissed = await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: ORG,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.public_safety,
+        priority: CommunityIssuePriority.low,
+        title: 'Dismissed Issue',
+        summary: 'was dismissed.',
+        dismissedAt,
+      },
+    })
+
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, { existing_issue_id: dismissed.id }),
+    ])
+
+    const row = await service.prisma.communityIssue.findUnique({
+      where: { id: dismissed.id },
+    })
+    expect(row?.dismissedAt).toEqual(dismissedAt)
+  })
+
   it('rejects the whole run when existing_issue_id belongs to a different org', async () => {
     const otherOrg = `other-org-${Date.now()}`
     await seedOrg(otherOrg)

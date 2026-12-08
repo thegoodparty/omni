@@ -45,6 +45,7 @@ const card = (
   summary: 'A summary.',
   rank: null,
   prioritized: false,
+  dismissed: false,
   ...overrides,
 })
 

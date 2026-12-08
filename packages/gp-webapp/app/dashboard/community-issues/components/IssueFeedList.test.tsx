@@ -29,6 +29,7 @@ const makeCard = (
   summary: 'Rising rents are a top concern.',
   rank: null,
   prioritized: false,
+  dismissed: false,
   ...overrides,
 })
 

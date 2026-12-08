@@ -16,6 +16,7 @@ import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import AddPriorityForm from './AddPriorityForm'
 import {
   archivePriority,
+  dismissCommunityIssue,
   listPriorities,
   prioritizeCommunityIssue,
 } from '../data/priorities-api'
@@ -73,6 +74,8 @@ const PrioritiesHub = ({
   const [adding, setAdding] = useState(false)
   const [pendingIssueId, setPendingIssueId] = useState<string | null>(null)
   const [archivingId, setArchivingId] = useState<string | null>(null)
+  const [dismissingId, setDismissingId] = useState<string | null>(null)
+  const [dismissedIds, setDismissedIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const changedHere = useRef(false)
@@ -86,7 +89,9 @@ const PrioritiesHub = ({
       communityIssueCount: bySource('community_issue'),
       winImportCount: bySource('win_import'),
       plansReadyCount: priorities.filter((p) => !p.currentStep).length,
-      seedIssueCount: seedIssues.filter((issue) => !issue.prioritized).length,
+      seedIssueCount: seedIssues.filter(
+        (issue) => !issue.prioritized && !issue.dismissed,
+      ).length,
     })
     // Once per visit, on what the page rendered with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,8 +126,16 @@ const PrioritiesHub = ({
   const visible = filter ? items.filter((p) => p.source === filter) : items
 
   const unseeded = useMemo(
-    () => seedIssues.filter((issue) => !issue.prioritized).slice(0, 4),
-    [seedIssues],
+    () =>
+      seedIssues
+        .filter(
+          (issue) =>
+            !issue.prioritized &&
+            !issue.dismissed &&
+            !dismissedIds.includes(issue.id),
+        )
+        .slice(0, 4),
+    [seedIssues, dismissedIds],
   )
 
   // Adding a priority is the start of working it, so go straight into its
@@ -132,7 +145,7 @@ const PrioritiesHub = ({
   }
 
   const addFromIssue = async (issue: CommunityIssueCard): Promise<void> => {
-    if (pendingIssueId) return
+    if (pendingIssueId || dismissingId) return
     setPendingIssueId(issue.id)
     setError(null)
     try {
@@ -146,6 +159,24 @@ const PrioritiesHub = ({
       setError('Could not add that issue. Please try again.')
     } finally {
       setPendingIssueId(null)
+    }
+  }
+
+  const dismissIssue = async (issue: CommunityIssueCard): Promise<void> => {
+    if (pendingIssueId || dismissingId) return
+    setDismissingId(issue.id)
+    setError(null)
+    try {
+      await dismissCommunityIssue(issue.id)
+      setDismissedIds((prev) => [...prev, issue.id])
+      trackEvent(EVENTS.Priorities.CommunityIssueDismissed, {
+        communityIssueId: issue.id,
+        rank: issue.rank,
+      })
+    } catch {
+      setError('Could not dismiss that issue. Please try again.')
+    } finally {
+      setDismissingId(null)
     }
   }
 
@@ -325,16 +356,28 @@ const PrioritiesHub = ({
                     {issue.summary}
                   </p>
                 </div>
-                <Button
-                  size="small"
-                  variant="outline"
-                  className="mt-auto self-start rounded-full"
-                  onClick={() => void addFromIssue(issue)}
-                  disabled={pendingIssueId !== null}
-                  loading={pendingIssueId === issue.id}
-                >
-                  Make this a priority
-                </Button>
+                <div className="mt-auto flex flex-wrap items-center gap-2">
+                  <Button
+                    size="small"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => void addFromIssue(issue)}
+                    disabled={pendingIssueId !== null || dismissingId !== null}
+                    loading={pendingIssueId === issue.id}
+                  >
+                    Make this a priority
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    aria-label={`Dismiss ${issue.title}`}
+                    onClick={() => void dismissIssue(issue)}
+                    disabled={pendingIssueId !== null || dismissingId !== null}
+                    loading={dismissingId === issue.id}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
