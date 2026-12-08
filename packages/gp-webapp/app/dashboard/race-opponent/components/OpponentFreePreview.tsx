@@ -5,13 +5,13 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, EmptyState, IconButton, Skeleton } from '@styleguide'
 import { Alert, AlertAction, AlertTitle } from '@styleguide/components/ui/alert'
 import {
+  ChartColumnIncreasingIcon,
+  FileTextIcon,
   FlagIcon,
   LockIcon,
   SearchIcon,
-  SendIcon,
-  ShieldIcon,
+  StarIcon,
   TriangleAlertIcon,
-  UserPlusIcon,
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -39,23 +39,23 @@ const PRO_BENEFITS: ReadonlyArray<{
   description: string
 }> = [
   {
-    icon: SearchIcon,
+    icon: FileTextIcon,
     label: 'A brief on everyone who files',
     description:
       "Their background, the issues they care about and why they're running, with sources.",
   },
   {
-    icon: ShieldIcon,
+    icon: ChartColumnIncreasingIcon,
     label: 'A threat level for each',
     description: 'Know who to spend against and who to ignore.',
   },
   {
-    icon: SendIcon,
+    icon: StarIcon,
     label: 'Ways to stand out',
     description: 'Actions that help you show voters where you stand out.',
   },
   {
-    icon: UserPlusIcon,
+    icon: SearchIcon,
     label: 'Add candidates you expect',
     description: "Research anyone running who hasn't filed yet.",
   },
