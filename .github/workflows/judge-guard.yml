@@ -278,6 +278,8 @@ jobs:
           GUARD_VERDICTS_FILE: /tmp/guard-verdicts.json
           GUARD_EVAL_FILES_FILE: /tmp/guard-eval-files.txt
           GUARD_PREVIEW_READY: ${{ steps.preview.outcome == 'success' }}
+          GUARD_RESULTS_FILE: /tmp/guard-results.json
+          GUARD_RESULTS_UPLOADED: ${{ steps.results.outcome == 'success' }}
         working-directory: packages/judge
         run: |
           set -euo pipefail
@@ -423,5 +425,5 @@ jobs:
       - name: Fail on WORSE
         if: ${{ !cancelled() && steps.verdict.outputs.fails == 'true' }}
         run: |
-          echo "::error::A suite the guard judged is WORSE. The PR comment and the job summary name the suite and its evidence. Follow the steps in the PR comment before you push again: if you cannot point to the line in this PR's diff that causes it, do not edit or retire the case; hand it to a person."
+          echo "::error::A suite the guard judged is WORSE. Save the evidence before you push again. If you cannot point to the line in this PR's diff that causes the regression, do not edit or retire the case or add it to the noise list; hand the suite, case and evidence to a person. Full steps are in the PR comment and the job summary."
           exit 1
