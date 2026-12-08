@@ -217,6 +217,19 @@ stop makes the whole run CAN'T JUDGE, since a run that could not finish is not
 a comparison of two builds. Decision record:
 `docs/adr/2026-12-07-a-required-guard-blocks-only-on-worse.md`.
 
+**What to do on WORSE.** The PR comment carries these steps when the check
+fails, and the job's error points to them.
+
+1. Save the evidence before you push anything else. Every push re-runs the
+   guard and overwrites the comment: `gh run download <run id> -n guard-results`.
+2. Can you point to the line in this PR's diff that produces the behavior the
+   evidence quotes?
+   - Yes: it is a real regression. Fix the code. If the change is intended,
+     update or retire the case in this PR.
+   - No: stop. Do not edit or retire the case, and do not push to re-roll the
+     guard. Hand a person the suite, the case and the evidence; it is their
+     call.
+
 **An intended behavior change.** The guard runs the eval files from the PR's
 own checkout against both arms, so a case changed in the PR is the case both
 dev and the preview are judged on. When a PR means to change what a case

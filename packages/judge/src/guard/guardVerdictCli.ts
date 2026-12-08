@@ -5,6 +5,7 @@ import { gitChangedPathsBetween } from './baseSkewCli'
 import { CODE_MAP } from './codeMap'
 import { resolveGuardVerdict, type SuiteVerdictRow } from './guardVerdict'
 import { suiteDirectoriesFrom } from './reach'
+import { worseSteps } from './resultMapping'
 
 const EnvSchema = z.object({
   GUARD_SUITES: z.string().default(''),
@@ -12,6 +13,7 @@ const EnvSchema = z.object({
   GUARD_EVAL_FILES_FILE: z.string().min(1),
   GUARD_PREVIEW_READY: z.string().optional(),
   GITHUB_OUTPUT: z.string().min(1),
+  GITHUB_RUN_ID: z.string().optional(),
 })
 
 const RowsSchema = z.array(
@@ -91,8 +93,11 @@ export const main = (): void => {
   )
 
   const fails = verdict.worseSuites.length > 0
+  const note = fails
+    ? `${verdict.note}\n\n${worseSteps(env.GITHUB_RUN_ID ?? '<run id>')}`
+    : verdict.note
   writeOutput(env.GITHUB_OUTPUT, 'outcome', verdict.outcome)
-  writeOutput(env.GITHUB_OUTPUT, 'note', verdict.note)
+  writeOutput(env.GITHUB_OUTPUT, 'note', note)
   writeOutput(env.GITHUB_OUTPUT, 'fails', String(fails))
 
   console.log(

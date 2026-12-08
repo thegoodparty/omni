@@ -24,7 +24,7 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
       return { note: 'NO DIFFERENCE FOUND.' }
     case 'WORSE':
       return {
-        note: 'WORSE: a case repeated a regression, so this check fails. If the change is intended, update or retire the case in this PR.',
+        note: 'WORSE: a case repeated a regression, so this check fails.',
       }
     case 'VOID':
       return {
@@ -42,6 +42,16 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
       return { note: 'The judge crashed or reported no verdict.' }
   }
 }
+
+export const worseSteps = (runId: string): string =>
+  [
+    '**What to do next:**',
+    '',
+    `1. Save the evidence before you push anything else. Every push re-runs the guard and overwrites this comment: \`gh run download ${runId} -n guard-results\`.`,
+    "2. Can you point to the line in this PR's diff that produces the behavior the evidence quotes?",
+    '   - Yes: it is a real regression. Fix the code. If the change is intended, update or retire the case in this PR.',
+    '   - No: stop. Do not edit or retire the case, and do not push to re-roll the guard. Hand a person the suite, the case and the evidence; it is their call.',
+  ].join('\n')
 
 // A required guard blocks a PR on a regression a case repeated, never on a run
 // that could not compare: CAN'T JUDGE, VOID, a crash or a slow preview is about

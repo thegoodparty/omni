@@ -282,7 +282,13 @@ The check fails when any suite's own outcome is WORSE and on nothing else:
 `resolveGuardVerdict` (`worseSuites`), so a crash that outranks the WORSE in the
 headline cannot hide it. The verdict step writes it as `fails`, read by the
 job's last step after the comment. A stopped run fails nothing. CAN'T JUDGE,
-VOID, a crash and every other outcome stay green. See
+VOID, a crash and every other outcome stay green. When it fails,
+`guardVerdictCli.ts` appends `worseSteps` (`resultMapping.ts`) to the comment:
+save the evidence before pushing anything else. When a line of this PR's diff
+produces what the evidence quotes, fix the code, or update or retire the case
+if the change is intended. When none does, do not edit or retire the case and
+do not push to re-roll the guard; hand a person the suite, the case and the
+evidence. See
 [When the guard fails](../../docs/agent-evals.md#when-the-guard-fails).
 
 Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets

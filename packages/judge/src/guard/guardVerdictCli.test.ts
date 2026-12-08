@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { main, parseRows } from './guardVerdictCli'
 import { resolveGuardVerdict } from './guardVerdict'
+import { worseSteps } from './resultMapping'
 
 const SHA_A = 'a'.repeat(40)
 const SHA_B = 'b'.repeat(40)
@@ -166,6 +167,7 @@ describe('the guard step writes whether the check fails', () => {
     vi.stubEnv('GUARD_EVAL_FILES_FILE', join(dir, 'missing'))
     vi.stubEnv('GUARD_PREVIEW_READY', previewReady)
     vi.stubEnv('GITHUB_OUTPUT', output)
+    vi.stubEnv('GITHUB_RUN_ID', '12345')
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     main()
     const written: Record<string, string> = {}
@@ -243,5 +245,36 @@ describe('the guard step writes whether the check fails', () => {
 
   it('stays green when the judge wrote no verdict', () => {
     expect(run([])).toMatchObject({ outcome: 'judge crashed', fails: 'false' })
+  })
+
+  it('tells the author what to do on WORSE', () => {
+    const { note } = run([row('WORSE')])
+    expect(note).toContain(worseSteps('12345'))
+    expect(note).toContain('`gh run download 12345 -n guard-results`')
+    expect(note).toContain('Do not edit or retire the case')
+  })
+
+  it('tells the author what to do when a crash outranks the WORSE', () => {
+    expect(run([row('WORSE')], 'true', 'a,b').note).toContain(
+      worseSteps('12345'),
+    )
+  })
+
+  it.each(['BETTER', 'NO DIFFERENCE FOUND', 'VOID', "CAN'T JUDGE"])(
+    'gives no WORSE steps on %s',
+    (label) => {
+      expect(run([row(label)]).note).not.toContain('What to do next')
+    },
+  )
+
+  it('gives no WORSE steps when a stop outranks a WORSE', () => {
+    const stopped = {
+      ...row("CAN'T JUDGE"),
+      suite: 'b',
+      stopped: { side: 'suite', caseId: 'b1', reason: 'no pair' },
+    }
+    expect(run([row('WORSE'), stopped], 'true', 'a,b').note).not.toContain(
+      'What to do next',
+    )
   })
 })

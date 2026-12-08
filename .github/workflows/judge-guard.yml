@@ -423,5 +423,5 @@ jobs:
       - name: Fail on WORSE
         if: ${{ !cancelled() && steps.verdict.outputs.fails == 'true' }}
         run: |
-          echo "::error::A suite the guard judged is WORSE. The PR comment and the job summary name the suite and its evidence. If the change is intended, update or retire the case in this PR."
+          echo "::error::A suite the guard judged is WORSE. The PR comment and the job summary name the suite and its evidence. Follow the steps in the PR comment before you push again: if you cannot point to the line in this PR's diff that causes it, do not edit or retire the case; hand it to a person."
           exit 1
