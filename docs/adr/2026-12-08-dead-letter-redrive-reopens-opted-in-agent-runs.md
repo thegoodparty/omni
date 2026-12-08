@@ -3,7 +3,7 @@ title: A dead-letter redrive reopens only agent runs that can safely resume
 status: active
 decided_by: [agent]
 date: 2026-12-08
-code: ['#3970']
+code: ['#3970', '#4348']
 scope:
   - packages/gp-api/src/admin/jobDeadLetters/**
   - packages/gp-api/src/agents/defineAgent.ts
