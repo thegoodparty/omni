@@ -12,7 +12,6 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 | `gp-api-secret-keys.ts`                     | The `GP_API_DEV` / `GP_API_PROD` keys the task definition injects, per environment (previews use dev minus `OTEL_EXPORTER_OTLP_HEADERS`, the case scout's webhook keys and the Scale to Win sandbox keys)                               |
 | `Dockerfile`                                | Production image build (Node 24 Alpine, multi-copy with prebuilt `dist/`)                                                                                                                                                               |
 | `docker-entrypoint.sh`                      | Container bootstrap (env validation, migration check, app start; preview also runs `node dist/content/syncContent.cli.js`)                                                                                                              |
-| `deploy/scripts/run-deploy-backfills.sh`    | Release-train one-off ECS task (`dist/deployBackfills/runDeployBackfills.cli.js`) for data backfills a SQL migration cannot do; guarded by a `deploy_backfill` marker and an advisory lock                                              |
 | `components/service.ts`                     | ECS Fargate service + ALB target group                                                                                                                                                                                                  |
 | `components/vpc.ts`                         | VPC selection (existing VPC, hardcoded subnets/SGs)                                                                                                                                                                                     |
 | `components/assets-bucket.ts`               | S3 bucket for user uploads                                                                                                                                                                                                              |
@@ -64,20 +63,6 @@ A cluster parameter group `gp-api-db-cdc` (`cdcParameterGroup`) turns on logical
 - **`aurora.logical_replication_backup` and `aurora.logical_replication_globaldb` only move in the same request as the enhanced flag.** Both are 1 when enhanced replication is off and must be 0 to turn it on. AWS rejects changing either on its own, so a future change to enhanced replication sets all three together.
 - **Enhanced logical replication stays off on purpose.** Turning it on makes Aurora write every column to WAL on every UPDATE and DELETE, the same cost as `REPLICA IDENTITY FULL`, which is expensive on `campaign`, `website` and `user`. Only Aurora zero-ETL needs it.
 - **`max_slot_wal_keep_size` is the safety cap.** If a slot's WAL exceeds it, Aurora invalidates the slot and the pipeline needs a full refresh. The size is per environment, so re-check the prod value against the measured WAL rate before prod joins.
-
-### Deploy backfills
-
-Backfills that need S3 or another service a SQL migration cannot reach run as a one-off ECS task in `release.yml` before the Pulumi rollout. The runner waits for `runDeployBackfills.cli.js` to exit successfully; a failure stops the train. The CLI applies `prisma migrate deploy` before copying data. Migrations used this way must be compatible with the old service, which is still serving while they run.
-
-The image's `ENTRYPOINT` is `./docker-entrypoint.sh`, which starts the API, and `containerOverrides` cannot replace an `image` or an `entryPoint` at all (its only members are `name`, `command`, `environment`, `environmentFiles`, `cpu`, `memory`, `memoryReservation` and `resourceRequirements`). So `run-deploy-backfills.sh` copies the serving task definition into a temporary revision: the new image, `entryPoint: ["node"]`, strict-mode flag, incoming `GIT_SHA`, and serving image tag go on the backfill container. The describe-only fields (`taskDefinitionArn`, `revision`, `status`, `requiresAttributes`, `compatibilities`, `registeredAt`, `registeredBy`, `deregisteredAt`, `tags`) are dropped, because `register-task-definition` rejects them. The task runs in the service's network with no overrides and the revision is deregistered on exit. `scripts/run-deploy-backfills.self-test.sh` pins this in the `Checks` job against a fake `aws`.
-
-`src/deployBackfills/runDeployBackfills.ts` serializes work with a Postgres
-advisory lock. The release train uses strict mode in dev and prod. It verifies
-that exactly one ECS deployment has running tasks and is `COMPLETED`.
-With a `:strict` marker for the exact serving image SHA, it applies migrations
-and records `<backfill>:<incoming-sha>:strict` if absent, without rereading the
-run archive or copying its artifacts. A marker for a different SHA does not
-prove what is serving.
 
 ## Postgres objects (migration `add_databricks_lakeflow_replication`)
 

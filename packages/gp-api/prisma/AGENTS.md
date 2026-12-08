@@ -46,17 +46,16 @@ compatibility guards, ownership triggers, and run lookup helpers that read it. D
 `set_ordinance_source_run_created_at()`; it keeps legacy ordinance writers
 compatible and retains the stamp when the run FK is cleared.
 
-The two fixtures run in gp-api CI's `Checks` job, in the `Check runtime
-compatibility guards` step: it reuses the `cdc_guard` database that step's
-`prisma migrate deploy` fills, runs both files, then fails if any fixture row
-survived. `psql` runs with `ON_ERROR_STOP=1`, and an `ASSERT` failure exits
-non-zero, so the job fails. Both files end in `ROLLBACK`, so a run leaves the
-database untouched. To run them by hand against a disposable migrated database:
+The compatibility and archive fixtures run in gp-api CI's `Checks` job, in the
+`Check runtime compatibility guards and legacy run preservation` step. It reuses
+the migrated `cdc_guard` database and checks that no fixture organizations
+remain. To run them against a disposable migrated database:
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 \
   -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql \
-  -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql
+  -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql \
+  -f packages/gp-api/prisma/legacy-run-preservation.test.sql
 ```
 
 Each file opens its own transaction and ends in `ROLLBACK`.
@@ -66,28 +65,27 @@ compatibility columns and guard functions idempotently.
 
 ## Legacy run preservation
 
-The strict deploy runner builds the snapshot only after the exact serving image
-has its own strict cutover marker. A release that runs the initial PMF cutover
-can deploy the schema but defers the snapshot until a later run sees that image
-serving. The marker `2026-12-07-legacy-run-preservation` is written in the same
-transaction as the archive and product evidence. The one-time check refuses
-active or parked PMF rows; a retry after a successful snapshot is a no-op.
+The snapshot's `2026-12-07-legacy-run-preservation` marker is written in the
+same transaction as the archive and product evidence. The snapshot function
+refuses queued, running or parked PMF rows before the first copy. A repeat after
+success is a no-op.
 
 `staff_agent_history.archived_run` keeps the original IDs, parameters, status,
 metadata and S3 pointers. It is outside Prisma's public schema and the public
 Lakeflow publication, denied to both Databricks roles, and follows organization
 deletion. The archive does not own agent work. Existing staff permissions and
 S3 reads stay as they are. `legacy-run-preservation.test.sql` in gp-api CI
-checks row fidelity, permissions, product projections and organization cascade.
+checks row fidelity, active-run refusal, idempotence, permissions, product
+projections and organization cascade.
 
 The staff list, detail, artifact and transcript lookups and 10DLC reports now
 read the private archive alongside native runs. Product gates use only the
-bounded projections. Verify the marker and archive/source parity in each
-environment before switching readers. After the reader deploy serves in dev
-and prod, verify those surfaces under existing staff scopes and confirm
-external reporting readers before removing the remaining SQL dependencies,
-source table and enum in a new migration. Leave the retained S3 buckets in
-place.
+bounded projections. Verify the marker, exact archive/source parity, and all
+four product projections in each environment before switching readers. After
+the reader deploy serves in dev and prod, verify those surfaces under existing
+staff scopes and confirm external reporting readers before removing the
+remaining SQL dependencies, source table and enum in a new migration. Leave the
+retained S3 buckets in place.
 
 ## Gotchas
 

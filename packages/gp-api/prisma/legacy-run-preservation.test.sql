@@ -9,6 +9,7 @@ DECLARE
     owner_id INTEGER;
     test_campaign_id INTEGER;
     reader NAME;
+    active_status "ExperimentRunStatus";
 BEGIN
     FOREACH reader IN ARRAY ARRAY['databricks_federation', 'databricks_lakeflow']::name[] LOOP
         ASSERT NOT has_schema_privilege(reader, 'staff_agent_history', 'USAGE');
@@ -53,7 +54,20 @@ BEGIN
         ('unpublished-upload', 'legacy-archive-office', DATE '2099-01-02', 'URL', owner_id, 'briefing-complete', test_time),
         ('unlinked-upload', 'legacy-archive-office', DATE '2099-01-03', 'URL', owner_id, NULL, test_time);
 
-    PERFORM staff_agent_history.preserve_legacy_runs();
+    FOREACH active_status IN ARRAY ARRAY['QUEUED', 'RUNNING', 'AWAITING_RESUME']::"ExperimentRunStatus"[] LOOP
+        UPDATE experiment_run SET status = active_status WHERE run_id = 'briefing-failed';
+        BEGIN
+            PERFORM staff_agent_history.preserve_legacy_runs();
+            RAISE EXCEPTION 'Expected snapshot refusal for %', active_status;
+        EXCEPTION WHEN raise_exception THEN
+            ASSERT SQLERRM = 'Cannot preserve legacy run history while PMF runs are active';
+        END;
+        ASSERT NOT EXISTS (SELECT 1 FROM deploy_backfill WHERE name = '2026-12-07-legacy-run-preservation');
+        ASSERT NOT EXISTS (SELECT 1 FROM staff_agent_history.archived_run WHERE organization_slug = org);
+        ASSERT NOT EXISTS (SELECT 1 FROM organization_legacy_agent_coverage WHERE organization_slug = org);
+    END LOOP;
+    UPDATE experiment_run SET status = 'FAILED' WHERE run_id = 'briefing-failed';
+
     PERFORM staff_agent_history.preserve_legacy_runs();
 
     ASSERT EXISTS (SELECT 1 FROM deploy_backfill WHERE name = '2026-12-07-legacy-run-preservation');
@@ -78,6 +92,10 @@ BEGIN
     ASSERT EXISTS (SELECT 1 FROM user_agenda_upload_legacy_briefing_run WHERE upload_id = 'unpublished-upload'
         AND run_id = 'briefing-complete' AND NOT failed);
     ASSERT NOT EXISTS (SELECT 1 FROM user_agenda_upload_legacy_briefing_run WHERE upload_id = 'unlinked-upload');
+
+    UPDATE experiment_run SET error = 'Changed after snapshot' WHERE run_id = 'filing-linked';
+    PERFORM staff_agent_history.preserve_legacy_runs();
+    ASSERT (SELECT error FROM staff_agent_history.archived_run WHERE run_id = 'filing-linked') = 'archivable error';
 
     DELETE FROM organization WHERE slug = org;
     ASSERT NOT EXISTS (SELECT 1 FROM staff_agent_history.archived_run WHERE organization_slug = org);

@@ -94,13 +94,6 @@ jobs:
       - name: Check the deploy verification script
         run: bash packages/gp-api/deploy/scripts/verify-deployed.self-test.sh
 
-      # The release train's deploy backfills. ECS containerOverrides carry no
-      # image and no entryPoint, so the script registers a temporary task
-      # definition; this pins that it swaps the image, bypasses the entrypoint
-      # and drops the describe-only fields register-task-definition rejects.
-      - name: Check the deploy-backfill script
-        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.self-test.sh
-
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -155,11 +148,9 @@ jobs:
           npx prisma migrate deploy
           npm run check:databricks-lakeflow
 
-      # The trigger and backfill fixtures are the only test of the compatibility
-      # guards (dispatch claims, lease release, manual-delete guard, backfills).
-      # They reuse the cdc_guard database the step above migrated and end in
-      # ROLLBACK, so the leftover check proves nothing leaked.
-      - name: Check runtime compatibility guards
+      # These fixtures reuse the migrated cdc_guard database and roll back
+      # before checking for leaked rows.
+      - name: Check runtime compatibility guards and legacy run preservation
         working-directory: ${{ env.WORKSPACE }}
         run: |
           export PGPASSWORD=prisma
