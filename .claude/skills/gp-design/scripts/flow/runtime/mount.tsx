@@ -298,7 +298,7 @@ export const mount = (flows: Record<string, FlowModule>) => {
   if (fromHash) {
     const back = document.createElement('a')
     back.href = '#design'
-    back.className = 'gp-view-back'
+    back.id = 'gp-view-back'
     back.textContent = 'Back to the design'
     document.body.append(back)
   }
