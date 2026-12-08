@@ -2,6 +2,11 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 import { formatISO } from 'date-fns'
 import { z } from 'zod'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { MUNICIPAL_CODE_TOC_MARKER } from '@/ordinances/ordinances.constants'
+import {
+  OrdinanceCodeReadService,
+  type OrdinanceTocEntry,
+} from '@/ordinances/services/ordinanceCodeRead.service'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
 import {
   Ordinance,
@@ -49,7 +54,7 @@ export type OrdinanceCodeSourceResult =
       available: true
       source: OrdinanceCodeResponse
       verifiedEvidence: string
-      toc?: Array<{ title: string; number?: string }>
+      toc?: OrdinanceTocEntry[]
       guidance: string
     }
   | { available: false; reason: 'no_record'; guidance: string }
@@ -62,7 +67,10 @@ export type OrdinanceCodeSourceResult =
 export class OrdinanceFlowToolsService extends createPrismaBase(
   MODELS.Ordinance,
 ) {
-  constructor(private readonly qualityLoop: OrdinanceQualityLoopService) {
+  constructor(
+    private readonly ordinanceCode: OrdinanceCodeReadService,
+    private readonly qualityLoop: OrdinanceQualityLoopService,
+  ) {
     super()
   }
 
@@ -74,8 +82,12 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
     }
   }
 
-  private async findOwned(ordinanceId: string, electedOfficeId: string) {
-    const ordinance = await this.model.findFirst({
+  private async findOwned(
+    ordinanceId: string,
+    electedOfficeId: string,
+    tx: Prisma.TransactionClient = this.client,
+  ) {
+    const ordinance = await tx.ordinance.findFirst({
       where: { id: ordinanceId, electedOfficeId, deletedAt: null },
     })
     if (!ordinance) {
@@ -403,31 +415,51 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
     electedOfficeId: string,
     organizationSlug: string,
   ): Promise<OrdinanceCodeSourceResult> {
-    await this.findOwned(ordinanceId, electedOfficeId)
     const record = await this.client.$transaction(
-      (tx) =>
-        tx.ordinanceCodeRecord.findUnique({
-          where: {
-            organizationSlug,
-            organization: { electedOffice: { id: electedOfficeId } },
-          },
+      async (tx) => {
+        await this.findOwned(ordinanceId, electedOfficeId, tx)
+        const marker = await tx.deployBackfill.findUnique({
+          where: { name: MUNICIPAL_CODE_TOC_MARKER },
+        })
+        const where = {
+          organizationSlug,
+          organization: { electedOffice: { id: electedOfficeId } },
+        }
+        const source = {
+          codeFound: true,
+          dataQuality: true,
+          confidence: true,
+          hostType: true,
+          url: true,
+          editionOrDate: true,
+          place: true,
+          state: true,
+          verifiedAt: true,
+          verifiedEvidence: true,
+        } as const
+
+        if (!marker) {
+          return tx.ordinanceCodeRecord.findUnique({
+            where,
+            select: {
+              ...source,
+              artifactBucket: true,
+              artifactKey: true,
+              agentRunId: true,
+            },
+          })
+        }
+        return tx.ordinanceCodeRecord.findUnique({
+          where,
           select: {
-            codeFound: true,
-            dataQuality: true,
-            confidence: true,
-            hostType: true,
-            url: true,
-            editionOrDate: true,
-            place: true,
-            state: true,
-            verifiedAt: true,
-            verifiedEvidence: true,
+            ...source,
             tocEntries: {
               orderBy: { ordinal: Prisma.SortOrder.asc },
               select: { title: true, number: true },
             },
           },
-        }),
+        })
+      },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     )
     // Degrade instead of throwing: a thrown tool error kills the SSE stream.
@@ -450,18 +482,36 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
           'Ask the user to confirm the source before relying on it.',
       }
     }
-    const toc = record.tocEntries.map(({ title, number }) =>
-      number === null ? { title } : { title, number },
-    )
+    const toc =
+      'tocEntries' in record
+        ? record.tocEntries.map(({ title, number }) =>
+            number === null ? { title } : { title, number },
+          )
+        : await this.readArtifactToc(record, organizationSlug)
     return {
       available: true,
       source: parsed.data,
       verifiedEvidence: record.verifiedEvidence,
-      ...(toc.length > 0 && { toc }),
+      ...(toc?.length && { toc }),
       guidance:
         'Route on dataQuality, not on url presence: a found:false or ' +
         'uncodified result can still carry a pointer to where ordinances ' +
         'live. Use fetch_url to read specific chapters from the source url.',
+    }
+  }
+
+  private async readArtifactToc(
+    record: Parameters<OrdinanceCodeReadService['readArtifactToc']>[0],
+    organizationSlug: string,
+  ): Promise<OrdinanceTocEntry[] | null> {
+    try {
+      return await this.ordinanceCode.readArtifactToc(record)
+    } catch {
+      this.logger.warn(
+        { organizationSlug },
+        'Failed to read ordinance code artifact for toc',
+      )
+      return null
     }
   }
 }

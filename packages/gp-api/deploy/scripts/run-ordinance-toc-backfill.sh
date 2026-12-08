@@ -1,35 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+WRITER_SHA=b65aa3d97f1175c0e87806cc5f1200b5a0f5968d
+BACKFILL=packages/gp-api/src/ordinances/deploy/ordinanceTocBackfill.cli.ts
+COMMAND=dist/ordinances/deploy/ordinanceTocBackfill.cli.js
+MARKER_MISSING=20
+
+if [ "${1:-}" = check-target ]; then
+  if ! git merge-base --is-ancestor "$WRITER_SHA" HEAD; then
+    echo "::error::The selected release target predates the municipal-code TOC writer and could invalidate cutover proof" >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA" ||
+    ! git grep -qF 'await this.ordinanceCode.readArtifactToc(' HEAD -- \
+      packages/gp-api/src/chats/general/ordinance-flow/services/ordinanceFlowTools.service.ts; then
+    echo "::error::The selected release target is not a release ancestor with the ordinance TOC fallback reader" >&2
+    exit 1
+  fi
+  if [ ! -f "$BACKFILL" ]; then
+    echo "::notice::Explicit historical release has the TOC writer and fallback reader; skipping reconciliation"
+    echo 'skip=true' >> "$GITHUB_OUTPUT"
+  fi
+  exit 0
+fi
+
 if [ "$#" -ne 3 ]; then
-  echo "usage: $0 <cluster> <service> <image-uri>" >&2
+  echo "usage: $0 check-target | <cluster> <service> <image-uri>" >&2
   exit 1
 fi
 
 CLUSTER="$1"
 SERVICE="$2"
 IMAGE_URI="$3"
-WRITER_SHA=b65aa3d97f1175c0e87806cc5f1200b5a0f5968d
-BACKFILL=packages/gp-api/src/ordinances/deploy/ordinanceTocBackfill.cli.ts
-COMMAND=dist/ordinances/deploy/ordinanceTocBackfill.cli.js
-MARKER_MISSING=20
-
-if ! git merge-base --is-ancestor "$WRITER_SHA" HEAD; then
-  echo "::error::The release target predates the municipal-code TOC writer" >&2
-  exit 1
-fi
-if [ ! -f "$BACKFILL" ]; then
-  if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -n "${REQUESTED_SHA:-}" ] &&
-    [ "$(git rev-parse HEAD)" != "$GITHUB_WORKFLOW_SHA" ] &&
-    git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA" &&
-    git grep -qF 'await this.ordinanceCode.readArtifactToc(' HEAD -- \
-      packages/gp-api/src/chats/general/ordinance-flow/services/ordinanceFlowTools.service.ts; then
-    echo "::notice::Explicit historical release has the TOC writer and fallback reader; skipping reconciliation"
-    exit 0
-  fi
-  echo "::error::The release target is missing the ordinance TOC backfill" >&2
-  exit 1
-fi
 
 TEMP_TASK_DEFINITION=""
 cleanup() {
@@ -57,7 +59,7 @@ REGISTRATION="$(jq --arg name "$CONTAINER" --arg image "$IMAGE_URI" '
 TEMP_TASK_DEFINITION="$(aws ecs register-task-definition --cli-input-json "$REGISTRATION" \
   --query 'taskDefinition.taskDefinitionArn' --output text)"
 if [ -z "$TEMP_TASK_DEFINITION" ] || [ "$TEMP_TASK_DEFINITION" = None ]; then
-  echo "::error::Could not register ordinance TOC task" >&2
+  echo "::warning::Could not register ordinance TOC task" >&2
   exit 1
 fi
 
@@ -99,12 +101,13 @@ if ! jq -e '
   | any(.deployments[]; .taskDefinition == $configured)
     and any(.deployments[]; .rolloutState == "COMPLETED" and .runningCount > 0)
 ' <<<"$SERVICE_JSON" >/dev/null; then
-  echo "::error::Initial ordinance TOC reconcile needs a known configured revision and a completed serving deployment" >&2
+  echo "::warning::Initial ordinance TOC reconcile needs a known configured revision and a completed serving deployment" >&2
   exit 1
 fi
 REVISIONS="$(jq -r '
-  .deployments[] | select(.rolloutState != "FAILED" or .runningCount != 0 or .pendingCount != 0)
-  | .taskDefinition' <<<"$SERVICE_JSON")"
+  .taskDefinition,
+  (.deployments[] | select(.rolloutState != "FAILED" or .runningCount != 0 or .pendingCount != 0)
+   | .taskDefinition)' <<<"$SERVICE_JSON")"
 
 # ECS desired STOPPED may still contain a task executing during shutdown.
 for desired in RUNNING STOPPED; do
@@ -120,7 +123,7 @@ for desired in RUNNING STOPPED; do
     tasks="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "${batch[@]}" --output json)"
     if ! jq -e --argjson count "${#batch[@]}" \
       '(.tasks | length) == $count and ((.failures // []) | length) == 0' <<<"$tasks" >/dev/null; then
-      echo "::error::Initial ordinance TOC reconcile cannot account for service tasks" >&2
+      echo "::warning::Initial ordinance TOC reconcile cannot account for service tasks" >&2
       exit 1
     fi
     REVISIONS+=$'\n'"$(jq -r '.tasks[] | select(.lastStatus != "STOPPED") | .taskDefinitionArn' <<<"$tasks")"
@@ -133,7 +136,7 @@ while IFS= read -r revision; do
     --query 'taskDefinition.containerDefinitions[0].image' --output text)"
   tag="${image##*:}"
   if [[ ! "$tag" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$WRITER_SHA" "$tag"; then
-    echo "::error::Initial ordinance TOC reconcile requires all serving or potentially active tasks to have the writer" >&2
+    echo "::warning::Initial ordinance TOC reconcile requires all serving or potentially active tasks to have the writer" >&2
     exit 1
   fi
 done <<<"$(sort -u <<<"$REVISIONS")"

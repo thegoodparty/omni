@@ -70,6 +70,8 @@ export const seedFromFixture = async (
       place: jurisdiction.place,
       state: jurisdiction.state,
       verifiedEvidence: `Eval fixture: ${jurisdiction.place}, ${jurisdiction.state} on Municode.`,
+      artifactBucket: 'gp-agent-artifacts-test',
+      artifactKey: 'find_existing_ordinances/eval/output.json',
       verifiedAt: new Date(),
     },
   })

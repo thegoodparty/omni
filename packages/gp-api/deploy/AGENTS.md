@@ -94,22 +94,30 @@ Every PR preview routes through one ALB, `gp-api-previews`. A preview stack crea
 
 ## Municipal-code TOC cutover
 
-`scripts/run-ordinance-toc-backfill.sh` is a separate pre-Pulumi gate in dev
-and prod. Its read-only ECS task checks `municipal-code-toc-v1` before any
-writer/drain proof or S3 work. On a miss, at least one completed deployment
-must be serving and every revision still running or able to start must contain
-#4324. That includes a stalled replacement with zero tasks unless it has
-failed and drained. A second task then reconciles; neither applies migrations
-or depends on the PMF hook. Logs contain aggregate counts and reason codes only.
+`scripts/run-ordinance-toc-backfill.sh` tries the cutover before Pulumi in
+both serialized dev and prod deploys. Its read-only ECS task checks
+`municipal-code-toc-v1` before any writer/drain proof or S3 work. On a miss,
+at least one completed deployment must be serving and every revision still
+running or able to start must contain the #4324 writer. That includes a
+stalled replacement with zero tasks unless it has failed and drained. A
+second task then reconciles; neither applies migrations or depends on the
+PMF hook. Logs contain aggregate counts and reason codes only.
 
-An explicit historical ancestor with the #4324 writer and artifact fallback
-skips this gate without looking up ECS. Use such a SHA to recover a stalled
-incompatible rollout; neither force nor a missing launcher permits a
-pre-writer release or a DB-only reader without proof. Dispatch the current
-workflow for recovery; rerunning a pre-cutover workflow bypasses its writer
-floor. After both dev and prod have the marker and are serving the DB-only
-reader, remove the marker probe and reconciler promptly. Preserve the rollback
-floor and only then plan removal of source columns in a later deploy.
+A missing writer proof, incomplete parity, or task failure warns in the
+release step and summary, but does not stop Pulumi. Without the marker, chat
+keeps reading artifacts. Check the warning and retry on the next normal
+train, or dispatch the current `release` workflow on `main` with the default
+SHA and `force` off; do not run a task or write the marker by hand.
+
+An explicitly selected SHA must descend from the #4324 writer, be an
+ancestor of the running workflow and retain the artifact fallback. This
+check is separate from reconciliation and still blocks unsafe targets on
+`force`; a compatible SHA from before this backfill skips reconciliation.
+Dispatch the current workflow for recovery, not a rerun of an old workflow
+that lacks the writer floor. In a separate PR, remove the fallback, marker
+probe and launcher only after real dev and prod runs record the marker and
+serve the marker-aware reader. Preserve the rollback writer floor when
+removing the launcher; remove source columns only in a later deploy.
 
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 

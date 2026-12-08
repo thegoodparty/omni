@@ -217,7 +217,11 @@ export class S3Service extends AwsService {
     }, 'getSignedUrlForViewing')
   }
 
-  async getFile(bucket: string, key: string): Promise<string | undefined> {
+  async getFile(
+    bucket: string,
+    key: string,
+    options?: { redactErrors?: boolean },
+  ): Promise<string | undefined> {
     return this.executeAwsOperation(async () => {
       try {
         const response = await this.s3Client.send(
@@ -233,6 +237,7 @@ export class S3Service extends AwsService {
         // 404 depending on permissions (no s3:ListBucket, NoSuchBucket);
         // treat both as "missing" — mirrors objectExists / headObject.
         if (isHttpStatusError(error, 404)) return undefined
+        if (options?.redactErrors) throw new Error('Could not read S3 file')
         throw error
       }
     }, 'getFile')

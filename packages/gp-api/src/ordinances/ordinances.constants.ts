@@ -1,4 +1,5 @@
 export const FIND_EXISTING_ORDINANCES = 'find_existing_ordinances'
+export const MUNICIPAL_CODE_TOC_MARKER = 'municipal-code-toc-v1'
 
 export const MAX_QUALITY_LOOP_REVISIONS = 3
 // The loop pins its judge: model fallback mid-loop would silently swap the

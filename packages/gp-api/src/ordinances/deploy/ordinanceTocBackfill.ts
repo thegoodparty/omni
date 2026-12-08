@@ -5,13 +5,13 @@ import {
   FindExistingOrdinancesInputSchema,
   FindExistingOrdinancesOutputSchema,
 } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
+import { MUNICIPAL_CODE_TOC_MARKER } from '../ordinances.constants'
 import { OrdinanceArtifactSchema } from '../schemas/ordinanceArtifact.schema'
 import {
   lockOrdinanceCode,
   ordinanceCodeArtifactFields,
 } from '../services/ordinanceCodeRecord.util'
 
-const MARKER = 'municipal-code-toc-v1'
 const AGENT_NAME = 'find_existing_ordinances'
 const NativeOwnerSchema = FindExistingOrdinancesInputSchema.pick({
   organizationSlug: true,
@@ -275,14 +275,16 @@ const reconcileRecord = async (
 }
 
 export const isOrdinanceTocBackfillComplete = async (prisma: PrismaClient) =>
-  (await prisma.deployBackfill.findUnique({ where: { name: MARKER } })) !== null
+  (await prisma.deployBackfill.findUnique({
+    where: { name: MUNICIPAL_CODE_TOC_MARKER },
+  })) !== null
 
 export const runOrdinanceTocBackfill = async (
   prisma: PrismaClient,
   readObject: ReadObject,
   log: (message: string) => void,
 ): Promise<boolean> => {
-  const where = { name: MARKER }
+  const where = { name: MUNICIPAL_CODE_TOC_MARKER }
   if (await isOrdinanceTocBackfillComplete(prisma)) {
     log('ordinance_toc_already_complete')
     return true
