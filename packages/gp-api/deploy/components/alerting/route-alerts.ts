@@ -605,11 +605,17 @@ export const routeErrorAlerts = (): Alert[] =>
 // here, because nothing an operator would do about a shed is measured in
 // minutes.
 //
-// `keepFiringFor` is an hour because the window and the interval are both ten
-// minutes: a wave that straddles two evaluations would otherwise page, resolve
-// and page again — three notifications for one crawl. `or vector(0)` is what
-// makes the hold work at all (an idle `sum(count_over_time(...))` returns no
-// series, and `noDataState: OK` resolves on no data rather than holding).
+// `keepFiringFor` is two evaluation intervals: a wave that straddles a boundary
+// would otherwise page, resolve and page again for one crawl, and holding
+// longer than that would swallow a second, larger wave into the first page
+// instead of paging on it. `or vector(0)` is what makes the hold work at all
+// (an idle `sum(count_over_time(...))` returns no series, and `noDataState: OK`
+// resolves on no data rather than holding).
+//
+// `| keep service_name` for the reason the route rules carry theirs: without
+// it the counted vector is one series per refusal line, and a wave is measured
+// in hundreds of them. Summed either way the value is the same; the label set
+// is what can hit Loki's per-query series cap on the day the wave is largest.
 const SHED_REFUSAL_LINE = 'Machine read refused'
 const SHED_WINDOW: RouteWindow = {
   range: '10m',
@@ -619,7 +625,7 @@ const SHED_WINDOW: RouteWindow = {
   offsetProse: '30 seconds',
 }
 export const SHED_REFUSAL_FLOOR = 1_500
-export const SHED_KEEP_FIRING_FOR = '1h'
+export const SHED_KEEP_FIRING_FOR = '20m'
 
 export const routeShedAlerts = (): Alert[] => [
   {
@@ -630,6 +636,7 @@ export const routeShedAlerts = (): Alert[] => [
       `sum(count_over_time(`,
       `{service_name="gp-api", deployment_environment_name="$ENV"}`,
       `|= "${SHED_REFUSAL_LINE}"`,
+      `| keep service_name`,
       `[${SHED_WINDOW.range}])) or vector(0)`,
     ].join(' '),
     threshold: SHED_REFUSAL_FLOOR,
@@ -639,7 +646,7 @@ export const routeShedAlerts = (): Alert[] => [
     timeRangeOffsetSeconds: SHED_WINDOW.offsetSeconds,
     evaluationIntervalSeconds: SHED_WINDOW.seconds,
     message: [
-      `gp-api refused more than ${SHED_REFUSAL_FLOOR.toLocaleString('en-US')} machine election reads in the ${SHED_WINDOW.prose} ending ${SHED_WINDOW.offsetProse} before this check, across every route at once.`,
+      `gp-api refused more than ${SHED_REFUSAL_FLOOR.toLocaleString('en-US')} machine election reads in the last ${SHED_WINDOW.prose}, across every route at once. The window ends ${SHED_WINDOW.offsetProse} before this check, so the newest refusals are not counted yet.`,
       'Each refusal is the read cap working: a machine caller — in practice gp-marketing’s crawl — asked for more election-db reads at once than `SERVICE_READ_MAX_IN_FLIGHT` allows, waited one second for a slot and was told to come back in 10 (see the class comment in `serviceReadConcurrency.interceptor.ts`). It is NOT a route error: the per-route rules deliberately ignore a response that carries a `Retry-After` (`notARetryLater` in `route-alerts.ts`).',
       'So the question here is volume, not breakage. A wave this size is the crawl driving the cap through its waiting room, and it is worth one look because the cap refusing at this rate is one step from the state that matters: reads being dropped while tasks are replaced, which is the 2026-12-01 incident (ENG-11826). Check whether ECS is scaling out at the same time and whether any route is answering 5xx for a reason other than the shed — those still page on their own.',
       'Click *View in Grafana* to see the count over the last hour. The refusals themselves are in Loki: search `{service_name="gp-api", deployment_environment_name="prod"} |= "Machine read refused"` for the endpoints, instance ids and retry hints of this wave.',

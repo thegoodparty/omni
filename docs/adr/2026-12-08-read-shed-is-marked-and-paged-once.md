@@ -64,3 +64,15 @@ Anything but the read cap starts answering with `Retry-After` (it would be
 silently excluded from the route rules), or a third shed wave shows the 1,500
 floor is wrong: the floor is one observation of a benign wave and one of a harmful
 one, and `routeShedAlerts` asks for the next wave's peak to be recorded there.
+
+Two couplings are worth knowing before anyone moves this. The mark reaches the
+completion line through `res.getHeaders()` on the raw response, which is the same
+seam `response.bytes` has always used: it needs a plugin to have written the header
+before Fastify flushes it, and `@fastify/helmet` does that in every real boot (a
+bare Fastify app logs no `retryAfter`), so the field is verified in prod, not in a
+unit test. And the hand-written `public-person-profiles-error-ratio` on a
+cap-gated controller still counts a retry-hinted 503, so a shed wave large enough
+to clear its 20-request floor can page that rule once; excluding the mark there is
+a deliberate follow-up rather than part of this change, because re-tuning a live
+rule's expression wants its own replay (see the note on
+`public-campaigns-lookup-error-ratio`).

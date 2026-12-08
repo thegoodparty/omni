@@ -252,6 +252,20 @@ describe('machine-read-shed', () => {
     expect(alert!.evaluationIntervalSeconds).toBe(600)
     expect(rereadFactor(alert!)).toBe(1)
   })
+
+  // The same message-versus-query check the ratio rules get: the responder is
+  // told a window, and the window has to be the one the query read.
+  it('promises the reader the window it actually queried', () => {
+    expect(promisedSeconds(alert!.message)).toEqual(
+      widestRangeSeconds(alert!.expr),
+    )
+  })
+
+  // Without this the counted vector is one series per refusal line, and the
+  // day the wave is largest is the day the per-query series cap matters.
+  it('bounds the counted vector to the stream, not to the wave', () => {
+    expect(alert!.expr).toContain('| keep service_name')
+  })
 })
 
 /** Seconds covered by every range vector in a LogQL expression, summed. */
