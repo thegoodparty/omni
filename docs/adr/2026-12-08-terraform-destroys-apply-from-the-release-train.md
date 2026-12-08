@@ -93,18 +93,23 @@ every later prod gp-ai release, not just the retired root's.
 are re-planned after their apply. So a prod destroy or replace is first visible
 in the apply log line, not in a PR comment, and nothing pauses there.
 
-That is only tolerable because of the second half of this decision. **Every
-stateful resource in a prod root carries `prevent_destroy`.** A rename or a
-`for_each` key change is otherwise enough to delete and recreate a DynamoDB table
-or an S3 bucket, and a log line nobody reads is not a stop. `prevent_destroy` is:
-terraform refuses the destroy itself, and removing it is a reviewed diff. The
-tables (`alert-filter-dedup`, `autopilot-bot`'s) and the buckets
-(`ddhq-matcher-fargate`'s, `serve-analyze-fargate`'s) all carry it now, joining
-`case-scout`'s.
+That is tolerable in part because **every stateful resource in a prod root
+carries `prevent_destroy`**. The tables (`alert-filter-dedup`,
+`autopilot-bot`'s) and the buckets (`ddhq-matcher-fargate`'s,
+`serve-analyze-fargate`'s) all carry it now, joining `case-scout`'s.
+
+**Know exactly what that buys, because it is narrower than it sounds.** Verified
+against terraform rather than assumed: `prevent_destroy` refuses a REPLACE — the
+rename or `for_each` key change that recreates the resource and drops its
+contents — and it does so at plan time with "Instance cannot be destroyed". It
+does NOT refuse a dependency destroy, and it does NOT fire when the resource
+block is removed from the configuration, which is exactly what emptying a root
+does. A deliberate teardown still passes. So it closes the accidental-replacement
+hole and nothing else.
 
 The rule this leaves: **a new stateful resource in a prod root gets
-`prevent_destroy` in the same PR that creates it.** A deliberate teardown removes
-the line first, which is a visible one-line diff in the review where it belongs.
+`prevent_destroy` in the same PR that creates it.** It stops the accident; a
+deliberate teardown is a reviewed diff, which is where that decision belongs.
 
 The consumed-root check covers exactly one other failure mode: a reader losing an
 output.

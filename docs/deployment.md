@@ -353,11 +353,12 @@ TypeScript ones:
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
   release train's apply log, next to the apply that made it. What makes that
-  tolerable is that **every stateful resource in a prod root carries
-  `prevent_destroy`** — terraform refuses the destroy itself, so a rename or a
-  `for_each` key change cannot silently drop a table or a bucket. Give a new one
-  the same treatment in the PR that creates it; a deliberate teardown removes the
-  line first, which is a visible one-line diff.
+  tolerable in part is that **every stateful resource in a prod root carries
+  `prevent_destroy`**. That refuses a REPLACE (`Instance cannot be destroyed` at
+  plan time), so a rename or `for_each` key change cannot silently drop a table or
+  a bucket. It does not block emptying the root — removing the resource block
+  bypasses it — so it stops the accident, not a deliberate teardown. Give a new
+  stateful resource the same treatment in the PR that creates it.
 
 Details worth knowing:
 
