@@ -436,7 +436,10 @@ the comments".
   works like the canvas.
 
 A comment on a screen names that screen; apply its fix on the page, then
-rerun step 7 so the canvas and the attached JPGs show it too.
+run Revision rounds step 5 (first-publish steps 7 and 9) and republish the
+overview and the page (step 10), so the canvas shows it too. If the card
+already holds the design, re-upload `screens/overview/*.jpg` as §5 of
+`../SKILL.md` says.
 
 ## Staying in sync with the design system
 

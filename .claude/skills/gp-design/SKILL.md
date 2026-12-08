@@ -205,8 +205,8 @@ person's call.
    Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
    `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
    redrawn from existing components before anything is written to the card.
-2. **Pick up the last comments.** Read every open comment on the card and on
-   the canvas, as "Comments" in Revision rounds of
+2. **Pick up the last comments.** Read every open comment on the card, the
+   page and the canvas, as "Comments" in Revision rounds of
    `reference/options-workflow.md` says, and settle each before writing.
 3. **Attach the final screens.** Upload the overview's images of the final
    design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
