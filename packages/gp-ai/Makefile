@@ -4,7 +4,7 @@
 # invokes `make test`, so the two cannot drift. There is no repo-root tests/;
 # bare `pytest` would also sweep script-style dirs that ship no runnable suite.
 TEST_PATHS := shared/tests serve/v1_pipeline/tests \
-              autopilot/tests alert_filter/tests
+              autopilot/tests
 
 help:
 	@echo "Available commands:"

@@ -75,7 +75,7 @@ packages/gp-ai/                  # uv workspace root
 └── bronze_data/                 # not a member — data drop / config
 ```
 
-`alert_filter` and the `case-scout` Terraform module are not workspace members;
+The `case-scout` Terraform module is not a workspace member;
 `serve/analyze_texts` and the older script-style dirs sit beside the members and
 ship nothing of their own.
 
@@ -86,7 +86,7 @@ ship nothing of their own.
 - **Assume Linux.** This suite ran only on macOS until CI existed, which hid failures: an unset region, and assertions that a path is not under `/tmp` (true on macOS, where temp dirs are `/var/folders/...`, false on Linux). Don't assert on temp-dir _locations_ — assert the invariant the code actually guarantees.
 - Single test: `uv run pytest <path>::TestClass::test_case -v`.
 - Per-member: each workspace member has its own `tests/` and runs them with `cd <member> && uv run pytest tests/`.
-- **There is no repo-root `tests/` directory.** Find the real suites with `git ls-files '*test_*.py' | xargs -n1 dirname | sort -u`. The set CI runs is: `shared/tests`, `serve/v1_pipeline/tests`, `autopilot/tests`, `alert_filter/tests`.
+- **There is no repo-root `tests/` directory.** Find the real suites with `git ls-files '*test_*.py' | xargs -n1 dirname | sort -u`. The set CI runs is: `shared/tests`, `serve/v1_pipeline/tests`, `autopilot/tests`.
 
 ## Never
 
