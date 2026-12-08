@@ -21,7 +21,8 @@ before changing what a preset does.
   `TestModeGuard`'s own check (`canUseTestMode`). Do not add a client-side
   rule that can show the item when the API would refuse it: an email check
   alone showed it during an impersonation of a `@goodparty.org` account, and
-  every read then 403'd (ENG-11800).
+  every read then 403'd (ENG-11800). The same check keeps the item hidden in
+  prod: gp-api allows Test mode only on non-prod deploys.
 - The email check (`@goodparty.org`) only narrows. It keeps candidates from
   sending the access read, and keeps `@test.goodparty.org` accounts out of
   the item, though `TestModeGuard` would let them through (`isInternalUser`
