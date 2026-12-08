@@ -221,10 +221,8 @@ describe('AccountInformationCard plans', () => {
     renderCard(false)
     expect(screen.getByText('Free')).toBeInTheDocument()
     expect(screen.getByText('$0')).toBeInTheDocument()
-    expect(screen.getByText(/From \$299, one payment/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/with \$175 in outreach credit\./),
-    ).toBeInTheDocument()
+    expect(screen.queryByText(/\$299/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/outreach credit/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'See plans' })).toHaveAttribute(
       'href',
       '/dashboard/plans?backTo=%2Fdashboard%2Faccount',

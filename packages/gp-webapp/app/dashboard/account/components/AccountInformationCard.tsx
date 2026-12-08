@@ -200,15 +200,8 @@ export const AccountInformationCard = ({
               Campaign plan, your campaign agent, your story and public profile.
             </p>
           </div>
-          <p className="m-0 text-sm text-foreground">
-            Pro and Team add voter data, texts and robocalls, door knocking and
-            phone banking. From {formatPlanCents(PLAN_PRICING.proCents)}, one
-            payment for your whole campaign, with{' '}
-            {formatPlanCents(PLAN_PRICING.includedCreditCents)} in outreach
-            credit.
-          </p>
           <div className="flex justify-end">
-            <Button asChild>
+            <Button asChild variant="outline" size="small">
               <Link
                 href={plansHrefWithBackTo('/dashboard/account')}
                 onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
