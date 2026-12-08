@@ -127,6 +127,7 @@ export class CommunityIssueReadService extends createPrismaBase(
         summary: issue.summary,
         rank: issue.rank,
         prioritized: prioritizedIds.has(issue.id),
+        dismissed: issue.dismissedAt !== null,
       })),
       refresh,
     }
@@ -256,6 +257,7 @@ export class CommunityIssueReadService extends createPrismaBase(
       detail: issue.detail as Record<string, unknown> | null, // JSONB column; opaque blob passed through to client unchanged
       relatedBriefings,
       prioritized: indirectPriority !== null,
+      dismissed: issue.dismissedAt !== null,
       priorityId: indirectPriority?.id ?? null,
     }
   }

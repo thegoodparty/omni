@@ -45,6 +45,7 @@ const card = (
   summary: 'A summary.',
   rank: 1,
   prioritized: false,
+  dismissed: false,
   ...overrides,
 })
 
@@ -80,6 +81,23 @@ describe('dashboard/community-issues/all page', () => {
 
     const titles = screen.getAllByTestId('issue').map((e) => e.textContent)
     expect(titles).toEqual(['First', 'Second'])
+  })
+
+  it('leaves out dismissed issues', async () => {
+    mockServerRequest.mockResolvedValue({
+      data: {
+        issues: [
+          card({ id: '1', title: 'First', rank: 1 }),
+          card({ id: '2', title: 'Dismissed', rank: 2, dismissed: true }),
+          card({ id: '3', title: 'Third', rank: 3 }),
+        ],
+      },
+    })
+
+    render(await Page())
+
+    const titles = screen.getAllByTestId('issue').map((e) => e.textContent)
+    expect(titles).toEqual(['First', 'Third'])
   })
 
   it('propagates a fetch failure instead of swallowing it', async () => {

@@ -48,6 +48,7 @@ export class PriorityOnboardingService extends createPrismaBase(
         organizationSlug,
         list: CommunityIssueList.top_community,
         archivedAt: null,
+        dismissedAt: null,
       },
       orderBy: [
         { rank: { sort: Prisma.SortOrder.asc, nulls: 'last' } },

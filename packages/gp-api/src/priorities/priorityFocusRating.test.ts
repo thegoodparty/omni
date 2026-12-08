@@ -364,6 +364,51 @@ describe('rating what a winner ran on', () => {
     ])
   })
 
+  it('does not rate a community issue the official dismissed', async () => {
+    await createOffice([])
+    const unratedIssue = (title: string, dismissedAt: Date | null) =>
+      service.prisma.communityIssue.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          list: CommunityIssueList.top_community,
+          category: CommunityIssueCategory.health_and_human_services,
+          priority: CommunityIssuePriority.medium,
+          title,
+          summary: `${title} summary.`,
+          rank: 1,
+          lastRefreshedRunId: 'run-1',
+          dismissedAt,
+        },
+      })
+    const dismissed = await unratedIssue('Not mine', new Date())
+    const live = await unratedIssue('The nicotine policy', null)
+    vi.mocked(structuredSpy()).mockResolvedValue({
+      ratings: [
+        {
+          id: 'c1',
+          resident_interest: 'high',
+          resident_interest_basis: 'estimate',
+          first_win: 'months',
+          first_win_basis: 'estimate',
+          source_urls: [],
+          recap_line: 'the nicotine policy',
+        },
+      ],
+    })
+
+    await service.client.post(START_PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    const firstWinOf = async (id: string) =>
+      (
+        await service.prisma.communityIssue.findUniqueOrThrow({
+          where: { id },
+        })
+      ).firstWin
+    expect(await firstWinOf(live.id)).toBe('months')
+    expect(await firstWinOf(dismissed.id)).toBeNull()
+  })
+
   it('searches once: a second start finds nothing left to rate', async () => {
     await createOffice(RAN_ON)
     await createRatedIssue()

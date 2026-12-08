@@ -256,6 +256,52 @@ describe('CommunityIssueService.ingestAgentArtifact', () => {
     expect(row?.title).toBe('Resurrected Issue')
   })
 
+  it('keeps a dismissed row dismissed when a refresh carries it', async () => {
+    const dismissedAt = new Date('2026-12-01')
+    const dismissed = await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: ORG,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.public_safety,
+        priority: CommunityIssuePriority.low,
+        title: 'Dismissed Issue',
+        summary: 'was dismissed.',
+        dismissedAt,
+      },
+    })
+
+    await ingest('top_community_issues', 'top_community', [
+      makeIssue(1, { existing_issue_id: dismissed.id }),
+    ])
+
+    const row = await service.prisma.communityIssue.findUnique({
+      where: { id: dismissed.id },
+    })
+    expect(row?.dismissedAt).toEqual(dismissedAt)
+  })
+
+  it('leaves a dismissed row live and dismissed when a refresh omits it', async () => {
+    const dismissedAt = new Date('2026-12-01')
+    const dismissed = await service.prisma.communityIssue.create({
+      data: {
+        organizationSlug: ORG,
+        list: CommunityIssueList.top_community,
+        category: CommunityIssueCategory.public_safety,
+        priority: CommunityIssuePriority.low,
+        title: 'Dismissed Issue',
+        summary: 'was dismissed.',
+        dismissedAt,
+      },
+    })
+
+    await ingest('top_community_issues', 'top_community', [makeIssue(1)])
+
+    const row = await service.prisma.communityIssue.findUnique({
+      where: { id: dismissed.id },
+    })
+    expect(row).toMatchObject({ archivedAt: null, dismissedAt })
+  })
+
   it('rejects the whole run when existing_issue_id belongs to a different org', async () => {
     const otherOrg = `other-org-${Date.now()}`
     await seedOrg(otherOrg)
@@ -526,6 +572,24 @@ describe('CommunityIssueService analytics events', () => {
     expect(
       callsFor(EVENTS.CommunityIssues.TrendingIssuesRefreshed),
     ).toHaveLength(0)
+  })
+
+  it('leaves a dismissed issue out of the refresh email', async () => {
+    await generate('top_community_issues', 'top_community', [makeIssue(1)])
+    await generate('trending_issues', 'trending', [makeIssue(1)])
+    await service.prisma.communityIssue.updateMany({
+      where: { organizationSlug: ORG, list: CommunityIssueList.top_community },
+      data: { dismissedAt: new Date() },
+    })
+    trackSpy.mockClear()
+
+    await generate('top_community_issues', 'top_community', [makeIssue(2)])
+    const refreshed = callsFor(EVENTS.CommunityIssues.TopIssuesRefreshed)
+    expect(refreshed[0]?.[2]).toMatchObject({
+      topIssueCount: 1,
+      topIssue1Title: 'Issue 2',
+      leadIssueTitle: 'Issue 2',
+    })
   })
 
   it('fires Trending Issues Refreshed (not Top Issues Refreshed) on a later trending refresh', async () => {

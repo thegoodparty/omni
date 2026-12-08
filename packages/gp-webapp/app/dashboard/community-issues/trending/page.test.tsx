@@ -45,6 +45,7 @@ const card = (
   summary: 'A summary.',
   rank: null,
   prioritized: false,
+  dismissed: false,
   ...overrides,
 })
 
@@ -79,6 +80,22 @@ describe('dashboard/community-issues/trending page', () => {
 
     expect(screen.getByText('Alpha')).toBeInTheDocument()
     expect(screen.getByText('Beta')).toBeInTheDocument()
+  })
+
+  it('leaves out dismissed issues', async () => {
+    mockServerRequest.mockResolvedValue({
+      data: {
+        issues: [
+          card({ id: 'a', title: 'Alpha' }),
+          card({ id: 'b', title: 'Beta', dismissed: true }),
+        ],
+      },
+    })
+
+    render(await Page())
+
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument()
   })
 
   it('propagates a fetch failure instead of swallowing it', async () => {

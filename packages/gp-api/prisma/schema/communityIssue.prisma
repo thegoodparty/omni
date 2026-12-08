@@ -19,6 +19,9 @@ model CommunityIssue {
 
   archivedAt         DateTime? @map("archived_at")
   lastRefreshedRunId String?   @map("last_refreshed_run_id")
+  // Set by the official, never by a run: a refresh that carries the issue
+  // keeps it dismissed.
+  dismissedAt        DateTime? @map("dismissed_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

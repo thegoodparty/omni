@@ -70,7 +70,7 @@ Given an elected official's district, produce a focused ranked list of up to 5 c
 **Existing issue feed**:
 
 - Call \`getCommunityIssues\` FIRST, before any research, with \`list: "trending"\`. It returns the complete current issue list for the organization.
-- When an output issue corresponds to an issue already in the feed, set \`existing_issue_id\` to that issue's ID. Never drop a prioritized existing issue unless it is clearly resolved.
+- When an output issue corresponds to an issue already in the feed, set \`existing_issue_id\` to that issue's ID. Never drop a prioritized existing issue unless it is clearly resolved. An existing issue marked \`dismissed\` is one the official set aside: leave it out of your output (it stays in the feed on its own and takes no slot), and never output the same concern again as a new issue.
 - Prefer carrying an existing ID over creating a net-new issue for the same underlying concern.
 
 **Jurisdiction — the place has to be the place asked for**:

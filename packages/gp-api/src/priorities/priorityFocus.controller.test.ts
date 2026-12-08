@@ -178,6 +178,21 @@ describe('welcome focus cards', () => {
     })
   })
 
+  it('leaves out a community issue the official dismissed', async () => {
+    const dismissed = await createIssue('Not mine', 1)
+    await service.prisma.communityIssue.update({
+      where: { id: dismissed.id },
+      data: { dismissedAt: new Date() },
+    })
+    await createIssue('Picture Main Street', 1)
+
+    const focus = await getFocus()
+
+    expect(focus.options.map((option) => option.title)).toEqual([
+      'Picture Main Street',
+    ])
+  })
+
   it('fills up to three with community issues when they ran on fewer', async () => {
     await createRanOn('Slow the traffic on Day Avenue', 1)
     await createIssue('Picture Main Street', 1)

@@ -51,6 +51,7 @@ const toCard = (issue: Issue, list: string): CommunityIssueCard => ({
   summary: issue.summary,
   rank: issue.rank,
   prioritized: false,
+  dismissed: false,
 })
 
 const toDetail = (issue: Issue, list: string): CommunityIssueDetail => ({

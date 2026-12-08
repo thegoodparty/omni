@@ -1203,6 +1203,67 @@ describe('POST /v1/community-issues/:id/prioritize — cross-org security', () =
   })
 })
 
+describe('POST /v1/community-issues/:id/dismiss', () => {
+  it('marks the issue dismissed on the list', async () => {
+    const issue = await seedIssue()
+    const other = await seedIssue({ rank: 2 })
+
+    const res = await service.client.post(
+      `${BASE}/${issue.id}/dismiss`,
+      {},
+      eoHeaders(),
+    )
+    expect(res.status).toBe(HttpStatus.NO_CONTENT)
+
+    const list = await service.client.get<{
+      issues: { id: string; dismissed: boolean }[]
+    }>(`${BASE}?list=top_community`, eoHeaders())
+    const byId = new Map(list.data.issues.map((i) => [i.id, i.dismissed]))
+    expect(byId.get(issue.id)).toBe(true)
+    expect(byId.get(other.id)).toBe(false)
+  })
+
+  it('is idempotent and keeps the first dismissal time', async () => {
+    const issue = await seedIssue()
+    await service.client.post(`${BASE}/${issue.id}/dismiss`, {}, eoHeaders())
+    const first = await service.prisma.communityIssue.findUniqueOrThrow({
+      where: { id: issue.id },
+    })
+
+    const res = await service.client.post(
+      `${BASE}/${issue.id}/dismiss`,
+      {},
+      eoHeaders(),
+    )
+    const second = await service.prisma.communityIssue.findUniqueOrThrow({
+      where: { id: issue.id },
+    })
+
+    expect(res.status).toBe(HttpStatus.NO_CONTENT)
+    expect(second.dismissedAt).toEqual(first.dismissedAt)
+  })
+
+  it('returns 404 when the issue belongs to a different org', async () => {
+    const otherSlug = `other-org-${uuidv7()}`
+    await service.prisma.organization.create({
+      data: { slug: otherSlug, ownerId: service.user.id },
+    })
+    const otherIssue = await seedIssue({ organizationSlug: otherSlug })
+
+    const res = await service.client.post(
+      `${BASE}/${otherIssue.id}/dismiss`,
+      {},
+      eoHeaders(),
+    )
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+    const row = await service.prisma.communityIssue.findUniqueOrThrow({
+      where: { id: otherIssue.id },
+    })
+    expect(row.dismissedAt).toBeNull()
+  })
+})
+
 describe('POST /v1/community-issues/:id/prioritize', () => {
   it('creates a Priority with correct snapshot fields', async () => {
     const issue = await seedIssue()

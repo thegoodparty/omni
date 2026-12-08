@@ -87,6 +87,24 @@ describe('serve onboarding priorities', () => {
     ])
   })
 
+  it('does not offer a community issue the official dismissed', async () => {
+    const dismissed = await createIssue('Not mine', 1)
+    await service.prisma.communityIssue.update({
+      where: { id: dismissed.id },
+      data: { dismissedAt: new Date() },
+    })
+    await createIssue('Housing costs', 1)
+
+    const res = await service.client.get<OnboardingPriorityOptions>(
+      PATH,
+      eoHeaders(),
+    )
+
+    expect(res.data.options.map(({ title }) => title)).toEqual([
+      'Housing costs',
+    ])
+  })
+
   it('reports the queued onboarding search until the queue lets the job go', async () => {
     const electedOffice = await service.prisma.electedOffice.findFirstOrThrow({
       where: { id: eoId },

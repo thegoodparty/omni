@@ -73,6 +73,25 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   went stale while they were away regenerates immediately. Distinct from
   `self-dispatch`, which is staff-only and single-type.
 
+- `POST /:id/dismiss` — `@UseElectedOffice()`; stamps `dismissedAt` so the
+  official stops seeing the issue on Priorities and Community Issues.
+  Idempotent (the first stamp wins), `404` for another org's issue. Only the
+  official sets it: the upsert never touches the column, so a refresh that
+  carries the issue's id keeps it dismissed, and archive-by-omission skips a
+  dismissed row, so a run that leaves it out cannot archive it and later
+  recreate it as a new row. Both agent prompts tell the model to leave a
+  `dismissed` issue out of its output and never recreate it, so it takes no
+  slot. Since a dismissed row stays live with its old rank, every reader of
+  the top list that is not this service filters `dismissedAt: null` too (the
+  Priorities onboarding options, focus cards and focus rating, and the
+  refresh emails). The meeting briefing agent gets `getLiveCommunityIssues`,
+  which leaves dismissed issues out, under the same tool name. The list and detail reads report
+  it as `dismissed` and do not filter on it, because the top-issues agent
+  reads the list through the same service: an issue missing from its view
+  would come back as a new, undismissed row. The webapp filters instead, and
+  so does the Chief of Staff's `read_community_issues` list
+  (`CommunityIssueReadAdapter`), so the assistant stops raising them.
+
 - `POST /onboarding` — `@UseElectedOffice()`; called by Serve onboarding the
   moment the office is on the org (on load for a prefilled or resumed
   official, right after the office PATCH for a net-new one). The route has
