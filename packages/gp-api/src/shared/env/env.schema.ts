@@ -148,10 +148,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
-  SLACK_BOT_TEVYN_API_CHANNEL_TOKEN: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
   SLACK_CAS_CLICKUP_TASKS_CHANNEL_ID: {
     tier: 'degradable',
     feature: 'slack-notifications',
