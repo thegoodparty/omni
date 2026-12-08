@@ -73,6 +73,15 @@ run_case "ECS task-definition replace only"                             prod/ale
 run_case "clean plan"                                                   prod/alert-filter         "$noop" 0
 run_case "output updated, not removed"                                  prod/alert-filter         "$updates_output" 0
 
+# --- the autopilot pair, which applies in the same batch ----------------
+# autopilot-bot reads autopilot-agent-fargate's outputs and the two apply
+# concurrently. The gate still refuses emptying the producer because the
+# consumer's config names the outputs; the case the gate cannot see is the
+# same-release one, and the ADR says so. Assert the covered half here.
+drops_task_role='{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"task_role_arn":{"actions":["delete"]}}}'
+run_case "prod/autopilot-agent-fargate drops an output autopilot-bot reads" prod/autopilot-agent-fargate "$drops_task_role" 1
+run_case "dev/autopilot-agent-fargate drops an output autopilot-bot reads"  dev/autopilot-agent-fargate  "$drops_task_role" 1
+
 # --- roots nothing reads ----------------------------------------------
 run_case "prod/case-scout, nothing reads it"                            prod/case-scout           "$drops_lambda_arn" 0
 run_case "prod/autopilot-bot, nothing reads it"                         prod/autopilot-bot        "$drops_lambda_arn" 0
