@@ -111,8 +111,10 @@ describe('<OpponentFreePreview>', () => {
     expect(
       screen.getByText('Your opponents will show up here when they file.'),
     ).toBeInTheDocument()
-    // The placeholder rows are decoration: nothing in them reaches a reader.
-    expect(screen.queryAllByRole('listitem')).toHaveLength(3)
+    // The two placeholder rows are decoration, hidden from screen readers.
+    const placeholders = screen.getByTestId('opponent-field-placeholders')
+    expect(placeholders).toHaveAttribute('aria-hidden', 'true')
+    expect(placeholders.children).toHaveLength(2)
 
     const card = screen.getByRole('region', {
       name: 'Research everyone running against you',

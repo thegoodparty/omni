@@ -185,7 +185,11 @@ const FieldEmpty = ({
           Your opponents will show up here when they file.
         </p>
       </div>
-      <div className="flex flex-col gap-3" aria-hidden="true">
+      <div
+        className="flex flex-col gap-3"
+        aria-hidden="true"
+        data-testid="opponent-field-placeholders"
+      >
         {[
           ['w-40', 'w-30'],
           ['w-32', 'w-24'],
