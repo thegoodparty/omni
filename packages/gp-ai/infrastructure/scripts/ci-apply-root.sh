@@ -83,30 +83,5 @@ case "$code" in
   *) fail "plan failed" ;;
 esac
 
-# Destroys and replaces never apply unattended. A replace is delete+create, which
-# can drop data and cause downtime, so it is gated the same as a pure delete —
-# the operator reads the plan and applies by hand.
-# aws_ecs_task_definition is immutable: pinning a new image tag ALWAYS produces a
-# replace (delete+create of the revision). That is the normal shape of every
-# deploy, so counting it as destructive would refuse to ever deploy anything.
-# It is the ONLY type exempted; a replace of a bucket, table, role or anything
-# else still stops the apply.
-# Fails CLOSED. ci-plan-root.sh can afford to default these to 0 — the worst
-# outcome there is a wrong annotation on a PR comment. Here a silent 0 would let
-# a destructive plan apply unreviewed, so a missing jq or unexpected terraform
-# output must stop the apply rather than wave it through.
-json=$(terraform show -json tfplan 2>&1) || fail "terraform show failed: $json"
-destroys=$(jq '[.resource_changes[]? | select(.change.actions == ["delete"])] | length' <<<"$json") \
-  || fail "could not evaluate the destroy guard (jq failed); refusing to apply"
-replaces=$(jq '[.resource_changes[]?
-                | select(.type != "aws_ecs_task_definition")
-                | select((.change.actions | index("delete")) and (.change.actions | index("create")))]
-               | length' <<<"$json") \
-  || fail "could not evaluate the replace guard (jq failed); refusing to apply"
-if [ "${destroys:-0}" != "0" ] || [ "${replaces:-0}" != "0" ]; then
-  terraform show -no-color tfplan >>"$log" 2>&1
-  fail "plan would destroy ${destroys} and replace ${replaces} resource(s); refusing to apply automatically"
-fi
-
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
 echo "$root: applied"

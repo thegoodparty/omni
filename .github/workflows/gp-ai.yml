@@ -526,7 +526,7 @@ jobs:
             if (destroying.length || replacing.length) {
               head += `> [!WARNING]\n> This plan would `
               head += [destroying.length && 'destroy', replacing.length && 'replace'].filter(Boolean).join(' and ')
-              head += ` resources. Neither is applied automatically — an operator must review and apply by hand.\n\n`
+              head += ` resources in dev. Review the changes below before merging. The release train can apply deletes and replacements after merge; this preview does not cover prod.\n\n`
             }
             head += `| root | result |\n| --- | --- |\n`
             for (const r of rows) head += `| \`${r.slug.replace(/^dev-/, '')}\` | ${label(r)} |\n`
