@@ -6,16 +6,18 @@ service="${2:?ECS service is required}"
 sha="${3:?Serving commit is required}"
 
 for attempt in {1..12}; do
-  service_json=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json)
-  if task_definition=$(jq -er '
-    .services[0] | select(.runningCount > 0 and (.deployments | length) == 1)
-    | .deployments[0] | select(.status == "PRIMARY" and .rolloutState == "COMPLETED")
-    | .taskDefinition' <<<"$service_json"); then
+  if service_json=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json) &&
+    task_definition=$(jq -er '
+      .services[0] | select(.runningCount > 0 and (.deployments | length) == 1)
+      | .deployments[0] | select(.status == "PRIMARY" and .rolloutState == "COMPLETED")
+      | .taskDefinition' <<<"$service_json"); then
     break
   fi
   if [[ "$attempt" -eq 12 ]]; then
-    echo "$service has no single completed primary deployment with a running task; not retiring queues" >&2
-    jq -c '.services[0] | {runningCount, desiredCount, deployments: [.deployments[]? | {status, rolloutState, taskDefinition}]}' <<<"$service_json" >&2
+    echo "Could not confirm a single completed primary deployment with a running task for $service; not retiring queues" >&2
+    if [[ -n "$service_json" ]]; then
+      jq -c '.services[0] | {runningCount, desiredCount, deployments: [.deployments[]? | {status, rolloutState, taskDefinition}]}' <<<"$service_json" >&2
+    fi
     exit 1
   fi
   sleep 10
