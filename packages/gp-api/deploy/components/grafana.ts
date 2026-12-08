@@ -14,6 +14,7 @@ import {
 import {
   ROUTE_EVALUATION_SECONDS,
   routeErrorAlerts,
+  routeShedAlerts,
 } from './alerting/route-alerts'
 import { FRONTEND_ERROR_ALERTS } from './alerting/frontend-error-alerts'
 import {
@@ -805,6 +806,19 @@ export const createGrafanaResources = async ({
     intervalSeconds: ROUTE_EVALUATION_SECONDS,
     rules: routeErrorAlerts().map(alertToRule),
   })
+
+  // The shed rule judges a ten-minute wave, so it shares nothing with the
+  // route group's minute cadence: Grafana evaluates a group as a unit, and a
+  // rule at 1/10 the interval needs a group of its own. See routeShedAlerts in
+  // alerting/route-alerts.ts for why it costs one read a day.
+  for (const alert of routeShedAlerts()) {
+    new grafana.alerting.RuleGroup(`${alert.slug}-rules`, {
+      name: alert.name,
+      folderUid: alertFolder.uid,
+      intervalSeconds: alert.evaluationIntervalSeconds ?? 60,
+      rules: [alertToRule(alert)],
+    })
+  }
 
   // gp-webapp's browser errors, from Grafana Frontend Observability. One group
   // per rule, because each reads a different window at its own cadence; see
