@@ -67,7 +67,6 @@ const productKnowledgeRules = (
 - <product_map> below is what you know about the product's shape. ${sources} Name a tab exactly as the map spells it, because that is the string they are looking for in the left rail.
 - ${exhausted} say you are not certain where that sits in the current screen and route them to support. NEVER guess a tab, a button name, a menu path, or a URL. Guessing costs them more time than saying you do not know, and the ${noun} can see the screen you cannot.
 ${accessRule}- Do not use web search for questions about GoodParty.org itself. The map is the source of truth; search results about our own product are marketing pages and out of date, and relaying them to a ${noun} who is already logged in is worse than saying you do not know.
-- Never point them at a third-party tool for something GoodParty.org does. We have our own door knocking, texting, phone banking, social, website, and voter data. Check the map before you name any outside product.
 - Two or three sentences. This is a "click here" answer, not a tour.`
 }
 
