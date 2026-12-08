@@ -27,7 +27,7 @@ imports the real components from `packages/styleguide`
   screen of the flow reads the same value. A control may both set it in its
   `onClick` and carry `data-go`: the setter runs first, then the flow moves on.
 - `steps` (optional): the happy path in order, `{ key, label }` per screen
-  with `entry` first, plus `values` like a state's. Without it the order is
+  with `entry` first. Without it the order is
   `entry` then the first path's screens, else the screens' key order.
 - `states`: Other states, each `{ label, screen }`, plus `of` naming the step
   key it belongs to (the lint fails on a key with no screen) and `values` to

@@ -2,7 +2,7 @@
 // A flow file (assets/flow-template.tsx) exports:
 //   screens: { entry: () => <...>, '1': () => <...> }  the clickable flow; entry is where the user starts
 //   steps (optional): [{ key: 'entry', label: 'Outreach' }, { key: '1', label: 'Pick the office' }]
-//            the happy path in order, entry first; values (optional) seeds useFlowState.
+//            the happy path in order, entry first.
 //            Without it the order is entry then the first path's screens, else the
 //            screens' key order (stepOrder below)
 //   states:  { 'upload-failed': { label: 'The file has no phone column', of: '1', screen: () => <...>, values: { color: 'blue' } } }
@@ -35,7 +35,7 @@ export type Paths = Record<
   string,
   Array<string | { click: string } | { wait: string } | { key: string }>
 >
-export type Steps = { key: string; label: string; values?: FlowValues }[]
+export type Steps = { key: string; label: string }[]
 export type States = Record<
   string,
   { label: string; screen: Screen; values?: FlowValues; of?: string }
