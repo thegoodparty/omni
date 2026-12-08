@@ -54,6 +54,21 @@ ask while it holds; answering either saves `wonGeneral`, which closes both.
 | Won    | Congratulations (A2); its button creates the office unfinished, then Serve onboarding          | `wonGeneral: true`, then congratulations with the survey card (N1) |
 | Lost   | `wonGeneral: false`, then `loss/`: thank you, the survey card, and the subscription alert (A4) | Same, without the alert (N2)                                       |
 
+**With `serve-warm-welcome` on, a winner the warm welcome will open for skips
+A2** (Olly Farshi, Dec 8: they were congratulated twice). That is an ever-Pro
+winner whose campaign party is not a major one and not empty, the welcome's
+own rule (`isWarmWelcomeOffice`) read on the party the office is created
+with. "I won", on the page or arriving from the chat or the Home card, does
+what "Start preparing to serve" does (creates the office unfinished, saves
+`wonGeneral`, switches to the office's organization) and goes to
+`/serve/onboarding`, where the welcome opens on You won. The pressed answer
+shows its spinner until the page changes; from the chat the page holds its
+loading state, and it waits for the flag before acting. A failed create
+leaves them on the question with the usual error. Flag off, a major party,
+no party or never Pro: the table above, unchanged. One edge: gp-api links a
+lead's existing term-less office and keeps that office's own party, so if
+that party is a major one the winner lands on the stepper without A2.
+
 The survey card (`components/SurveyCard.tsx`) links to a HubSpot feedback
 survey in a new tab: one for losers (`LOST_COPY.survey`), another for
 never-Pro winners (`WON_COPY.withoutPro.survey`). Every result endpoint

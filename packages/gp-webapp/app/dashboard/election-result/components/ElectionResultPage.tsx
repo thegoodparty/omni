@@ -39,6 +39,8 @@ import { CongratulationsStep } from './CongratulationsStep'
 import { PrepareToServe } from './PrepareToServe'
 import { ElectionResultHeader } from './ElectionResultHeader'
 import { servePartyFromCampaign } from 'app/serve/onboarding/winParty'
+import { isWarmWelcomeOffice } from 'app/serve/onboarding/warmWelcome/warmWelcomeConfig'
+import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
 import { MY_ELECTED_OFFICES_QUERY_KEY } from 'app/dashboard/shared/myElectedOfficesQuery'
 
 const RESULT_WON = 'won'
@@ -87,6 +89,20 @@ export default function ElectionResultPage({
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [view, setView] = useState<'ask' | 'won'>('ask')
   const wasEverPro = campaign ? campaignWasEverPro(campaign) : false
+  // The warm welcome opens on its own You won, so a winner it will open for
+  // skips the congratulations here and goes straight to it. The office is
+  // created with the campaign's party, which is what the welcome's own rule
+  // reads. Not the treatment itself, so no exposure is tracked here.
+  const welcomeFlag = useServeWarmWelcomeFlag(false)
+  const goesStraightToWelcome =
+    welcomeFlag.enabled &&
+    wasEverPro &&
+    campaign !== null &&
+    campaign !== undefined &&
+    isWarmWelcomeOffice(
+      { campaignId: campaign.id, onboardingCompletedAt: null },
+      servePartyFromCampaign(campaign.details) ?? null,
+    )
 
   function handleDismiss() {
     dismissElectionResult()
@@ -174,7 +190,11 @@ export default function ElectionResultPage({
       console.error('Error switching to elected-office org:', e)
     }
 
-    setRequestState({ submitting: false, error: false })
+    // Going straight to the welcome, the answer they pressed keeps showing
+    // its wait until the page changes, so nothing flashes back in between.
+    if (!goesStraightToWelcome) {
+      setRequestState({ submitting: false, error: false })
+    }
     router.replace(SERVE_ONBOARDING_PATH)
   }
 
@@ -199,6 +219,10 @@ export default function ElectionResultPage({
       return
     }
     if (selection === RESULT_WON && wasEverPro) {
+      if (goesStraightToWelcome) {
+        await handleStartServing()
+        return
+      }
       setView('won')
       return
     }
@@ -229,10 +253,12 @@ export default function ElectionResultPage({
   const startedWithWinRef = useRef(false)
   useEffect(() => {
     if (!startWithWin || !campaign || startedWithWinRef.current) return
+    // Which way a win goes depends on the flag, so it has to be known first.
+    if (!welcomeFlag.ready) return
     startedWithWinRef.current = true
     void handleSelection(RESULT_WON)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the campaign loads
-  }, [startWithWin, campaign])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the campaign and the flag have loaded
+  }, [startWithWin, campaign, welcomeFlag.ready])
 
   const electionDay = electionDayLabel(electionDateOf(campaign))
 

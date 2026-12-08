@@ -116,10 +116,20 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   in the part they can change, else to its end. While editing, the bubble's
   tail fades out so the outline is whole. The day cards keep their
   four-across width and center as a row, so three of them (no day in office
-  to offer) sit in the middle.
+  to offer) sit in the middle. They are sized from the row, never the
+  viewport (a scrollbar or a notch takes room `100vw` does not know about);
+  a column in this flow is only as wide as its contents, so the day
+  screen's column (`.ls-when`) takes the full width to make that share
+  definite.
 - **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
   it is started when the flow opens). A tease, then the cards with Resident
-  interest and Time to first win; picking one brings up a verdict
+  interest and Time to first win. A card is its title, a rule, then two
+  equal cells with the label above its value, all in Open Sans (Olly
+  Farshi, Dec 8). Each value leads with a small meter, decoration only
+  (`aria-hidden`; the word is what is read out): three rising bars filled
+  to the level of interest (`.m-interest`), and three dots filled to how
+  long the first win takes, in the value's own color (`.m-time`). Picking
+  one brings up a verdict
   (`focusVerdict`) and "Start with this", which saves
   `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
   what was picked.
@@ -183,7 +193,10 @@ created from the campaign org: `campaignId` set, the campaign's position on
 the new `eo-<id>` org, its party mapped to Serve's values when it has one,
 an `onboardingStep` of `confirm`, and no `onboardingCompletedAt` or term
 dates. With `serve-warm-welcome` on and a party that is not a major one it
-opens the warm welcome above. Otherwise the stepper resolves the prefill branch and lands on the
+opens the warm welcome above, and "I won" goes straight to it: the election
+result page creates the office and saves the win on that press and skips its
+own celebration and "Get ready to serve" step, since the welcome opens on
+You won (`app/dashboard/election-result/AGENTS.md`). Otherwise the stepper resolves the prefill branch and lands on the
 term step (then `confirm`), or straight on `confirm` once dates are known;
 with no party it starts at `party`. The pledge stamps it like any other
 office.

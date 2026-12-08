@@ -11,7 +11,7 @@ import type { AxiosInstance } from 'axios'
 import { addDays, format } from 'date-fns'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
-import { setupProCampaignUser, winRaceAsPro } from 'src/helpers/organizations'
+import { setupProCampaignUser } from 'src/helpers/organizations'
 
 // Helpers for the Serve warm welcome (app/serve/onboarding/warmWelcome), the
 // onboarding a Pro candidate sees right after "I won".
@@ -113,6 +113,21 @@ export const listMeetings = async (
   return data.meetings
 }
 
+// With the flag on, "I won" is the whole handoff: the office is created and
+// the welcome opens on You won. The election result flow's own celebration
+// and its "Start preparing to serve" step never show, so nothing else is
+// pressed here, and a winner is congratulated once.
+const winStraightToWelcome = async (page: Page): Promise<void> => {
+  await page.goto('/dashboard/election-result')
+  await page
+    .getByRole('button', { name: 'I won', exact: true })
+    .click({ timeout: 10_000 })
+  await page.waitForURL('**/serve/onboarding', { timeout: 30_000 })
+  await expect(
+    page.getByRole('button', { name: 'Start preparing to serve' }),
+  ).toHaveCount(0)
+}
+
 // A Pro candidate who has just pressed "I won" and sits on the welcome's
 // first screen, with everything the six screens need. `staff` gives the
 // winner a staff-shaped email, the only kind of test user gp-api serves the
@@ -146,7 +161,7 @@ export const setupWelcomeWinner = async (
       searchAskedAt = Date.now()
     }
   })
-  await winRaceAsPro(page)
+  await winStraightToWelcome(page)
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
   const openedAt = searchAskedAt ?? Date.now()
 

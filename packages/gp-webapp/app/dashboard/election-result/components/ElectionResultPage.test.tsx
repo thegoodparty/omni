@@ -44,6 +44,12 @@ const {
   },
 }))
 
+const welcomeFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock('@shared/experiments/serveWarmWelcomeFlag', () => ({
+  SERVE_WARM_WELCOME_FLAG_KEY: 'serve-warm-welcome',
+  useServeWarmWelcomeFlag: () => welcomeFlag,
+}))
+
 vi.mock('app/onboarding/shared/ajaxActions', () => ({
   updateCampaign: vi.fn(),
 }))
@@ -151,6 +157,8 @@ describe('ElectionResultPage', () => {
     vi.clearAllMocks()
     mockIsImpersonating.mockReturnValue(false)
     mockCampaign.current = { id: 1, details: { electionDate: '2025-05-20' } }
+    welcomeFlag.ready = true
+    welcomeFlag.enabled = false
   })
 
   it('surfaces the billing portal for a Pro campaign with an active subscription', () => {
@@ -622,5 +630,157 @@ describe('ElectionResultPage', () => {
       expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
     })
     expect(mockErrorSnackbar).not.toHaveBeenCalled()
+  })
+
+  describe('with serve-warm-welcome on', () => {
+    const mockOfficeCreated = (): { bodies: Record<string, unknown>[] } => {
+      const created = { bodies: [] as Record<string, unknown>[] }
+      api.mock('POST /v1/elected-office', ({ body }) => {
+        created.bodies.push(body as Record<string, unknown>)
+        return { status: 200, data: eoFixture }
+      })
+      api.mock('GET /v1/organizations', {
+        status: 200,
+        data: { organizations: [electedOfficeOrg] },
+      })
+      return created
+    }
+
+    beforeEach(() => {
+      welcomeFlag.enabled = true
+      mockUpdateCampaign.mockResolvedValue({ id: 1 } as never)
+    })
+
+    it('takes a winner the welcome opens for straight to it, with the office created and the win saved', async () => {
+      mockCampaign.current = proCampaign('independent')
+      const created = mockOfficeCreated()
+      render(<ElectionResultPage />)
+
+      answerWon()
+
+      // The welcome congratulates them itself, so neither old step shows,
+      // and the answer they pressed shows the wait.
+      const pressed = screen.getByRole('button', { name: 'I won' })
+      await waitFor(() => expect(pressed).toBeDisabled())
+      await waitFor(() => {
+        expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
+      })
+      expect(
+        screen.queryByRole('heading', { name: 'Congratulations, you won!' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Start preparing to serve' }),
+      ).not.toBeInTheDocument()
+      expect(created.bodies).toEqual([
+        { party: 'independent', onboardingStep: 'confirm' },
+      ])
+      expect(mockUpdateCampaign).toHaveBeenCalledWith([
+        { key: 'details.wonGeneral', value: true },
+      ])
+      expect(mockSetSelectedSlug).toHaveBeenCalledWith('eo-1')
+      // Still waiting when the page changes, so the question never flashes back.
+      expect(pressed).toBeDisabled()
+    })
+
+    it('does the same when the chat or the Home card answered "I won"', async () => {
+      mockCampaign.current = proCampaign('nonpartisan')
+      const created = mockOfficeCreated()
+      render(<ElectionResultPage startWithWin />)
+
+      await waitFor(() => {
+        expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
+      })
+      expect(created.bodies).toHaveLength(1)
+      expect(
+        screen.queryByRole('heading', { name: 'Congratulations, you won!' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: /Did you win/ }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('waits for the flag before it acts on an "I won" from the chat', async () => {
+      welcomeFlag.ready = false
+      mockCampaign.current = proCampaign('independent')
+      const created = mockOfficeCreated()
+      render(<ElectionResultPage startWithWin />)
+
+      await new Promise((resolve) => setTimeout(resolve, 200))
+
+      expect(created.bodies).toEqual([])
+      expect(router.replace).not.toHaveBeenCalled()
+      expect(
+        screen.queryByRole('heading', { name: 'Congratulations, you won!' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['in a major party', 'Democratic Party'],
+      ['with no party on the campaign', undefined],
+    ])(
+      'keeps both old steps for a winner %s, who gets the stepper',
+      async (_who, party) => {
+        mockCampaign.current = proCampaign(party)
+        const created = mockOfficeCreated()
+        render(<ElectionResultPage />)
+
+        answerWon()
+
+        expect(
+          await screen.findByRole('heading', {
+            name: 'Congratulations, you won!',
+          }),
+        ).toBeInTheDocument()
+        expect(created.bodies).toEqual([])
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Start preparing to serve',
+          }),
+        )
+        await waitFor(() => {
+          expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
+        })
+        expect(created.bodies).toHaveLength(1)
+      },
+    )
+
+    it('saves only the result for a winner whose campaign was never Pro', async () => {
+      const created = mockOfficeCreated()
+      render(<ElectionResultPage />)
+
+      answerWon()
+
+      expect(
+        await screen.findByRole('heading', {
+          name: 'Congratulations, you won!',
+        }),
+      ).toBeInTheDocument()
+      expect(created.bodies).toEqual([])
+      expect(router.replace).not.toHaveBeenCalled()
+    })
+
+    it('leaves them on the question, able to try again, when the office cannot be created', async () => {
+      mockCampaign.current = proCampaign('independent')
+      api.mock('POST /v1/elected-office', () => ({
+        status: 500,
+        data: { message: 'boom' },
+      }))
+      render(<ElectionResultPage />)
+
+      answerWon()
+
+      await waitFor(() => {
+        expect(mockErrorSnackbar).toHaveBeenCalledWith(
+          'Failed to submit election result.',
+        )
+      })
+      expect(mockUpdateCampaign).not.toHaveBeenCalled()
+      expect(router.replace).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('heading', { name: /Did you win/ }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'I won' })).toBeEnabled()
+    })
   })
 })
