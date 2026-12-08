@@ -330,6 +330,12 @@ TypeScript ones:
 - **Every main commit builds every gp-ai image**, even unchanged services.
   Terraform pins `<service>-<sha>`, so a service without an image at that commit
   would point at a tag that was never pushed. Unchanged services are cache hits.
+- **Retiring a resource is an ordinary PR.** `ci-apply-root.sh` applies a plan
+  containing a delete or a replace like any other, and prints the plan when it
+  does — a count line always, the full plan whenever either count is non-zero.
+  Emptying a root's configuration removes its infrastructure on the next
+  release. There is no separate destroy path and no manual teardown step. See
+  `docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md`.
 
 Details worth knowing:
 

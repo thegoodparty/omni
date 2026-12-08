@@ -101,8 +101,9 @@ terraform plan "${plan_args[@]}" >>"$plan_dir/$slug.txt" 2>&1
 code=$?
 echo "$code" >"$plan_dir/$slug.code"
 
-# Count deletions so the comment can flag them. Destroys are never applied
-# automatically, so surfacing them on the PR is the whole point.
+# Count deletions and replacements so the PR comment can flag them. `apply`
+# prints its plan too, but the PR comment is where a reviewer sees it before the
+# merge rather than after.
 #
 # A pure delete is actions == ["delete"]. A REPLACE is ["delete","create"] (or
 # ["create","delete"] for create_before_destroy), which is destructive in its own

@@ -83,29 +83,38 @@ case "$code" in
   *) fail "plan failed" ;;
 esac
 
-# Destroys and replaces never apply unattended. A replace is delete+create, which
-# can drop data and cause downtime, so it is gated the same as a pure delete —
-# the operator reads the plan and applies by hand.
-# aws_ecs_task_definition is immutable: pinning a new image tag ALWAYS produces a
-# replace (delete+create of the revision). That is the normal shape of every
-# deploy, so counting it as destructive would refuse to ever deploy anything.
-# It is the ONLY type exempted; a replace of a bucket, table, role or anything
-# else still stops the apply.
-# Fails CLOSED. ci-plan-root.sh can afford to default these to 0 — the worst
-# outcome there is a wrong annotation on a PR comment. Here a silent 0 would let
-# a destructive plan apply unreviewed, so a missing jq or unexpected terraform
-# output must stop the apply rather than wave it through.
+# Destroys and replaces are allowed to apply unattended. They used to be
+# refused here, on the reasoning that an operator reads the plan and applies by
+# hand — but nobody reads a terraform plan inside a CI log, so the guard never
+# bought a review. What it did buy was that a teardown could not be done by the
+# release train at all: retiring a feature left the resources running until
+# somebody deleted them in the console, which is the outcome least likely to be
+# reviewed and most likely to be half finished.
+#
+# The plan is printed instead. It costs a few hundred lines in a log that is
+# already open, it is the artifact a reviewer can actually read, and it leaves
+# the destructive change visible next to the apply that made it rather than in
+# a session nobody recorded. Roughly equivalent to what the PR-time plan comment
+# shows, for the environment that is actually being changed.
+#
+# Still fails CLOSED on a bad read. `terraform show` failing here means the
+# planfile cannot be inspected, and an apply of a planfile nobody could render
+# is not something to do quietly.
 json=$(terraform show -json tfplan 2>&1) || fail "terraform show failed: $json"
-destroys=$(jq '[.resource_changes[]? | select(.change.actions == ["delete"])] | length' <<<"$json") \
-  || fail "could not evaluate the destroy guard (jq failed); refusing to apply"
+
+# Printed, not asserted on: a non-zero counts read is a logging problem and must
+# not block a deploy. The full plan below is the record either way.
+destroys=$(jq '[.resource_changes[]? | select(.change.actions == ["delete"])] | length' <<<"$json" 2>/dev/null || echo '?')
 replaces=$(jq '[.resource_changes[]?
                 | select(.type != "aws_ecs_task_definition")
                 | select((.change.actions | index("delete")) and (.change.actions | index("create")))]
-               | length' <<<"$json") \
-  || fail "could not evaluate the replace guard (jq failed); refusing to apply"
-if [ "${destroys:-0}" != "0" ] || [ "${replaces:-0}" != "0" ]; then
+               | length' <<<"$json" 2>/dev/null || echo '?')
+echo "$root: plan destroys ${destroys} and replaces ${replaces} resource(s)" | tee -a "$log"
+if [ "$destroys" != "0" ] || [ "$replaces" != "0" ]; then
+  echo "::group::$root: plan with ${destroys} destroy(s) and ${replaces} replace(s)"
   terraform show -no-color tfplan >>"$log" 2>&1
-  fail "plan would destroy ${destroys} and replace ${replaces} resource(s); refusing to apply automatically"
+  terraform show -no-color tfplan
+  echo "::endgroup::"
 fi
 
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
