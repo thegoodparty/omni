@@ -27,7 +27,10 @@ This infrastructure is designed for **scalable AI pipeline processing**:
   retention is code. Every prefix `gp-ai.yml` builds has a rule, so an image is
   never kept forever because someone forgot one. Change the rules in
   `modules/ecr-lifecycle/lifecycle-policy.json` — a tag prefix with no rule is a
-  leak, and the policy is the only thing that bounds the repository's size.
+  leak, and the policy is the only thing that bounds the repository's size. A
+  rule `description` is a console hint: AWS rejects the whole policy at apply
+  time when one is over 255 characters, and `terraform plan` cannot see that, so
+  `scripts/ci-check-ecr-retention.sh` fails on it instead.
 
 ### Terraform State Bucket
 - **Name**: `goodparty-terraform-state-us-west-2`

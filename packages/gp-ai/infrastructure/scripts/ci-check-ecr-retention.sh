@@ -85,6 +85,30 @@ fi
 
 echo "every service gp-ai.yml builds ($(echo $services | tr '\n' ' '))has a retention rule covering its tag prefix"
 
+# AWS caps a rule description at 255 characters and rejects the whole policy at
+# apply time when one is longer. Nothing upstream of prod did: terraform validate
+# and plan accept any text, so in December 2026 three descriptions (578, 302 and
+# 261 characters) passed a green PR review and a green plan, and the prod
+# promote step -- the first apply that writes the policy -- was the first place
+# the document could fail. A description is a console hint, not documentation:
+# the reasoning for each number belongs in the module's comment block and
+# docs/adr/2026-12-07-gp-ai-projects-retention-is-terraform.md.
+MAX_DESCRIPTION_CHARS=255
+# Captured rather than read from a process substitution: a python failure there
+# would empty the loop and pass the check silently.
+description_lengths=$(python3 -c "
+import json
+for rule in json.load(open('$POLICY'))['rules']:
+    print(str(rule['rulePriority']) + '\t' + str(len(rule.get('description') or '')))
+")
+[ -n "$description_lengths" ] || { echo "::error::could not read rule descriptions from $POLICY" >&2; exit 1; }
+while IFS=$'\t' read -r priority length; do
+  if [ "$length" -gt "$MAX_DESCRIPTION_CHARS" ]; then
+    echo "::error::rule $priority in $POLICY has a $length-character description. ECR rejects a policy holding any description over $MAX_DESCRIPTION_CHARS characters, and it does so at apply time, so this fails the prod promote step and nothing before it. Shorten it to a one-line console hint and keep the reasoning in the module's comment block and the ADR." >&2
+    fail=1
+  fi
+done <<< "$description_lengths"
+
 # A rule that keeps a prefix is not the same as a rule that keeps the image prod
 # is RUNNING. gp-ai.yml pushes one tag per main commit and prod pins the newest,
 # so N images per prefix is N pushes of stall tolerance: a frozen or failing

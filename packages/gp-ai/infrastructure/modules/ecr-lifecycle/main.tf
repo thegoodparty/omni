@@ -17,6 +17,17 @@
 # The rules live in lifecycle-policy.json rather than in HCL so the exact
 # document that reaches AWS is the one in this file, reviewable as JSON diff,
 # with no interpolation between the two.
+#
+# A description is a console hint, not documentation. AWS caps one at 255
+# characters and rejects the whole policy at apply time when any is longer, a
+# limit neither terraform validate nor plan enforces. The reasoning for each
+# number lives in this comment block and in
+# docs/adr/2026-12-07-gp-ai-projects-retention-is-terraform.md, and
+# ci-check-ecr-retention.sh fails a description over the cap.
+#
+# One rule covers both autopilot variants: `autopilot-agent-` is a prefix of
+# `autopilot-agent-playwright-`, and ECR rejects two rules with overlapping
+# prefixes in the same storage class.
 
 variable "repository_name" {
   description = "Name of the console-managed ECR repository whose retention this owns."
