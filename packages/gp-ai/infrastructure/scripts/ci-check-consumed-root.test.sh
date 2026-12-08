@@ -103,6 +103,33 @@ else
   echo "FAIL ci-apply-root.sh does not write the planfile the check reads"; fail=$((fail + 1))
 fi
 
+# --- state key layout ------------------------------------------------------
+# The applied-state half reads `<root>/<env>/terraform.tfstate`. Building
+# `<env>/<root>` instead is silent: the S3 read misses, the loop `continue`s, and
+# the check looks like it works while doing nothing. Assert the shape directly by
+# sourcing nothing and grepping the helper the script uses.
+if grep -q 'printf .%s/%s/terraform.tfstate. "\$2" "\$1"' "$here/scripts/ci-check-consumed-root.sh"; then
+  echo "ok   state keys are built as <root>/<env>, matching the committed backends"; pass=$((pass + 1))
+else
+  echo "FAIL state keys are not built as <root>/<env>"; fail=$((fail + 1))
+fi
+
+# And that the committed backend keys really are <root>/<env>, so the assertion
+# above tracks the repository rather than a string in a script.
+mismatch=""
+for f in "$here"/environments/*/*/main.tf; do
+  root=$(echo "$f" | sed "s|$here/environments/||; s|/main.tf$||")
+  env=${root%%/*}; name=${root#*/}
+  k=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$f" 2>/dev/null)
+  [ -n "$k" ] || continue
+  [ "$k" = "$name/$env/terraform.tfstate" ] || mismatch="$mismatch $root($k)"
+done
+if [ -z "$mismatch" ]; then
+  echo "ok   every committed backend key is <root>/<env>/terraform.tfstate"; pass=$((pass + 1))
+else
+  echo "FAIL backend key layout differs from <root>/<env>:$mismatch"; fail=$((fail + 1))
+fi
+
 echo
 if [ "$fail" -ne 0 ]; then
   echo "$fail failed, $pass passed"

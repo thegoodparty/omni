@@ -104,17 +104,30 @@ for r in $readers_from_config; do
   fi
 done
 
-# THE APPLIED READERS. Best-effort: this needs the state bucket, which the apply
-# has but a local run may not. A failure here does not fail the check, because
-# the config half still catches the ordinary case and refusing every apply
-# because a state read hiccuped is the over-firing this guard was already fixed
-# once for. When it does work it closes the same-release hole above.
+# THE APPLIED READERS, and the outputs they applied with.
+#
+# Best-effort on availability, strict on correctness: this needs the state
+# bucket, which the apply has and a local run may not. A failure to REACH the
+# bucket does not fail the check, because the config half still catches the
+# ordinary case and refusing every deploy over a state-read hiccup is the
+# over-firing this guard was already fixed once for.
+#
+# THE KEY IS `<root>/<env>`, NOT `<env>/<root>`. The committed backends write
+# `alert-filter/prod/terraform.tfstate` and `shared-infra/prod/...`, so every
+# path below is built from the two halves of this root's own identifier. Getting
+# that backwards is silent: the S3 read misses, `continue` swallows it, and the
+# applied-state half of this check does nothing while appearing to work.
 state_bucket=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*bucket[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$envs/$root/main.tf" 2>/dev/null)
+
+# state_key_for <env> <root>  ->  <root>/<env>/terraform.tfstate
+state_key_for() { printf '%s/%s/terraform.tfstate' "$2" "$1"; }
+
 if [ -n "$state_bucket" ] && command -v aws >/dev/null 2>&1; then
   for consumer in $(cd "$envs" && find . -mindepth 2 -maxdepth 2 -name main.tf -printf '%P\n' 2>/dev/null | sed 's|/main.tf$||'); do
-    [ "$consumer" = "$root" ] || true
     case " $readers " in *" $consumer "*) continue ;; esac
-    ckey=$(aws s3 cp "s3://$state_bucket/$consumer/terraform.tfstate" - 2>/dev/null \
+    cenv=${consumer%%/*}
+    croot=${consumer#*/}
+    ckey=$(aws s3 cp "s3://$state_bucket/$(state_key_for "$cenv" "$croot")" - 2>/dev/null \
       | jq -r --arg k "$own_key" '
           [.resources[]? | select(.type == "terraform_remote_state")
            | .instances[0].attributes.config.value.key
@@ -130,13 +143,32 @@ if [ -z "$(echo "$readers" | tr -d ' ')" ]; then
   exit 0
 fi
 
-# THE OUTPUTS THOSE READERS ACTUALLY NAME. This is the whole filter: a delete
-# that removes no referenced output is none of this guard's business.
+# THE OUTPUTS THOSE READERS NAME, from CONFIG and from APPLIED STATE.
+#
+# Config alone leaves the same-release hole the reader list had: merge the
+# consumer's PR that removes the read and the producer's PR that empties, and
+# HEAD names no output while the deployed consumer is still reading it. The
+# consumer's state records every output it last consumed from this key, so the
+# applied half is a state read rather than a guess.
 referenced=$(
   for r in $readers; do
     grep -ohE '\.outputs\.[A-Za-z0-9_]+' "$envs/$r/main.tf" 2>/dev/null | sed 's/^\.outputs\.//'
-  done | sort -u
+  done
+  if [ -n "$state_bucket" ] && command -v aws >/dev/null 2>&1; then
+    for r in $readers; do
+      renv=${r%%/*}
+      rroot=${r#*/}
+      aws s3 cp "s3://$state_bucket/$(state_key_for "$renv" "$rroot")" - 2>/dev/null \
+        | jq -r --arg k "$own_key" '
+            (.resources[]?
+             | select(.type == "terraform_remote_state")
+             | select(.instances[0].attributes.config.value.key == $k)
+             | .instances[0].attributes.outputs.value)?
+            | objects | keys[]' 2>/dev/null || true
+    done
+  fi
 )
+referenced=$(sort -u <<<"$referenced")
 
 if [ -z "$referenced" ]; then
   exit 0
