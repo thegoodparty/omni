@@ -42,6 +42,9 @@ renumber their ranks so a dismissal leaves no gap.
 - **A row hides itself, then `router.refresh()`** re-reads the server page so
   the ranks below close up. That state is why `IssueCard` is a client
   component even under the server pages.
+- A row already made a priority offers no Dismiss, as on the detail page.
+- `List Viewed` keys on the unfiltered feed lengths, so the refresh after a
+  dismissal does not log another view.
 - The compact "Trending now" strip on the main page has no row button; its
   rows open the detail page, which has one. The dev preview
   (`app/dev/issues`) shows no Dismiss.

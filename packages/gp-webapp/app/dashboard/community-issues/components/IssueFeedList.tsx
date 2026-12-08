@@ -168,7 +168,9 @@ const IssueFeedList = ({
       topCount: topCommunity.issues.length,
       trendingCount: trending.issues.length,
     })
-  }, [topCommunity.issues.length, trending.issues.length])
+    // Keyed on the unfiltered feeds: a dismissal refreshes the page with one
+    // fewer visible issue, and that is not another view.
+  }, [topFeed.issues.length, trendingFeed.issues.length])
 
   return (
     <div className="flex min-h-screen flex-col">

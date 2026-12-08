@@ -102,7 +102,7 @@ const IssueCard = ({
         <p className="text-sm text-muted-foreground">{issue.summary}</p>
       </Link>
       <div className="flex items-center justify-between gap-3 px-4 pb-4">
-        {dismissible ? (
+        {dismissible && !issue.prioritized ? (
           <div className="flex items-center gap-2">
             <Button
               size="small"

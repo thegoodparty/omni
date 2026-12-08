@@ -176,6 +176,53 @@ describe('IssueFeedList', () => {
     expect(screen.getByText('First Issue')).toBeInTheDocument()
   })
 
+  it('does not count a dismissal as another list view', () => {
+    const issues = [
+      makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 }),
+      makeCard({ id: 'tc-2', title: 'Second Issue', rank: 2 }),
+    ]
+    const feed = (list: CommunityIssueCard[]) => ({
+      issues: list,
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    })
+    const { rerender } = render(
+      <IssueFeedList topCommunity={feed(issues)} trending={emptyFeed} />,
+    )
+    const dismissedFirst = issues.map((issue) =>
+      issue.id === 'tc-1' ? { ...issue, dismissed: true } : issue,
+    )
+    rerender(
+      <IssueFeedList
+        topCommunity={feed(dismissedFirst)}
+        trending={emptyFeed}
+      />,
+    )
+
+    const views = vi
+      .mocked(trackEvent)
+      .mock.calls.filter(([name]) => name === EVENTS.CommunityIssues.ListViewed)
+    expect(views).toHaveLength(1)
+  })
+
+  it('offers no dismiss on an issue already made a priority', () => {
+    const topCommunity = {
+      issues: [
+        makeCard({
+          id: 'tc-1',
+          title: 'First Issue',
+          rank: 1,
+          prioritized: true,
+        }),
+      ],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(<IssueFeedList topCommunity={topCommunity} trending={emptyFeed} />)
+
+    expect(
+      screen.queryByRole('button', { name: /Dismiss/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('offers no dismiss in the dev preview', () => {
     const topCommunity = {
       issues: [makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 })],
