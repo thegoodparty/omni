@@ -222,14 +222,39 @@ export class ChatAttachmentsService extends createPrismaBase(
     }
   }
 
+  // Finalize can outlive its own row: the composer offers a remove button for
+  // an attachment that is still pending, and deleteAttachment accepts it in any
+  // state. So every write about an in-flight attachment is scoped to the status
+  // the caller already observed and tolerates zero rows matched. A blind
+  // update here instead throws P2025, which PrismaExceptionFilter reports as a
+  // 404 — replacing the rejection reason the user needs with "record not
+  // found".
   private async markFailed(
     attachmentId: string,
     failureReason: string,
+    from: ChatAttachmentStatus = ChatAttachmentStatus.pending,
   ): Promise<void> {
-    await this.client.chatAttachment.update({
-      where: { id: attachmentId },
+    await this.client.chatAttachment.updateMany({
+      where: { id: attachmentId, status: from },
       data: { status: ChatAttachmentStatus.failed, failureReason },
     })
+  }
+
+  // Returns null when the row was removed, or another finalize already moved it
+  // on, between the pending check and this write.
+  private async markReady(
+    attachmentId: string,
+    data: { sizeBytes: number; pageCount?: number | null; readyAt: Date },
+  ): Promise<ChatAttachmentDTO | null> {
+    const { count } = await this.client.chatAttachment.updateMany({
+      where: { id: attachmentId, status: ChatAttachmentStatus.pending },
+      data: { status: ChatAttachmentStatus.ready, ...data },
+    })
+    if (count === 0) return null
+    const row = await this.client.chatAttachment.findUnique({
+      where: { id: attachmentId },
+    })
+    return row ? this.rowToDto(row) : null
   }
 
   private rowToDto(row: {
@@ -685,31 +710,26 @@ export class ChatAttachmentsService extends createPrismaBase(
         await this.markFailed(attachment.id, 'too_many_pages')
         throw new BadRequestException('too_many_pages')
       }
-      const row = await this.client.chatAttachment.update({
-        where: { id: attachment.id },
-        data: {
-          status: ChatAttachmentStatus.ready,
-          sizeBytes: actualSizeBytes,
-          pageCount: pages,
-          readyAt: new Date(),
-        },
+      const row = await this.markReady(attachment.id, {
+        sizeBytes: actualSizeBytes,
+        pageCount: pages,
+        readyAt: new Date(),
       })
-      return this.rowToDto(row)
+      // The row was removed or claimed while its pages were being counted.
+      if (!row) throw new BadRequestException('attachment_already_processed')
+      return row
     }
 
     if (
       attachment.mimeType === 'image/jpeg' ||
       attachment.mimeType === 'image/png'
     ) {
-      const row = await this.client.chatAttachment.update({
-        where: { id: attachment.id },
-        data: {
-          status: ChatAttachmentStatus.ready,
-          sizeBytes: actualSizeBytes,
-          readyAt: new Date(),
-        },
+      const row = await this.markReady(attachment.id, {
+        sizeBytes: actualSizeBytes,
+        readyAt: new Date(),
       })
-      return this.rowToDto(row)
+      if (!row) throw new BadRequestException('attachment_already_processed')
+      return row
     }
 
     // Two finalizes can both pass the pending check above. Only the one
@@ -777,7 +797,11 @@ export class ChatAttachmentsService extends createPrismaBase(
         attachment.storageKey,
       )
       if (!bytes) {
-        await this.markFailed(attachmentId, 'object_missing')
+        await this.markFailed(
+          attachmentId,
+          'object_missing',
+          ChatAttachmentStatus.processing,
+        )
         return
       }
 
@@ -795,6 +819,7 @@ export class ChatAttachmentsService extends createPrismaBase(
             declared === null
               ? 'docx_invalid_zip_structure'
               : 'docx_decompression_limit_exceeded',
+            ChatAttachmentStatus.processing,
           )
           return
         }
