@@ -56,7 +56,12 @@ const assets = existsSync(assetsFile)
   : {}
 const bytes = (file) => readFileSync(path.join(screens, file))
 const hash = (file) => createHash('sha1').update(bytes(file)).digest('hex')
-const items = (o) => [...o.steps, ...o.states, ...o.affected]
+const items = (o) => [
+  ...o.steps,
+  ...(o.others ?? []),
+  ...o.states,
+  ...o.affected,
+]
 const shots = data.options.flatMap((o) =>
   items(o).flatMap((s) => [s.desktop, s.phone]),
 )
@@ -267,6 +272,17 @@ for (const o of data.options) {
   if (y) y += 420
   title(`${x}-flow`, named('the flow'), X0, y, width(o.steps))
   y = row(o.steps, y)
+  if (o.others?.length) {
+    y += 420
+    title(
+      `${x}-others`,
+      named('other screens in the flow'),
+      X0,
+      y,
+      width(o.others),
+    )
+    y = row(o.others, y)
+  }
   if (o.states.length) {
     y += 420
     title(
