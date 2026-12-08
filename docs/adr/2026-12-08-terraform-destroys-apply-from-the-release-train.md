@@ -34,6 +34,13 @@ consumer first:
 1. **Remove the consumer's use of it** in one PR, and merge.
 2. **Empty the producer** in the next, keeping its `backend "s3"` block.
 
+**The order is enforced in code, not just written down here.**
+`scripts/ci-check-consumed-root.sh` runs in `ci-apply-root.sh` before every
+destructive apply. It derives the reader set from the config itself — every root
+holding a `terraform_remote_state` block naming this root's backend key — and
+refuses the apply while any of them still does. A prose-only rule is what the
+2026-11-12 post-mortem found after it failed, so the rule has a mechanism.
+
 Removing the backend block along with the config is the one way to lose the
 resources silently: with no state there is nothing to diff, so terraform plans
 nothing and the objects are orphaned rather than deleted. `ci-check-root-coverage.sh`
@@ -50,16 +57,13 @@ is left forwarding to a target group whose function no longer exists, and
 `shared-infra`'s plan then fails on the missing output attribute — which blocks
 every later prod gp-ai release, not just the retired root's.
 
-That is the 2026-11-12 shape: a dependency dropped while its consumers are still
-live, with the only sequencing in prose. The prose is above, and the guards are
-the reverify pass and the convergence check, which is why step 1 has to actually
-land before step 2 is opened.
-
 **Prod is not planned at PR time.** `gp-ai.yml` plans dev roots only; prod roots
 are re-planned after their apply. So a prod destroy or replace is first visible
 in the apply log line, not in a PR comment. This decision accepts that rather
 than adding a prod plan job: the review for a prod teardown is the PR itself and
-the apply log beside it.
+the apply log beside it. The consumed-root check above is what makes that
+acceptable, because the one case where the log is too late is now refused
+before the apply instead of reported after it.
 
 ## Context
 

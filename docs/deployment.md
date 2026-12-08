@@ -343,7 +343,9 @@ TypeScript ones:
   `shared-infra`'s plan on the missing attribute, blocking every later prod
   gp-ai release. Remove the consumer's use, merge, then empty the producer —
   keeping its `backend "s3"` block, or there is no state to diff and the
-  resources are orphaned instead of deleted.
+  resources are orphaned instead of deleted. **The order is enforced, not just
+  documented:** `ci-check-consumed-root.sh` refuses a destructive apply while any
+  root still holds a `terraform_remote_state` block naming this root's key.
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
   release train's apply log, next to the apply that made it.

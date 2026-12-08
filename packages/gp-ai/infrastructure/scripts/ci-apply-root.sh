@@ -117,5 +117,19 @@ if [ "$destroys" != "0" ] || [ "$replaces" != "0" ]; then
   echo "::endgroup::"
 fi
 
+# THE ONE DESTRUCTIVE CASE THAT IS NOT SAFE UNATTENDED, checked in code rather
+# than left to a documented merge order. A root whose state another root reads
+# through `terraform_remote_state` cannot be emptied while that reader still
+# names it: the reader's next plan fails on the missing output attribute, which
+# is a hard failure and blocks every later release in the environment. See the
+# script for the long form. Exits non-zero only for that case, and only when
+# this plan is destructive, so ordinary teardowns and ordinary deploys are
+# untouched.
+#
+# Deliberately NOT printed into the plan JSON block above: this runs before the
+# apply and its verdict is a refusal, so it belongs on the job's error path.
+bash "$here/scripts/ci-check-consumed-root.sh" "$root" "$json" < /dev/null \
+  || fail "destructive plan for a root that other roots still read; refusing to apply"
+
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
 echo "$root: applied"
