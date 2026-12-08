@@ -199,6 +199,7 @@ export class PriorityFocusRatingService extends createPrismaBase(
           organizationSlug: office.organizationSlug,
           list: CommunityIssueList.top_community,
           archivedAt: null,
+          dismissedAt: null,
           firstWin: null,
         },
         orderBy: [

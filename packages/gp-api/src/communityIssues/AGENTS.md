@@ -81,7 +81,9 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   dismissed row, so a run that leaves it out cannot archive it and later
   recreate it as a new row. Both agent prompts tell the model to leave a
   `dismissed` issue out of its output and never recreate it, so it takes no
-  slot. The list and detail reads report
+  slot. Since a dismissed row stays live with its old rank, every reader of
+  the top list that is not this service filters `dismissedAt: null` too (the
+  Priorities onboarding options, focus cards and focus rating). The list and detail reads report
   it as `dismissed` and do not filter on it, because the top-issues agent
   reads the list through the same service: an issue missing from its view
   would come back as a new, undismissed row. The webapp filters instead, and
