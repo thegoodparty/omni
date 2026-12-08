@@ -3,7 +3,7 @@ title: Test mode runs only on non-prod deploys
 status: active
 decided_by: [tomer-tgp]
 date: 2026-12-08
-code: []
+code: ['#4360']
 scope:
   - packages/gp-api/src/testMode/**
   - packages/gp-webapp/app/dashboard/shared/testMode/**
