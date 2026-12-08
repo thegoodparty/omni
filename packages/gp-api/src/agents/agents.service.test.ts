@@ -878,7 +878,7 @@ describe('AgentsService', () => {
 
   it('records a failure whose error is cut through an emoji', async () => {
     const message = `${'x'.repeat(999)}\u{1F600} and more`
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error(message)
