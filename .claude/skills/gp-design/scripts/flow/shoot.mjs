@@ -938,6 +938,15 @@ if (!only) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
+  // Two keys can slug alike (foo_bar, foo-bar; a screen state-empty and a
+  // state empty): the frame id names the file design-canvas.mjs writes.
+  const used = new Set()
+  const uniq = (id) => {
+    let u = id
+    for (let n = 2; used.has(u); n++) u = `${id}-${n}`
+    used.add(u)
+    return u
+  }
   const title = text(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? 'Design')
   const one = /<main\b[^>]*\bdata-design="one"/.test(html)
   const brief = [
@@ -981,7 +990,7 @@ if (!only) {
       const p = await pair('screen', s.key)
       if (p)
         steps.push({
-          id: `${x}-${slug(s.key)}`,
+          id: uniq(`${x}-${slug(s.key)}`),
           title: `${i + 1}. ${s.label}`,
           ...p,
         })
@@ -993,14 +1002,14 @@ if (!only) {
     const onPath = new Set(meta.steps.map((s) => s.key))
     for (const key of (meta.screens ?? []).filter((k) => !onPath.has(k))) {
       const p = await pair('screen', key)
-      if (p) others.push({ id: `${x}-${slug(key)}`, title: key, ...p })
+      if (p) others.push({ id: uniq(`${x}-${slug(key)}`), title: key, ...p })
     }
     const states = []
     for (const s of meta.states) {
       const p = await pair('state', s.key)
       if (p)
         states.push({
-          id: `${x}-state-${slug(s.key)}`,
+          id: uniq(`${x}-state-${slug(s.key)}`),
           title: s.of ? `${s.label} (on ${label(s.of)})` : s.label,
           ...p,
         })
@@ -1010,7 +1019,7 @@ if (!only) {
       const p = await pair('affected', s.key)
       if (p)
         affected.push({
-          id: `${x}-affected-${slug(s.key)}`,
+          id: uniq(`${x}-affected-${slug(s.key)}`),
           title: `${s.label} (${s.where})`,
           ...p,
         })
