@@ -40,10 +40,7 @@ const operationAttributes = (attributes?: Attributes): Attributes => {
   if (typeof system === 'string') {
     return {
       'gen_ai.operation.name': 'chat',
-      'gen_ai.provider.name':
-        system === 'bedrock.anthropic.messages'
-          ? 'aws.bedrock'
-          : (system.split('.')[0] ?? system),
+      'gen_ai.provider.name': system.split('.')[0] ?? system,
     }
   }
   const provider = attributes?.['ai.model.provider']

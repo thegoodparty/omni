@@ -135,15 +135,22 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
       // it where the product reads it and never calls the model again.
-      const output =
-        run.artifact ??
-        (await withAgentRunSpan(
-          { runId: run.id, agent: run.agentName, shapeHash },
+      let output: Parameters<typeof definition.onArtifact>[0] = run.artifact
+      if (output === null) {
+        const agentModel = resolveAgentModel(definition.model)
+        output = await withAgentRunSpan(
+          {
+            runId: run.id,
+            agent: run.agentName,
+            shapeHash,
+            model: agentModel.modelId,
+            provider: agentModel.provider,
+          },
           async () => {
             const loopOutput = await this.runLoop(
               run,
               definition,
-              resolveAgentModel(definition.model),
+              agentModel,
               context,
               {
                 stopRequested: () =>
@@ -165,7 +172,8 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
             })
             return loopOutput
           },
-        ))
+        )
+      }
       timedOut.signal.throwIfAborted()
       await definition.onArtifact(output, { runId: run.id, input }, context)
       const completion = definition.completion?.(output, input)

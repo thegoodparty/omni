@@ -573,52 +573,21 @@ export = async () => {
   // not every bucket/queue in the account.
   const region = 'us-west-2'
   const accountId = '333022194791'
-  const bedrockInvokeActions = [
-    'bedrock:InvokeModel',
-    'bedrock:InvokeModelWithResponseStream',
-  ]
-  const bedrockInvocations =
-    environment !== 'prod'
-      ? [
-          {
-            Effect: 'Allow' as const,
-            Action: bedrockInvokeActions,
-            Resource: [
-              'arn:aws:bedrock:*::foundation-model/*',
-              `arn:aws:bedrock:*:${accountId}:application-inference-profile/*`,
-              `arn:aws:bedrock:*:${accountId}:inference-profile/*`,
-              `arn:aws:bedrock:*:${accountId}:custom-model-deployment/*`,
-              `arn:aws:bedrock:*:${accountId}:imported-model/*`,
-              `arn:aws:bedrock:*:${accountId}:provisioned-model/*`,
-              `arn:aws:bedrock:*:${accountId}:default-prompt-router/*`,
-              `arn:aws:bedrock:*:${accountId}:prompt-router/*`,
-              `arn:aws:bedrock:*:${accountId}:smart-router/*`,
-            ],
-          },
-        ]
-      : ['claude-sonnet-4-6', 'claude-sonnet-5-5', 'claude-opus-4-7'].flatMap(
-          (modelId) => {
-            const arn = `arn:aws:bedrock:${region}:${accountId}:inference-profile/us.anthropic.${modelId}`
-            return [
-              {
-                Effect: 'Allow' as const,
-                Action: bedrockInvokeActions,
-                Resource: [arn],
-              },
-              {
-                Effect: 'Allow' as const,
-                Action: bedrockInvokeActions,
-                Resource: ['us-east-1', 'us-east-2', region].map(
-                  (destination) =>
-                    `arn:aws:bedrock:${destination}::foundation-model/anthropic.${modelId}`,
-                ),
-                Condition: {
-                  StringEquals: { 'bedrock:InferenceProfileArn': arn },
-                },
-              },
-            ]
-          },
-        )
+  const bedrockInvocations = {
+    Effect: 'Allow' as const,
+    Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+    Resource: [
+      'arn:aws:bedrock:*::foundation-model/*',
+      `arn:aws:bedrock:*:${accountId}:application-inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:custom-model-deployment/*`,
+      `arn:aws:bedrock:*:${accountId}:imported-model/*`,
+      `arn:aws:bedrock:*:${accountId}:provisioned-model/*`,
+      `arn:aws:bedrock:*:${accountId}:default-prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:smart-router/*`,
+    ],
+  }
 
   // Previews send through the vendor mock and get no SES resources.
   const emailOutreach =
@@ -1173,7 +1142,7 @@ jwIDAQAB
           'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
         ],
       },
-      ...bedrockInvocations,
+      bedrockInvocations,
       ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0

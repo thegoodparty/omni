@@ -322,9 +322,24 @@ it.each(['stream', 'generate'] as const)(
     }
     if (mode === 'generate') {
       await withAgentRunSpan(
-        { runId: 'run-1', agent: 'case-scout', shapeHash: 'shape' },
+        {
+          runId: 'run-1',
+          agent: 'case-scout',
+          shapeHash: 'shape',
+          model: sonnet,
+          provider: 'bedrock',
+        },
         () => generateText({ ...options, experimental_telemetry: telemetry }),
       )
+      expect(
+        exporter
+          .getFinishedSpans()
+          .find((s) => s.name === 'invoke_agent case-scout')?.attributes,
+      ).toMatchObject({
+        'gen_ai.operation.name': 'invoke_agent',
+        'gen_ai.provider.name': 'bedrock',
+        'gen_ai.request.model': sonnet,
+      })
     } else {
       await expect(
         streamText({
@@ -348,7 +363,7 @@ it.each(['stream', 'generate'] as const)(
     expect(generations[0]?.attributes).toMatchObject({
       'agento11y.record': true,
       'gen_ai.system': 'bedrock.anthropic.messages',
-      'gen_ai.provider.name': 'aws.bedrock',
+      'gen_ai.provider.name': 'bedrock',
       'gen_ai.request.model': `us.anthropic.${sonnet}`,
       'gen_ai.response.model': sonnet,
       'gen_ai.usage.input_tokens': 70,

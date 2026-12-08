@@ -79,10 +79,7 @@ export const agentRunSpanProcessor: SpanProcessor = {
     ) {
       span.setAttributes({
         'gen_ai.operation.name': 'chat',
-        'gen_ai.provider.name':
-          system === 'bedrock.anthropic.messages'
-            ? 'aws.bedrock'
-            : (system.split('.')[0] ?? system),
+        'gen_ai.provider.name': system.split('.')[0] ?? system,
       })
     }
   },
@@ -117,13 +114,17 @@ const inSpan = async <T>(
 
 // The whole attempt, under one invoke_agent span tied to the run.
 export const withAgentRunSpan = <T>(
-  run: AgentRunIdentity,
+  run: AgentRunIdentity & { model: string; provider: string },
   fn: () => Promise<T>,
 ): Promise<T> =>
   withAgentRun(run, () =>
     inSpan(
       `invoke_agent ${run.agent}`,
-      { 'gen_ai.operation.name': 'invoke_agent' },
+      {
+        'gen_ai.operation.name': 'invoke_agent',
+        'gen_ai.provider.name': run.provider,
+        'gen_ai.request.model': run.model,
+      },
       fn,
     ),
   )

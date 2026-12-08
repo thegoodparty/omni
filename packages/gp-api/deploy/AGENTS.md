@@ -125,14 +125,11 @@ SES allows one active receipt rule set per account and region, so the prod stack
 
 ## Inference
 
-Dev and preview task roles share the same model-agnostic Bedrock invocation
-permissions. Preview roles also have `GpApiPreviewRoleBoundary`, owned by
-[Ops #650](https://github.com/thegoodparty/ops/pull/650). Dev and preview
-invocations can consume the account's shared Bedrock quota. Prod's task role
-can invoke only [gp-api's three Claude US system
-profiles](../src/llm/README.md#inference-transports) and their backing models
-when the corresponding `bedrock:InferenceProfileArn` is present. No stack
-creates profiles, looks them up at runtime, or injects a Bedrock token.
+Dev, preview, and prod task roles share the same model-agnostic, invoke-only
+Bedrock grant. Preview roles also have `GpApiPreviewRoleBoundary`, owned by
+[Ops #650](https://github.com/thegoodparty/ops/pull/650). All three can consume
+the account's shared Bedrock quota. No stack creates profiles, looks them up
+at runtime, or injects a Bedrock token.
 
 Before the cutover, verify account model entitlement, any required Anthropic
 [first-time use case](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
