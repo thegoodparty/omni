@@ -875,6 +875,7 @@ export class ChatStreamService {
     let streamError: Error | undefined
     let result: LlmStreamResult
     try {
+      // stability experiment arm A: no behavior change
       result = await this.llm.streamChatCompletion({
         messages: effectiveMessages,
         tools: args.tools,
