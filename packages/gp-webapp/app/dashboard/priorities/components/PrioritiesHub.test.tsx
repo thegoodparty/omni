@@ -56,6 +56,7 @@ const issue = (
 
 describe('PrioritiesHub', () => {
   beforeEach(() => {
+    vi.mocked(router.refresh).mockClear()
     vi.mocked(listPriorities).mockReturnValue(
       new Promise<Priority[]>(() => undefined),
     )
@@ -152,6 +153,7 @@ describe('PrioritiesHub', () => {
       EVENTS.CommunityIssues.IssueDismissed,
       { communityIssueId: 'i1', rank: 1, source: 'priorities' },
     )
+    expect(router.refresh).toHaveBeenCalled()
   })
 
   it('keeps the issue and says so when dismissing fails', async () => {

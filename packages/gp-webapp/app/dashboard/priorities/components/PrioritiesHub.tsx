@@ -174,6 +174,9 @@ const PrioritiesHub = ({
         rank: issue.rank,
         source: 'priorities',
       })
+      // Drops the router's cached copy of pages that still list the issue,
+      // such as this one restored by Back.
+      router.refresh()
     } catch {
       setError('Could not dismiss that issue. Please try again.')
     } finally {

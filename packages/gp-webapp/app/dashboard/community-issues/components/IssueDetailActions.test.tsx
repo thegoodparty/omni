@@ -58,6 +58,7 @@ const makeFeedDetail = (
 beforeEach(() => {
   vi.mocked(trackEvent).mockClear()
   router.push?.mockClear()
+  vi.mocked(router.refresh).mockClear()
   pollsFlag.enabled = false
 })
 
@@ -96,6 +97,7 @@ describe('IssueDetail actions', () => {
 
     expect(dismiss).toHaveBeenCalledOnce()
     expect(router.push).toHaveBeenCalledWith('/dashboard/community-issues')
+    expect(router.refresh).toHaveBeenCalled()
     expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
       EVENTS.CommunityIssues.IssueDismissed,
       { communityIssueId: 'issue-1', rank: 1, source: 'issue_detail' },

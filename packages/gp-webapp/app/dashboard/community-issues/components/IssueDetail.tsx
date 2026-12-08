@@ -107,6 +107,7 @@ const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
       source: 'issue_detail',
     })
     router.push('/dashboard/community-issues')
+    router.refresh()
   }
 
   const detail = issue.detail
