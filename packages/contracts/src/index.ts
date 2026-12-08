@@ -83,9 +83,6 @@ export {
   type WebsiteStatus,
   WEBSITE_STATUS_VALUES,
   WebsiteStatusSchema,
-  type ExperimentRunStatus,
-  EXPERIMENT_RUN_STATUS_VALUES,
-  ExperimentRunStatusSchema,
   type ArtifactReviewVerdict,
   ARTIFACT_REVIEW_VERDICT_VALUES,
   ArtifactReviewVerdictSchema,
@@ -886,6 +883,9 @@ export * from './recommendedLists'
 export * from './experiments'
 
 export {
+  type ExperimentRunStatus,
+  EXPERIMENT_RUN_STATUS_VALUES,
+  ExperimentRunStatusSchema,
   AgentRunCandidateSummarySchema,
   type AgentRunCandidateSummary,
   AgentRunListItemSchema,

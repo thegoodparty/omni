@@ -348,7 +348,8 @@ Details worth knowing:
   re-run the failed check, not force.
 - **Forward-only.** There is no manual rollback. A crash-on-boot image is reverted
   automatically by the ECS deployment circuit breaker; to move forward, land a fix
-  on `main` and let the next train promote it.
+  on `main` and let the next train promote it. Do not rerun a pre-native gp-api
+  release or target its SHA with the manual trigger, even in break glass.
 
 ## CI layout
 

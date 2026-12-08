@@ -3,7 +3,6 @@ import { isBefore, max, subDays } from 'date-fns'
 import {
   AgentRunStatus,
   ElectedOffice,
-  ExperimentRunStatus,
   OrdinanceConfidence,
   type PrismaClient,
 } from '../../generated/prisma'
@@ -320,7 +319,7 @@ export class OrdinanceDispatchService extends createPrismaBase(
     const recheckCutoff = subDays(now, LOW_CONFIDENCE_RECHECK_DAYS)
     const failedBackoffCutoff = subDays(now, FAILED_RETRY_BACKOFF_DAYS)
 
-    const [offices, records, nativeRuns, legacyRuns] = await Promise.all([
+    const [offices, records, nativeRuns, legacyCoverage] = await Promise.all([
       this.client.electedOffice.findMany({
         where: { onboardingCompletedAt: { not: null } },
         select: { organizationSlug: true },
@@ -335,40 +334,42 @@ export class OrdinanceDispatchService extends createPrismaBase(
         },
       }),
       agentRunsFor(this.client, { failedSince: failedBackoffCutoff }),
-      this.client.experimentRun.findMany({
+      this.client.organizationLegacyAgentCoverage.findMany({
         where: {
-          experimentType: FIND_EXISTING_ORDINANCES,
           OR: [
-            {
-              status: ExperimentRunStatus.COMPLETED,
-              updatedAt: { gte: staleCutoff },
-            },
-            {
-              status: ExperimentRunStatus.FAILED,
-              updatedAt: { gte: failedBackoffCutoff },
-            },
+            { ordinanceCompletedAt: { gte: staleCutoff } },
+            { ordinanceFailedAt: { gte: failedBackoffCutoff } },
           ],
         },
-        select: { organizationSlug: true, status: true, updatedAt: true },
+        select: {
+          organizationSlug: true,
+          ordinanceCompletedAt: true,
+          ordinanceFailedAt: true,
+        },
       }),
     ])
 
-    const runs: AgentRunForOrg[] = [
-      ...nativeRuns,
-      ...legacyRuns.map((run) => ({
-        organizationSlug: run.organizationSlug,
-        phase:
-          run.status === ExperimentRunStatus.COMPLETED
-            ? ('completed' as const)
-            : ('failed' as const),
-        updatedAt: run.updatedAt,
-      })),
-    ]
     const recordBySlug = new Map(records.map((r) => [r.organizationSlug, r]))
     const inFlightSlugs = new Set<string>()
     const recentlyFailedSlugs = new Set<string>()
     const lastCompletedBySlug = new Map<string, Date>()
-    for (const run of runs) {
+    for (const coverage of legacyCoverage) {
+      const { organizationSlug, ordinanceCompletedAt, ordinanceFailedAt } =
+        coverage
+      if (
+        ordinanceCompletedAt &&
+        !isBefore(ordinanceCompletedAt, staleCutoff)
+      ) {
+        lastCompletedBySlug.set(organizationSlug, ordinanceCompletedAt)
+      }
+      if (
+        ordinanceFailedAt &&
+        !isBefore(ordinanceFailedAt, failedBackoffCutoff)
+      ) {
+        recentlyFailedSlugs.add(organizationSlug)
+      }
+    }
+    for (const run of nativeRuns) {
       if (run.phase === 'in_flight') {
         inFlightSlugs.add(run.organizationSlug)
       } else if (run.phase === 'completed') {

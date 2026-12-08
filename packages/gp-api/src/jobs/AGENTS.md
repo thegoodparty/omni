@@ -527,6 +527,12 @@ Under `NODE_ENV=test` a retry starts at once (no delay, no backoff), so a
 job goes through every attempt to its dead letter in a few seconds.
 Production keeps the backoff. The per-test reset empties `pgboss.job`,
 dead letters included, so no job or dead letter reaches the next test.
+It also releases every job still running (`releaseRunningForTest`): the
+job's signal aborts and its worker is freed at once, as at the end of the
+shutdown grace. A job one test left hanging then cannot hold its queue's
+workers and time out the next test's `settle()`. The released handler's
+result settles nothing and it does not retry. A handler that ignores its
+signal keeps running in the background, so stop at `job.signal`.
 
 A test app's workers wake the way production's do, on NOTIFY when a job
 is sent, and otherwise poll only every 5 seconds. Polling every queue

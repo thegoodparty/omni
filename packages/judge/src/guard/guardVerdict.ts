@@ -1,6 +1,7 @@
 import type { ArmsSeen } from '../armVersion'
 import type { BaseChange } from './baseDrift'
 import {
+  failsCheck,
   mapGuardOutcome,
   worstOutcome,
   type GuardCheckResult,
@@ -19,6 +20,8 @@ export interface SuiteVerdictRow {
     candidate: number
     grader: number
     notRun: number
+    // How the grader's last try ended on each pair it could not grade.
+    graderLastTry?: Record<string, number>
   }
   // Present when the run stopped itself: which side failed, on which case, and
   // a fixed phrase per cause. Never a credential or a case input.
@@ -35,6 +38,9 @@ const LABEL_TO_OUTCOME: Readonly<Record<string, GuardOutcome>> = {
 
 export interface GuardVerdict extends GuardCheckResult {
   readonly outcome: GuardOutcome
+  // Suites whose own outcome fails the check. Read per suite, not from the
+  // headline, so a crash or a slow preview elsewhere cannot hide a WORSE.
+  readonly worseSuites: readonly string[]
 }
 
 // A commit comes from the candidate's own /v1/version, which the PR controls,
@@ -68,6 +74,17 @@ type NotJudgedBy = NonNullable<SuiteVerdictRow['notJudgedBy']>
 const times = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`
 
+// The AI SDK's finish reasons and the reporter's own words are lowercase
+// words; anything else is not echoed into the comment.
+const lastTry = (endings: Record<string, number> | undefined): string => {
+  const read = Object.entries(endings ?? {}).filter(
+    ([ending, count]) => /^[a-z][a-z -]*$/.test(ending) && count > 0,
+  )
+  return read.length
+    ? ` (last try: ${read.map(([ending, count]) => `${count} ${ending}`).join(', ')})`
+    : ''
+}
+
 // The guard's base is always dev and its candidate this PR's preview, so the
 // causes are named for what they are. A build that failed to answer is a
 // finding about that build; the judge failing to grade is not.
@@ -78,7 +95,7 @@ const causes = (by: NotJudgedBy): string[] =>
     by.base > 0 &&
       `dev (the base) failed to answer ${times(by.base, 'attempt')}`,
     by.grader > 0 &&
-      `the judge failed to grade ${times(by.grader, 'pair')} after retries`,
+      `the judge failed to grade ${times(by.grader, 'pair')} after retries${lastTry(by.graderLastTry)}`,
     by.notRun > 0 &&
       `${times(by.notRun, 'attempt')} never ran because the run stopped`,
   ].filter((cause): cause is string => cause !== false)
@@ -100,20 +117,8 @@ export const resolveGuardVerdict = (
   previewReady = true,
   baseChanges: ReadonlyMap<string, BaseChange> = new Map(),
 ): GuardVerdict => {
-  if (!previewReady) {
-    return {
-      outcome: 'preview not ready',
-      ...mapGuardOutcome('preview not ready'),
-    }
-  }
-  if (requested.length === 0) {
-    return { outcome: 'no_suite_reached', note: 'No suite ran.' }
-  }
-  if (rows === undefined || rows.length === 0) {
-    return { outcome: 'judge crashed', ...mapGuardOutcome('judge crashed') }
-  }
   const perSuite = requested.map((suite) => {
-    const row = rows.find((r) => r.suite === suite)
+    const row = rows?.find((r) => r.suite === suite)
     const change = baseChanges.get(suite)
     const read = (row && LABEL_TO_OUTCOME[row.label]) ?? 'judge crashed'
     const outcome: GuardOutcome =
@@ -146,8 +151,34 @@ export const resolveGuardVerdict = (
   // A stop is about the invocation, not the suite: a suite that finished WORSE
   // while another one could not judge still leaves the region the stopped suite
   // never reached uncompared, so the headline is CAN'T JUDGE rather than the
-  // regression it happened to find first.
-  const outcome = perSuite.some((s) => s.stopped)
+  // regression it happened to find first, and the check stays green.
+  const stopped = perSuite.some((s) => s.stopped)
+  const worseSuites = stopped
+    ? []
+    : perSuite.filter((s) => failsCheck(s.outcome)).map((s) => s.suite)
+  const failsNote =
+    worseSuites.length > 0
+      ? ` This check fails because ${worseSuites.map((s) => `\`${s}\``).join(', ')} ${worseSuites.length === 1 ? 'was' : 'were'} WORSE.`
+      : ''
+  if (!previewReady) {
+    const mapped = mapGuardOutcome('preview not ready')
+    return {
+      outcome: 'preview not ready',
+      worseSuites,
+      note: `${mapped.note}${failsNote}`,
+    }
+  }
+  if (requested.length === 0) {
+    return { outcome: 'no_suite_reached', worseSuites, note: 'No suite ran.' }
+  }
+  if (rows === undefined || rows.length === 0) {
+    return {
+      outcome: 'judge crashed',
+      worseSuites,
+      ...mapGuardOutcome('judge crashed'),
+    }
+  }
+  const outcome = stopped
     ? "CAN'T JUDGE"
     : worstOutcome(perSuite.map((s) => s.outcome))
   const mapped = mapGuardOutcome(outcome)
@@ -158,13 +189,21 @@ export const resolveGuardVerdict = (
       candidate: sum.candidate + (notJudgedBy?.candidate ?? 0),
       grader: sum.grader + (notJudgedBy?.grader ?? 0),
       notRun: sum.notRun + (notJudgedBy?.notRun ?? 0),
+      graderLastTry: Object.entries(notJudgedBy?.graderLastTry ?? {}).reduce(
+        (endings, [ending, count]) => ({
+          ...endings,
+          [ending]: (endings[ending] ?? 0) + count,
+        }),
+        sum.graderLastTry ?? {},
+      ),
     }),
-    { base: 0, candidate: 0, grader: 0, notRun: 0 },
+    { base: 0, candidate: 0, grader: 0, notRun: 0, graderLastTry: {} },
   )
   const why = outcome === "CAN'T JUDGE" ? causes(total) : []
   const headline = why.length ? `${mapped.note} ${sentence(why)}` : mapped.note
   return {
     outcome,
-    note: `${headline}\n\n${perSuite.map((s) => s.line).join('\n')}`,
+    worseSuites,
+    note: `${headline}${outcome === 'WORSE' ? '' : failsNote}\n\n${perSuite.map((s) => s.line).join('\n')}`,
   }
 }

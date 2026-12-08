@@ -6,7 +6,7 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AGENTS } from '@/agents/agents.registry'
 import { OrdinanceDataQuality, OrdinanceHostType } from '@/generated/prisma'
@@ -80,7 +80,7 @@ beforeEach(async () => {
     data: { slug: orgSlug, ownerId: service.user.id },
   })
   spies.push(
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: scriptedModel(),
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -183,7 +183,7 @@ describe('find_existing_ordinances on gp-api agents', () => {
       }),
     })
     spies.push(
-      vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
         model,
         modelId: 'claude-sonnet-4-6',
         provider: 'anthropic',

@@ -30,11 +30,11 @@ string keys. There is no per-key secret and no SSM parameter for app secrets.
 | `AI_SECRETS_PROD` / `AI_SECRETS_DEV` | gp-ai Terraform roots (Fargate + Lambda) | prod / dev           |
 | `LOCAL_DEV_ENV`                      | laptops, via `POST /v1/dev-env/bundle`   | dev only             |
 
-preview stacks share the `*_DEV` secrets — there is no preview secret. gp-api
-previews get every `GP_API_DEV` key except `OTEL_EXPORTER_OTLP_HEADERS`, so they
-send nothing to Grafana, and the case scout's Delegate webhook URL and signing
-secret, since a preview runs any open PR's code and never sends
-(`packages/gp-api/deploy/gp-api-secret-keys.ts`).
+Preview stacks share the `*_DEV` secrets. gp-api omits the Grafana token,
+Case Scout webhook credentials, and the Fireworks and Scale to Win keys from
+previews. Deployed gp-api calls Claude on Bedrock using the ECS task role, so
+its secret allowlist no longer injects the direct Anthropic key. Local and
+separate eval callers still manage their own keys.
 
 ### `LOCAL_DEV_ENV`
 

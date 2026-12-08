@@ -24,7 +24,6 @@ import {
 import {
   AgentRunStatus,
   Campaign,
-  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrCompliance,
@@ -35,7 +34,7 @@ import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { JobsService } from '@/jobs/jobs.service'
-import { findLaterFinishedComplianceRun } from '@/shared/util/complianceRuns.util'
+import { hasArchivedAgentRun } from '@/shared/util/archivedAgentRuns.util'
 import {
   getUserFullName,
   isInternalUser,
@@ -1043,16 +1042,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: retryRunId },
         select: { agentName: true, status: true },
       })
-      if (!run) {
-        const historical = await this.client.experimentRun.findUnique({
-          where: { runId: retryRunId },
-          select: { runId: true },
-        })
-        if (!historical) {
-          throw new NotFoundException(
-            `No agent run found with id ${retryRunId}`,
-          )
-        }
+      if (!run && !(await hasArchivedAgentRun(this.client, retryRunId))) {
+        throw new NotFoundException(`No agent run found with id ${retryRunId}`)
       }
       if (
         run?.agentName !== COMPLIANCE_SETUP_EXPERIMENT_TYPE ||
@@ -2644,6 +2635,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     if (!claimed) {
       const current = await this.model.findUnique({
         where: { id: tcrComplianceId },
+        select: {
+          agenticRunId: true,
+          kickoffSentAt: true,
+          agenticDispatchAttemptedAt: true,
+          legacyAgenticRun: {
+            select: { runId: true, runCreatedAt: true, completed: true },
+          },
+        },
       })
       if (!current?.agenticRunId) {
         if (
@@ -2675,35 +2674,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
         return null
       }
-      if (!existingRun) {
-        const historical = await this.client.experimentRun.findFirst({
-          where: {
-            runId: current.agenticRunId,
-            organizationSlug: scope.organizationSlug,
-            experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
-            OR: [
-              { params: { path: ['campaign_id'], equals: campaignId } },
-              { params: { path: ['campaignId'], equals: campaignId } },
-            ],
-          },
-          select: { status: true, createdAt: true },
-        })
-        if (
-          historical?.status === ExperimentRunStatus.COMPLETED ||
-          (historical &&
-            (await findLaterFinishedComplianceRun(
-              this.client,
-              scope.organizationSlug,
-              campaignId,
-              historical.createdAt,
-            )))
-        ) {
-          this.logger.info(
-            { tcrComplianceId, historicalRunId: current.agenticRunId },
-            '[TCR Compliance] Legacy run or its successor already completed',
-          )
-          return null
-        }
+      const historical = current.legacyAgenticRun
+      if (
+        !existingRun &&
+        historical?.runId === current.agenticRunId &&
+        (historical.completed ||
+          (await this.findLaterFinishedComplianceRun(
+            scope,
+            historical.runCreatedAt,
+          )))
+      ) {
+        this.logger.info(
+          { tcrComplianceId, historicalRunId: current.agenticRunId },
+          '[TCR Compliance] Legacy run or its successor already completed',
+        )
+        return null
       }
 
       // A successor can own the work without being linked from this filing.
@@ -2823,10 +2808,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
       }
       if (retry && 'historicalRun' in retry) {
-        const laterFinished = await findLaterFinishedComplianceRun(
-          this.client,
-          scope.organizationSlug,
-          scope.campaignId,
+        const laterFinished = await this.findLaterFinishedComplianceRun(
+          scope,
           retry.historicalRun.createdAt,
         )
         if (laterFinished) {
@@ -3142,6 +3125,36 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       select: { id: true },
     })
     return run?.id ?? null
+  }
+
+  private async findLaterFinishedComplianceRun(
+    {
+      organizationSlug,
+      campaignId,
+    }: { organizationSlug: string; campaignId: number },
+    createdAt: Date,
+  ): Promise<string | null> {
+    const [historical, native] = await Promise.all([
+      this.client.campaignLegacyComplianceCompletion.findUnique({
+        where: { campaignId, runCreatedAt: { gt: createdAt } },
+        select: { runId: true, runCreatedAt: true },
+      }),
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: AgentRunStatus.completed,
+          input: { path: ['campaignId'], equals: campaignId },
+          createdAt: { gt: createdAt },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true, createdAt: true },
+      }),
+    ])
+    return native &&
+      (!historical || isAfter(native.createdAt, historical.runCreatedAt))
+      ? native.id
+      : (historical?.runId ?? null)
   }
 
   // The newest run of this campaign. Used to tell "the pointer names a dead

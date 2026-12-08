@@ -1,5 +1,4 @@
 import { AgentMcpMarkerModule } from '@/authentication/agentMcpMarker'
-import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
 import { BriefingChatsModule } from '@/chats/briefing-chats/briefing-chats.module'
 import { McpModule } from '@/mcp/mcp.module'
 import { AdminModule } from '@/admin/admin.module'
@@ -125,7 +124,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     ElectionsModule,
     TopIssuesModule,
     AdminModule,
-    AgentExperimentsModule,
     McpModule,
     SharedModule,
     PaymentsModule,

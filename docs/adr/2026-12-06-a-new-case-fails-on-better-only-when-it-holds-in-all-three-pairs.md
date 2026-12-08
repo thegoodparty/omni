@@ -1,6 +1,6 @@
 ---
 title: A BETTER makes a new eval case flaky only when it holds in all three pairs
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-06
 code: ['#4304']
@@ -9,7 +9,7 @@ scope:
   - .github/workflows/judge-case-stability.yml
   - .github/scripts/judge-added-cases.ts
 supersedes: [2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md]
-superseded_by:
+superseded_by: 2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md
 ---
 
 # A BETTER makes a new eval case flaky only when it holds in all three pairs

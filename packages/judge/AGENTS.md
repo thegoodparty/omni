@@ -49,6 +49,7 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
 | `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
 | `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
+| `src/caseConsistencyCli.ts`       | How consistently each case's replies meet its pass rule, read from saved results files   |
 
 ## The grader
 
@@ -69,15 +70,27 @@ its first try, so a refused credential still stops the run. A try that returns
 a usable reading is final: the other order is never re-asked, and only the
 successful call's usage is counted.
 
+Each order keeps its `tries` and the answering call's `finishReason` and token
+usage, and the results file carries them, so a retry that recovered is visible.
+When every try fails, `GradingFailedError` carries each try's failure, finish
+reason and token counts (`failedTries`, also on the not-judged attempt), and its
+message lists them before the last error, because the report shortens it.
+
 `generateObject` from `ai` with a Zod schema — never a provider SDK — so
 `JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
 so `anthropic/claude-sonnet-5-5` needs `ANTHROPIC_API_KEY`; a prefix it does not
 know goes to the AI SDK's default provider, the gateway, which needs
-`AI_GATEWAY_API_KEY`.
+`AI_GATEWAY_API_KEY`. The call sets its own output cap,
+`GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum): thinking
+counts against it and cannot be turned off, and a provider whose model table
+lacks the id sends its own fallback instead (4,096 in `@ai-sdk/anthropic`
+3.0.86, which cut gradings off before they parsed).
 
 The verdict does not pool votes across cases. Both grading orders must
-identify the same criterion and direction, and the change must recur in at
-least two attempts on the same case. A suite is **WORSE** only when some case
+identify the same criterion and direction, and the change must recur on the
+same case: a regression in at least two attempts (`CONFIRMING_ATTEMPTS`), an
+improvement in all three first-pass attempts (`ATTEMPTS_PER_PASS`), since
+nothing re-checks one. A suite is **WORSE** only when some case
 also passes a re-check: a second pass of that case confirms a regression on the
 same criterion, at least 5 of the 6 attempts read it worse and none better
 (`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
@@ -86,7 +99,10 @@ WORSE. A re-check that could not run (the base or candidate changed or the base
 commit could not be read) does not count; one skipped for the cap does not
 invalidate the suite. A suite with any unjudged pair is **CAN'T JUDGE**, even if
 another case confirmed a regression. Otherwise, if nothing is WORSE, a confirmed
-improvement makes it **BETTER**. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
+improvement makes it **BETTER**. An improvement read in two of the three
+first-pass attempts is a **possible improvement** (`possibleImprovements` on the
+case tally and the suite verdict): listed, never BETTER. Pass 2 never counts
+toward an improvement. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
 other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
 holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
 run pairs, so the rule and its published false rate cannot drift apart.
@@ -187,7 +203,12 @@ finished WORSE.
 4. `grader`: the judge model's answer failed the grading schema or the call
    errored. `The grader failed 3 tries` means a retryable failure (unparseable,
    incomplete or rate limited) recurred on every try; any other error was not
-   retried. Rerun one case locally (`-t <case>`) with base and candidate both set
+   retried. After 3 failed tries the message lists each try's finish reason
+   and input/output tokens: `length` is an answer cut off at the output cap
+   (or, rarely, the context window), `content-filter` a refusal, `stop` a
+   finished answer that still failed the schema, and `rate limited` a try that
+   got no answer. The guard comment counts how the last try ended across the
+   pairs the judge failed to grade, with `other error` for one never retried. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations. Vitest's default
@@ -271,6 +292,22 @@ the full per-case results to
 `JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
 
+The check fails when any suite's own outcome is WORSE and on nothing else:
+`failsCheck` in `src/guard/resultMapping.ts`, applied per suite by
+`resolveGuardVerdict` (`worseSuites`), so a crash that outranks the WORSE in the
+headline cannot hide it. The verdict step writes it as `fails`, read by the
+job's last step after the comment. A stopped run fails nothing. CAN'T JUDGE,
+VOID, a crash and every other outcome stay green. When it fails,
+`guardVerdictCli.ts` appends `worseSteps` (`resultMapping.ts`) to the comment:
+save the evidence before pushing anything else (the `guard-results` artifact
+into a temp directory, or the job log when the upload failed). When a line of
+this PR's diff produces what the evidence quotes, fix the code, or, if the
+behavior change is intended, update or retire the case. When none does, do not
+edit or retire the case, do not add it to the noise list, and do not push to
+re-roll the guard; hand a person the suite, the case and the evidence. The check
+stays red until they decide. See
+[When the guard fails](../../docs/agent-evals.md#when-the-guard-fails).
+
 Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
 `JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
 guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
@@ -279,7 +316,7 @@ suite's per-attempt evidence and both grading orders' reasoning: the verdict
 table truncates evidence to 300 characters, and CI's `github-actions` reporter
 prints no attempt readings at all. `judge-eval.yml` uploads it as the
 `judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
-shadow run keeps the same evidence a requested run does. Read either with
+guard run keeps the same evidence a requested run does. Read either with
 `gh run download <run id> -n <artifact>`.
 
 `JUDGE_REPLIES_FILE` is the replies file: every attempt's whole output from
@@ -294,11 +331,11 @@ voter records `query_people_data` reads, and the artifacts are public.
 
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
 new case alone through `npm run eval`, run after run, until it settles:
-**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
-reported but, as on the guard, never fails the case, and so is a BETTER whose
-improvement held in only 2 of the 3 first-pass pairs), **flaky** (any counted
-WORSE, or a BETTER whose improvement held in all 3 first-pass pairs) or
-**unchecked**. `src/stability/stability.ts` holds the rule and the report;
+**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression or a
+possible improvement is reported but, as on the guard, never fails the case),
+**flaky** (any counted WORSE or BETTER) or **unchecked**.
+`src/stability/stabilityReplay.test.ts` replays the 151 counted runs of
+2026-12-03's Campaign Assistant rounds and holds each run's outcome. `src/stability/stability.ts` holds the rule and the report;
 `stabilityCli.ts` the loop, which between two different servers applies the
 guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
@@ -309,6 +346,19 @@ A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
 is audited without the arms' logs. The artifact is public and a reply can
 carry voter records, so CI never passes `--replies` and does not upload
 `run-NN.log`, which prints a failed case's reply excerpts. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+
+## Pass rule consistency
+
+`npm run eval:consistency -w packages/judge -- <results.json>...` reads saved
+results files (`guard-results.json`, a stability run's `run-NN.results.json`)
+and prints, per case, how often the assistant's replies met the case's
+`handledWhen` rule. It is the list of cases where the assistant itself always
+fails or is inconsistent, as opposed to the judge. Each grading order reads both
+replies of its pair, so a reply is the value both orders agree on (yes, partly,
+no), else mixed. Both arms are pooled only when they served the same commits
+(the stability check); otherwise (a guard run) only base, dev, counts, since
+pooling two builds would read a regression as an inconsistent assistant. It
+spends nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
 
 ## Tests
 

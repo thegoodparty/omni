@@ -1,0 +1,10 @@
+model OrdinanceCodeTocEntry {
+  ordinanceCodeRecordId String              @map("ordinance_code_record_id")
+  ordinanceCodeRecord   OrdinanceCodeRecord @relation(fields: [ordinanceCodeRecordId], references: [id], onDelete: Cascade)
+  ordinal               Int
+  title                 String
+  number                String?
+
+  @@id([ordinanceCodeRecordId, ordinal])
+  @@map("ordinance_code_toc_entry")
+}

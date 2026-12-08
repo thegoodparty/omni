@@ -134,12 +134,6 @@ export const StoredMeetingScheduleSchema = z
   .passthrough()
 export type StoredMeetingSchedule = z.infer<typeof StoredMeetingScheduleSchema>
 
-export const UsableStoredMeetingScheduleSchema =
-  StoredMeetingScheduleSchema.refine(
-    (schedule) =>
-      schedule.status === 'not_found' || isUsableFoundSchedule(schedule),
-  )
-
 // The artifact's readers take the generated contract's shape, whose `sources`
 // is a 1-to-20 tuple. The schema above has already held the output to the same
 // bounds, so this is where the two spellings meet and nowhere else. A stored

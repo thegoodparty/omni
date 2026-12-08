@@ -42,8 +42,8 @@ import {
 type ParsedBriefing = z.infer<typeof BriefingSchema>
 
 // Sensitive scope: query_people_data can read constituent records and its
-// rows flow back into the model context, so this scope runs Anthropic-only. The
-// registry fails closed if any of these is not claude-routed.
+// rows flow back into the model context, so this scope runs only supported Claude models. The
+// registry fails closed if an unsupported model is configured.
 export const BRIEFING_CHAT_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',

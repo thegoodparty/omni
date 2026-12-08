@@ -4,19 +4,20 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
-import {
-  AgentRunStatus,
-  ExperimentRun,
-  ExperimentRunStatus,
-  Prisma,
-} from '../../../generated/prisma'
+import { AgentRunStatus, Prisma } from '@/generated/prisma'
+import { PrismaService } from '@/prisma/prisma.service'
+import { PinoLogger } from 'nestjs-pino'
 import {
   AgentRunCandidateSummary,
   AgentRunListItem,
   AgentRunsListQuery,
   PaginatedList,
 } from '@goodparty_org/contracts'
-import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import {
+  archivedRunColumns,
+  findArchivedAgentRun,
+  type StaffAgentRun,
+} from '@/shared/util/archivedAgentRuns.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { isJsonObject } from '@/shared/util/objects.util'
 import {
@@ -27,7 +28,7 @@ import {
   COMPLIANCE_SETUP_AGENT,
   agentStatusesFor,
   findComplianceRun,
-  toExperimentRun,
+  toStaffAgentRun,
 } from '@/shared/util/complianceRuns.util'
 
 const parseArtifact = (raw: string): Record<string, unknown> =>
@@ -54,7 +55,7 @@ const deriveCandidate = (params: unknown): AgentRunCandidateSummary | null => {
   }
 }
 
-const toListItem = (run: ExperimentRun): AgentRunListItem => ({
+const toListItem = (run: StaffAgentRun): AgentRunListItem => ({
   runId: run.runId,
   experimentType: run.experimentType,
   status: run.status,
@@ -88,14 +89,14 @@ const transcriptOf = (messages: { role: string; parts: unknown }[]): string =>
     .join('\n\n')
 
 @Injectable()
-export class AdminAgentRunsService extends createPrismaBase(
-  MODELS.ExperimentRun,
-) {
+export class AdminAgentRunsService {
   constructor(
+    private readonly client: PrismaService,
     private readonly s3: S3Service,
     private readonly moduleRef: ModuleRef,
+    private readonly logger: PinoLogger,
   ) {
-    super()
+    this.logger.setContext(AdminAgentRunsService.name)
   }
 
   async list({
@@ -107,24 +108,28 @@ export class AdminAgentRunsService extends createPrismaBase(
     createdAfter,
     createdBefore,
   }: AgentRunsListQuery): Promise<PaginatedList<AgentRunListItem>> {
-    const where: Prisma.ExperimentRunWhereInput = {
-      ...(experimentType ? { experimentType } : {}),
-      ...(status ? { status } : {}),
-      ...(organizationSlug ? { organizationSlug } : {}),
-      ...(createdAfter || createdBefore
-        ? {
-            createdAt: {
-              ...(createdAfter ? { gte: createdAfter } : {}),
-              ...(createdBefore ? { lte: createdBefore } : {}),
-            },
-          }
-        : {}),
-    }
+    const filters = [
+      ...(experimentType
+        ? [Prisma.sql`experiment_type = ${experimentType}`]
+        : []),
+      ...(status ? [Prisma.sql`status = ${status}`] : []),
+      ...(organizationSlug
+        ? [Prisma.sql`organization_slug = ${organizationSlug}`]
+        : []),
+      ...(createdAfter
+        ? [Prisma.sql`created_at >= ${createdAfter.toISOString()}::timestamp`]
+        : []),
+      ...(createdBefore
+        ? [Prisma.sql`created_at <= ${createdBefore.toISOString()}::timestamp`]
+        : []),
+    ]
+    const where = filters.length
+      ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}`
+      : Prisma.empty
 
-    // compliance_setup runs written since the migration live on `agent_run`,
-    // every other run and all of compliance_setup's earlier history on
-    // `experiment_run`. Both tables are read over the same window so the merged
-    // page keeps its offset.
+    // The staff list merges native compliance runs with the private archive.
+    // Both tables are read over the same window so the merged page keeps its
+    // offset; other type filters keep their archive-only behavior.
     const includeGpApiRuns =
       !experimentType || experimentType === COMPLIANCE_SETUP_AGENT
     const window = offset + limit
@@ -142,15 +147,17 @@ export class AdminAgentRunsService extends createPrismaBase(
         : {}),
     }
 
-    const [runs, total, agentRuns, agentTotal] = await Promise.all([
-      this.model.findMany({
-        where,
-        orderBy: { createdAt: Prisma.SortOrder.desc },
-        ...(includeGpApiRuns
-          ? { take: window }
-          : { skip: offset, take: limit }),
-      }),
-      this.model.count({ where }),
+    const [runs, counts, agentRuns, agentTotal] = await Promise.all([
+      this.client.$queryRaw<StaffAgentRun[]>`
+        SELECT ${archivedRunColumns}
+        FROM staff_agent_history.archived_run ${where}
+        ORDER BY created_at DESC
+        LIMIT ${includeGpApiRuns ? window : limit}
+        OFFSET ${includeGpApiRuns ? 0 : offset}
+      `,
+      this.client.$queryRaw<{ total: bigint }[]>`
+        SELECT count(*) AS total FROM staff_agent_history.archived_run ${where}
+      `,
       includeGpApiRuns
         ? this.client.agentRun.findMany({
             where: agentRunWhere,
@@ -163,7 +170,7 @@ export class AdminAgentRunsService extends createPrismaBase(
         : 0,
     ])
 
-    const merged = [...runs, ...agentRuns.map(toExperimentRun)].toSorted(
+    const merged = [...runs, ...agentRuns.map(toStaffAgentRun)].toSorted(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     )
 
@@ -171,17 +178,21 @@ export class AdminAgentRunsService extends createPrismaBase(
       data: (includeGpApiRuns ? merged.slice(offset, window) : runs).map(
         toListItem,
       ),
-      meta: { total: total + agentTotal, offset, limit },
+      meta: {
+        total: Number(counts[0]?.total ?? 0n) + agentTotal,
+        offset,
+        limit,
+      },
     }
   }
 
-  async retry(runId: string): Promise<ExperimentRun> {
+  async retry(runId: string): Promise<StaffAgentRun> {
     const native = await this.client.agentRun.findUnique({
       where: { id: runId },
     })
     const historical = native
       ? null
-      : await this.model.findUnique({ where: { runId } })
+      : await findArchivedAgentRun(this.client, runId)
     if (!native && !historical) {
       throw new NotFoundException(`no agent run found with id "${runId}"`)
     }
@@ -189,7 +200,7 @@ export class AdminAgentRunsService extends createPrismaBase(
       ? native.agentName === COMPLIANCE_SETUP_AGENT &&
         native.status === AgentRunStatus.failed
       : historical?.experimentType === COMPLIANCE_SETUP_AGENT &&
-        historical.status === ExperimentRunStatus.FAILED
+        historical.status === 'FAILED'
     if (!retryable) {
       throw new ConflictException('Only failed compliance runs can be retried.')
     }
@@ -225,7 +236,7 @@ export class AdminAgentRunsService extends createPrismaBase(
       campaignId,
       historical ? { historicalRun: historical } : { runId },
     )
-    return toExperimentRun(
+    return toStaffAgentRun(
       await this.client.agentRun.findUniqueOrThrow({
         where: { id: queued.runId },
       }),
@@ -233,7 +244,7 @@ export class AdminAgentRunsService extends createPrismaBase(
   }
 
   async detail(runId: string): Promise<{
-    run: ExperimentRun
+    run: StaffAgentRun
     artifact: Record<string, unknown> | null
     conversationLog: string | null
   }> {
@@ -249,7 +260,7 @@ export class AdminAgentRunsService extends createPrismaBase(
         select: { role: true, parts: true },
       })
       return {
-        run: toExperimentRun(found.run),
+        run: toStaffAgentRun(found.run),
         artifact: isJsonObject(found.run.artifact) ? found.run.artifact : null,
         conversationLog: transcriptOf(messages),
       }

@@ -84,8 +84,8 @@ import { buildPriorityFlowSystemPrompt } from './priorityFlow.prompt'
 import { voterFilterBaseSchema } from '@/shared/schemas/voterFilterBase.schema'
 
 // Sensitive scope: the priority, its status, constituent counts and past
-// outreach all flow into the model context, so it runs Anthropic-only. The
-// registry fails closed if any of these is not claude-routed.
+// outreach all flow into the model context, so it runs only supported Claude models. The
+// registry fails closed if an unsupported model is configured.
 export const PRIORITY_FLOW_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',

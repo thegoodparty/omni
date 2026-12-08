@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { AgentMessageRole, AgentRunStatus, Prisma } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
-import { AgentModels } from './agentModels'
+import * as agentModels from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
@@ -133,7 +133,7 @@ const scriptedModel = (
       }
     },
   })
-  vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+  vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
     model,
     modelId: 'claude-sonnet-4-6',
     provider: 'anthropic',
@@ -471,6 +471,50 @@ describe('AgentsService', () => {
     }
   })
 
+  it('stores a tool result carrying a NUL and a lone surrogate', async () => {
+    const snippet = 'Agenda\u0000item 4 \ud83d of 9'
+    AGENTS.unstorableTextTest = {
+      ...testAgent,
+      tools: {
+        webSearch: {
+          description: 'Search the web.',
+          input: z.object({}),
+          execute: async () => ({ ok: true, results: [{ snippet }] }),
+        },
+      },
+    }
+    try {
+      scriptedModel({ tool: { name: 'webSearch', input: {} } })
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('unstorableTextTest', await seedOrg('agents-unstorable-text'))
+      await service.jobs.settle()
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.completed })
+      const persisted = await service.prisma.agentMessage.findFirstOrThrow({
+        where: { agentRunId: runId, index: 2 },
+      })
+      expect(persisted.parts).toMatchObject([
+        {
+          type: 'tool-result',
+          toolName: 'webSearch',
+          output: {
+            type: 'json',
+            value: {
+              ok: true,
+              results: [{ snippet: 'Agenda\uFFFDitem 4 \uFFFD of 9' }],
+            },
+          },
+        },
+      ])
+    } finally {
+      delete AGENTS.unstorableTextTest
+    }
+  })
+
   it('resumes a run whose saved messages end on an assistant reply with a nudge, not a prefill', async () => {
     let textReplies = 0
     const lastRoles: string[] = []
@@ -521,7 +565,7 @@ describe('AgentsService', () => {
         }
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -674,7 +718,7 @@ describe('AgentsService', () => {
         },
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('no model call expected')
@@ -799,7 +843,7 @@ describe('AgentsService', () => {
   })
 
   it('fails the run on its last attempt with the error', async () => {
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
@@ -832,11 +876,36 @@ describe('AgentsService', () => {
     expect(artifacts).toEqual([])
   })
 
+  it('records a failure whose error is cut through an emoji', async () => {
+    const message = `${'x'.repeat(999)}\u{1F600} and more`
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model: new MockLanguageModelV3({
+        doStream: async () => {
+          throw new Error(message)
+        },
+      }),
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('testAgent', await seedOrg('agents-fail-cut'))
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(
+      await service.prisma.agentRun.findUniqueOrThrow({ where: { id: runId } }),
+    ).toMatchObject({
+      status: AgentRunStatus.failed,
+      error: `${'x'.repeat(999)}\uFFFD`,
+    })
+  })
+
   // A link whose product chains off its completion needs this: without it a
   // failed run leaves the next one waiting on a run that never lands.
   it('calls the definition onFailure hook with the error, once', async () => {
     failures = []
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
@@ -872,7 +941,7 @@ describe('AgentsService', () => {
       },
     })
     AGENTS.testThrowingFailure = throwing
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')

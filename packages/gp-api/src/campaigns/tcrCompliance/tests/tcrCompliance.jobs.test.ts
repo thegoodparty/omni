@@ -1,4 +1,5 @@
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
+import type { TenDlcStatusSnapshot } from '@goodparty_org/contracts'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -23,7 +24,7 @@ import {
   type MockInstance,
 } from 'vitest'
 import { useTestService } from '@/test-service'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import {
@@ -33,6 +34,7 @@ import {
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import * as sleepUtil from '@/shared/util/sleep.util'
 import { PeerlyCvVerificationStatus } from '@/vendors/peerly/peerly.types'
 import { PEERLY_USECASE } from '@/vendors/peerly/services/peerly.const'
@@ -43,7 +45,6 @@ import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { WebsitesService } from '@/websites/services/websites.service'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrComplianceStatus,
@@ -609,33 +610,65 @@ describe('agenticComplianceKickoff', () => {
     },
   )
 
-  it.each([ExperimentRunStatus.COMPLETED, ExperimentRunStatus.FAILED])(
-    'does not replay paid work when a %s legacy pointer has a completed outcome',
-    async (status) => {
+  it.each([
+    {
+      scenario: 'a matching completed filing stamp',
+      completed: true,
+      later: false,
+      stale: false,
+      blocked: true,
+    },
+    {
+      scenario: 'a later campaign completion after a failed predecessor',
+      completed: false,
+      later: true,
+      stale: false,
+      blocked: true,
+    },
+    {
+      scenario: 'a stale filing stamp after relinking',
+      completed: true,
+      later: true,
+      stale: true,
+      blocked: false,
+    },
+    {
+      scenario: 'a completion tied with the failed predecessor',
+      completed: false,
+      later: false,
+      stale: false,
+      blocked: false,
+    },
+  ])(
+    'checks bounded compliance evidence: $scenario',
+    async ({ completed, later, stale, blocked }) => {
       const campaign = await seedCampaign({}, service.user)
       const now = new Date()
-      const run = {
-        organizationSlug: campaign.organizationSlug,
-        experimentType: 'compliance_setup',
-        params: { campaign_id: campaign.id },
-      }
-      const historical = await service.prisma.experimentRun.create({
-        data: { ...run, status, createdAt: subMinutes(now, 30) },
-      })
-      if (status === ExperimentRunStatus.FAILED) {
-        await service.prisma.experimentRun.create({
-          data: {
-            ...run,
-            status: ExperimentRunStatus.COMPLETED,
-            createdAt: subMinutes(now, 20),
-          },
-        })
-      }
+      const runId = 'historical-predecessor'
+      const runCreatedAt = subMinutes(now, 30)
       const record = await seedRecord(campaign.id, {
         createdAt: subMinutes(now, 45),
         kickoffSentAt: subMinutes(now, 40),
-        agenticRunId: historical.runId,
+        agenticRunId: runId,
       })
+      await service.prisma.tcrComplianceLegacyAgenticRun.create({
+        data: {
+          filingId: record.id,
+          runId: stale ? 'old-predecessor' : runId,
+          runCreatedAt,
+          completed,
+        },
+      })
+      await service.prisma.campaignLegacyComplianceCompletion.create({
+        data: {
+          campaignId: campaign.id,
+          runId: 'preserved-completion',
+          runCreatedAt: later ? subMinutes(now, 20) : runCreatedAt,
+        },
+      })
+      const execute = vi
+        .spyOn(service.app.get(AgentsService), 'execute')
+        .mockResolvedValue(undefined)
       await service.app.get(JobsService).send(
         'agenticComplianceKickoff',
         {
@@ -648,13 +681,19 @@ describe('agenticComplianceKickoff', () => {
 
       await service.jobs.settle()
 
-      expect(dispatchRun).not.toHaveBeenCalled()
-      expect(await service.prisma.agentRun.count()).toBe(0)
-      expect(await recordOf(record.id)).toMatchObject({
-        agenticRunId: historical.runId,
-        agenticDispatchAttemptedAt: null,
-        kickoffSentAt: record.kickoffSentAt,
-      })
+      expect(dispatchRun).toHaveBeenCalledTimes(blocked ? 0 : 1)
+      expect(execute).toHaveBeenCalledTimes(blocked ? 0 : 1)
+      execute.mockRestore()
+      const after = await recordOf(record.id)
+      if (blocked) {
+        expect(await service.prisma.agentRun.count()).toBe(0)
+        expect(after.agenticRunId).toBe(runId)
+        expect(after.agenticDispatchAttemptedAt).toBeNull()
+      } else {
+        const native = await service.prisma.agentRun.findFirstOrThrow()
+        expect(after.agenticRunId).toBe(native.id)
+      }
+      expect(after.kickoffSentAt).toEqual(record.kickoffSentAt)
     },
   )
 
@@ -663,20 +702,18 @@ describe('agenticComplianceKickoff', () => {
     async (failure) => {
       const campaign = await seedCampaign({}, service.user)
       const now = new Date()
-      const historical = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: campaign.organizationSlug,
-          experimentType: 'compliance_setup',
-          params: { campaign_id: campaign.id },
-          status: ExperimentRunStatus.FAILED,
-          createdAt: subMinutes(now, 30),
-        },
-      })
+      const historical = {
+        runId: 'historical-predecessor',
+        runCreatedAt: subMinutes(now, 30),
+      }
       const kickoffSentAt = subMinutes(now, 40)
       const record = await seedRecord(campaign.id, {
         createdAt: subMinutes(kickoffSentAt, 1),
         kickoffSentAt,
         agenticRunId: historical.runId,
+      })
+      await service.prisma.tcrComplianceLegacyAgenticRun.create({
+        data: { filingId: record.id, ...historical, completed: false },
       })
       const compliance = service.app.get(CampaignTcrComplianceService)
       const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
@@ -911,7 +948,7 @@ describe('the compliance agent worker', () => {
       const record = await seedRecord(campaign.id, {
         kickoffSentAt: new Date(),
       })
-      const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
+      const model = vi.spyOn(agentModels, 'resolveAgentModel')
       try {
         const { runId } = await queueOwnedRun(
           campaign.id,
@@ -991,7 +1028,7 @@ describe('the compliance agent worker', () => {
         },
       })
       const resolveModel = vi
-        .spyOn(service.app.get(AgentModels), 'resolve')
+        .spyOn(agentModels, 'resolveAgentModel')
         .mockReturnValue({
           model,
           modelId: 'claude-sonnet-4-6',
@@ -1097,6 +1134,94 @@ describe('nightly10DlcReport and peerlyVendorEscalation', () => {
     await service.jobs.runSchedule('nightly10DlcReport')
 
     expect(channelsPosted()).toEqual([SlackChannel.bot10DlcCompliance])
+  })
+
+  it('keeps the archived ID and status on the staff snapshot and Slack report', async () => {
+    vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'prod')
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'gp-admin' })
+    const archivedCampaign = await seedCampaign()
+    const archived = await seedArchivedAgentRun(
+      service.prisma,
+      archivedCampaign.organizationSlug,
+      {
+        status: 'FAILED',
+      },
+    )
+    const nativeCampaign = await seedCampaign()
+    const native = await seedArchivedAgentRun(
+      service.prisma,
+      nativeCampaign.organizationSlug,
+      {
+        status: 'FAILED',
+      },
+    )
+    await service.prisma.agentRun.create({
+      data: {
+        id: native.runId,
+        organizationSlug: nativeCampaign.organizationSlug,
+        agentName: 'compliance_setup',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        input: {},
+        shapeHash: 'fixture',
+      },
+    })
+    const missingCampaign = await seedCampaign()
+    const noRunCampaign = await seedCampaign()
+    const cases = [
+      {
+        campaignId: archivedCampaign.id,
+        agenticRunId: archived.runId,
+        runStatus: 'FAILED',
+      },
+      {
+        campaignId: nativeCampaign.id,
+        agenticRunId: native.runId,
+        runStatus: 'COMPLETED',
+      },
+      {
+        campaignId: missingCampaign.id,
+        agenticRunId: 'missing-run',
+        runStatus: 'unknown',
+      },
+      { campaignId: noRunCampaign.id, agenticRunId: null, runStatus: null },
+    ]
+    for (const { campaignId, agenticRunId } of cases) {
+      await seedRecord(campaignId, {
+        status: TcrComplianceStatus.submitted,
+        kickoffSentAt: subDays(new Date(), 2),
+        agenticRunId,
+      })
+    }
+
+    const response = await service.client.get<TenDlcStatusSnapshot>(
+      '/v1/campaigns/tcr-compliance/admin/status-snapshot',
+      { headers: { Authorization: 'Bearer mt_test' } },
+    )
+    expect(response.status).toBe(HttpStatus.OK)
+    const stuck = response.data.buckets.find(
+      ({ key }) => key === 'stuckSubmission',
+    )
+    expect(stuck?.entries).toHaveLength(cases.length)
+    for (const expected of cases) {
+      expect(
+        stuck?.entries.find(
+          ({ campaignId }) => campaignId === expected.campaignId,
+        ),
+      ).toMatchObject(expected)
+    }
+
+    await service.jobs.runSchedule('nightly10DlcReport')
+
+    const slack = JSON.stringify(message.mock.calls)
+    for (const { agenticRunId, runStatus } of cases) {
+      expect(slack).toContain(
+        agenticRunId ? `\`${agenticRunId}\` (${runStatus})` : 'run none',
+      )
+    }
   })
 
   it('retries a failed report post until it dead-letters', async () => {
