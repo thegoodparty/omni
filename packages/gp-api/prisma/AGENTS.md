@@ -69,6 +69,11 @@ psql -X -v ON_ERROR_STOP=1 \
 
 Each file opens its own transaction and ends in `ROLLBACK`.
 
+`src/prisma/legacy-run-protected-owner.test.ts` runs in gp-api's Vitest suite.
+It seeds a disposable clone and executes the detachment migration's actual
+backfill `INSERT`, checking the exact run IDs and organizations projected from
+both strategy columns and all four race-opponent tables.
+
 The detachment migration acquires its table locks before DDL. The `organization`
 lock blocks writers and row-locking reads, but allows ordinary `SELECT`s. If a
 `NOWAIT` lock fails, it releases the whole batch and backs off 100 ms before
