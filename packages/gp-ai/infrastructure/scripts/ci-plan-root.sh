@@ -102,8 +102,10 @@ code=$?
 echo "$code" >"$plan_dir/$slug.code"
 
 # Count deletions and replacements so the PR comment can flag them. `apply`
-# prints its plan too, but the PR comment is where a reviewer sees it before the
-# merge rather than after.
+# prints its plan too, and for PROD that log line is the only place a destroy or
+# replace is visible before it happens: this job plans dev roots only, and a
+# prod root is re-planned after its apply, not before. Do not describe this
+# comment as the pre-merge review of a prod change — it is not one.
 #
 # A pure delete is actions == ["delete"]. A REPLACE is ["delete","create"] (or
 # ["create","delete"] for create_before_destroy), which is destructive in its own
