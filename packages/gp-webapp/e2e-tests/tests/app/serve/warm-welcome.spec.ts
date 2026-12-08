@@ -129,6 +129,29 @@ test.afterEach(async ({ page }, testInfo) => {
 
 // Yes to everything: every screen in order, to Done and the dashboard.
 // `onScreen` runs once a screen (or a state inside one) is fully on show.
+// One click inside the invite, on the blank line between its two paragraphs,
+// starts editing. Only the letters used to take the click, so a click there
+// did nothing and the next one, on a word, worked.
+const startEditingFromBlankLine = async (page: Page): Promise<void> => {
+  const bubble = page.locator('.ww .bubble')
+  const position = await bubble.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const lines = [...(element.querySelector('.chunk')?.getClientRects() ?? [])]
+    const blank = lines.find((line) => line.width === 0) ?? lines[0]
+    return {
+      x: box.width / 2,
+      y: blank ? blank.top + blank.height / 2 - box.top : box.height / 2,
+    }
+  })
+  await bubble.click({ position })
+  await expect(dockButton(page, 'Done editing')).toBeVisible()
+  await expect(
+    page.getByRole('textbox', {
+      name: 'The part of the invitation you can change',
+    }),
+  ).toBeFocused()
+}
+
 const yesToEverything = async (
   page: Page,
   { meetingDay, openedAt }: WelcomeWinner,
@@ -171,6 +194,8 @@ const yesToEverything = async (
     }),
   ).toBeVisible()
   await onScreen('invite')
+  await startEditingFromBlankLine(page)
+  await pressDock(page, 'Done editing')
   await pressDock(page, 'Pick a day')
 
   await expect(

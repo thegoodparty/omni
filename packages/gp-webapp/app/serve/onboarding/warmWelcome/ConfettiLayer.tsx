@@ -31,10 +31,13 @@ export const useConfetti = (): ConfettiControls => useContext(ConfettiContext)
 // celebration is left out and everything it surrounds stays.
 export const ConfettiLayer = ({
   floorRef,
+  leaving = false,
   children,
 }: {
   // Pieces land on this element's top edge.
   floorRef: RefObject<HTMLElement | null>
+  // The flow is closing: the canvas fades out with the stage under it.
+  leaving?: boolean
   children: ReactNode
 }): React.JSX.Element => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -84,6 +87,12 @@ export const ConfettiLayer = ({
   }, [floorRef])
 
   useEffect(() => () => confettiRef.current?.destroy(), [])
+
+  // The confetti script adds and removes its own class on the canvas, so
+  // this one is set beside it and not through className.
+  useEffect(() => {
+    canvasRef.current?.classList.toggle('leave', leaving)
+  }, [leaving])
 
   return (
     <ConfettiContext.Provider value={controls}>

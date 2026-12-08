@@ -1027,6 +1027,38 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['the bubble itself, beside or between its lines', 'bubble'],
+    ['a line they cannot change', 'locked'],
+  ])('starts editing on the first click on %s', async (_where, target) => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes')
+    const editable = await screen.findByRole('textbox', {
+      name: 'The part of the invitation you can change',
+    })
+    // Only the letters of the editable words used to take the click, so
+    // one on the blank line between its paragraphs did nothing.
+    const clicked =
+      target === 'bubble'
+        ? editable.parentElement!
+        : screen.getByText(/Reply JOIN to share your perspectives\./)
+    await user.click(clicked)
+
+    expect(
+      await screen.findByRole('button', { name: 'Done editing' }),
+    ).toBeInTheDocument()
+    expect(editable).toHaveFocus()
+    await user.keyboard(' Thank you!')
+    expect(editable).toHaveTextContent(/please reply with JOIN\. Thank you!$/)
+  })
+
   it('saves a swearing-in more than 30 days away as a plan, not an approval', async () => {
     reduceMotion()
     const user = userEvent.setup()

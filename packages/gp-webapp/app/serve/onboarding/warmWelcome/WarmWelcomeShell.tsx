@@ -235,7 +235,7 @@ export const WarmWelcomeShell = ({
 
   return (
     <div className="ww">
-      <ConfettiLayer floorRef={footerRef}>
+      <ConfettiLayer floorRef={footerRef} leaving={exiting}>
         <ClearConfettiOnStep step={shown} />
         <ShellContext.Provider value={shell}>
           <div className="shell" ref={setShell}>

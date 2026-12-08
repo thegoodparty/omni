@@ -109,7 +109,14 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   within reach, and that confirmation is the approval. Both
   reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
   panel is not offered and its recap row is left out. A panel already
-  being built skips the ask.
+  being built skips the ask. A click anywhere on the invite bubble starts
+  editing, not only on its letters: the editable words are an inline span,
+  so the blank line between its paragraphs and the space beside a short
+  line belong to the bubble. The caret goes where they clicked when that is
+  in the part they can change, else to its end. While editing, the bubble's
+  tail fades out so the outline is whole. The day cards keep their
+  four-across width and center as a row, so three of them (no day in office
+  to offer) sit in the middle.
 - **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
   it is started when the flow opens). A tease, then the cards with Resident
   interest and Time to first win; picking one brings up a verdict
@@ -138,7 +145,10 @@ party, `onboardingCompletedAt` and `onboardingStep: 'warm-recap'`. It sends
 no `pledgedAt` and no term dates: the welcome never sets a term (a first
 meeting is not the start of one), and gp-api lets a win office finish
 without when the save carries `warm-recap`. The frame then slides closed, the stage goes dark, and it leaves
-through `/post-auth-redirect` like the stepper. From the next day the
+through `/post-auth-redirect` like the stepper. The confetti canvas sits
+above the stage, so it fades out with it (`ConfettiLayer`'s `leaving`); the
+script sets the canvas's own opacity, which is why that rule is
+`!important`. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add
 their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
 
