@@ -7,6 +7,7 @@ import {
 import { TracingInstrumentation } from '@grafana/faro-web-tracing'
 import { isProductRoute } from 'app/shared/utils/isProductRoute'
 import { deploymentEnvironment } from 'app/shared/observability/deploymentEnvironment'
+import { isChunkLoadError } from 'app/shared/observability/isChunkLoadError'
 import {
   isChunkRetryPending,
   retryChunkLoadOnce,
@@ -18,6 +19,20 @@ import {
 // (bot checks), so it appends `gp-e2e` to its user agent instead.
 const isAutomatedBrowser =
   navigator.webdriver || navigator.userAgent.includes('gp-e2e')
+
+// A script chunk that fails to load is recoverable, and the failures that filed
+// tickets never reached a route boundary: they went to the browser's own
+// handlers, as uncaught errors and unhandled rejections. Listening here catches
+// them, and it is registered before Faro installs its handlers below, so the
+// retry runs whether or not a collector is configured and the tracker's copy of
+// the same event arrives after the retry is already pending (ENG-11849).
+const retryFailedChunkLoad = (error: unknown) => {
+  if (error instanceof Error) retryChunkLoadOnce(error)
+}
+window.addEventListener('error', (event) => retryFailedChunkLoad(event.error))
+window.addEventListener('unhandledrejection', (event) =>
+  retryFailedChunkLoad(event.reason),
+)
 
 // Unset locally and wherever the Grafana Frontend Observability app has not
 // been created yet, and then Faro stays off entirely.
@@ -60,13 +75,13 @@ if (process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL && !isAutomatedBrowser) {
         return isReplayEvent && !pathname.startsWith('/email/') ? item : null
       }
 
-      // A script chunk that failed to load is recoverable, and the recovery has
-      // to see the failure wherever it is raised: the route boundaries only see
-      // the ones that reach them, and the tracked chunk-load errors that filed
-      // tickets all went straight to this filter instead (ENG-11849). This is
-      // the one point every error passes on its way out, so the policy in
-      // app/shared/observability/chunkLoadRecovery.ts is applied here as well as
-      // in the boundaries that keep the retry working without a tracker.
+      // The handlers above have already logged a failed chunk load and
+      // scheduled its retry, so the tracker's copy of that event is not an
+      // exception we shipped. Only that copy is held: any other error in the
+      // same window still goes out, and so does a chunk-shaped error that no
+      // retry is running for, which is a call site that caught it, reported it
+      // and carried on (app/serve/onboarding/warmWelcome/ConfettiLayer.tsx).
+      // Reloading under a call site that recovered would throw the page away.
       if (
         item.type === TransportItemType.EXCEPTION &&
         'type' in item.payload &&
@@ -75,11 +90,7 @@ if (process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL && !isAutomatedBrowser) {
         const { type, value } = item.payload
         const error = new Error(value)
         error.name = type
-        retryChunkLoadOnce(error)
-        // Held: the failure is logged and a reload is on its way, so it is not
-        // an exception we shipped. A second failure inside the minute reaches
-        // this filter with no retry pending and is reported.
-        if (isChunkRetryPending()) return null
+        if (isChunkLoadError(error) && isChunkRetryPending()) return null
       }
 
       return item

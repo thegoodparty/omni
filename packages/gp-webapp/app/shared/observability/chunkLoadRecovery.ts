@@ -27,11 +27,13 @@ export const isChunkRetryPending = (): boolean => scheduled !== null
  * exception instead when this page in this tab already retried in the last
  * minute, so a deploy that stays broken still pages.
  *
- * The tracker's send filter (`instrumentation-client.ts`) calls this, which is
- * the one point every error passes on its way out — the browser's own handlers,
- * the global error page and every call site that reports its own import
- * rejection. The route boundaries call it too, so the retry still works where
- * the tracker is off (no collector, or an automated browser). ENG-11849.
+ * It runs for a failure nobody handled: the browser's own error and
+ * unhandled-rejection handlers in `instrumentation-client.ts`, which are
+ * registered whether or not the tracker is on. The route boundaries, including
+ * `app/global-error.tsx`, call it for the error they render; the tracker's send
+ * filter does not, it only drops the tracker's copy of a failure that is
+ * already being retried, so a failure a call site caught and reported never
+ * reloads the page under it (ENG-11849).
  *
  * Returns the function that cancels the reload it scheduled, for a boundary
  * that recovers on its own before it fires. Returns undefined when this tab has

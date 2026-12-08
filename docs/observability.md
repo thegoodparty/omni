@@ -238,11 +238,13 @@ E2E or QA test user is signed in.
   `app/shared/observability/chunkLoadRecovery.ts`: it logs the interruption,
   reloads once per page per tab in a minute, and reports the exception when a
   reload already happened inside that window or the browser cannot store the
-  retry marker. Two callers apply it — the route boundaries, so the retry works
-  without a tracker, and Faro's `beforeSend` filter, so a failure that never
-  reaches a boundary (the browser's own handlers, the global error page, a call
-  site reporting its own import rejection) still gets the retry instead of a
-  ticket (ENG-11849).
+  retry marker. It runs for a failure nobody handled — the browser's own error
+  and unhandled-rejection handlers, registered in `instrumentation-client.ts`
+  whether or not a collector is configured — and for the error a route boundary
+  renders, including `app/global-error.tsx`. Faro's `beforeSend` filter does not
+  retry: it drops the tracker's copy of a failure that is already being retried,
+  and nothing else, so an error a call site caught and carried on from still
+  reports and never reloads the page under it (ENG-11849).
   Code that catches an error it still wants seen calls
   `reportClientError` (`app/shared/observability/reportClientError.tsx`),
   the one way to push an error to Faro. A failure the browser raises about
