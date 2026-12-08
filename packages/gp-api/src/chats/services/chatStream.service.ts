@@ -877,6 +877,7 @@ export class ChatStreamService {
     try {
       result = await this.llm.streamChatCompletion({
         messages: effectiveMessages,
+        temperature: 0,
         tools: args.tools,
         ...(args.models && { models: args.models }),
         ...(args.maxSteps && { maxSteps: args.maxSteps }),
