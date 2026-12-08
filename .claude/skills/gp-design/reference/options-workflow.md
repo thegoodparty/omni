@@ -382,9 +382,18 @@ copying them.
     share the raw deployment URL, tell the person their Vercel account needs
     that access, and hand back the local `index.html` meanwhile. When the
     person asked not to use Vercel, or there is no `vercel login` and no
-    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `canvas.html` with its images as a Claude artifact first, put its link in `data-canvas`, then publish `index.html` as a Claude artifact, or hand
-    back its local path when the session has no Artifact tool.
-    Then open the published page, `?view=desktop` and `?view=build`, at 1280
+    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish one
+    Claude artifact instead, or hand back the local `index.html` when the
+    session has no Artifact tool. A Claude artifact drops `?view=`, so the
+    prototype, the canvas and the views go in that one artifact: copy
+    `screens/canvas.html` and `screens/canvas/` into `<work>/page/`, set
+    `<main data-publish="artifact" data-canvas="canvas.html">` in
+    `src.html`, rerun `build.py`, and publish `index.html`, `canvas.html`
+    and `canvas/*.jpg` together with the Artifact tool's publish-from-files.
+    Desktop preview, Canvas and Show how it's built then open in place as
+    `#desktop`, `#canvas` and `#build`, each with Back to the design. Give
+    the one link.
+    Then open the published page and its desktop and build views at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page
     that passed locally can still break here.
@@ -453,7 +462,7 @@ the comments".
 - **The prototype and the canvas.** On Vercel, read, reply and resolve with
   the `artifacts` skill's "Read and answer comments"; the canvas's comments
   are on `canvas.html`, and the frame id says which screen. Published as
-  Claude artifacts (the fallback in step 10), a comment sent to Claude (Send
+  one Claude artifact (the fallback in step 10), a comment sent to Claude (Send
   to Claude or @claude) reaches the session at once; plain ones are read with
   `ArtifactComments`. Reply on and resolve the ones sent to Claude; report
   the plain ones in chat, since only sent ones take a reply. A Claude Design

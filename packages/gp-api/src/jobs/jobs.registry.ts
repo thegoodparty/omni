@@ -86,10 +86,10 @@ import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.s
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
 import { AgentsService } from '@/agents/agents.service'
 
-// A judge sweep queues 42 runs for one suite. Keep room for that on the
-// compat queue while the old queue drains without taking those slots.
-const LEGACY_AGENT_RUN_MAX_CONCURRENT = 10
-const COMPAT_AGENT_RUN_MAX_CONCURRENT = 50
+// A judge sweep queues 42 runs for one suite. Keep room for that while
+// the compatibility queue drains without taking those slots.
+const AGENT_RUN_MAX_CONCURRENT = 50
+const DRAINING_AGENT_RUN_MAX_CONCURRENT = 10
 
 // The fields a worker may read.
 export type JobRun<T extends object> = Pick<
@@ -345,13 +345,13 @@ export const JOBS = {
   // per slot, so a task can be handed every queued run up to the cap.
   agentRun: {
     ...agentRunJob,
-    concurrency: LEGACY_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: LEGACY_AGENT_RUN_MAX_CONCURRENT,
+    concurrency: AGENT_RUN_MAX_CONCURRENT,
+    maxConcurrent: AGENT_RUN_MAX_CONCURRENT,
   },
   agentRunCompat: {
     ...agentRunJob,
-    concurrency: COMPAT_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: COMPAT_AGENT_RUN_MAX_CONCURRENT,
+    concurrency: DRAINING_AGENT_RUN_MAX_CONCURRENT,
+    maxConcurrent: DRAINING_AGENT_RUN_MAX_CONCURRENT,
   },
   // Agent-run dispatchers fanned out by their daily schedules, one office,
   // org, row or campaign each. The agent platform queues the runs themselves.

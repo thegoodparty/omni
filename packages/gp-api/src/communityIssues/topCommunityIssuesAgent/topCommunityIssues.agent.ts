@@ -39,6 +39,7 @@ const toolRunInput = (ctx: ToolContext) => {
 // The top_community_issues agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off.
 export const topCommunityIssuesAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: TopCommunityIssuesInputSchema,
   output: TopCommunityIssuesOutputSchema,
   model: 'claude-sonnet-4-6',

@@ -21,6 +21,7 @@ import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
 // `readCodePdf`: a consolidated code is often a PDF on the town's own site, and
 // `fetchPage` refuses binary content.
 export const findExistingOrdinancesAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: FindExistingOrdinancesInputSchema,
   output: FindExistingOrdinancesOutputSchema,
   model: 'claude-sonnet-4-6',

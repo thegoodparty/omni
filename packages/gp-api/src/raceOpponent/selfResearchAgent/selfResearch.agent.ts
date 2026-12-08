@@ -17,6 +17,7 @@ import {
 // (docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md), so
 // the prompt works the categories in sequence instead.
 export const selfResearchAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: SelfResearchInputSchema,
   output: SelfResearchOutputSchema,
   model: 'claude-sonnet-4-6',

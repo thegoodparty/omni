@@ -12,6 +12,7 @@ import {
 // The meeting_schedule agent on gp-api's runtime. The original model
 // is "sonnet" with thinking off.
 export const meetingScheduleAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: MeetingScheduleInputSchema,
   output: MeetingScheduleOutputSchema,
   model: 'claude-sonnet-4-6',

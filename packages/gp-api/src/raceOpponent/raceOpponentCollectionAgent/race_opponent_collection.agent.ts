@@ -13,6 +13,7 @@ import {
 // The original model is "sonnet" with thinking off, and its only outside-world
 // tools were WebSearch and the broker's page fetch.
 export const raceOpponentCollectionAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: RaceOpponentCollectionInputSchema,
   output: RaceOpponentCollectionOutputSchema,
   model: 'claude-sonnet-4-6',

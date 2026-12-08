@@ -42,6 +42,9 @@ const main = async () => {
         }
       }
     } else if (command === 'redrive' && name) {
+      if (name === 'agentRun' || name === 'agentRunCompat') {
+        throw new Error('Redrive agent runs from Job Dead Letters in gp-admin')
+      }
       const queue = `${name}-dlq`
       const moved = await boss.redrive(queue, id ? { ids: [id] } : {})
       console.log(`Redrove ${moved} job(s) from ${queue}`)

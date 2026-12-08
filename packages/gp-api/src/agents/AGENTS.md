@@ -47,6 +47,7 @@ Agents live with their product: `trending_issues` is
 // agents.registry.ts
 export const AGENTS: Record<string, AgentDefinition> = {
   myAgent: defineAgent({
+    allowDeadLetterRedrive: false,
     input: z.object({ organizationSlug: z.string(), topic: z.string() }),
     output: MyOutputSchema,
     model: 'claude-sonnet-4-6',
@@ -103,9 +104,33 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
   the failed row.
+- Every agent must set `allowDeadLetterRedrive` explicitly. Set it to `true`
+  only when staff can reopen the same failed run after its failure hook and
+  any newer product work. Check that the failure hook and product writes are
+  safe to repeat and that stale work cannot replace a newer result. Redrive
+  itself does not call the hook, but a second terminal failure does, with the
+  same run ID. `false` keeps the dead letter for product-specific recovery.
+  This setting does not change automatic job retries or redrive of a run
+  that never reached `failed`.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).
+
+## Dead-letter redrive policy by agent
+
+| Agent | Reopen failed run? | Why |
+| --- | --- | --- |
+| `meeting_briefing` | Yes | The writer rechecks ownership and won’t overwrite a newer briefing. The failure hook only releases cached documents. |
+| `meeting_schedule` | Yes | The schedule write rejects older results before it can chain another briefing. |
+| `find_existing_ordinances` | Yes | The writer takes an organization lock and rejects stale or repeated results. The failure hook only releases cached documents. |
+| `opposition_research`, `opportunities_and_challenges` | Yes | Each section accepts writes only from its current run, and the tracker bootstrap is idempotent. |
+| `race_opponent_collection` | Yes | The writer locks the campaign and checks its current collection run before replacing rows. |
+| `campaign_tracker_tasks` | No | An old result can append as the latest task generation. |
+| `compliance_setup` | No | The product retry checks eligibility and binds a fresh run to the filing. Generic redrive cannot do that. |
+| `top_community_issues`, `trending_issues` | No | An old result can archive issues from a newer generation. |
+| `opponent_research` | No | The failure hook marks the research row failed, and the artifact writer won’t reopen that row. |
+| `race_opponent_actions`, `race_opponent_summary` | No | Failure can trigger replacement work, and old results can overwrite newer rows. |
+| `self_research` | No | The ownership check happens before the findings are fetched and isn’t repeated at the write. |
 
 ## Web tools
 
@@ -233,8 +258,9 @@ without the payload. Chat SSE and chat history still use receipts.
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the job to `agentRunCompat`, capped at 50 concurrent runs
-  both per task and fleet-wide.
+  row, then sends the job to `agentRun`, capped at 50 concurrent runs
+  both per task and fleet-wide. The `agentRunCompat` worker only drains
+  previously queued work.
 - The worker loads the run's messages and calls the loop (120-minute
   attempts, five attempts). Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,
