@@ -216,11 +216,11 @@ person's call.
    - **New pieces**: the numbered list from step 1 with each answer, or
      "None".
    - **Approved by** <name> on <date>.
-4. **Write the Design page.** In the Doc the card links to (from the
-   `product-brief` skill; create one under the board list when the card has
-   none, and add it to the card's reference line), add or replace a page named
-   "Design" holding the options as drawn with their tradeoffs, the answered
-   "Decisions needed", the build shape links, and the work folder's paths.
+4. **Write the design notes.** Add or replace a `## Design notes` section as
+   the last section of the card's description, after `## Agent notes` when
+   the card has one. It holds the options as drawn with their tradeoffs, the
+   answered "Decisions needed", the build shape links, and the work folder's
+   paths. Use `###` headings inside it.
 5. **Comment on the card** with one line saying the design is approved and
    written to section 4, with the approver's name.
 
