@@ -8,6 +8,7 @@ scope:
   - packages/gp-ai/infrastructure/modules/ecr-lifecycle/**
   - packages/gp-ai/infrastructure/environments/prod/shared-infra/**
   - .github/workflows/gp-ai.yml
+  - packages/gp-ai/infrastructure/scripts/ci-check-ecr-retention.sh
 ---
 
 # gp-ai-projects retention is Terraform, and every built prefix has a rule
@@ -23,6 +24,15 @@ decided.
 `prod/shared-infra` owns it because that root already holds the account-wide
 resources no single environment owns (the shared ALB, its Route53 records).
 Retention has the same shape: one repository, one policy, no dev/prod split.
+
+A count must exceed one release's worth of pushes for any prefix still being
+built. `gp-ai.yml` rebuilds every service on every main push, so a count is a
+window measured in commits, not in days of inactivity: `ddhq-matcher-` at 5
+images was about 30 hours, and the release train pins the newest tag, so a busy
+day of merges could expire the image prod was running.
+
+`ci-check-ecr-retention.sh` fails the PR that adds a service to the build matrix
+without a rule covering its prefix.
 
 ## Context
 
@@ -54,6 +64,10 @@ them, so adding a service silently added an unbounded prefix.
 - **A smaller autopilot count.** 30 per variant is under two days at 21 builds a
   day, which is shorter than the window the ECS circuit breaker needs to revert a
   crash-on-boot. 200 catches both variants together (~100 each, 5.3 days).
+- **Expiring the torn-down services entirely.** A prefix nothing builds could be
+  dropped to zero, but pmf-engine, broker and engineer-agent keep five images
+  each on purpose: the teardowns were recent, and five is the rollback if one
+  turns out to have been wrong. They cost 42 GiB between them.
 
 ## Revisit if
 

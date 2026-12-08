@@ -18,7 +18,9 @@
       "description": "Keep the 200 most recent autopilot-agent images: the base variant and its Playwright sibling, interleaved, so about 100 of each. One rule for both because autopilot-agent- is a prefix of autopilot-agent-playwright-, and ECR requires the rule set to hold no duplicate prefixes: a second rule for the Playwright tags would never match anything, since every one of them is already claimed by this prefix at a higher priority. Two hundred rather than a smaller count because the ECS circuit breaker reverts a crash-on-boot by pulling the previous task definition's image, and gp-ai.yml rebuilds all four services on every main push.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["autopilot-agent-"],
+        "tagPrefixList": [
+          "autopilot-agent-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 200
       },
@@ -31,7 +33,9 @@
       "description": "Keep the 100 most recent serve-analyze images. The one live gp-ai service: gp-api hands constituent feedback synthesis to it, so a recent tag is worth more here than elsewhere.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["serve-analyze-"],
+        "tagPrefixList": [
+          "serve-analyze-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 100
       },
@@ -44,7 +48,9 @@
       "description": "Keep the 5 most recent pmf-engine images. The runtime is torn down; the images stay only long enough to roll back a teardown if one goes wrong.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["pmf-engine-"],
+        "tagPrefixList": [
+          "pmf-engine-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 5
       },
@@ -57,7 +63,9 @@
       "description": "Keep the 5 most recent broker images. The egress proxy is torn down.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["broker-"],
+        "tagPrefixList": [
+          "broker-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 5
       },
@@ -70,7 +78,9 @@
       "description": "Keep the 5 most recent engineer-agent images. Nothing has deployed it since 2026-10-20.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["engineer-agent-"],
+        "tagPrefixList": [
+          "engineer-agent-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 5
       },
@@ -80,12 +90,14 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep the 5 most recent ddhq-matcher images. The matcher has not run since 2026-04.",
+      "description": "Keep the 100 most recent ddhq-matcher images, about 5 days of main pushes, because gp-ai.yml still pushes one per main commit and the release train pins the newest. The matcher itself has not run since 2026-04; the depth is for the tag, not the workload.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["ddhq-matcher-"],
+        "tagPrefixList": [
+          "ddhq-matcher-"
+        ],
         "countType": "imageCountMoreThan",
-        "countNumber": 5
+        "countNumber": 100
       },
       "action": {
         "type": "expire"
@@ -96,7 +108,9 @@
       "description": "Keep the 5 most recent case-scout images. The publisher Lambda is gone; the scout runs in gp-api and builds no image.",
       "selection": {
         "tagStatus": "tagged",
-        "tagPrefixList": ["case-scout-"],
+        "tagPrefixList": [
+          "case-scout-"
+        ],
         "countType": "imageCountMoreThan",
         "countNumber": 5
       },
