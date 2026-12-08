@@ -101,6 +101,11 @@ jobs:
       - name: Check the deploy-backfill script
         run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.self-test.sh
 
+      - name: Check the artifact adoption guard
+        run: |
+          bash packages/gp-api/deploy/scripts/agent-artifacts-adoption.self-test.sh
+          bash packages/gp-api/deploy/scripts/deploy-with-artifact-adoption.self-test.sh
+
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api

@@ -272,6 +272,16 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          inline-session-policy: &artifact_read_only >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":"*","Resource":"*"},
+              {"Effect":"Deny","NotAction":["s3:Get*","s3:List*"],"Resource":[
+                "arn:aws:s3:::gp-agent-artifacts-dev",
+                "arn:aws:s3:::gp-agent-artifacts-dev/*",
+                "arn:aws:s3:::gp-agent-artifacts-prod",
+                "arn:aws:s3:::gp-agent-artifacts-prod/*"
+              ]}
+            ]}
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2
       # Base images come from ECR Public. Anonymous pulls there are limited
@@ -1028,6 +1038,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          inline-session-policy: *artifact_read_only
       - name: Run deploy backfills
         if: success() && steps.aws.outcome == 'success'
         env:
@@ -1048,6 +1059,7 @@ jobs:
           command: npm run infra deploy prod
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GP_API_RELEASE_FORCE: ${{ needs.await-checks.outputs.force }}
       # `Deploy (Pulumi)` returning does not mean prod runs the commit: on
       # ENG-11609 its steady-state wait timed out with the service already
       # repointed at a task definition ECS never scheduled a task for, and prod

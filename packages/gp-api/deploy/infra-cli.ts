@@ -83,7 +83,7 @@ type RunOptions = ExecSyncOptions & {
 const run = (cmd: string, opts?: RunOptions) => {
   const { silentOnFailure, ...execOpts } = opts ?? {}
   try {
-    execSync(cmd, {
+    return execSync(cmd, {
       stdio: 'inherit',
       cwd: __dirname,
       env: {
@@ -240,6 +240,11 @@ yargs(hideBin(process.argv))
           describe: 'Output as JSON',
           type: 'boolean',
           default: false,
+        })
+        .option('skip-unmanaged-agent-artifacts', {
+          describe: 'Omit initial artifact imports from the restricted PR diff',
+          type: 'boolean',
+          default: false,
         }),
     async (argv) => {
       await setupStack(argv.environment)
@@ -257,7 +262,20 @@ yargs(hideBin(process.argv))
       // them in the PR comment (infrastructure-diffs.yml:66), so we're
       // not losing information.
       const isJsonInCi = argv.json && Boolean(process.env.CI)
-      run(argv.json ? 'pulumi preview --json' : 'pulumi preview --diff', {
+      const checkAdoption =
+        `pulumi stack export | jq -er --arg env ${argv.environment} ` +
+        '--arg mode pr-checkpoint -f scripts/agent-artifacts-adoption.jq'
+      const skipArtifacts =
+        argv.skipUnmanagedAgentArtifacts &&
+        argv.environment !== 'preview' &&
+        run(`bash -o pipefail -c '${checkAdoption}'`, {
+          stdio: ['ignore', 'pipe', 'inherit'],
+          encoding: 'utf8',
+        })
+          ?.toString()
+          .trim() === 'unmanaged'
+      const prefix = `GP_API_SKIP_UNMANAGED_AGENT_ARTIFACTS=${skipArtifacts ? 1 : 0}`
+      run(`${prefix} pulumi preview ${argv.json ? '--json' : '--diff'}`, {
         stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
         silentOnFailure: isJsonInCi,
       })
@@ -273,22 +291,35 @@ yargs(hideBin(process.argv))
         demandOption: true,
       }),
     async (argv) => {
-      await setupStack(argv.environment)
-      if (argv.environment !== 'preview') {
-        await checkSecretKeys(argv.environment)
-      }
-      if (process.env.CI) {
-        // A preview stack is throwaway, so the plan-then-apply pass `up`
-        // runs by default only cost it ~15s of a second program run. dev and
-        // prod keep it.
-        run(
-          argv.environment === 'preview'
-            ? 'pulumi up --diff --yes --skip-preview'
-            : 'pulumi up --diff --yes',
+      const environment = argv.environment
+      if (
+        environment !== 'preview' &&
+        (process.env.GITHUB_ACTIONS !== 'true' ||
+          process.env.GITHUB_WORKFLOW_REF !==
+            'thegoodparty/omni/.github/workflows/release.yml@refs/heads/main' ||
+          process.env.GITHUB_JOB !== `${environment}-gp-api` ||
+          !process.env.IMAGE_URI)
+      ) {
+        console.error(
+          'Dev and prod deploys must run through the release train.',
         )
-      } else {
-        run('pulumi up --diff')
+        process.exit(1)
       }
+
+      await setupStack(environment)
+      if (environment !== 'preview') {
+        await checkSecretKeys(environment)
+        run(`bash scripts/deploy-with-artifact-adoption.sh ${environment}`)
+        return
+      }
+
+      // A preview stack is throwaway, so the plan-then-apply pass `up`
+      // runs by default only cost it ~15s of a second program run.
+      run(
+        process.env.CI
+          ? 'pulumi up --diff --yes --skip-preview'
+          : 'pulumi up --diff',
+      )
     },
   )
   .command(

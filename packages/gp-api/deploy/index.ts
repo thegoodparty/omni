@@ -1,5 +1,6 @@
 import * as aws from '@pulumi/aws'
 import * as pulumi from '@pulumi/pulumi'
+import { importAgentArtifactsBucket } from './components/agent-artifacts-bucket'
 import { createAnnotationAttachmentsBucket } from './components/annotation-attachments-bucket'
 import { createChatAttachmentsBucket } from './components/chat-attachments-bucket'
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
@@ -204,9 +205,14 @@ export = async () => {
   }`
 
   // Historical agent artifacts. The retired runner wrote them and gp-api
-  // reads them for staff history; the Universal Judge also uses the bucket
-  // under its own reserved prefix. gp-api references it by name only, and
-  // preview shares the dev bucket.
+  // reads them for staff history. Judge artifacts use reserved prefixes.
+  // Preview stacks only read the dev bucket by name.
+  const skipArtifactImports =
+    pulumi.runtime.isDryRun() &&
+    process.env.GP_API_SKIP_UNMANAGED_AGENT_ARTIFACTS === '1'
+  if (environment !== 'preview' && !skipArtifactImports) {
+    importAgentArtifactsBucket(environment)
+  }
   const agentArtifactsBucketName = `gp-agent-artifacts-${
     environment === 'preview' ? 'dev' : environment
   }`

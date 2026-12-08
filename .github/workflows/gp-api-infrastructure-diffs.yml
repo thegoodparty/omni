@@ -74,6 +74,8 @@ jobs:
           echo "## Infrastructure Diff" > /tmp/pr-comment.md
           echo "" >> /tmp/pr-comment.md
           echo "This PR makes infrastructure changes in at least one environment." >> /tmp/pr-comment.md
+          echo "Initial agent artifact imports are verified separately; this role cannot read the bucket controls." >> /tmp/pr-comment.md
+          echo "Initial agent artifact imports are excluded. See the [adoption evidence recipe](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/packages/gp-api/deploy/agent-artifacts-adoption.md)." >> "$GITHUB_STEP_SUMMARY"
 
           for env in dev prod; do
             stage="${STAGES[$env]}"
@@ -82,9 +84,15 @@ jobs:
             TASK_DEF=$(aws ecs describe-services --cluster "gp-${stage}-fargateCluster" --services "gp-api-${stage}" --query 'services[0].taskDefinition' --output text)
             export IMAGE_URI=$(aws ecs describe-task-definition --task-definition "$TASK_DEF" --query 'taskDefinition.containerDefinitions[0].image' --output text)
 
-            npm run --silent infra -w ${{ env.WORKSPACE }} -- diff "$env" --json > /tmp/preview-$env.json 2>&1 || true
+            npm run --silent infra -w ${{ env.WORKSPACE }} -- diff "$env" --skip-unmanaged-agent-artifacts --json > /tmp/preview-$env.json 2>&1 || true
 
-            CHANGES=$(jq '[.changeSummary.create, .changeSummary.update, .changeSummary.delete, .changeSummary.replace | values] | add // 0' /tmp/preview-$env.json)
+            if ! jq -e '(.changeSummary | type) == "object"' /tmp/preview-$env.json >/dev/null; then
+              HAS_CHANGES=true
+              HAS_ERRORS=true
+              printf '\n### `%s`\nPreview did not produce a valid result. Check the job logs.\n' "$env" >> /tmp/pr-comment.md
+              continue
+            fi
+            CHANGES=$(jq '[.changeSummary.create, .changeSummary.update, .changeSummary.delete, .changeSummary.replace, .changeSummary.import | values] | add // 0' /tmp/preview-$env.json)
             ERRORS=$(jq '[.diagnostics // [] | .[] | select(.severity == "error")] | length' /tmp/preview-$env.json)
 
             echo "### \`$env\`" >> /tmp/pr-comment.md
@@ -106,7 +114,7 @@ jobs:
               echo '<details><summary>Show diff</summary>' >> /tmp/pr-comment.md
               echo '' >> /tmp/pr-comment.md
               echo '```diff' >> /tmp/pr-comment.md
-              echo "$(npm run --silent infra -w ${{ env.WORKSPACE }} -- diff "$env" 2>&1)" >> /tmp/pr-comment.md
+              npm run --silent infra -w ${{ env.WORKSPACE }} -- diff "$env" --skip-unmanaged-agent-artifacts >> /tmp/pr-comment.md 2>&1 || true
               echo '```' >> /tmp/pr-comment.md
               echo '</details>' >> /tmp/pr-comment.md
             elif [ "$ERRORS" -eq 0 ]; then
