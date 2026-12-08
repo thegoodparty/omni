@@ -20,7 +20,9 @@ New native runs go to `agentRun`, with the same 50-run capacity they had on
 `agentRunCompat`. Keep both workers until every serving task routes new work
 to `agentRun`, and the temporary queue has drained. Only a subsequent deploy
 may delete `agentRunCompat` and its dead-letter queue. That deploy refuses to
-start with outstanding jobs or any dead letters in those queues.
+start with outstanding jobs or any dead letters in those queues. Record the
+fully serving dev and prod revisions and the drain results in the removal
+PR before merging; a merged routing PR does not prove that it deployed.
 
 ## Context
 
