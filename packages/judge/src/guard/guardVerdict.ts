@@ -20,6 +20,8 @@ export interface SuiteVerdictRow {
     candidate: number
     grader: number
     notRun: number
+    // How the grader's last try ended on each pair it could not grade.
+    graderLastTry?: Record<string, number>
   }
   // Present when the run stopped itself: which side failed, on which case, and
   // a fixed phrase per cause. Never a credential or a case input.
@@ -72,6 +74,17 @@ type NotJudgedBy = NonNullable<SuiteVerdictRow['notJudgedBy']>
 const times = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`
 
+// The AI SDK's finish reasons and the reporter's own words are lowercase
+// words; anything else is not echoed into the comment.
+const lastTry = (endings: Record<string, number> | undefined): string => {
+  const read = Object.entries(endings ?? {}).filter(
+    ([ending, count]) => /^[a-z][a-z -]*$/.test(ending) && count > 0,
+  )
+  return read.length
+    ? ` (last try: ${read.map(([ending, count]) => `${count} ${ending}`).join(', ')})`
+    : ''
+}
+
 // The guard's base is always dev and its candidate this PR's preview, so the
 // causes are named for what they are. A build that failed to answer is a
 // finding about that build; the judge failing to grade is not.
@@ -82,7 +95,7 @@ const causes = (by: NotJudgedBy): string[] =>
     by.base > 0 &&
       `dev (the base) failed to answer ${times(by.base, 'attempt')}`,
     by.grader > 0 &&
-      `the judge failed to grade ${times(by.grader, 'pair')} after retries`,
+      `the judge failed to grade ${times(by.grader, 'pair')} after retries${lastTry(by.graderLastTry)}`,
     by.notRun > 0 &&
       `${times(by.notRun, 'attempt')} never ran because the run stopped`,
   ].filter((cause): cause is string => cause !== false)
@@ -176,8 +189,15 @@ export const resolveGuardVerdict = (
       candidate: sum.candidate + (notJudgedBy?.candidate ?? 0),
       grader: sum.grader + (notJudgedBy?.grader ?? 0),
       notRun: sum.notRun + (notJudgedBy?.notRun ?? 0),
+      graderLastTry: Object.entries(notJudgedBy?.graderLastTry ?? {}).reduce(
+        (endings, [ending, count]) => ({
+          ...endings,
+          [ending]: (endings[ending] ?? 0) + count,
+        }),
+        sum.graderLastTry ?? {},
+      ),
     }),
-    { base: 0, candidate: 0, grader: 0, notRun: 0 },
+    { base: 0, candidate: 0, grader: 0, notRun: 0, graderLastTry: {} },
   )
   const why = outcome === "CAN'T JUDGE" ? causes(total) : []
   const headline = why.length ? `${mapped.note} ${sentence(why)}` : mapped.note

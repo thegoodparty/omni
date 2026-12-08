@@ -3,7 +3,9 @@ import {
   generateObject,
   NoObjectGeneratedError,
   RetryError,
+  type FinishReason,
   type LanguageModel,
+  type LanguageModelUsage,
 } from 'ai'
 import { z } from 'zod'
 
@@ -87,6 +89,10 @@ export type TokenUsage = {
 export type GradedOrder = {
   verdict: SlotReading
   usage: TokenUsage
+  // Why the call that returned this reading ended. `length` is the output cap.
+  finishReason: FinishReason
+  // Calls this order made, the one that returned the reading included.
+  tries: number
 }
 
 export const gradingSchema = (
@@ -190,7 +196,22 @@ export type GenerateObjectFn = (options: {
   model: LanguageModel
   schema: z.ZodType
   prompt: string
-}) => Promise<{ object: unknown; usage: TokenUsage }>
+}) => Promise<{
+  object: unknown
+  usage: TokenUsage
+  finishReason: FinishReason
+}>
+
+// claude-sonnet-5-5's documented maximum. Its thinking cannot be turned off and
+// counts against this cap, and a provider that does not know the model id
+// sends its own fallback instead (4096 in @ai-sdk/anthropic 3.0.86, which
+// truncated gradings until they no longer parsed).
+export const GRADING_MAX_OUTPUT_TOKENS = 128_000
+
+const tokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
+  inputTokens: usage.inputTokens ?? 0,
+  outputTokens: usage.outputTokens ?? 0,
+})
 
 const defaultGenerateObject: GenerateObjectFn = async ({
   model,
@@ -201,16 +222,15 @@ const defaultGenerateObject: GenerateObjectFn = async ({
     model,
     schema,
     prompt,
+    maxOutputTokens: GRADING_MAX_OUTPUT_TOKENS,
     // Newer Claude models refuse the forced tool call @ai-sdk/anthropic falls
     // back to for a model id it does not know, so ask for native JSON output.
     providerOptions: { anthropic: { structuredOutputMode: 'outputFormat' } },
   })
   return {
     object: result.object,
-    usage: {
-      inputTokens: result.usage.inputTokens ?? 0,
-      outputTokens: result.usage.outputTokens ?? 0,
-    },
+    usage: tokenUsage(result.usage),
+    finishReason: result.finishReason,
   }
 }
 
@@ -250,6 +270,35 @@ const MAX_WAIT_MS = 60_000
 // `readSlotVerdict`'s refusal, typed so a retry can tell it from a crash.
 export class IncompleteGradingError extends Error {
   override name = 'IncompleteGradingError'
+}
+
+// A try that returned no usable reading. A call that got no answer at all, as
+// on a rate limit, has no finish reason and no usage.
+export type FailedTry = {
+  failure: GradingFailure
+  finishReason?: FinishReason
+  usage?: TokenUsage
+}
+
+const tryWords = ({ failure, finishReason, usage }: FailedTry): string =>
+  failure === 'rate_limited'
+    ? 'rate limited'
+    : `${finishReason ?? 'no finish reason'} ${usage === undefined ? 'no usage' : `${usage.inputTokens}/${usage.outputTokens}`}`
+
+// The tries come before the last error because the report shortens the
+// message, and the provider's own message can be long.
+export class GradingFailedError extends Error {
+  override name = 'GradingFailedError'
+  readonly failedTries: FailedTry[]
+  constructor(failedTries: FailedTry[], cause: unknown) {
+    super(
+      `The grader failed ${failedTries.length} tries, the last on ${FAILURE_WORDS[failedTries.at(-1)!.failure]}. ` +
+        `Finish reason and input/output tokens per try: ${failedTries.map(tryWords).join(', ')}. ` +
+        `Last error: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    )
+    this.failedTries = failedTries
+  }
 }
 
 const rateLimit = (error: unknown): APICallError | undefined => {
@@ -304,23 +353,37 @@ export const createGrader = ({
       !!request.grading.handledWhen,
     )
     const prompt = buildGradingPrompt(request)
-    for (let tries = 1; ; tries += 1) {
+    const failedTries: FailedTry[] = []
+    for (;;) {
+      let answered: Omit<FailedTry, 'failure'> = {}
       try {
-        const { object, usage } = await generateObjectFn({
+        const { object, usage, finishReason } = await generateObjectFn({
           model,
           schema,
           prompt,
         })
-        return { verdict: readSlotVerdict(object, request.dimensions), usage }
+        answered = { finishReason, usage }
+        return {
+          verdict: readSlotVerdict(object, request.dimensions),
+          usage,
+          finishReason,
+          tries: failedTries.length + 1,
+        }
       } catch (error) {
         const failure = gradingFailure(error)
         if (failure === undefined) throw error
-        if (tries >= GRADING_TRIES)
-          throw new Error(
-            `The grader failed ${tries} tries, the last on ${FAILURE_WORDS[failure]}: ${error instanceof Error ? error.message : String(error)}`,
-            { cause: error },
-          )
-        await sleep(retryDelayMs(error, failure, tries))
+        failedTries.push({
+          failure,
+          ...(NoObjectGeneratedError.isInstance(error)
+            ? {
+                finishReason: error.finishReason,
+                usage: error.usage && tokenUsage(error.usage),
+              }
+            : answered),
+        })
+        if (failedTries.length >= GRADING_TRIES)
+          throw new GradingFailedError(failedTries, error)
+        await sleep(retryDelayMs(error, failure, failedTries.length))
       }
     }
   }
@@ -389,6 +452,8 @@ export type OrientedOrder = {
   reasoning: string
   handled: { base: HandledValue; candidate: HandledValue } | null
   usage: TokenUsage
+  finishReason: FinishReason
+  tries: number
 }
 
 // A criterion both orders read as a material change in the same direction.
@@ -414,8 +479,7 @@ export type GradedPair = {
 }
 
 export const orientOrder = (
-  verdict: SlotReading,
-  usage: TokenUsage,
+  { verdict, usage, finishReason, tries }: GradedOrder,
   // True when the candidate was shown as A.
   candidateIsA: boolean,
 ): OrientedOrder => {
@@ -441,6 +505,8 @@ export const orientOrder = (
         }
       : null,
     usage,
+    finishReason,
+    tries,
   }
 }
 
@@ -477,8 +543,8 @@ export const gradePair = async (
     b: request.baseOutput,
   })
   const orders = [
-    orientOrder(baseFirst.verdict, baseFirst.usage, false),
-    orientOrder(candidateFirst.verdict, candidateFirst.usage, true),
+    orientOrder(baseFirst, false),
+    orientOrder(candidateFirst, true),
   ]
 
   const changes: MaterialChange[] = []

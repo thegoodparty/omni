@@ -124,6 +124,51 @@ describe('the guard reads why pairs went unjudged', () => {
     expect(verdict.note).not.toContain('preview failed')
   })
 
+  it("says how the judge's last try ended, and echoes only plain words", () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      parseRows(
+        unjudged({
+          base: 0,
+          candidate: 0,
+          grader: 3,
+          notRun: 0,
+          graderLastTry: {
+            length: 2,
+            'rate limited': 1,
+            '[pwned](https://example.invalid)': 1,
+          },
+        }),
+      ),
+    )
+    expect(verdict.note.split('\n')[0]).toBe(
+      "CAN'T JUDGE: not every pair the suite needed was judged. The judge failed to grade 3 pairs after retries (last try: 2 length, 1 rate limited).",
+    )
+    expect(verdict.note).toContain(
+      'Not judged: the judge failed to grade 3 pairs after retries (last try: 2 length, 1 rate limited).',
+    )
+    expect(verdict.note).not.toContain('pwned')
+  })
+
+  it('still reads a row whose last-try counts it cannot read', () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      parseRows(
+        unjudged({
+          base: 0,
+          candidate: 0,
+          grader: 2,
+          notRun: 0,
+          graderLastTry: { length: -1 },
+        }),
+      ),
+    )
+    expect(verdict.outcome).toBe("CAN'T JUDGE")
+    expect(verdict.note).toContain(
+      'Not judged: the judge failed to grade 2 pairs after retries.',
+    )
+  })
+
   it('changes no outcome', () => {
     const rows = parseRows(
       JSON.stringify([

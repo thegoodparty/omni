@@ -2,7 +2,13 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import type { Reporter, TestCase, TestModule } from 'vitest/node'
 import type { suiteVerdictAnnotation } from './annotation'
 import type { ArmsSeen } from './armVersion'
-import type { HandledValue, MaterialChange, OrientedChange } from './grade'
+import type {
+  FailedTry,
+  HandledValue,
+  MaterialChange,
+  OrientedChange,
+  OrientedOrder,
+} from './grade'
 import type { ArmReply, NotJudgedAttempt, PairwiseReply } from './pairwise'
 import {
   ATTEMPTS_PER_PASS,
@@ -117,23 +123,45 @@ export type NotJudgedBy = {
   grader: number
   // Attempts never run because the invocation stopped.
   notRun: number
+  // How the grader's last try ended on each pair it could not grade, counted:
+  // the AI SDK's finish reason (`length` is the output cap), `rate limited`, or
+  // `other error` when the call threw an error that is never retried.
+  graderLastTry: Record<string, number>
+}
+
+const lastTryEnding = (failedTries: readonly FailedTry[] | undefined) => {
+  const last = failedTries?.at(-1)
+  if (last === undefined) return 'other error'
+  if (last.failure === 'rate_limited') return 'rate limited'
+  return last.finishReason ?? 'no finish reason'
 }
 
 export const countNotJudged = (
   attempts: readonly NotJudgedAttempt[],
   notJudged: number,
 ): NotJudgedBy => {
+  const key = ({ caseId, attempt }: NotJudgedAttempt) =>
+    JSON.stringify([caseId, attempt])
   const pairs = (side?: NotJudgedAttempt['side']) =>
     new Set(
       attempts
         .filter((attempt) => side === undefined || attempt.side === side)
-        .map(({ caseId, attempt }) => JSON.stringify([caseId, attempt])),
+        .map(key),
     ).size
+  const graderLastTry: Record<string, number> = {}
+  const counted = new Set<string>()
+  for (const attempt of attempts) {
+    if (attempt.side !== 'grader' || counted.has(key(attempt))) continue
+    counted.add(key(attempt))
+    const ending = lastTryEnding(attempt.failedTries)
+    graderLastTry[ending] = (graderLastTry[ending] ?? 0) + 1
+  }
   return {
     base: pairs('base'),
     candidate: pairs('candidate'),
     grader: pairs('grader'),
     notRun: Math.max(0, notJudged - pairs()),
+    graderLastTry,
   }
 }
 
@@ -447,6 +475,11 @@ export type PairwiseOrderResult = {
   reasoning: string
   handledWhen: { base: HandledValue; candidate: HandledValue } | null
   changes: OrientedChange[]
+  // More than 1 is a retry that recovered, which no other record shows.
+  tries: OrientedOrder['tries']
+  // Of the call that returned this reading.
+  finishReason: OrientedOrder['finishReason']
+  usage: OrientedOrder['usage']
 }
 
 export type PairwiseAttemptResult = {
@@ -496,14 +529,11 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
   for (const { type, message } of test.annotations()) {
     if (type !== 'pairwise-decision' && type !== 'pairwise-order') continue
     const parsed = parseJson(message) as
-      | {
+      | (Omit<PairwiseOrderResult, 'changes'> & {
           attempt: number
-          aArm: Arm
-          reasoning: string
-          handledWhen: PairwiseOrderResult['handledWhen']
           changes: unknown
           disagreements: string[]
-        }
+        })
       | undefined
     if (!parsed) continue
     if (type === 'pairwise-decision')
@@ -519,6 +549,9 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
           reasoning: parsed.reasoning,
           handledWhen: parsed.handledWhen,
           changes: (parsed.changes ?? []) as PairwiseOrderResult['changes'],
+          tries: parsed.tries,
+          finishReason: parsed.finishReason,
+          usage: parsed.usage,
         },
       ])
   }

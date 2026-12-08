@@ -193,7 +193,8 @@ suite reads WORSE and on nothing else; see [When the guard fails](#when-the-guar
    regressions. When pairs went unjudged, the comment says how many because
    this PR's preview failed to answer, how many because dev failed to answer,
    and how many the judge failed to grade, so a finding about the PR reads
-   apart from a judge failure. Those counts never change the verdict. A PR that reaches no suite, or that
+   apart from a judge failure. For the judge it adds a count of how its last try
+   ended across those pairs, for example `(last try: 2 length)`. Those counts never change the verdict. A PR that reaches no suite, or that
    is the case scout's own (only `*.eval.ts` files, authored by its bot), writes
    "No suite reached" to the summary and stops. The comment links the
    `guard-results` artifact when the reporter wrote one.
@@ -385,7 +386,7 @@ The verdict table is a summary: it shortens each confirmed change's evidence to 
 gh run download <run> -n guard-results
 ```
 
-The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, plus the not-judged attempts and `notJudgedBy`, their count by side (`base`, `candidate`, `grader`, and `notRun` for attempts a stop never ran). It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
+The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, and each order's `tries` (more than 1 is a retry that recovered), `finishReason` and token `usage`, plus the not-judged attempts and `notJudgedBy`, their count by side (`base`, `candidate`, `grader`, and `notRun` for attempts a stop never ran). A grader's not-judged attempt carries `failedTries`, each try's failure, finish reason and token counts, and `notJudgedBy.graderLastTry` counts how the last try ended. It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
 
 ## Read the results
 
@@ -409,7 +410,7 @@ A change must be observable in the outputs, not a preference about presentation.
 
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after its retries. A grading call whose answer does not parse, leaves out a criterion or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's own `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged tie is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer, the pairs the judge failed to grade, and the attempts a stop never ran: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. Fix the cause and run again.
+**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after its retries. A grading call whose answer does not parse, leaves out a criterion or meets a rate limit is tried up to 3 times, waiting as long as a rate limit's own `retry-after` header asks; any other grading error gets only the AI SDK's own retries. A judged tie is not a missing judgment. **Why pairs were not judged** counts, per suite, the attempts the base or the candidate failed to answer, the pairs the judge failed to grade, and the attempts a stop never ran: an arm that failed to answer is about that build, a judge that failed to grade is not. Read **Not judged attempts** for the case, attempt, side, run IDs and error. A grader error that used all 3 tries names each try's finish reason and input/output tokens: `length` is an answer cut off at the judge's output cap (128,000 tokens, thinking included) or, rarely, the context window, `content-filter` a model refusal, `stop` a finished answer that still did not parse or left out a criterion. A grader error that was never retried counts as `other error`. Fix the cause and run again.
 
 A first pass that judges no pairs, or a grader whose provider refuses its
 credentials, stops the invocation before it schedules more work. The

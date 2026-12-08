@@ -70,11 +70,21 @@ its first try, so a refused credential still stops the run. A try that returns
 a usable reading is final: the other order is never re-asked, and only the
 successful call's usage is counted.
 
+Each order keeps its `tries` and the answering call's `finishReason` and token
+usage, and the results file carries them, so a retry that recovered is visible.
+When every try fails, `GradingFailedError` carries each try's failure, finish
+reason and token counts (`failedTries`, also on the not-judged attempt), and its
+message lists them before the last error, because the report shortens it.
+
 `generateObject` from `ai` with a Zod schema — never a provider SDK — so
 `JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
 so `anthropic/claude-sonnet-5-5` needs `ANTHROPIC_API_KEY`; a prefix it does not
 know goes to the AI SDK's default provider, the gateway, which needs
-`AI_GATEWAY_API_KEY`.
+`AI_GATEWAY_API_KEY`. The call sets its own output cap,
+`GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum): thinking
+counts against it and cannot be turned off, and a provider whose model table
+lacks the id sends its own fallback instead (4,096 in `@ai-sdk/anthropic`
+3.0.86, which cut gradings off before they parsed).
 
 The verdict does not pool votes across cases. Both grading orders must
 identify the same criterion and direction, and the change must recur on the
@@ -193,7 +203,12 @@ finished WORSE.
 4. `grader`: the judge model's answer failed the grading schema or the call
    errored. `The grader failed 3 tries` means a retryable failure (unparseable,
    incomplete or rate limited) recurred on every try; any other error was not
-   retried. Rerun one case locally (`-t <case>`) with base and candidate both set
+   retried. After 3 failed tries the message lists each try's finish reason
+   and input/output tokens: `length` is an answer cut off at the output cap
+   (or, rarely, the context window), `content-filter` a refusal, `stop` a
+   finished answer that still failed the schema, and `rate limited` a try that
+   got no answer. The guard comment counts how the last try ended across the
+   pairs the judge failed to grade, with `other error` for one never retried. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations. Vitest's default

@@ -35,6 +35,13 @@ const RowsSchema = z.array(
         candidate: z.number().int().nonnegative(),
         grader: z.number().int().nonnegative(),
         notRun: z.number().int().nonnegative(),
+        // Open keys: a finish reason a newer AI SDK adds must not refuse the
+        // file. The comment echoes only lowercase words. A value this cannot
+        // read drops the counts, not the row: a refused row reads as a crash.
+        graderLastTry: z
+          .record(z.string(), z.number().int().nonnegative())
+          .optional()
+          .catch(undefined),
       })
       .optional(),
     // Why the invocation stopped, when it did. A plain object, so an unknown
