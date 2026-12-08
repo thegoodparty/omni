@@ -10,20 +10,28 @@ import {
   runOrdinanceTocBackfill,
 } from './ordinanceTocBackfill'
 
-const main = async (): Promise<number> => {
-  const mode = process.argv[2]
+export const runOrdinanceTocBackfillCli = async (
+  mode: string | undefined,
+  env: NodeJS.ProcessEnv,
+  output: Pick<Console, 'info' | 'error'>,
+): Promise<number> => {
   if (mode !== 'status' && mode !== 'reconcile') return 1
-  if (!process.env.DATABASE_URL) {
-    const { DB_HOST, DB_NAME, DB_PASSWORD, DB_USER } = process.env
+  let datasourceUrl = env.DATABASE_URL
+  if (!datasourceUrl) {
+    const { DB_HOST, DB_NAME, DB_PASSWORD, DB_USER } = env
     if (!DB_HOST || !DB_NAME || !DB_PASSWORD || !DB_USER) {
-      console.error('ordinance_toc_missing_database_config')
+      output.error('ordinance_toc_missing_database_config')
       return 1
     }
-    process.env.DATABASE_URL = `postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?connection_limit=5`
+    datasourceUrl = `postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?connection_limit=5`
   }
 
-  const prisma = new PrismaClient({ errorFormat: 'minimal', log: [] })
-  const log = (message: string) => console.info(`[ordinance-toc] ${message}`)
+  const prisma = new PrismaClient({
+    datasourceUrl,
+    errorFormat: 'minimal',
+    log: [],
+  })
+  const log = (message: string) => output.info(`[ordinance-toc] ${message}`)
   try {
     const complete = await isOrdinanceTocBackfillComplete(prisma)
     if (complete) {
@@ -64,16 +72,18 @@ const main = async (): Promise<number> => {
   }
 }
 
-setTimeout(() => {
-  console.error('[ordinance-toc] timed_out')
-  process.exit(1)
-}, 8 * 60_000).unref()
+if (require.main === module) {
+  setTimeout(() => {
+    console.error('[ordinance-toc] timed_out')
+    process.exit(1)
+  }, 8 * 60_000).unref()
 
-void main()
-  .then((code) => {
-    process.exitCode = code
-  })
-  .catch(() => {
-    console.error('ordinance_toc_execution_failed')
-    process.exitCode = 1
-  })
+  void runOrdinanceTocBackfillCli(process.argv[2], process.env, console)
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch(() => {
+      console.error('ordinance_toc_execution_failed')
+      process.exitCode = 1
+    })
+}

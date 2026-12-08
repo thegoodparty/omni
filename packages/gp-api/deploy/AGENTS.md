@@ -115,9 +115,10 @@ check is separate from reconciliation and still blocks unsafe targets on
 `force`; a compatible SHA from before this backfill skips reconciliation.
 Dispatch the current workflow for recovery, not a rerun of an old workflow
 that lacks the writer floor. In a separate PR, remove the fallback, marker
-probe and launcher only after real dev and prod runs record the marker and
-serve the marker-aware reader. Preserve the rollback writer floor when
-removing the launcher; remove source columns only in a later deploy.
+probe, reconciler, launcher and their temporary tests only after real dev and
+prod runs record the marker and serve the marker-aware reader. Preserve the
+rollback writer floor when removing the launcher; remove source columns only
+in a later deploy.
 
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 
