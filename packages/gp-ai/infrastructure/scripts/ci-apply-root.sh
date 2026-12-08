@@ -122,13 +122,16 @@ fi
 # through `terraform_remote_state` cannot be emptied while that reader still
 # names it: the reader's next plan fails on the missing output attribute, which
 # is a hard failure and blocks every later release in the environment. See the
-# script for the long form. Exits non-zero only for that case, and only when
-# this plan is destructive, so ordinary teardowns and ordinary deploys are
-# untouched.
+# script for the long form.
 #
-# Deliberately NOT printed into the plan JSON block above: this runs before the
-# apply and its verdict is a refusal, so it belongs on the job's error path.
-bash "$here/scripts/ci-check-consumed-root.sh" "$root" "$json" < /dev/null \
+# PASSED THE PLANFILE, NOT $json. The script reads the plan from a path, and
+# handing it the JSON text made it fail closed on EVERY apply that had changes
+# — including clean deploys — which is worse than the refusal this whole PR
+# removes. It writes the plan to its own file here rather than passing tfplan,
+# because tfplan is a binary planfile and the check needs JSON.
+plan_json="$log_dir/$slug.plan.json"
+echo "$json" >"$plan_json"
+bash "$here/scripts/ci-check-consumed-root.sh" "$root" "$plan_json" < /dev/null \
   || fail "destructive plan for a root that other roots still read; refusing to apply"
 
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"

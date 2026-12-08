@@ -50,7 +50,16 @@ envs="$here/environments"
 
 destroys=$(jq '[.resource_changes[]? | select(.change.actions == ["delete"])] | length' "$plan_json" 2>/dev/null) \
   || { echo "::error::$root: could not read the plan JSON; refusing to apply unexamined" >&2; exit 1; }
-replaces=$(jq '[.resource_changes[]? | select((.change.actions | index("delete")) and (.change.actions | index("create")))] | length' "$plan_json" 2>/dev/null) \
+# `aws_ecs_task_definition` IS EXEMPT, for the reason `ci-apply-root.sh` and
+# `ci-plan-root.sh` both exempt it: the resource is immutable, so pinning a new
+# image tag ALWAYS replaces the revision. That is the ordinary shape of every
+# ECS deploy, so counting it would refuse routine releases of any root that
+# happens to be a remote-state producer — a gate that fires on normal work is
+# one people route around.
+replaces=$(jq '[.resource_changes[]?
+               | select(.type != "aws_ecs_task_definition")
+               | select((.change.actions | index("delete")) and (.change.actions | index("create")))]
+              | length' "$plan_json" 2>/dev/null) \
   || { echo "::error::$root: could not read the plan JSON; refusing to apply unexamined" >&2; exit 1; }
 
 if [ "${destroys:-x}" = "0" ] && [ "${replaces:-x}" = "0" ]; then
