@@ -72,6 +72,13 @@ resource "aws_s3_bucket" "alb_logs" {
     Environment = var.environment
     Purpose     = "ALB Access Logs"
   }
+
+  # DELIBERATE DELETION REQUIRES A CODE CHANGE. See the note on the alert-filter
+  # dedup table: this refuses a REPLACE, which is the accident that drops what a
+  # resource holds. It does not guard emptying the root.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "random_string" "bucket_suffix" {

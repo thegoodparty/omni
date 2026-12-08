@@ -94,9 +94,9 @@ are re-planned after their apply. So a prod destroy or replace is first visible
 in the apply log line, not in a PR comment, and nothing pauses there.
 
 That is tolerable in part because **every stateful resource in a prod root
-carries `prevent_destroy`**. The tables (`alert-filter-dedup`,
-`autopilot-bot`'s) and the buckets (`ddhq-matcher-fargate`'s,
-`serve-analyze-fargate`'s) all carry it now, joining `case-scout`'s.
+carries `prevent_destroy`**: the two dedup tables (`alert-filter`,
+`autopilot-bot`) and all five buckets (`agent-run-inputs`, `alb`, `case-scout`,
+`ddhq-matcher-fargate`, `serve-analyze-fargate`).
 
 **Know exactly what that buys, because it is narrower than it sounds.** Verified
 against terraform rather than assumed: `prevent_destroy` refuses a REPLACE — the
@@ -112,7 +112,20 @@ The rule this leaves: **a new stateful resource in a prod root gets
 deliberate teardown is a reviewed diff, which is where that decision belongs.
 
 The consumed-root check covers exactly one other failure mode: a reader losing an
-output.
+output. **It only sees readers inside Terraform.** gp-api reads three gp-ai
+bucket names from its own Pulumi config — `serve-analyze-data-<env>`,
+`case-scout-<env>` and the DDHQ matcher's — and `prod-gp-api` and `prod-gp-ai`
+are independent jobs in `release.yml` with no ordering between them. Nothing
+checks that pair, in either direction, by any mechanism. A gp-ai teardown that
+empties one of those bucket-owning roots will not be stopped here, and gp-api
+will not fail at deploy time either: it will keep running against a name that no
+longer exists, which is the 2026-11-12 shape again.
+
+What keeps that safe today is only that those three buckets are `prevent_destroy`
+guarded against replacement and that retiring them is a deliberate PR. Anyone
+tearing one down has to read this paragraph, which is not a mechanism. If it
+needs to be one, the check should read the bucket names gp-api's Pulumi config
+declares.
 
 ## Context
 

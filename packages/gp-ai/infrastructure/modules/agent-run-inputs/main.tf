@@ -59,6 +59,13 @@ resource "aws_s3_bucket" "inputs" {
     ManagedBy   = "terraform"
     Purpose     = "User-uploaded files consumed by agent runs such as meeting-briefing agenda PDFs"
   }
+
+  # DELIBERATE DELETION REQUIRES A CODE CHANGE. See the note on the alert-filter
+  # dedup table: this refuses a REPLACE, which is the accident that drops what a
+  # resource holds. It does not guard emptying the root.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_versioning" "inputs" {
