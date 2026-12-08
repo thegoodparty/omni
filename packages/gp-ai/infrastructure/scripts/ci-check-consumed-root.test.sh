@@ -103,31 +103,65 @@ else
   echo "FAIL ci-apply-root.sh does not write the planfile the check reads"; fail=$((fail + 1))
 fi
 
-# --- state key layout ------------------------------------------------------
-# The applied-state half reads `<root>/<env>/terraform.tfstate`. Building
-# `<env>/<root>` instead is silent: the S3 read misses, the loop `continue`s, and
-# the check looks like it works while doing nothing. Assert the shape directly by
-# sourcing nothing and grepping the helper the script uses.
-if grep -q 'printf .%s/%s/terraform.tfstate. "\$2" "\$1"' "$here/scripts/ci-check-consumed-root.sh"; then
-  echo "ok   state keys are built as <root>/<env>, matching the committed backends"; pass=$((pass + 1))
+# --- the applied-state half, actually executed -----------------------------
+# Everything above runs with no AWS, so the state loop is skipped and only the
+# config path is exercised. That is how a wrong S3 key survived a review round:
+# the half of the gate the ADR relies on for the same-release case never ran. So
+# this case puts a stub `aws` on PATH that serves one consumer's tfstate and
+# records what it was asked for.
+T="$tmp/applied"
+mkdir -p "$T/infrastructure" "$T/bin" "$T/data"
+cp -R "$here/environments" "$T/infrastructure/environments"
+cp -R "$here/scripts" "$T/infrastructure/scripts"
+
+producer_key=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$here/environments/prod/alert-filter/main.tf")
+
+cat >"$T/bin/aws" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$3" >>"$AWS_STUB_LOG"
+case "$3" in
+  *"$AWS_STUB_KEY"*) cat "$AWS_STUB_STATE"; exit 0 ;;
+  *) echo "NoSuchKey" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$T/bin/aws"
+
+cat >"$T/data/consumer.tfstate" <<JSON
+{"version":4,"resources":[{"mode":"data","type":"terraform_remote_state","name":"producer",
+ "instances":[{"attributes":{"config":{"value":{"key":"$producer_key"}},
+ "outputs":{"value":{"lambda_function_arn":"arn","lambda_function_name":"name"}}}}]}]}
+JSON
+
+printf '%s' '{"resource_changes":[{"address":"x","change":{"actions":["delete"]}}],"output_changes":{"lambda_function_arn":{"actions":["delete"]}}}' >"$T/plan.json"
+
+log="$T/requested.log"
+: >"$log"
+out=$(
+  PATH="$T/bin:$PATH" \
+  AWS_STUB_LOG="$log" \
+  AWS_STUB_KEY="$producer_key" \
+  AWS_STUB_STATE="$T/data/consumer.tfstate" \
+  AWS_REGION=us-west-2 \
+  bash "$T/infrastructure/scripts/ci-check-consumed-root.sh" prod/alert-filter "$T/plan.json" 2>&1
+)
+rc=$?
+if [ "$rc" -eq 1 ]; then
+  echo "ok   applied state contributes a reader when config already has one"; pass=$((pass + 1))
 else
-  echo "FAIL state keys are not built as <root>/<env>"; fail=$((fail + 1))
+  printf 'FAIL applied state was not consulted (rc=%s)\n  %s\n' "$rc" "$out"; fail=$((fail + 1))
 fi
 
-# And that the committed backend keys really are <root>/<env>, so the assertion
-# above tracks the repository rather than a string in a script.
-mismatch=""
-for f in "$here"/environments/*/*/main.tf; do
-  root=$(echo "$f" | sed "s|$here/environments/||; s|/main.tf$||")
-  env=${root%%/*}; name=${root#*/}
-  k=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$f" 2>/dev/null)
-  [ -n "$k" ] || continue
-  [ "$k" = "$name/$env/terraform.tfstate" ] || mismatch="$mismatch $root($k)"
-done
-if [ -z "$mismatch" ]; then
-  echo "ok   every committed backend key is <root>/<env>/terraform.tfstate"; pass=$((pass + 1))
+consumer_key=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$here/environments/prod/shared-infra/main.tf")
+if grep -qF "$consumer_key" "$log" 2>/dev/null; then
+  echo "ok   the check requested the consumer's real backend key"; pass=$((pass + 1))
 else
-  echo "FAIL backend key layout differs from <root>/<env>:$mismatch"; fail=$((fail + 1))
+  printf 'FAIL never requested %s; asked: %s\n' "$consumer_key" "$(tr '\n' ' ' <"$log" 2>/dev/null)"; fail=$((fail + 1))
+fi
+
+if grep -qE 's3://\$state_bucket/\$consumer/terraform' "$here/scripts/ci-check-consumed-root.sh"; then
+  echo "FAIL state keys are still built from the directory name"; fail=$((fail + 1))
+else
+  echo "ok   state keys come from the consumer's backend block, not its directory"; pass=$((pass + 1))
 fi
 
 echo

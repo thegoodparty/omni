@@ -112,26 +112,30 @@ done
 # ordinary case and refusing every deploy over a state-read hiccup is the
 # over-firing this guard was already fixed once for.
 #
-# THE KEY IS `<root>/<env>`, NOT `<env>/<root>`. The committed backends write
-# `alert-filter/prod/terraform.tfstate` and `shared-infra/prod/...`, so every
-# path below is built from the two halves of this root's own identifier. Getting
-# that backwards is silent: the S3 read misses, `continue` swallows it, and the
-# applied-state half of this check does nothing while appearing to work.
+# THE KEY COMES FROM THE CONSUMER'S OWN BACKEND BLOCK, never from its directory
+# name. `<root>/<env>/terraform.tfstate` is what every committed backend writes
+# today, but that is a convention, not a law, and deriving a path from a
+# directory is the kind of guess that fails silently: the S3 read misses, the
+# loop `continue`s, and this whole half of the check does nothing while looking
+# like it works. Reading the key out of the config it actually points at cannot
+# drift that way, and it keeps working if a backend is ever laid out differently.
 state_bucket=$(awk '/backend "s3"/{f=1} f && /^[[:space:]]*bucket[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$envs/$root/main.tf" 2>/dev/null)
 
-# state_key_for <env> <root>  ->  <root>/<env>/terraform.tfstate
-state_key_for() { printf '%s/%s/terraform.tfstate' "$2" "$1"; }
+backend_key_of() {
+  awk '/backend "s3"/{f=1} f && /^[[:space:]]*key[[:space:]]*=/{gsub(/.*=[[:space:]]*"/,"");gsub(/".*/,"");print;exit}' "$envs/$1/main.tf" 2>/dev/null
+}
 
 if [ -n "$state_bucket" ] && command -v aws >/dev/null 2>&1; then
   for consumer in $(cd "$envs" && find . -mindepth 2 -maxdepth 2 -name main.tf -printf '%P\n' 2>/dev/null | sed 's|/main.tf$||'); do
     case " $readers " in *" $consumer "*) continue ;; esac
-    cenv=${consumer%%/*}
-    croot=${consumer#*/}
-    ckey=$(aws s3 cp "s3://$state_bucket/$(state_key_for "$cenv" "$croot")" - 2>/dev/null \
+    ckey_path=$(backend_key_of "$consumer")
+    [ -n "$ckey_path" ] || continue
+    ckey=$(aws s3 cp "s3://$state_bucket/$ckey_path" - 2>/dev/null \
       | jq -r --arg k "$own_key" '
           [.resources[]? | select(.type == "terraform_remote_state")
            | .instances[0].attributes.config.value.key
-           | select(. == $k)] | length' 2>/dev/null) || continue
+           | select(. == $k)] | length' 2>/dev/null) \
+      || { echo "$root: could not read $consumer state at $ckey_path; the applied-state half of this check is incomplete for it" >&2; continue; }
     [ "${ckey:-0}" = "0" ] && continue
     readers="$readers $consumer"
   done
@@ -139,6 +143,12 @@ fi
 
 readers=$(echo "$readers" | tr ' ' '\n' | awk 'NF' | sort -u | tr '\n' ' ')
 
+# NO EARLY EXIT HERE ON AN EMPTY CONFIG READER SET, and this is the whole point
+# of the two-source design. Exiting when config finds nobody would reinstate the
+# exact hole the applied-state half exists to close: merge the consumer's PR that
+# removes the read together with the producer's PR that empties, and HEAD names
+# nobody while the deployed consumer is still reading. The state loop above runs
+# before this line for that reason, and the exit below is on the UNION.
 if [ -z "$(echo "$readers" | tr -d ' ')" ]; then
   exit 0
 fi
@@ -156,9 +166,9 @@ referenced=$(
   done
   if [ -n "$state_bucket" ] && command -v aws >/dev/null 2>&1; then
     for r in $readers; do
-      renv=${r%%/*}
-      rroot=${r#*/}
-      aws s3 cp "s3://$state_bucket/$(state_key_for "$renv" "$rroot")" - 2>/dev/null \
+      rkey=$(backend_key_of "$r")
+      [ -n "$rkey" ] || continue
+      aws s3 cp "s3://$state_bucket/$rkey" - 2>/dev/null \
         | jq -r --arg k "$own_key" '
             (.resources[]?
              | select(.type == "terraform_remote_state")
