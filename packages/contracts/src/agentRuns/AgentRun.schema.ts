@@ -1,7 +1,18 @@
 import { z } from 'zod'
 import { zCoerceDate } from '../shared/Date.schema'
-import { ExperimentRunStatusSchema } from '../generated/enums'
 import { PaginationOptionsSchema } from '../shared/Pagination.schema'
+
+export const EXPERIMENT_RUN_STATUS_VALUES = [
+  'QUEUED',
+  'RUNNING',
+  'AWAITING_RESUME',
+  'COMPLETED',
+  'FAILED',
+  'SUPERSEDED',
+] as const
+
+export const ExperimentRunStatusSchema = z.enum(EXPERIMENT_RUN_STATUS_VALUES)
+export type ExperimentRunStatus = z.infer<typeof ExperimentRunStatusSchema>
 
 // Candidate identity surfaced on a run, read from the run's params JSON.
 // Only compliance_setup params carry it; null for every other experiment type.
@@ -42,8 +53,9 @@ export const AgentRunsListQuerySchema = PaginationOptionsSchema.extend({
 
 export type AgentRunsListQuery = z.infer<typeof AgentRunsListQuerySchema>
 
-// The full experiment_run row. The artifact + conversation log are read from
-// S3 in the detail endpoint, never persisted as columns.
+// The full run row, in the staff surface's one vocabulary. Covers both an
+// `agent_run` row and the private staff archive; the artifact and
+// conversation log are fetched in the detail endpoint, never carried here.
 export const AgentRunSchema = z.object({
   runId: z.string(),
   organizationSlug: z.string(),

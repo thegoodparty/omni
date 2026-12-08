@@ -6,10 +6,9 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AGENTS } from '@/agents/agents.registry'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { OrdinanceDataQuality, OrdinanceHostType } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
@@ -81,7 +80,7 @@ beforeEach(async () => {
     data: { slug: orgSlug, ownerId: service.user.id },
   })
   spies.push(
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: scriptedModel(),
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -95,15 +94,11 @@ afterEach(() => {
 })
 
 describe('find_existing_ordinances on gp-api agents', () => {
-  it('is the agent every environment lists, so a preview never compares PMF with itself', () => {
+  it('is a registered agent', () => {
     expect(Object.keys(AGENTS)).toContain(FIND_EXISTING_ORDINANCES)
   })
 
-  it('runs on gp-api when switched on and writes the record the product reads', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', FIND_EXISTING_ORDINANCES)
-    const pmf = vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-    spies.push(pmf)
-
+  it('runs and writes the record the product reads', async () => {
     const { runId } = await service.app
       .get(AgentsService)
       .run(FIND_EXISTING_ORDINANCES, {
@@ -188,14 +183,12 @@ describe('find_existing_ordinances on gp-api agents', () => {
       }),
     })
     spies.push(
-      vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
         model,
         modelId: 'claude-sonnet-4-6',
         provider: 'anthropic',
       }),
     )
-    vi.stubEnv('AGENTS_ON_GP_API', FIND_EXISTING_ORDINANCES)
-
     const { runId } = await service.app
       .get(AgentsService)
       .run(FIND_EXISTING_ORDINANCES, {

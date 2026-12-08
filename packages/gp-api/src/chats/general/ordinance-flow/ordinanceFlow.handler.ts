@@ -44,12 +44,13 @@ import {
   buildSaveSynthesisTool,
   type OrdinanceToolDeps,
 } from './tools/ordinanceFlowTools'
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.tool'
 import { buildOrdinanceFlowSystemPrompt } from './services/ordinanceFlowPrompt'
 
 // Sensitive scope: the ordinance record and its research (constituent-derived
-// rationales, drafts) flow into the model context, so it runs Anthropic-only.
-// The registry fails closed if any of these is not claude-routed.
+// rationales, drafts) flow into the model context, so it runs only supported Claude models.
+// The registry fails closed if an unsupported model is configured.
 export const ORDINANCE_FLOW_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',
@@ -227,20 +228,21 @@ export class OrdinanceFlowHandler implements ChatScopeHandler<OrdinanceFlowConte
       organizationSlug: ctx.organizationSlug,
       step: ctx.step,
     }
+    const currentLawSearch =
+      ctx.step === 'current_law' && !!process.env.BRAVE_API_KEY
     const tools: Record<string, LlmTool> = {
       read_ordinance: buildReadOrdinanceTool(deps),
       get_code_source: buildGetCodeSourceTool(deps),
       save_note: buildSaveNoteTool(deps),
       // On every step: current-law uses it for primary research, and any step
       // can fetch a source the user pastes to correct that step's finding.
-      fetch_url: buildFetchUrlTool(deps),
+      fetch_url: buildFetchUrlTool(deps, currentLawSearch),
     }
 
-    // Web search runs through Anthropic's native tool (the scope is Claude-only)
-    // so queries stay within the enterprise agreement. Gated on the key here so
-    // the system prompt never advertises a tool that was not registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      // Keep the existing tool IDs for history and the current-law workflow.
+      if (currentLawSearch) tools.brave_search = buildBraveSearchTool(deps)
+      else tools.web_search = buildChatWebSearchTool()
     }
 
     // The adaptive Clarify Q&A only belongs on the clarify step; other steps
@@ -262,13 +264,6 @@ export class OrdinanceFlowHandler implements ChatScopeHandler<OrdinanceFlowConte
       tools.save_existing_law = buildSaveExistingLawTool(deps)
       tools.present_current_law_summary = buildPresentCurrentLawSummaryTool()
       tools.present_legislative_history = buildPresentLegislativeHistoryTool()
-      // Brave returns fetchable result URLs (Anthropic's native web_search
-      // hides them), so the model can find a server-rendered copy when
-      // fetch_url hits a browser-only page like Municode. Gated on the key so
-      // the system prompt never advertises a tool that was not registered.
-      if (process.env.BRAVE_API_KEY) {
-        tools.brave_search = buildBraveSearchTool(deps)
-      }
     }
 
     if (ctx.step === 'comparables') {

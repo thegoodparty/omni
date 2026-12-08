@@ -70,10 +70,6 @@ afterEach(() => {
 // green.
 describe('the re-chain excludes the run that is finishing', () => {
   it('dispatches a newer collection instead of matching the finishing summary', async () => {
-    vi.stubEnv(
-      'AGENTS_ON_GP_API',
-      `${RACE_OPPONENT_SUMMARY},race_opponent_collection`,
-    )
     const campaign = await seedCampaign()
     // A collection that landed while this summary was in flight, so the
     // re-chain has work to do and the finishing run is the only thing that
@@ -118,7 +114,6 @@ describe('the re-chain excludes the run that is finishing', () => {
   // The other half of the same rule: a summary run that is NOT the finishing one
   // is genuinely in flight, so the re-chain still refuses to double-dispatch.
   it('leaves a genuinely in-flight summary run alone', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', RACE_OPPONENT_SUMMARY)
     const campaign = await seedCampaign()
     await service.prisma.raceOpponent.create({
       data: {
@@ -154,7 +149,6 @@ describe('the re-chain excludes the run that is finishing', () => {
 // never settle.
 describe('a failed gp-api chain link re-chains', () => {
   it('re-chains after a failed summary run', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', RACE_OPPONENT_SUMMARY)
     const campaign = await seedCampaign()
     await seedCompletedCollection(new Date('2026-01-01T00:30:00Z'))
     const failed = await seedSummaryRun(
@@ -179,7 +173,6 @@ describe('a failed gp-api chain link re-chains', () => {
   })
 
   it('re-chains after a failed actions run', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', RACE_OPPONENT_ACTIONS)
     const campaign = await seedCampaign()
     const failed = await service.prisma.agentRun.create({
       data: {

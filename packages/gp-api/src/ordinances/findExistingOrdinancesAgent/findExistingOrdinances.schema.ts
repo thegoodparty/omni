@@ -4,7 +4,7 @@ import {
   OrdinanceCodeSourceSchema,
 } from '../schemas/ordinanceArtifact.schema'
 
-// The manifest's input_schema in gp-api's names, plus the run's owner. Every
+// The original input contract in gp-api's names, plus the run's owner. Every
 // optional field is nullable rather than omitted, because the dispatcher sends
 // the keys it has and the judge's route drops a key it does not.
 export const FindExistingOrdinancesInputSchema = z.object({
@@ -27,7 +27,7 @@ const TocEntrySchema = z.object({
   number: z.string().min(1).max(32).optional(),
 })
 
-// The manifest's output_schema minus the three fields gp-api knows:
+// The original output contract minus the three fields gp-api knows:
 // organization_slug and generated_for_run_id are the run's, and generated_at is
 // the artifact's own clock. `findExistingOrdinancesArtifact` adds them back, so
 // both engines publish one shape.

@@ -3,7 +3,6 @@ import { Injectable } from '@nestjs/common'
 import { SqsConsumerEventHandler, SqsMessageHandler } from '@ssut/nestjs-sqs'
 import { serializeError } from 'serialize-error'
 import {
-  AgentExperimentResultSchema,
   PollAnalysisCompleteEventSchema,
   QueueMessage,
   QueueType,
@@ -119,12 +118,11 @@ export class QueueConsumerService {
     this.logger.info(`processing queue message type ${queueMessage.type}`)
 
     switch (queueMessage.type) {
-      // pollAnalysisComplete, feedbackSynthesisComplete,
-      // panelRepliesUploaded and agentExperimentResult come from other
-      // systems. Each is checked and forwarded to its
-      // pg-boss job, which does the work. The job is keyed by the SQS
-      // MessageId, so a redelivered message queues nothing new, and grouped
-      // as its sender groups it on SQS.
+      // pollAnalysisComplete, feedbackSynthesisComplete and
+      // panelRepliesUploaded come from other systems. Each is checked and
+      // forwarded to its pg-boss job, which does the work. The job is keyed by
+      // the SQS MessageId, so a redelivered message queues nothing new, and
+      // grouped as its sender groups it on SQS.
       case QueueType.POLL_ANALYSIS_COMPLETE: {
         const { data } = PollAnalysisCompleteEventSchema.parse(queueMessage)
         await this.jobs.sendMany('pollAnalysisComplete', [
@@ -169,14 +167,6 @@ export class QueueConsumerService {
         ])
         return true
       }
-      case QueueType.AGENT_EXPERIMENT_RESULT: {
-        const data = AgentExperimentResultSchema.parse(queueMessage.data)
-        await this.jobs.sendMany('agentExperimentResult', [
-          { data, key: message.MessageId!, group: data.runId },
-        ])
-        return true
-      }
-
       default:
         this.logger.warn(
           { messageId: message.MessageId, body: message.Body },

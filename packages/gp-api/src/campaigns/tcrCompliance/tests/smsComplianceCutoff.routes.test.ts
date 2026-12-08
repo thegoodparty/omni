@@ -96,6 +96,12 @@ const spyOnTrack = () =>
 
 const spyOnQueue = () => vi.spyOn(service.app.get(JobsService), 'send')
 
+// Every job goes through JobsService.send, and a campaign write now also queues
+// the CRM company sync (ENG-11842), so "nothing was queued" has to name the
+// kickoff instead of asserting on the send call itself.
+const kickoffCalls = (queue: ReturnType<typeof spyOnQueue>) =>
+  queue.mock.calls.filter(([name]) => name === 'agenticComplianceKickoff')
+
 beforeEach(() => {
   vi.spyOn(
     service.app.get(CrmCampaignsService),
@@ -127,7 +133,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
       where: { id: campaign.id },
     })
     expect(after.details.einNumber).toBe(submission.ein)
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).not.toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,
@@ -160,7 +166,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
     })
     expect(record.kickoffSentAt).toBeNull()
     expect(record.status).not.toBe(TcrComplianceStatus.error)
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,
@@ -189,7 +195,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
     })
     expect(recreated.id).not.toBe(record.id)
     expect(recreated.kickoffSentAt).toBeNull()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
   })
 
   it('accepts a new submission while the window is open', async () => {
@@ -274,7 +280,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic restart', () => {
       where: { id: campaign.id },
     })
     expect(after.details.einNumber).toBeUndefined()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
   })
 })
 
@@ -309,7 +315,7 @@ describe('agentic kickoff claim', () => {
       tcr.enqueueAgenticKickoffIfNeeded(campaign.id),
     ])
 
-    expect(queue).toHaveBeenCalledTimes(1)
+    expect(kickoffCalls(queue)).toHaveLength(1)
     const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
       where: { campaignId: campaign.id },
     })
@@ -410,6 +416,50 @@ describe('Pro payment webhook', () => {
     })
   }
 
+  it.each([
+    ['pending', () => ({ status: TcrComplianceStatus.pending })],
+    ['submitted to Peerly', () => ({ peerlyIdentityId: 'peerly-identity' })],
+    ['internal testing', () => ({ internalTestingAt: new Date() })],
+    ['held', () => ({ cvValidationFailedAt: new Date() })],
+    ['submitting to Peerly', () => ({ peerlySubmissionStartedAt: new Date() })],
+  ] as const)(
+    'does not claim a filing that becomes %s during the payment webhook',
+    async (_label, filingChange) => {
+      const campaign = await seedCampaign(electionDateIn(OPEN_DAYS_OUT))
+      const record = await seedRecord(campaign.id)
+      const change = filingChange()
+      const queue = spyOnQueue()
+      const getContent = vi
+        .spyOn(service.app.get(WebsitesService), 'getContentForCampaign')
+        .mockImplementationOnce(async () => {
+          await service.prisma.tcrCompliance.update({
+            where: { id: record.id },
+            data: change,
+          })
+          return publishableContent
+        })
+
+      expect((await deliverPaidProInvoice(campaign.id)).status).toBe(200)
+
+      expect(getContent).toHaveBeenCalledWith(campaign.id)
+      expect(
+        await service.prisma.campaign.findUnique({
+          where: { id: campaign.id },
+        }),
+      ).toMatchObject({ isPro: true })
+      expect(
+        await service.prisma.tcrCompliance.findUnique({
+          where: { id: record.id },
+        }),
+      ).toMatchObject({ ...change, kickoffSentAt: null })
+      expect(queue).not.toHaveBeenCalledWith(
+        'agenticComplianceKickoff',
+        expect.anything(),
+        expect.anything(),
+      )
+    },
+  )
+
   it('does not kick off compliance for a record filed but unpaid past the cutoff', async () => {
     const campaign = await seedCampaign(electionDateIn(CLOSED_DAYS_OUT))
     await seedRecord(campaign.id)
@@ -427,7 +477,7 @@ describe('Pro payment webhook', () => {
       where: { campaignId: campaign.id },
     })
     expect(record.kickoffSentAt).toBeNull()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,

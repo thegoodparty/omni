@@ -11,17 +11,14 @@ import { ContactUploadStuckService } from '@/contactUploads/services/contactUplo
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
+import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
 import { FeedbackSynthesisIngestService } from '@/constituentFeedback/services/feedbackSynthesisIngest.service'
 import { OutreachPanelRepliesService } from '@/outreach/services/outreachPanelReplies.service'
 import { PollAnalysisCompleteService } from '@/polls/services/pollAnalysisComplete.service'
-import { AgentExperimentResultService } from '@/queue/inbox/agentExperimentResult.service'
-import {
-  AgentExperimentResultSchema,
-  PollAnalysisCompleteEventSchema,
-} from '@/queue/queue.types'
+import { PollAnalysisCompleteEventSchema } from '@/queue/queue.types'
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
 import { DomainsService } from '@/websites/services/domains.service'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
@@ -39,10 +36,13 @@ import { OutreachEmailInboundService } from '@/emailOutreach/services/outreachEm
 import { OutreachEmailLifecycleService } from '@/emailOutreach/services/outreachEmailLifecycle.service'
 import { OutreachEmailPrepareService } from '@/emailOutreach/services/outreachEmailPrepare.service'
 import { OutreachEmailSendSweepService } from '@/emailOutreach/services/outreachEmailSendSweep.service'
+import {
+  agenticComplianceKickoffContinuationSchema,
+  agenticComplianceKickoffSchema,
+} from '@/campaigns/tcrCompliance/schemas/agenticComplianceKickoff.schema'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import { CvStatusPollService } from '@/campaigns/tcrCompliance/services/cvStatusPoll.service'
 import { Nightly10DlcReportService } from '@/campaigns/tcrCompliance/services/nightly10DlcReport.service'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { PersonIdReconcileService } from '@/personProfiles/services/person-id-reconcile.service'
 import { ScheduledMessagingService } from '@/scheduled-messaging/scheduled-messaging.service'
 import { VendorMockRecordAuditService } from '@/vendorMocks/vendorMockRecordAudit.service'
@@ -86,12 +86,10 @@ import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.s
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
 import { AgentsService } from '@/agents/agents.service'
 
-// Every agent shares the agentRun queue, and a run is a paid model loop, so
-// one cap fleet-wide is its only throttle. 100 is what the PMF Engine the
-// runs migrate from ran at once in dev (SSM
-// /pmf-engine/dev/max-concurrent-agents), and a judge sweep is 42 runs for
-// one suite (docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md).
-const AGENT_RUN_MAX_CONCURRENT = 100
+// A judge sweep queues 42 runs for one suite. Keep room for that while
+// the compatibility queue drains without taking those slots.
+const AGENT_RUN_MAX_CONCURRENT = 50
+const DRAINING_AGENT_RUN_MAX_CONCURRENT = 10
 
 // The fields a worker may read.
 export type JobRun<T extends object> = Pick<
@@ -158,6 +156,16 @@ export type ScheduleDefinition = {
 export const defineSchedule = (
   definition: ScheduleDefinition,
 ): ScheduleDefinition => definition
+
+// A retry continues from the run's last saved step; a deploy stops it
+// after its current step and it resumes on a new task.
+const agentRunJob = defineJob({
+  schema: z.object({ runId: z.string().min(1) }),
+  worker: (job, context) => context.get(AgentsService).execute(job, context),
+  alertAfterWaitingMinutes: 60,
+  timeoutMinutes: 120,
+  attempts: 5,
+})
 
 // Every job gp-api runs, keyed by pg-boss queue name. Only JobsModule imports
 // this at runtime: workers import feature services, and feature services
@@ -281,13 +289,6 @@ export const JOBS = {
       get(OutreachPanelRepliesService).handleUpload(job.data),
     alertAfterWaitingMinutes: 30,
   }),
-  agentExperimentResult: defineJob({
-    schema: AgentExperimentResultSchema,
-    worker: (job, { get }) =>
-      get(AgentExperimentResultService).handleAgentExperimentResult(job.data),
-    // A run's user is waiting on its result.
-    alertAfterWaitingMinutes: 10,
-  }),
   // Sent on every campaign story write (the story page, the website about
   // section, the Campaign Manager chat), so the plan can be regenerated once
   // the story is complete. The worker decides completeness and is cheap when
@@ -339,23 +340,19 @@ export const JOBS = {
     // Each step's LLM call has its own 4-minute budget.
     timeoutMinutes: 10,
   }),
-  // One run of a gp-api agent (src/agents). Only AgentsService.run sends it.
-  // A retry continues from the run's last saved step; a deploy stops it
-  // after its current step and it resumes on a new task.
-  agentRun: defineJob({
-    schema: z.object({
-      runId: z.string().min(1),
-    }),
-    worker: (job, context) => context.get(AgentsService).execute(job, context),
-    alertAfterWaitingMinutes: 60,
-    timeoutMinutes: 120,
-    attempts: 5,
-    // As many slots a task as the cap: the cap alone decides how many runs
-    // go at once, and no task count is part of it. pg-boss spawns a worker
-    // per slot, so a task can be handed every queued run up to the cap.
+  // As many slots a task as the cap: the cap alone decides how many runs
+  // go at once, and no task count is part of it. pg-boss spawns a worker
+  // per slot, so a task can be handed every queued run up to the cap.
+  agentRun: {
+    ...agentRunJob,
     concurrency: AGENT_RUN_MAX_CONCURRENT,
     maxConcurrent: AGENT_RUN_MAX_CONCURRENT,
-  }),
+  },
+  agentRunCompat: {
+    ...agentRunJob,
+    concurrency: DRAINING_AGENT_RUN_MAX_CONCURRENT,
+    maxConcurrent: DRAINING_AGENT_RUN_MAX_CONCURRENT,
+  },
   // Agent-run dispatchers fanned out by their daily schedules, one office,
   // org, row or campaign each. The agent platform queues the runs themselves.
   // The briefing and community-issue crons dispatched 10 offices at a time
@@ -530,14 +527,17 @@ export const JOBS = {
   // Launches the compliance_setup agent for a paid registration. Sent in the
   // transaction that claims kickoffSentAt, grouped by campaign.
   agenticComplianceKickoff: defineJob({
-    schema: z.object({
-      campaignId: z.number().int(),
-      tcrComplianceId: z.cuid(),
-      clerkUserId: z.string().min(1),
-    }),
+    schema: agenticComplianceKickoffSchema,
     worker: (job, { get }) =>
-      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data),
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     // The candidate just paid and is waiting for their texting setup.
+    alertAfterWaitingMinutes: 15,
+  }),
+  // Compat workers on the initial queue cannot honor deferred claim waits.
+  agenticComplianceKickoffContinuation: defineJob({
+    schema: agenticComplianceKickoffContinuationSchema,
+    worker: (job, { get }) =>
+      get(CampaignTcrComplianceService).handleAgenticKickoff(job.data, job.id),
     alertAfterWaitingMinutes: 15,
   }),
   // Polls one campaign's fresh CV submission now, unpaced: the fresh scan
@@ -552,16 +552,6 @@ export const JOBS = {
         signal: job.signal,
       }),
     alertAfterWaitingMinutes: 10,
-  }),
-  // One AWAITING_RESUME agent run whose resume came due. Each resume is a
-  // paid agent run, so a run that fails here retries on its own.
-  experimentRunResume: defineJob({
-    schema: z.object({ runId: z.uuid() }),
-    worker: (job, { get }) => get(ExperimentRunsService).resumeDueRun(job),
-    alertAfterWaitingMinutes: 30,
-    // A retry that finds an earlier attempt's claim still fresh throws until
-    // the claim is stale, which can take a few backoffs.
-    attempts: 5,
   }),
   // Serve and ops hygiene, one record each, fanned out by the schedules of
   // the same name below. None is waited on by a user.
@@ -591,6 +581,20 @@ export const JOBS = {
     worker: (job, { get }) => get(WinOfficeService).syncScheduled(job),
     alertAfterWaitingMinutes: 60,
     maxConcurrent: 3,
+  }),
+  // One campaign's HubSpot company sync. The save path queues this instead of
+  // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
+  // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
+  // syncs run in order and a create cannot race the save that follows it. A
+  // retry re-reads the campaign: an update rewrites the same properties, and a
+  // create is only retried by the campaign's next sync.
+  crmCampaignSync: defineJob({
+    schema: z.object({ campaignId: z.number().int().positive() }),
+    worker: async (job, { get }) => {
+      await get(CrmCampaignsService).trackCampaign(job.data.campaignId)
+    },
+    // Nobody waits on this: the CRM company lags the save by a minute at most.
+    alertAfterWaitingMinutes: 60,
   }),
   // One campaign's one-time plan ended, from planExpirySweep.
   planExpire: defineJob({
@@ -1109,13 +1113,6 @@ export const SCHEDULES = {
     worker: (_job, { get }) =>
       get(Nightly10DlcReportService).runVendorEscalations(),
     alertAfterWaitingMinutes: 60,
-  }),
-  // Every 5 minutes: sends one experimentRunResume job per agent run whose
-  // resume is due.
-  experimentRunResumeSweep: defineSchedule({
-    cron: '*/5 * * * *',
-    worker: (_job, { get }) => get(ExperimentRunsService).sweepResumableRuns(),
-    alertAfterWaitingMinutes: 30,
   }),
   // 04:00 UTC, off-peak: links unlinked users to their person and re-checks
   // linked profile owners, a bounded batch of each.

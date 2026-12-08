@@ -130,7 +130,7 @@ def test_municode_exact_match_returns_stable_handles():
     assert out["resolved"] is True
     assert out["source"] == "municode"
     assert out["matched"] == "Alpharetta"
-    # Strings, matching the experiment manifest's output_schema (["string", "null"]).
+    # Strings, matching the agent's output_schema (["string", "null"]).
     assert out["client_id"] == "999"
     assert out["product_id"] == "12100"  # picked the "Code of Ordinances" product
 

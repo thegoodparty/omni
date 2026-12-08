@@ -17,6 +17,7 @@ import {
   type DbxStatement,
   peopleTable,
 } from '../databricks/databricksVoterSql.util'
+import { projectPeopleColumn } from './fakeIdentities'
 
 export const PEOPLE_DATA_RELATION = 'people_data'
 const MAX_ROWS = 500
@@ -32,6 +33,7 @@ export type PeopleDataScope = {
   districtType: string
   districtName: string
   overlay?: { organizationSlug: string; districtId: string }
+  fakeIdentities?: true
 }
 
 export const serverPeopleRelation = (
@@ -306,9 +308,12 @@ export const buildPeopleDataStatement = (
       ? `${left} ${op} ${literal(expr.right)}`
       : reject()
   }
+  const scopedColumns = columns.map((c) =>
+    projectPeopleColumn(c, 'scoped_people', scope.fakeIdentities === true),
+  )
   const parts = [
     `SELECT ${projection.join(', ')}`,
-    `FROM (SELECT ${columns.map(quote).join(', ')} FROM ` +
+    `FROM (SELECT ${scopedColumns.join(', ')} FROM ` +
       `${serverPeopleRelation(scope, bind)} AS scoped_people` +
       ` WHERE ${scopedWhere}) AS ${PEOPLE_DATA_RELATION}`,
   ]

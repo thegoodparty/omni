@@ -70,6 +70,7 @@ const resetDatabase = async (
   await prisma.$executeRawUnsafe(
     `DO $$ BEGIN SET LOCAL session_replication_role = replica; ` +
       tables.map((table) => `DELETE FROM "public"."${table}";`).join(' ') +
+      ` DELETE FROM "staff_agent_history"."archived_run";` +
       ` DELETE FROM "pgboss"."job"; END $$`,
   )
 
@@ -373,7 +374,12 @@ export const useTestService = ({
     ElectionReadCacheInterceptor.clear()
     const reset = pendingReset
       .catch(() => undefined)
-      .then(() => resetDatabase(app.get(PrismaService), tables))
+      .then(() => {
+        // A handler the last test left running would otherwise keep its
+        // queue's only worker busy, and fail this test's settle() too.
+        if (jobs) app.get(JobsService).releaseRunningForTest()
+        return resetDatabase(app.get(PrismaService), tables)
+      })
     // Keep the chain itself settled, so one failed reset doesn't reject every
     // reset after it.
     pendingReset = reset.catch(() => undefined)

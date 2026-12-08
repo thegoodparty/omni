@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-// The self_research manifest's input_schema, in gp-api's names. Every field
+// The original self_research input contract, in gp-api's names. Every field
 // past the three required ones is a hint: a campaign with no race context
 // dispatches with what it has, and the agent discovers the rest.
 export const SelfResearchInputSchema = z.object({
@@ -73,7 +73,7 @@ const FindingSchema = z.strictObject({
   occurred_at: z.iso.date().nullish(),
 })
 
-// The manifest's output_schema without generated_at, which gp-api stamps at
+// The original output contract without generated_at, which gp-api stamps at
 // persist (selfResearchArtifact): a model asked for the current time writes a
 // plausible one, and the reader only ever reads the stamp.
 export const SelfResearchOutputSchema = z.strictObject({

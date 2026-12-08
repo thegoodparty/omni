@@ -6,18 +6,14 @@ import type { ToolCallOptions } from 'ai'
 import { requestAbortSignal } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import {
   LlmService,
-  type AnthropicProvider,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
 } from './llm.service'
 
-const stubAnthropicFactory: AnthropicProviderFactory = () =>
-  ({
-    languageModel: (model: string) => ({ modelId: model }) as never,
-    webSearchTool: () => ({}) as never,
-  }) as AnthropicProvider
+const stubModelResolver: ModelResolver = (model) =>
+  ({ modelId: model }) as never
 
 const USER_MSG = { role: 'user' as const, content: 'Hi' }
 
@@ -83,7 +79,7 @@ const buildStreamService = (): {
     streamTextFn as unknown as StreamTextFn,
     vi.fn() as unknown as GenerateTextFn,
     vi.fn() as unknown as GenerateObjectFn,
-    stubAnthropicFactory,
+    stubModelResolver,
   )
   return { service, streamTextFn }
 }
@@ -384,7 +380,11 @@ describe('LlmService.streamChatCompletion', () => {
       models: ['claude-sonnet-4-6'],
       retries: 0,
       tools: {
-        web_search: { kind: 'native_web_search', maxUses: 5 },
+        web_search: {
+          description: 'Search the web',
+          inputSchema: z.object({ query: z.string() }),
+          execute: () => ({ results: [] }),
+        },
       },
       maxSteps: 1,
     })
@@ -618,15 +618,11 @@ describe('LlmService.streamChatCompletion', () => {
     expect(result.model).toBe('claude-sonnet-4-6')
   })
 
-  it('routes model names through the anthropic provider', async () => {
-    const anthropicResolve = vi.fn((model: string) => ({
+  it('routes model names through the shared Claude resolver', async () => {
+    const resolver = vi.fn((model: string) => ({
       provider: 'anthropic',
       modelId: model,
     }))
-    const anthropicProviderFactory: AnthropicProviderFactory = vi.fn(() => ({
-      languageModel: anthropicResolve as never,
-      webSearchTool: vi.fn() as never,
-    }))
 
     const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
     const service = new LlmService(
@@ -634,7 +630,7 @@ describe('LlmService.streamChatCompletion', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
+      resolver as never,
     )
 
     await service.streamChatCompletion({
@@ -643,106 +639,10 @@ describe('LlmService.streamChatCompletion', () => {
       retries: 0,
     })
 
-    expect(anthropicProviderFactory).toHaveBeenCalledWith({
-      apiKey: 'test-anthropic-key',
-    })
-    expect(anthropicResolve).toHaveBeenCalledWith('claude-sonnet-4-6')
+    expect(resolver).toHaveBeenCalledWith('claude-sonnet-4-6')
     expect(firstOrThrow(streamTextFn.mock.calls)[0].model).toEqual({
       provider: 'anthropic',
       modelId: 'claude-sonnet-4-6',
-    })
-  })
-
-  it('registers Anthropic native web search and sets onChunk', async () => {
-    const nativeTool = { __native: true }
-    const webSearchTool = vi.fn(() => nativeTool)
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: webSearchTool as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-
-    const spec = { kind: 'native_web_search' as const, maxUses: 3 }
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: spec },
-      retries: 0,
-    })
-
-    expect(webSearchTool).toHaveBeenCalledWith(spec)
-    const call = firstOrThrow(streamTextFn.mock.calls)[0]
-    expect(call.tools.web_search).toBe(nativeTool)
-    expect(typeof call.onChunk).toBe('function')
-  })
-
-  it('fires tool hooks for native web search from onChunk', async () => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: (() => ({})) as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-    const onToolCallStart = vi.fn()
-    const onToolCallEnd = vi.fn()
-
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: { kind: 'native_web_search' } },
-      onToolCallStart,
-      onToolCallEnd,
-      retries: 0,
-    })
-
-    const { onChunk } = firstOrThrow(streamTextFn.mock.calls)[0]
-    onChunk({
-      chunk: {
-        type: 'tool-call',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        toolCallId: 'native-call-1',
-      },
-    })
-    onChunk({
-      chunk: {
-        type: 'tool-result',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        output: { results: [] },
-        toolCallId: 'native-call-1',
-      },
-    })
-
-    expect(onToolCallStart).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      toolCallId: 'native-call-1',
-    })
-    expect(onToolCallEnd).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      output: { results: [] },
-      toolCallId: 'native-call-1',
     })
   })
 
@@ -754,7 +654,7 @@ describe('LlmService.streamChatCompletion', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const onStreamError = vi.fn()
@@ -836,7 +736,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const events: Array<{
@@ -895,7 +795,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
     const onToolCallEnd = vi.fn()
     const onToolCallError = vi.fn()
@@ -1009,7 +909,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
     const hookError = new Error('hook broke')
     const onToolCallEnd = vi.fn(() => {
@@ -1055,7 +955,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     await service.streamChatCompletion({
@@ -1104,7 +1004,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const upstream = new Error('upstream broke')
@@ -1154,7 +1054,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const upstream = new Error('boom')

@@ -1,8 +1,8 @@
 """Project-root pytest config.
 
 The autouse fixture below blocks every test in the repo from emitting
-real Braintrust telemetry. Several test suites (pmf_engine smoke
-tests, hubspot_ddhq_match) call into application code
+real Braintrust telemetry. Several test suites (hubspot_ddhq_match,
+serve) call into application code
 that in turn calls `init_braintrust(...)` / `BraintrustClient.init(...)`
 without mocking. With `BRAINTRUST_API_KEY` present in the local `.env`,
 those tests would otherwise authenticate to Braintrust and pollute
@@ -36,7 +36,7 @@ def default_aws_region(monkeypatch):
     developer's ambient AWS config.
 
     Application code builds clients without an explicit region (e.g.
-    `broker.dynamodb_client.ScopeTicketStore`), which is correct in ECS where
+    `shared.aws_clients.get_client`), which is correct in ECS where
     the region always comes from the environment. On a laptop with an AWS
     profile configured it also happens to work, which is why this went
     unnoticed — but a bare CI runner has no region and boto3 raises

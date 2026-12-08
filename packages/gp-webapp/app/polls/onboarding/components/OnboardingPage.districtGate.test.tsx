@@ -42,7 +42,7 @@ vi.mock('./steps/PickSendDateStep', () => ({ PickSendDateStep: () => null }))
 
 const statsResponse = {
   districtId: 'district-1',
-  computedAt: '2026-08-01T00:00:00.000Z',
+  updatedAt: '2026-08-01T00:00:00.000Z',
   totalConstituents: 40000,
   totalConstituentsWithCellPhone: 20000,
   districtPopulation: null,

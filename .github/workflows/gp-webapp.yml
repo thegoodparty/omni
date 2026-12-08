@@ -234,6 +234,15 @@ jobs:
             echo "alias=dev.goodparty.org" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            gp-webapp-next-cache-v1-${{ runner.os }}-
+
       - name: Deploy to Vercel
         id: vercel
         uses: ./.github/actions/vercel-deploy
@@ -246,6 +255,7 @@ jobs:
           alias-domain: ${{ steps.ctx.outputs.alias }}
           preview-name: gp-webapp
           api-base: ${{ steps.ctx.outputs.api_base }}
+          build-cache: 'true'
 
   # Run the Playwright suite against the freshly deployed preview, sharded
   # across runners to cut wall-clock. Three jobs:
@@ -464,11 +474,11 @@ jobs:
           echo "::error::gp-api deploy succeeded but $API_BASE not serving $EXPECTED_SHA"
           exit 1
 
-      # gp-ai's services (the broker and the PMF runner) sit behind the same dev
-      # stack this suite exercises. If E2E starts while they are still on the
-      # previous images, a green run does not mean "this commit works on dev" —
-      # which is exactly what the release train gates prod on. So wait for gp-ai's
-      # Deploy dev to settle too.
+      # gp-ai's services (serve-analyze, ddhq-matcher and the autopilot agents)
+      # sit behind the same dev stack this suite exercises. If E2E starts while
+      # they are still on the previous images, a green run does not mean "this
+      # commit works on dev" — which is exactly what the release train gates
+      # prod on. So wait for gp-ai's Deploy dev to settle too.
       #
       # Most commits do not touch packages/gp-ai, in which case that job is
       # skipped and this returns on the first poll. PR runs skip it entirely:

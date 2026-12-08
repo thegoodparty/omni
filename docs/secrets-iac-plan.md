@@ -29,7 +29,8 @@ Worth writing down, because each of these looks like the answer for about an hou
 - **Terraform-managed secret versions.** Terraform can own the container but not
   the value: `aws_secretsmanager_secret_version` with a real value puts the
   plaintext in state, and even a placeholder version is refreshed on every plan,
-  which needs `GetSecretValue`. The existing `broker` module has this right
+  which needs `GetSecretValue`. Pulumi's
+  `packages/gp-api/deploy/components/databricks-federation.ts` has this right
   already: it creates the container and manages no version at all.
 
 ## Design
@@ -134,7 +135,7 @@ unconditional first step of each stage rather than a path-filtered one.
 
 | Phase | What | Effort | Unblocks |
 | ----- | ---- | ------ | -------- |
-| 0 | Ship `docs/secrets.md`. Extend the `broker` pattern to the other Terraform-managed secrets so the container and key list are declared in code. No new tech. | 0.5d | Agents stop asking for access; the ask shrinks to one value write |
+| 0 | Ship `docs/secrets.md`. Extend the `valueFrom`-and-task-role-grant pattern the gp-ai Fargate modules already use to the other Terraform-managed secrets, so the container and key list are declared in code. No new tech. | 0.5d | Agents stop asking for access; the ask shrinks to one value write |
 | 1 | KMS key + committed public key + `scripts/secret-encrypt.sh` + PR-time structural validation + plaintext guard. Nothing consumes the files yet. | 1d | Engineers can produce ciphertext and get it reviewed |
 | 2 | `github-actions-secrets-sync` role + `ci-sync-secrets.sh` + wire into the train's **dev** stage. Migrate 2–3 real dev keys end to end. | 1–2d | Self-service dev secrets |
 | 3 | Enable the prod stage. Migrate the existing prod blobs' keys into declared files. Settle the deletion mechanism. | 1d | Self-service prod secrets — the actual goal |

@@ -79,8 +79,8 @@ make test           # uv run pytest tests/
 Per-member tests:
 
 ```bash
-cd broker && uv run pytest tests/
-cd pmf_engine && uv run pytest tests/
+cd autopilot && uv run pytest tests/
+cd shared && uv run pytest tests/
 # ... etc
 ```
 

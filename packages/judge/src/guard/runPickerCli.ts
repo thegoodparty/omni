@@ -12,11 +12,11 @@ import { CODE_MAP } from './codeMap'
 import { PICKER_MODEL, PickerOutputSchema } from './picker'
 import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'
 import { runPicker, type CallPicker } from './runPicker'
-import { parsePreviewAgents, unsweepableReasonFor } from './sweepable'
+import { parseRegistryAgents, unsweepableReasonFor } from './sweepable'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 
-const PREVIEW_AGENTS_FILE = 'packages/gp-api/deploy/agentsOnGpApi.ts'
+const AGENTS_REGISTRY_FILE = 'packages/gp-api/src/agents/agents.registry.ts'
 
 const EnvSchema = z.object({
   GUARD_CHANGED_PATHS_FILE: z.string().min(1),
@@ -77,15 +77,14 @@ export const main = async (): Promise<void> => {
     }
   }
 
-  const previewAgents = parsePreviewAgents(
-    existsSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE))
-      ? readFileSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE), 'utf8')
-      : '',
-  )
-  if (previewAgents === undefined) {
-    console.log(
-      `::warning::could not read PREVIEW_AGENTS_ON_GP_API from ${PREVIEW_AGENTS_FILE}; ` +
-        'suites a preview cannot run are not skipped',
+  const registryPath = path.resolve(REPO_ROOT, AGENTS_REGISTRY_FILE)
+  const registryAgents = existsSync(registryPath)
+    ? parseRegistryAgents(readFileSync(registryPath, 'utf8'))
+    : undefined
+  if (registryAgents === undefined) {
+    throw new Error(
+      `could not read the AGENTS registry from ${AGENTS_REGISTRY_FILE}; ` +
+        'the guard cannot tell which suites a preview can run',
     )
   }
 
@@ -100,7 +99,7 @@ export const main = async (): Promise<void> => {
     },
     {
       callPicker,
-      unsweepableReason: unsweepableReasonFor(readEvalAtHead, previewAgents),
+      unsweepableReason: unsweepableReasonFor(readEvalAtHead, registryAgents),
     },
   )
 

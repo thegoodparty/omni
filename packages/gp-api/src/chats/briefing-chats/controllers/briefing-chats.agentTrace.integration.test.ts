@@ -5,10 +5,9 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base'
-import { createAnthropic } from '@ai-sdk/anthropic'
 import { type LanguageModel } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AnnotationKind,
   AnnotationResourceType,
@@ -18,7 +17,6 @@ import {
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
 import { LlmService } from '@/llm/services/llm.service'
 import { useTestService } from '@/test-service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 
 // A briefing turn runs through the shared conversation-keyed route, so the
 // turn names its own agent (scope also decides attachment injection and which
@@ -26,9 +24,6 @@ import { S3Service } from '@/vendors/aws/services/s3.service'
 // reads the spans the AI SDK exports.
 
 const service = useTestService()
-
-const BRIEFING_BUCKET = 'briefings-bucket'
-const ARTIFACT_CONTENT = '# Briefing\n\nbody'
 
 const streamingModel = () =>
   new MockLanguageModelV3({
@@ -60,7 +55,7 @@ const streamingModel = () =>
     }),
   })
 
-type ProviderSlot = { anthropicProvider: unknown }
+type ProviderSlot = { resolveModel: unknown }
 
 describe('briefing chat turns in Agent Observability', () => {
   let exporter: InMemorySpanExporter
@@ -87,8 +82,7 @@ describe('briefing chat turns in Agent Observability', () => {
       data: {
         electedOfficeId: electedOffice.id,
         experimentRunId: run.runId,
-        artifactBucket: BRIEFING_BUCKET,
-        artifactKey: `${slug}/briefing.md`,
+        artifact: { meeting_name: 'City Council' },
         meetingDate: new Date('2026-06-01T00:00:00Z'),
         meetingTime: '18:00',
         meetingTimezone: 'America/New_York',
@@ -113,19 +107,10 @@ describe('briefing chat turns in Agent Observability', () => {
     conversationId = conversation.id
     headers = { headers: { 'X-Organization-Slug': slug } }
 
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-      ARTIFACT_CONTENT,
-    )
-
-    const anthropic = createAnthropic({ apiKey: 'test' })
     const llm = service.app.get(LlmService) as unknown as ProviderSlot
-    originalProvider = llm.anthropicProvider
+    originalProvider = llm.resolveModel
     const model = streamingModel()
-    llm.anthropicProvider = {
-      languageModel: () => model as LanguageModel,
-      webSearchTool: (spec: { maxUses?: number }) =>
-        anthropic.tools.webSearch_20250305(spec),
-    }
+    llm.resolveModel = () => model as LanguageModel
 
     exporter = new InMemorySpanExporter()
     const provider = new BasicTracerProvider({
@@ -136,9 +121,8 @@ describe('briefing chat turns in Agent Observability', () => {
 
   afterEach(() => {
     trace.disable()
-    ;(
-      service.app.get(LlmService) as unknown as ProviderSlot
-    ).anthropicProvider = originalProvider
+    ;(service.app.get(LlmService) as unknown as ProviderSlot).resolveModel =
+      originalProvider
   })
 
   it('files the generation under briefing_annotation, not the generic chat agent', async () => {

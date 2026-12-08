@@ -44,6 +44,7 @@ const ArgsSchema = z.object({
   caseIds: z.array(z.string().regex(/^[A-Za-z0-9_-]+$/)).min(1),
   runs: z.coerce.number().int().min(1),
   out: z.string().min(1),
+  replies: z.boolean(),
 })
 
 const ChangeSchema = z.object({
@@ -61,6 +62,7 @@ const ResultsSchema = z.array(
     verdict: z.object({
       confirmed: z.array(ChangeSchema),
       possible: z.array(ChangeSchema).optional(),
+      possibleImprovements: z.array(ChangeSchema).optional(),
       cases: z.array(z.object({ caseId: z.string() })),
     }),
     notJudged: z.array(
@@ -150,6 +152,9 @@ const graderReasons = (
     ...(result.verdict.possible ?? []).map((change) =>
       line('Possible regression', change),
     ),
+    ...(result.verdict.possibleImprovements ?? []).map((change) =>
+      line('Possible improvement', change),
+    ),
   ]
 }
 
@@ -165,6 +170,7 @@ const main = async (): Promise<number> => {
           `case-stability-${new Date().toISOString().replace(/[:.]/g, '-')}`,
         ),
       },
+      replies: { type: 'boolean', default: false },
     },
   })
   const parsedArgs = ArgsSchema.safeParse({
@@ -172,11 +178,12 @@ const main = async (): Promise<number> => {
     caseIds: positionals.slice(1),
     runs: values.runs,
     out: values.out,
+    replies: values.replies,
   })
   if (!parsedArgs.success) {
     console.error(
       'Usage: npm run eval:stability -w packages/judge -- <suite stem> ' +
-        '<case id> [<case id>...] [--runs 10] [--out <dir>]',
+        '<case id> [<case id>...] [--runs 10] [--out <dir>] [--replies]',
     )
     return 2
   }
@@ -188,7 +195,7 @@ const main = async (): Promise<number> => {
     )
     return 2
   }
-  const { suite, caseIds, runs: required } = parsedArgs.data
+  const { suite, caseIds, runs: required, replies } = parsedArgs.data
   const out = path.resolve(parsedArgs.data.out)
   const { JUDGE_BASE_URL: baseUrl, JUDGE_CANDIDATE_URL: candidateUrl } =
     parsedEnv.data
@@ -293,6 +300,11 @@ const main = async (): Promise<number> => {
       }
       delete env.GITHUB_STEP_SUMMARY
       delete env.JUDGE_TABLE_FILE
+      // A reply can carry individual voter records (query_people_data reads
+      // names, addresses and phones), so only a run that asks writes them, and
+      // the CI workflow, whose artifact is public, never asks.
+      if (replies) env.JUDGE_REPLIES_FILE = path.join(dir, `${stem}.replies.md`)
+      else delete env.JUDGE_REPLIES_FILE
       const code = await runEval(
         [
           path.posix.relative('packages/gp-api', evalFile),
@@ -338,6 +350,7 @@ const main = async (): Promise<number> => {
         run: n,
         label: row?.label ?? null,
         possible: row?.possible ?? 0,
+        possibleImprovements: result?.verdict.possibleImprovements?.length ?? 0,
         counted: note === undefined,
         note:
           note === undefined
@@ -359,6 +372,9 @@ const main = async (): Promise<number> => {
       console.log(
         `${suite} > ${caseId} run ${n}: ${thisRun.label ?? 'no verdict'}` +
           (thisRun.possible > 0 ? ` (${thisRun.possible} possible)` : '') +
+          (thisRun.possibleImprovements > 0
+            ? ` (${thisRun.possibleImprovements} possible improvement(s))`
+            : '') +
           (thisRun.counted
             ? `, counted (${counted} of ${required})`
             : `, not counted: ${thisRun.note}`),

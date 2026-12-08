@@ -66,15 +66,23 @@ export type StrategicLandscapeResponse = z.infer<
 
 // --- CAP artifact shapes (what the experiments publish, either engine) ---
 
-export const OppositionArtifactSchema = z.object({
-  opponents: z.array(
-    z.object({
-      full_name: z.string().min(1),
-      party_affiliation: z.string(),
-      incumbent: z.boolean().nullable(),
-    }),
-  ),
-})
+export const OppositionArtifactSchema = z
+  .object({
+    opponents: z.array(
+      z.object({
+        full_name: z.string().min(1),
+        party_affiliation: z.string(),
+        incumbent: z.boolean().nullable(),
+      }),
+    ),
+  })
+  .transform(({ opponents }) =>
+    opponents.map((o) => ({
+      fullName: o.full_name,
+      partyAffiliation: o.party_affiliation || 'Unknown',
+      incumbent: o.incumbent,
+    })),
+  )
 
 // Non-empty bullets only; clamp to the contract's max of 3 so a misbehaving
 // experiment that emits 4+ can't persist a set that then fails the
@@ -91,20 +99,10 @@ const OpportunitiesChallengesArtifactSchema = z.object({
     .transform((a) => a.slice(0, MAX_BULLETS)),
 })
 
-// The artifact itself, whichever engine produced it: the PMF Engine publishes
-// it to S3 and gp-api's agents keep it on the run, so both a parsed file and a
-// submitted output come through here.
 export const parseOpponentsArtifact = (artifact: unknown): Opponent[] =>
-  OppositionArtifactSchema.parse(artifact).opponents.map((o) => ({
-    fullName: o.full_name,
-    partyAffiliation: o.party_affiliation || 'Unknown',
-    incumbent: o.incumbent,
-  }))
+  OppositionArtifactSchema.parse(artifact)
 
 export const parseOpportunitiesChallengesArtifact = (
   artifact: unknown,
 ): { opportunities: string[]; challenges: string[] } =>
   OpportunitiesChallengesArtifactSchema.parse(artifact)
-
-export const parseOpponents = (raw: string): Opponent[] =>
-  parseOpponentsArtifact(JSON.parse(raw))

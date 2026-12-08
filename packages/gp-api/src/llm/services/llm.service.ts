@@ -1,11 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common'
 import { isPrivatePeopleTool } from '../tools/peopleDataReceipt'
 import { isRecord } from '../tools/util/isRecord.util'
-import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateObject as realGenerateObject,
   generateText as realGenerateText,
   jsonSchema,
+  NoSuchProviderError,
   stepCountIs,
   streamText as realStreamText,
   tool,
@@ -13,7 +13,6 @@ import {
   type LanguageModelUsage,
   type ModelMessage,
   type PrepareStepFunction,
-  type Tool,
   type ToolCallOptions,
   type ToolCallPart,
   type ToolResultPart,
@@ -30,6 +29,7 @@ import {
   type LlmToolChoice,
 } from '../types/llmMessages.types'
 import { agentTraceTracer, type AgentTraceIdentity } from './agentTrace'
+import { resolveInferenceModel } from './inferenceModels'
 import { toModelMessages } from './messageConversion'
 
 export { toModelMessages } from './messageConversion'
@@ -95,24 +95,7 @@ export type LlmStreamTool<
       ): Promise<TOutput> | TOutput
     }
 
-/**
- * Provider-run web search (Anthropic's native `webSearch_20250305`), as opposed
- * to a client `execute()` tool. The provider runs the search server-side, so
- * there's no execute hook — tool-call/result events are surfaced from the
- * stream instead. Only available on the Anthropic (Claude) path; ignored if
- * ANTHROPIC_API_KEY is unset or the resolved model isn't a Claude model.
- */
-export interface NativeWebSearchSpec {
-  kind: 'native_web_search'
-  maxUses?: number
-  allowedDomains?: string[]
-  blockedDomains?: string[]
-}
-
-export type LlmTool = LlmStreamTool<z.ZodTypeAny> | NativeWebSearchSpec
-
-const isNativeWebSearch = (t: LlmTool): t is NativeWebSearchSpec =>
-  'kind' in t && t.kind === 'native_web_search'
+export type LlmTool = LlmStreamTool<z.ZodTypeAny>
 
 // Tool payloads aren't guaranteed JSON-safe — people-db rows carry BigInt,
 // which JSON.stringify rejects — and a throw here would abort the very step
@@ -259,8 +242,7 @@ export interface LlmStreamOptions {
   onToolCallEnd?: (event: LlmToolCallEndEvent) => void
   // Fires when a client tool's execute throws, in place of onToolCallEnd, so
   // a caller that pairs results to calls can tell a failed call from one still
-  // running. A provider-run tool (native web search) reports its failure only
-  // on the full stream, which onChunk does not carry, so it gets no event.
+  // running.
   onToolCallError?: (event: LlmToolCallErrorEvent) => void
   // Fires when the model starts writing a tool call's arguments, before the
   // call is complete. Lets the client show a per-tool "generating" indicator
@@ -314,31 +296,9 @@ export type GenerateObjectFn = typeof realGenerateObject
 export const STREAM_TEXT_TOKEN = 'LLM_STREAM_TEXT_FN'
 export const GENERATE_TEXT_TOKEN = 'LLM_GENERATE_TEXT_FN'
 export const GENERATE_OBJECT_TOKEN = 'LLM_GENERATE_OBJECT_FN'
-export const ANTHROPIC_PROVIDER_FACTORY_TOKEN = 'LLM_ANTHROPIC_PROVIDER_FACTORY'
+export const MODEL_RESOLVER_TOKEN = 'LLM_MODEL_RESOLVER'
 
-export interface AnthropicProvider {
-  languageModel: (model: string) => LanguageModel
-  webSearchTool: (spec: NativeWebSearchSpec) => Tool
-}
-
-export type AnthropicProviderFactory = (opts: {
-  apiKey: string
-}) => AnthropicProvider
-
-export const defaultAnthropicProviderFactory: AnthropicProviderFactory = ({
-  apiKey,
-}) => {
-  const provider = createAnthropic({ apiKey })
-  return {
-    languageModel: (model: string) => provider(model),
-    webSearchTool: (spec: NativeWebSearchSpec) =>
-      provider.tools.webSearch_20250305({
-        ...(spec.maxUses !== undefined && { maxUses: spec.maxUses }),
-        ...(spec.allowedDomains && { allowedDomains: spec.allowedDomains }),
-        ...(spec.blockedDomains && { blockedDomains: spec.blockedDomains }),
-      }),
-  }
-}
+export type ModelResolver = (modelId: string) => LanguageModel
 
 // The AI SDK emits generation spans — model, token counts, finish reason —
 // into whatever tracer is globally registered, which is the one otel.ts already
@@ -365,7 +325,7 @@ export class LlmService {
   private readonly chatFallbackModel?: string
   private readonly defaultRetries = 3
   private readonly defaultMaxSteps = 5
-  private readonly anthropicProvider: AnthropicProvider
+  private readonly resolveModel: ModelResolver
   private readonly streamTextFn: StreamTextFn
   private readonly generateTextFn: GenerateTextFn
   private readonly generateObjectFn: GenerateObjectFn
@@ -382,15 +342,12 @@ export class LlmService {
     @Inject(GENERATE_OBJECT_TOKEN)
     generateObjectFn?: GenerateObjectFn,
     @Optional()
-    @Inject(ANTHROPIC_PROVIDER_FACTORY_TOKEN)
-    anthropicProviderFactory?: AnthropicProviderFactory,
+    @Inject(MODEL_RESOLVER_TOKEN)
+    modelResolver?: ModelResolver,
   ) {
     this.logger.setContext(LlmService.name)
-    const { ANTHROPIC_API_KEY, AI_MODELS = '', AI_FALLBACK_MODEL } = process.env
+    const { AI_MODELS = '', AI_FALLBACK_MODEL } = process.env
 
-    if (!ANTHROPIC_API_KEY) {
-      throw new Error('Please set ANTHROPIC_API_KEY in your .env')
-    }
     if (!AI_MODELS) {
       throw new Error('Please set AI_MODELS in your .env')
     }
@@ -408,9 +365,7 @@ export class LlmService {
       this.chatFallbackModel = fallback
     }
 
-    this.anthropicProvider = (
-      anthropicProviderFactory ?? defaultAnthropicProviderFactory
-    )({ apiKey: ANTHROPIC_API_KEY })
+    this.resolveModel = modelResolver ?? resolveInferenceModel
 
     this.streamTextFn = streamTextFn ?? realStreamText
     this.generateTextFn = generateTextFn ?? realGenerateText
@@ -423,10 +378,6 @@ export class LlmService {
       chain.push(this.chatFallbackModel)
     }
     return chain
-  }
-
-  private resolveChatModel(model: string): LanguageModel {
-    return this.anthropicProvider.languageModel(model)
   }
 
   async chatCompletion(
@@ -560,10 +511,9 @@ export class LlmService {
   /**
    * Streams a chat completion as text deltas, with multi-step tool support.
    *
-   * Model fallback applies only at connect-time (synchronous errors from
-   * streamText). Once the result object is returned, errors during stream
-   * consumption propagate without switching models — you can't restart a
-   * partially-shipped response.
+   * Model fallback applies only before streamText returns. Once the SDK owns
+   * the stream, errors propagate without switching models — you can't
+   * restart a partially-shipped response.
    */
   async streamChatCompletion(
     options: LlmStreamOptions,
@@ -595,15 +545,13 @@ export class LlmService {
     const streamSignal = hasPrivatePeopleTools
       ? peopleDataCallerSignal(abortSignal)
       : abortSignal
-    const built = tools
+    const toolSet = tools
       ? this.buildToolSet(
           tools,
           { onToolCallStart, onToolCallEnd, onToolCallError },
           streamSignal,
         )
       : undefined
-    const toolSet = built?.toolSet
-    const providerToolNames = built?.providerToolNames
     const modelMessages = toModelMessages(messages)
 
     const prepareStep: PrepareStepFunction = ({
@@ -626,135 +574,112 @@ export class LlmService {
       models,
       retries,
       'stream chat completion',
-      (currentModel) =>
-        Promise.resolve(
-          this.streamTextFn({
-            model: this.resolveChatModel(currentModel),
-            messages: modelMessages,
-            // A turn still calling tools at the step cap would end on a
-            // tool-call step and ship an empty assistant message. stopWhen
-            // allows one step past the tool budget, and prepareStep blocks
-            // tools on that extra step so the model must answer in text. A
-            // text-ending step stops the loop on its own, so the extra step
-            // runs only when the budget is actually exhausted. Its prompt is
-            // rewritten by withToolPartsAsText and closed with
-            // toolBudgetExhaustedNote (see their comments for why).
-            stopWhen: stepCountIs(maxSteps + 1),
-            // Anthropic caches nothing unless asked. Top-level cacheControl
-            // puts the breakpoint on the last block and moves it as the
-            // conversation grows, so each tool step reads the previous step's
-            // prompt at a tenth of the price. Only here: a one-shot call
-            // never repeats its prompt, so it would pay the write premium on
-            // every request and never read it back.
-            ...(!hasPrivatePeopleTools && {
-              providerOptions: {
-                anthropic: { cacheControl: { type: 'ephemeral' } },
-              },
-            }),
-            experimental_telemetry: llmTelemetry(
-              'llm.stream-chat-completion',
-              agentTrace,
-            ),
-            ...(toolSet && { tools: toolSet, prepareStep }),
-            // streamText swallows errors by default (they surface only on the
-            // stream) — log them so a mid-generation provider failure is not
-            // silently lost.
-            onError: (event) => {
-              if (hasPrivatePeopleTools && streamSignal?.aborted) return
-              const status =
-                hasPrivatePeopleTools && isRecord(event.error)
-                  ? [event.error.status, event.error.statusCode].find(
-                      (value) =>
-                        typeof value === 'number' &&
-                        Number.isInteger(value) &&
-                        value >= 100 &&
-                        value < 600,
-                    )
-                  : undefined
-              const error = hasPrivatePeopleTools
-                ? Object.assign(new Error('Model generation failed'), {
-                    ...(status !== undefined && { status }),
-                  })
-                : event.error
-              this.logger.error(
-                { err: error, userId, model: currentModel },
-                'streamText error during generation',
-              )
-              onStreamError?.(
-                error instanceof Error ? error : new Error(String(error)),
-              )
+      async (currentModel) => {
+        const model = this.resolveModel(currentModel)
+        const redactProviderErrors =
+          hasPrivatePeopleTools ||
+          (typeof model !== 'string' &&
+            model.provider === 'bedrock.anthropic.messages')
+        return this.streamTextFn({
+          model,
+          messages: modelMessages,
+          // A turn still calling tools at the step cap would end on a
+          // tool-call step and ship an empty assistant message. stopWhen
+          // allows one step past the tool budget, and prepareStep blocks
+          // tools on that extra step so the model must answer in text. A
+          // text-ending step stops the loop on its own, so the extra step
+          // runs only when the budget is actually exhausted. Its prompt is
+          // rewritten by withToolPartsAsText and closed with
+          // toolBudgetExhaustedNote (see their comments for why).
+          stopWhen: stepCountIs(maxSteps + 1),
+          // Anthropic caches nothing unless asked. Top-level cacheControl
+          // puts the breakpoint on the last block and moves it as the
+          // conversation grows, so each tool step reads the previous step's
+          // prompt at a tenth of the price. Only here: a one-shot call
+          // never repeats its prompt, so it would pay the write premium on
+          // every request and never read it back.
+          ...(!hasPrivatePeopleTools && {
+            providerOptions: {
+              anthropic: { cacheControl: { type: 'ephemeral' } },
             },
-            ...(streamSignal && { abortSignal: streamSignal }),
-            ...(temperature !== undefined && { temperature }),
-            ...(topP !== undefined && { topP }),
-            ...(maxOutputTokens !== undefined && { maxOutputTokens }),
-            ...(userId && { headers: { 'X-User-Id': userId } }),
-            // The model streams a tool call's arguments before the call is
-            // complete; surface that start so the client can show a per-tool
-            // "generating" indicator. Provider-run tools (Anthropic web search)
-            // have no execute hook, so also surface their call/result from the
-            // stream to drive the same onToolCallStart/End the client-tool
-            // execute wrapper fires.
-            ...((onToolInputStart ||
-              onSource ||
-              (providerToolNames && providerToolNames.size > 0)) && {
-              onChunk: ({ chunk }) => {
-                if (chunk.type === 'source') {
-                  // The TypeScript type only has sourceType: 'url', but the
-                  // Anthropic provider also emits sourceType: 'document' at
-                  // runtime for citation events. Cast to access those fields.
-                  const src = chunk as {
-                    type: 'source'
-                    sourceType: string
-                    id: string
-                    mediaType?: string
-                    title?: string
-                    filename?: string
-                    providerMetadata?: Record<string, Record<string, unknown>>
-                  }
-                  const srcType =
-                    src.sourceType === 'document' ? 'document' : 'url'
-                  onSource?.({
-                    sourceType: srcType,
-                    id: src.id,
-                    ...(src.mediaType && { mediaType: src.mediaType }),
-                    ...(src.title && { title: src.title }),
-                    ...(src.filename && { filename: src.filename }),
-                    ...(src.providerMetadata && {
-                      providerMetadata: src.providerMetadata,
-                    }),
-                  })
-                  return
-                }
-                if (chunk.type === 'tool-input-start') {
-                  onToolInputStart?.({ toolName: chunk.toolName })
-                  return
-                }
-                if (!providerToolNames || providerToolNames.size === 0) return
-                if (
-                  chunk.type === 'tool-call' &&
-                  providerToolNames.has(chunk.toolName)
-                ) {
-                  onToolCallStart?.({
-                    name: chunk.toolName,
-                    input: chunk.input,
-                    toolCallId: chunk.toolCallId,
-                  })
-                } else if (
-                  chunk.type === 'tool-result' &&
-                  providerToolNames.has(chunk.toolName)
-                ) {
-                  onToolCallEnd?.({
-                    name: chunk.toolName,
-                    input: chunk.input,
-                    output: chunk.output,
-                    toolCallId: chunk.toolCallId,
-                  })
-                }
-              },
-            }),
           }),
-        ),
+          experimental_telemetry: llmTelemetry(
+            'llm.stream-chat-completion',
+            agentTrace,
+          ),
+          ...(toolSet && { tools: toolSet, prepareStep }),
+          // streamText swallows errors by default (they surface only on the
+          // stream) — log them so a mid-generation provider failure is not
+          // silently lost.
+          onError: (event) => {
+            if (redactProviderErrors && streamSignal?.aborted) return
+            const status =
+              redactProviderErrors && isRecord(event.error)
+                ? [event.error.status, event.error.statusCode].find(
+                    (value) =>
+                      typeof value === 'number' &&
+                      Number.isInteger(value) &&
+                      value >= 100 &&
+                      value < 600,
+                  )
+                : undefined
+            const error = redactProviderErrors
+              ? Object.assign(new Error('Model generation failed'), {
+                  ...(status !== undefined && { status }),
+                })
+              : event.error
+            this.logger.error(
+              { err: error, userId, model: currentModel },
+              'streamText error during generation',
+            )
+            onStreamError?.(
+              error instanceof Error ? error : new Error(String(error)),
+            )
+          },
+          ...(streamSignal && { abortSignal: streamSignal }),
+          ...(temperature !== undefined && { temperature }),
+          ...(topP !== undefined && { topP }),
+          ...this.requestOptions(model, maxOutputTokens, userId),
+          // The model streams a tool call's arguments before the call is
+          // complete; surface that start so the client can show a per-tool
+          // "generating" indicator.
+          ...((onToolInputStart || onSource) && {
+            onChunk: ({ chunk }) => {
+              if (chunk.type === 'source') {
+                // The TypeScript type only has sourceType: 'url', but the
+                // Anthropic provider also emits sourceType: 'document' at
+                // runtime for citation events. Cast to access those fields.
+                const src = chunk as {
+                  type: 'source'
+                  sourceType: string
+                  id: string
+                  mediaType?: string
+                  title?: string
+                  filename?: string
+                  providerMetadata?: Record<string, Record<string, unknown>>
+                }
+                const srcType =
+                  src.sourceType === 'document' ? 'document' : 'url'
+                onSource?.({
+                  sourceType: srcType,
+                  id: src.id,
+                  ...(src.mediaType && { mediaType: src.mediaType }),
+                  ...(src.title && { title: src.title }),
+                  ...(src.filename && { filename: src.filename }),
+                  ...(src.providerMetadata && {
+                    providerMetadata: src.providerMetadata,
+                  }),
+                })
+                return
+              }
+              if (chunk.type === 'tool-input-start') {
+                onToolInputStart?.({ toolName: chunk.toolName })
+                return
+              }
+            },
+          }),
+        })
+      },
       streamSignal,
     )
 
@@ -824,10 +749,6 @@ export class LlmService {
     }
   }
 
-  // Builds the AI SDK tool set. Client tools wrap their `execute` (and fire the
-  // hooks from there); native provider tools (Anthropic web search) have no
-  // execute — the provider runs them — so their names are returned in
-  // `providerToolNames` for the caller to surface tool events from the stream.
   private buildToolSet(
     tools: Record<string, LlmTool>,
     hooks: Pick<
@@ -835,15 +756,9 @@ export class LlmService {
       'onToolCallStart' | 'onToolCallEnd' | 'onToolCallError'
     >,
     streamSignal?: AbortSignal,
-  ): { toolSet: ToolSet; providerToolNames: Set<string> } {
+  ): ToolSet {
     const set: ToolSet = {}
-    const providerToolNames = new Set<string>()
     for (const [name, t] of Object.entries(tools)) {
-      if (isNativeWebSearch(t)) {
-        set[name] = this.anthropicProvider.webSearchTool(t)
-        providerToolNames.add(name)
-        continue
-      }
       set[name] = tool<unknown, unknown>({
         description: t.description,
         inputSchema: t.inputSchema,
@@ -852,7 +767,7 @@ export class LlmService {
           const privateTool = isPrivatePeopleTool(name)
           const signal = privateTool
             ? peopleDataCallerSignal(abortSignal, streamSignal)
-            : undefined
+            : (abortSignal ?? streamSignal)
           signal?.throwIfAborted()
           hooks.onToolCallStart?.({ name, input, toolCallId })
           let result: unknown
@@ -896,7 +811,7 @@ export class LlmService {
         },
       })
     }
-    return { toolSet: set, providerToolNames }
+    return set
   }
 
   private mapAiSdkToolCalls(calls: TypedToolCall<ToolSet>[]): ToolCall[] {
@@ -955,7 +870,10 @@ export class LlmService {
               throw bailable
             }
 
-            if (this.isPermanentClientError(error)) {
+            if (
+              NoSuchProviderError.isInstance(error) ||
+              this.isPermanentClientError(error)
+            ) {
               this.logger.error(
                 lastError,
                 `Permanent client error for ${operationLabel} with model ${currentModel}, not retrying`,
@@ -1009,7 +927,28 @@ export class LlmService {
   }
 
   private prepareModelList(models?: string[]): string[] {
-    return models && models.length > 0 ? models : this.defaultModels
+    const chain = models && models.length > 0 ? models : this.defaultModels
+    const fireworks = chain.filter((model) => model.startsWith('fireworks:'))
+    if (fireworks.length > 0 && fireworks.length !== chain.length) {
+      throw new Error('Cannot mix inference providers in a model chain')
+    }
+    return chain
+  }
+
+  private requestOptions(
+    model: LanguageModel,
+    budget?: number,
+    userId?: string,
+  ) {
+    const provider = typeof model === 'string' ? undefined : model.provider
+    const maxOutputTokens =
+      budget ?? (provider === 'bedrock.anthropic.messages' ? 64_000 : undefined)
+    return {
+      ...(maxOutputTokens !== undefined && { maxOutputTokens }),
+      ...(userId &&
+        provider !== 'bedrock.anthropic.messages' &&
+        provider !== 'fireworks.chat' && { headers: { 'X-User-Id': userId } }),
+    }
   }
 
   private async callChatCompletion({
@@ -1029,14 +968,14 @@ export class LlmService {
     userId?: string
     abortSignal?: AbortSignal
   }): Promise<Omit<LlmCompletionResult, 'model'>> {
+    const resolved = this.resolveModel(model)
     const result = await this.generateTextFn({
-      model: this.resolveChatModel(model),
+      model: resolved,
+      ...this.requestOptions(resolved, maxTokens, userId),
       messages: toModelMessages(messages),
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.chat-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -1069,15 +1008,21 @@ export class LlmService {
     inputTokens: number
     outputTokens: number
   }> {
+    const resolved = this.resolveModel(model)
     const result = await this.generateObjectFn({
-      model: this.resolveChatModel(model),
+      model: resolved,
+      ...this.requestOptions(resolved, maxTokens, userId),
+      ...(typeof resolved !== 'string' &&
+        resolved.provider === 'bedrock.anthropic.messages' && {
+          providerOptions: {
+            bedrock: { structuredOutputMode: 'outputFormat' },
+          },
+        }),
       messages: toModelMessages(messages),
       schema,
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.json-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -1129,16 +1074,16 @@ export class LlmService {
           ? toolChoice
           : { type: 'tool' as const, toolName: toolChoice.function.name }
 
+    const resolved = this.resolveModel(model)
     const result = await this.generateTextFn({
-      model: this.resolveChatModel(model),
+      model: resolved,
+      ...this.requestOptions(resolved, maxTokens, userId),
       messages: toModelMessages(messages),
       tools: toolSet,
       ...(sdkToolChoice && { toolChoice: sdkToolChoice }),
       temperature,
       topP,
       experimental_telemetry: llmTelemetry('llm.tool-completion'),
-      ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }),
-      ...(userId && { headers: { 'X-User-Id': userId } }),
       ...(abortSignal && { abortSignal }),
     })
 

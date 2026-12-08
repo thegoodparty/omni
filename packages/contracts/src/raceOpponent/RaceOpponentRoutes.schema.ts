@@ -108,7 +108,7 @@ export type RaceOpponentActivityItem = z.infer<
 // `researchStatus` is the authoritative lifecycle of the campaign's opponent
 // research, read from the persisted RaceOpponentResearch(kind=opponent) row
 // (not_started when no row exists). The UI drives its initial view off this:
-// `refresh.status` is ExperimentRun-derived and reports 'running' both for an
+// `refresh.status` is agent_run-derived and reports 'running' both for an
 // in-flight run AND when no run exists, so it cannot tell "research exists" from
 // "no research yet" — researchStatus can.
 export const RaceOpponentActivityResponseSchema = z.object({

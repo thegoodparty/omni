@@ -386,6 +386,22 @@ export class CampaignPlanPurchaseService
             }),
           },
         })
+        // A plan purchase makes a one-time plan the campaign's plan of record, so
+        // a scheduled subscription-cancel date stops describing anything the
+        // account shows. `details.subscriptionId` is deliberately left alone: it
+        // is the only link from a live Stripe subscription back to the campaign,
+        // and a one-time holder can carry a stray live one (the Team upgrade path
+        // allows it, and an expired plan can leave one beside a subscription that
+        // still bills). Unlinking it here would leave Stripe charging an account
+        // no webhook can find or cancel (ENG-11454). `subscriptionCanceledAt`
+        // stays as well: `campaignWasEverPro` reads it.
+        await this.campaigns.updateJsonFields(
+          campaignId,
+          { details: { subscriptionCancelAt: null } },
+          false,
+          undefined,
+          tx,
+        )
         return { kind: 'fulfilled', upgradeFrom: pricedFrom }
       },
       // The duplicate path holds the lock across a Stripe refund.

@@ -1,30 +1,24 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MEETING_BRIEFING_ARTIFACT_SCHEMA } from './meetingBriefing.artifact.schema'
+import { agentManifest } from '@/agents/manifest'
 import {
   MeetingBriefingInputSchema,
   MeetingBriefingOutputSchema,
 } from './meetingBriefing.schema'
 
-// The artifact contract this agent is held to is not written here: it is the
-// manifest's own output_schema, copied into meetingBriefing.artifact.schema.ts
-// so the run is checked against the document the PMF Engine published and every
-// reader of a MeetingBriefing row already takes. A hand edit is the one way the
-// two can drift, and it is invisible at runtime, so the copy is held equal.
+// The artifact contract this agent is held to is the document every reader of a
+// MeetingBriefing row already takes, copied into
+// meetingBriefing.artifact.schema.ts. These are its own behaviour tests.
 describe('meeting_briefing artifact schema', () => {
-  const manifest = JSON.parse(
-    readFileSync(
-      join(
-        __dirname,
-        '../../../../runbooks/experiments/meeting_briefing/manifest.json',
-      ),
-      'utf8',
-    ),
-  ) as { output_schema: unknown }
-
-  it('is the runbooks manifest output_schema, unedited', () => {
-    expect(MEETING_BRIEFING_ARTIFACT_SCHEMA).toEqual(manifest.output_schema)
+  it('keeps the output description that saved run fingerprints include', () => {
+    const { output } = agentManifest({
+      input: MeetingBriefingInputSchema,
+      output: MeetingBriefingOutputSchema,
+      tools: {},
+    })
+    expect(output).toHaveProperty(
+      'description',
+      "v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.",
+    )
   })
 
   // A placeholder is the artifact a run submits when it found no agenda, and

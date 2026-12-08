@@ -106,9 +106,10 @@ const releaseDocuments = (runId: string) => {
   releaseAgendaCache(runId)
 }
 
-// Keep the manifest's data-required carve-out so a run that read no data can
+// Keep the legacy data-required carve-out so a run that read no data can
 // still submit a placeholder.
 export const meetingBriefingAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
   model: 'claude-sonnet-5-5',

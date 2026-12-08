@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentNamesIn,
-  parsePreviewAgents,
+  parseRegistryAgents,
   splitSweepable,
   unsweepableNote,
   unsweepableReasonFor,
 } from './sweepable'
 
 describe('unsweepableReasonFor', () => {
-  const reason = unsweepableReasonFor((suite) =>
-    suite === 'gone'
-      ? undefined
-      : suite === 'gate'
-        ? 'defineExpectedResultEvalSuite(...)'
-        : 'export default definePairwiseAgentEvalSuite(...)',
+  const reason = unsweepableReasonFor(
+    (suite) =>
+      suite === 'gone'
+        ? undefined
+        : suite === 'gate'
+          ? 'defineExpectedResultEvalSuite(...)'
+          : 'export default definePairwiseAgentEvalSuite(...)',
+    ['trending_issues'],
   )
 
   it('drops a suite whose eval file is missing at the PR head', () => {
@@ -24,7 +26,7 @@ describe('unsweepableReasonFor', () => {
     expect(reason('gate')).toBe('not_pairwise')
   })
 
-  it('keeps a pairwise suite', () => {
+  it('keeps a pairwise suite whose agent is registered', () => {
     expect(reason('trending_issues')).toBeUndefined()
   })
 
@@ -36,21 +38,13 @@ describe('unsweepableReasonFor', () => {
     ['trending_issues'],
   )
 
-  it('drops a suite whose agent the preview does not run', () => {
+  it('drops a suite whose agent is not in the registry', () => {
     expect(onPreview('meeting_briefing')).toBe('not_on_preview')
     expect(onPreview('trending_issues')).toBeUndefined()
   })
 
   it('keeps a chat suite, which runs no agent by name', () => {
     expect(onPreview('chief_of_staff')).toBeUndefined()
-  })
-
-  it('keeps everything when the preview list could not be read', () => {
-    const open = unsweepableReasonFor(
-      () => "definePairwiseAgentEvalSuite(ctx.runAgent('meeting_briefing'))",
-      undefined,
-    )
-    expect(open('meeting_briefing')).toBeUndefined()
   })
 })
 
@@ -64,19 +58,43 @@ describe('agentNamesIn', () => {
   })
 })
 
-describe('parsePreviewAgents', () => {
-  it('reads the list literal', () => {
+describe('parseRegistryAgents', () => {
+  it('reads the exported object keys', () => {
     expect(
-      parsePreviewAgents(
-        'export const PREVIEW_AGENTS_ON_GP_API = [\n  \'a\',\n  "b",\n]',
+      parseRegistryAgents(
+        [
+          'export const AGENTS: Record<string, AgentDefinition> = {',
+          '  campaign_tracker_tasks: campaignTrackerTasksAgent,',
+          "  meeting_briefing: meetingBriefingAgent,",
+          '}',
+        ].join('\n'),
       ),
-    ).toEqual(['a', 'b'])
+    ).toEqual(['campaign_tracker_tasks', 'meeting_briefing'])
   })
 
-  it('is undefined when the list is missing or empty', () => {
-    expect(parsePreviewAgents('export const X = []')).toBeUndefined()
+  it('ignores nested keys and the imports above the object', () => {
     expect(
-      parsePreviewAgents('export const PREVIEW_AGENTS_ON_GP_API = []'),
+      parseRegistryAgents(
+        [
+          "import { a } from '@/a'",
+          'export const AGENTS: Record<string, AgentDefinition> = {',
+          '  my_agent: myAgent,',
+          '}',
+          '',
+          'export const OTHER = {',
+          '  not_an_agent: 1,',
+          '}',
+        ].join('\n'),
+      ),
+    ).toEqual(['my_agent'])
+  })
+
+  it('is undefined when the exported object is missing or empty', () => {
+    expect(parseRegistryAgents('export const X = []')).toBeUndefined()
+    expect(
+      parseRegistryAgents(
+        'export const AGENTS: Record<string, AgentDefinition> = {\n}',
+      ),
     ).toBeUndefined()
   })
 })

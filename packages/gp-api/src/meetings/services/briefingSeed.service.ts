@@ -3,7 +3,9 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common'
-import { ElectedOffice, ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus, ElectedOffice } from '../../generated/prisma'
+import { AGENTS } from '@/agents/agents.registry'
+import { agentManifest, manifestShapeHash } from '@/agents/manifest'
 import { MeetingBriefingFull } from '@/generated/agent-job-contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
@@ -27,6 +29,31 @@ const isSeedEnabled = () => {
   return env === undefined || SEED_ENABLED_ENVIRONMENTS.has(env)
 }
 
+// The run row that names what this seed wrote. It never dispatches the agent —
+// it exists only so the briefing row has a run to point at.
+const seededRunData = (args: {
+  organizationSlug: string
+  artifactKey: string
+  artifact: PrismaJson.MeetingBriefingArtifact
+}) => {
+  const manifest = agentManifest(AGENTS['meeting_briefing']!)
+  return {
+    agentName: 'meeting_briefing',
+    organizationSlug: args.organizationSlug,
+    status: AgentRunStatus.completed,
+    manifest,
+    shapeHash: manifestShapeHash(manifest),
+    // The artifact key is this seed's own signature: it is how a later re-seed
+    // tells a run it minted from a real agent's.
+    input: {
+      organizationSlug: args.organizationSlug,
+      artifactKey: args.artifactKey,
+    },
+    artifact: args.artifact,
+    finishedAt: new Date(),
+  }
+}
+
 @Injectable()
 export class BriefingSeedService extends createPrismaBase(
   MODELS.MeetingBriefing,
@@ -48,59 +75,30 @@ export class BriefingSeedService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(body.meetingDate),
         },
       },
-      select: { experimentRunId: true },
+      select: { agentRunId: true, experimentRunId: true, artifactKey: true },
     })
 
-    // Recycle only a run this endpoint created — matched on the seed's own
-    // deterministic artifactKey. Two failure modes bound this: minting a run
-    // every re-seed leaves the previous one dereferenced forever (nothing
-    // cascades from MeetingBriefing back to ExperimentRun), while blindly
-    // reusing whatever run is attached would overwrite a REAL agent run's
-    // artifact pointer with the seed's, orphaning the real artifact in S3 and
-    // serving dummy data for that briefing from then on.
-    const priorSeedRun = existing?.experimentRunId
-      ? await this.client.experimentRun.findFirst({
-          where: { runId: existing.experimentRunId, artifactKey },
-          select: { runId: true },
+    // Recycle only a run this endpoint created. The deterministic key lives
+    // on the run's input now and on the briefing itself for legacy seeds.
+    const priorSeedRun = existing?.agentRunId
+      ? await this.client.agentRun.findFirst({
+          where: {
+            id: existing.agentRunId,
+            agentName: 'meeting_briefing',
+            input: { path: ['artifactKey'], equals: artifactKey },
+          },
+          select: { id: true },
         })
       : null
 
-    // An existing row whose run is not one of ours belongs to a real agent
-    // briefing, and the recycling guard above only keeps the seed off that
-    // run's own row — it does nothing about the briefing row, which the update
-    // branch below would repoint wholesale (experimentRunId, both pointer
-    // columns, the JSONB cache). That strands the agent's artifact in S3, since
-    // nothing cascades from MeetingBriefing back to ExperimentRun and the real
-    // run survives only as a row nothing references, and serves dummy data for
-    // that (office, date) from then on.
-    //
-    // Refusing outright rather than quietly leaving the row alone, which is the
-    // shape CommunityIssueSeedService uses for its `update: {}`: there the
-    // briefing row is incidental (it needs only `briefing.id` to anchor a
-    // MeetingBriefingItemLink), whereas here the briefing is the entire product
-    // of the call. A no-op would still answer 201 with a briefingId and
-    // seed-item-N ids that appear nowhere in the artifact readers get back, so
-    // the caller — always an e2e test — would fail on a missing-content
-    // timeout several steps later instead of on the actual reason.
-    //
-    // The pre-fix bucket/key = "seed" signature is deliberately not
-    // special-cased here: only CommunityIssueSeedService ever wrote that pair
-    // and it repairs rows carrying it against this same unique constraint, so
-    // the dev row heals there, on the post-merge run of the community-issues
-    // suite, without this endpoint being involved.
-    //
-    // A row that seed owns does stay refused here, and that is the intended
-    // outcome rather than a gap. The two seeds write disjoint item-id
-    // namespaces into the artifact -- seed-item-N here, caller-supplied
-    // briefingItemIds there -- and CommunityIssueService drops any
-    // MeetingBriefingItemLink whose briefingItemId is absent from the current
-    // artifact. Repointing the row at this endpoint's artifact would therefore
-    // delete the other seed's related-briefing links from every reader with
-    // nothing logged, which is the same silent failure grouping the writes by
-    // date in that service exists to prevent. One (office, date) can only
-    // carry one seed's artifact, so the collision has to surface as an error;
-    // e2e suites avoid it by using distinct meeting dates.
-    if (existing && !priorSeedRun) {
+    const isLegacySeed =
+      existing?.agentRunId === null &&
+      existing.experimentRunId !== null &&
+      existing.artifactKey === artifactKey
+
+    // Refuse real briefings and CommunityIssueSeedService's separate seed
+    // namespace. A no-op would report item IDs that the saved artifact lacks.
+    if (existing && !priorSeedRun && !isLegacySeed) {
       throw new ConflictException(
         'A briefing already exists for this meeting date and was not created by this endpoint',
       )
@@ -109,57 +107,40 @@ export class BriefingSeedService extends createPrismaBase(
     const artifact = buildArtifact(body)
     const serialized = JSON.stringify(artifact)
 
-    // The upload has to happen before either pointer row is committed. A
-    // seeded row names an object and a reader with no JSONB cache goes to S3,
-    // so a committed row whose object is absent is a dead end for that (office,
-    // date) that nothing in the product can repair — the endpoint fails on
-    // every request until someone re-seeds or edits the database by hand. With
-    // the writes ordered the other way around, one failed PUT was enough to
-    // reach that state. The inverted failure is cheap and self-healing: a
-    // failed row write leaves an unreferenced object at a key derived purely
-    // from (electedOfficeId, meetingDate), which the next seed for the same
-    // pair overwrites in place rather than accumulating.
+    // Upload before committing the pointer. A failed row write leaves a
+    // deterministic fixture object the next seed overwrites in place.
     await this.s3.uploadFile(SEED_BUCKET, serialized, artifactKey, {
       contentType: 'application/json',
     })
 
-    // The real write path caches the row's JSONB copy by parsing the S3 body
-    // back out, so round-trip here too rather than casting the built object —
-    // the cache then matches the object byte-for-byte.
+    // Derive the stored JSON and the fixture object from the same serialization.
     // JSON.parse returns unknown — no way to infer parsed shape at compile time
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
     const artifactJson = JSON.parse(
       serialized,
     ) as PrismaJson.MeetingBriefingArtifact
 
-    const runData = {
+    const runData = seededRunData({
       organizationSlug: electedOffice.organizationSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: SEED_BUCKET,
       artifactKey,
-    }
+      artifact: artifactJson,
+    })
 
     // The run and the briefing commit together because the run exists only to
-    // be pointed at: nothing cascades from MeetingBriefing back to
-    // ExperimentRun, and the priorSeedRun lookup above reaches the run through
-    // the briefing row. A run committed without its briefing would therefore be
+    // be pointed at: the priorSeedRun lookup above reaches the run through the
+    // briefing row. A run committed without its briefing would therefore be
     // invisible to the next re-seed, which would mint another one — the exact
     // leak the priorSeedRun recycling exists to avoid.
     const briefing = await this.client.$transaction(async (tx) => {
       const run = priorSeedRun
-        ? await tx.experimentRun.update({
-            where: { runId: priorSeedRun.runId },
+        ? await tx.agentRun.update({
+            where: { id: priorSeedRun.id },
             data: runData,
           })
-        : await tx.experimentRun.create({ data: runData })
+        : await tx.agentRun.create({ data: runData })
 
       // Both pointer fields come from the locals we uploaded with rather than
-      // being read back off `run`. Prisma types the run's copies nullable (the
-      // columns fill in only when a run completes), and the `?? SEED_BUCKET`
-      // fallback that used to bridge that gap also meant any bucket sitting on
-      // the ExperimentRun would have been copied onto the briefing row
-      // unchallenged.
+      // being read back off `run`.
       return tx.meetingBriefing.upsert({
         where: {
           electedOfficeId_meetingDate: {
@@ -172,23 +153,21 @@ export class BriefingSeedService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(body.meetingDate),
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
-          experimentRunId: run.runId,
-          // The seed mints an ExperimentRun for its row, so the other
-          // provenance column stays clear: exactly one names the run that
-          // produced the row.
-          agentRunId: null,
+          agentRunId: run.id,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
+          sourceRunCreatedAt: run.createdAt,
         },
         update: {
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
-          experimentRunId: run.runId,
-          agentRunId: null,
+          agentRunId: run.id,
+          experimentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
+          sourceRunCreatedAt: run.createdAt,
         },
       })
     })

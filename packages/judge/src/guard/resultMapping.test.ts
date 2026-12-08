@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mapGuardOutcome, worstOutcome } from './resultMapping'
+import {
+  failsCheck,
+  GuardOutcomes,
+  mapGuardOutcome,
+  worstOutcome,
+} from './resultMapping'
 
 describe('mapGuardOutcome', () => {
   it('words every outcome', () => {
@@ -35,5 +40,17 @@ describe('worstOutcome', () => {
     expect(worstOutcome(['BETTER', 'NO DIFFERENCE FOUND'])).toBe(
       'NO DIFFERENCE FOUND',
     )
+  })
+})
+
+describe('failsCheck', () => {
+  it.each(
+    GuardOutcomes.map((outcome) => [outcome, outcome === 'WORSE'] as const),
+  )('%s fails the check: %s', (outcome, fails) => {
+    expect(failsCheck(outcome)).toBe(fails)
+  })
+
+  it('fails on WORSE alone', () => {
+    expect(GuardOutcomes.filter(failsCheck)).toEqual(['WORSE'])
   })
 })

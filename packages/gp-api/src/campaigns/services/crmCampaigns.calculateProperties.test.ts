@@ -148,6 +148,7 @@ const buildService = (latency: Latency) => {
     {} as never,
     organizations,
     voterFile,
+    {} as never,
     createMockLogger(),
   )
 }

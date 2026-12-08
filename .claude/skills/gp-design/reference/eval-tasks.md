@@ -5,6 +5,11 @@ templates or scripts). The same tasks every
 time, so a change shows up as a difference between two runs, not as a new
 task's quirks.
 
+Not needed for a change that only touches the product process around a
+design and not how a design is built or checked: the sign-off capture into
+design memory, writing back to the product card, the product skills
+(`product-brief` and its kin) and product-os. Say so in the PR body.
+
 ## The tasks
 
 Run each as a full `gp-design` run in its own scratch folder,

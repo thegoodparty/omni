@@ -1,10 +1,8 @@
 # Design workflow
 
 How `gp-design` (`../SKILL.md`) makes a design: three options, or one design
-("One design" below). Paths are relative to `.claude/skills/gp-design/`. This
-is gp-design's own copy of the `ux-review-options` pipeline, drawn with the
-real styleguide components; `ux-review-options` itself is a separate skill and
-is not changed by this one.
+("One design" below). Paths are relative to `.claude/skills/gp-design/`.
+Everything is drawn with the real styleguide components.
 
 Produce three design options for a feature, as one page the team can open, click
 through and comment on. The user gives you a ticket (ClickUp URL) or a plain
@@ -323,12 +321,7 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    after the senior review's fixes, because any edit to an option makes its
    build shape stale: run this step once, on the final options. Run the `build-shape`
    skill (`.claude/skills/build-shape/SKILL.md`) in UX mode on
-   `<work>/page/src.html` and the flow files. **build-shape is written for
-   ux-review-options: wherever it names a
-   script under `.claude/skills/ux-review-options/scripts/` (`option_section.py`,
-   `build.py`), run the one with the same name under
-   `.claude/skills/gp-design/scripts/` instead: only it hashes the flow file,
-   and `check.py` here rejects a fragment hashed any other way.** build-shape's
+   `<work>/page/src.html` and the flow files. build-shape's
    own scripts (its `check.py` on the fragments) run as it says. It writes one fragment per option to `<work>/build/`,
    which is reserved for those fragments: backups and tools go elsewhere.
    Its notes go to `<work>/build-shape-notes.md`. A risk it reports about an
@@ -375,9 +368,12 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
 11. **Post back.** Comment on the ticket (with no ticket, reply in chat; and reply
     in the Slack thread, if one asked) with the artifact link, the `?view=build` link for engineers,
     one line per option, the feedback we want, the new
-    components each option needs (or "None"), the skip line from
+    components, variants and mutations each option needs, numbered so each
+    can be answered by number (or "None"), the skip line from
     `no-build-shape.txt` if there is one, every line under "Decisions needed"
-    as a question for a person, and the "Rulebook vs code" lines as FYI. Add any cheap
+    as a question for a person, and the "Rulebook vs code" lines as FYI. Say
+    that comments on the card, the page or any frame of the overview all get
+    picked up. Add any cheap
     variants worth testing later. Say that viewing needs a Good Party Vercel
     sign-in.
 
@@ -407,8 +403,8 @@ When people comment after the first publish:
 1. Once a direction is picked, drop the other options. Keep only the chosen one,
    and mark it on the page (`<main class="page" data-picked="a">`) so `check.py`
    checks one option.
-2. Read every open thread, on Vercel (see the `artifacts` skill) and on the
-   ticket. Reply to each and resolve it.
+2. Read every open comment, wherever it was left (Comments, below). Act on
+   each, and reply and resolve where the place allows it.
 3. Ambiguity: apply a comment's fix everywhere the same pattern appears and say so
    in the reply, or ask. Never take the narrowest reading.
 4. Rebuild the appendix to cover every state the build will need, and add the
@@ -420,6 +416,32 @@ When people comment after the first publish:
    revision that skips them drifts. Say in
    the post-back that they ran.
 6. Post which screens are today's and which are new, and ping the Slack thread.
+7. When the direction is approved, write it to the card as §5 of `../SKILL.md`
+   says.
+
+### Comments
+
+Reviewers comment in three places. Read all three every round, before the
+card is written (§5 of `../SKILL.md`), and whenever the person says "check
+the comments".
+
+- **The card.** `clickup_get_task_comments` on the ticket, with
+  `clickup_get_threaded_comments` for replies. Answer in the same thread.
+- **The overview canvas** (a Claude artifact). A comment sent to Claude
+  (Send to Claude or @claude) reaches the session at once; plain ones are
+  read with `ArtifactComments`. Reply on and resolve the ones sent to Claude;
+  report the plain ones in chat, since only sent ones take a reply.
+- **The page.** On Vercel, read, reply and resolve with the `artifacts`
+  skill's "Read and answer comments". Published as a Claude artifact, it
+  works like the canvas.
+
+A comment on a screen names that screen. Apply its fix on the page, run
+Revision rounds step 5 (first-publish steps 7 and 9), then run `shoot.mjs`
+once more on the final `index.html`, so the overview is made from the same
+build as the page. Republish both (step 10). If the card already holds the
+design, redo §5 steps 3 and 4 of `../SKILL.md`: attach the new screens and
+`index.html`, and rewrite the Design section so it names only the new
+attachments.
 
 ## Staying in sync with the design system
 

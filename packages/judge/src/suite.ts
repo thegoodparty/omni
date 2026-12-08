@@ -77,8 +77,8 @@ export type EvalContext = {
   // The org the bootstrap created for this run's test user, so nothing has to
   // create one.
   org: { slug: string }
-  // The only background helper. The route picks the engine, so a suite never
-  // knows whether it is driving gp-api's agent or the PMF Engine.
+  // The only background helper. The route starts a gp-api agent run, so a
+  // suite never reaches into the engine itself.
   runAgent: (name: string, input: unknown) => Promise<AgentRunResult>
 }
 

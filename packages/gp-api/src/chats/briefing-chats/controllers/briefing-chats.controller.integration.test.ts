@@ -9,13 +9,11 @@ import {
   ExperimentRunStatus,
   MeetingBriefing,
 } from '../../../generated/prisma'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 
 const service = useTestService()
 
-const ARTIFACT_CONTENT = '# Briefing\n\nbody'
 const MEETING_DATE = '2026-06-01'
 
 interface Fixtures {
@@ -56,8 +54,7 @@ const createBriefingFixtures = async (
     data: {
       electedOfficeId: electedOffice.id,
       experimentRunId: run.runId,
-      artifactBucket: 'briefings-bucket',
-      artifactKey: 'integration/briefing.md',
+      artifact: { meeting_name: 'City Council' },
       meetingDate: new Date(`${meetingDate}T00:00:00Z`),
       meetingTime: '18:00',
       meetingTimezone: 'America/New_York',
@@ -83,11 +80,6 @@ describe('BriefingChatsController (integration)', () => {
 
   beforeEach(async () => {
     fixtures = await createBriefingFixtures(service.user.id)
-    // Delete resolves the annotation's briefing through the context service,
-    // which reads the artifact from S3.
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-      ARTIFACT_CONTENT,
-    )
   })
 
   // Creation is the one thing a briefing chat cannot get from /v1/chats: the

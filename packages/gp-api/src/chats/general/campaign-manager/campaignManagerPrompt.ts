@@ -2,6 +2,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns'
 import {
   SAMPLE_TARGET_REPLIES,
@@ -159,9 +160,7 @@ export interface CampaignManagerContext {
   // Whether read_outreach_feedback registers: the issue-capture flag for the
   // chatting user, resolved per turn by the handler.
   outreachFeedbackEnabled?: boolean
-  // Whether the native web-search tool is actually registered (it needs the
-  // Anthropic key). The ballot guidance below reads this so it never tells the
-  // manager to search when it has no search tool.
+  // The ballot guidance must not tell the manager to search without the tool.
   webSearchEnabled: boolean
   // Whether the campaign has Pro, from the campaign row. null when the
   // campaign could not be resolved, and the product map then says nothing
@@ -721,7 +720,7 @@ const NO_RACE_LEAD =
 
 // What to do about the parts BallotReady does not cover, or the whole answer
 // when it has nothing. Split on webSearchEnabled because web_search is only
-// registered when the Anthropic key is set: without it, telling the manager to
+// registered when the Brave key is set: without it, telling the manager to
 // search would advertise a tool that is not there, so the honest instruction is
 // to name the gap and hand the candidate the phone number instead.
 const searchFallback = (hasRace: boolean): string =>
@@ -937,6 +936,7 @@ const ELECTION_RULE_RULES = [
 // above (searchFallback), which already carries its own version of this
 // sentence for that one topic.
 const SEARCH_RULES = [
+  PUBLIC_SEARCH_RULES,
   'When a fact, number, or claim about a named person, place, or ' +
     'organization comes from a web search, say so right where it appears ' +
     'in your reply, not only in a footnote. A short phrase is enough, ' +

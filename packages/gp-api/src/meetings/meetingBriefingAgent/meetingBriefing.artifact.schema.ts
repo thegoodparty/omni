@@ -1,11 +1,9 @@
 import type { z } from 'zod'
 
-// The meeting_briefing manifest's output_schema, verbatim: the deployed artifact
-// contract every reader of a MeetingBriefing row already takes. Copied
-// mechanically from packages/runbooks/experiments/meeting_briefing/manifest.json
-// (v17) rather than re-spelled in Zod, so the run is held to the same document
-// the PMF Engine published. `meetingBriefing.schema.ts` converts it with Zod's
-// own JSON-Schema reader; nothing here re-implements a rule it states.
+// The meeting_briefing output schema, verbatim: the deployed artifact contract
+// every reader of a MeetingBriefing row already takes, kept as JSON Schema
+// rather than re-spelled in Zod. `meetingBriefing.schema.ts` converts it with
+// Zod's own JSON-Schema reader; nothing here re-implements a rule it states.
 //
 // A TypeScript module rather than a .json import: nest's build copies only the
 // JSON files its assets list names, and a schema that is missing from dist is a
@@ -15,6 +13,7 @@ import type { z } from 'zod'
 export const MEETING_BRIEFING_ARTIFACT_SCHEMA = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   title: 'MeetingBriefingOutput',
+  // The original description is part of saved runs' shape hashes.
   description:
     "v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.",
   oneOf: [

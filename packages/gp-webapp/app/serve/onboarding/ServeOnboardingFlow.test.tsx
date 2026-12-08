@@ -168,7 +168,7 @@ const mockPriorities = () => {
 
 const DISTRICT_STATS = {
   districtId: 'district-1',
-  computedAt: '2026-08-01T00:00:00.000Z',
+  updatedAt: '2026-08-01T00:00:00.000Z',
   totalConstituents: 21000,
   totalConstituentsWithCellPhone: 15000,
   districtPopulation: 32000,

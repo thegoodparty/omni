@@ -1,6 +1,6 @@
 ---
 name: gp-design
-description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket; prefer it over ux-review-options for any design a person asks for.
+description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket, asks for UX options, wireframes or a design review for a ticket, or when a Problems Roadmap card moves to committed. Writes the approved design back to the card. Also use when the person signs off on a design ("I'm good with this"), to capture their corrections into the design memory.
 ---
 
 # GP design
@@ -120,11 +120,8 @@ Never ask the user for the measurement baseline: step 4 of
 ## 2. Make it
 
 Follow `reference/options-workflow.md` with the ticket or the description,
-through step 9, then publish and post back per §4 here. It is this skill's own
-copy of the `ux-review-options` pipeline and draws with the real styleguide
-components ("The flow file" in `reference/wireframe-build.md`). Never run or
-edit the `ux-review-options` skill from here: it is a separate skill with its
-own owner.
+through step 9, then publish and post back per §4 here. It draws with the real
+styleguide components ("The flow file" in `reference/wireframe-build.md`).
 
 - **Options.** Steps 1 to 9 as written: three different approaches on one
   clickable page.
@@ -183,12 +180,96 @@ unfixed and why, and its "Skill feedback". What goes in `#questions` and how it 
 step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
 unless the person asked not to post.
 
+The page and the overview are what the team comments on and decides from at
+the design shape review. Tell reviewers in the hand-back that they can
+comment on the card, the page or any frame of the overview, and that you
+pick them all up ("Comments" in Revision rounds of
+`reference/options-workflow.md`). The review happens live in the weekly
+product sync, or async in `#design-review` when waiting would block
+(product-os `processes/pm-rituals.md`).
+
+## 5. Write the approved design to the card
+
+When the ticket is a Problems Roadmap card and a person says which direction
+is approved, finish the revision round (Revision rounds in
+`reference/options-workflow.md`) and write the result to the card, so the
+card holds everything the build needs. Never write a direction nobody
+approved, and never change the card's status: moving it to in progress is a
+person's call.
+
+1. **Settle each new piece by number.** List every new component, new variant
+   and mutation the approved design keeps (its Mutations list and every
+   `data-gap`), numbered, each with where it appears and why nothing existing
+   does the job. The designer, or whoever approved the direction, answers each
+   by number: approved, turned down, or a one-time exception with an end date.
+   Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
+   `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
+   redrawn from existing components before anything is written to the card.
+2. **Pick up the last comments.** Read every open comment on the card, the
+   page and the canvas, as "Comments" in Revision rounds of
+   `reference/options-workflow.md` says, and settle each before writing.
+3. **Attach the final screens.** Upload the overview's images of the final
+   design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
+   card with `clickup_request_attachment_upload`.
+4. **Fill the card's Design section.** Read the card's description, change
+   only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
+   to `## 4. Design`), and write it back with `clickup_update_task`. Every other
+   section stays exactly as it is. The section holds:
+   - **How it works**: each moment of the flow in a line or two, phone and
+     desktop where they differ.
+   - **Not chosen**: one line on each option that lost, and why.
+   - **See it**: the names of the attached screens, and next to them the
+     overview link (the canvas with every screen, desktop above phone, for
+     a flow) and, when the design is something people click through, the
+     clickable prototype (the page) and its `?view=desktop`. Then
+     `?view=build` for engineers.
+   - **New pieces**: the numbered list from step 1 with each answer, or
+     "None".
+   - **Approved by** <name> on <date>.
+5. **Write the design notes.** Add or replace a `## Design notes` section as
+   the last section of the card's description, after `## Agent notes` when
+   the card has one. It holds the options as drawn with their tradeoffs, the
+   answered "Decisions needed", the build shape links, and the work folder's
+   paths. Use `###` headings inside it.
+6. **Comment on the card** with one line saying the design is approved and
+   written to section 4, with the approver's name.
+
+The card is private, so customer-facing copy and screenshots belong there;
+the work folder stays out of omni as "Public repo" in
+`reference/options-workflow.md` says.
+
 ## When someone corrects the design
 
 A correction that settles how something should work or look goes to the doc
 that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 `product-copy.md`, or the component's `@summary` (which regenerates
 `COMPONENTS.md`). Open that PR, or say which doc needs it.
+
+## When the person signs off
+
+When the person gives final approval ("I'm good with this", "ship it",
+"this is the one"; for options, after the revision rounds, not at the pick),
+capture what this run learned, once per run. Don't wait to be asked.
+
+1. Reread the whole conversation and list every correction the person gave:
+   each time they asked for something other than what you made. Note what
+   you made, what they asked for, and whether it was content, copy,
+   hierarchy, layout or flow. Include artifact comments.
+2. Apply the promotion test to each: would the same correction apply to the
+   next GoodParty design, on a different feature? Yes becomes a rule. No was
+   about this feature: drop it. Default to dropping.
+3. Send each kept correction to the doc that owns it (the section above):
+   most go to `docs/design-memory/learned.md`. There, consolidate rather than
+   append: merge a rule that overlaps an existing one, keep existing rule
+   numbers (other docs cite them), tag a new rule `(earned)`, and add a line
+   to the session log: the date, the feature, and this run's correction
+   count. A correction about the mock data goes to `fixtures.md`.
+4. Show the person the list: each correction, kept or dropped and why, and
+   the doc diff. On their yes, open one PR with the `ship-pr` skill. Nothing
+   from a private brief, customer quote or real person's data goes in: omni
+   is public.
+5. Say how many corrections the run took, and the count from the previous
+   run if the session log has one.
 
 ## When you change this skill
 

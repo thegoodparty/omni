@@ -1,0 +1,8 @@
+model UserAgendaUploadLegacyBriefingRun {
+  uploadId String           @id @map("upload_id")
+  upload   UserAgendaUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  runId    String           @map("run_id")
+  failed   Boolean
+
+  @@map("user_agenda_upload_legacy_briefing_run")
+}

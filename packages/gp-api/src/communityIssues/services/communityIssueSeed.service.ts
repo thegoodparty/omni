@@ -3,7 +3,9 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common'
-import { ElectedOffice, ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus, ElectedOffice } from '../../generated/prisma'
+import { AGENTS } from '@/agents/agents.registry'
+import { agentManifest, manifestShapeHash } from '@/agents/manifest'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
 import { SEED_BUCKET } from '@/meetings/util/seedBucket'
@@ -52,32 +54,31 @@ export class CommunityIssueSeedService extends createPrismaBase(
     const org = electedOffice.organizationSlug
     const lists = [...new Set(body.issues.map((i) => i.list))]
 
-    // Persist issues through the same upsertFromArtifact path the SQS completion
-    // handler ultimately calls — one COMPLETED run + artifact per list — so the
-    // seeded rows are produced by the real write logic, not hand-rolled inserts.
+    // Persist issues through the same upsert the agents' `onArtifact` calls —
+    // one completed run + artifact per list — so the seeded rows are produced
+    // by the real write logic, not hand-rolled inserts. The run never dispatches
+    // the agent; it exists only to name what wrote the rows.
     const runByList = new Map<string, string>()
     for (const list of lists) {
-      // No artifact pointers: this run's issues go straight into
-      // upsertFromArtifact below, so its artifact never reaches S3 and the
-      // columns have nothing truthful to hold. They are nullable precisely for
-      // this case, and every consumer already treats null as "nothing to
-      // fetch" (CommunityIssueService.onExperimentRunCompleted logs and
-      // returns; AdminAgentRunsService.detail skips the GET). Naming a bucket
-      // here instead would only give those readers a pointer that resolves to
-      // someone else's bucket.
-      const run = await this.client.experimentRun.create({
+      const agentName = EXPERIMENT_TYPE_FOR_LIST[list]
+      const manifest = agentManifest(AGENTS[agentName]!)
+      const run = await this.client.agentRun.create({
         data: {
+          agentName,
           organizationSlug: org,
-          experimentType: EXPERIMENT_TYPE_FOR_LIST[list],
-          status: ExperimentRunStatus.COMPLETED,
+          status: AgentRunStatus.completed,
+          manifest,
+          shapeHash: manifestShapeHash(manifest),
+          input: { organizationSlug: org },
+          finishedAt: new Date(),
         },
       })
-      runByList.set(list, run.runId)
+      runByList.set(list, run.id)
       const artifact: CommunityIssuesArtifact = {
         schema_version: 1,
         list,
         organization_slug: org,
-        generated_for_run_id: run.runId,
+        generated_for_run_id: run.id,
         data_quality: 'ok',
         issues: body.issues
           .filter((i) => i.list === list)
@@ -90,7 +91,7 @@ export class CommunityIssueSeedService extends createPrismaBase(
             detail: i.detail,
           })),
       }
-      await this.upsert.upsertFromArtifact(run, artifact)
+      await this.upsert.upsertFromArtifact({ runId: run.id }, artifact)
     }
 
     const created = await this.model.findMany({
@@ -206,13 +207,7 @@ export class CommunityIssueSeedService extends createPrismaBase(
       // by this code, and an own-prefix key was written by it.
       const writesPointers = repairsPreFixPointer || reseedsOwnRow
 
-      // The row this creates only exists to anchor the MeetingBriefingItemLink
-      // below, but it is a fully-fledged briefing pointer as far as every
-      // reader is concerned: `GET /meetings/:date/briefing` and the PDF
-      // renderer fetch artifactBucket/artifactKey from S3 unconditionally. So
-      // the object goes up before the row that points at it, and only when
-      // this call is actually going to write pointers — leaving someone else's
-      // briefing alone means having nothing to upload.
+      // Upload the fixture object only if this call owns the briefing row.
       const artifact = {
         executive_summary: {
           items: linked.map((item) => ({
@@ -248,17 +243,17 @@ export class CommunityIssueSeedService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(meetingDate),
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
-          experimentRunId: runId,
+          agentRunId: runId,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact,
         },
-        // experimentRunId has to move with the pointers in both cases. On a
-        // repair the run the broken row points at carries the same
-        // ('seed', 'seed') pair on its own columns, so leaving it attached
-        // means AdminAgentRunsService.detail still fails for that run and the
-        // row still names a run that never published anything. On a re-seed
-        // the previous call's run no longer describes the artifact now in S3.
+        // agentRunId has to move with the pointers in both cases. On a repair
+        // the run the broken row points at carries the same ('seed', 'seed')
+        // pair on its own columns, so leaving it attached means
+        // AdminAgentRunsService.detail still fails for that run and the row
+        // still names a run that never published anything. On a re-seed the
+        // previous call's run no longer describes the artifact now in S3.
         // Either way the run this call created is the only value here that
         // describes something real.
         update: writesPointers
@@ -266,7 +261,7 @@ export class CommunityIssueSeedService extends createPrismaBase(
               artifactBucket: SEED_BUCKET,
               artifactKey,
               artifact,
-              experimentRunId: runId,
+              agentRunId: runId,
             }
           : {},
       })

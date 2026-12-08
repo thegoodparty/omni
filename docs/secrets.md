@@ -28,14 +28,13 @@ string keys. There is no per-key secret and no SSM parameter for app secrets.
 | ------------------------------------ | ---------------------------------------- | -------------------- |
 | `GP_API_PROD` / `GP_API_DEV`         | gp-api ECS tasks                         | prod / dev + preview |
 | `AI_SECRETS_PROD` / `AI_SECRETS_DEV` | gp-ai Terraform roots (Fargate + Lambda) | prod / dev           |
-| `broker-<env>`                       | PMF broker only                          | prod / dev           |
 | `LOCAL_DEV_ENV`                      | laptops, via `POST /v1/dev-env/bundle`   | dev only             |
 
-preview stacks share the `*_DEV` secrets — there is no preview secret. gp-api
-previews get every `GP_API_DEV` key except `OTEL_EXPORTER_OTLP_HEADERS`, so they
-send nothing to Grafana, and the case scout's Delegate webhook URL and signing
-secret, since a preview runs any open PR's code and never sends
-(`packages/gp-api/deploy/gp-api-secret-keys.ts`).
+Preview stacks share the `*_DEV` secrets. gp-api omits the Grafana token,
+Case Scout webhook credentials, and the Fireworks and Scale to Win keys from
+previews. Deployed gp-api calls Claude on Bedrock using the ECS task role, so
+its secret allowlist no longer injects the direct Anthropic key. Local and
+separate eval callers still manage their own keys.
 
 ### `LOCAL_DEV_ENV`
 
@@ -141,11 +140,10 @@ Do everything except the value write, in one PR.
    - gp-ai: add the `valueFrom` entry to the module's `secrets` array and extend
      the task role's `secretsmanager:GetSecretValue` statement. Both live in
      `packages/gp-ai/infrastructure/modules/<service>/main.tf`.
-4. **Declare the key where a human can see it.** Add it to the secret's
-   description list if the secret is Terraform-managed (the `broker` module is the
-   reference — `modules/broker/main.tf` creates the container, manages no
-   secret version, and names every key an operator must populate). Otherwise say
-   it in the PR body.
+4. **Declare the key where a human can see it.** If the secret is
+   Terraform-managed, add the key to the description list on the container so an
+   operator populating it knows every key it needs; otherwise say it in the PR
+   body.
 5. **Handle the missing-value case gracefully.** gp-api is the exception: its
    deploy stops on a declared key the secret lacks, so the value has to be
    written before the PR merges. Elsewhere, your PR merges and deploys before

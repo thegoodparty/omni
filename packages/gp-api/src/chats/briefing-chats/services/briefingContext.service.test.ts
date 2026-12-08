@@ -1,19 +1,13 @@
-import {
-  BadGatewayException,
-  BadRequestException,
-  NotFoundException,
-} from '@nestjs/common'
+import { BadRequestException, NotFoundException } from '@nestjs/common'
 import {
   AnnotationKind,
   AnnotationResourceType,
   ExperimentRunStatus,
+  Prisma,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { PrismaService } from '@/prisma/prisma.service'
-import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { BriefingArtifactCacheService } from './briefingArtifactCache.service'
 import { BriefingContextService } from './briefingContext.service'
 
 const service = useTestService()
@@ -21,28 +15,9 @@ const service = useTestService()
 const BRIEFINGS_BUCKET = 'briefings-bucket'
 const HAPPY_PATH_KEY = 'happy/path.md'
 
-class FakeS3Service {
-  private store = new Map<string, string>()
-  private errors = new Map<string, Error>()
-
-  seed(bucket: string, key: string, body: string): void {
-    this.store.set(`${bucket}/${key}`, body)
-  }
-
-  seedError(bucket: string, key: string, error: Error): void {
-    this.errors.set(`${bucket}/${key}`, error)
-  }
-
-  getFile(bucket: string, key: string): Promise<string | undefined> {
-    const id = `${bucket}/${key}`
-    const err = this.errors.get(id)
-    if (err) return Promise.reject(err)
-    return Promise.resolve(this.store.get(id))
-  }
-
-  asService(): S3Service {
-    return this as unknown as S3Service
-  }
+const ARTIFACT = {
+  meeting_name: 'City Council',
+  items: [{ id: 'item-1', title: 'Budget review' }],
 }
 
 const createOrgAndElectedOffice = async (
@@ -81,7 +56,7 @@ const createBriefing = async (params: {
   experimentRunId: string | null
   artifactBucket: string | null
   artifactKey: string | null
-  artifact?: PrismaJson.MeetingBriefingArtifact
+  artifact?: PrismaJson.MeetingBriefingArtifact | null
   meetingDate?: Date
 }) =>
   service.prisma.meetingBriefing.create({
@@ -90,7 +65,10 @@ const createBriefing = async (params: {
       experimentRunId: params.experimentRunId,
       artifactBucket: params.artifactBucket,
       artifactKey: params.artifactKey,
-      ...(params.artifact ? { artifact: params.artifact } : {}),
+      artifact:
+        params.artifact === null
+          ? Prisma.DbNull
+          : (params.artifact ?? ARTIFACT),
       meetingDate: params.meetingDate ?? new Date('2026-06-01T00:00:00Z'),
       meetingTime: '18:00',
       meetingTimezone: 'America/New_York',
@@ -120,26 +98,10 @@ const createAnnotation = async (params: {
   })
 
 describe('BriefingContextService', () => {
-  let s3: FakeS3Service
   let ctx: BriefingContextService
 
   beforeEach(() => {
-    const prisma = service.app.get(PrismaService)
-    s3 = new FakeS3Service()
-    const cache = new BriefingArtifactCacheService(
-      s3.asService(),
-      createMockLogger(),
-    )
-    ctx = new BriefingContextService(cache)
-    Object.defineProperty(ctx, '_prisma', {
-      get: () => prisma,
-      configurable: true,
-    })
-    Object.defineProperty(ctx, 'logger', {
-      get: () => createMockLogger(),
-      configurable: true,
-    })
-    ctx.onModuleInit()
+    ctx = service.app.get(BriefingContextService)
   })
 
   describe('annotation lookup', () => {
@@ -232,7 +194,6 @@ describe('BriefingContextService', () => {
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
-      s3.seed('bucket-a', 'key-a', 'owned briefing body')
       const convo = await createConversation(service.user.id)
       const annotation = await createAnnotation({
         authorUserId: service.user.id,
@@ -310,7 +271,6 @@ describe('BriefingContextService', () => {
         resourceId: otherBriefing.id,
         chatConversationId: convo.id,
       })
-      s3.seed(BRIEFINGS_BUCKET, 'leaked.md', 'should-not-be-served')
 
       await expect(
         ctx.loadContext(annotation.id, service.user.id),
@@ -318,76 +278,47 @@ describe('BriefingContextService', () => {
     })
   })
 
-  describe('S3 fetch', () => {
-    it('returns artifact content as utf-8 string when bucket+key exist', async () => {
+  it.each([
+    ['absent', null],
+    ['an array', []],
+    ['a string', 'not an object'],
+  ])(
+    'rejects a stored artifact that is %s even with S3 pointers',
+    async (_, artifact) => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
       const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
         experimentRunId: run.runId,
         artifactBucket: BRIEFINGS_BUCKET,
-        artifactKey: 'path/to/briefing.md',
+        artifactKey: HAPPY_PATH_KEY,
+        artifact: null,
       })
+      if (artifact !== null) {
+        await service.prisma.$executeRaw`
+        UPDATE meeting_briefing SET artifact = ${JSON.stringify(artifact)}::jsonb
+        WHERE id = ${briefing.id}
+      `
+      }
       const convo = await createConversation(service.user.id)
-      const annotation = await createAnnotation({
+      await createAnnotation({
         authorUserId: service.user.id,
         kind: AnnotationKind.chat,
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      const expected = '# Meeting Briefing\n\nFull text here.'
-      s3.seed(BRIEFINGS_BUCKET, 'path/to/briefing.md', expected)
-
-      const result = await ctx.loadContext(annotation.id, service.user.id)
-
-      expect(result.artifactContent).toBe(expected)
-    })
-
-    it('throws NotFoundException when S3 returns no object for the key', async () => {
-      const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
-      const briefing = await createBriefing({
-        electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
-        artifactBucket: BRIEFINGS_BUCKET,
-        artifactKey: 'missing.md',
-      })
-      const convo = await createConversation(service.user.id)
-      const annotation = await createAnnotation({
-        authorUserId: service.user.id,
-        kind: AnnotationKind.chat,
-        resourceId: briefing.id,
-        chatConversationId: convo.id,
-      })
+      const getFile = vi
+        .spyOn(service.app.get(S3Service), 'getFile')
+        .mockResolvedValue(JSON.stringify(ARTIFACT))
 
       await expect(
-        ctx.loadContext(annotation.id, service.user.id),
-      ).rejects.toBeInstanceOf(NotFoundException)
-    })
-
-    it('throws BadGatewayException when S3 throws a generic error', async () => {
-      const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
-      const briefing = await createBriefing({
-        electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
-        artifactBucket: BRIEFINGS_BUCKET,
-        artifactKey: 'broken.md',
-      })
-      const convo = await createConversation(service.user.id)
-      const annotation = await createAnnotation({
-        authorUserId: service.user.id,
-        kind: AnnotationKind.chat,
-        resourceId: briefing.id,
-        chatConversationId: convo.id,
-      })
-      s3.seedError(BRIEFINGS_BUCKET, 'broken.md', new Error('connection reset'))
-
-      await expect(
-        ctx.loadContext(annotation.id, service.user.id),
-      ).rejects.toBeInstanceOf(BadGatewayException)
-    })
-  })
+        ctx.loadContextByConversation(convo.id, service.user.id),
+      ).rejects.toThrow(
+        new NotFoundException('Meeting briefing artifact missing'),
+      )
+      expect(getFile).not.toHaveBeenCalled()
+    },
+  )
 
   describe('native row', () => {
     const nativeArtifact = {
@@ -425,6 +356,7 @@ describe('BriefingContextService', () => {
         experimentRunId: null,
         artifactBucket: null,
         artifactKey: null,
+        artifact: null,
       })
       const convo = await createConversation(service.user.id)
       const annotation = await createAnnotation({
@@ -441,7 +373,7 @@ describe('BriefingContextService', () => {
   })
 
   describe('happy path', () => {
-    it('returns annotation, briefing, and artifactContent populated correctly', async () => {
+    it('serializes the stored artifact without reading legacy pointers', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
       const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
@@ -457,8 +389,7 @@ describe('BriefingContextService', () => {
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      const expected = 'happy path content'
-      s3.seed(BRIEFINGS_BUCKET, HAPPY_PATH_KEY, expected)
+      const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
 
       const result = await ctx.loadContext(annotation.id, service.user.id)
 
@@ -468,7 +399,9 @@ describe('BriefingContextService', () => {
       expect(result.briefing.id).toBe(briefing.id)
       expect(result.briefing.artifactBucket).toBe(BRIEFINGS_BUCKET)
       expect(result.briefing.artifactKey).toBe(HAPPY_PATH_KEY)
-      expect(result.artifactContent).toBe(expected)
+      expect(result.artifactContent).toBe(JSON.stringify(briefing.artifact))
+      expect(JSON.parse(result.artifactContent)).toEqual(ARTIFACT)
+      expect(getFile).not.toHaveBeenCalled()
     })
   })
 
@@ -491,7 +424,6 @@ describe('BriefingContextService', () => {
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      s3.seed(BRIEFINGS_BUCKET, HAPPY_PATH_KEY, 'by conversation')
       return { convo, annotation, briefing }
     }
 
@@ -510,7 +442,7 @@ describe('BriefingContextService', () => {
 
       expect(result.annotation.id).toBe(annotation.id)
       expect(result.briefing.id).toBe(briefing.id)
-      expect(result.artifactContent).toBe('by conversation')
+      expect(result.artifactContent).toBe(JSON.stringify(briefing.artifact))
     })
 
     it('throws NotFoundException for a conversation no annotation points at', async () => {
@@ -561,7 +493,6 @@ describe('BriefingContextService', () => {
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      s3.seed(BRIEFINGS_BUCKET, HAPPY_PATH_KEY, 'body')
 
       const result = await ctx.loadContext(annotation.id, service.user.id)
 
@@ -589,7 +520,6 @@ describe('BriefingContextService', () => {
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      s3.seed(BRIEFINGS_BUCKET, HAPPY_PATH_KEY, 'body')
 
       const result = await ctx.loadContext(annotation.id, service.user.id)
 
@@ -613,7 +543,6 @@ describe('BriefingContextService', () => {
         resourceId: briefing.id,
         chatConversationId: convo.id,
       })
-      s3.seed(BRIEFINGS_BUCKET, HAPPY_PATH_KEY, 'body')
 
       const result = await ctx.loadContext(annotation.id, service.user.id)
 

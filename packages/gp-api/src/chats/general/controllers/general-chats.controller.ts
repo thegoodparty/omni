@@ -180,6 +180,7 @@ export class GeneralChatsController {
     const abortController = new AbortController()
     const onClose = () => abortController.abort()
     req.raw.once('close', onClose)
+    reply.raw.once('close', onClose)
     let timedOut = false
     const timeout = setTimeout(() => {
       timedOut = true
@@ -224,6 +225,7 @@ export class GeneralChatsController {
     } finally {
       clearTimeout(timeout)
       req.raw.off('close', onClose)
+      reply.raw.off('close', onClose)
       if (timedOut) {
         try {
           reply.raw.write(TIMEOUT_ERROR_CHUNK)

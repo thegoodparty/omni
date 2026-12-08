@@ -1,6 +1,15 @@
 import { Injectable } from '@nestjs/common'
+import { isEqual } from 'date-fns'
+import type { CampaignStrategy } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import { Opponent } from '../schemas/strategicLandscape.schema'
+import {
+  type Opponent,
+  OppositionArtifactSchema,
+} from '../schemas/strategicLandscape.schema'
+import {
+  oppositionCandidateCountIn,
+  recoverOppositionProvenance,
+} from './oppositionProvenance'
 
 @Injectable()
 export class StrategicLandscapePersister extends createPrismaBase(
@@ -22,45 +31,112 @@ export class StrategicLandscapePersister extends createPrismaBase(
   // existing invariant: 'ready' can't observe rows mid-write.
   //
   // raceId null = the run's params carried no race (shouldn't happen, but
-  // Json is untyped at runtime) — claim unconditionally, the pre-stamp
-  // behavior.
+  // Json is untyped at runtime) — still require the pending run ID.
   private claimWhere(campaignStrategyId: number, raceId: string | null) {
     return raceId === null
       ? { id: campaignStrategyId }
       : { id: campaignStrategyId, OR: [{ raceId }, { raceId: null }] }
   }
 
+  async repairNativeOpposition(
+    plan: CampaignStrategy,
+    organizationSlug: string,
+  ): Promise<CampaignStrategy> {
+    if (
+      !plan.oppositionRunId ||
+      !plan.oppositionPersistedAt ||
+      (plan.oppositionProvenancePersistedAt &&
+        isEqual(
+          plan.oppositionProvenancePersistedAt,
+          plan.oppositionPersistedAt,
+        ))
+    ) {
+      return plan
+    }
+
+    const run = await this.client.agentRun.findUnique({
+      where: {
+        id: plan.oppositionRunId,
+        organizationSlug,
+        agentName: 'opposition_research',
+      },
+      select: { input: true, artifact: true },
+    })
+    if (!run) return plan
+    const candidateCount = oppositionCandidateCountIn(run.input)
+    if (candidateCount === null) return plan
+    const opponents = OppositionArtifactSchema.safeParse(run.artifact)
+    if (!opponents.success) return plan
+
+    await recoverOppositionProvenance(
+      this.client,
+      plan,
+      candidateCount,
+      opponents.data,
+    )
+    return this.model.findUniqueOrThrow({ where: { id: plan.id } })
+  }
+
   async persistOpponents(
     campaignStrategyId: number,
     raceId: string | null,
     opponents: Opponent[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+    runId: string,
+    candidateCount: number | null,
+  ): Promise<boolean> {
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
+      const persistedAt = new Date()
       const { count } = await tx.campaignStrategy.updateMany({
-        where: this.claimWhere(campaignStrategyId, raceId),
+        where: {
+          ...this.claimWhere(campaignStrategyId, raceId),
+          oppositionRunId: runId,
+          oppositionPersistedAt: null,
+        },
         // Set even for an uncontested race (zero opponents is a real result).
-        data: { oppositionPersistedAt: new Date() },
+        data: {
+          oppositionPersistedAt: persistedAt,
+          oppositionCandidateCount: candidateCount,
+          oppositionProvenancePersistedAt: persistedAt,
+          oppositionRegenerationClaimedAt: null,
+        },
       })
       if (count === 0) {
         this.logger.warn(
-          { campaignStrategyId, raceId },
-          'dropped opposition result — row is no longer on this race',
+          { campaignStrategyId, raceId, runId },
+          'dropped opposition result — no longer the pending run',
         )
-        return
+        return false
       }
       await tx.campaignStrategyOpponent.deleteMany({
-        where: { campaignStrategyId },
+        where: { campaignStrategyId, generated: true },
       })
-      if (opponents.length > 0) {
+      const retained = await tx.campaignStrategyOpponent.findMany({
+        where: { campaignStrategyId },
+        select: { fullName: true },
+      })
+      const names = new Set(
+        retained.map((o) => o.fullName.trim().toLowerCase()),
+      )
+      const generated = opponents.filter((opponent) => {
+        const name = opponent.fullName.trim().toLowerCase()
+        if (names.has(name)) return false
+        names.add(name)
+        return true
+      })
+      if (generated.length > 0) {
         await tx.campaignStrategyOpponent.createMany({
-          data: opponents.map((o) => ({
+          data: generated.map((o) => ({
             campaignStrategyId,
             fullName: o.fullName,
             partyAffiliation: o.partyAffiliation,
             incumbent: o.incumbent,
+            generated: true,
+            sourceRunId: runId,
           })),
         })
       }
+      return true
     })
   }
 
@@ -69,18 +145,27 @@ export class StrategicLandscapePersister extends createPrismaBase(
     raceId: string | null,
     opportunities: string[],
     challenges: string[],
-  ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+    runId: string,
+  ): Promise<boolean> {
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
       const { count } = await tx.campaignStrategy.updateMany({
-        where: this.claimWhere(campaignStrategyId, raceId),
-        data: { opportunitiesPersistedAt: new Date() },
+        where: {
+          ...this.claimWhere(campaignStrategyId, raceId),
+          opportunitiesRunId: runId,
+          opportunitiesPersistedAt: null,
+        },
+        data: {
+          opportunitiesPersistedAt: new Date(),
+          opportunitiesRegenerationClaimedAt: null,
+        },
       })
       if (count === 0) {
         this.logger.warn(
-          { campaignStrategyId, raceId },
-          'dropped opportunities/challenges result — row is no longer on this race',
+          { campaignStrategyId, raceId, runId },
+          'dropped opportunities/challenges result — no longer the pending run',
         )
-        return
+        return false
       }
       await tx.campaignStrategyOpportunity.deleteMany({
         where: { campaignStrategyId },
@@ -102,6 +187,7 @@ export class StrategicLandscapePersister extends createPrismaBase(
           content,
         })),
       })
+      return true
     })
   }
 }

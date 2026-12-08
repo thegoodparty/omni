@@ -297,7 +297,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     this.logger.debug({ newCampaign }, 'Created campaign')
 
     if (!outerTx) {
-      await this.crm.trackCampaign(newCampaign.id)
+      await this.crm.scheduleCampaignTrack(newCampaign.id)
     }
 
     return newCampaign
@@ -380,7 +380,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       return this.createForUser(user, initialData, orgPosition, { isPro }, tx)
     })
 
-    await this.crm.trackCampaign(newCampaign.id)
+    await this.crm.scheduleCampaignTrack(newCampaign.id)
 
     // The new campaign gets its own org-scoped group so its facts don't
     // overwrite the prior campaign's on the user identity.
@@ -540,7 +540,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
         campaignId: campaign?.id,
       })
     }
-    await this.crm.trackCampaign(campaign.id)
+    await this.crm.scheduleCampaignTrack(campaign.id)
     return campaign
   }
 
@@ -816,7 +816,11 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           campaignId: updatedCampaign.id,
         })
       }
-      await this.crm.trackCampaign(updatedCampaign.id)
+      // Queued, not awaited: the row is committed, and this route answers as
+      // soon as it is. Awaiting the HubSpot write here meant one stalled
+      // outbound call held the response past the gateway's 120s idle timeout
+      // and the candidate got no status at all (ENG-11842).
+      await this.crm.scheduleCampaignTrack(updatedCampaign.id)
     }
 
     return updatedCampaign
@@ -918,6 +922,12 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       {
         details: {
           subscriptionId: null,
+          // `cancel_at` is a property of a subscription that no longer exists.
+          // Left behind, it re-surfaces on the account page as a pending
+          // cancellation as soon as the campaign holds Pro again (the one-time
+          // plan bought after a support cancellation, for one). `canceled_at`
+          // stays: `campaignWasEverPro` reads it.
+          subscriptionCancelAt: null,
         },
       },
       false,
@@ -933,7 +943,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
             outreachCreditCents: 0,
           },
     )
-    await this.crm.trackCampaign(campaign.id)
+    await this.crm.scheduleCampaignTrack(campaign.id)
   }
 
   // Imported and resolved lazily: FeaturesService sits in an import cycle with
@@ -1116,7 +1126,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           campaignId: campaign?.id,
         })
       }
-      await this.crm.trackCampaign(campaignId)
+      await this.crm.scheduleCampaignTrack(campaignId)
     }
 
     return { becamePro: isBecomingProFirstTime, campaign }
@@ -1332,7 +1342,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     })
 
     if (opts?.trackCampaign !== false) {
-      await this.crm.trackCampaign(id)
+      await this.crm.scheduleCampaignTrack(id)
     }
 
     void this.generatePlanOnLaunch(id)

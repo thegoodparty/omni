@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { ExperimentRunStatus, WebsiteStatus } from '@/generated/prisma'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { WebsiteStatus } from '@/generated/prisma'
+import { AgentsService } from '@/agents/agents.service'
 import { StrategicLandscapeParamsService } from '@/campaignStrategy/services/strategicLandscapeParams.service'
 
 const service = useTestService({ jobs: true })
@@ -64,16 +64,8 @@ beforeEach(async () => {
 describe('campaignStoryCompleted', () => {
   it('regenerates a plan built without a story once the story is complete', async () => {
     const dispatchRun = vi
-      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockImplementation(async ({ type, organizationSlug }) =>
-        service.prisma.experimentRun.create({
-          data: {
-            organizationSlug,
-            experimentType: type,
-            status: ExperimentRunStatus.RUNNING,
-          },
-        }),
-      )
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockImplementation(async () => ({ runId: 'section-run' }))
 
     const res = await service.client.put(
       STORY_URL,
@@ -98,10 +90,7 @@ describe('campaignStoryCompleted', () => {
       where: { campaignId },
       data: { content: { about: { bio: '<p>The ward deserves better</p>' } } },
     })
-    const dispatchRun = vi.spyOn(
-      service.app.get(ExperimentRunsService),
-      'dispatchRun',
-    )
+    const dispatchRun = vi.spyOn(service.app.get(AgentsService), 'run')
 
     await service.client.put(
       STORY_URL,

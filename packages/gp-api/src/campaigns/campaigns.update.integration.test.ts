@@ -66,10 +66,12 @@ describe('PUT /v1/campaigns/mine (updateJsonFields)', () => {
     expect(persisted.details).toMatchObject({ state: 'CA', city: 'Oakland' })
   })
 
-  it('tracks the campaign in the CRM on a successful update', async () => {
+  it('queues the CRM sync on a successful update instead of doing it inline', async () => {
     const { org, campaign } = await seedCampaign()
     const crm = service.app.get(CrmCampaignsService)
-    const trackSpy = vi.spyOn(crm, 'trackCampaign').mockResolvedValue(undefined)
+    const trackSpy = vi
+      .spyOn(crm, 'scheduleCampaignTrack')
+      .mockResolvedValue(undefined)
 
     const result = await service.client.put(
       '/v1/campaigns/mine',
@@ -509,7 +511,9 @@ describe('CampaignsService.updateJsonFields — update did not resolve', () => {
   it('throws and does not track when the campaign is missing', async () => {
     const campaigns = service.app.get(CampaignsService)
     const crm = service.app.get(CrmCampaignsService)
-    const trackSpy = vi.spyOn(crm, 'trackCampaign').mockResolvedValue(undefined)
+    const trackSpy = vi
+      .spyOn(crm, 'scheduleCampaignTrack')
+      .mockResolvedValue(undefined)
 
     await expect(
       campaigns.updateJsonFields(999_999, { details: { city: 'Nowhere' } }),

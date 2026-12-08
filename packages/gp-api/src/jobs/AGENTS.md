@@ -61,7 +61,7 @@ NOTIFY wake-ups, and the tracing, dashboard and alerts below.
 - `concurrency`: per task. Autoscaling adds tasks, so without
   `maxConcurrent` the fleet runs up to `concurrency` times the task count.
   When no task count should be part of the limit, set it to `maxConcurrent`
-  and the cap alone governs: `agentRun` does (§ Fleet-wide cap).
+  and the cap alone governs: the agent queues do (§ Fleet-wide cap).
 - `maxConcurrent` (optional): at most this many jobs of the queue run at
   once across the whole fleet, however many tasks there are. Use it when a
   job shares something that does not scale with tasks: a vendor rate limit,
@@ -86,6 +86,9 @@ await this.jobs.send('myJob', { thingId }, { group, tx })
 ...)`. The job commits or rolls back with your writes, so a row that says
   "queued" always has a job. Use it whenever a status change and a job go
   together (`contactUploads.service.ts` is the reference).
+- `startAfter` (optional): the earliest time the job can run.
+- `key` (optional): derives a stable job id, as in `sendMany()`. Sending the
+  same key again skips the insert while the job remains in the queue.
 
 ## Sending many (`sendMany`)
 
@@ -111,8 +114,8 @@ await this.jobs.sendMany(
   a retry fills in the rest.
 - `group` per item works as on `send()`. One `jobs sent` log line per call,
   with the count and chunk count, not each payload.
-- `getJobState(name, key)` returns the pg-boss state of the job `sendMany()`
-  queued under that key (`created`, `retry`, `active`, `completed`,
+- `getJobState(name, key)` returns the pg-boss state of the job queued
+  under that key (`created`, `retry`, `active`, `completed`,
   `cancelled` or `failed`), or null when there is no row. It reports the row
   and nothing more: a settled job is deleted a minute later, so null can mean
   the job finished, or never existed, and `failed` and a deleted job look the
@@ -266,7 +269,14 @@ retries within about two minutes, spending the attempt.
 Old and new code run side by side during a deploy, and both work the same
 queues. A payload change must be readable by the previous release: add
 fields as optional, never rename or remove one in the same release that
-starts sending the new shape.
+starts sending the new shape. When correct handling requires the new code,
+use a new queue rather than an optional field on a shared one.
+
+Paid compliance kickoffs keep the original `agenticComplianceKickoff`
+payload. Native workers send all deferred kickoffs to
+`agenticComplianceKickoffContinuation`, which compat workers never consume.
+FIFO groups and keyed dedup are scoped to one queue; both queues rely on
+the same filing claim and row lock to prevent duplicate agent dispatch.
 
 ## Logs
 
@@ -345,16 +355,16 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   `alertAfterWaitingMinutes`, since a cap too low for the work is a
   problem; set the wait with the cap in mind.
 - **A queue whose cap is the only limit wants `concurrency` equal to it.**
-  `agentRun` runs 100 a task and 100 fleet-wide
-  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`): the cap
-  is how many paid model loops the platform will run at once, and a run is
+  `agentRun` caps new runs at 50, per task and fleet-wide. The draining
+  `agentRunCompat` queue is capped at 10. The caps limit paid model loops
+  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`). A run is
   20 to 50 minutes of waiting on the provider, so a task count in the middle
   of it only decides which task holds a wait. Every other queue's
   `concurrency` × tasks is what its work needs.
-- **The consequence: one task can be handed the whole cap.** 100 jobs is
-  100 pg-boss workers, so a single task may run 100 model loops at once, and
-  jobs held by the cap are not backlog a new task could start (§ Scaling),
-  so this queue does not scale the fleet out. What bounds it is the cap and
+- **The consequence: one task can be handed the whole cap.** A single task
+  may run all model loops admitted by the caps at once, and jobs held by the
+  cap are not backlog a new task could start (§ Scaling), so these queues
+  do not scale the fleet out. What bounds them is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
 
@@ -391,6 +401,12 @@ a second redrive of the same dead letter finds it gone (404) rather than
 queueing it twice. A source queue that no longer exists, or that still holds
 a job under the dead letter's `singletonKey`, answers 409 and leaves the dead
 letter in place.
+
+Redrive agent jobs in gp-admin, not from the CLI. For an agent that allows
+it, redrive reopens a failed run and requeues its job in one transaction. The
+run keeps its messages and any saved artifact. A refused reopen returns 409
+and keeps the dead letter for product-specific recovery. See the
+[per-agent policy](../agents/AGENTS.md#dead-letter-redrive-policy-by-agent).
 
 ## Scaling
 
@@ -517,6 +533,12 @@ Under `NODE_ENV=test` a retry starts at once (no delay, no backoff), so a
 job goes through every attempt to its dead letter in a few seconds.
 Production keeps the backoff. The per-test reset empties `pgboss.job`,
 dead letters included, so no job or dead letter reaches the next test.
+It also releases every job still running (`releaseRunningForTest`): the
+job's signal aborts and its worker is freed at once, as at the end of the
+shutdown grace. A job one test left hanging then cannot hold its queue's
+workers and time out the next test's `settle()`. The released handler's
+result settles nothing and it does not retry. A handler that ignores its
+signal keeps running in the background, so stop at `job.signal`.
 
 A test app's workers wake the way production's do, on NOTIFY when a job
 is sent, and otherwise poll only every 5 seconds. Polling every queue

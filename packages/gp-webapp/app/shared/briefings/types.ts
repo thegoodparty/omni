@@ -1,9 +1,9 @@
 /**
  * Frontend types for briefings and annotations.
  *
- * Briefing types are sourced from the generated agent contract at
+ * Briefing types are the shared contract at
  *   gpApi/generated/agent-job-contracts.ts
- * which mirrors runbooks/experiments/meeting_briefing/manifest.json. Field
+ * which mirrors the native meeting_briefing agent's output schema. Field
  * names stay snake_case (the agent emits snake_case JSON and gp-api passes
  * the artifact through untouched).
  *

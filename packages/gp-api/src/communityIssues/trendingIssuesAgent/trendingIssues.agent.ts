@@ -12,9 +12,10 @@ import {
   TrendingIssuesOutputSchema,
 } from './trendingIssues.schema'
 
-// The trending_issues experiment on gp-api's own agents. The manifest's
+// The trending_issues agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off.
 export const trendingIssuesAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: TrendingIssuesInputSchema,
   output: TrendingIssuesOutputSchema,
   model: 'claude-sonnet-4-6',

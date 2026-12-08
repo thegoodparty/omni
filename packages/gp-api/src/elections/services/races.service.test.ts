@@ -1,12 +1,8 @@
-import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { NotFoundException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
-import { PinoLogger } from 'nestjs-pino'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { LlmService } from '@/llm/services/llm.service'
 import type { RaceNode } from '../types/ballotReady.types'
 import { BallotReadyService } from './ballotReady.service'
-import { CensusEntitiesService } from './censusEntities.service'
 import { ElectionsService } from './elections.service'
 import { RacesService } from './races.service'
 
@@ -19,7 +15,6 @@ describe('RacesService', () => {
   let ballotReadyService: {
     fetchRaceById: ReturnType<typeof vi.fn>
     fetchRaceNormalizedPosition: ReturnType<typeof vi.fn>
-    fetchRacesWithElectionDates: ReturnType<typeof vi.fn>
     fetchRaceByPositionAndDate: ReturnType<typeof vi.fn>
   }
 
@@ -31,30 +26,15 @@ describe('RacesService', () => {
     ballotReadyService = {
       fetchRaceById: vi.fn(),
       fetchRaceNormalizedPosition: vi.fn(),
-      fetchRacesWithElectionDates: vi.fn(),
       fetchRaceByPositionAndDate: vi.fn(),
     }
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         RacesService,
-        { provide: PinoLogger, useValue: createMockLogger() },
-        {
-          provide: CensusEntitiesService,
-          useValue: {
-            findMany: vi.fn(),
-            findFirst: vi.fn(),
-          },
-        },
         {
           provide: BallotReadyService,
           useValue: ballotReadyService,
-        },
-        {
-          provide: LlmService,
-          useValue: {
-            toolCompletion: vi.fn(),
-          },
         },
         {
           provide: ElectionsService,

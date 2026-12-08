@@ -83,9 +83,6 @@ export {
   type WebsiteStatus,
   WEBSITE_STATUS_VALUES,
   WebsiteStatusSchema,
-  type ExperimentRunStatus,
-  EXPERIMENT_RUN_STATUS_VALUES,
-  ExperimentRunStatusSchema,
   type ArtifactReviewVerdict,
   ARTIFACT_REVIEW_VERDICT_VALUES,
   ArtifactReviewVerdictSchema,
@@ -768,6 +765,11 @@ export {
 } from './campaigns/UpdateFilingUrl.schema'
 
 export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
+
+export {
   RaceListItemSchema,
   RaceListItemArraySchema,
   type RaceListItem,
@@ -881,6 +883,9 @@ export * from './recommendedLists'
 export * from './experiments'
 
 export {
+  type ExperimentRunStatus,
+  EXPERIMENT_RUN_STATUS_VALUES,
+  ExperimentRunStatusSchema,
   AgentRunCandidateSummarySchema,
   type AgentRunCandidateSummary,
   AgentRunListItemSchema,
@@ -1727,6 +1732,13 @@ export {
   ResidentVoicesResponseSchema,
   type ResidentVoicesResponse,
 } from './residentVoices/ResidentVoices.schema'
+
+export {
+  ContactStatsBucketSchema,
+  type ContactStatsBucket,
+  ContactsStatsSchema,
+  type ContactsStats,
+} from './people/ContactsStats.schema'
 
 export {
   MAX_OVERLAP_SAVED_FILTER_SETS,
