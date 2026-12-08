@@ -1,6 +1,12 @@
 'use client'
 
-import { Progress, Tooltip, TooltipContent, TooltipTrigger } from '@styleguide'
+import {
+  IconButton,
+  Progress,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@styleguide'
 import { CircleHelpIcon } from '@styleguide/components/ui/icons'
 import { Skeleton } from '@styleguide'
 import { useSupportEstimate } from '../data/use-dashboard'
@@ -27,11 +33,15 @@ export default function SupportHero(): React.JSX.Element {
           Likely supporters
         </span>
         <Tooltip openOnClick>
-          <TooltipTrigger
-            aria-label="What is this estimate?"
-            className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-          >
-            <CircleHelpIcon className="size-4" aria-hidden />
+          <TooltipTrigger asChild>
+            <IconButton
+              type="button"
+              variant="ghostMuted"
+              size="xSmall"
+              aria-label="What is this estimate?"
+            >
+              <CircleHelpIcon aria-hidden />
+            </IconButton>
           </TooltipTrigger>
           <TooltipContent className="max-w-xs">{HELP_COPY}</TooltipContent>
         </Tooltip>

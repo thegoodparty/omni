@@ -162,10 +162,10 @@ export const AccountInformationCard = ({
                     <IconButton
                       type="button"
                       variant="ghost"
-                      size="small"
+                      size="xSmall"
                       aria-label="How this date is set"
                     >
-                      <InfoIcon />
+                      <InfoIcon aria-hidden />
                     </IconButton>
                   </PopoverTrigger>
                   <PopoverContent>

@@ -2,7 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
 import { cn } from '@styleguide/lib/utils'
-import { Popover, PopoverContent, PopoverTrigger } from '@styleguide'
+import {
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@styleguide'
 import { InfoIcon, RefreshIcon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
@@ -295,10 +300,12 @@ const AnswersInfo = ({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
+        <IconButton
           type="button"
+          variant="ghostMuted"
+          size="xSmall"
+          className="translate-y-0.5"
           aria-label={label}
-          className="inline-flex translate-y-0.5 items-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
           onMouseEnter={() => setOpen(true)}
           // A click after the hover already opened it would toggle it shut.
           onClick={(event) => {
@@ -307,8 +314,8 @@ const AnswersInfo = ({
           }}
           onMouseLeave={() => setOpen(false)}
         >
-          <InfoIcon className="h-4 w-4" />
-        </button>
+          <InfoIcon aria-hidden />
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent className="max-w-xs text-sm leading-relaxed">
         {children}
