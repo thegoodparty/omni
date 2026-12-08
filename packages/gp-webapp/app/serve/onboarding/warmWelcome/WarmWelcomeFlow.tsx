@@ -153,8 +153,9 @@ const FIRST_PAINT_WAIT_MS = 4000
 const PANEL_MAX_DAYS_OUT = MANAGED_PANEL_FIRST_SEND_MAX_DAYS - 1
 // Invites go out at 11 am in the district's own zone.
 const PANEL_SEND_HOUR = 11
-// The stage goes dark over this long before the page changes.
-const EXIT_MS = 1300
+// Done fades everything on screen out over this long (the stylesheet's
+// --s-end) before home loads.
+const END_MS = 240
 // The words the official agrees to by pressing "Set it up" under the invite
 // they just read. gp-api stores it with the approval.
 const PANEL_CONSENT_VERSION = 'warm-welcome-set-it-up-2026-11-25'
@@ -530,8 +531,18 @@ const WarmWelcomeFlow = ({
   // Meeting Briefings and the full community issues run. The welcome has no
   // term step and never sets a term; the dashboard asks them to confirm it.
   // No pledge was shown, so pledgedAt is left as it is.
+  //
+  // The fade starts on the press and the save runs under it. Home is loaded
+  // directly, with the office's organization selected here, so no page shows
+  // in between: the browser keeps this one, by then empty, on screen until
+  // home paints.
   const finish = async (): Promise<void> => {
     setSaving(true)
+    const still = prefersReducedMotion()
+    if (!still) setExiting(true)
+    const faded = new Promise<void>((resolve) => {
+      setTimeout(resolve, still ? 0 : END_MS)
+    })
     try {
       await clientRequest('PUT /v1/elected-office/:id', {
         id: office.id,
@@ -547,20 +558,10 @@ const WarmWelcomeFlow = ({
         flow: 'warm_welcome',
       })
       setCookie(ORG_SLUG_COOKIE, `eo-${office.id}`)
-      const handoff = new URLSearchParams({
-        next: '/dashboard/chief-of-staff',
-        org: `eo-${office.id}`,
-      })
-      const leave = (): void => {
-        window.location.href = `/post-auth-redirect?${handoff.toString()}`
-      }
-      if (prefersReducedMotion()) {
-        leave()
-        return
-      }
-      setExiting(true)
-      setTimeout(leave, EXIT_MS)
+      await faded
+      window.location.href = '/dashboard/chief-of-staff'
     } catch (err) {
+      setExiting(false)
       reportClientError(err, { context: 'serveWarmWelcome.finish' })
       errorSnackbar(WARM_WELCOME_COPY.recap.saveFailed)
       setSaving(false)

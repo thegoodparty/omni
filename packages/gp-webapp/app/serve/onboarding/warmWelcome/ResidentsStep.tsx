@@ -56,6 +56,17 @@ const DOCK_DELAY_MS: Record<ResidentsView, number> = {
   done: 1800,
 }
 
+// The text position under a point, where the browser can say.
+const caretRangeAt = (x: number, y: number): Range | null => {
+  if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y)
+  const position = document.caretPositionFromPoint?.(x, y)
+  if (!position) return null
+  const range = document.createRange()
+  range.setStart(position.offsetNode, position.offset)
+  range.collapse(true)
+  return range
+}
+
 // The invite as it looks in Messages: a blue bubble with a tail, a dateline
 // and Delivered. The greeting and the closing lines are locked; the middle
 // is theirs to change.
@@ -67,7 +78,7 @@ const Invite = ({
 }: {
   chunk: string
   editing: boolean
-  // Tapping the part they can change starts editing, as the button does.
+  // Tapping the message starts editing, as the button does.
   onEdit: () => void
   onChange: (next: string) => void
 }): React.JSX.Element => {
@@ -75,6 +86,8 @@ const Invite = ({
   const rise = useRise(1200)
   const bubbleRef = useRef<HTMLDivElement>(null)
   const chunkRef = useRef<HTMLSpanElement>(null)
+  // Where they tapped to start editing, so the caret can go there.
+  const tapRef = useRef<{ x: number; y: number } | null>(null)
   // The text the field was given, so typing never moves the caret.
   const [seed] = useState(chunk)
 
@@ -84,9 +97,17 @@ const Invite = ({
     // Where plain-text editing is not supported, the field is still editable.
     if (!field.isContentEditable) field.setAttribute('contenteditable', 'true')
     field.focus()
-    const range = document.createRange()
-    range.selectNodeContents(field)
-    range.collapse(false)
+    const tap = tapRef.current
+    tapRef.current = null
+    const tapped = tap ? caretRangeAt(tap.x, tap.y) : null
+    const range =
+      tapped && field.contains(tapped.startContainer)
+        ? tapped
+        : document.createRange()
+    if (range !== tapped) {
+      range.selectNodeContents(field)
+      range.collapse(false)
+    }
     const selection = window.getSelection()
     selection?.removeAllRanges()
     selection?.addRange(range)
@@ -116,7 +137,21 @@ const Invite = ({
       </div>
       <div className="itime">{copy.inviteTime}</div>
       <div className="brow">
-        <div className={cx('bubble', editing && 'editing')} ref={bubbleRef}>
+        {/* The whole bubble starts editing, not only its letters: a tap on
+            the blank line between its paragraphs, or beside a short line,
+            lands on the bubble. Edit message is the keyboard's way in. */}
+        <div
+          className={cx('bubble', editing && 'editing')}
+          ref={bubbleRef}
+          onClick={
+            editing
+              ? undefined
+              : (event) => {
+                  tapRef.current = { x: event.clientX, y: event.clientY }
+                  onEdit()
+                }
+          }
+        >
           <span className="locked">{copy.greeting(copy.resident)}</span>
           <span
             className="chunk"
@@ -127,7 +162,6 @@ const Invite = ({
             aria-readonly={!editing}
             contentEditable={editing ? 'plaintext-only' : undefined}
             suppressContentEditableWarning
-            onClick={editing ? undefined : onEdit}
             onInput={(event) => onChange(event.currentTarget.textContent ?? '')}
           >
             {seed}
@@ -387,7 +421,7 @@ export const ResidentsStep = ({
         )}
         {shown === 'when' && offer && (
           <div
-            className={cx('col center', handoffClass(handoff))}
+            className={cx('col center ls-when', handoffClass(handoff))}
             style={{ gap: 18 }}
           >
             <h1 style={{ maxWidth: '20ch' }}>

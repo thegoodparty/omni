@@ -19,8 +19,12 @@ import {
 import { useDock } from './WarmWelcomeShell'
 import { WARM_WELCOME_COPY, type RecapLine } from './warmWelcomeConfig'
 
-// The rows land a beat apart; each icon bursts a moment after its row.
-const FIRST_ROW_MS = 3600
+// "Here's what happens next" starts this long after the headline does, the
+// card this long after that, and the first row a beat later. The rows land a
+// beat apart; each icon bursts a moment after its row.
+const NEXT_LINE_MS = 950
+const CARD_MS = NEXT_LINE_MS + 1100
+const FIRST_ROW_MS = CARD_MS + 600
 const ROW_GAP_MS = 1800
 const BOOM_AFTER_MS = 550
 
@@ -102,7 +106,7 @@ export const RecapStep = ({
   const copy = WARM_WELCOME_COPY.recap
   const offset = useEntranceOffset()
   const title = copy.title(firstName)
-  const cardRise = useRise(3000)
+  const cardRise = useRise(CARD_MS)
   // The offer row gets a longer look before Done arrives.
   const offering = rows.some((row) => row.onOpen)
 
@@ -129,7 +133,7 @@ export const RecapStep = ({
         <Words>{title}</Words>
       </h1>
       <p className="lede big">
-        <Words delay={1900} index={countWords(title)}>
+        <Words delay={NEXT_LINE_MS} index={countWords(title)}>
           {copy.next}
         </Words>
       </p>

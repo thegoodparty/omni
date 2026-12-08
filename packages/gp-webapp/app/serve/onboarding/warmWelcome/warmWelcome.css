@@ -9,8 +9,8 @@
  * Motion rule for these screens: nothing snaps. Content fades and rises in,
  * buttons last; a step slides out sideways as the next slides in; a change
  * inside a step rises away before the next rises in; the frame itself slides
- * open and closed. Reduced motion turns the animations off and leaves every
- * end state in place.
+ * open, and on Done everything fades out where it is. Reduced motion turns
+ * the animations off and leaves every end state in place.
  *
  * Three of the design's class names are spelled differently because Tailwind
  * owns the originals: .ol (outline), .locked (fixed) and .hring (ring).
@@ -41,6 +41,16 @@
   to {
     opacity: 0;
     transform: translateX(calc(var(--s-slide) * -1));
+  }
+}
+@keyframes ww-stepfade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ww-stepback {
+  from {
+    opacity: 0;
   }
 }
 @keyframes ww-stepin {
@@ -345,6 +355,7 @@
   --s-out: 360ms;
   --s-in: 520ms;
   --s-slide: 40px;
+  --s-end: 240ms;
 }
 .ww .w {
   display: inline-block;
@@ -366,6 +377,27 @@
 .ww .step.enter {
   animation: ww-stepin var(--s-in) cubic-bezier(0, 0, 0.2, 1) both;
   animation-delay: 120ms;
+}
+/* Done: everything on screen fades out in place (the step, what is in the
+   header and footer, the confetti), then home loads. Nothing slides and no
+   color covers the screen. A save that fails fades it all back. */
+.ww .step.fadeout {
+  animation: ww-stepfade var(--s-end) ease both;
+  pointer-events: none;
+}
+.ww .step.fadeback {
+  animation: ww-stepback var(--s-end) ease both;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell.ending .notice {
+  opacity: 0;
+  pointer-events: none;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell .notice {
+  transition: opacity var(--s-end) ease;
 }
 .ww .ui {
   opacity: 0;
@@ -391,7 +423,9 @@
     transform: none;
   }
   .ww .step.leave,
-  .ww .step.enter {
+  .ww .step.enter,
+  .ww .step.fadeout,
+  .ww .step.fadeback {
     animation: none;
   }
   .ww .wi.rip {
@@ -409,6 +443,13 @@
 }
 .ww .confetti.fade {
   opacity: 0;
+}
+/* Done: the canvas fades out with everything else on screen. The confetti
+   script sets the canvas's own opacity each time pieces start, so this has
+   to outrank an inline style. */
+.ww .confetti.leave {
+  opacity: 0 !important;
+  transition: opacity var(--s-end) ease;
 }
 .ww .stage {
   background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
@@ -1680,7 +1721,9 @@
   height: 20px;
   background: var(--bub);
   border-bottom-left-radius: 16px;
-  transition: background 0.35s;
+  transition:
+    background 0.35s,
+    opacity 0.35s;
 }
 .ww .bubble .locked {
   transition: opacity 0.3s;
@@ -1693,6 +1736,12 @@
   --bub: #fff;
   color: #1c1c1e;
   box-shadow: 0 0 0 2px var(--primary);
+}
+/* While editing, the bubble is a white field with a blue outline. The tail
+   would cut into that outline at the bottom right, so it fades out. */
+.ww .bubble.editing::before,
+.ww .bubble.editing::after {
+  opacity: 0;
 }
 .ww .bubble.editing .locked {
   opacity: 0.5;
@@ -1709,6 +1758,7 @@
   height: 22px;
   background: #fff;
   border-bottom-left-radius: 10px;
+  transition: opacity 0.35s;
 }
 .ww .iv-send {
   max-width: 200px;
@@ -2055,8 +2105,11 @@
   justify-content: space-between;
   gap: 12px;
 }
+/* The title and the values are in Open Sans, the typeface the rest of the
+   product reads in (Outfit at this size read as a small headline), and each
+   value carries a small meter so three cards compare at a glance. */
 .ww .pk .t {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
   font-size: var(--t-body);
   line-height: var(--lh-heading);
@@ -2106,11 +2159,53 @@
   white-space: nowrap;
 }
 .ww .pk .row b {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
-  font-size: var(--t-body);
+  font-size: var(--t-small);
   line-height: 1.25;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Resident interest: three rising bars, filled to the level. Time to first
+   win: three dots, filled to how long, in the value's own color. */
+.ww .pk .m-interest {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.ww .pk .m-interest i {
+  width: 4px;
+  border-radius: 1px;
+  background: var(--border-subtle);
+}
+.ww .pk .m-interest i:nth-child(1) {
+  height: 6px;
+}
+.ww .pk .m-interest i:nth-child(2) {
+  height: 10px;
+}
+.ww .pk .m-interest i:nth-child(3) {
+  height: 14px;
+}
+.ww .pk .m-interest i.f {
+  background: var(--primary);
+}
+.ww .pk .m-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ww .pk .m-time i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--border-subtle);
+}
+.ww .pk .m-time i.f {
+  background: currentColor;
 }
 .ww .pk .row b.weeks {
   color: var(--success);
@@ -2144,6 +2239,31 @@
 @media (max-width: 640px) {
   .ww .days {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The day cards keep the width they have four across and center as a row,
+   so three of them (no day in office to offer) do not hang to the left.
+   They are sized from the row, not the viewport: a scrollbar or a notch
+   takes room the viewport's width does not know about. A column here is
+   only as wide as what is in it, which would make a share of the row
+   circular, so the day screen's column takes the full width first. The
+   date menu shares the word "days" and is left as it is. */
+.ww .ls-when {
+  width: 100%;
+}
+.ww .days:not(.menu) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.ww .days:not(.menu) .day {
+  flex: 0 0 auto;
+  width: calc((100% - 30px) / 4);
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .ww .days:not(.menu) .day {
+    width: calc((100% - 10px) / 2);
   }
 }
 .ww .day {
@@ -2568,6 +2688,9 @@
     grid-template-columns: 1fr;
     gap: 8px;
   }
+  .ww .days:not(.menu) .day {
+    width: 100%;
+  }
   .ww .day {
     flex-direction: row;
     align-items: baseline;
@@ -2632,26 +2755,6 @@
 .ww .map .maplibregl-ctrl-bottom-right,
 .ww .thumb .maplibregl-ctrl-bottom-right {
   z-index: 3;
-}
-
-/* Done: the frame slides closed and the stage goes dark before the page changes. */
-.ww .exit {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  background: #000;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 1.3s ease;
-}
-.ww .exit.in {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ww .exit {
-    transition: none;
-  }
 }
 
 /* A message outside the flow (impersonation), above the stage. */
@@ -2724,7 +2827,7 @@
   }
 }
 
-/* The part of the invite they can change is tappable: it starts editing. */
-.ww .bubble:not(.editing) .chunk {
+/* The invite is tappable anywhere on the bubble: it starts editing. */
+.ww .bubble:not(.editing) {
   cursor: text;
 }
