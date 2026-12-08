@@ -29,10 +29,12 @@ source provenance, artifact retention, and ordinance drafts are unchanged.
 ## Context
 
 The prior decision used a temporary fallback while the reconciler verified
-parity with the legacy artifacts. Before merging the removal, require
-separate release evidence from dev and prod that the marker-aware reader
-is serving, the cutover verified parity, and `municipal-code-toc-v1` exists.
-A green deployment alone does not prove parity.
+parity with the legacy artifacts. On December 8, release `41941b54da` served
+the marker-aware reader in both environments. The reconciler verified 1,048
+records in [dev](https://github.com/thegoodparty/omni/actions/runs/47965084465/job/147150528594)
+and 2,599 in [prod](https://github.com/thegoodparty/omni/actions/runs/47965084465/job/147158751248).
+Both reported zero incomplete records and exited successfully after writing
+`municipal-code-toc-v1`.
 
 ## Alternatives rejected
 
