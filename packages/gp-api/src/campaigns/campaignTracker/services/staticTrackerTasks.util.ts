@@ -15,8 +15,8 @@ import { getMidnightForDate } from 'src/shared/util/date.util'
 // The only outreach the tracker ever suggests is the campaign plan's fixed
 // contact schedule: the 7 text/robocall sends (intro/persuasion/early-vote/
 // election-day). They are deterministic and election-dated, NOT agent-selected
-// — the CAP catalog attachment excludes these channels (see
-// scripts/generate-tracker-catalog.ts) and the persist drops any it returns.
+// — the prompt's catalog menu excludes these channels and the persist drops any
+// it returns.
 const OUTREACH_CHANNELS = new Set<string>(['text', 'robocall'])
 
 const toRow = (

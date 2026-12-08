@@ -141,10 +141,7 @@ const assertToolConfig = async (
   ).resolves.toBeDefined()
 
   if (deps.key) {
-    expect(tools.web_search).toEqual({
-      kind: 'native_web_search',
-      maxUses: 5,
-    })
+    expect(tools.web_search?.execute).toEqual(expect.any(Function))
   }
 
   if (deps.district === 'resolves') {
@@ -178,16 +175,16 @@ const CASES = ARTIFACTS.flatMap(([label, content, annotation]) =>
 )
 
 describe('briefing chat prompt and tool matrix', () => {
-  const originalKey = process.env.ANTHROPIC_API_KEY
+  const originalKey = process.env.BRAVE_API_KEY
   afterAll(() => {
-    process.env.ANTHROPIC_API_KEY = originalKey
+    process.env.BRAVE_API_KEY = originalKey
   })
 
   it.each(CASES)(
     '%s, key=%s, district=%s, notes=%s',
     async (_label, key, district, notes, artifactContent, annotation) => {
-      if (key) process.env.ANTHROPIC_API_KEY = 'test-key'
-      else delete process.env.ANTHROPIC_API_KEY
+      if (key) process.env.BRAVE_API_KEY = 'test-key'
+      else delete process.env.BRAVE_API_KEY
 
       const { briefing, user, office } = HENDERSONVILLE_FIXTURE
       const loaded = {

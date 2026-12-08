@@ -94,11 +94,12 @@ describe('OrdinanceFlowSearchService', () => {
     expect(result.results.length).toBe(MAX_SEARCH_RESULTS)
   })
 
-  it('drops results missing a title or url', async () => {
+  it('drops results missing a title or a public web URL', async () => {
     const body = braveBody([
       { title: 'ok', url: 'https://example.org/a', description: 'd' },
       { title: '', url: 'https://example.org/b', description: 'd' },
       { title: 'no url', description: 'd' },
+      { title: 'not a web URL', url: 'file:///tmp/city-code' },
     ])
     const result = await service(okResponse(body)).search('q')
     if (!result.ok) throw new Error(EXPECTED_OK)
@@ -222,11 +223,11 @@ describe('OrdinanceFlowSearchService', () => {
     expect(result.results.length).toBe(3)
   })
 
-  it('warns (with status and query) when Brave rate-limits', async () => {
+  it('warns with status but without the query when Brave rate-limits', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn')
     await service({ kind: 'ok', status: 429, body: 'slow down' }).search('q')
     expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 429, query: 'q' }),
+      { status: 429 },
       expect.stringContaining('rate-limited'),
     )
   })
@@ -235,7 +236,7 @@ describe('OrdinanceFlowSearchService', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn')
     await service({ kind: 'ok', status: 401, body: 'nope' }).search('q')
     expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 401, query: 'q' }),
+      { status: 401 },
       expect.stringContaining('BRAVE_API_KEY'),
     )
   })
@@ -243,17 +244,14 @@ describe('OrdinanceFlowSearchService', () => {
   it('warns when the Brave body is unparseable', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn')
     await service(okResponse('not json')).search('q')
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ query: 'q' }),
-      expect.stringContaining('unparseable'),
-    )
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unparseable'))
   })
 
   it('warns on a transport failure from the http port', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn')
     await service({ kind: 'error', reason: 'network' }).search('q')
     expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: 'network', query: 'q' }),
+      { reason: 'network' },
       expect.stringContaining('transport failure'),
     )
   })

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { ExperimentRunStatus, Prisma } from '../../../generated/prisma'
+import { AgentRunStatus, Prisma } from '../../../generated/prisma'
 import { CAMPAIGN_TRACKER_EXPERIMENT_TYPE } from '../campaignTracker.consts'
 import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 
@@ -108,25 +109,39 @@ describe('the campaignTrackerWeekly schedule', () => {
   it('skips a campaign that already had a run this week, but not a failed one', async () => {
     const covered = await seedCampaign()
     const failed = await seedCampaign()
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: covered.organizationSlug ?? '',
-        experimentType: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-        status: ExperimentRunStatus.COMPLETED,
-      },
+    const runData = (organizationSlug: string, status: AgentRunStatus) => ({
+      agentName: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      organizationSlug,
+      status,
+      manifest: {},
+      shapeHash: 'a-shape',
+      input: { organizationSlug },
     })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: failed.organizationSlug ?? '',
-        experimentType: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
-        status: ExperimentRunStatus.FAILED,
-      },
+    await service.prisma.agentRun.create({
+      data: runData(covered.organizationSlug ?? '', AgentRunStatus.completed),
+    })
+    await service.prisma.agentRun.create({
+      data: runData(failed.organizationSlug ?? '', AgentRunStatus.failed),
     })
     const generation = spyGeneration()
 
     await service.jobs.runSchedule('campaignTrackerWeekly')
 
     expect(generatedFor(generation)).toEqual([[failed.id, 'weekly']])
+  })
+
+  it('honors backfilled PMF coverage for six days without a run row', async () => {
+    const now = new Date()
+    await seedCampaign({ legacyTrackerRunCreatedAt: subDays(now, 5) })
+    const uncovered = await seedCampaign({
+      legacyTrackerRunCreatedAt: subDays(now, 7),
+    })
+    const generation = spyGeneration()
+
+    await service.jobs.runSchedule('campaignTrackerWeekly')
+
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+    expect(generatedFor(generation)).toEqual([[uncovered.id, 'weekly']])
   })
 
   it('dead-letters one campaign whose generation fails and still regenerates the rest', async () => {
@@ -151,6 +166,7 @@ describe('the campaignTrackerWeekly schedule', () => {
     expect(generation).toHaveBeenCalledWith(
       expect.objectContaining({ id: ok.id }),
       'weekly',
+      expect.anything(),
     )
   })
 })

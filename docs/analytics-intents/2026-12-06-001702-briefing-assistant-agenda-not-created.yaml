@@ -1,0 +1,4 @@
+event: "Briefing Assistant - Agenda Not Created"
+intent: not_a_change
+reason: "The call site moved during PMF removal, but the event payload and activity are unchanged."
+date: "2026-12-06"

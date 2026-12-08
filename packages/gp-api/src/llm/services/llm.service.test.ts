@@ -13,7 +13,6 @@ import {
 const stubAnthropicFactory: AnthropicProviderFactory = () =>
   ({
     languageModel: (model: string) => ({ modelId: model }) as never,
-    webSearchTool: () => ({}) as never,
   }) as AnthropicProvider
 
 const USER_MSG = { role: 'user' as const, content: 'Hi' }

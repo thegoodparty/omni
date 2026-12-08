@@ -346,6 +346,19 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
+      - name: Run deploy backfills
+        if: success() && steps.aws.outcome == 'success'
+        env:
+          CLUSTER: gp-develop-fargateCluster
+          SERVICE: gp-api-develop
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
+        run: |
+          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
+          if [ ! -f "$script" ]; then
+            echo "::warning::this commit predates deploy backfills; nothing to run"
+            exit 0
+          fi
+          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -377,7 +390,6 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
-
   dev-gp-webapp:
     name: Dev gp-webapp
     needs: await-checks
@@ -403,6 +415,15 @@ jobs:
         with:
           app: gp-webapp
           build-contracts: 'true'
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            gp-webapp-next-cache-v1-${{ runner.os }}-
+
       - name: Deploy to Vercel
         uses: ./.github/actions/vercel-deploy
         with:
@@ -412,6 +433,14 @@ jobs:
           target: preview
           git-branch: main
           alias-domain: dev.goodparty.org
+          build-cache: 'true'
+
+      - name: Save Next build cache
+        if: success() && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/gp-webapp/.next/cache
+          key: gp-webapp-next-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
   dev-candidate-sites:
     name: Dev candidate-sites
@@ -961,8 +990,8 @@ jobs:
   # ── Prod stage ──────────────────────────────────────────────────────────
   # Promote the SAME SHA to prod. Runs when the E2E passed and promotion is not
   # frozen, or on a force break-glass. Backends repoint prod at the image the
-  # dev stage already built (SHA-tagged, immutable). Not atomic across services:
-  # a single failure leaves prod mixed until the next promotion or a re-run.
+  # dev stage already built (SHA-tagged, immutable). Frontends wait for gp-api
+  # so new frontend code cannot call the old API. Promotion is still not atomic.
 
   prod-gp-api:
     name: Promote gp-api
@@ -999,6 +1028,19 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+      - name: Run deploy backfills
+        if: success() && steps.aws.outcome == 'success'
+        env:
+          CLUSTER: gp-master-fargateCluster
+          SERVICE: gp-api-master
+          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
+        run: |
+          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
+          if [ ! -f "$script" ]; then
+            echo "::warning::this commit predates deploy backfills; nothing to run"
+            exit 0
+          fi
+          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1029,12 +1071,12 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
-
   prod-gp-webapp:
     name: Promote gp-webapp
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest
@@ -1060,9 +1102,10 @@ jobs:
 
   prod-gp-admin:
     name: Promote gp-admin
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest
@@ -1088,9 +1131,10 @@ jobs:
 
   prod-candidate-sites:
     name: Promote candidate-sites
-    needs: [await-checks, e2e]
+    needs: [await-checks, e2e, prod-gp-api]
     if: >-
       always() && needs.await-checks.result == 'success'
+      && needs.prod-gp-api.result == 'success'
       && needs.await-checks.outputs.frozen != 'true'
       && (needs.await-checks.outputs.force == 'true' || needs.e2e.result == 'success')
     runs-on: ubuntu-latest

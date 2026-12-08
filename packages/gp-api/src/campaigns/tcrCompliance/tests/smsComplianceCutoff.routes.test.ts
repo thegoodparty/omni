@@ -410,6 +410,50 @@ describe('Pro payment webhook', () => {
     })
   }
 
+  it.each([
+    ['pending', () => ({ status: TcrComplianceStatus.pending })],
+    ['submitted to Peerly', () => ({ peerlyIdentityId: 'peerly-identity' })],
+    ['internal testing', () => ({ internalTestingAt: new Date() })],
+    ['held', () => ({ cvValidationFailedAt: new Date() })],
+    ['submitting to Peerly', () => ({ peerlySubmissionStartedAt: new Date() })],
+  ] as const)(
+    'does not claim a filing that becomes %s during the payment webhook',
+    async (_label, filingChange) => {
+      const campaign = await seedCampaign(electionDateIn(OPEN_DAYS_OUT))
+      const record = await seedRecord(campaign.id)
+      const change = filingChange()
+      const queue = spyOnQueue()
+      const getContent = vi
+        .spyOn(service.app.get(WebsitesService), 'getContentForCampaign')
+        .mockImplementationOnce(async () => {
+          await service.prisma.tcrCompliance.update({
+            where: { id: record.id },
+            data: change,
+          })
+          return publishableContent
+        })
+
+      expect((await deliverPaidProInvoice(campaign.id)).status).toBe(200)
+
+      expect(getContent).toHaveBeenCalledWith(campaign.id)
+      expect(
+        await service.prisma.campaign.findUnique({
+          where: { id: campaign.id },
+        }),
+      ).toMatchObject({ isPro: true })
+      expect(
+        await service.prisma.tcrCompliance.findUnique({
+          where: { id: record.id },
+        }),
+      ).toMatchObject({ ...change, kickoffSentAt: null })
+      expect(queue).not.toHaveBeenCalledWith(
+        'agenticComplianceKickoff',
+        expect.anything(),
+        expect.anything(),
+      )
+    },
+  )
+
   it('does not kick off compliance for a record filed but unpaid past the cutoff', async () => {
     const campaign = await seedCampaign(electionDateIn(CLOSED_DAYS_OUT))
     await seedRecord(campaign.id)

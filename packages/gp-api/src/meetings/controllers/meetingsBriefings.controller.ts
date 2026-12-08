@@ -26,7 +26,6 @@ import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { UserOrM2MGuard } from '@/electedOffice/guards/UserOrM2M.guard'
 import { IncomingRequest } from '@/authentication/authentication.types'
 import { effectiveUser } from '@/authentication/util/effectiveUser.util'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import {
   MeetingDateParam,
@@ -66,7 +65,6 @@ import {
   StatedFirstMeetingSchema,
 } from '@goodparty_org/contracts'
 import { isJsonObject } from '@/shared/util/objects.util'
-import type { Prisma } from '../../generated/prisma'
 
 // A stated first meeting with no schedule to take a length from. Serve
 // onboarding's own fallback is the same two hours.
@@ -75,17 +73,11 @@ const DEFAULT_STATED_MEETING_MINUTES = 120
 const stringOrEmpty = (value: string | undefined): string =>
   typeof value === 'string' ? value : ''
 
-// A PMF Engine schedule is read as it was written, so its zone may not be
+// A stored schedule was written by either engine, so its zone may not be
 // one. The list reads its days in UTC then, rather than failing.
 const isTimeZone = (value: string | undefined): value is string =>
   typeof value === 'string' &&
   !Number.isNaN(toZonedTime(new Date(0), value).getTime())
-
-// The JSONB cache, when it is a plain object. `null`, an absent column and a
-// non-object all read as "no cache", which sends the caller to the S3 fallback.
-const jsonObjectOrNull = (
-  value: Prisma.JsonValue | undefined,
-): Record<string, unknown> | null => (isJsonObject(value) ? value : null)
 
 @Controller('meetings')
 export class MeetingsBriefingsController {
@@ -94,7 +86,6 @@ export class MeetingsBriefingsController {
     private readonly statedFirstMeetings: StatedFirstMeetingService,
     private readonly userAgendaUploads: UserAgendaUploadService,
     private readonly briefingSeed: BriefingSeedService,
-    private readonly s3: S3Service,
   ) {}
 
   @UseElectedOffice()
@@ -161,8 +152,8 @@ export class MeetingsBriefingsController {
 
     const byDate = new Map<string, MeetingListItem>()
 
-    // A PMF Engine schedule is read as it was written, so its fields are held
-    // to their types here: one malformed artifact must not fail the list.
+    // A stored schedule's fields are held to their types here: one malformed
+    // artifact must not fail the list.
     const fromSchedule = knownSchedule && {
       meetingTime: stringOrEmpty(knownSchedule.time),
       meetingTimezone: stringOrEmpty(knownSchedule.timezone),
@@ -319,6 +310,7 @@ export class MeetingsBriefingsController {
           meetingDate: parseIsoDateAsUTC(date),
         },
       },
+      select: { id: true, artifact: true },
     })
     if (!row) {
       const schedule = await this.meetingBriefings.loadLatestScheduleForOrg(
@@ -343,29 +335,8 @@ export class MeetingsBriefingsController {
       }
     }
 
-    // The row is the read: a gp-api run keeps its artifact in the JSONB column
-    // and writes no object, and every row written since carries it. The S3
-    // fallback is for a PMF Engine row from before this column had one, and
-    // for a row whose cache was never filled.
-    const cached = jsonObjectOrNull(row.artifact)
-    if (cached !== null) return { ...cached, briefing_id: row.id }
-
-    if (row.artifactBucket === null || row.artifactKey === null) {
-      throw new NotFoundException()
-    }
-    const raw = await this.s3.getFile(row.artifactBucket, row.artifactKey)
-    if (!raw) throw new NotFoundException()
-
-    let artifact: Record<string, unknown>
-    try {
-      // JSON.parse returns unknown — cast to a record so we can spread it back
-      // out alongside `briefing_id` for the client.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-      artifact = JSON.parse(raw) as Record<string, unknown>
-    } catch {
-      throw new NotFoundException()
-    }
-    return { ...artifact, briefing_id: row.id }
+    if (!isJsonObject(row.artifact)) throw new NotFoundException()
+    return { ...row.artifact, briefing_id: row.id }
   }
 
   // Preview/dev-only deterministic seeding for e2e tests; the service rejects
@@ -477,13 +448,12 @@ export class MeetingsBriefingsController {
     @Body(new ZodValidationPipe(UserAgendaFinalizeRequestSchema))
     body: UserAgendaFinalizeRequest,
   ) {
-    const { experimentRunId } =
-      await this.userAgendaUploads.finalizeAndDispatch(
-        electedOffice,
-        user.id,
-        date,
-        body,
-      )
-    return { experimentRunId, status: 'processing' as const }
+    const { runId } = await this.userAgendaUploads.finalizeAndDispatch(
+      electedOffice,
+      user.id,
+      date,
+      body,
+    )
+    return { runId, status: 'processing' as const }
   }
 }

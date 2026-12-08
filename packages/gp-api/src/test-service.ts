@@ -70,6 +70,7 @@ const resetDatabase = async (
   await prisma.$executeRawUnsafe(
     `DO $$ BEGIN SET LOCAL session_replication_role = replica; ` +
       tables.map((table) => `DELETE FROM "public"."${table}";`).join(' ') +
+      ` DELETE FROM "staff_agent_history"."archived_run";` +
       ` DELETE FROM "pgboss"."job"; END $$`,
   )
 

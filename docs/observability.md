@@ -195,8 +195,8 @@ without a Tempo query.
 Spans reach it through the same OTel exporter as everything else. What gets
 them in is `agentTrace.ts`, which stamps `agento11y.record`,
 `gen_ai.conversation.id` and `gen_ai.agent.name` on the AI SDK's spans and names
-each one's operation. It is set only on a chat turn; a background model call or
-a non-chat LLM call is a plain Tempo trace.
+each one's operation. This tracer is for chat turns; background runs use their
+own span processor. Other LLM calls appear as plain Tempo traces.
 
 Prompt and reply text are **not** recorded (`recordInputs` and `recordOutputs`
 are off in `llm.service.ts`), because prompts here carry voter and campaign
@@ -244,7 +244,11 @@ E2E or QA test user is signed in.
   something we asked it for, which no change of ours can prevent, is a log
   line instead (`faro.api.pushLog`) so it stays queryable without reading as
   an exception we shipped. For example, see the service worker registration
-  refusal in `app/shared/AppServiceWorker.tsx`.
+  refusal in `app/shared/AppServiceWorker.tsx`. A guard that engaged, whose
+  measurements a later report needs, is the same kind of line: the walk's
+  route fit logs the canvas and sheet heights behind its band
+  (`reportClientInterruption`, ENG-11804) rather than pushing an exception
+  that would page on every device the guard protects.
 - **Find an error.** Grafana, Frontend, Frontend Apps, `gp-webapp-prod`,
   Errors. Stack traces are source-mapped when the build uploaded its maps
   (`scripts/upload-faro-sourcemaps.mjs`), and each error carries the user, the

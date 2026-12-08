@@ -37,7 +37,7 @@ const StrategyContextSchema = z.object({
   winNumberEffective: z.number().nullable().optional(),
 })
 
-// The opportunities_and_challenges manifest's input_schema, in gp-api's names,
+// The original opportunities_and_challenges input contract, in gp-api's names,
 // plus the run's date. The date is not a param the product dispatches: the
 // runner used to state it, and the runway to the election is read off it.
 export const OpportunitiesAndChallengesInputSchema = z.object({
@@ -71,7 +71,7 @@ export type OpportunitiesAndChallengesInput = z.infer<
   typeof OpportunitiesAndChallengesInputSchema
 >
 
-// The manifest's output_schema, unchanged: the two sections ARE the artifact,
+// The original output contract, unchanged: the two sections ARE the artifact,
 // so the persister reads the same shape from either engine's run.
 export const OpportunitiesAndChallengesOutputSchema = z.strictObject({
   opportunities: z.array(z.string().min(1)).min(1).max(3),

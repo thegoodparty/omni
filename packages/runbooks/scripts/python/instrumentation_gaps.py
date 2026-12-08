@@ -686,7 +686,7 @@ def judge_candidates(
 ) -> dict[str, dict]:
     """One batched judgment call over the capped candidate set. Client is injected so this
     is unit-testable without network. Forces the report_gap_verdicts tool for a validated
-    result. Mirrors qa_validate.py's AnthropicJudge."""
+    result. Uses an Anthropic judge."""
     return llm_judge.judge_batch(
         candidates, system=judge_system_prompt(rubric, gotchas, questions), tool=JUDGE_TOOL,
         client=client,

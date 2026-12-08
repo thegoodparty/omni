@@ -1,0 +1,6 @@
+model DeployBackfill {
+  name      String   @id
+  appliedAt DateTime @default(now()) @map("applied_at")
+
+  @@map("deploy_backfill")
+}

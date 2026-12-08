@@ -16,6 +16,7 @@ import { JobsService } from '@/jobs/jobs.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { useTestService } from '@/test-service'
 import { AgentModels } from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
 import { defineAgent } from './defineAgent'
@@ -275,7 +276,7 @@ describe('an agent run at shutdown', () => {
     expect(
       await service.prisma.$executeRaw`
         UPDATE pgboss.job SET start_after = now()
-        WHERE name = 'agentRun' AND state = 'retry'`,
+        WHERE name = ${AGENT_RUN_QUEUE} AND state = 'retry'`,
     ).toBe(1)
 
     const second = await startTask()

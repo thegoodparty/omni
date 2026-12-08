@@ -271,7 +271,10 @@ The stages:
 4. **Prod stage.** Deploys the **same** SHA to prod via the same composite
    actions with prod inputs (same images, prod env). Backends repoint prod at the
    image the dev stage already built; `packages/gp-ai` applies its prod Terraform
-   roots pinned to the SHA-tagged images — nothing is rebuilt.
+   roots pinned to the SHA-tagged images — nothing is rebuilt. gp-webapp,
+   gp-admin, and candidate-sites promote only after the gp-api promotion job
+   succeeds, including on break-glass runs. Keep existing routes compatible
+   with the old frontends during the API-first rollout.
 5. **`finalize`.** Records a GitHub **Deployment** (environment `production`) at
    the promoted SHA, once every prod deploy succeeded. That deployment history is
    the source of truth for "what is in prod" and is what the daily release summary

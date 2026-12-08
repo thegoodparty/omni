@@ -26,8 +26,8 @@ export function useCvHoldOverride(
         retryError
           ? `Hold cleared, but resubmitting failed: ${retryError}`
           : retriedRunId
-            ? 'Hold cleared — registration resubmitted'
-            : 'Hold cleared — the next sweep will resubmit'
+            ? `Hold cleared. Compliance run ${retriedRunId} queued.`
+            : 'Hold cleared. No compliance run was confirmed.'
       )
       await onResolved?.()
     } catch (error) {

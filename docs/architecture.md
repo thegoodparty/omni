@@ -5,9 +5,8 @@ How the pieces fit together. For per-package detail, read that package's `AGENTS
 ## Shape of the system
 
 A Next.js frontend, a NestJS API monolith, an admin console, and a typed
-SDK/contracts layer. Boring, deliberately: Postgres,
-Vercel, Next.js, NestJS, background workers on SQS. We spend novelty only when
-nothing boring would work.
+SDK/contracts layer. Postgres, Vercel, and Next.js; gp-api runs background
+jobs on pg-boss and receives external messages through SQS.
 
 ```
                  ┌──────────────┐        ┌──────────────┐
@@ -44,8 +43,7 @@ nothing boring would work.
 - **gp-api -> gp-ai:** S3 objects and S3 event notifications, not HTTP. gp-api
   drops a CSV into the bucket the `serve` pipeline polls and uploads agenda
   files into the bucket autopilot reads; each service picks up its own prefix.
-  Every AI **agent** runs inside gp-api (a background run is a pg-boss job,
-  `docs/cap.md`), so nothing in the agent path crosses this boundary.
+  [Product agents](cap.md) run inside gp-api; they do not cross this boundary.
 
 ## Auth flows
 

@@ -1,12 +1,13 @@
 ---
 title: An agent migration is one PR, judged on that PR, and its rollback is its list lines
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-11-25
 code: []
 scope:
   - packages/gp-api/deploy/agentsOnGpApi.ts
   - docs/agent-evals.md
+superseded_by: 2026-12-05-the-pmf-engine-is-retired.md
 ---
 
 # An agent migration is one PR, judged on that PR, and its rollback is its list lines

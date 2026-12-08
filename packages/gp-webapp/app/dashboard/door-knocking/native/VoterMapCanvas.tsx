@@ -37,6 +37,7 @@ import {
   createMap,
   MAP_UNAVAILABLE_MESSAGE,
 } from 'app/dashboard/shared/mapCanvas'
+import { reportClientInterruption } from '@shared/observability/reportClientError'
 import { STATUS_RGB } from './statusPresentation'
 import { DecodedPack } from './packDecoder'
 import { FilterResult } from './filterEngine'
@@ -71,6 +72,17 @@ const FRAME_MARGIN = 24
 // However much of the map a step claims to cover, a fit needs something left to
 // land in.
 const MAX_FRAME_COVERAGE_PCT = 90
+// Breathing room around a framed route, in pixels, and the clearance the
+// persistent bottom pad holds above the walk sheet. The two are one arithmetic:
+// what the fit subtracts from the canvas is the sheet plus this clearance plus
+// these margins, and maplibre divides by what is left (ENG-11804).
+const ROUTE_FIT_MARGIN_PX = 80
+const ROUTE_FIT_SHEET_CLEARANCE_PX = 16
+// However much of the canvas the sheet covers, a route fit needs a band to land
+// in. Below this the margins give way rather than the band collapsing: a band of
+// exactly zero pixels is a division by zero inside the fit, which throws
+// "Invalid LngLat object: (NaN, NaN)" and leaves the route unframed.
+const ROUTE_FIT_MIN_BAND_PX = 24
 // "You are here": the same action blue, muted when the fix is too coarse to
 // trust, so a bad fix reads as a guess rather than a claim.
 const LOCATION_BLUE: [number, number, number, number] = [19, 81, 216, 255]
@@ -1366,7 +1378,9 @@ export default function VoterMapCanvas({
     if (!map || typeof map.setPadding !== 'function') return
     map.setPadding({
       top: 0,
-      bottom: routeFrameBottomPx ? routeFrameBottomPx + 16 : 0,
+      bottom: routeFrameBottomPx
+        ? routeFrameBottomPx + ROUTE_FIT_SHEET_CLEARANCE_PX
+        : 0,
       left: 0,
       right: 0,
     })
@@ -1377,37 +1391,75 @@ export default function VoterMapCanvas({
   // so the pins stay visible in the band above the sheet as it opens —
   // Google Maps pattern. Signature includes the padding source so a re-snap
   // with the same route still refits; otherwise the ref short-circuits.
+  //
+  // The band the fit lands in is the canvas less the sheet (which setPadding
+  // above holds as persistent camera padding) and the margins below, and
+  // maplibre divides by it. A band of exactly zero pixels is therefore a
+  // division by zero: the fit throws "Invalid LngLat object: (NaN, NaN)" and
+  // the route is never framed, because its signature was recorded first
+  // (ENG-11804). A sheet tall enough to take all but the margins is enough to
+  // get there, so the margins shrink to keep a floor, and the fit is skipped
+  // outright when even that leaves nothing to land in.
   const fittedRouteRef = useRef<string | null>(null)
+  const routeFitGuardRef = useRef(false)
   useEffect(() => {
     if (routePins.length === 0) {
       fittedRouteRef.current = null
       return
     }
+    const map = mapRef.current
     const first = routePins[0]
     const last = routePins[routePins.length - 1]
     const signature = `${routePins.length}:${first?.lat},${first?.lng}:${last?.lat},${last?.lng}:${routeFrameBottomPx ?? 'none'}`
-    if (fittedRouteRef.current === signature || !mapRef.current) return
-    fittedRouteRef.current = signature
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    for (const pin of routePins) {
-      if (pin.lng < minX) minX = pin.lng
-      if (pin.lng > maxX) maxX = pin.lng
-      if (pin.lat < minY) minY = pin.lat
-      if (pin.lat > maxY) maxY = pin.lat
-    }
-    // Uniform padding via fitBounds option — the persistent bottom pad
-    // from setPadding above handles the sheet-clearance; this just gives
-    // the pins a little breathing room from the map edges.
-    mapRef.current.fitBounds(
-      [
-        [minX, minY],
-        [maxX, maxY],
-      ],
-      { padding: 80 },
+    if (fittedRouteRef.current === signature || !map) return
+
+    const canvasHeight = map.getCanvas().clientHeight
+    const sheetHeight = routeFrameBottomPx ?? 0
+    const uncovered = canvasHeight - sheetHeight - ROUTE_FIT_SHEET_CLEARANCE_PX
+    const margin = Math.min(
+      ROUTE_FIT_MARGIN_PX,
+      Math.max(0, (uncovered - ROUTE_FIT_MIN_BAND_PX) / 2),
     )
+    const band = uncovered - margin * 2
+    const fittedPins = routePins.filter(
+      (pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng),
+    )
+    const bounds = ringBounds(fittedPins.map((pin) => [pin.lng, pin.lat]))
+    const squeezed = margin < ROUTE_FIT_MARGIN_PX
+    const unfittable = !bounds || !Number.isFinite(band) || band <= 0
+
+    // Once per session, on the first fit a device had to narrow or skip: the
+    // two heights behind the band are the numbers no log carried, so the next
+    // report of this alert finally has them.
+    const report = () => {
+      if (routeFitGuardRef.current) return
+      routeFitGuardRef.current = true
+      reportClientInterruption('door knocking route fit guard', {
+        canvasHeight,
+        sheetHeight,
+        routeStops: routePins.length,
+        nonFinitePins: routePins.length - fittedPins.length,
+        band,
+      })
+    }
+
+    if (squeezed || fittedPins.length !== routePins.length) report()
+    if (unfittable) {
+      report()
+      return
+    }
+
+    map.fitBounds(bounds, {
+      padding: {
+        top: margin,
+        bottom: margin,
+        left: ROUTE_FIT_MARGIN_PX,
+        right: ROUTE_FIT_MARGIN_PX,
+      },
+    })
+    // Recorded last, so a fit this device could not take is left unframed for
+    // the next pin or sheet change rather than remembered as done.
+    fittedRouteRef.current = signature
   }, [routePins, routeFrameBottomPx])
 
   // Putting the map into drawing mode, without any opinion about the shape

@@ -26,14 +26,16 @@ a pg-boss retry. Any other status stops the row for a person with reason
 
 ## Gotchas
 
-- **Dev calls the S2W sandbox account; nothing else calls S2W yet.**
+- **Dev calls the S2W sandbox account, prod calls the main account.**
   `LIVE_VENDORS=scaleToWin` on dev makes `isVendorLive('scaleToWin')` true
-  while `VENDOR_MODE` stays mock. Previews, local runs and tests use the
-  in-process mock and its fixed credentials. `S2W_API_KEY_ID`,
-  `S2W_API_KEY_SECRET` and `S2W_SUBACCOUNT_ID` exist in `GP_API_DEV` only,
-  until the main account has API access. A missing key throws on first use,
+  while `VENDOR_MODE` stays mock; prod is live through `VENDOR_MODE=live`.
+  Previews, local runs and tests use the in-process mock and its fixed
+  credentials. `S2W_API_KEY_ID`, `S2W_API_KEY_SECRET` and
+  `S2W_SUBACCOUNT_ID` exist in `GP_API_DEV` (sandbox) and `GP_API_PROD`
+  (main account), never on previews. A missing key throws on first use,
   never at boot. `isConfigured` says whether they would resolve; the sweep
-  checks it once a run and skips the run when they would not. ADR: `docs/adr/2026-12-01-dev-calls-the-scale-to-win-sandbox.md`.
+  checks it once a run and skips the run when they would not. ADR:
+  `docs/adr/2026-12-07-prod-calls-the-scale-to-win-main-account.md`.
 - **Schemas follow the OpenAPI spec**
   (`https://shared.app-api.scaletowin.com/api/v1-docs`). Response schemas
   require only the fields we read and leave the rest nullish
@@ -65,13 +67,14 @@ a pg-boss retry. Any other status stops the row for a person with reason
   Those are the prod subaccount's numbers. Dev sets `S2W_SENDING_NUMBER` to
   the sandbox's one number (`deploy/index.ts`), which every wave then copies
   from instead.
-- **Template campaign ids are the sandbox's.** `templates.config.ts` holds the
-  S2W sandbox's seven `{Serve-Civic Panel} TEMPLATE <zone>` drafts. Prod needs
-  its own once the main account is API-enabled; until then prod does not
-  declare the S2W keys, so the sweep skips there.
+- **Template campaign ids are hand-copied per account.**
+  `templates.config.ts` holds two sets of seven
+  `{Serve-Civic Panel} TEMPLATE <zone>` drafts, the sandbox's and the main
+  account's, and `resolveTemplateCampaignId` picks by `IS_PROD_DEPLOY`. A
+  template recreated in either dashboard must be changed here by hand.
 - **The preview needs `S2W_PREVIEW_PHONE`** (a +1 number) set per
   environment. Unset, the sweep skips the preview and says so in the
   "built" notice.
 - **The template GET probe is skipped until `DRIFT_PROBE_S2W_CAMPAIGN_ID` is
   set.** The `/test-key` probe runs wherever S2W is live and the keys are set
-  (dev today) and posts failures to `#bot-dev`.
+  (dev and prod) and posts failures to `#bot-dev`.

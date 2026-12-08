@@ -1,6 +1,6 @@
 Read the already-collected opponent text plus the candidate's own platform (`bio` + `issues`) and synthesize the v2 opponent brief that drives the redesigned `/opponent` page: per opponent a threat tier, `overview`, `why_theyre_running`, `background`, and `issues_that_matter`, plus one campaign-level `field_analysis` (SWOT). This is relaxed, grounded synthesis over text we already have — no web research, no discovery, no fetching, no `verify_quote`.
 
-This is the source runbook for the brief redesign (ENG-10627 Phase 5). It proves the new output shape on real Phase-0 data before ENG-10629 ports it into the existing `race_opponent_summary` PMF experiment, which today still runs the pre-redesign analytical shape (`key_positions` / `why_they_matter` / `what_you_need_to_know` / `where_soft` / `issue_contrasts`). The paired experiment is `experiments/race_opponent_summary/`. See `.claude/skills/build-cap-agent/SKILL.md` for the port.
+This is the source runbook for the brief redesign (ENG-10627 Phase 5). It proves the new output shape on real Phase-0 data. The ported agent is `race_opponent_summary`, whose native prompt is `packages/gp-api/src/raceOpponent/raceOpponentSummaryAgent/race_opponent_summary.prompt.ts` and whose schema sits beside it.
 
 ## Prerequisites
 

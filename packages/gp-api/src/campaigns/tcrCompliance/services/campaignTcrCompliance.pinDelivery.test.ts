@@ -20,7 +20,6 @@ import { WebsitesService } from '../../../websites/services/websites.service'
 import { CampaignsService } from '../../services/campaigns.service'
 import { CrmCampaignsService } from '../../services/crmCampaigns.service'
 import { JobsService } from '@/jobs/jobs.service'
-import { ExperimentRunsService } from '../../../agentExperiments/services/experimentRuns.service'
 import { SlackService } from '../../../vendors/slack/services/slack.service'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
 
@@ -79,7 +78,6 @@ describe('CampaignTcrComplianceService - applyCvDetection', () => {
         },
         { provide: ComplianceStateService, useValue: {} },
         { provide: JobsService, useValue: {} },
-        { provide: ExperimentRunsService, useValue: {} },
         { provide: AnalyticsService, useValue: { track: mockTrack } },
         {
           provide: SlackService,

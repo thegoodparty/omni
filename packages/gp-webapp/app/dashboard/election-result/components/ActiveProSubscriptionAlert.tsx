@@ -10,6 +10,7 @@ import { InfoIcon } from '@styleguide/components/ui/icons'
 import { PaymentPortalButton } from '@shared/PaymentPortalButton'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { useUser } from '@shared/hooks/useUser'
+import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
 
 // The post-election gate blocks every dashboard route (including the profile
 // page's "Manage Subscription" button), so a Pro candidate whose race ended is
@@ -27,9 +28,19 @@ export const ActiveProSubscriptionAlert = ({
   // A paying account can lose the campaign's subscriptionId (ENG-11597). The
   // portal needs only the Stripe customer, so either id is enough to show it.
   const customerId = user?.metaData?.customerId
+  // `onSubscription` is the live-subscription predicate (it mirrors gp-api's
+  // `onLiveSubscription`), so a one-time plan holding a cancelled
+  // subscription's leftover state never reads as a subscription still billing.
+  const { onOneTimePlan } = usePlan()
+  // A plan purchase leaves no subscription behind, so there is nothing to
+  // manage — unless a `subscriptionId` is still on the campaign. Subscription
+  // webhooks match on that id, so it is the one sign something may still be
+  // billing beside the plan.
+  const planOnly = onOneTimePlan && !subscriptionId
 
   const hasActiveSubscription =
     Boolean(isPro) &&
+    !planOnly &&
     (Boolean(subscriptionId) || Boolean(customerId)) &&
     !subscriptionCancelAt
 

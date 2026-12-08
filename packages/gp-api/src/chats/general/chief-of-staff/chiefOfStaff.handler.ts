@@ -1,3 +1,4 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmTool } from '@/llm/services/llm.service'
@@ -274,12 +275,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
 
     tools.ask_clarify_question = buildAskClarifyQuestionTool()
 
-    // Web search runs through Anthropic's native tool (the chat is Claude-only)
-    // so queries stay within the enterprise agreement rather than going to a
-    // third party. Gated on the key here too (not just in the LLM layer) so the
-    // system prompt never advertises a tool that wasn't registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
       // An outside contact is built only from what research found, and the
       // tool forbids inventing a route, so it has nothing to stand on without
       // the search.

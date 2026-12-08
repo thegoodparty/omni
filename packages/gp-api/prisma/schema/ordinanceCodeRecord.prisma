@@ -65,6 +65,13 @@ model OrdinanceCodeRecord {
   experimentRunId String?        @map("experiment_run_id")
   experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: SetNull)
 
+  /// The producing run's creation time, retained when the run FK is cleared.
+  sourceRunCreatedAt DateTime? @map("source_run_created_at")
+
+  /// A projected result can have zero entries; a null stamp means unprojected.
+  tocSourceRunId String?                 @map("toc_source_run_id")
+  tocEntries     OrdinanceCodeTocEntry[]
+
   verifiedAt DateTime @map("verified_at")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")

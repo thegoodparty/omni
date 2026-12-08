@@ -9,11 +9,9 @@ import {
   AnnotationResourceType,
   MeetingBriefing,
   Organization,
-  type Prisma,
 } from '../../../generated/prisma'
 import { isJsonObject } from '@/shared/util/objects.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { BriefingArtifactCacheService } from './briefingArtifactCache.service'
 
 export type BriefingArtifactContent = string
 
@@ -48,10 +46,6 @@ export interface BriefingContextResult {
 export class BriefingContextService extends createPrismaBase(
   MODELS.Annotation,
 ) {
-  constructor(private readonly artifactCache: BriefingArtifactCacheService) {
-    super()
-  }
-
   async loadContext(
     annotationId: string,
     userId: number,
@@ -109,10 +103,11 @@ export class BriefingContextService extends createPrismaBase(
       throw new NotFoundException('Meeting briefing not found')
     }
 
-    const [artifactContent, user] = await Promise.all([
-      this.artifactText(briefing),
-      this.loadUser(userId),
-    ])
+    if (!isJsonObject(briefing.artifact)) {
+      throw new NotFoundException('Meeting briefing artifact missing')
+    }
+    const artifactContent = JSON.stringify(briefing.artifact)
+    const user = await this.loadUser(userId)
     const office = this.officeFromBriefing(briefing)
 
     return {
@@ -124,23 +119,6 @@ export class BriefingContextService extends createPrismaBase(
       organizationSlug: briefing.electedOffice.organizationSlug,
       organization: briefing.electedOffice.organization,
     }
-  }
-
-  // The artifact as JSON text, from the row's cache when it has one and from
-  // its object when it does not. A native briefing (a gp-api run) keeps its
-  // artifact in the row and has no object at all, so a row with neither is the
-  // not-found case rather than an S3 read of a null key.
-  private async artifactText(briefing: {
-    artifact: Prisma.JsonValue | null
-    artifactBucket: string | null
-    artifactKey: string | null
-  }): Promise<string> {
-    if (isJsonObject(briefing.artifact))
-      return JSON.stringify(briefing.artifact)
-    if (briefing.artifactBucket === null || briefing.artifactKey === null) {
-      throw new NotFoundException('Meeting briefing artifact missing')
-    }
-    return this.artifactCache.get(briefing.artifactBucket, briefing.artifactKey)
   }
 
   // The scope-handler entry. `Annotation.chatConversationId` is @unique, so a

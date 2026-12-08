@@ -133,10 +133,8 @@ const PACKAGES: Record<string, PackageConfig> = {
       // webapp.
       CLERK_AUTHORIZED_PARTIES: 'http://localhost:4000',
       OTEL_SERVICE_ENVIRONMENT: 'dev',
-      // Mirrors deploy/index.ts's preview-disable pattern: these queues
-      // don't exist for a local stack, and both vars degrade gracefully
-      // when empty (agentExperiments/AGENTS.md).
-      AGENT_DISPATCH_QUEUE_NAME: '',
+      // Mirrors deploy/index.ts's preview-disable pattern: the campaign-plan
+      // input queue does not exist locally and degrades gracefully when empty.
       CAMPAIGN_PLAN_INPUT_QUEUE_URL: '',
     },
   },

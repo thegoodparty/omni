@@ -1,0 +1,4 @@
+event: "Campaign Plan V2 - Opportunities & Challenges Generation Started"
+intent: not_a_change
+reason: "This event still records the same native generation start with the same fields and gp-api engine value in production. The dispatch change removes only the retired engine path."
+date: '2026-12-07'

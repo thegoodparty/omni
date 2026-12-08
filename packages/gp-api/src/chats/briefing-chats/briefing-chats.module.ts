@@ -5,13 +5,11 @@
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { ChatsModule } from '@/chats/chats.module'
 import { ElectionsModule } from '@/elections/elections.module'
-import { AwsModule } from '@/vendors/aws/aws.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
 import { Module } from '@nestjs/common'
 import { BriefingAnnotationHandler } from './briefingAnnotation.handler'
 import { BriefingChatsController } from './controllers/briefing-chats.controller'
 import { BriefingChatsService } from './services/briefing-chats.service'
-import { BriefingArtifactCacheService } from './services/briefingArtifactCache.service'
 import { BriefingChatCreateService } from './services/briefingChatCreate.service'
 import { BriefingContextService } from './services/briefingContext.service'
 import { BriefingNotesService } from './services/briefingNotes.service'
@@ -20,7 +18,6 @@ import { DistrictResolverService } from './services/districtResolver.service'
 @Module({
   imports: [
     ChatsModule,
-    AwsModule,
     OrganizationsModule,
     ElectionsModule,
     PeopleQueryModule,
@@ -30,7 +27,6 @@ import { DistrictResolverService } from './services/districtResolver.service'
     BriefingChatsService,
     BriefingChatCreateService,
     BriefingContextService,
-    BriefingArtifactCacheService,
     BriefingNotesService,
     DistrictResolverService,
     {

@@ -8,10 +8,11 @@ import { DEFAULT_DIMENSIONS } from './grade'
 import {
   definePairwiseAgentEvalSuite,
   MAX_RECHECKS,
+  type PairwiseReply,
   type PairwiseVitest,
 } from './pairwise'
 import { forgetStop } from './stop'
-import type { Annotate } from './annotation'
+import { OUTPUT_EXCERPT_LIMIT, type Annotate } from './annotation'
 import type { SuiteVerdict } from './stats'
 
 const { generateObject, provision } = vi.hoisted(() => ({
@@ -197,7 +198,10 @@ describe('definePairwiseAgentEvalSuite', () => {
         expect(tests.map(({ id }) => id)).toEqual(['first', 'second'])
         await hooks.before?.()
         const annotate = vi.fn<Annotate>()
-        const context = { annotate } as unknown as TestContext
+        const context = {
+          annotate,
+          task: { meta: {} },
+        } as unknown as TestContext
         const results = await Promise.allSettled(
           tests.map(({ run }) => run(context)),
         )
@@ -294,7 +298,10 @@ describe('definePairwiseAgentEvalSuite', () => {
       )
       const { hooks, tests, meta } = collect(env)
       await hooks.before?.()
-      const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
+      const context = {
+        annotate: vi.fn<Annotate>(),
+        task: { meta: {} },
+      } as unknown as TestContext
       await Promise.allSettled(tests.map(({ run }) => run(context)))
       await hooks.after?.().catch(() => {})
       const notJudged = JSON.parse(String(meta.pairwiseNotJudged?.message))
@@ -343,7 +350,10 @@ describe('definePairwiseAgentEvalSuite', () => {
       const { hooks, tests, meta } = collect(env)
       await hooks.before?.()
       pushed = true
-      const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
+      const context = {
+        annotate: vi.fn<Annotate>(),
+        task: { meta: {} },
+      } as unknown as TestContext
       const [first] = tests
       await first?.run(context).catch(() => {})
       await hooks.after?.().catch(() => {})
@@ -362,8 +372,9 @@ type Winner = 'base' | 'candidate' | 'none'
 
 // Fake arms behind axios's fetch adapter, and a fake grader. `commit` answers
 // each arm's /v1/version, `failed` decides whether the nth agent run on that
-// host fails, and `winner` is the grader's reading for its nth call. Every
-// count is read after the passes, which run one after another for a case.
+// host fails, `artifact` is what a completed run on that host returns, and
+// `winner` is the grader's reading for its nth call. Every count is read after
+// the passes, which run one after another for a case.
 const fakeArms = ({
   commit = (host) => `${host}-sha`,
   failed = () => false,
@@ -438,7 +449,10 @@ const runSuite = async (
 ) => {
   const { hooks, tests, meta } = collect({ ...env, ...overrides }, cases)
   await hooks.before?.()
-  const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
+  const context = {
+    annotate: vi.fn<Annotate>(),
+    task: { meta: {} },
+  } as unknown as TestContext
   const results = await Promise.allSettled(tests.map(({ run }) => run(context)))
   const after = await hooks.after?.().then(
     () => undefined,
@@ -455,6 +469,59 @@ const runSuite = async (
 // Two grading calls per attempt, three attempts per pass: a single case's
 // first six calls are pass 1.
 const PASS_ONE_CALLS = 6
+
+describe('the replies', () => {
+  it("keeps every attempt's whole output from both arms, and why an arm had none", async () => {
+    const long = (host: string) =>
+      `${host}\n${'x'.repeat(OUTPUT_EXCERPT_LIMIT + 1)}`
+    const arms = fakeArms({
+      winner: () => 'none',
+      artifact: (_run, host) => long(host),
+      failed: (run, host) => run === 2 && host === 'candidate.invalid',
+    })
+    try {
+      const { hooks, tests } = collect(env, [{ id: 'first', input: {} }])
+      await hooks.before?.()
+      const annotate = vi.fn<Annotate>()
+      const context = {
+        annotate,
+        task: { meta: {} },
+      } as unknown as TestContext
+      // The failed run leaves a pair unjudged, which fails the case; its
+      // replies are kept all the same.
+      await expect(tests[0]!.run(context)).rejects.toThrow()
+      const { pairwiseReplies } = context.task.meta as {
+        pairwiseReplies: PairwiseReply[]
+      }
+      const replies = [...pairwiseReplies].sort(
+        (left, right) => left.attempt - right.attempt,
+      )
+      expect(replies.map(({ attempt }) => attempt)).toEqual([1, 2, 3])
+      for (const { base } of replies)
+        expect(base).toEqual({ output: long('base.invalid') })
+      // Which attempt dispatched the candidate's second run is the
+      // scheduler's call, so only the count is fixed.
+      const candidates = replies.map(({ candidate }) => candidate)
+      expect(
+        candidates.filter(({ output }) => output === long('candidate.invalid')),
+      ).toHaveLength(2)
+      expect(
+        candidates.filter(
+          ({ output, error }) => output === undefined && error !== undefined,
+        ),
+      ).toHaveLength(1)
+      // The annotation stays an excerpt; the meta is the whole reply.
+      const runs = annotate.mock.calls.filter(
+        ([, type]) => type === 'pairwise-run',
+      )
+      expect(runs).toHaveLength(6)
+      for (const [message] of runs)
+        expect(message).not.toContain('x'.repeat(OUTPUT_EXCERPT_LIMIT + 1))
+    } finally {
+      arms.restore()
+    }
+  })
+})
 
 describe('the re-check', () => {
   it('calls a regression that repeats on the same criterion WORSE, after 12 runs', async () => {
@@ -678,6 +745,38 @@ describe('unjudged pairs', () => {
   )
 })
 
+describe('a grading call that recovers on retry', () => {
+  it("judges the pair, so the suite is not CAN'T JUDGE", async () => {
+    const arms = fakeArms({
+      winner: (call) => {
+        // The provider's own header asks for no wait, so the test spends none.
+        if (call === 1)
+          throw new APICallError({
+            message: 'rate_limit_error',
+            url: 'https://provider.invalid',
+            requestBodyValues: {},
+            statusCode: 429,
+            responseHeaders: { 'retry-after-ms': '0' },
+          })
+        return 'none'
+      },
+    })
+    try {
+      const { after, meta, verdict } = await runSuite()
+      expect(after).toBeUndefined()
+      expect(generateObject).toHaveBeenCalledTimes(PASS_ONE_CALLS + 1)
+      expect(verdict).toMatchObject({
+        label: 'NO DIFFERENCE FOUND',
+        judged: 3,
+        notJudged: 0,
+      })
+      expect(JSON.parse(String(meta.pairwiseNotJudged?.message))).toEqual([])
+    } finally {
+      arms.restore()
+    }
+  })
+})
+
 // A grader whose every call fails the way a refused credential does: the AI
 // SDK's own error, with no provider message carried through.
 const refused = () =>
@@ -782,7 +881,8 @@ describe('a run that stops at a configuration failure', () => {
       expect(verdict.stopped).toMatchObject({
         side: 'suite',
         caseId: 'first',
-        reason: 'no pair could be judged for this case',
+        reason:
+          'no pair could be judged for this case (the base failed to answer, the candidate failed to answer)',
       })
       // No grading call: there was no pair to grade.
       expect(generateObject).not.toHaveBeenCalled()
@@ -825,6 +925,7 @@ describe('a run that stops at a configuration failure', () => {
         await expect(hooks.before?.()).rejects.toThrow("CAN'T JUDGE")
         const context = {
           annotate: vi.fn<Annotate>(),
+          task: { meta: {} },
         } as unknown as TestContext
         await Promise.allSettled(tests.map(({ run }) => run(context)))
         await hooks.after?.().catch(() => {})

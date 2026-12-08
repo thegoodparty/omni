@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-// The trending_issues manifest's input_schema, in gp-api's names, plus the
+// The original trending_issues input contract, in gp-api's names, plus the
 // run's date: the old runner's model read it from its environment, and the
 // 90-day rule needs it.
 export const TrendingIssuesInputSchema = z.object({
@@ -88,7 +88,7 @@ const IssueOutputSchema = z.strictObject({
   }),
 })
 
-// The manifest's output_schema without organization_slug and
+// The original output contract without organization_slug and
 // generated_for_run_id: gp-api knows both, so the model is not asked to echo
 // them (trendingIssuesArtifact adds them back).
 export const TrendingIssuesOutputSchema = z.strictObject({

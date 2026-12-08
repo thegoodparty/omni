@@ -20,12 +20,81 @@ Postgres schema, migrations, and the Prisma client surface. Schema is split per-
 - **Pending-migration check** runs on every `npm run start:dev` via `scripts/check-pending-migrations.ts`. If you see the yellow warning banner, run `migrate:dev` before continuing.
 - **`prisma-json-types-generator`** turns `Json` columns into typed fields if you have a matching `<model>.jsonTypes.d.ts` and a `///` comment annotation in the `.prisma` file (e.g. `/// [CampaignData]`). The generator is run as part of `npm run generate`.
 
+## Legacy run compatibility
+
+The historical backfills preserved tracker coverage, research outcomes, agenda
+publication, and briefing and ordinance run timestamps on product rows. The
+opposition backfill recovered roster counts from current or archived inputs and
+matched generated opponents against valid artifacts. Ambiguous rows stayed
+unmarked.
+
+The schema still enforces run ownership and protects manual opponents. Current
+writers set generated provenance explicitly. Intentional manual deletes use
+`app.allow_manual_opponent_delete`; writers using `app.compat_dispatch`
+must enforce their own dispatch, persistence, or reset checks. Set either
+transaction-locally. Neither bypasses the outcome triggers or the Pro and
+Peerly compliance gates. FK cascades can still remove protected rows.
+
+Agenda publication retains its evidence if a run FK is cleared. The publication
+check uses the submission ID when present; a new submission or replacement run
+can clear publication, but a stale archive link cannot override a current
+publication.
+
+Before a later migration drops `experiment_run`, remove or narrow the runtime
+compatibility guards, ownership triggers, and run lookup helpers that read it. Drop
+`ordinance_code_record_source_run_created_at` on `ordinance_code_record`, then
+`set_ordinance_source_run_created_at()`; it keeps legacy ordinance writers
+compatible and retains the stamp when the run FK is cleared.
+
+The two fixtures run in gp-api CI's `Checks` job, in the `Check runtime
+compatibility guards` step: it reuses the `cdc_guard` database that step's
+`prisma migrate deploy` fills, runs both files, then fails if any fixture row
+survived. `psql` runs with `ON_ERROR_STOP=1`, and an `ASSERT` failure exits
+non-zero, so the job fails. Both files end in `ROLLBACK`, so a run leaves the
+database untouched. To run them by hand against a disposable migrated database:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 \
+  -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql \
+  -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql
+```
+
+Each file opens its own transaction and ends in `ROLLBACK`.
+
+Migration `20261206190400_runtime_compatibility_guard_repair` reasserts the
+compatibility columns and guard functions idempotently.
+
+## Legacy run preservation
+
+The strict deploy runner builds the snapshot only after the exact serving image
+has its own strict cutover marker. A release that runs the initial PMF cutover
+can deploy the schema but defers the snapshot until a later run sees that image
+serving. The marker `2026-12-07-legacy-run-preservation` is written in the same
+transaction as the archive and product evidence. The one-time check refuses
+active or parked PMF rows; a retry after a successful snapshot is a no-op.
+
+`staff_agent_history.archived_run` keeps the original IDs, parameters, status,
+metadata and S3 pointers. It is outside Prisma's public schema and the public
+Lakeflow publication, denied to both Databricks roles, and follows organization
+deletion. The archive does not own agent work. Existing staff permissions and
+S3 reads stay as they are. `legacy-run-preservation.test.sql` in gp-api CI
+checks row fidelity, permissions, product projections and organization cascade.
+
+The staff list, detail, artifact and transcript lookups and 10DLC reports now
+read the private archive alongside native runs. Product gates use only the
+bounded projections. Verify the marker and archive/source parity in each
+environment before switching readers. After the reader deploy serves in dev
+and prod, verify those surfaces under existing staff scopes and confirm
+external reporting readers before removing the remaining SQL dependencies,
+source table and enum in a new migration. Leave the retained S3 buckets in
+place.
+
 ## Gotchas
 
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.
 - **Drop a column or table one deploy after the code stops using it.** `prisma migrate deploy` runs when each new task boots (`packages/gp-api/deploy/docker-entrypoint.sh`), and prod keeps the previous deploy's tasks serving until the new ones are healthy, then drains them for 120s (`deploymentMinimumHealthyPercent` and `deregistrationDelay` in `packages/gp-api/deploy/components/service.ts`). So for minutes the old code runs against the new schema. Prisma names every mapped column in its SELECT and in a `create`'s or `update`'s RETURNING, so an old task fails on a dropped column even when nothing reads its value and the table is empty. Ship it in two PRs: first remove every use from the code and the Prisma model with no migration, then, once that is live in prod, the drop migration. The same holds for a rename and for a new NOT NULL column without a default. #3891 and #3893 are the worked example.
-- **The additive mirror is its own release too.** A new nullable column and a `DROP NOT NULL` are invisible to the old release, but the *reader* that depends on them is not: the old release is what serves during the drain, so if it only understands the old shape (a NOT NULL pointer pair, one engine's provenance column) a row the new code writes is one it cannot read. Land the additive schema and the two-shape readers in a compatibility release that changes no behavior, then the writer and its switch
-  ([`../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+- **The additive mirror is its own release too.** A new nullable column and a `DROP NOT NULL` are invisible to the old release, but the _reader_ that depends on them is not: the old release is what serves during the drain, so if it only understands the old shape (a required pointer pair, a prior provenance column) it may be unable to read what new writers persist. Land additive schema and readers that accept both shapes before changing the writer
+  ([deploy-order decision](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
 - **Secrets stay out of Databricks.** The `databricks_federation` role reads every table in `public`, including future ones, except `user.password`, `user.password_reset_token`, `peerly_phone_list.token` and `outreach_email_sender.pending_forward_token_hash`. Those three tables have column-level grants instead, so a new column on either is unreadable until a migration runs `GRANT SELECT (<column>) ON <table> TO databricks_federation`. A migration that adds a secret column (token, hash, key) to any other table must revoke that table, grant its other columns, and add the column to the federation check in `scripts/check-databricks-lakeflow.sql`, which fails CI while the role can read a listed secret column. See `deploy/databricks/federation/README.md`. The `databricks_lakeflow` role (CDC to Databricks) reads every column of `public` on purpose, and the pipeline's `exclude_columns` in gp-terraform-dataplatform is what keeps secrets out of `raw`. A migration that adds a secret column must add it to that `exclude_columns` local and run a full refresh of the table in the same update; `scripts/check-databricks-lakeflow.sql` fails CI on a new column whose name looks like a secret until someone decides. Every table in `public` also needs a primary key; see `deploy/AGENTS.md`, "Postgres objects".
 - **`map:` and snake_case** — DB columns are `snake_case`, Prisma fields are `camelCase`, joined by `@map()`. Match the existing style on adjacent fields when adding columns.
 - **`Json` columns are an anti-pattern** for known-shape data (Rule 25). Several legacy models (`Campaign.data`, `Campaign.details`) use them — don't replicate that for new models. Prefer proper columns or relations.

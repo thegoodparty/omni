@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { PrismaClient, ExperimentRunStatus } from '../src/generated/prisma'
+import { PrismaClient, AgentRunStatus } from '../src/generated/prisma'
 import { createClerkClient } from '@clerk/backend'
 import { isInactiveUser } from '../src/shared/util/userActivity.util'
 
@@ -211,15 +211,10 @@ async function main() {
     // then double-counted (in both dbRunning and the delta term), keeping the
     // estimate on the overcount side. Snapshotting after would drop them.
     const dispatchedBeforeQuery = dispatched
-    dbRunning = await prisma.experimentRun.count({
+    dbRunning = await prisma.agentRun.count({
       where: {
-        experimentType: 'meeting_briefing',
-        status: {
-          in: [
-            ExperimentRunStatus.RUNNING,
-            ExperimentRunStatus.AWAITING_RESUME,
-          ],
-        },
+        agentName: 'meeting_briefing',
+        status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
       },
     })
     dispatchedAtCheck = dispatchedBeforeQuery

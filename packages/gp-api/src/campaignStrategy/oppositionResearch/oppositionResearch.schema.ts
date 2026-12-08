@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-// The opposition_research manifest's input_schema in gp-api's names, plus the
-// run's organization. The judge's suite writes the manifest's snake_case input
+// The original opposition_research input contract in gp-api's names, plus the
+// run's organization. The judge's suite writes the legacy snake_case input
 // and the run route converts the keys, so the two engines take the same fields
 // (src/agents/AGENTS.md § The judge's run routes).
 const CandidateSchema = z.object({
@@ -52,7 +52,7 @@ export const OppositionResearchInputSchema = z.object({
   userEmail: z.string(),
   userFirstName: z.string().nullable().optional(),
   userLastName: z.string().nullable().optional(),
-  // Looser than the manifest's minLength, which the params builder violates:
+  // Looser than the legacy minLength, which the params builder violates:
   // getUserFullName returns '' for a user with no first name and no name.
   userFullName: z.string(),
   userPartyAffiliation: z.string().nullable().optional(),
@@ -71,7 +71,7 @@ export type OppositionResearchInput = z.infer<
   typeof OppositionResearchInputSchema
 >
 
-// The manifest's output_schema, unchanged: the campaign-plan Opposition
+// The original output contract, unchanged: the campaign-plan Opposition
 // Research section is rendered from this shape and the persister reads it, so
 // a gp-api run publishes the same artifact the PMF Engine does.
 export const OppositionResearchOutputSchema = z.strictObject({

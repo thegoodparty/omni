@@ -11,7 +11,7 @@ import {
 } from './campaignTrackerTasks.schema'
 import { listCampaignTrackerTasks } from './listCampaignTrackerTasks.tool'
 
-// The campaign_tracker_tasks experiment on gp-api's own agents. The manifest's
+// The campaign_tracker_tasks agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off, and it declares no scope, so there is no
 // warehouse tool: a task comes from the menu in the prompt and an event from a
 // page this run read.

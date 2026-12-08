@@ -4,6 +4,7 @@ import {
   Injectable,
   Optional,
 } from '@nestjs/common'
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { PinoLogger } from 'nestjs-pino'
 import { format, formatISO } from 'date-fns'
 import {
@@ -633,11 +634,8 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
       Object.assign(tools, panelTools)
     }
 
-    // Web search runs through Anthropic's native tool (the scope is
-    // Claude-only) so queries stay within the enterprise agreement. Gated on
-    // the key here so the prompt never advertises an unregistered tool.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
     }
 
     if (this.peopleData && ctx.peopleScope) {

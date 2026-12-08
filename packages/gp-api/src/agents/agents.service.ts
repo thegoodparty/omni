@@ -13,6 +13,7 @@ import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
 import { type AgentModel, AgentModels } from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { withAgentRunSpan } from './agentRunSpans'
 import { AGENTS } from './agents.registry'
 import { FINISH_INSTRUCTIONS, runAgentLoop, RunStoppedError } from './aiSdkLoop'
@@ -28,7 +29,7 @@ export type AgentRunJobData = { runId: string }
 // The step budget of one run, across every attempt.
 const MAX_STEPS_PER_RUN = 120
 const MAX_NUDGES_PER_ATTEMPT = 5
-// As AgentExperimentResultService truncates the PMF Engine's errors.
+// Keep a persisted failure within the error column's limit.
 const MAX_ERROR_LENGTH = 1000
 const TERMINAL: AgentRunStatus[] = [
   AgentRunStatus.completed,
@@ -129,7 +130,11 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         },
       })
       const input = definition.input.parse(run.input)
-      await definition.validateRun?.(input, context)
+      const validation = { ...context, runId: run.id }
+      await definition.validateRun?.(input, {
+        ...validation,
+        phase: run.artifact === null ? 'before' : 'after',
+      })
       const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
@@ -158,7 +163,10 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                     abortSignal: timedOut.signal,
                   },
                 )
-                await definition.validateRun?.(input, context)
+                await definition.validateRun?.(input, {
+                  ...validation,
+                  phase: 'after',
+                })
                 timedOut.signal.throwIfAborted()
                 // Inside the span and before onArtifact, so a task that dies
                 // in between finds it here and does not redo the loop.
@@ -183,13 +191,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
             },
           })
           if (claim.count === 0) return
-          await this.createRun(tx, {
+          const continuationId = await this.createRun(tx, {
             name: run.agentName,
             organizationSlug: run.organizationSlug,
             input: nextInput,
             manifest,
             startAfter: completion.startAfter,
           })
+          await definition.onContinuation?.(run.id, continuationId, tx)
         })
         return
       }
@@ -229,11 +238,13 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
     },
   ): Promise<string> {
     const input = toJson(args.input)
+    await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
     const { id } = await tx.agentRun.create({
       data: {
         agentName: args.name,
         organizationSlug: args.organizationSlug,
         status: AgentRunStatus.queued,
+        dispatchGeneration: 'compat',
         manifest: toJson(args.manifest),
         shapeHash: manifestShapeHash(args.manifest),
         input,
@@ -244,7 +255,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       select: { id: true },
     })
     await this.jobs.send(
-      'agentRun',
+      AGENT_RUN_QUEUE,
       { runId: id },
       {
         tx,

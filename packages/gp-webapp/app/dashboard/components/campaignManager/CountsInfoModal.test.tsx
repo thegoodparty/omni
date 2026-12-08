@@ -27,7 +27,7 @@ vi.mock('@shared/organization-picker', () => ({
 
 const statsResponse = {
   districtId: 'd1',
-  computedAt: '2026-06-11T00:00:00Z',
+  updatedAt: '2026-06-11T00:00:00Z',
   totalConstituents: 68231,
   totalConstituentsWithCellPhone: 40000,
   districtPopulation: null,

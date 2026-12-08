@@ -9,7 +9,7 @@ import {
 } from './opportunitiesAndChallenges.schema'
 
 // The opportunities_and_challenges experiment on gp-api's own agents: the
-// campaign plan's Opportunities and Challenges section. The manifest's model is
+// campaign plan's Opportunities and Challenges section. The original model is
 // "sonnet" with thinking off, and it declares no scope, so there is no warehouse
 // tool: every bullet cites either the race numbers in the input or a page this
 // run fetched.
