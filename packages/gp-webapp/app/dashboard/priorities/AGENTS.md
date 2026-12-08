@@ -73,9 +73,10 @@ it is, what to do next, and where it has got to.
 official has neither prioritized nor dismissed. **Dismiss** takes one click
 and stamps `dismissedAt` on the issue (`POST /v1/community-issues/:id/dismiss`),
 so the next issue moves up. Officials asked for it because the lane kept
-offering issues they had already tackled or had decided were not theirs. A
-dismissed issue stays on the Community Issues pages: dismissing is about this
-lane, not about whether the issue is real.
+offering issues they had already tackled or had decided were not theirs. The
+same dismissal hides the issue on the Community Issues pages, which carry
+their own Dismiss on the issue detail page. It fires
+`Community Issues - Issue Dismissed` with `source: priorities`.
 
 ## Analytics
 
@@ -84,9 +85,8 @@ Everything fires under `Priorities -`. The browser fires what only it sees:
 opened on, whether the thread is new, its `entry` and the read it opened
 with: `readStatus` waiting or good, `groupsHeard` of `groupsTotal`),
 `Get Answers Clicked` (`source` strip, rail or results_page, only when the
-turn is actually queued, with `readStatus` and `groupsShort`),
-`Community Issue Dismissed` (`communityIssueId`, `rank`) and `Outreach
-Proposed` (each proposal card the agent draws live: `round` one or
+turn is actually queued, with `readStatus` and `groupsShort`) and
+`Outreach Proposed` (each proposal card the agent draws live: `round` one or
 follow_up, `sampleSize`, `targetGroup` main, contrast, unreached_areas or
 everyone, `channel` text, door or call; never a report back or a social
 post). What the official types or picks in a

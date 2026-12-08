@@ -149,8 +149,8 @@ describe('PrioritiesHub', () => {
     expect(dismissCommunityIssue).toHaveBeenCalledWith('i1')
     expect(screen.getByText('Issue i5')).toBeInTheDocument()
     expect(trackEvent).toHaveBeenCalledWith(
-      EVENTS.Priorities.CommunityIssueDismissed,
-      { communityIssueId: 'i1', rank: 1 },
+      EVENTS.CommunityIssues.IssueDismissed,
+      { communityIssueId: 'i1', rank: 1, source: 'priorities' },
     )
   })
 

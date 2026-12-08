@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import { router } from 'helpers/test-utils/router-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import IssueDetail from './IssueDetail'
 import type {
@@ -82,5 +84,46 @@ describe('IssueDetail actions', () => {
       EVENTS.CommunityIssues.RunPollClicked,
       { issueId: 'issue-1' },
     )
+  })
+
+  it('dismisses the issue and goes back to the list', async () => {
+    const dismiss = vi.fn(() => ({ status: 200 as const, data: undefined }))
+    api.mock('POST /v1/community-issues/:id/dismiss', dismiss)
+    render(<IssueDetail issue={makeFeedDetail()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(router.push).toHaveBeenCalledWith('/dashboard/community-issues')
+    expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
+      EVENTS.CommunityIssues.IssueDismissed,
+      { communityIssueId: 'issue-1', rank: 1, source: 'issue_detail' },
+    )
+  })
+
+  it('stays put and says so when dismissing fails', async () => {
+    api.mock('POST /v1/community-issues/:id/dismiss', {
+      status: 500,
+      data: undefined,
+    })
+    render(<IssueDetail issue={makeFeedDetail()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    expect(
+      await screen.findByText(
+        'Could not dismiss this issue. Please try again.',
+      ),
+    ).toBeInTheDocument()
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('marks a dismissed issue and offers no second dismiss', () => {
+    render(<IssueDetail issue={makeFeedDetail({ dismissed: true })} />)
+
+    expect(screen.getByText('Dismissed')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Dismiss' }),
+    ).not.toBeInTheDocument()
   })
 })

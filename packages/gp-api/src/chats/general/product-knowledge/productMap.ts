@@ -435,6 +435,7 @@ const SERVE_AREAS: ProductArea[] = [
     inside: [
       'View all issues and View all open the full lists',
       'An issue’s detail page shows its category, rank, sources, and the briefings it touches',
+      'Dismiss on an issue’s detail page takes it off these lists and Priorities for good, for an issue already handled or not yours',
     ],
   },
   {
@@ -446,7 +447,7 @@ const SERVE_AREAS: ProductArea[] = [
     inside: [
       'Add a priority writes down what you want to get done and why it matters, then opens that priority’s conversation',
       'An issue from Community Issues can be pulled in as a priority with Make this a priority here, or Add to my priorities on the issue. Either one opens that priority’s conversation',
-      'Dismiss on an issue under What your community is raising takes it off this page for good, so the next issue moves up. It stays in Community Issues',
+      'Dismiss on an issue under What your community is raising takes it off this page and Community Issues for good, so the next issue moves up',
       'Issues picked during sign-up, from the campaign or the community, start here as priorities. The sign-up step that asks for them is being rolled out account by account',
       'Each row shows the step it is on and the next thing to do about it',
       'Opening a priority works it forward one step at a time',

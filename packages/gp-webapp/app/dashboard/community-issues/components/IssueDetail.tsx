@@ -16,6 +16,7 @@ import type {
 import { SectionSourcePills, SourcesCollapsible } from '@shared/citations'
 import type { SourceInput } from '@shared/briefings/displaySource'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { clientRequest } from 'gpApi/typed-request'
 import { useServePrioritiesFlag } from '@shared/experiments/servePrioritiesFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { priorityVariant } from './IssueCard'
@@ -78,6 +79,8 @@ const NextStepCard = ({
 const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
   const contentRef = useRef<HTMLDivElement>(null)
   const [prioritized, setPrioritized] = useState(issue.prioritized)
+  const [dismissing, setDismissing] = useState(false)
+  const [dismissError, setDismissError] = useState<string | null>(null)
   const router = useRouter()
   const { enabled: prioritiesEnabled } = useServePrioritiesFlag(false)
   const { enabled: selfServePollsEnabled } = useServeSelfServePollsFlag(false)
@@ -86,6 +89,25 @@ const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
     if (devPreview) return
     trackEvent(EVENTS.CommunityIssues.IssueDetailViewed, { issueId: issue.id })
   }, [issue.id, devPreview])
+
+  const dismiss = async (): Promise<void> => {
+    setDismissing(true)
+    setDismissError(null)
+    const res = await clientRequest('POST /v1/community-issues/:id/dismiss', {
+      id: issue.id,
+    }).catch(() => null)
+    setDismissing(false)
+    if (!res?.ok) {
+      setDismissError('Could not dismiss this issue. Please try again.')
+      return
+    }
+    trackEvent(EVENTS.CommunityIssues.IssueDismissed, {
+      communityIssueId: issue.id,
+      rank: issue.rank,
+      source: 'issue_detail',
+    })
+    router.push('/dashboard/community-issues')
+  }
 
   const detail = issue.detail
   const severity = priorityVariant(issue.priority)
@@ -126,17 +148,33 @@ const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
                 Added
               </Button>
             ) : (
-              <PrioritizeButton
-                issueId={issue.id}
-                onPrioritized={(priority) => {
-                  setPrioritized(true)
-                  // Flag-off, the priorities segment redirects away, so the
-                  // issue just reads as added.
-                  if (prioritiesEnabled) {
-                    router.push(`/dashboard/priorities/${priority.id}`)
-                  }
-                }}
-              />
+              <div className="flex shrink-0 items-start gap-2">
+                {issue.dismissed ? null : (
+                  <div className="flex flex-col items-end gap-1">
+                    <Button
+                      variant="ghost"
+                      onClick={() => void dismiss()}
+                      loading={dismissing}
+                    >
+                      Dismiss
+                    </Button>
+                    {dismissError ? (
+                      <p className="text-xs text-destructive">{dismissError}</p>
+                    ) : null}
+                  </div>
+                )}
+                <PrioritizeButton
+                  issueId={issue.id}
+                  onPrioritized={(priority) => {
+                    setPrioritized(true)
+                    // Flag-off, the priorities segment redirects away, so the
+                    // issue just reads as added.
+                    if (prioritiesEnabled) {
+                      router.push(`/dashboard/priorities/${priority.id}`)
+                    }
+                  }}
+                />
+              </div>
             )
           ) : null}
         </div>
@@ -160,6 +198,8 @@ const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
                   >
                     Archived
                   </Badge>
+                ) : issue.dismissed ? (
+                  <Badge variant="outline">Dismissed</Badge>
                 ) : null}
                 <Badge className={severity.className}>{severity.label}</Badge>
               </div>

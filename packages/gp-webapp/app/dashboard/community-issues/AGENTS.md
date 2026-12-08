@@ -26,6 +26,20 @@ elected-official (Serve) users; access is gated by `serveAccess()`.
 | `StaffDispatchButtons`          | Staff-only (`@goodparty.org` email) buttons on the list page that manually dispatch the two agent jobs for the caller's own org via `POST /v1/community-issues/self-dispatch`. Renders `null` for everyone else. The endpoint re-checks the email server-side. |
 | `CommunityIssuesDispatchBanner` | Non-blocking landing catch-up: calls `POST /v1/community-issues/dispatch-if-needed` on mount and polls `GET /v1/community-issues` (both lists) while either `refresh.status === 'running'`, then clears.                                                       |
 
+## Dismissed issues
+
+An official can dismiss an issue they have already tackled or that is not
+theirs: **Dismiss** on the detail page (beside Add to my priorities) or on the
+Priorities page's seed lane, both through
+`POST /v1/community-issues/:id/dismiss`. The list read still returns dismissed
+issues with `dismissed: true`, so every list here filters them out itself
+(`IssueFeedList`, `all/page.tsx`, `trending/page.tsx`), and the top lists
+renumber their ranks so a dismissal leaves no gap. The list rows are whole-card
+links, which is why the button lives on the detail page and not on each row.
+Opened by direct link, a dismissed issue reads **Dismissed** and offers no
+second dismiss. Dismissing fires `Community Issues - Issue Dismissed`
+(`communityIssueId`, `rank`, `source: issue_detail | priorities`).
+
 ## Citation reuse
 
 `IssueDetail` reuses `app/shared/citations/` (`SectionSourcePills`, `SourcesCollapsible`)

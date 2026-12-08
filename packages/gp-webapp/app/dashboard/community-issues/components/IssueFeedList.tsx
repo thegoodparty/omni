@@ -100,9 +100,12 @@ const TrendingCard = ({ feed }: { feed: CommunityIssueListResponse }) => {
 }
 
 const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
+  // Dismissed issues are already gone, so renumber to keep the ranks
+  // unbroken.
   const issues = [...feed.issues]
     .filter((i) => i.rank !== null)
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
+    .map((issue, index) => ({ ...issue, rank: index + 1 }))
 
   return (
     <section className="flex flex-col gap-3">
@@ -134,11 +137,21 @@ const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
   )
 }
 
+const withoutDismissed = (
+  feed: CommunityIssueListResponse,
+): CommunityIssueListResponse => ({
+  ...feed,
+  issues: feed.issues.filter((issue) => !issue.dismissed),
+})
+
 const IssueFeedList = ({
-  topCommunity,
-  trending,
+  topCommunity: topFeed,
+  trending: trendingFeed,
   devPreview,
 }: Props): React.JSX.Element => {
+  const topCommunity = withoutDismissed(topFeed)
+  const trending = withoutDismissed(trendingFeed)
+
   useEffect(() => {
     if (devPreview) return
     trackEvent(EVENTS.CommunityIssues.ListViewed, {

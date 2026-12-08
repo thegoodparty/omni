@@ -87,4 +87,34 @@ describe('IssueFeedList', () => {
     const skeletons = document.querySelectorAll('[data-slot="skeleton"]')
     expect(skeletons.length).toBeGreaterThan(0)
   })
+
+  it('leaves out dismissed issues and keeps the ranks unbroken', () => {
+    const topCommunity = {
+      issues: [
+        makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 }),
+        makeCard({ id: 'tc-2', title: 'Not mine', rank: 2, dismissed: true }),
+        makeCard({ id: 'tc-3', title: 'Third Issue', rank: 3 }),
+      ],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    const trending = {
+      issues: [
+        makeCard({
+          id: 'tr-1',
+          title: 'Old news',
+          list: 'trending',
+          dismissed: true,
+        }),
+      ],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+
+    render(<IssueFeedList topCommunity={topCommunity} trending={trending} />)
+
+    expect(screen.queryByText('Not mine')).not.toBeInTheDocument()
+    expect(screen.queryByText('Old news')).not.toBeInTheDocument()
+    expect(screen.getByText('No trending issues yet.')).toBeInTheDocument()
+    const rankBadges = screen.getAllByText(/^\d+$/)
+    expect(rankBadges.map((b) => b.textContent)).toEqual(['1', '2'])
+  })
 })

@@ -169,9 +169,10 @@ const PrioritiesHub = ({
     try {
       await dismissCommunityIssue(issue.id)
       setDismissedIds((prev) => [...prev, issue.id])
-      trackEvent(EVENTS.Priorities.CommunityIssueDismissed, {
+      trackEvent(EVENTS.CommunityIssues.IssueDismissed, {
         communityIssueId: issue.id,
         rank: issue.rank,
+        source: 'priorities',
       })
     } catch {
       setError('Could not dismiss that issue. Please try again.')

@@ -1,0 +1,4 @@
+event: Community Issues - List Viewed
+intent: changed
+reason: topCount and trendingCount now leave out issues the official dismissed, since the page no longer shows them. Follows from the request to let officials dismiss issues on Community Issues.
+date: '2026-12-08'

@@ -893,6 +893,9 @@ export const EVENTS = {
     PrioritizeClicked: 'Community Issues - Prioritize Clicked',
     AskAIStarted: 'Community Issues - Ask AI Started',
     RunPollClicked: 'Community Issues - Run Poll Clicked',
+    // An issue the official took off their lists: { communityIssueId, rank,
+    // source: priorities | issue_detail }.
+    IssueDismissed: 'Community Issues - Issue Dismissed',
   },
   // Serve Priorities. Creates, archives, and step and check moves are server
   // truth and fire from gp-api under the same `Priorities -` prefix.
@@ -910,9 +913,6 @@ export const EVENTS = {
     // A proposal card the agent drew on a priority: { round: one |
     // follow_up, sampleSize, targetGroup, channel: text | door | call }.
     OutreachProposed: 'Priorities - Outreach Proposed',
-    // A community issue taken out of the seed lane: { communityIssueId,
-    // rank }.
-    CommunityIssueDismissed: 'Priorities - Community Issue Dismissed',
   },
   Ordinances: {
     ClarifyViewed: 'Ordinances - Clarify Viewed',
