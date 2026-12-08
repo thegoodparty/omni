@@ -138,11 +138,22 @@ empties one of those bucket-owning roots will not be stopped here, and gp-api
 will not fail at deploy time either: it will keep running against a name that no
 longer exists, which is the 2026-11-12 shape again.
 
-What keeps that safe today is only that those three buckets are `prevent_destroy`
-guarded against replacement and that retiring them is a deliberate PR. Anyone
-tearing one down has to read this paragraph, which is not a mechanism. If it
-needs to be one, the check should read the bucket names gp-api's Pulumi config
-declares.
+**What actually stops it today: nothing in the release train, and very little in
+AWS either.** None of the three buckets sets `force_destroy` (checked), so
+terraform's delete of a bucket that still holds objects fails at the AWS call —
+`BucketNotEmpty` at apply time, after the release has already gone red. That is a
+failure, not a guard, and it does not protect a bucket that happens to be empty.
+
+**And emptying a root does not trip `prevent_destroy` at all** — that block stops
+a replacement, not a removal, as tested and recorded above.
+
+The honest position is that this is a prose guarantee, and the 2026-11-12
+post-mortem is what a prose guarantee looks like once it fails. It is listed here
+rather than fixed because the fix is a cross-service check that reads gp-api's
+Pulumi config for bucket names gp-ai owns, and building one inside a PR about
+deletes is how the last nine review rounds went. If a gp-ai bucket teardown ever
+matters, that check is the work: it belongs in its own PR, with its own tests, and
+it should name the three buckets above rather than discovering them.
 
 ## Context
 

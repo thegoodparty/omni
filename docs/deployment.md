@@ -347,12 +347,17 @@ TypeScript ones:
   then fails `shared-infra`'s plan on the missing attribute, blocking every later
   prod gp-ai release. Remove the consumer's use, merge, then empty the producer —
   keeping its `backend "s3"` block, or there is no state to diff and the
-  resources are orphaned instead of deleted. **The order is enforced, not just
-  documented:** `ci-check-consumed-root.sh` refuses a plan that removes an output
+  resources are orphaned instead of deleted. **For Terraform readers, one case is
+  enforced:** `ci-check-consumed-root.sh` refuses a plan that removes an output
   another root still names in its `main.tf`. It keys on outputs, so deleting an
   SNS subscription or replacing a task definition in a consumed root still works.
-  It reads config only: if the consumer's read and the producer's emptying land in
-  the same release, nothing catches it, so that ordering is still on the reviewer.
+  Everything else here is on the reviewer, and the list is short enough to check:
+  the same-release case; `autopilot-bot` running in the same batch as its
+  producer; and readers outside Terraform entirely — gp-api hardcodes the
+  `case-scout-<env>`, `serve-analyze-data-<env>` and DDHQ matcher bucket names in
+  `packages/gp-api/deploy/index.ts` and runs in a parallel job, so emptying any of
+  those three roots is caught by nothing and will not fail gp-api's deploy
+  either.
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
   release train's apply log, next to the apply that made it. What makes that
