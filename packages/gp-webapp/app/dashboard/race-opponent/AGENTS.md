@@ -58,7 +58,7 @@ party and incumbency only, never research. Its states:
   Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
   dashed card, "Upgrade"). No Export brief.
 - **Empty** (nobody else filed, no filing data, or no race match): `EmptyState`
-  ("No one else has filed for this seat yet", "Join Pro to research"), then a
+  ("No one else has filed for this seat yet", "Unlock with Pro"), then a
   "What you get with Pro" list. No Ways to stand out: it compares you to
   opponents, and there are none yet.
 - **Failed**: a destructive `Alert`, "We couldn't load who filed for this seat",

@@ -187,7 +187,7 @@ const FieldEmpty = ({
       message="Join Pro to research everyone who files and add the candidates you expect."
       action={
         <Button size="small" onClick={onResearch}>
-          Join Pro to research
+          Unlock with Pro
         </Button>
       }
     />

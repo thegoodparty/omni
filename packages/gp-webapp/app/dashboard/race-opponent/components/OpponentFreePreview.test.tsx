@@ -156,11 +156,7 @@ describe('<OpponentFreePreview>', () => {
       THREE,
     ],
     ['Upgrade', 'Join Pro to see ways to stand out', THREE],
-    [
-      'Join Pro to research',
-      'Join Pro to research your race',
-      { candidates: [] },
-    ],
+    ['Unlock with Pro', 'Join Pro to research your race', { candidates: [] }],
   ])(
     'opens the opponent gate from %s, titled %s',
     async (button, title, data) => {
