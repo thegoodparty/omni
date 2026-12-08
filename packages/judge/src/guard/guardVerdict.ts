@@ -1,6 +1,7 @@
 import type { ArmsSeen } from '../armVersion'
 import type { BaseChange } from './baseDrift'
 import {
+  failsCheck,
   mapGuardOutcome,
   worstOutcome,
   type GuardCheckResult,
@@ -35,6 +36,9 @@ const LABEL_TO_OUTCOME: Readonly<Record<string, GuardOutcome>> = {
 
 export interface GuardVerdict extends GuardCheckResult {
   readonly outcome: GuardOutcome
+  // Suites whose own outcome fails the check. Read per suite, not from the
+  // headline, so a crash or a slow preview elsewhere cannot hide a WORSE.
+  readonly worseSuites: readonly string[]
 }
 
 // A commit comes from the candidate's own /v1/version, which the PR controls,
@@ -100,20 +104,8 @@ export const resolveGuardVerdict = (
   previewReady = true,
   baseChanges: ReadonlyMap<string, BaseChange> = new Map(),
 ): GuardVerdict => {
-  if (!previewReady) {
-    return {
-      outcome: 'preview not ready',
-      ...mapGuardOutcome('preview not ready'),
-    }
-  }
-  if (requested.length === 0) {
-    return { outcome: 'no_suite_reached', note: 'No suite ran.' }
-  }
-  if (rows === undefined || rows.length === 0) {
-    return { outcome: 'judge crashed', ...mapGuardOutcome('judge crashed') }
-  }
   const perSuite = requested.map((suite) => {
-    const row = rows.find((r) => r.suite === suite)
+    const row = rows?.find((r) => r.suite === suite)
     const change = baseChanges.get(suite)
     const read = (row && LABEL_TO_OUTCOME[row.label]) ?? 'judge crashed'
     const outcome: GuardOutcome =
@@ -146,8 +138,34 @@ export const resolveGuardVerdict = (
   // A stop is about the invocation, not the suite: a suite that finished WORSE
   // while another one could not judge still leaves the region the stopped suite
   // never reached uncompared, so the headline is CAN'T JUDGE rather than the
-  // regression it happened to find first.
-  const outcome = perSuite.some((s) => s.stopped)
+  // regression it happened to find first, and the check stays green.
+  const stopped = perSuite.some((s) => s.stopped)
+  const worseSuites = stopped
+    ? []
+    : perSuite.filter((s) => failsCheck(s.outcome)).map((s) => s.suite)
+  const failsNote =
+    worseSuites.length > 0
+      ? ` This check fails because ${worseSuites.map((s) => `\`${s}\``).join(', ')} ${worseSuites.length === 1 ? 'was' : 'were'} WORSE.`
+      : ''
+  if (!previewReady) {
+    const mapped = mapGuardOutcome('preview not ready')
+    return {
+      outcome: 'preview not ready',
+      worseSuites,
+      note: `${mapped.note}${failsNote}`,
+    }
+  }
+  if (requested.length === 0) {
+    return { outcome: 'no_suite_reached', worseSuites, note: 'No suite ran.' }
+  }
+  if (rows === undefined || rows.length === 0) {
+    return {
+      outcome: 'judge crashed',
+      worseSuites,
+      ...mapGuardOutcome('judge crashed'),
+    }
+  }
+  const outcome = stopped
     ? "CAN'T JUDGE"
     : worstOutcome(perSuite.map((s) => s.outcome))
   const mapped = mapGuardOutcome(outcome)
@@ -165,6 +183,7 @@ export const resolveGuardVerdict = (
   const headline = why.length ? `${mapped.note} ${sentence(why)}` : mapped.note
   return {
     outcome,
-    note: `${headline}\n\n${perSuite.map((s) => s.line).join('\n')}`,
+    worseSuites,
+    note: `${headline}${outcome === 'WORSE' ? '' : failsNote}\n\n${perSuite.map((s) => s.line).join('\n')}`,
   }
 }

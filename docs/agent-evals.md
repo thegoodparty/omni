@@ -44,7 +44,7 @@ Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls
 
 The grader cannot verify that a cited source is real. Use `handledWhen` for grounding rules the grader can check against the material it sees. Use independent verification when you need to establish that a source exists.
 
-The judge compares blinded outputs in both orders for each of three attempts per case. Both orders must identify the same criterion and direction, and the change must recur in at least two attempts on the same case. Write grading dimensions that describe observable behavior, not preferences about wording or length. A confirmed regression on one case makes the suite **WORSE** even if other cases improve. See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
+The judge compares blinded outputs in both orders for each of three attempts per case. Both orders must identify the same criterion and direction, and the change must recur on the same case: a regression in at least two of the three attempts, an improvement in all three. Write grading dimensions that describe observable behavior, not preferences about wording or length. A confirmed regression on one case makes the suite **WORSE** even if other cases improve. See [the trending issues suite](../packages/gp-api/src/communityIssues/trendingIssuesAgent/trending_issues.eval.ts).
 
 A prompt, model or tool change is judged on its own PR, and that verdict is the change's proof. Both arms run the same code path, so a case is comparable as written: `handledWhen` states the requirement in terms of the artifact. A suite whose cases are all thin-data or otherwise unscoreable ties on both arms and proves nothing.
 
@@ -145,8 +145,8 @@ On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example
 `judge-guard.yml` judges a PR's agent changes without a comment. It runs on every
 non-draft, same-repository PR as a `pull_request` workflow, but only while the
 repository variable `JUDGE_GUARD_ENABLED` is `true`; with it unset the workflow
-does nothing. Its one job is the check "Universal judge (shadow)", and the job
-stays green whatever the verdict.
+does nothing. Its one job is the check "Universal judge". The check fails when a
+suite reads WORSE and on nothing else; see [When the guard fails](#when-the-guard-fails).
 
 1. **The floor.** A suite is reached when the diff touches its `*.eval.ts` file
    or any path under that file's directory (`.github/scripts/judge-path-floor.sh`).
@@ -200,6 +200,29 @@ stays green whatever the verdict.
 7. **Close or merge.** A closed PR joins the run's concurrency group and cancels
    it; the comment then reads "Stopped".
 
+### When the guard fails
+
+The job's last step fails it when any suite's own verdict is WORSE, after the
+comment and the job summary are written, so the evidence is on the PR it blocks.
+The rule reads each suite, not the headline: when a crash in another suite
+outranks the WORSE in the comment's headline, the check still fails and the
+comment names the WORSE suite. `failsCheck` in
+`packages/judge/src/guard/resultMapping.ts`, applied per suite in
+`guardVerdict.ts`, is the rule. Everything else stays green: BETTER, NO
+DIFFERENCE FOUND, possible regressions, CAN'T JUDGE, VOID, no suite reached,
+suites skipped, a preview that was not ready, and a judge crash. Those say the
+run could not compare two builds, not that the PR made an agent worse. Two
+exceptions keep a WORSE green: a suite a base move voided reads VOID, and a
+stop makes the whole run CAN'T JUDGE, since a run that could not finish is not
+a comparison of two builds. Decision record:
+`docs/adr/2026-12-07-a-required-guard-blocks-only-on-worse.md`.
+
+**An intended behavior change.** The guard runs the eval files from the PR's
+own checkout against both arms, so a case changed in the PR is the case both
+dev and the preview are judged on. When a PR means to change what a case
+checks, update or retire that case in the same PR. Editing its eval file also
+puts the suite on the floor, so the next push judges the new case.
+
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
 A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
@@ -215,11 +238,9 @@ touches them.
 A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
 code 10 times, like a flaky end-to-end test kept out until it holds still. A
 case that reads WORSE or BETTER with nothing changed raises false alarms on
-every PR the guard judges. A BETTER gets no re-check, and on identical code
-nearly every one holds in only 2 of the 3 first-pass pairs (10 of 11 across 151
-same-code Campaign Assistant runs), so only an improvement that holds in all 3
-counts against a new case. Decision record:
-`docs/adr/2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md`.
+every PR the guard judges, so any counted WORSE or BETTER fails it. A possible
+regression or a possible improvement does not. Decision record:
+`docs/adr/2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md`.
 
 **Locally.** From a worktree with the new case in its eval file, with the
 pairwise environment set (two arm URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and
@@ -244,11 +265,11 @@ case stops as unchecked before spending.
 | Counted     | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                           |
 | Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case |
 
-| Verdict   | Means                                                                                                                                                                                                                 |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression, or a BETTER whose improvement held in only 2 of the 3 first-pass pairs, is reported in the tally and the comment but does not count against the case |
-| flaky     | Any counted run read WORSE, or BETTER with an improvement that held in all 3 first-pass pairs. The case stops at the first one                                                                                        |
-| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                                                                                                             |
+| Verdict   | Means                                                                                                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND. A possible regression or a possible improvement is reported in the tally and the comment but does not count against the case |
+| flaky     | Any counted run read WORSE or BETTER. The case stops at the first one                                                                                                  |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)                                                              |
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
@@ -299,6 +320,33 @@ gh run download <run> -p 'case-stability-*'
 
 It is not a required check, and the guard still does nothing on these PRs.
 
+## Pass rule consistency
+
+A flaky case is not always the judge. When the assistant breaks a case's
+`handledWhen` rule in every reply, or meets it in only some, that is a problem
+in the agent, and the backlog for improving it. Every results file already holds
+both grading orders' reading of both replies, so this costs no run:
+
+```sh
+gh run download <run> -p 'case-stability-*'   # or -n guard-results
+npm run eval:consistency -w packages/judge -- $(find <dir> -name '*results.json')
+```
+
+It prints one row per case: replies read, met, partly, not met and mixed. A
+reply is the value both grading orders agree on, else mixed. Re-check attempts
+count, and every saved run counts, VOID and CAN'T JUDGE ones included. Base and
+candidate replies are pooled only when both arms served the same commits, as in
+the stability check. When they differ, as in a guard run (dev against a PR
+preview), only base replies, from dev, are counted: pooled, a clean regression
+would read as an assistant that meets the rule half the time. Rows are sorted by
+the share of replies that met the rule, lowest first, so cases that never meet
+it and cases that meet it only some of the time come before cases that always
+do. There is no pass threshold. Cases a run did not select are skipped, and so
+is a case none of whose attempts was graded (the results file keeps only graded
+attempts); cases with no `handledWhen` are listed under **No pass rule**. The
+guard and stability artifacts expire after 14 days (`judge-eval-results` after
+30), so download the runs you want to compare before then.
+
 ## Get results as an agent
 
 The job summary is not in the API, and `gh run view --log` does not include it. The reporter prints the same verdict table to stdout, so read it from the log:
@@ -307,7 +355,7 @@ The job summary is not in the API, and `gh run view --log` does not include it. 
 gh run view <run> --log | grep -A100 "Pairwise eval verdicts"
 ```
 
-This works for `/judge-eval` runs and for `Universal judge guard (shadow)` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
+This works for `/judge-eval` runs and for `Universal judge guard` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
 
 The verdict table is a summary: it shortens each confirmed change's evidence to 300 characters and leaves out the per-attempt grading reasoning entirely. The full evidence is the reporter's results file, uploaded as an artifact by both workflows whenever the judge ran:
 
@@ -326,15 +374,17 @@ The file is the same JSON in both cases: per suite, the verdict, and per case, e
 
 Start with Vitest annotations. They show the evidence for an individual attempt, such as intermediate results, excerpts, and grading. For expected results, compare the expected judgment with the actual one. For pairwise suites, look at the verdict table first and then inspect the attempts behind it.
 
-| Verdict             | Meaning                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| WORSE               | At least one case confirmed a material regression on the same criterion in two passes. |
-| BETTER              | At least one case has a confirmed improvement and nothing is WORSE.                    |
-| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                |
+| Verdict             | Meaning                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| WORSE               | At least one case confirmed a material regression on the same criterion in two passes.       |
+| BETTER              | At least one case read an improvement in all three first-pass attempts and nothing is WORSE. |
+| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                      |
 
 **What WORSE needs.** A case whose complete first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
 
 **A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
+
+**What BETTER needs.** Nothing re-checks an improvement, so it counts only when both grading orders read it on the same criterion in all three first-pass attempts. **A possible improvement** is one read in two of the three: the **Possible improvements** table lists each with its attempt counts and evidence, and the results file carries it as `verdict.possibleImprovements`. It is never BETTER, so a suite with only possible improvements reads NO DIFFERENCE FOUND. A re-check's attempts never count toward an improvement.
 
 The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat; the noise list is how a repeat like that is kept out of WORSE once it has been seen. A real regression that shows in about half of attempts usually reads as a possible regression, not WORSE. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
 
