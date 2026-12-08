@@ -132,8 +132,6 @@ export const seedSyntheticEntry = async (
         place: entry.place,
         state: entry.state,
         verifiedEvidence: `Eval synthetic code source for ${entry.name}.`,
-        artifactBucket: 'gp-agent-artifacts-test',
-        artifactKey: 'find_existing_ordinances/eval/output.json',
         verifiedAt: new Date(),
       },
     })

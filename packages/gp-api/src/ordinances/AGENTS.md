@@ -34,7 +34,8 @@ state bill back into ordinance style.
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
 | `findExistingOrdinancesAgent/` | `find_existing_ordinances`: the definition, the prompt and `readCodePdf` |
 | `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Every gate reads `AgentRun` |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from a run; read a record's artifact (the TOC) from the store its provenance names |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from a run; scope the owner-only REST read |
+| `deploy/ordinanceTocBackfill.ts` | Verify and project TOCs from the records' exact producing sources before the DB-only chat reader rolls out |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -64,19 +65,22 @@ the design, the quality report card is the only quality surface, so the
 keep output on the `AgentRun` row and publish nothing to S3
 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
 
-- **Readers ask the record which store holds its artifact.** `readArtifactToc`
-  reads the TOC from S3 when the record has coordinates and from
-  `AgentRun.artifact` otherwise, so the chat tool's TOC read still serves a
-  record written before the retirement.
-- **Native results also write a product-owned TOC.** The accepted record,
+- **Chat reads the product-owned TOC.** `get_code_source` reads the verified
+  source and its ordered children from the same Postgres snapshot. It omits
+  `toc` for zero entries. The owner-only REST response does not expose it.
+- **The writer replaces projections atomically.** The accepted record,
   `tocSourceRunId`, and `OrdinanceCodeTocEntry` rows commit under the same
   advisory lock. Entries follow zero-based `ordinal` and cascade with the
   record. An accepted result without a TOC clears the entries but still
   stamps the producing run; rejected results leave both unchanged.
-  Previous-release workers can advance the record without that stamp. The
-  reader stays on artifacts until a later release reconciles the projection
-  against current provenance after those workers drain. A stamp alone,
-  including on a record with no remaining source link, is not proof of coverage.
+- **The first DB-only rollout verifies every projection before it serves.**
+  The release hook checks the exact historic S3 pointer (whose canonical key
+  identifies the run even after its FK is cleared) or the linked native run.
+  Stamps from the additive rollout alone are not proof. Completely
+  pointerless rows with no entries preserve the old reader's no-TOC result;
+  an unproven nonempty projection or a broken legacy pointer blocks cutover
+  without changing the entries. Once verified, the completion marker skips
+  subsequent reconciliation. See [the TOC read decision](../../../../docs/adr/2026-12-07-ordinance-chat-reads-the-postgres-toc.md).
 - **Only native runs count as in flight.** `onElectedOfficeCreated` also treats a
   persisted `OrdinanceCodeRecord` as completion, including a not-found result
   or a record with no native run. Only the scheduled refresh uses the

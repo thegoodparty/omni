@@ -257,6 +257,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
         with:
@@ -350,9 +351,16 @@ jobs:
         uses: ./.github/actions/pulumi-deploy
         with:
           working-directory: packages/gp-api
-          command: npm run infra deploy dev
+          command: |
+            (
+              cd ../..
+              launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
+              bash -c "$launcher" -- gp-develop-fargateCluster gp-api-develop "$IMAGE_URI"
+            )
+            npm run infra deploy dev
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.sha }}
       # `npm run infra deploy dev` returning is not the same as dev running the
       # commit: its steady-state wait writes the service's new spec before it
       # waits, so a timeout leaves dev configured with a task definition ECS may
@@ -1000,6 +1008,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
         with:
@@ -1019,9 +1028,16 @@ jobs:
         uses: ./.github/actions/pulumi-deploy
         with:
           working-directory: packages/gp-api
-          command: npm run infra deploy prod
+          command: |
+            (
+              cd ../..
+              launcher=$(git show "$GITHUB_WORKFLOW_SHA:packages/gp-api/deploy/scripts/run-ordinance-toc-backfill.sh")
+              bash -c "$launcher" -- gp-master-fargateCluster gp-api-master "$IMAGE_URI"
+            )
+            npm run infra deploy prod
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.sha }}
       # `Deploy (Pulumi)` returning does not mean prod runs the commit: on
       # ENG-11609 its steady-state wait timed out with the service already
       # repointed at a task definition ECS never scheduled a task for, and prod

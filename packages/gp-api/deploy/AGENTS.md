@@ -92,6 +92,25 @@ Every PR preview routes through one ALB, `gp-api-previews`. A preview stack crea
 - If the ALB is missing (before the first dev deploy that creates it), `index.ts` falls back to a per-PR ALB and DNS record, so previews keep deploying.
 - An ALB holds 100 listener rules by default, so ~100 concurrent previews is the ceiling before a quota raise. The stale-stack sweep keeps the count well under that.
 
+## Municipal-code TOC cutover
+
+`scripts/run-ordinance-toc-backfill.sh` is a separate pre-Pulumi gate in dev
+and prod. Its read-only ECS task checks `municipal-code-toc-v1` before any
+writer/drain proof or S3 work. On a miss, at least one completed deployment
+must be serving and every revision still running or able to start must contain
+#4324. That includes a stalled replacement with zero tasks unless it has
+failed and drained. A second task then reconciles; neither applies migrations
+or depends on the PMF hook. Logs contain aggregate counts and reason codes only.
+
+An explicit historical ancestor with the #4324 writer and artifact fallback
+skips this gate without looking up ECS. Use such a SHA to recover a stalled
+incompatible rollout; neither force nor a missing launcher permits a
+pre-writer release or a DB-only reader without proof. Dispatch the current
+workflow for recovery; rerunning a pre-cutover workflow bypasses its writer
+floor. After both dev and prod have the marker and are serving the DB-only
+reader, remove the marker probe and reconciler promptly. Preserve the rollback
+floor and only then plan removal of source columns in a later deploy.
+
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 
 The persistent Aurora PostgreSQL Serverless v2 cluster (`gp-api-preview-shared-db`) that all PR previews share is provisioned by the **dev stack** — `index.ts` calls `createPreviewSharedCluster(...)` when `environment === 'dev'`, so it deploys automatically with `main` (the dev deploy). Per-PR databases (`gpdb_pr_<n>`) are created on it by the preview entrypoint (`docker-entrypoint.sh`), which then runs `prisma migrate deploy` against the fresh database; the per-PR stacks reference the cluster by identifier via `aws.rds.getCluster` and never provision their own.
