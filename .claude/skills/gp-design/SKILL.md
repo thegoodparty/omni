@@ -237,9 +237,9 @@ that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 
 ## When the person signs off
 
-When the person approves the design ("I'm good with this", "ship it", "this
-is the one", picking an option to build), capture what this run learned
-before anything else. Don't wait to be asked.
+When the person gives final approval ("I'm good with this", "ship it",
+"this is the one"; for options, after the revision rounds, not at the pick),
+capture what this run learned, once per run. Don't wait to be asked.
 
 1. Reread the whole conversation and list every correction the person gave:
    each time they asked for something other than what you made. Note what
@@ -250,15 +250,15 @@ before anything else. Don't wait to be asked.
    about this feature: drop it. Default to dropping.
 3. Send each kept correction to the doc that owns it (the section above):
    most go to `docs/design-memory/learned.md`. There, consolidate rather than
-   append: merge a rule that overlaps an existing one, stay under 150 lines,
-   mark anything uncertain `(unconfirmed)`, and update the session log line.
-   A correction about the mock data goes to `fixtures.md`.
+   append: merge a rule that overlaps an existing one, and add this run's
+   correction count to the session log. A correction about the mock data goes
+   to `fixtures.md`.
 4. Show the person the list: each correction, kept or dropped and why, and
    the doc diff. On their yes, open one PR with the `ship-pr` skill. Nothing
    from a private brief, customer quote or real person's data goes in: omni
    is public.
-5. Say how many corrections the run took, against the last session logged in
-   `learned.md`.
+5. Say how many corrections the run took, and the count from the previous
+   run if the session log has one.
 
 ## When you change this skill
 
