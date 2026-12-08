@@ -89,23 +89,25 @@ is left forwarding to a target group whose function no longer exists, and
 `shared-infra`'s plan then fails on the missing output attribute — which blocks
 every later prod gp-ai release, not just the retired root's.
 
-**Prod is not planned at PR time, and stateful resources have no type-aware
-stop.** `gp-ai.yml` plans dev roots only; prod roots are re-planned after their
-apply. So a prod destroy or replace is first visible in the apply log line, not
-in a PR comment, and nothing pauses there.
+**Prod is not planned at PR time.** `gp-ai.yml` plans dev roots only; prod roots
+are re-planned after their apply. So a prod destroy or replace is first visible
+in the apply log line, not in a PR comment, and nothing pauses there.
 
-That means a rename or a `for_each` key change is enough to delete and recreate a
-DynamoDB table (`alert-filter-dedup`, `autopilot-bot`'s) or an S3 bucket with no
-`force_destroy` — which fails at the AWS call if non-empty, but drops an empty
-one. Only `case-scout` carries `prevent_destroy`.
+That is only tolerable because of the second half of this decision. **Every
+stateful resource in a prod root carries `prevent_destroy`.** A rename or a
+`for_each` key change is otherwise enough to delete and recreate a DynamoDB table
+or an S3 bucket, and a log line nobody reads is not a stop. `prevent_destroy` is:
+terraform refuses the destroy itself, and removing it is a reviewed diff. The
+tables (`alert-filter-dedup`, `autopilot-bot`'s) and the buckets
+(`ddhq-matcher-fargate`'s, `serve-analyze-fargate`'s) all carry it now, joining
+`case-scout`'s.
 
-The consumed-root check covers exactly one failure mode: a reader losing an
-output. Everything else in a prod root applies unattended. **What makes that
-acceptable is that no prod root currently holds unrecreatable data**: the dedup
-tables hold short-lived TTL keys, and the buckets are either empty-tolerant or
-already gated on `force_destroy`. If that stops being true, the fix is the check
-this record's "Revisit if" describes, and it should land before the data does,
-not after it is lost.
+The rule this leaves: **a new stateful resource in a prod root gets
+`prevent_destroy` in the same PR that creates it.** A deliberate teardown removes
+the line first, which is a visible one-line diff in the review where it belongs.
+
+The consumed-root check covers exactly one other failure mode: a reader losing an
+output.
 
 ## Context
 

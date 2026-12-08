@@ -170,6 +170,17 @@ resource "aws_dynamodb_table" "dedup" {
     Environment = var.environment
     Service     = "alert-filter"
   }
+
+  # DELIBERATE DELETION REQUIRES A CODE CHANGE, which is the point. The release
+  # train now applies destroys unattended, so a rename or a `for_each` key change
+  # is enough to delete and recreate this and drop what it holds. This is the
+  # only stop that does not depend on somebody reading a plan in a log nobody
+  # reads: terraform refuses the destroy itself, and removing this line is a
+  # reviewed diff. See
+  # docs/adr/2026-12-08-terraform-destroys-apply-from-the-release-train.md
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # PutItem only. The handler's claim is a conditional write whose failure IS the

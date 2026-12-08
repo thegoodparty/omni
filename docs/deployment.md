@@ -352,7 +352,12 @@ TypeScript ones:
   the same release, nothing catches it, so that ordering is still on the reviewer.
 - **Prod is not planned at PR time.** The plan job covers dev roots only; prod is
   re-planned after its apply. A prod destroy or replace is first visible in the
-  release train's apply log, next to the apply that made it.
+  release train's apply log, next to the apply that made it. What makes that
+  tolerable is that **every stateful resource in a prod root carries
+  `prevent_destroy`** — terraform refuses the destroy itself, so a rename or a
+  `for_each` key change cannot silently drop a table or a bucket. Give a new one
+  the same treatment in the PR that creates it; a deliberate teardown removes the
+  line first, which is a visible one-line diff.
 
 Details worth knowing:
 
