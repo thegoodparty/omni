@@ -3,7 +3,7 @@
 #
 # Sourced by ci-apply-root.sh and ci-plan-root.sh, which both ran init exactly
 # once. Init is cold on every run: no root commits its `.terraform` directory, and
-# there is no provider cache in this repo, so each of the 23 environment roots
+# there is no provider cache in this repo, so each of the 15 environment roots
 # downloads its own copies — all of them need hashicorp/aws, whose 6.71.0 zip is
 # 167 MiB.
 #
@@ -12,8 +12,8 @@
 # download gets one attempt. A single reset from the CDN therefore fails init
 # outright: run 44006719139 (ENG-11669) lost dev/autopilot-agent-fargate and
 # dev/autopilot-bot that way in the same job, from two different Fastly IPs, 40s
-# apart, while the nine sibling roots in that job installed the same providers
-# fine. The train has no automatic recovery for it either: release-retry.sh
+# apart, while the sibling roots in that job installed the same providers fine.
+# The train has no automatic recovery for it either: release-retry.sh
 # excludes anything that runs Terraform, and rightly so, because a job that dies
 # mid-apply can leave a state lock and a half-applied root. That failure mode has
 # to be caught here, before the lock is taken.
