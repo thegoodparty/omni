@@ -4,11 +4,13 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 
 ## Job queue retirement
 
-After each normal dev and prod gp-api rollout, the release train runs
-`scripts/retire-job-queues.sh` against that environment's stable service and
-new task definition. The task compares its own database's pg-boss queues
-with the serving code's registry and deletes undeclared application queues. No boot-time deletion or queue
-occupancy check runs. The removal PR must have
+After a dev or prod gp-api rollout triggered by a push to `main`, the release
+train runs `scripts/retire-job-queues.sh` against that environment's stable
+service and serving task definition. It waits for one completed deployment
+with a running task without requiring the task count to match autoscaler's
+target. The task compares its own database's pg-boss queues with the serving
+registry and deletes undeclared application queues. Manual releases and
+ordinary app startup never delete queues. The removal PR must have
 [drain evidence](../src/jobs/AGENTS.md#retiring-a-queue) before merge.
 
 ## Key files

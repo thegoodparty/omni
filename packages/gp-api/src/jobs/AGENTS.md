@@ -394,9 +394,10 @@ GROUP BY name, state;
 
 The `pgboss` schema in each gp-api database is owned by this registry. Do
 not create application queues by hand or share the schema with another
-service. After rollout the release train deletes live queues not declared by
-the serving registry, excluding pg-boss's internal `__pgboss__` queues.
-Ordinary app startup never deletes queues.
+service. After a rollout triggered by a push to `main`, the release train
+deletes live queues not declared by the serving registry, excluding pg-boss's
+internal `__pgboss__` queues. Manual releases may deploy an older revision
+and never delete queues. Ordinary app startup never deletes queues.
 
 ## Dead letters
 

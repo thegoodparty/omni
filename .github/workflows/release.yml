@@ -389,6 +389,7 @@ jobs:
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
       - name: Retire Removed Job Queues
+        if: success() && github.event_name == 'push'
         env:
           CLUSTER: gp-develop-fargateCluster
           SERVICE: gp-api-develop
@@ -1076,7 +1077,7 @@ jobs:
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
       - name: Retire Removed Job Queues
-        if: success() && needs.await-checks.outputs.force != 'true'
+        if: success() && github.event_name == 'push'
         env:
           CLUSTER: gp-master-fargateCluster
           SERVICE: gp-api-master

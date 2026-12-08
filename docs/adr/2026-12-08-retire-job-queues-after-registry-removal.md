@@ -22,10 +22,11 @@ queue and its dead letters have drained. Review enforces that prerequisite;
 the release does not check occupancy before deleting queues.
 
 gp-api owns the application queues in its database's `pgboss` schema. After
-the full rollout, the release train compares the live queue names with the
-serving registry and deletes undeclared queues, excluding pg-boss's internal
-`__pgboss__` queues. Dev and prod reconcile their own databases. Boot does not
-delete queues, and there is no registration table.
+a full rollout triggered by a push to `main`, the release train compares the
+live queue names with the serving registry and deletes undeclared queues,
+excluding pg-boss's internal `__pgboss__` queues. Dev and prod reconcile their
+own databases. Manual releases can target an earlier revision and never
+delete queues. Boot does not delete queues, and there is no registration table.
 
 ## Context
 
