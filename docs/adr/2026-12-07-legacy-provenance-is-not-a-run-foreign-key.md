@@ -1,9 +1,9 @@
 ---
 title: Legacy run provenance does not depend on the historical run table
 status: active
-decided_by: [swain]
+decided_by: [agent]
 date: 2026-12-07
-code: []
+code: ['#4334']
 scope:
   - packages/gp-api/prisma/schema/migrations/20261207235000_detach_legacy_run_guards/**
   - packages/gp-api/prisma/schema/meetingBriefing.prisma
