@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { main, parseRows } from './guardVerdictCli'
 import { resolveGuardVerdict } from './guardVerdict'
+import { worseSteps } from './resultMapping'
 
 const SHA_A = 'a'.repeat(40)
 const SHA_B = 'b'.repeat(40)
@@ -155,6 +156,7 @@ describe('the guard step writes whether the check fails', () => {
     rows: readonly object[],
     previewReady = 'true',
     suites = 'a',
+    resultsUploaded = true,
   ): Record<string, string> => {
     const dir = mkdtempSync(join(tmpdir(), 'guard-verdict-'))
     const verdicts = join(dir, 'verdicts.json')
@@ -166,6 +168,11 @@ describe('the guard step writes whether the check fails', () => {
     vi.stubEnv('GUARD_EVAL_FILES_FILE', join(dir, 'missing'))
     vi.stubEnv('GUARD_PREVIEW_READY', previewReady)
     vi.stubEnv('GITHUB_OUTPUT', output)
+    vi.stubEnv('GITHUB_RUN_ID', '12345')
+    const results = join(dir, 'results.json')
+    writeFileSync(results, '{}')
+    vi.stubEnv('GUARD_RESULTS_FILE', results)
+    vi.stubEnv('GUARD_RESULTS_UPLOADED', String(resultsUploaded))
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     main()
     const written: Record<string, string> = {}
@@ -243,5 +250,50 @@ describe('the guard step writes whether the check fails', () => {
 
   it('stays green when the judge wrote no verdict', () => {
     expect(run([])).toMatchObject({ outcome: 'judge crashed', fails: 'false' })
+  })
+
+  it('tells the author what to do on WORSE', () => {
+    const { note } = run([row('WORSE')])
+    expect(note).toContain(worseSteps('12345', true))
+    expect(note).toContain(
+      '`gh run download 12345 -n guard-results -D /tmp/guard-12345`',
+    )
+    expect(note).toContain('do not add it to the noise list')
+    expect(note).toContain('The check stays red until they decide.')
+  })
+
+  it('points at the job log when the results were not uploaded', () => {
+    const { note } = run([row('WORSE')], 'true', 'a', false)
+    expect(note).toContain(worseSteps('12345', false))
+    expect(note).toContain('`gh run view 12345 --log > /tmp/guard-12345.log`')
+    expect(note).not.toContain('gh run download')
+  })
+
+  it('tells the author what to do when a crash outranks the WORSE', () => {
+    expect(run([row('WORSE')], 'true', 'a,b').note).toContain(
+      worseSteps('12345', true),
+    )
+  })
+
+  const noSteps = (note: string | undefined) => {
+    expect(note).toBeDefined()
+    expect(note).not.toContain(worseSteps('12345', true))
+    expect(note).not.toContain(worseSteps('12345', false))
+  }
+
+  it.each(['BETTER', 'NO DIFFERENCE FOUND', 'VOID', "CAN'T JUDGE"])(
+    'gives no WORSE steps on %s',
+    (label) => {
+      noSteps(run([row(label)]).note)
+    },
+  )
+
+  it('gives no WORSE steps when a stop outranks a WORSE', () => {
+    const stopped = {
+      ...row("CAN'T JUDGE"),
+      suite: 'b',
+      stopped: { side: 'suite', caseId: 'b1', reason: 'no pair' },
+    }
+    noSteps(run([row('WORSE'), stopped], 'true', 'a,b').note)
   })
 })
