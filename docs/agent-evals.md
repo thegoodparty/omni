@@ -145,8 +145,8 @@ On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example
 `judge-guard.yml` judges a PR's agent changes without a comment. It runs on every
 non-draft, same-repository PR as a `pull_request` workflow, but only while the
 repository variable `JUDGE_GUARD_ENABLED` is `true`; with it unset the workflow
-does nothing. Its one job is the check "Universal judge (shadow)", and the job
-stays green whatever the verdict.
+does nothing. Its one job is the check "Universal judge". The check fails when a
+suite reads WORSE and on nothing else; see [When the guard fails](#when-the-guard-fails).
 
 1. **The floor.** A suite is reached when the diff touches its `*.eval.ts` file
    or any path under that file's directory (`.github/scripts/judge-path-floor.sh`).
@@ -199,6 +199,29 @@ stays green whatever the verdict.
    `guard-results` artifact when the reporter wrote one.
 7. **Close or merge.** A closed PR joins the run's concurrency group and cancels
    it; the comment then reads "Stopped".
+
+### When the guard fails
+
+The job's last step fails it when any suite's own verdict is WORSE, after the
+comment and the job summary are written, so the evidence is on the PR it blocks.
+The rule reads each suite, not the headline: when a crash in another suite
+outranks the WORSE in the comment's headline, the check still fails and the
+comment names the WORSE suite. `failsCheck` in
+`packages/judge/src/guard/resultMapping.ts`, applied per suite in
+`guardVerdict.ts`, is the rule. Everything else stays green: BETTER, NO
+DIFFERENCE FOUND, possible regressions, CAN'T JUDGE, VOID, no suite reached,
+suites skipped, a preview that was not ready, and a judge crash. Those say the
+run could not compare two builds, not that the PR made an agent worse. Two
+exceptions keep a WORSE green: a suite a base move voided reads VOID, and a
+stop makes the whole run CAN'T JUDGE, since a run that could not finish is not
+a comparison of two builds. Decision record:
+`docs/adr/2026-12-07-a-required-guard-blocks-only-on-worse.md`.
+
+**An intended behavior change.** The guard runs the eval files from the PR's
+own checkout against both arms, so a case changed in the PR is the case both
+dev and the preview are judged on. When a PR means to change what a case
+checks, update or retire that case in the same PR. Editing its eval file also
+puts the suite on the floor, so the next push judges the new case.
 
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
@@ -307,7 +330,7 @@ The job summary is not in the API, and `gh run view --log` does not include it. 
 gh run view <run> --log | grep -A100 "Pairwise eval verdicts"
 ```
 
-This works for `/judge-eval` runs and for `Universal judge guard (shadow)` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
+This works for `/judge-eval` runs and for `Universal judge guard` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
 
 The verdict table is a summary: it shortens each confirmed change's evidence to 300 characters and leaves out the per-attempt grading reasoning entirely. The full evidence is the reporter's results file, uploaded as an artifact by both workflows whenever the judge ran:
 

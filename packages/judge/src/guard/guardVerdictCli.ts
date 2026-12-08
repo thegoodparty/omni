@@ -90,10 +90,14 @@ export const main = (): void => {
     baseChanges,
   )
 
+  const fails = verdict.worseSuites.length > 0
   writeOutput(env.GITHUB_OUTPUT, 'outcome', verdict.outcome)
   writeOutput(env.GITHUB_OUTPUT, 'note', verdict.note)
+  writeOutput(env.GITHUB_OUTPUT, 'fails', String(fails))
 
-  console.log(`::notice::guard verdict: outcome=${verdict.outcome}`)
+  console.log(
+    `::notice::guard verdict: outcome=${verdict.outcome} fails=${fails}`,
+  )
 }
 
 if (require.main === module) {

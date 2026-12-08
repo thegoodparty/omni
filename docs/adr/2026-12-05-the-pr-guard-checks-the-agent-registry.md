@@ -1,6 +1,6 @@
 ---
 title: The PR guard checks the agent registry, not an engine list
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-05
 code: ['#4267']
@@ -9,7 +9,7 @@ scope:
   - packages/gp-api/src/agents/agents.registry.ts
 supersedes:
   - 2026-11-30-the-pr-guard-picks-inside-a-code-bound-and-skips-what-it-cannot-compare.md
-superseded_by:
+superseded_by: 2026-12-07-a-required-guard-blocks-only-on-worse.md
 ---
 
 # The PR guard checks the agent registry, not an engine list
