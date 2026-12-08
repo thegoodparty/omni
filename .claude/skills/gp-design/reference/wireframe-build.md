@@ -26,9 +26,18 @@ imports the real components from `packages/styleguide`
   `gp-flow`, never a module-level variable: Restart clears it, and every
   screen of the flow reads the same value. A control may both set it in its
   `onClick` and carry `data-go`: the setter runs first, then the flow moves on.
-- `states`: Other states, each `{ label, screen }`, plus `values` to start
-  that state's `useFlowState` somewhere other than the defaults
-  (`values: { color: 'blue' }`) (below).
+- `steps` (optional): the happy path in order, `{ key, label }` per screen
+  with `entry` first, plus `values` like a state's. Without it the order is
+  `entry` then the first path's screens, else the screens' key order.
+- `states`: Other states, each `{ label, screen }`, plus `of` naming the step
+  key it belongs to (the lint fails on a key with no screen) and `values` to
+  start that state's `useFlowState` somewhere other than the defaults
+  (`values: { color: 'blue' }`) (below). The page's appendix shows exactly
+  these, and `check.py` fails when they differ.
+- `affected` (optional): screens elsewhere in the product the change touches
+  (a list that shows the new field, a menu that gains an item), each
+  `{ label, where, screen }`, where `where` is how a person gets there.
+  `shoot.mjs` screenshots each at 375 and 1280; `?affected=<key>` opens one.
 - `products` (optional): `['serve', 'win']` when the ticket names both ("Win
   and Serve").
 
@@ -180,7 +189,8 @@ that in a flow:
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
    pattern, same labels word for word. Draw a dashboard page's shell with the
    real `SidebarProvider`, `Sidebar` and `SidebarInset` the way
-   `DashboardLayout.tsx` does, never a hand-drawn rail: they mount in the frame
+   `DashboardLayout.tsx` does, never a hand-drawn rail and never a `data-gap`
+   (the lint fails a gap that names the sidebar, title bar or page shell): they mount in the frame
    (the desktop gets the rail, a phone gets the sheet its trigger opens), and
    their `data-slot` is what `globals.css` keys its list and row resets on, so
    a copied `<ul>` loses its default padding as it does in the product. Copy each element's classes from its
@@ -481,7 +491,9 @@ text in What changes from today ("Every option must have").
 - The design comes first, at the top of the page. How we read the task (`#brief`)
   follows the options, with `#brief-user`, `#brief-problem`,
   `#brief-solution`, `#brief-data`, `#brief-measure`, `#brief-entry`,
-  `#reach`, `#feedback-ask` and `#questions`. One or two sentences each. "Unknown" is a
+  `#reach`, `#feedback-ask`, `#questions`, `#brief-sources` and
+  `#brief-not-solved`. One or two sentences each. "Unknown" is a
   valid answer, and each one is also a line in `#questions`. `#questions` holds two
   lists: "Decisions needed", open, and "Rulebook vs code (copied, no action)",
-  collapsed. The rest of How we read the task and `#reach` are collapsed too.
+  collapsed. The rest of How we read the task, `#reach`, Sources and Not solved
+  are collapsed too.

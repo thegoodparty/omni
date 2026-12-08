@@ -133,7 +133,7 @@ details[open] > summary::after { transform: rotate(180deg); }
   </details>
 </section>
 
-<!-- Below the options, after option-c. Decisions needed stays open; How we read the task and the trace are collapsed.
+<!-- Below the options, after option-c. Decisions needed stays open; How we read the task, the trace, Sources and Not solved are collapsed.
      The summary answers the reviewer's questions before they ask. One or two sentences
      each. Write "Unknown" rather than guess. See reference/review-lens.md. -->
 <section class="brief" id="brief">
@@ -174,6 +174,20 @@ details[open] > summary::after { transform: rotate(180deg); }
     <summary>Where it reaches</summary>
     <ul id="reach">
       <li>{{REACH_1}}</li>
+    </ul>
+  </details>
+  <!-- What this reading of the task rests on: the ticket, notes, docs and code paths read. -->
+  <details id="brief-sources">
+    <summary>Sources</summary>
+    <ul>
+      <li>{{SOURCE_1}}</li>
+    </ul>
+  </details>
+  <!-- What the design leaves out of the task, each with why. "None" when it covers all of it. -->
+  <details id="brief-not-solved">
+    <summary>Not solved</summary>
+    <ul>
+      <li>{{NOT_SOLVED_1}}</li>
     </ul>
   </details>
 </section>

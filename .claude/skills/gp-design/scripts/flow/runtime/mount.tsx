@@ -1,9 +1,10 @@
 // Mounts each option's flow on the review page, or one flow alone in ?view= mode.
-// Page: [data-gp-head="option-a"] gets Restart, Desktop preview, Show how it's built when
-// the option has a build shape, and, with both products, the Serve / Win switch; [data-gp-flow="option-a"] gets the phone frame;
+// Page: [data-gp-head="option-a"] gets Restart, Desktop preview, Canvas when <main data-canvas>
+// names the canvas, Show how it's built when the option has a build shape, and, with both
+// products, the Serve / Win switch; [data-gp-flow="option-a"] gets the phone frame;
 // [data-gp-states="option-a"] gets Other states. Any [data-go] outside a frame drives
 // the flow of the option it sits in.
-// ?view=phone|desktop[&option=b][&step=2|&state=upload-failed] shows one frame alone at
+// ?view=phone|desktop[&option=b][&step=2|&state=upload-failed|&affected=contacts-list] shows one frame alone at
 // the window's size, for the Desktop preview tab and for screenshots.
 // ?view=build[&option=b] shows the option's build shape alone, for the Show how it's built tab.
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
@@ -20,6 +21,7 @@ import {
   ProductContext,
   StoreContext,
   makeStore,
+  stepOrder,
   type FlowModule,
   type Product,
 } from './index'
@@ -107,6 +109,16 @@ const StateScreen = ({ flow, id }: { flow: FlowModule; id: string }) => {
   )
 }
 
+const AffectedScreen = ({ flow, id }: { flow: FlowModule; id: string }) => {
+  const store = useMemo(() => makeStore(), [])
+  const Screen = flow.affected?.[id]?.screen as ComponentType | undefined
+  return (
+    <StoreContext.Provider value={store}>
+      {Screen ? <Screen /> : <Missing what={id} />}
+    </StoreContext.Provider>
+  )
+}
+
 const Option = ({
   oid,
   flow,
@@ -129,10 +141,10 @@ const Option = ({
   const build = document.querySelector(`#${oid} .build-shape`)
     ? `?view=build${one ? '' : `&option=${x}`}`
     : null
-  // Set at publish, once the overview has its own link.
-  const overview =
-    document.querySelector<HTMLElement>('main[data-overview]')?.dataset
-      .overview ?? null
+  // Set at publish, once the canvas has its own link.
+  const canvas =
+    document.querySelector<HTMLElement>('main[data-canvas]')?.dataset.canvas ??
+    null
   return (
     <ProductContext.Provider value={product}>
       {nodes.head
@@ -156,6 +168,18 @@ const Option = ({
                   Desktop preview
                 </a>
               </Button>
+              {canvas ? (
+                <Button
+                  id={`${x}-canvas`}
+                  variant="outline"
+                  size="small"
+                  asChild
+                >
+                  <a href={canvas} target="_blank" rel="noopener">
+                    Canvas
+                  </a>
+                </Button>
+              ) : null}
               {build ? (
                 <Button
                   id={`${x}-build-shape`}
@@ -165,18 +189,6 @@ const Option = ({
                 >
                   <a href={build} target="_blank" rel="noopener">
                     Show how it&apos;s built
-                  </a>
-                </Button>
-              ) : null}
-              {overview ? (
-                <Button
-                  id={`${x}-overview`}
-                  variant="outline"
-                  size="small"
-                  asChild
-                >
-                  <a href={overview} target="_blank" rel="noopener">
-                    Overview
                   </a>
                 </Button>
               ) : null}
@@ -241,11 +253,14 @@ const View = ({
     flow.products?.[0] ??
     pageProduct()
   const state = params.get('state')
+  const affected = params.get('affected')
   return (
     <ProductContext.Provider value={product}>
       <Frame className={`gp-frame gp-frame--view-${view}`}>
         {state ? (
           <StateScreen flow={flow} id={state} />
+        ) : affected ? (
+          <AffectedScreen flow={flow} id={affected} />
         ) : (
           <Navigator
             oid={oid}
@@ -263,6 +278,30 @@ export const mount = (flows: Record<string, FlowModule>) => {
   ;(window as unknown as { gpPaths: Record<string, unknown> }).gpPaths =
     Object.fromEntries(
       Object.entries(flows).map(([oid, f]) => [oid, f.paths ?? {}]),
+    )
+  // shoot.mjs lays out the canvas from these: steps in order, then states and affected screens.
+  ;(window as unknown as { gpCanvas: Record<string, unknown> }).gpCanvas =
+    Object.fromEntries(
+      Object.entries(flows).map(([oid, f]) => [
+        oid,
+        {
+          screens: Object.keys(f.screens),
+          steps: stepOrder(f).map((key) => ({
+            key,
+            label: f.steps?.find((s) => s.key === key)?.label ?? key,
+          })),
+          states: Object.entries(f.states ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            of: s.of ?? null,
+          })),
+          affected: Object.entries(f.affected ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            where: s.where,
+          })),
+        },
+      ]),
     )
   const params = new URLSearchParams(location.search)
   const view = params.get('view')

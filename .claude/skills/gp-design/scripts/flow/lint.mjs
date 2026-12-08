@@ -1,7 +1,7 @@
 // The design-system rules for a flow file, read off its syntax tree.
 //
 // Usage: node lint.mjs <flow/option-x.tsx>
-// Prints JSON: { problems: [{ line, message }], screens, states, markers: [{ kind, text, line }] }.
+// Prints JSON: { problems: [{ line, message }], screens, states, affected, markers: [{ kind, text, line }] }.
 // check.py runs it on every flow file and owns the exit code.
 //
 // The rules mirror gp-webapp's check:design-system (packages/gp-webapp/scripts/
@@ -10,13 +10,15 @@
 // - no raw <button>, <input>, <select>, <textarea>, <svg>, <img>, or <a> outside
 //   Button asChild;
 // - a styleguide component restyled through className (color, border, radius,
-//   shadow, type, a sized control's height and padding) carries
+//   shadow, type, a sized control's height and padding, any component's h-, p-,
+//   px- and py-) carries
 //   data-mutation="product <path>:<line>" or "no-component <closest>; proposes <what>";
 // - a plain element with a visual class sits under data-source="<path>:<line>"
 //   (copied from the product as shipped) or carries data-gap="<what>; proposes <what>";
-// - no hex colors in classes, no raw palette colors, no literal type sizes or
-//   radii, no sm:/md:/max-*: breakpoints in new markup, no style={}, no shrinking
-//   (scale under 0.75, zoom), no odd px spacing; icons from icons.tsx may take
+// - no hex or rgb() anywhere inside a bracketed class, no raw palette colors, no
+//   bracketed type size, line height, letter spacing, radius or px spacing and no
+//   sm:/md:/max-*: breakpoints in new markup, no style={}, no shrinking
+//   (scale under 0.75, zoom), no odd px spacing anywhere; icons from icons.tsx may take
 //   color and size classes. The one exception is rendered content a
 //   look-and-feel ticket is about: inside data-content="<what>", a plain element
 //   with data-content-source="<path>:<line>" may use style={} and bracketed
@@ -24,6 +26,8 @@
 // - a muted paragraph (<p> with text-muted-foreground) and an Alert are earned:
 //   data-earned="<why>" on it, or copied from the product under data-source;
 // - no ScrollArea inside a DrawerBody or DrawerContent, which already scroll;
+// - a seamless Textarea has seamlessFieldHost on its card and autoGrow;
+// - no data-gap names the page shell (sidebar, title bar): it is drawn whole;
 // - below a cite, a menu item, tab, button or link keeps its shipped label: its words
 //   are in the cited file, a file it imports or a file that renders it, or the
 //   control carries data-changed="<the task clause>". A label built from a value (a
@@ -32,7 +36,8 @@
 //   data-label-source="<path>:<line>", and one that can't be read fails;
 // - data-draws="<Name>" on a plain wrapper credits a product component that passes no
 //   data attributes on (check.py's rule 49 walk); its cite must render <Name>;
-// - every literal data-go names a screen, and there is an entry screen.
+// - every literal data-go names a screen, and there is an entry screen;
+// - steps, when exported, starts at entry and names screens; a state's of names a screen.
 // On a three-option page, flow/shared.tsx holds the screens and parts every option
 // draws the same; an option imports them from './shared'. shared.tsx gets every rule
 // above except the screens, states, entry and data-go checks, which belong to the
@@ -66,7 +71,7 @@ const fail = (node, message) => problems.push({ line: lineOf(node), message })
 
 // Copied from check-design-system-count.mjs, so a flow restyles exactly what the product would.
 const COLOR_WORDS =
-  'primary|secondary|tertiary|destructive|success|info|warning|error|muted|accent|foreground|background|card|popover|border|input|ring|white|black|transparent|current|brand|base|neutral|grayscale|slate|gray|zinc|blue|red|green|yellow|orange|purple|indigo|components|tw|link|disabled|inherit'
+  'primary|secondary|tertiary|destructive|success|info|warning|error|muted|accent|foreground|background|card|popover|border|input|ring|white|black|transparent|current|brand|base|neutral|grayscale|slate|gray|zinc|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|components|tw|link|disabled|inherit'
 const RESTYLE_RES = [
   new RegExp(
     `^(?:bg|text|border|ring|fill|stroke|outline|divide|from|to|via|placeholder|decoration)-(?:\\[|(?:${COLOR_WORDS})(?:-|/|$))`,
@@ -85,6 +90,10 @@ const SIZED = new Set([
   'SelectTrigger',
 ])
 const SIZE_RE = /^(?:h-|min-h-|size-|px-|py-|p-|pl-|pr-|pt-|pb-)/
+// Any other component's height and padding are its own too (a Card's p-6).
+const ANY_SIZE_RE = /^(?:h|p|px|py)-(?:\d|\[)/
+// Skeleton draws no size of its own: skeleton.tsx says to size each one with className.
+const SIZED_BY_CLASS = new Set(['Skeleton'])
 // Spacing and size inside rendered content, which the content's source decides.
 const CONTENT_SIZE_RE =
   /^-?(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y|w|h|size|max-w|min-w|max-h|min-h)-/
@@ -93,9 +102,15 @@ const PALETTE_RE =
 // New code switches layout at lg: only (docs/product-design.md section 10).
 const BREAKPOINT_RE = /(?:^|:)(?:sm|md|xl|2xl|max-[a-z0-9]+|min-\[[^\]]*\]):/
 // A literal type size or radius is off the type scale or the radius tokens.
-const LITERAL_RE =
-  /^(?:text-\[(?:\d|length:)|leading-\[|rounded(?:-[a-z]+)?-\[)/
-const HEX_RE = /\[#[0-9a-fA-F]{3,8}\]|\[(?:rgb|rgba|hsl|hsla)\(/
+const LITERAL_RE = /^(?:text-\[|leading-\[|tracking-\[|rounded(?:-[a-z]+)?-\[)/
+// Anywhere inside the brackets: shadow-[0_0_0_#fff] and [color:#fff] too.
+const HEX_RE =
+  /\[[^\]]*(?:#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|(?:rgb|rgba|hsl|hsla)\()/
+const BRACKET_SPACING_RE =
+  /^-?(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y)-\[\d+(?:\.\d+)?px\]$/
+// The page's shell is drawn whole, never left as a gap (wireframe-build.md, "Existing screens").
+const SHELL_GAP_RE =
+  /DashboardLayout|DashboardNavHeader|sidebar|page shell|dashboard shell|title bar|top bar/i
 const RAW = new Set([
   'button',
   'input',
@@ -117,7 +132,9 @@ const restyles = (name, list) =>
   list.filter(
     (t) =>
       RESTYLE_RES.some((re) => re.test(t)) ||
-      (SIZED.has(name) && SIZE_RE.test(t)),
+      (SIZED.has(name)
+        ? SIZE_RE.test(t)
+        : !SIZED_BY_CLASS.has(name) && ANY_SIZE_RE.test(t)),
   )
 
 const REF_RE = /^(\S+?):(\d+)$/
@@ -734,6 +751,15 @@ const walk = (node, ctx) => {
         open,
         `<${name} variant="seamless"> needs seamlessFieldHost on the card around it, or focus never shows (textarea.tsx)`,
       )
+    if (
+      name === 'Textarea' &&
+      str(a.variant) === 'seamless' &&
+      !('autoGrow' in a)
+    )
+      fail(
+        open,
+        '<Textarea variant="seamless"> without autoGrow shows a resize handle and scrolls inside its card: add autoGrow (textarea.tsx)',
+      )
     const facts = elementFacts(node, open, name, a)
     for (const ref of sourceRefs) {
       if (ref === '<unresolved>') {
@@ -923,6 +949,11 @@ const walk = (node, ctx) => {
           open,
           `data-gap="${gap}": say "<what>; proposes <component or C-xx>"`,
         )
+      if (SHELL_GAP_RE.test(gap))
+        fail(
+          open,
+          `data-gap="${gap}": the page shell is drawn whole with the real SidebarProvider, Sidebar and SidebarInset as DashboardLayout.tsx does (learned.md rule 49), never as a gap`,
+        )
       markers.push({ kind: 'gap', text: gap, line: lineOf(open) })
     }
     const go = a['data-go']
@@ -1020,7 +1051,13 @@ const walk = (node, ctx) => {
         if (lit.length)
           fail(
             open,
-            `${lit.join(' ')}: a literal type size or radius; use the type scale (section 8) and radius tokens`,
+            `${lit.join(' ')}: a literal type size, line height, letter spacing or radius; use the type scale (section 8) and radius tokens`,
+          )
+        const spaced = list.filter((t) => BRACKET_SPACING_RE.test(t))
+        if (spaced.length)
+          fail(
+            open,
+            `${spaced.join(' ')}: bracketed spacing in new markup; use a spacing step (p-4, gap-6), or copy it under data-source from a product line that has it`,
           )
       }
       // Inside rendered content, every look a class gives is on the lines data-content-source
@@ -1181,6 +1218,26 @@ markers.splice(
   }),
 )
 
+// An exported const's initializer, unwrapped from as/satisfies/parens.
+const exported = (exportName) => {
+  for (const st of sf.statements) {
+    if (
+      !ts.isVariableStatement(st) ||
+      !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    )
+      continue
+    for (const d of st.declarationList.declarations)
+      if (d.name.getText(sf) === exportName)
+        return unwrap(d.initializer) ?? null
+  }
+  return undefined
+}
+const literalProp = (obj, key) => {
+  const p = obj.properties.find(
+    (q) => ts.isPropertyAssignment(q) && propName(q) === key,
+  )
+  return p && ts.isStringLiteralLike(p.initializer) ? p.initializer : null
+}
 // The exported screens and states objects: their keys.
 const keysOf = (exportName) => {
   for (const st of sf.statements) {
@@ -1236,6 +1293,39 @@ else {
         `data-go="${g.step}" names no screen (screens has ${screens.join(', ')})`,
       )
 }
+const stepsExport = exported('steps')
+if (!shared && stepsExport && ts.isArrayLiteralExpression(stepsExport)) {
+  const keys = stepsExport.elements.map((e) => {
+    const o = unwrap(e)
+    return ts.isObjectLiteralExpression(o) ? literalProp(o, 'key') : null
+  })
+  if (keys[0]?.text !== 'entry')
+    fail(
+      stepsExport,
+      'steps: the first step is entry, where the user starts (assets/flow-template.tsx)',
+    )
+  for (const k of keys)
+    if (k && screens && !screens.includes(k.text))
+      fail(k, `steps: "${k.text}" names no screen`)
+}
+const statesExport = exported('states')
+if (!shared && statesExport && ts.isObjectLiteralExpression(statesExport))
+  for (const p of statesExport.properties) {
+    const o = ts.isPropertyAssignment(p) ? unwrap(p.initializer) : null
+    if (!o || !ts.isObjectLiteralExpression(o)) continue
+    const of = o.properties.find(
+      (q) => ts.isPropertyAssignment(q) && propName(q) === 'of',
+    )
+    if (!of) continue
+    if (!ts.isStringLiteralLike(of.initializer))
+      fail(of, `state ${propName(p)}: write of as the screen key it belongs to`)
+    else if (screens && !screens.includes(of.initializer.text))
+      fail(
+        of,
+        `state ${propName(p)}: of "${of.initializer.text}" names no screen (screens has ${screens.join(', ')})`,
+      )
+  }
+const affected = keysOf('affected')
 if (!shared && (states === null || !states.length))
   problems.push({
     line: 1,
@@ -1248,6 +1338,7 @@ console.log(
     problems,
     screens: screens ?? [],
     states: states ?? [],
+    affected: affected ?? [],
     markers,
   }),
 )

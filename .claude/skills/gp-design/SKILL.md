@@ -11,9 +11,25 @@ against the docs that own the rules.
 
 Every run goes in this order: prototype (read the task, rules, code and prior
 art, write how we read the task), design (build the clickable phone and desktop flows
-from the design system and pass the checks), review (the senior design
-review), fix (apply its findings), present (hand it back per §4). Pattern
-research across other products is a separate skill, not part of this one.
+from the design system and pass the checks), present (publish the prototype
+and the canvas, hand it back per §4). A senior design review runs only when
+the person asks for one (§3). Pattern research across other products is a
+separate skill, not part of this one.
+
+What a person gets, for any design with more than one screen:
+
+- **The prototype:** one page, the phone frame at the top with Restart,
+  Desktop preview, Canvas and Show how it's built; everything we wrote about
+  the design below it, folded.
+- **The canvas:** every screen on one page with no clicking, desktop over
+  phone in flow order, then the states a click can't reach and the screens
+  elsewhere in the product the change touches. Each screen is its own frame,
+  so a comment lands on the screen it is about.
+- **The screens as images** (`<work>/screens/canvas/*.jpg`), attached to the
+  card once the design is approved (§5).
+
+Both pages publish on Vercel, so the team and any agent (Delegate too) can
+open them, comment and read the comments back.
 
 Prototypes draw with the real styleguide components, never a hand copy of
 them. Why, and what not to bring back:
@@ -51,7 +67,7 @@ anything else, from the repo root, and fix what is missing without asking:
   wait for the answer:
   1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
      `docs/development.md` "Cloud sessions" says, and start again.
-  2. Continue without Vercel: the clickable page and the overview are
+  2. Continue without Vercel: the prototype and the canvas are
      published only as Claude artifacts, private at first; they share the
      links from claude.ai, and reviewers comment there, not on Vercel.
 
@@ -72,9 +88,9 @@ anything else, from the repo root, and fix what is missing without asking:
   Any script you write to render the page launches it the way
   `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
   a plain `launch()` looks for a headless shell that this install skips.
-- Subagents can start: the senior review needs two fresh reviewers. If the
-  session can't start them, tell the person now and use the fallback in
-  `reference/senior-review.md`.
+- Only when the person asked for a senior review: subagents can start, since
+  it needs two fresh reviewers. If the session can't start them, tell the
+  person now and use the fallback in `reference/senior-review.md`.
 - When this run is itself a subagent and can't message the person mid-run,
   "tell the person now" means the first lines of the hand-back: what step 0
   found missing, before anything else.
@@ -101,9 +117,11 @@ that helps. A ticket is never required. Use each kind of input for what it is:
   summary is not a product brief: when the ticket has a product brief or
   one-pager, build on it rather than restating it.
 
-Make one design unless the ask says options, explore or compare, or the
-trigger is a ticket moved to Committed; then make three options. Ask only when
-that is unclear.
+**One design or three options: the person picks.** Make three when the ask
+says options, explore or compare, and one when it says one design or names
+the direction. When the ask doesn't say, ask "one design or three options?"
+with the other questions below. A ticket moved to Committed with no one to
+ask (Delegate) gets three options.
 
 Ask only what you can't find in the ticket, the code or the docs, in one message:
 
@@ -158,31 +176,40 @@ above, not your memory of them:
   line on markup the design adds is fixed.
 - Where a rulebook vs code conflict goes: "Existing screens" item 2 in
   `reference/wireframe-build.md`.
-- Step 8, always: the senior design review in
-  `reference/senior-review.md`: the fit to the task, the rules, copy,
-  `learned.md`, states and accessibility. Two fresh subagents review the page once, at the same time (task and
-  rules); fix their findings
-  right away, without asking and without a second review, then build the
-  build shapes (step 9). Nothing is published or shown before the fixes are in.
+- Step 8, **senior review, only on request.** The checks above run on every
+  design and hold it to the system: components, tokens, mutations, the shell,
+  states, accessibility. A senior review adds a senior designer's eye on what
+  scripts can't judge: the fit to the task, hierarchy, copy against
+  `product-copy.md`, the `learned.md` rules and the logic of the flow. Run it
+  when the person asks ("with a senior review", "review it") or wants a
+  second opinion before the design shape review, as
+  `reference/senior-review.md` says: two fresh subagents review the page
+  once, at the same time; fix their findings right away, without asking and
+  without a second full review (one check of the fixes follows, as that file
+  says), before step 9. Without a request, step 9 follows
+  step 7, and the hand-back says "Senior review: not requested".
 
 ## 4. Hand it back
 
-After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
-links: the page, `?view=desktop`, `?view=build` and the overview (every
-screen on one page, step 10). The page shows the flow in a
+After step 9 (and the senior review, when asked for), publish per step 10 of
+`reference/options-workflow.md` and give the
+links: the prototype, `?view=desktop`, `?view=build` and the canvas (every
+screen on one page, step 10). The prototype shows the flow in a
 phone frame, with a Desktop preview button that opens the same flow at the
 window's width in a new tab, and Show how it's built, which opens the build
 shape in a new tab. If the person asked not to
 publish, give the local path to `index.html` instead (for a prototype in gp-webapp, the branch and route). Add one line on
 what it is, the gaps and proposed components (or "None"), and every open
-question for a person. Add what the review found and fixed, anything left
-unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
+question for a person. When a senior review ran, add what it found and
+fixed, anything left unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
 step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
 unless the person asked not to post.
 
 The page is what the team comments on and decides from at the design shape
 review: live in the weekly product sync, or async in `#design-review` when
-waiting would block (product-os `processes/pm-rituals.md`).
+waiting would block (product-os `processes/pm-rituals.md`). People may comment
+on the prototype, on the canvas or on the card; each revision round reads all
+three (Revision rounds in `reference/options-workflow.md`).
 
 ## 5. Write the approved design to the card
 
@@ -201,18 +228,25 @@ person's call.
    Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
    `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
    redrawn from existing components before anything is written to the card.
-2. **Attach the final screens.** Upload the overview's images of the final
-   design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
-   card with `clickup_request_attachment_upload`.
+2. **Attach the final screens.** Upload the canvas images of the final
+   design (`<work>/screens/canvas/*.jpg`) and the prototype's `index.html` to
+   the card with `clickup_request_attachment_upload`.
 3. **Fill the card's Design section.** Read the card's description, change
    only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
    to `## 4. Design`), and write it back with `clickup_update_task`. Every other
    section stays exactly as it is. The section holds:
+   - **Preview**: the key screens as images, so the card shows the design
+     without a click: the main screen on desktop and on phone, and for a
+     flow its first and last step. Use the URLs of the images attached in
+     step 2. If the description does not render them, name them here instead.
+   - **See it**: the clickable prototype (skip it when the design is a
+     single static screen), `?view=desktop`, `?view=build`, and the canvas,
+     which shows every screen on one page, desktop over phone for a flow, so
+     a reviewer can follow the whole design without clicking. Then the names
+     of the attached screens.
    - **How it works**: each moment of the flow in a line or two, phone and
      desktop where they differ.
    - **Not chosen**: one line on each option that lost, and why.
-   - **See it**: links to the page, `?view=desktop`, `?view=build` and the
-     overview, and the names of the attached screens.
    - **New pieces**: the numbered list from step 1 with each answer, or
      "None".
    - **Approved by** <name> on <date>.

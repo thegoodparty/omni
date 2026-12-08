@@ -1,8 +1,9 @@
 # Design workflow
 
 How `gp-design` (`../SKILL.md`) makes a design: three options, or one design
-("One design" below). Paths are relative to `.claude/skills/gp-design/`.
-Everything is drawn with the real styleguide components.
+("One design" below); the person picks (`../SKILL.md` §1). Paths are relative
+to `.claude/skills/gp-design/`. Everything is drawn with the real styleguide
+components.
 
 Produce three design options for a feature, as one page the team can open, click
 through and comment on. The user gives you a ticket (ClickUp URL) or a plain
@@ -46,6 +47,10 @@ collapsed:
 5. Open questions (`#questions`): every question for a person, from steps 1 to
    4 and step 9, in two lists: "Decisions needed" and "Rulebook vs code
    (copied, no action)". "None" when a list is empty.
+6. Sources (`#brief-sources`): what this reading rests on, the ticket, notes,
+   docs and code paths read.
+7. Not solved (`#brief-not-solved`): what the design leaves out of the task
+   and why, or "None".
 
 Each option has:
 
@@ -126,7 +131,12 @@ that today, and add "add <what> to fixtures.md" under Decisions needed.
 ## Process
 
 Work in a scratch folder outside any repo, `<work>/`, and keep the page in
-`<work>/page/`.
+`<work>/page/`. Keep one `<work>/design.md` for the people who pick the run up
+later: the plan (steps 1 to 5 in a few lines each), every question asked and
+its answer, what each check run found and fixed, and the links once
+published. Working notes the steps name (`notes/coverage.md`, an option's
+rows) stay in `<work>/notes/`; `design.md` points to them rather than
+copying them.
 
 1. **Read everything.** The ticket and its comments, every linked doc, meeting
    notes. Then the design system docs above. Then the code the feature touches:
@@ -279,12 +289,16 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    320px. On the page, click through the phone frame; open Desktop preview and
    click through it at 1280, 1024 and 1023.
    `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
-   writes `overview.html` (below, step 10), and screenshots the page and every screen and state alone (phone, and each
-   screen at 320, 1280, 1024 and 1023), at full height when the screen scrolls,
+   writes the canvas, `canvas.html` and its images in `canvas/` (below,
+   step 10), and screenshots the page and every screen, state and `affected`
+   screen alone (phone and 1280, and each screen at 320, 1024 and 1023 too),
+   at full height when the screen scrolls,
    clicks every `data-go` on every screen at 375, runs axe-core inside the
-   frame on every phone and desktop shot, and reports page errors, blank
-   icons, sideways scroll, dead `data-go`, screens of one option that come
-   out identical, and each serious or critical accessibility rule broken
+   frame on every phone and desktop shot, and reports page and console errors, blank
+   icons, sideways scroll, dead `data-go` (hidden ones too), a screen still
+   scrolling inside after the frame grows (cut off), an open overlay past the
+   full-height frame, screens of one option that come
+   out identical, states identical at both widths, and each serious or critical accessibility rule broken
    (contrast, names and labels, ARIA, target size) with the shots it broke
    on. It shoots several pages at once, so it takes under a minute. It also
    walks every path the flow file exports (`paths`, see the template) from
@@ -310,7 +324,9 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    screenshot it. Confirm no icon is blank. Fix anything clipped,
    overlapping, dead or off-system. Controls marked `data-inert` (not part of
    this change) are exempt from clicking.
-8. **Senior design review.** Run it as `reference/senior-review.md` says,
+8. **Senior design review, only when the person asks for one**
+   (`../SKILL.md` §3). Otherwise go to step 9 and say "Senior review: not
+   requested" in the hand-back. Run it as `reference/senior-review.md` says,
    once, and apply its fixes. It also covers the fit to the task: the
    review lens, distinct options, and an option that changes an existing
    system the ticket doesn't ask to change. Any copy a fix changes goes in
@@ -338,28 +354,35 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    showing by default. Render at the step 7 widths, confirm the build
    shapes are hidden on the page, then open each `?view=build` tab and
    screenshot it. Any later edit to an option means rerunning this step.
-10. **Publish** the overview first: `<work>/screens/overview.html` (step 7's
-    `shoot.mjs` writes it) as a Claude artifact, with its images
-    (`screens/overview/*.jpg`) as the artifact's files. The Artifact tool
-    takes only files under the working directory or the session's
-    scratchpad, so when `<work>` is under neither (`/tmp`), first copy
-    `screens/overview.html` and `screens/overview/` into a folder in the
-    scratchpad, or keep `<work>` there from the start. It is one flat
-    canvas, every path as a row of desktop steps over the same steps on a
-    phone, then every state in a row, for someone who wants to see the whole design without
-    clicking. It has no inner scroll, links or script; keep it that way. Put its link
-    on the page's `<main>` as `data-overview="<link>"`, so the frame head gets
-    an Overview button beside Desktop preview. Then publish the page
+10. **Publish** the prototype and the canvas together. Copy step 7's
+    `<work>/screens/canvas.html` and `<work>/screens/canvas/` into
+    `<work>/page/`, and set `data-canvas="canvas.html"` on the page's
+    `<main>`, so the frame head gets a Canvas button beside Desktop
+    preview. The canvas is every screen on one page with no clicking: per
+    option, the flow's steps in order as a row at desktop over the same
+    steps on a phone, then the states a click can't reach (each at desktop
+    and phone, under a title that names the step it belongs to), then the
+    screens elsewhere in the product the change touches. A frame holds only
+    the screen; its title and notes sit above it, and each frame has its own
+    id (`desktop-a-review`, `phone-a-state-empty`), so a Vercel comment says
+    which screen it is about. It has no inner scroll, links or script; keep
+    it that way. Then publish the page folder
     with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
     `.claude/skills/artifacts/scripts/publish.sh <work>/page <feature>-options`, for
-    example `import-contacts-options`.
+    example `import-contacts-options`. The canvas is at `canvas.html` on the
+    same link.
+    When the person asks for a Claude Design canvas as well (one they move
+    and comment on in Claude), run `node scripts/flow/design-canvas.mjs
+    <work>` and publish it as its own section says: it builds the same frames
+    from the same images. Only the session that made it can read its
+    comments, so it is never the only canvas.
     Pass `--update` when you republish. Publishing needs `npx vercel login`
     with a goodparty.org account that can assign `*.artifacts.goodparty.org`
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
     that access, and hand back the local `index.html` meanwhile. When the
     person asked not to use Vercel, or there is no `vercel login` and no
-    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `index.html` as a Claude artifact instead, or hand
+    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `canvas.html` with its images as a Claude artifact first, put its link in `data-canvas`, then publish `index.html` as a Claude artifact, or hand
     back its local path when the session has no Artifact tool.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole
@@ -373,7 +396,7 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     `no-build-shape.txt` if there is one, every line under "Decisions needed"
     as a question for a person, and the "Rulebook vs code" lines as FYI. Add any cheap
     variants worth testing later. Say that viewing needs a Good Party Vercel
-    sign-in.
+    sign-in, and that comments can go on the prototype, the canvas or the card.
 
 ## One design
 
@@ -401,8 +424,17 @@ When people comment after the first publish:
 1. Once a direction is picked, drop the other options. Keep only the chosen one,
    and mark it on the page (`<main class="page" data-picked="a">`) so `check.py`
    checks one option.
-2. Read every open thread, on Vercel (see the `artifacts` skill) and on the
-   ticket. Reply to each and resolve it.
+2. Read every open comment in all three places, every round:
+   - **The prototype and the canvas:** Vercel comments (see the `artifacts`
+     skill; the canvas's are on `canvas.html`, and the frame id says which
+     screen), or, when they are Claude artifacts, their comments
+     (`ArtifactComments`), and a Claude Design canvas's when one was made.
+   - **The card:** `clickup_get_task_comments` and the replies in each thread.
+
+   Reply to each where it was left and resolve it. When a comment on one
+   surface changes what another shows, update both and say so in the reply.
+   Only comments a person sent to Claude are read without asking; for the
+   others, ask the person before reading them.
 3. Ambiguity: apply a comment's fix everywhere the same pattern appears and say so
    in the reply, or ask. Never take the narrowest reading.
 4. Rebuild the appendix to cover every state the build will need, and add the
@@ -473,3 +505,28 @@ system and never forks it.
   wireframes directly in the page.
 - **Public repo.** This repo is public. Ticket text, meeting notes and the built
   page stay in the scratch folder and on Vercel, never committed here.
+
+## Claude Design canvas (on request)
+
+Only when the person asks for one (step 10). It needs the Claude artifact tools
+and step 7's `shoot.mjs` run, whose `<work>/screens/canvas-frames.json` and
+`<work>/screens/canvas/*.jpg` it lays out: Summary and Questions on the left,
+then per option its steps at desktop with the phone under each, its states and
+its affected screens.
+
+1. Create the canvas from the Design type (`guide` with intent design gives
+   it), for its link.
+2. Run `node scripts/flow/design-canvas.mjs <work>` (add `--prototype <url>`
+   for the prototype's links on the Summary frame). Upload the files it lists
+   in `<work>/screens/design-canvas/upload.json` to the canvas with
+   `upload_asset` (10 a call), save the replies as they came back in one file
+   (`<work>/screens/design-canvas/uploads.json`, one after another), and run
+   `node scripts/flow/design-canvas.mjs <work> --urls <work>/screens/design-canvas/uploads.json`:
+   it matches each reply to its image by sha256.
+3. `publish_files` every file in `<work>/screens/design-canvas/project/` as
+   `project/<name>`, mode patch, with the paths in
+   `<work>/screens/design-canvas/remove.json` (frames gone since the last run)
+   as `remove`.
+
+After a revision, rerun step 7 and `design-canvas.mjs`: it lists only the
+images that changed for upload.
