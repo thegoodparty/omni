@@ -363,21 +363,39 @@ export const doneToHome = async (
   })
 
   await pressDock(page, 'Done')
-  await expect(page.locator('.ww .shell')).toHaveClass(/ending/)
-  await expect(page.locator('.ww .step')).toHaveCSS('opacity', '0')
-  await expect(page.locator('.ww .topbar > *').first()).toHaveCSS(
-    'opacity',
-    '0',
-  )
-  await expect(page.locator('.ww .foot > div')).toHaveCSS('opacity', '0')
-  await expect(page.locator('.ww .confetti')).toHaveCSS('opacity', '0')
-  // Nothing is drawn over the stage, and it keeps its own background.
-  await expect(page.locator('.ww .exit')).toHaveCount(0)
-  expect(
-    await page
-      .locator('.ww .stage')
-      .evaluate((stage) => getComputedStyle(stage).backgroundImage),
-  ).toContain('gradient')
+  // Read in the page, not through locators: Playwright holds a locator's
+  // retries back while a page is on its way, and home is on its way here.
+  const onScreen = (): Promise<Record<string, string | number | boolean>> =>
+    page.evaluate(() => {
+      const opacity = (selector: string): string => {
+        const element = document.querySelector(selector)
+        return element ? getComputedStyle(element).opacity : 'missing'
+      }
+      const stage = document.querySelector('.ww .stage')
+      return {
+        ending:
+          document.querySelector('.ww .shell')?.classList.contains('ending') ??
+          false,
+        step: opacity('.ww .step'),
+        header: opacity('.ww .topbar > *'),
+        footer: opacity('.ww .foot > div'),
+        confetti: opacity('.ww .confetti'),
+        // Nothing is drawn over the stage, and it keeps its own background.
+        covers: document.querySelectorAll('.ww .exit').length,
+        stageKeepsItsBackground: stage
+          ? getComputedStyle(stage).backgroundImage.includes('gradient')
+          : false,
+      }
+    })
+  await expect.poll(onScreen, { timeout: 15_000 }).toEqual({
+    ending: true,
+    step: '0',
+    header: '0',
+    footer: '0',
+    confetti: '0',
+    covers: 0,
+    stageKeepsItsBackground: true,
+  })
   const marks = await page.evaluate(() => window.__welcomeDone)
   await takePicture(page, watch.pictures, 'done-1-faded')
   // Home has not answered yet, and the welcome's empty frame is still up.

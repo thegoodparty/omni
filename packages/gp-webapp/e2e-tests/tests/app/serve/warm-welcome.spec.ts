@@ -514,7 +514,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   await expect(recap.locator('.rline').last()).toHaveCSS('opacity', '1', {
     timeout: 30_000,
   })
-  const done = await doneToHome(page, { pictures: 'done', holdMs: 4000 })
+  const done = await doneToHome(page, { pictures: 'done', holdMs: 6000 })
   recordTiming(testInfo, 'done-to-home', { ...done })
 
   rating.stop()
