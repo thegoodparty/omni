@@ -236,16 +236,15 @@ comparison, just wired through different dispatch flows.
 
 ## Where a real run works
 
-A real run executes in gp-api's own agent worker, so it works anywhere
-gp-api has a real `ANTHROPIC_API_KEY`, locally included
-(`top_community_issues` also needs the `PEOPLE_DATABRICKS_*` identity for its
-lean query).
+A real run executes in gp-api's own agent worker. Trending Issues uses
+DeepSeek V4.1 Flash on Fireworks. Top Community Issues uses Claude on Bedrock
+when deployed and needs the `PEOPLE_DATABRICKS_*` identity for its lean query.
 
-- **Local:** yes, when the pg-boss worker is running and gp-api has an
-  `ANTHROPIC_API_KEY`. Use `POST /seed` for UI work that does not need a real
-  model run.
-- **PR preview:** manual dispatch works when the preview has an
-  `ANTHROPIC_API_KEY`; the automation gates are off.
+- **Local:** run the pg-boss worker and set `FIREWORKS_API_KEY` for Trending
+  Issues or `ANTHROPIC_API_KEY` for Top Community Issues. Use `POST /seed` for
+  UI work that does not need a real model run.
+- **PR preview:** manual dispatch and Universal Judge can run agents. Previews
+  use the dev Fireworks key and their own Bedrock task role. Automation is off.
 - **Dev:** yes, but only when triggered by hand. `MEETINGS_AUTOMATION_ENABLED`
   is `true` only in prod, and it gates only `onElectedOfficeCreated` and the
   crons. So a new dev office dispatches nothing. Use the staff buttons on the

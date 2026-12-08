@@ -1,6 +1,6 @@
 ---
 title: Deployed gp-api runs the same Claude models on Bedrock US system profiles
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-07
 code: ['#4325']
@@ -10,7 +10,7 @@ scope:
   - packages/gp-api/src/caseScout/services/caseScoutModel.service.ts
   - packages/gp-api/deploy/index.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-08-pr-previews-use-the-dev-fireworks-key.md
 ---
 
 # Deployed gp-api runs the same Claude models on Bedrock US system profiles

@@ -2,9 +2,9 @@
 
 The shared resolver in `services/inferenceModels.ts` supplies the same Claude
 models to background agents, the five chat scopes, one-offs and Case Scout.
-Deployed gp-api (preview, dev and prod) calls Bedrock; local runs and direct
-local evals still use Anthropic. No deployed call falls back to another
-provider. Gemini and Python keep their own clients.
+Deployed gp-api (preview, dev and prod) calls Bedrock for Claude; local runs
+and direct local evals use Anthropic for Claude. No deployed call falls back
+to another provider. Gemini and Python keep their own clients.
 
 - **Non-streaming** (`chatCompletion`, `jsonCompletion`, `toolCompletion`) use
   `generateText` / `generateObject` from the `ai` SDK.
@@ -35,10 +35,11 @@ behavior and private-tool receipts remain unchanged. No user-ID header is
 sent to Bedrock.
 
 The shared resolver accepts an explicit `fireworks:accounts/fireworks/models/...`
-reference for Fireworks using the deployment's `FIREWORKS_API_KEY`. No shipped
-model points there; a fallback chain cannot mix providers. Sensitive scopes
-still use only Claude models. Fireworks reports billed costs by deployment
-key and model. Bedrock system profiles do not separate billed costs by gp-api
+reference for Fireworks. Trending Issues uses DeepSeek V4.1 Flash; the other
+background agents and sensitive scopes keep their existing models. Previews
+use the dev `FIREWORKS_API_KEY`. A fallback chain cannot mix providers. Fireworks
+reports billed costs by key and model, so dev and preview share billing
+attribution. Bedrock system profiles do not separate billed costs by gp-api
 workload or environment.
 
 ## Prompt caching

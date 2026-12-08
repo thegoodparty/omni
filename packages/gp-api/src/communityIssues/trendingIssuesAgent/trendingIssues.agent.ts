@@ -18,7 +18,7 @@ export const trendingIssuesAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: TrendingIssuesInputSchema,
   output: TrendingIssuesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'fireworks:accounts/fireworks/models/deepseek-v4p1-flash',
   prompt: TRENDING_ISSUES_PROMPT,
   tools: { getCommunityIssues, webSearch, checkLink, fetchPage, renderPage },
   onArtifact: (output, run, { get }) =>
