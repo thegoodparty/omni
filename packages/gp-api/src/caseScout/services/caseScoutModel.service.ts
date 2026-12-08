@@ -1,19 +1,13 @@
 import { Injectable } from '@nestjs/common'
-import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateText,
   NoObjectGeneratedError,
   NoOutputGeneratedError,
   Output,
-  type LanguageModel,
   type LanguageModelUsage,
   type SystemModelMessage,
 } from 'ai'
-import {
-  resolveAnthropicInference,
-  resolveInferenceModel,
-  useBedrockForProduct,
-} from '@/llm/services/inferenceModels'
+import { resolveClaudeInference } from '@/llm/services/inferenceModels'
 import {
   productMapReference,
   SCORING_MODEL,
@@ -83,30 +77,6 @@ export const scoringSystem = (scope: string): SystemModelMessage[] => [
 // Python reader made them; the callers own the retry rules.
 @Injectable()
 export class CaseScoutModelService {
-  private async model(abortSignal: AbortSignal): Promise<{
-    model: LanguageModel
-    provider: CaseScoutInferenceProvider
-  }> {
-    if (useBedrockForProduct('case-scout', [SCORING_MODEL])) {
-      const { model } = await resolveInferenceModel(
-        `bedrock:${SCORING_MODEL}`,
-        {
-          workload: 'case-scout',
-          abortSignal,
-        },
-      )
-      return { model, provider: 'bedrock' }
-    }
-    return {
-      model: resolveAnthropicInference(
-        SCORING_MODEL,
-        'case-scout',
-        createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY }),
-      ).model,
-      provider: 'anthropic',
-    }
-  }
-
   async scoreTranscript(
     scope: string,
     transcript: string,
@@ -115,7 +85,7 @@ export class CaseScoutModelService {
   ): Promise<ScoreResponse> {
     try {
       const abortSignal = withTimeout(signal)
-      const { model, provider } = await this.model(abortSignal)
+      const { model, provider } = resolveClaudeInference(SCORING_MODEL)
       const result = await generateText({
         model,
         system: scoringSystem(scope),
@@ -150,7 +120,7 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<string> {
     const abortSignal = withTimeout(signal)
-    const { model, provider } = await this.model(abortSignal)
+    const { model, provider } = resolveClaudeInference(SCORING_MODEL)
     const result = await generateText({
       model,
       system,
@@ -172,7 +142,7 @@ export class CaseScoutModelService {
   ): Promise<string> {
     try {
       const abortSignal = withTimeout(signal)
-      const { model, provider } = await this.model(abortSignal)
+      const { model, provider } = resolveClaudeInference(SCORING_MODEL)
       const result = await generateText({
         model,
         system: SECOND_READ_PROMPT,

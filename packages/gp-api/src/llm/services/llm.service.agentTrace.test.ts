@@ -9,11 +9,10 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
-import { inferenceSpanProcessor } from './inferenceSpans'
 import {
   LlmService,
   type AgentTraceIdentity,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
@@ -59,15 +58,13 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   let provider: BasicTracerProvider
 
   const serviceFor = (model: MockLanguageModelV3) => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: () => model as LanguageModel,
-    })
+    const resolveModel: ModelResolver = () => model as LanguageModel
     return new LlmService(
       createMockLogger(),
       realStreamText as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
+      resolveModel,
     )
   }
 
@@ -92,10 +89,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
     vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
     exporter = new InMemorySpanExporter()
     provider = new BasicTracerProvider({
-      spanProcessors: [
-        inferenceSpanProcessor,
-        new SimpleSpanProcessor(exporter),
-      ],
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
     })
     trace.setGlobalTracerProvider(provider)
   })
@@ -127,13 +121,13 @@ describe('LlmService.streamChatCompletion telemetry', () => {
       'gen_ai.request.model': 'claude-sonnet-4-6',
       'gen_ai.usage.input_tokens': 11,
       'gen_ai.usage.output_tokens': 7,
-      'gen_ai.usage.cache_read.input_tokens': 5,
-      'gen_ai.usage.cache_creation.input_tokens': 2,
+      'ai.usage.inputTokenDetails.cacheReadTokens': 5,
+      'ai.usage.inputTokenDetails.cacheWriteTokens': 2,
     })
     expect(
       exporter
         .getFinishedSpans()
-        .filter((span) => span.attributes['agento11y.record'] === true),
+        .filter((span) => span.attributes['gen_ai.operation.name'] === 'chat'),
     ).toEqual([generationSpan()])
   })
 

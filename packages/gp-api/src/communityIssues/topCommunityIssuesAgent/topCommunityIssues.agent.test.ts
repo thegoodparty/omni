@@ -7,7 +7,7 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import { agentManifest, manifestShapeHash } from '@/agents/manifest'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
@@ -149,7 +149,7 @@ const scriptedModel = (
     },
   })
   spies.push(
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -452,7 +452,7 @@ describe('top_community_issues on gp-api agents', () => {
     ]
     const prompts: string[] = []
     spies.push(
-      vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
         model: new MockLanguageModelV3({
           doStream: async (options) => {
             prompts.push(JSON.stringify(options.prompt))
@@ -523,7 +523,7 @@ describe('top_community_issues on gp-api agents', () => {
     )
     const prompts: string[] = []
     spies.push(
-      vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
         model: new MockLanguageModelV3({
           doStream: async (options) => {
             prompts.push(JSON.stringify(options.prompt))

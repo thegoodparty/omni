@@ -268,14 +268,11 @@ without the payload. Chat SSE and chat history still use receipts.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 
-## Bedrock validation
+## Inference
 
-A [dev-only, explicit workload/model opt-in](../llm/README.md#provider-validation)
-can exercise the existing background loop on the same Claude model. Do not
-select agents with private people tools for this validation. Keep the model,
-client tools, cache hint and output cap unchanged. Run only isolated synthetic
-work; finish or discard those runs before changing the opt-in, so a retry does
-not mix transports mid-history. A settled artifact never resolves a provider.
+Background agents on ECS use the same Claude IDs via
+[Bedrock's US system profiles](../llm/README.md#inference-transports).
+A settled artifact goes straight to publication without resolving a model.
 
 ## Observability
 
@@ -301,7 +298,7 @@ never recorded.
 ## Tests
 
 `agents.service.test.ts` is the pattern: register a test agent in `AGENTS`
-for the file (and delete it after), `vi.spyOn(AgentModels, 'resolve')` to
+for the file (and delete it after), `vi.spyOn(agentModels, 'resolveAgentModel')` to
 return a `MockLanguageModelV3`, call `AgentsService.run`, then
 `service.jobs.settle()` and assert on the rows.
 `agents.service.shutdown.test.ts` stops a stand-in gp-api task mid-run to

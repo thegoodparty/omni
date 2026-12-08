@@ -85,7 +85,7 @@ import { buildCampaignManagerPresentPastOutreachTool } from '../chat-tools/prese
 import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.tool'
 
 // Sensitive scope: the agent is grounded in the candidate's own campaign data,
-// so it runs Anthropic-only. The registry fails closed on any non-claude model.
+// so it runs only supported Claude models. The registry fails closed on any unsupported model.
 export const CAMPAIGN_MANAGER_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',

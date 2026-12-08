@@ -1,38 +1,19 @@
-import {
-  BedrockClient,
-  GetInferenceProfileCommand,
-} from '@aws-sdk/client-bedrock'
-import { context, trace } from '@opentelemetry/api'
-import { node } from '@opentelemetry/sdk-node'
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace-base'
-import { mockClient } from 'aws-sdk-client-mock'
 import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { bedrockModelArns, bedrockProfileName } from '@/llm/bedrockInference'
-import { inferenceSpanProcessor } from '@/llm/services/inferenceSpans'
 import { SecondReadCallError } from '../util/gate.util'
 import {
   CaseScoutModelService,
   ScoreParseError,
 } from './caseScoutModel.service'
 
-let tracerProvider: node.NodeTracerProvider | undefined
-
-afterEach(async () => {
-  await tracerProvider?.shutdown()
-  context.disable()
-  trace.disable()
+afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
 const opus = 'claude-opus-4-7'
-const profileArn =
-  'arn:aws:bedrock:us-west-2:000000000000:application-inference-profile/scout'
-const bedrockUrl = `https://bedrock-runtime.us-west-2.amazonaws.com/model/${encodeURIComponent(profileArn)}/invoke`
+const bedrockUrl =
+  'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-opus-4-7/invoke'
 
 const okReply = (text: string = '{"session_id":"synthetic","requests":[]}') =>
   Response.json({
@@ -52,43 +33,19 @@ const okReply = (text: string = '{"session_id":"synthetic","requests":[]}') =>
   })
 
 const enableBedrock = () => {
+  vi.stubEnv('NODE_ENV', 'production')
   vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
-  vi.stubEnv('AI_INFERENCE_VALIDATION_ENABLED', 'true')
-  vi.stubEnv(
-    'BEDROCK_PRODUCT_VALIDATION_TARGETS',
-    JSON.stringify([`case-scout:${opus}`]),
-  )
-  vi.stubEnv(
-    'BEDROCK_INFERENCE_PROFILE_ARNS',
-    JSON.stringify({
-      [`case-scout:${opus}`]: profileArn,
-    }),
-  )
   vi.stubEnv('AWS_PROFILE', undefined)
   vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key')
   vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key')
   vi.stubEnv('AWS_SESSION_TOKEN', 'test-task-session')
   vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', 'must-not-use')
-  const bedrock = mockClient(BedrockClient)
-  bedrock.on(GetInferenceProfileCommand).resolves({
-    inferenceProfileName: bedrockProfileName('case-scout', opus),
-    inferenceProfileArn: profileArn,
-    models: bedrockModelArns(opus).map((modelArn) => ({ modelArn })),
-    type: 'APPLICATION',
-    status: 'ACTIVE',
-  })
-  return bedrock
 }
 
 it('keeps Case Scout scoring on native structured output and cached system blocks', async () => {
-  vi.stubEnv('AI_INFERENCE_VALIDATION_ENABLED', 'true')
+  vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'test')
   vi.stubEnv('ANTHROPIC_API_KEY', 'test-key')
   vi.stubEnv('ANTHROPIC_BASE_URL', 'https://api.anthropic.com/v1')
-  const exporter = new InMemorySpanExporter()
-  tracerProvider = new node.NodeTracerProvider({
-    spanProcessors: [inferenceSpanProcessor, new SimpleSpanProcessor(exporter)],
-  })
-  tracerProvider.register()
   const score = { session_id: 'synthetic', requests: [] }
   const fetch = vi.fn<typeof globalThis.fetch>(async () => okReply())
   vi.stubGlobal('fetch', fetch)
@@ -115,33 +72,12 @@ it('keeps Case Scout scoring on native structured output and cached system block
   })
   expect(body).not.toHaveProperty('tools')
   expect(meter).toHaveBeenCalledExactlyOnceWith(0.0003075)
-  const generations = exporter
-    .getFinishedSpans()
-    .filter((span) => span.attributes['agento11y.record'] === true)
-  expect(generations).toHaveLength(1)
-  expect(generations[0]?.attributes).toMatchObject({
-    'gen_ai.agent.name': 'case-scout',
-    'gen_ai.provider.name': 'anthropic',
-    'gen_ai.request.model': 'claude-opus-4-7',
-    'gen_ai.response.model': 'claude-opus-4-7',
-    'gen_ai.usage.input_tokens': 70,
-    'gen_ai.usage.output_tokens': 5,
-    'gen_ai.usage.cache_read.input_tokens': 40,
-    'gen_ai.usage.cache_creation.input_tokens': 10,
-  })
-  const spans = JSON.stringify(
-    exporter.getFinishedSpans().map((s) => s.attributes),
-  )
-  expect(spans).not.toContain('Synthetic transcript.')
-  expect(spans).not.toContain(JSON.stringify(score))
 })
 
-it('keeps the native Opus schema, prompt, token limits and cache on Bedrock', async ({
-  onTestFinished,
-}) => {
+it('keeps the native Opus schema, prompt, token limits and cache on Bedrock', async () => {
   vi.stubEnv('ANTHROPIC_API_KEY', 'test-key')
   vi.stubEnv('ANTHROPIC_BASE_URL', 'https://api.anthropic.com/v1')
-  vi.stubEnv('BEDROCK_PRODUCT_VALIDATION_TARGETS', undefined)
+  vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'test')
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockImplementationOnce(async () => okReply())
@@ -155,8 +91,7 @@ it('keeps the native Opus schema, prompt, token limits and cache on Bedrock', as
   const scope = 'chief_of_staff'
   const prompt = 'Synthetic transcript.'
   const score = await scout.scoreTranscript(scope, prompt, signal, meter)
-  const bedrock = enableBedrock()
-  onTestFinished(() => bedrock.restore())
+  enableBedrock()
   await expect(
     scout.scoreTranscript(scope, prompt, signal, meter),
   ).resolves.toEqual(score)
@@ -208,7 +143,6 @@ it('keeps the native Opus schema, prompt, token limits and cache on Bedrock', as
     expect(body).not.toHaveProperty('output_config')
     expect(body).not.toHaveProperty('tools')
   }
-  expect(bedrock.calls()).toHaveLength(3)
   expect(fetch).toHaveBeenCalledTimes(4)
   expect(meter.mock.calls.map(([cost]) => cost)).toEqual([
     expect.closeTo(0.0003075, 12),
@@ -218,11 +152,8 @@ it('keeps the native Opus schema, prompt, token limits and cache on Bedrock', as
   ])
 })
 
-it('meters malformed Opus output and does not retry or fall back on provider rejection', async ({
-  onTestFinished,
-}) => {
-  const bedrock = enableBedrock()
-  onTestFinished(() => bedrock.restore())
+it('meters malformed Opus output and does not retry or fall back on provider rejection', async () => {
+  enableBedrock()
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockImplementationOnce(async () =>
@@ -248,7 +179,6 @@ it('meters malformed Opus output and does not retry or fall back on provider rej
   await expect(
     scout.secondRead('{}', 'Synthetic source.', signal, meter),
   ).rejects.toBeInstanceOf(SecondReadCallError)
-  expect(bedrock.calls()).toHaveLength(3)
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(
     Array<string>(3).fill(bedrockUrl),
   )

@@ -4,7 +4,7 @@ import { HttpStatus } from '@nestjs/common'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import {
@@ -131,13 +131,11 @@ const mockAgent = ({
       }
     },
   })
-  scopedMock(vi.spyOn(service.app.get(AgentModels), 'resolve')).mockReturnValue(
-    {
-      model,
-      modelId: 'claude-sonnet-4-6',
-      provider: 'anthropic',
-    },
-  )
+  scopedMock(vi.spyOn(agentModels, 'resolveAgentModel')).mockReturnValue({
+    model,
+    modelId: 'claude-sonnet-4-6',
+    provider: 'anthropic',
+  })
 }
 
 const mockReachability = () =>

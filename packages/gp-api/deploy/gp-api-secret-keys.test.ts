@@ -19,6 +19,12 @@ describe('GP_API_SECRET_KEYS', () => {
     }
   })
 
+  it('does not inject the direct Anthropic key into any ECS stack', () => {
+    for (const keys of Object.values(GP_API_SECRET_KEYS)) {
+      expect(keys).not.toContain('ANTHROPIC_API_KEY')
+    }
+  })
+
   it('declares the Fireworks key once on dev and prod, never on preview', () => {
     for (const environment of ['dev', 'prod'] as const) {
       expect(

@@ -257,12 +257,10 @@ and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Inference and spend
 
-All three calls default to direct Anthropic `claude-opus-4-7`. The explicit dev
-product target `case-scout:claude-opus-4-7` selects that same model on a verified
-Bedrock US profile. Keep the target unset until the separate
-[Opus 4.7 validation](../llm/README.md#before-any-cutover) passes. Scoring
-uses the same strict native schema and both cache points; none of the calls
-use tools or SDK generation retries.
+All three calls use `claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
+in deployed gp-api. Local calls still use direct Anthropic. Scoring preserves
+the strict native schema and both cache points; none of the calls use tools or
+SDK generation retries. The flat estimated budget is unchanged.
 
 Two numbers, side by side in each score (`measuredCostUsd`, `costUsd`) and in
 the run record (`measuredSpendUsd`, `spendUsd`, each split into score, draft

@@ -1,6 +1,5 @@
 import * as aws from '@pulumi/aws'
 import * as pulumi from '@pulumi/pulumi'
-import { z } from 'zod'
 import { createAnnotationAttachmentsBucket } from './components/annotation-attachments-bucket'
 import { createChatAttachmentsBucket } from './components/chat-attachments-bucket'
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
@@ -31,17 +30,10 @@ import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 import {
-  BEDROCK_INFERENCE_REGION,
-  bedrockModelArns,
   BedrockModelIdSchema,
-  bedrockProfileName,
-  BedrockProductTargetSchema,
+  bedrockModelArns,
+  bedrockSystemProfileArn,
 } from '../src/llm/bedrockInference'
-import {
-  FireworksModelIdSchema,
-  INFERENCE_APPLICATION,
-  INFERENCE_WORKLOADS,
-} from '../src/llm/inferenceContext'
 
 export = async () => {
   const config = new pulumi.Config()
@@ -586,62 +578,47 @@ export = async () => {
   // not every bucket/queue in the account.
   const region = 'us-west-2'
   const accountId = '333022194791'
-  const bedrockTargets =
-    environment === 'dev'
-      ? z
-          .array(
-            z.strictObject({
-              workload: z.enum(INFERENCE_WORKLOADS),
-              modelId: BedrockModelIdSchema,
-            }),
-          )
-          .parse(config.getObject('bedrockInferenceValidationTargets') ?? [])
-      : []
-  const bedrockProductTargets =
-    environment === 'dev'
-      ? BedrockProductTargetSchema.array()
-          .refine(
-            (targets) =>
-              targets.every((target) =>
-                bedrockTargets.some(
-                  ({ workload, modelId }) =>
-                    target === `${workload}:${modelId}`,
-                ),
-              ),
-            'Bedrock product validation targets require matching application profiles',
-          )
-          .parse(config.getObject('bedrockProductValidationTargets') ?? [])
-      : []
-  const fireworksValidationModel =
-    environment === 'dev'
-      ? FireworksModelIdSchema.optional().parse(
-          config.get('fireworksInferenceValidationModel'),
-        )
-      : undefined
   const bedrockInvokeActions = [
     'bedrock:InvokeModel',
     'bedrock:InvokeModelWithResponseStream',
   ]
-  const bedrockProfiles = bedrockTargets.map(({ workload, modelId }) => {
-    const name = bedrockProfileName(workload, modelId)
-    return {
-      workload,
-      modelId,
-      profile: new aws.bedrock.InferenceProfile(name, {
-        name,
-        modelSource: {
-          copyFrom: `arn:aws:bedrock:${BEDROCK_INFERENCE_REGION}:${accountId}:inference-profile/us.anthropic.${modelId}`,
-        },
-        tags: {
-          InferenceApp: INFERENCE_APPLICATION,
-          InferenceEnvironment: environment,
-          InferenceWorkload: workload,
-          InferenceProvider: 'bedrock',
-          InferenceModel: modelId,
-        },
-      }),
-    }
-  })
+  const bedrockInvocations =
+    environment === 'preview'
+      ? [
+          {
+            Effect: 'Allow' as const,
+            Action: bedrockInvokeActions,
+            Resource: [
+              'arn:aws:bedrock:*::foundation-model/*',
+              `arn:aws:bedrock:*:${accountId}:application-inference-profile/*`,
+              `arn:aws:bedrock:*:${accountId}:inference-profile/*`,
+              `arn:aws:bedrock:*:${accountId}:custom-model-deployment/*`,
+              `arn:aws:bedrock:*:${accountId}:imported-model/*`,
+              `arn:aws:bedrock:*:${accountId}:provisioned-model/*`,
+              `arn:aws:bedrock:*:${accountId}:default-prompt-router/*`,
+              `arn:aws:bedrock:*:${accountId}:prompt-router/*`,
+              `arn:aws:bedrock:*:${accountId}:smart-router/*`,
+            ],
+          },
+        ]
+      : BedrockModelIdSchema.options.flatMap((modelId) => {
+          const arn = bedrockSystemProfileArn(accountId, modelId)
+          return [
+            {
+              Effect: 'Allow' as const,
+              Action: bedrockInvokeActions,
+              Resource: [arn],
+            },
+            {
+              Effect: 'Allow' as const,
+              Action: bedrockInvokeActions,
+              Resource: bedrockModelArns(modelId),
+              Condition: {
+                StringEquals: { 'bedrock:InferenceProfileArn': arn },
+              },
+            },
+          ]
+        })
 
   // Previews send through the vendor mock and get no SES resources.
   const emailOutreach =
@@ -916,27 +893,6 @@ jwIDAQAB
         prod: '',
       }),
       AI_MODELS: 'claude-sonnet-4-6',
-      ...((bedrockProfiles.length > 0 || fireworksValidationModel) && {
-        AI_INFERENCE_VALIDATION_ENABLED: 'true',
-      }),
-      ...(bedrockProductTargets.length > 0 && {
-        BEDROCK_PRODUCT_VALIDATION_TARGETS: JSON.stringify(
-          bedrockProductTargets,
-        ),
-      }),
-      ...(fireworksValidationModel && {
-        FIREWORKS_VALIDATION_MODEL: fireworksValidationModel,
-      }),
-      ...(bedrockProfiles.length > 0 && {
-        BEDROCK_INFERENCE_PROFILE_ARNS: pulumi.jsonStringify(
-          Object.fromEntries(
-            bedrockProfiles.map(({ workload, modelId, profile }) => [
-              `${workload}:${modelId}`,
-              profile.arn,
-            ]),
-          ),
-        ),
-      }),
       SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
       // select()-ed by environment on purpose: gp-admin is a single
@@ -1217,21 +1173,7 @@ jwIDAQAB
           'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
         ],
       },
-      ...bedrockProfiles.flatMap(({ modelId, profile }) => [
-        {
-          Effect: 'Allow' as const,
-          Action: ['bedrock:GetInferenceProfile', ...bedrockInvokeActions],
-          Resource: [profile.arn],
-        },
-        {
-          Effect: 'Allow' as const,
-          Action: bedrockInvokeActions,
-          Resource: bedrockModelArns(modelId),
-          Condition: {
-            StringEquals: { 'bedrock:InferenceProfileArn': profile.arn },
-          },
-        },
-      ]),
+      ...bedrockInvocations,
       ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0

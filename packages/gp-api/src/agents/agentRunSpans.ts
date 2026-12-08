@@ -79,7 +79,10 @@ export const agentRunSpanProcessor: SpanProcessor = {
     ) {
       span.setAttributes({
         'gen_ai.operation.name': 'chat',
-        'gen_ai.provider.name': system.split('.')[0] ?? system,
+        'gen_ai.provider.name':
+          system === 'bedrock.anthropic.messages'
+            ? 'aws.bedrock'
+            : (system.split('.')[0] ?? system),
       })
     }
   },

@@ -53,7 +53,6 @@
     "@ai-sdk/fireworks": "2.0.58",
     "@amplitude/experiment-node-server": "1.11.0",
     "@aws-crypto/sha256-js": "^5.2.0",
-    "@aws-sdk/client-bedrock": "3.1172.0",
     "@aws-sdk/client-bedrock-agentcore": "^3.1172.0",
     "@aws-sdk/client-cloudwatch": "^3.1158.0",
     "@aws-sdk/client-dynamodb": "^3.902.0",

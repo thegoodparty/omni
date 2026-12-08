@@ -12,7 +12,7 @@ import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
-import { type AgentModel, AgentModels } from './agentModels'
+import { type AgentModel, resolveAgentModel } from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { withAgentRunSpan } from './agentRunSpans'
 import { AGENTS } from './agents.registry'
@@ -57,10 +57,7 @@ const toJson = (value: unknown): Prisma.InputJsonValue => {
 // the rows and calls the loop again.
 @Injectable()
 export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
-  constructor(
-    private readonly jobs: JobsService,
-    private readonly models: AgentModels,
-  ) {
+  constructor(private readonly jobs: JobsService) {
     super()
   }
 
@@ -138,50 +135,37 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
       // it where the product reads it and never calls the model again.
-      const agentModel =
-        run.artifact === null
-          ? await this.models.resolve(
-              definition.model,
-              Object.keys(definition.tools),
-              timedOut.signal,
-            )
-          : null
       const output =
-        agentModel === null
-          ? run.artifact
-          : await withAgentRunSpan(
+        run.artifact ??
+        (await withAgentRunSpan(
+          { runId: run.id, agent: run.agentName, shapeHash },
+          async () => {
+            const loopOutput = await this.runLoop(
+              run,
+              definition,
+              resolveAgentModel(definition.model),
+              context,
               {
-                runId: run.id,
-                agent: run.agentName,
-                shapeHash,
-              },
-              async () => {
-                const loopOutput = await this.runLoop(
-                  run,
-                  definition,
-                  agentModel,
-                  context,
-                  {
-                    stopRequested: () =>
-                      job.signal.aborted &&
-                      job.signal.reason instanceof JobShutdownError,
-                    abortSignal: timedOut.signal,
-                  },
-                )
-                await definition.validateRun?.(input, {
-                  ...validation,
-                  phase: 'after',
-                })
-                timedOut.signal.throwIfAborted()
-                // Inside the span and before onArtifact, so a task that dies
-                // in between finds it here and does not redo the loop.
-                await this.model.update({
-                  where: { id: run.id },
-                  data: { artifact: toJson(loopOutput) },
-                })
-                return loopOutput
+                stopRequested: () =>
+                  job.signal.aborted &&
+                  job.signal.reason instanceof JobShutdownError,
+                abortSignal: timedOut.signal,
               },
             )
+            await definition.validateRun?.(input, {
+              ...validation,
+              phase: 'after',
+            })
+            timedOut.signal.throwIfAborted()
+            // Inside the span and before onArtifact, so a task that dies
+            // in between finds it here and does not redo the loop.
+            await this.model.update({
+              where: { id: run.id },
+              data: { artifact: toJson(loopOutput) },
+            })
+            return loopOutput
+          },
+        ))
       timedOut.signal.throwIfAborted()
       await definition.onArtifact(output, { runId: run.id, input }, context)
       const completion = definition.completion?.(output, input)

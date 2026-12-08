@@ -1,8 +1,3 @@
-import {
-  BedrockClient,
-  GetInferenceProfileCommand,
-} from '@aws-sdk/client-bedrock'
-import { mockClient } from 'aws-sdk-client-mock'
 import axios from 'axios'
 import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
@@ -21,7 +16,7 @@ import {
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
 import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
-import { bedrockModelArns, bedrockProfileName } from '@/llm/bedrockInference'
+
 import {
   bedrockEventStream,
   scannedPdfFixture,
@@ -97,7 +92,7 @@ const scriptedModel = (script: ScriptStep[], prompts: unknown[]) => {
   })
 }
 
-type ProviderSlot = { anthropicProvider: unknown }
+type ProviderSlot = { resolveModel: unknown }
 
 describe('chat turns stored on AgentMessage from the real model loop', () => {
   let headers: { headers: Record<string, string> }
@@ -117,21 +112,19 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     electedOfficeId = office.id
     headers = { headers: { 'X-Organization-Slug': slug } }
     originalProvider = (service.app.get(LlmService) as unknown as ProviderSlot)
-      .anthropicProvider
+      .resolveModel
   })
 
   afterEach(() => {
-    ;(
-      service.app.get(LlmService) as unknown as ProviderSlot
-    ).anthropicProvider = originalProvider
+    ;(service.app.get(LlmService) as unknown as ProviderSlot).resolveModel =
+      originalProvider
   })
 
   const mockModel = (script: ScriptStep[]) => {
     const prompts: unknown[] = []
     const model = scriptedModel(script, prompts)
-    ;(
-      service.app.get(LlmService) as unknown as ProviderSlot
-    ).anthropicProvider = { languageModel: () => model }
+    ;(service.app.get(LlmService) as unknown as ProviderSlot).resolveModel =
+      () => model
     return { prompts, model }
   }
 
@@ -535,46 +528,18 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     'keeps the Brave tool loop, attachments and SSE on native Bedrock in %s',
     async (scope, { onTestFinished }) => {
       const sonnet = 'claude-sonnet-4-6'
-      const profileArn =
-        'arn:aws:bedrock:us-west-2:000000000000:application-inference-profile/synthetic-sonnet'
-      const bedrock = mockClient(BedrockClient)
-      bedrock.on(GetInferenceProfileCommand).resolves({
-        inferenceProfileName: bedrockProfileName('chat', sonnet),
-        inferenceProfileArn: profileArn,
-        models: bedrockModelArns(sonnet).map((modelArn) => ({ modelArn })),
-        type: 'APPLICATION',
-        status: 'ACTIVE',
-      })
+      const profileId = 'us.anthropic.claude-sonnet-4-6'
       const peopleScope = vi
         .spyOn(service.app.get(PeopleDataService), 'scope')
         .mockResolvedValue(null)
-      const llm = service.app.get(LlmService)
-      const nativeStream = llm.streamChatCompletion.bind(llm)
-      const syntheticCap = vi
-        .spyOn(llm, 'streamChatCompletion')
-        .mockImplementation((args) =>
-          nativeStream({ ...args, maxOutputTokens: 8_192 }),
-        )
       onTestFinished(() => {
-        bedrock.restore()
         peopleScope.mockRestore()
-        syntheticCap.mockRestore()
         vi.unstubAllEnvs()
         vi.unstubAllGlobals()
       })
+      vi.stubEnv('NODE_ENV', 'production')
       vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
-      vi.stubEnv('AI_INFERENCE_VALIDATION_ENABLED', 'true')
-      vi.stubEnv(
-        'BEDROCK_PRODUCT_VALIDATION_TARGETS',
-        JSON.stringify(['chat:claude-sonnet-4-6', 'chat:claude-opus-4-7']),
-      )
-      vi.stubEnv(
-        'BEDROCK_INFERENCE_PROFILE_ARNS',
-        JSON.stringify({
-          'chat:claude-sonnet-4-6': profileArn,
-          'chat:claude-opus-4-7': profileArn.replace('sonnet', 'opus'),
-        }),
-      )
+
       vi.stubEnv('AWS_PROFILE', undefined)
       vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key')
       vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key')
@@ -643,7 +608,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const request = new Request(input, init)
         expect(request.url).toBe(
-          `https://bedrock-runtime.us-west-2.amazonaws.com/model/${encodeURIComponent(profileArn)}/invoke-with-response-stream`,
+          `https://bedrock-runtime.us-west-2.amazonaws.com/model/${profileId}/invoke-with-response-stream`,
         )
         expect(request.headers.get('authorization')).toMatch(
           /^AWS4-HMAC-SHA256 /,
@@ -734,7 +699,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       expect(sse).toContain('"type":"done"')
       expect(sse).not.toContain('"type":"error"')
       expect(bodies[0]).toMatchObject({
-        max_tokens: 8_192,
+        max_tokens: 64_000,
         tools: expect.arrayContaining([
           expect.objectContaining({
             name: toolName,

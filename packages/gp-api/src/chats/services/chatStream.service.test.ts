@@ -1569,9 +1569,7 @@ describe('ChatStreamService', () => {
             undefined,
             undefined,
             undefined,
-            () => ({
-              languageModel: () => model,
-            }),
+            () => model,
           )
           const chat = new ChatStreamService(
             store.asService(),

@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { AgentMessageRole, AgentRunStatus, Prisma } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
-import { AgentModels } from './agentModels'
+import * as agentModels from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
@@ -133,7 +133,7 @@ const scriptedModel = (
       }
     },
   })
-  vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+  vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
     model,
     modelId: 'claude-sonnet-4-6',
     provider: 'anthropic',
@@ -521,7 +521,7 @@ describe('AgentsService', () => {
         }
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -674,7 +674,7 @@ describe('AgentsService', () => {
         },
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('no model call expected')
@@ -799,7 +799,7 @@ describe('AgentsService', () => {
   })
 
   it('fails the run on its last attempt with the error', async () => {
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
@@ -836,7 +836,7 @@ describe('AgentsService', () => {
   // failed run leaves the next one waiting on a run that never lands.
   it('calls the definition onFailure hook with the error, once', async () => {
     failures = []
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
@@ -872,7 +872,7 @@ describe('AgentsService', () => {
       },
     })
     AGENTS.testThrowingFailure = throwing
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')

@@ -1,13 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common'
+import { BedrockModelIdSchema } from '@/llm/bedrockInference'
 import { ChatScope } from '../../../generated/prisma'
 import {
   CHAT_SCOPE_HANDLERS,
   ChatScopeHandler,
 } from '../types/chatScopeHandler'
-
-// A claude-* model id routes to Anthropic in LlmService.resolveChatModel;
-// anything else routes to Together. A sensitive scope must be Anthropic-only.
-const isClaudeRouted = (model: string): boolean => model.startsWith('claude')
 
 @Injectable()
 export class ChatScopeRegistry {
@@ -15,16 +12,15 @@ export class ChatScopeRegistry {
 
   constructor(@Inject(CHAT_SCOPE_HANDLERS) handlers: ChatScopeHandler[]) {
     for (const handler of handlers) {
-      // Fail closed at wiring time: a sensitive scope configured with any
-      // non-claude (Together-routed) model would silently send sensitive
-      // tool outputs to a provider outside the Anthropic agreement. Reject
-      // the misconfiguration up front rather than at request time.
+      // Reject an unsupported model in a sensitive scope before its first turn.
       if (handler.isSensitive) {
-        const offending = handler.models.filter((m) => !isClaudeRouted(m))
+        const offending = handler.models.filter(
+          (m) => !BedrockModelIdSchema.safeParse(m).success,
+        )
         if (handler.models.length === 0 || offending.length > 0) {
           throw new Error(
             `Sensitive chat scope "${handler.scope}" must declare a ` +
-              `non-empty Anthropic-only model chain; offending models: ` +
+              `non-empty supported Claude model chain; offending models: ` +
               `${offending.join(', ') || '(none configured)'}`,
           )
         }
