@@ -27,6 +27,8 @@ live queue names with the serving registry and deletes undeclared queues,
 excluding pg-boss's internal `__pgboss__` queues. Dev and prod reconcile their
 own databases. Manual releases can target an earlier revision and never
 delete queues. Boot does not delete queues, and there is no registration table.
+A retirement error does not block promotion; the next automatic release
+checks the live queues again.
 
 ## Context
 

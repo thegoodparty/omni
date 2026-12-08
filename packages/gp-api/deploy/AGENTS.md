@@ -10,7 +10,9 @@ service and serving task definition. It waits for one completed deployment
 with a running task without requiring the task count to match autoscaler's
 target. The task compares its own database's pg-boss queues with the serving
 registry and deletes undeclared application queues. Manual releases and
-ordinary app startup never delete queues. The removal PR must have
+ordinary app startup never delete queues. A cleanup error is visible in the
+retirement step but does not block E2E or promotion; the next automatic
+release retries against the live queue list. The removal PR must have
 [drain evidence](../src/jobs/AGENTS.md#retiring-a-queue) before merge.
 
 ## Key files
