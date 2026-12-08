@@ -142,9 +142,10 @@ resource "aws_lb_listener_rule" "ddhq_matcher_invalid" {
 #
 # They are released here rather than deleted, and the distinction is the whole
 # hand-off. `removed { lifecycle { destroy = false } }` drops a resource from
-# terraform's state without destroying the live object, which is what has to
-# happen first: the four belong to the alert filter, and the release train's
-# `ci-destroy-root.sh` step destroys them alongside the filter's own eleven.
+# terraform's state without destroying the live object. The four belong to the
+# alert filter, and the release train's `ci-destroy-root.sh` step destroys them
+# alongside the filter's own twelve — while they are still declared here, which
+# is why that step runs before this apply rather than after it.
 #
 # WHY NOT LET THEM BE DELETED HERE. `ci-apply-root.sh` refuses any plan with a
 # delete, and that guard is deliberate and stays. Releasing them here means this
@@ -156,12 +157,17 @@ resource "aws_lb_listener_rule" "ddhq_matcher_invalid" {
 # which would also break the release the moment the Lambda's own root had not
 # yet released its state. So: forget now, destroy in the teardown step.
 #
-# ORDER IN THE RELEASE TRAIN: this apply runs before the teardown step, so by
-# the time ci-destroy-root.sh reads shared-infra's state these four addresses
-# are already gone from it and its own `-target` plan finds nothing to do for
-# this file. That is the intended, self-healing end state — the targets stay
-# listed in the script because a release that runs on a commit BEFORE this one
-# merged would still find them here.
+# ORDER IN THE RELEASE TRAIN: the teardown step runs BEFORE this apply, not
+# after, and that ordering is load-bearing. The destroy finds its targets by
+# address in this root's state, so it can only delete these four while they are
+# still declared here. If this apply went first, the `removed` blocks below
+# would drop them from state without deleting them in AWS, and the destroy
+# would then find nothing to remove — leaving four load-balancer objects
+# running with no state entry and no config line pointing at them.
+#
+# Emptying them first, then applying, means these `removed` blocks describe
+# addresses the destroy already deleted. Terraform accepts that silently, which
+# is what makes a SECOND release report nothing to do on both sides.
 removed {
   from = aws_lb_target_group.alert_filter
   lifecycle {

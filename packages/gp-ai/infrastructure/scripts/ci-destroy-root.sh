@@ -214,7 +214,7 @@ destroy_state() {
   #
   # -target for every allowlisted address. Plan and destroy are therefore
   # bounded to those addresses by terraform itself, not only by the check
-  # below — which matters for shared-infra, where nineteen other resources live
+  # below — which matters for shared-infra, where sixteen other resources live
   # and none of them may be touched.
   terraform plan -destroy "${tf_args[@]}" -detailed-exitcode -out=tfplan.destroy \
     ${targets[@]+"${targets[@]}"} >>"$log" 2>&1

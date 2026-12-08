@@ -41,7 +41,7 @@ must never have.
 
 Destroying anything was impossible from CI. The guard in `ci-apply-root.sh` is
 correct — nobody reads an unattended destroy plan — but it left the alert
-filter's retirement with no automated path. The alternative was deleting eleven
+filter's retirement with no automated path. The alternative was deleting twelve
 Lambda-side objects and four load-balancer objects through the console, which is
 how a teardown gets half done and leaves an orphan that nothing owns.
 
