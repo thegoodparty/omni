@@ -201,7 +201,7 @@ export const AccountInformationCard = ({
             </p>
           </div>
           <div className="flex justify-end">
-            <Button asChild variant="outline" size="small">
+            <Button asChild variant="link" size="inline">
               <Link
                 href={plansHrefWithBackTo('/dashboard/account')}
                 onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
