@@ -3,7 +3,7 @@ title: Background agents return to one queue after the PMF cutover
 status: active
 decided_by: [swain]
 date: 2026-12-08
-code: ['#3835', '#4303', '#4300']
+code: ['#3835', '#4303', '#4300', '#4349']
 scope:
   - packages/gp-api/src/agents/agentRunQueue.ts
   - packages/gp-api/src/jobs/jobs.registry.ts
