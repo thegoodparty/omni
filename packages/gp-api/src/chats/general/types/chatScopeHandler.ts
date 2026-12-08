@@ -25,7 +25,7 @@ export interface ChatScopeHandler<
   TContext extends ScopeContext = ScopeContext,
 > {
   scope: ChatScope
-  // Sensitive scopes run Anthropic-only (see model routing / fail-closed). CoS
+  // Sensitive scopes run only supported Claude models (see model routing / fail-closed). CoS
   // is sensitive because tool outputs can carry constituent data into the next
   // turn's context.
   isSensitive: boolean

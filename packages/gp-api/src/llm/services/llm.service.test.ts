@@ -3,17 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
   LlmService,
-  type AnthropicProvider,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
 } from './llm.service'
 
-const stubAnthropicFactory: AnthropicProviderFactory = () =>
-  ({
-    languageModel: (model: string) => ({ modelId: model }) as never,
-  }) as AnthropicProvider
+const stubModelResolver: ModelResolver = (model) =>
+  ({ modelId: model }) as never
 
 const USER_MSG = { role: 'user' as const, content: 'Hi' }
 
@@ -29,7 +26,7 @@ const build = (): {
     vi.fn() as unknown as StreamTextFn,
     generateText as unknown as GenerateTextFn,
     generateObject as unknown as GenerateObjectFn,
-    stubAnthropicFactory,
+    stubModelResolver,
   )
   return { service, generateText, generateObject }
 }
@@ -45,9 +42,9 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     vi.unstubAllEnvs()
   })
 
-  it('throws when ANTHROPIC_API_KEY is missing', () => {
+  it('does not depend on the direct Anthropic key to construct the service', () => {
     vi.stubEnv('ANTHROPIC_API_KEY', undefined)
-    expect(() => build()).toThrow(/ANTHROPIC_API_KEY/)
+    expect(() => build()).not.toThrow()
   })
 
   it('chatCompletion returns text + tokens from generateText', async () => {

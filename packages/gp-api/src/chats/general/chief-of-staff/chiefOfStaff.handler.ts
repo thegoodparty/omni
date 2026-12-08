@@ -70,8 +70,8 @@ import { PriorityStatusService } from '@/priorities/services/priorityStatus.serv
 import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 
 // Sensitive scope: tool outputs (briefings, priorities, search results) flow
-// back into the model context, so this scope runs Anthropic-only. The registry
-// fails closed if any of these is not claude-routed.
+// back into the model context, so this scope runs only supported Claude models. The registry
+// fails closed if an unsupported model is configured.
 const COS_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
   (re) => re !== SECTION_MARK_SIGNAL,
 )

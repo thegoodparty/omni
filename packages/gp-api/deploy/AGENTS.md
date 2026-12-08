@@ -123,6 +123,25 @@ Dev and prod share one AWS account and region, so the identities (`outreachmail-
 
 SES allows one active receipt rule set per account and region, so the prod stack owns `outreach-inbound`, with one rule per environment writing to that environment's `goodparty-email-inbound-<env>` bucket (S3 names are global, and plain `email-inbound-<env>` belongs to another account) and publishing to its `email-inbound-<env>` topic. Prod's rule for dev names dev's bucket and topic by fixed name, so the dev stack must deploy first (the release train does), and dev replies start landing only after the first prod deploy. Each stack subscribes its own topic to its gp-api webhook, after the ECS service has stabilized, because the webhook answers 503 until `EMAIL_INBOUND_TOPIC_ARN` is set; that variable is a fixed ARN computed in `index.ts`, and `EMAIL_INBOUND_BUCKET` pins the reply handler to the bucket. The task role reads the bucket (`taskRoleReadOnlyBucketNames`). Don't rename the rule set without updating the bucket policy's `AWS:SourceArn`.
 
+## Inference
+
+Dev, preview, and prod task roles share the same model-agnostic, invoke-only
+Bedrock grant. Preview roles also have `GpApiPreviewRoleBoundary`, owned by
+[Ops #650](https://github.com/thegoodparty/ops/pull/650). All three can consume
+the account's shared Bedrock quota. No stack creates profiles, looks them up
+at runtime, or injects a Bedrock token.
+
+Before the cutover, verify account model entitlement, any required Anthropic
+[first-time use case](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
+and Marketplace activation, and destination-region SCPs/quotas. ACTIVE
+metadata alone does not show a task can invoke. IAM remains invocation-only;
+operators bootstrap entitlement separately. This does not use BYOM, imported
+models, Bifrost, or Anthropic keys on the deployed Claude path.
+
+A separately issued `FIREWORKS_API_KEY` must exist in each of `GP_API_DEV` and
+`GP_API_PROD` before merge; the deploy stops on missing declared secrets.
+Previews get no Fireworks key. The credential alone does not select a model.
+
 ## Gotchas
 
 - VPC ID, subnet IDs, security group IDs, and the hosted zone are **hardcoded** in `index.ts`. They reference the existing AWS account and aren't created by Pulumi. Don't try to make them dynamic.

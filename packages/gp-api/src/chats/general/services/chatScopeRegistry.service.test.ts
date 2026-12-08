@@ -17,7 +17,7 @@ const handler = (overrides: Partial<ChatScopeHandler>): ChatScopeHandler =>
   }) as ChatScopeHandler
 
 describe('ChatScopeRegistry', () => {
-  it('registers a sensitive scope with an Anthropic-only chain', () => {
+  it('registers a sensitive scope with an exact Claude chain', () => {
     const registry = new ChatScopeRegistry([handler({})])
     expect(registry.has(ChatScope.chief_of_staff)).toBe(true)
     expect(registry.get(ChatScope.chief_of_staff)?.scope).toBe(
@@ -25,18 +25,21 @@ describe('ChatScopeRegistry', () => {
     )
   })
 
-  it('fails closed when a sensitive scope has a non-claude model', () => {
-    expect(
-      () =>
-        new ChatScopeRegistry([
-          handler({ models: ['claude-sonnet-4-6', 'llama-3-70b'] }),
-        ]),
-    ).toThrowError(/Anthropic-only/)
-  })
+  it.each(['llama-3-70b', 'fireworks:accounts/fireworks/models/open-model'])(
+    'fails closed when a sensitive scope has an unsupported model: %s',
+    (model) => {
+      expect(
+        () =>
+          new ChatScopeRegistry([
+            handler({ models: ['claude-sonnet-4-6', model] }),
+          ]),
+      ).toThrowError(/non-empty Claude model chain/)
+    },
+  )
 
   it('fails closed when a sensitive scope has an empty model chain', () => {
     expect(() => new ChatScopeRegistry([handler({ models: [] })])).toThrowError(
-      /Anthropic-only/,
+      /non-empty Claude model chain/,
     )
   })
 

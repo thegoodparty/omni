@@ -15,7 +15,7 @@ import { JOBS, SCHEDULES } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { useTestService } from '@/test-service'
-import { AgentModels } from './agentModels'
+import * as agentModels from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
@@ -120,7 +120,7 @@ describe('an agent run at shutdown', () => {
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           calls++
@@ -172,7 +172,7 @@ describe('an agent run at shutdown', () => {
         stream: simulateReadableStream({ chunks: submitCall(output) }),
       }),
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
@@ -231,7 +231,7 @@ describe('an agent run at shutdown', () => {
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           calls++

@@ -24,7 +24,7 @@ import {
   type MockInstance,
 } from 'vitest'
 import { useTestService } from '@/test-service'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import {
@@ -948,7 +948,7 @@ describe('the compliance agent worker', () => {
       const record = await seedRecord(campaign.id, {
         kickoffSentAt: new Date(),
       })
-      const model = vi.spyOn(service.app.get(AgentModels), 'resolve')
+      const model = vi.spyOn(agentModels, 'resolveAgentModel')
       try {
         const { runId } = await queueOwnedRun(
           campaign.id,
@@ -1028,7 +1028,7 @@ describe('the compliance agent worker', () => {
         },
       })
       const resolveModel = vi
-        .spyOn(service.app.get(AgentModels), 'resolve')
+        .spyOn(agentModels, 'resolveAgentModel')
         .mockReturnValue({
           model,
           modelId: 'claude-sonnet-4-6',

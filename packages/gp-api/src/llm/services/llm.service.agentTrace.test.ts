@@ -12,7 +12,7 @@ import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import {
   LlmService,
   type AgentTraceIdentity,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
@@ -39,9 +39,9 @@ const streamingModel = (text: string) =>
             usage: {
               inputTokens: {
                 total: 11,
-                noCache: 11,
-                cacheRead: 0,
-                cacheWrite: 0,
+                noCache: 4,
+                cacheRead: 5,
+                cacheWrite: 2,
               },
               outputTokens: { total: 7, text: 7, reasoning: 0 },
             },
@@ -58,15 +58,13 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   let provider: BasicTracerProvider
 
   const serviceFor = (model: MockLanguageModelV3) => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: () => model as LanguageModel,
-    })
+    const resolveModel: ModelResolver = () => model as LanguageModel
     return new LlmService(
       createMockLogger(),
       realStreamText as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
+      resolveModel,
     )
   }
 
@@ -123,7 +121,14 @@ describe('LlmService.streamChatCompletion telemetry', () => {
       'gen_ai.request.model': 'claude-sonnet-4-6',
       'gen_ai.usage.input_tokens': 11,
       'gen_ai.usage.output_tokens': 7,
+      'ai.usage.inputTokenDetails.cacheReadTokens': 5,
+      'ai.usage.inputTokenDetails.cacheWriteTokens': 2,
     })
+    expect(
+      exporter
+        .getFinishedSpans()
+        .filter((span) => span.attributes['gen_ai.operation.name'] === 'chat'),
+    ).toEqual([generationSpan()])
   })
 
   it('records no prompt or reply text, because prompts carry voter data', async () => {

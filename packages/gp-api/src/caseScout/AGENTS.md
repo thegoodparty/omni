@@ -255,7 +255,12 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 Decision records: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`
 and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
-## Spend
+## Inference and spend
+
+All three calls use `claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
+in deployed gp-api. Local calls still use direct Anthropic. Scoring preserves
+the strict native schema and both cache points; none of the calls use tools or
+SDK generation retries. The flat estimated budget is unchanged.
 
 Two numbers, side by side in each score (`measuredCostUsd`, `costUsd`) and in
 the run record (`measuredSpendUsd`, `spendUsd`, each split into score, draft
@@ -263,7 +268,8 @@ and gate).
 
 - **Measured** is what the calls cost: each call's token usage as the API
   reports it (uncached input, 5-minute cache writes, cache reads, output),
-  priced at the model's list prices in `util/measuredCost.util.ts`. It counts
+  priced at the transport's [Opus 4.7 list rates](https://www-cdn.anthropic.com/files/4zrzovbb/website/5678bc2f5978e5bcd4f1fe7c14b2c72284dcf9f8.pdf)
+  in `util/measuredCost.util.ts` (Anthropic global or Bedrock US Geo). It counts
   every call that answered, a reply that failed to parse included, and
   nothing for a call that errored or timed out, which reports no usage.
   Changing `SCORING_MODEL` does not compile until that file has its prices. A
@@ -332,9 +338,9 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 ```
 
 `npm run eval` with no path runs every `*.eval.ts` in gp-api, the paid agent
-suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`, and
-the model calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it
-at a proxy. A full run of both takes about six minutes and an estimated $4.
+suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
+calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
+A full run of both takes about six minutes and an estimated $4.
 
 **Sending is on in dev and prod, and the bar it cleared holds.** It turned
 on once the de-identifier suite showed zero leaks, raw and released, on three

@@ -573,6 +573,21 @@ export = async () => {
   // not every bucket/queue in the account.
   const region = 'us-west-2'
   const accountId = '333022194791'
+  const bedrockInvocations = {
+    Effect: 'Allow' as const,
+    Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+    Resource: [
+      'arn:aws:bedrock:*::foundation-model/*',
+      `arn:aws:bedrock:*:${accountId}:application-inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:custom-model-deployment/*`,
+      `arn:aws:bedrock:*:${accountId}:imported-model/*`,
+      `arn:aws:bedrock:*:${accountId}:provisioned-model/*`,
+      `arn:aws:bedrock:*:${accountId}:default-prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:smart-router/*`,
+    ],
+  }
 
   // Previews send through the vendor mock and get no SES resources.
   const emailOutreach =
@@ -1127,6 +1142,7 @@ jwIDAQAB
           'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
         ],
       },
+      bedrockInvocations,
       ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0

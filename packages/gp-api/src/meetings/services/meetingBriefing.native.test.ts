@@ -13,7 +13,7 @@ import {
 } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -716,7 +716,7 @@ describe('native briefing people evidence', () => {
           ]),
     ]
     const prompts: string[] = []
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',
       model: new MockLanguageModelV3({

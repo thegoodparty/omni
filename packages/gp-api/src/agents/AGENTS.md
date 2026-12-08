@@ -268,6 +268,12 @@ without the payload. Chat SSE and chat history still use receipts.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 
+## Inference
+
+Background agents on ECS use the same Claude IDs via
+[Bedrock's US system profiles](../llm/README.md#inference-transports).
+A settled artifact goes straight to publication without resolving a model.
+
 ## Observability
 
 Each attempt runs under an `invoke_agent <name>` span; each tool under
@@ -284,13 +290,15 @@ so a value that is not already a `[a-z0-9_]` code becomes `_OTHER`.
 `gen_ai.conversation.id` (the run id), `gen_ai.agent.name`,
 `gen_ai.agent.version` (the shape hash) and `agento11y.record=true` on
 every span inside the run, the AI SDK's model-call spans included, for
-Grafana Agent Observability's OTLP path. Prompt and reply text are never
-recorded.
+Grafana Agent Observability's OTLP path. Only the model calls carry the
+provider and model used for [usage and cost](../llm/README.md#agent-observability);
+the enclosing run span is not another generation. Prompt and reply text are
+never recorded.
 
 ## Tests
 
 `agents.service.test.ts` is the pattern: register a test agent in `AGENTS`
-for the file (and delete it after), `vi.spyOn(AgentModels, 'resolve')` to
+for the file (and delete it after), `vi.spyOn(agentModels, 'resolveAgentModel')` to
 return a `MockLanguageModelV3`, call `AgentsService.run`, then
 `service.jobs.settle()` and assert on the rows.
 `agents.service.shutdown.test.ts` stops a stand-in gp-api task mid-run to
