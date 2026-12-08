@@ -109,7 +109,9 @@ Error while installing hashicorp/aws v6.71.0: releases.hashicorp.com: Get
 read tcp 10.1.0.55:34064->13.226.53.32:443: read: connection reset by peer'
   : >"$tf_self_test_log"; rm -f "$tf_self_test_calls"
   terraform() { tf_self_test_stub "$reset" 1 2; }
-  tf_init_with_retry "$tf_self_test_log"; assert "transient-then-success code" "$?" "0"
+  # stdout is discarded: the retry emits a real `::warning::` per attempt, which
+  # must not surface as a workflow annotation for a failure that never happened.
+  tf_init_with_retry "$tf_self_test_log" >/dev/null; assert "transient-then-success code" "$?" "0"
   assert "transient-then-success attempts" "$(cat "$tf_self_test_calls")" "3"
   assert "transient-then-success log keeps every attempt" \
     "$(grep -c 'connection reset by peer' "$tf_self_test_log")" "2"
@@ -120,13 +122,13 @@ provider registry registry.terraform.io does not have a provider named
 registry.terraform.io/hashicorp/nosuchprovider'
   : >"$tf_self_test_log"; rm -f "$tf_self_test_calls"
   terraform() { tf_self_test_stub "$config" 1 99; }
-  tf_init_with_retry "$tf_self_test_log"; assert "config-error code" "$?" "1"
+  tf_init_with_retry "$tf_self_test_log" >/dev/null; assert "config-error code" "$?" "1"
   assert "config-error attempts" "$(cat "$tf_self_test_calls")" "1"
 
   # 3. A transient error that never clears is still bounded.
   : >"$tf_self_test_log"; rm -f "$tf_self_test_calls"
   terraform() { tf_self_test_stub "$reset" 1 99; }
-  tf_init_with_retry "$tf_self_test_log"; assert "bounded code" "$?" "1"
+  tf_init_with_retry "$tf_self_test_log" >/dev/null; assert "bounded code" "$?" "1"
   assert "bounded attempts" "$(cat "$tf_self_test_calls")" "3"
 
   rm -rf "$tf_self_test_dir"

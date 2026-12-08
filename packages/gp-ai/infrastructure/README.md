@@ -234,7 +234,8 @@ for longer still fails the train rather than stalling it.
 
 Run `bash packages/gp-ai/infrastructure/scripts/ci-tf-init.sh --self-test` for the
 classification and attempt-count checks; the `terraform-plan` job runs it before
-touching AWS.
+touching AWS. Its calls discard stdout, so the canned `::warning::` each retried
+attempt emits never shows up as a real annotation in the job log.
 
 ### Why this retries instead of caches
 
