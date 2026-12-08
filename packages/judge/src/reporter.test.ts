@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
 import { suiteVerdictAnnotation } from './annotation'
+import type { FailedTry } from './grade'
 import PairwiseReporter, {
   collectPairwiseResults,
   countNotJudged,
@@ -118,6 +119,9 @@ const cases = [
               evidence: 'base cited a source, candidate did not',
             },
           ],
+          tries: 1,
+          finishReason: 'stop',
+          usage: { inputTokens: 900, outputTokens: 300 },
         }),
       },
       {
@@ -134,6 +138,9 @@ const cases = [
               evidence: 'base cited a source, candidate did not',
             },
           ],
+          tries: 2,
+          finishReason: 'stop',
+          usage: { inputTokens: 900, outputTokens: 350 },
         }),
       },
       {
@@ -374,7 +381,13 @@ describe('PairwiseReporter', () => {
             candidate: ['3333333cccc'],
           },
           possible: 2,
-          notJudgedBy: { base: 1, candidate: 0, grader: 0, notRun: 0 },
+          notJudgedBy: {
+            base: 1,
+            candidate: 0,
+            grader: 0,
+            notRun: 0,
+            graderLastTry: {},
+          },
         },
       ])
     } finally {
@@ -395,7 +408,13 @@ describe('PairwiseReporter', () => {
       expect(table).toContain('| suite &#124; name | 1 | 0 | 0 | 0 |')
       expect(
         JSON.parse(readFileSync(resultsPath, 'utf8'))[0].notJudgedBy,
-      ).toEqual({ base: 1, candidate: 0, grader: 0, notRun: 0 })
+      ).toEqual({
+        base: 1,
+        candidate: 0,
+        grader: 0,
+        notRun: 0,
+        graderLastTry: {},
+      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -429,7 +448,40 @@ describe('PairwiseReporter', () => {
         ],
         4,
       ),
-    ).toEqual({ base: 1, candidate: 1, grader: 1, notRun: 2 })
+    ).toEqual({
+      base: 1,
+      candidate: 1,
+      grader: 1,
+      notRun: 2,
+      graderLastTry: { 'other error': 1 },
+    })
+  })
+
+  it("counts how the grader's last try ended on each pair it could not grade", () => {
+    const grader = (attempt: number, failedTries: FailedTry[]) => ({
+      caseId: 'a',
+      attempt,
+      side: 'grader' as const,
+      runs: [],
+      error: 'The grader failed 3 tries',
+      failedTries,
+    })
+    const cut: FailedTry = {
+      failure: 'unparseable',
+      finishReason: 'length',
+      usage: { inputTokens: 9_000, outputTokens: 128_000 },
+    }
+    const limited: FailedTry = { failure: 'rate_limited' }
+    expect(
+      countNotJudged(
+        [
+          grader(1, [cut, cut, cut]),
+          grader(2, [limited, limited, cut]),
+          grader(3, [cut, cut, limited]),
+        ],
+        3,
+      ).graderLastTry,
+    ).toEqual({ length: 2, 'rate limited': 1 })
   })
 
   it('prints model evidence as the grader wrote it, newline and all', () => {
@@ -466,7 +518,13 @@ describe('PairwiseReporter', () => {
           label: "CAN'T JUDGE",
           arms: { base: [], candidate: [] },
           possible: 2,
-          notJudgedBy: { base: 0, candidate: 0, grader: 0, notRun: 1 },
+          notJudgedBy: {
+            base: 0,
+            candidate: 0,
+            grader: 0,
+            notRun: 1,
+            graderLastTry: {},
+          },
         },
       ])
       const summary = readFileSync(summaryPath, 'utf8')
@@ -540,6 +598,9 @@ describe('PairwiseReporter', () => {
                       evidence: 'base cited a source, candidate did not',
                     },
                   ],
+                  tries: 1,
+                  finishReason: 'stop',
+                  usage: { inputTokens: 900, outputTokens: 300 },
                 },
                 {
                   aArm: 'candidate',
@@ -552,6 +613,10 @@ describe('PairwiseReporter', () => {
                       evidence: 'base cited a source, candidate did not',
                     },
                   ],
+                  // A retry that recovered: visible here and nowhere else.
+                  tries: 2,
+                  finishReason: 'stop',
+                  usage: { inputTokens: 900, outputTokens: 350 },
                 },
               ],
             },
