@@ -714,6 +714,36 @@ describe('ElectionResultPage', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('holds the answers back from an ever-Pro candidate until the flag has loaded', async () => {
+      welcomeFlag.ready = false
+      mockCampaign.current = proCampaign('independent')
+      const created = mockOfficeCreated()
+      const { rerender } = render(<ElectionResultPage />)
+
+      expect(
+        screen.queryByRole('button', { name: 'I won' }),
+      ).not.toBeInTheDocument()
+
+      welcomeFlag.ready = true
+      rerender(<ElectionResultPage />)
+      answerWon()
+
+      await waitFor(() => {
+        expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
+      })
+      expect(created.bodies).toHaveLength(1)
+      expect(
+        screen.queryByRole('heading', { name: 'Congratulations, you won!' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('does not hold the answers back from a candidate who was never Pro', () => {
+      welcomeFlag.ready = false
+      render(<ElectionResultPage />)
+
+      expect(screen.getByRole('button', { name: 'I won' })).toBeInTheDocument()
+    })
+
     it.each([
       ['in a major party', 'Democratic Party'],
       ['with no party on the campaign', undefined],

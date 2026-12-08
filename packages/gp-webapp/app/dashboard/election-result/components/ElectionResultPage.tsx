@@ -271,8 +271,13 @@ export default function ElectionResultPage({
     if (campaignId !== undefined) markElectionResultShown(campaignId)
   }, [campaignId])
 
+  // An ever-Pro candidate's "I won" depends on the flag, so the answers wait
+  // for it: a press before it loads would take the two old steps and then
+  // the welcome, congratulating them twice.
   const isLoading =
-    !campaign || (startWithWin && view === 'ask' && !requestState.error)
+    !campaign ||
+    (wasEverPro && !welcomeFlag.ready) ||
+    (startWithWin && view === 'ask' && !requestState.error)
 
   if (view === 'won' && wasEverPro) {
     return (

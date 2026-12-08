@@ -63,7 +63,9 @@ what "Start preparing to serve" does (creates the office unfinished, saves
 `wonGeneral`, switches to the office's organization) and goes to
 `/serve/onboarding`, where the welcome opens on You won. The pressed answer
 shows its spinner until the page changes; from the chat the page holds its
-loading state, and it waits for the flag before acting. A failed create
+loading state, and it waits for the flag before acting. An ever-Pro
+candidate's answers stay behind the loading state until the flag has loaded,
+so a press cannot land before the page knows which way "I won" goes. A failed create
 leaves them on the question with the usual error. Flag off, a major party,
 no party or never Pro: the table above, unchanged. One edge: gp-api links a
 lead's existing term-less office and keeps that office's own party, so if
