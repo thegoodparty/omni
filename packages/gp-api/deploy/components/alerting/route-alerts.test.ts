@@ -896,7 +896,7 @@ describe('every controller is accounted for', () => {
   // generated rule is what would survive deleting it, which makes the deletion
   // look free. It is not — the ratio rule is what still works if these routes'
   // error volume returns to where it was when the generated rule was judged
-  // unusable, and it is where the known causes live.
+  // unusable.
   it('keeps both layers on the two public controllers', () => {
     const slugs = new Set(GLOBAL_ALERTS.map((alert) => alert.slug))
 
