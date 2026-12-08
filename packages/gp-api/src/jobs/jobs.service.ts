@@ -122,17 +122,6 @@ const STATS_INTERVAL_MS = 60_000
 // stops, the next task to try takes the lock within a minute.
 const QUEUE_REPORTER_LOCK = 'gp-api:jobs:queue-reporter'
 
-const DRAINED_AGENT_QUEUE = 'agentRunCompat'
-
-// Queues whose job or schedule left the registry. Removing an entry stops
-// its workers and leaves its queue, so boot deletes these. Deleting a queue
-// that is already gone does nothing.
-const RETIRED_QUEUES = [
-  'jobsLoadTest',
-  'campaignPlanComplete',
-  DRAINED_AGENT_QUEUE,
-]
-
 // A keyed job has the same id across redeliveries of its producer.
 const KEYED_JOB_ID_NAMESPACE = '42bdefc4-b9f4-4820-817b-03f15259366a'
 const SEND_MANY_CHUNK_SIZE = 1000
@@ -232,15 +221,6 @@ export class JobsService
       }
     }
     await this.boss.start()
-    const [compat] = await this.prisma.$queryRaw<Array<{ pending: boolean }>>`
-      SELECT EXISTS (
-        SELECT 1 FROM pgboss.job
-        WHERE (name = ${DRAINED_AGENT_QUEUE} AND state <= 'active')
-          OR name = ${deadLetterQueue(DRAINED_AGENT_QUEUE)}
-      ) AS pending`
-    if (compat?.pending) {
-      throw new Error('Drain agentRunCompat and its dead letters before deploy')
-    }
     for (const name of this.names()) {
       const definition = this.definitionOf(name)
       const options = {
@@ -268,14 +248,6 @@ export class JobsService
       // createQueue leaves an existing queue alone, so this is what applies
       // a changed setting.
       await this.boss.updateQueue(name, options)
-    }
-    for (const retired of RETIRED_QUEUES) {
-      // The queue first: it names its dead-letter queue.
-      for (const queue of [retired, deadLetterQueue(retired)]) {
-        if (!(await this.boss.getQueue(queue))) continue
-        await this.boss.deleteQueue(queue)
-        this.logger.info({ queue }, 'retired job queue deleted')
-      }
     }
     await this.syncSchedules()
   }

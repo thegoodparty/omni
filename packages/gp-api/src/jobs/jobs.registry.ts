@@ -155,9 +155,10 @@ export const defineSchedule = (
   definition: ScheduleDefinition,
 ): ScheduleDefinition => definition
 
-// Every job gp-api runs, keyed by pg-boss queue name. Only JobsModule imports
-// this at runtime: workers import feature services, and feature services
-// import JobsService, so anything else importing it would close a cycle.
+// Every job gp-api runs, keyed by pg-boss queue name. Inside the app only
+// JobsModule imports this: workers import feature services, and feature
+// services import JobsService, so other imports would close a cycle.
+// The release CLI reads the registry in a separate process without workers.
 export const JOBS = {
   contactUploadProcess: defineJob({
     schema: z.object({ uploadId: z.uuid() }),

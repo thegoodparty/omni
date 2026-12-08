@@ -1,6 +1,6 @@
 ---
 title: Background agents return to one queue after the PMF cutover
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-08
 code: ['#3835', '#4303', '#4300', '#4349']
@@ -10,6 +10,7 @@ scope:
   - packages/gp-api/src/jobs/jobs.service.ts
 supersedes:
   - 2026-12-06-pmf-runtime-removal-needs-a-compatibility-release.md
+superseded_by: 2026-12-08-retire-job-queues-after-registry-removal.md
 ---
 
 # Background agents return to one queue after the PMF cutover

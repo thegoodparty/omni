@@ -388,6 +388,16 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
+      - name: Retire Removed Job Queues
+        env:
+          CLUSTER: gp-develop-fargateCluster
+          SERVICE: gp-api-develop
+          SHA: ${{ needs.await-checks.outputs.sha }}
+        run: |
+          script=packages/gp-api/deploy/scripts/retire-job-queues.sh
+          if [ -f "$script" ]; then
+            bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
+          fi
   dev-gp-webapp:
     name: Dev gp-webapp
     needs: await-checks
@@ -1065,6 +1075,17 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
+      - name: Retire Removed Job Queues
+        if: success() && needs.await-checks.outputs.force != 'true'
+        env:
+          CLUSTER: gp-master-fargateCluster
+          SERVICE: gp-api-master
+          SHA: ${{ needs.await-checks.outputs.sha }}
+        run: |
+          script=packages/gp-api/deploy/scripts/retire-job-queues.sh
+          if [ -f "$script" ]; then
+            bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
+          fi
   prod-gp-webapp:
     name: Promote gp-webapp
     needs: [await-checks, e2e, prod-gp-api]

@@ -157,10 +157,9 @@ myDigest: defineSchedule({
   keeps checking) never runs late. The next occurrence does the work, so a
   schedule must not depend on every occurrence running.
 - Synced with the code at boot: every task registers each `SCHEDULES` entry
-  and removes any schedule in the database that is not one. Deleting an
-  entry stops it; its queue stays. To drop the queue too, add its name to
-  `RETIRED_QUEUES` in `jobs.service.ts`, which boot deletes with its
-  dead-letter queue (the same goes for a removed `JOBS` entry).
+  and removes any schedule in the database that is not one. To stop a cron
+  without deleting its queue, move the worker to `JOBS` under the same name
+  with an empty payload. See [Retiring a queue](#retiring-a-queue).
 - Logs: `schedule registered` and `schedule removed` at boot; each run is a
   job and logs like one (§ Logs).
 - `JobsService.sendScheduleRun(name)` queues one run now, in the
@@ -366,6 +365,38 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   not scale the fleet out. What bounds the runs is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
+
+## Retiring a queue
+
+Removing a queue name from the registry deletes it and its dead-letter
+queue after gp-api rolls out in dev and prod. No separate list is needed.
+The release does **not** check for remaining jobs. Deletion drops them.
+
+1. Separately deploy the removal of every publisher. For a schedule, move
+   its worker to `JOBS` under the same name first so work can still drain.
+2. Before merging the registry removal, verify the publisher change is fully
+   deployed in **prod** and dev. Verify there are no queued (including
+   delayed), retrying, active, or dead-lettered jobs. Recover or explicitly
+   discard dead letters while their source queue still exists.
+3. Put the deployed revision and the drain evidence in the removal PR. Then
+   delete the registry entry. The normal release cleans up the queues.
+
+For evidence, substitute the queue name in this read-only query in each
+persistent environment. No rows means the queue and its DLQ are drained:
+
+```sql
+SELECT name, state, count(*)
+FROM pgboss.job
+WHERE (name = 'exampleQueue' AND state <= 'active')
+   OR name = 'exampleQueue-dlq'
+GROUP BY name, state;
+```
+
+The `pgboss` schema in each gp-api database is owned by this registry. Do
+not create application queues by hand or share the schema with another
+service. After rollout the release train deletes live queues not declared by
+the serving registry, excluding pg-boss's internal `__pgboss__` queues.
+Ordinary app startup never deletes queues.
 
 ## Dead letters
 

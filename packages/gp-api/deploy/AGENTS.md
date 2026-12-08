@@ -2,6 +2,15 @@
 
 Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `infra-cli.ts` wrapper used by the `npm run infra` commands. Targets these environments: `preview` (per-PR), `dev` (deployed on push to `main`, the single long-lived branch), and `prod`. A push to `main` deploys dev; `prod` is reached only by the release train (`release.yml`) — it deploys the commit to dev, runs the E2E, then promotes the same commit to prod. It is forward-only (ECS circuit breaker auto-reverts a crash-on-boot; there is no manual rollback). There is no manual promotion.
 
+## Job queue retirement
+
+After each normal dev and prod gp-api rollout, the release train runs
+`scripts/retire-job-queues.sh` against that environment's stable service and
+new task definition. The task compares its own database's pg-boss queues
+with the serving code's registry and deletes undeclared application queues. No boot-time deletion or queue
+occupancy check runs. The removal PR must have
+[drain evidence](../src/jobs/AGENTS.md#retiring-a-queue) before merge.
+
 ## Key files
 
 | Path                                        | Purpose                                                                                                                                                                                                                                 |

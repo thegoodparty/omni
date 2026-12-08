@@ -11,6 +11,7 @@ import { requireEnv } from '@/shared/util/env.util'
 import { useTestService } from '@/test-service'
 import { JOBS, type Jobs, SCHEDULES } from './jobs.registry'
 import { JobsService } from './jobs.service'
+import { retireJobQueues } from './retireJobQueues'
 
 const service = useTestService()
 
@@ -89,47 +90,42 @@ describe('JobsService', () => {
     expect(row?.version).toBe(46)
   })
 
-  it.each(['agentRunCompat', 'agentRunCompat-dlq'])(
-    'refuses to retire a nonempty compatibility queue (%s)',
-    async (queue) => {
-      const boss = new PgBoss({
-        connectionString: requireEnv('DATABASE_URL'),
-        migrate: false,
-        supervise: false,
-        schedule: false,
-        registerInstance: false,
-      })
-      await boss.start()
-      const task = new JobsService(
-        JOBS,
-        SCHEDULES,
-        service.app.get(PrismaService),
-        service.app.get(ModuleRef),
-        await service.app.resolve(PinoLogger),
-      )
-      try {
-        await boss.createQueue('agentRunCompat-dlq')
-        await boss.createQueue('agentRunCompat', {
-          deadLetter: 'agentRunCompat-dlq',
-        })
-        const id = randomUUID()
-        await boss.send(queue, { runId: randomUUID() }, { id })
-        await expect(task.onModuleInit()).rejects.toThrow(
-          'Drain agentRunCompat and its dead letters before deploy',
-        )
-        expect(await boss.findJobs(queue)).toMatchObject([{ id }])
-        await boss.deleteJob(queue, id)
+  it('retires undeclared queues after rollout, not at app startup', async () => {
+    const boss = new PgBoss({
+      connectionString: requireEnv('DATABASE_URL'),
+      migrate: false,
+      supervise: false,
+      schedule: false,
+      registerInstance: false,
+    })
+    await boss.start()
+    const registry = [...Object.keys(JOBS), ...Object.keys(SCHEDULES)]
+    const internalQueue = '__pgboss__retirement-test'
+    try {
+      await boss.createQueue('oldQueue-dlq')
+      await boss.createQueue('oldQueue', { deadLetter: 'oldQueue-dlq' })
+      await boss.createQueue('unmanagedQueue')
+      await boss.createQueue(internalQueue)
 
-        await task.onModuleInit()
-        expect(await boss.getQueue('agentRunCompat')).toBeNull()
-        expect(await boss.getQueue('agentRunCompat-dlq')).toBeNull()
-        expect(await boss.getQueue('agentRun')).not.toBeNull()
-      } finally {
-        await task.onModuleDestroy()
-        await boss.stop({ graceful: false })
-      }
-    },
-  )
+      await service.app.get(JobsService).onModuleInit()
+      expect(await boss.getQueue('oldQueue')).not.toBeNull()
+      expect(await boss.getQueue('oldQueue-dlq')).not.toBeNull()
+
+      expect(new Set(await retireJobQueues(registry, boss))).toEqual(
+        new Set(['oldQueue', 'oldQueue-dlq', 'unmanagedQueue']),
+      )
+      expect(await boss.getQueue('oldQueue')).toBeNull()
+      expect(await boss.getQueue('oldQueue-dlq')).toBeNull()
+      expect(await boss.getQueue('unmanagedQueue')).toBeNull()
+      expect(await boss.getQueue('agentRun')).not.toBeNull()
+      expect(await boss.getQueue('agentRun-dlq')).not.toBeNull()
+      expect(await boss.getQueue(internalQueue)).not.toBeNull()
+      expect(await retireJobQueues(registry, boss)).toEqual([])
+    } finally {
+      await boss.deleteQueue(internalQueue)
+      await boss.stop({ graceful: false })
+    }
+  })
 
   it('tells a test without workers that settle and runSchedule need them', async () => {
     await expect(service.jobs.settle()).rejects.toThrow(
@@ -549,31 +545,6 @@ describe('JobsService', () => {
       }
       expect(attempts).toEqual([0, 0])
     })
-  })
-
-  it('deletes the queues of retired jobs at boot, dead-letter queues too', async () => {
-    const boss = new PgBoss({
-      connectionString: requireEnv('DATABASE_URL'),
-      migrate: false,
-      supervise: false,
-      schedule: false,
-      max: 1,
-    })
-    await boss.start()
-    try {
-      await boss.createQueue('jobsLoadTest-dlq')
-      await boss.createQueue('jobsLoadTest', { deadLetter: 'jobsLoadTest-dlq' })
-      await boss.send('jobsLoadTest', {})
-    } finally {
-      await boss.stop({ graceful: false })
-    }
-
-    await service.app.get(JobsService).onModuleInit()
-
-    const queues = await service.prisma.$queryRaw<Array<{ name: string }>>`
-      SELECT name FROM pgboss.queue
-      WHERE name IN ('jobsLoadTest', 'jobsLoadTest-dlq')`
-    expect(queues).toEqual([])
   })
 
   describe('queue reporter', () => {
