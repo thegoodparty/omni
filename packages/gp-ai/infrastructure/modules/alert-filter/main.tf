@@ -427,11 +427,9 @@ output "mode" {
 }
 
 # The shared Slack notifier is gone (its incoming webhook was revoked, and
-# Swain decided the alert filter no longer reports failures there). These are
-# Terraform-managed, not deleted here: the release train refuses any plan that
-# deletes (scripts/ci-apply-root.sh), so the subscription and its invoke
-# permission are forgotten from state with destroy = false. They keep working
-# in AWS until an admin deletes them once (the PR body has the commands).
+# Swain decided the alert filter no longer reports failures there). The old
+# subscription and its invoke permission were dropped from state without deleting
+# the AWS resources.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 
