@@ -435,11 +435,13 @@ the comments".
   skill's "Read and answer comments". Published as a Claude artifact, it
   works like the canvas.
 
-A comment on a screen names that screen; apply its fix on the page, then
-run Revision rounds step 5 (first-publish steps 7 and 9) and republish the
-overview and the page (step 10), so the canvas shows it too. If the card
-already holds the design, re-upload `screens/overview/*.jpg` as §5 of
-`../SKILL.md` says.
+A comment on a screen names that screen. Apply its fix on the page, run
+Revision rounds step 5 (first-publish steps 7 and 9), then run `shoot.mjs`
+once more on the final `index.html`, so the overview is made from the same
+build as the page. Republish both (step 10). If the card already holds the
+design, redo §5 steps 3 and 4 of `../SKILL.md`: attach the new screens and
+`index.html`, and rewrite the Design section so it names only the new
+attachments.
 
 ## Staying in sync with the design system
 
