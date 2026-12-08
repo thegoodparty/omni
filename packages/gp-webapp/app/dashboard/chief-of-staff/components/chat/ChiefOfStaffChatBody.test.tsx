@@ -2501,6 +2501,24 @@ describe('<ChiefOfStaffChatBody> upload guard toast', () => {
     )
   })
 
+  // A page-limit rejection is a deliberate 400 with a coded reason; reading it
+  // is the difference between "Upload failed" and a fix the user can make
+  // (ENG-11838).
+  it('shows the rejection reason on the chip when the API sends one', async () => {
+    uploadAttachmentMock.mockRejectedValue(
+      Object.assign(new Error('Request failed'), {
+        data: { message: 'too_many_pages' },
+      }),
+    )
+    const surface = renderBody()
+
+    dropPdf(surface, 'oversize.pdf')
+
+    await waitFor(() =>
+      expect(surface.textContent).toContain('Too many pages (limit 100)'),
+    )
+  })
+
   it('tags the source-unreachable prompt event with the campaign_assistant scope for a failed CM upload', async () => {
     uploadAttachmentMock.mockRejectedValue(new Error('boom'))
     const surface = renderBody('campaign_assistant')

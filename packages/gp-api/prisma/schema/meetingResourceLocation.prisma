@@ -12,8 +12,7 @@ model MeetingResourceLocation {
   type        MeetingResourceLocationType
   description String                      @db.Text
 
-  experimentRunId String?        @map("experiment_run_id")
-  experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: SetNull)
+  experimentRunId String? @map("experiment_run_id")
 
   agentRunId String?   @map("agent_run_id")
   agentRun   AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: SetNull)

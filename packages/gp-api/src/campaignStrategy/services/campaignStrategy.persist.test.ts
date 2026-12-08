@@ -3,12 +3,10 @@ import { addMilliseconds, subDays, subMinutes } from 'date-fns'
 import {
   AgentRunStatus,
   CampaignStrategy,
-  ExperimentRunStatus,
   type Prisma,
 } from '@/generated/prisma'
 import { CampaignStoryStateService } from '@/campaignStory/services/campaignStoryState.service'
 import { AgentsService } from '@/agents/agents.service'
-import { backfillCampaignOpposition } from '../deploy/campaignOppositionBackfill'
 import { RaceContextService } from './raceContext.service'
 import { StrategicLandscapeParamsService } from './strategicLandscapeParams.service'
 import { HttpStatus } from '@nestjs/common'
@@ -162,37 +160,14 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
   })
 
   it('refreshes a backfilled legacy roster without deleting manual additions', async () => {
-    const brokenCampaign = await seedCampaign('broken-opposition-artifact')
     const campaign = await seedCampaign()
     const persistTime = subDays(new Date(), 1)
-    const broken = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: brokenCampaign.organizationSlug,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.COMPLETED,
-        params: { campaign_strategy_context: { candidate_count: 1 } },
-        artifactBucket: 'pmf-bucket',
-        artifactKey: 'unreadable.json',
-      },
-    })
-    await seedPlan(brokenCampaign.id, {
-      oppositionRunId: broken.runId,
-      oppositionPersistedAt: persistTime,
-    })
-    const legacy = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: SLUG,
-        experimentType: 'opposition_research',
-        status: ExperimentRunStatus.COMPLETED,
-        params: { campaign_strategy_context: { candidate_count: 1 } },
-        artifactBucket: 'pmf-bucket',
-        artifactKey: 'opposition.json',
-      },
-    })
     const plan = await seedPlan(campaign.id, {
-      oppositionRunId: legacy.runId,
+      oppositionRunId: 'backfilled-legacy-run',
       oppositionAttempts: 1,
       oppositionPersistedAt: persistTime,
+      oppositionCandidateCount: 1,
+      oppositionProvenancePersistedAt: persistTime,
       opportunitiesPersistedAt: persistTime,
       trackerBootstrapped: true,
     })
@@ -202,8 +177,8 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
       partyAffiliation: RIVAL.party_affiliation,
       incumbent: RIVAL.incumbent,
     }
-    const generated = await service.prisma.campaignStrategyOpponent.create({
-      data: { ...rival, createdAt: persistTime },
+    await service.prisma.campaignStrategyOpponent.create({
+      data: { ...rival, createdAt: persistTime, generated: true },
     })
     const addedLater = await service.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL app.compat_dispatch = 'on'`
@@ -236,35 +211,6 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
         generated: false,
         createdAt: persistTime,
       },
-    })
-    const read = async (_bucket: string, key: string) => {
-      if (key === 'unreadable.json') throw new Error('S3 is unavailable')
-      return JSON.stringify({
-        opponents: [
-          RIVAL,
-          {
-            full_name: ambiguous.fullName,
-            party_affiliation: 'Unknown',
-            incumbent: null,
-          },
-        ],
-      })
-    }
-    await expect(
-      backfillCampaignOpposition(service.prisma, read, true),
-    ).rejects.toThrow('S3 is unavailable')
-    await backfillCampaignOpposition(service.prisma, read, false)
-    expect(
-      (await planOf(brokenCampaign.id)).oppositionCandidateCount,
-    ).toBeNull()
-    expect((await planOf(campaign.id)).oppositionCandidateCount).toBe(1)
-    expect(
-      await service.prisma.campaignStrategyOpponent.findUnique({
-        where: { id: generated.id },
-      }),
-    ).toMatchObject({ generated: true })
-    await service.prisma.experimentRun.delete({
-      where: { runId: legacy.runId },
     })
     setupGrowingRoster()
     const dispatched = stub(vi.spyOn(service.app.get(AgentsService), 'run'))
@@ -640,7 +586,7 @@ describe('CampaignStrategyService.onOppositionResearchArtifact', () => {
   })
 })
 
-it('recovers a legacy row created just after the persist stamp, but not one outside the window', async () => {
+it('repairs provenance just after the persist stamp, but not outside the window', async () => {
   const lateRival = {
     fullName: 'Justine Halloran',
     partyAffiliation: 'Independent',
@@ -648,19 +594,31 @@ it('recovers a legacy row created just after the persist stamp, but not one outs
   }
   const campaign = await seedCampaign()
   const persistTime = subDays(new Date(), 1)
-  const legacy = await service.prisma.experimentRun.create({
+  const run = await service.prisma.agentRun.create({
     data: {
       organizationSlug: SLUG,
-      experimentType: 'opposition_research',
-      status: ExperimentRunStatus.COMPLETED,
-      params: { campaign_strategy_context: { candidate_count: 2 } },
-      artifactBucket: 'pmf-bucket',
-      artifactKey: 'opposition.json',
+      agentName: 'opposition_research',
+      status: AgentRunStatus.completed,
+      input: { campaignStrategyContext: { candidateCount: 3 } },
+      artifact: {
+        opponents: [
+          RIVAL,
+          {
+            full_name: lateRival.fullName,
+            party_affiliation: lateRival.partyAffiliation,
+            incumbent: lateRival.incumbent,
+          },
+        ],
+      },
+      manifest: {},
+      shapeHash: 'provenance-fixture',
     },
   })
   const plan = await seedPlan(campaign.id, {
-    oppositionRunId: legacy.runId,
+    oppositionRunId: run.id,
     oppositionPersistedAt: persistTime,
+    opportunitiesPersistedAt: persistTime,
+    trackerBootstrapped: true,
   })
   const inside = await service.prisma.campaignStrategyOpponent.create({
     data: {
@@ -683,21 +641,8 @@ it('recovers a legacy row created just after the persist stamp, but not one outs
     },
   })
 
-  await backfillCampaignOpposition(
-    service.prisma,
-    async () =>
-      JSON.stringify({
-        opponents: [
-          RIVAL,
-          {
-            full_name: lateRival.fullName,
-            party_affiliation: lateRival.partyAffiliation,
-            incumbent: lateRival.incumbent,
-          },
-        ],
-      }),
-    true,
-  )
+  setupGrowingRoster()
+  expect((await postPlan()).data.status).toBe('ready')
 
   expect(
     await service.prisma.campaignStrategyOpponent.findUniqueOrThrow({

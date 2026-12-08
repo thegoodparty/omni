@@ -48,7 +48,9 @@
     "npm": ">=10.9.0"
   },
   "dependencies": {
+    "@ai-sdk/amazon-bedrock": "^4.0.222",
     "@ai-sdk/anthropic": "^3.0.77",
+    "@ai-sdk/fireworks": "^2.0.106",
     "@amplitude/experiment-node-server": "1.11.0",
     "@aws-crypto/sha256-js": "^5.2.0",
     "@aws-sdk/client-bedrock-agentcore": "^3.1172.0",
@@ -64,6 +66,7 @@
     "@aws-sdk/client-textract": "^3.1048.0",
     "@aws-sdk/client-transcribe": "^3.972.0",
     "@aws-sdk/client-transcribe-streaming": "^3.972.0",
+    "@aws-sdk/credential-provider-node": "3.972.97",
     "@aws-sdk/lib-storage": "^3.731.1",
     "@aws-sdk/s3-presigned-post": "^3.730.0",
     "@aws-sdk/s3-request-presigner": "^3.730.0",

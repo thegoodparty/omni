@@ -1087,7 +1087,8 @@ h3{font-size:18px;margin:56px 0 0}
 .text h1{font-size:22px;margin:0 0 16px}.text h2{font-size:18px;margin:0 0 12px}
 .text dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:0 0 16px}.text dt{color:#52525b;font-weight:600}.text dd{margin:0}
 .text ul,.text ol{margin:0;padding-left:20px}.text li+li{margin-top:8px}.text p{margin:0}
-</style></head><body><div class="top">${body.join('')}</div>${sections.join('')}</body></html>\n`,
+.how{margin:0 0 32px;color:#52525b}
+</style></head><body><p class="how">Comment on any screen. Every comment is picked up in the next revision round, or say "check the comments" in chat.</p><div class="top">${body.join('')}</div>${sections.join('')}</body></html>\n`,
   )
 }
 await browser.close()

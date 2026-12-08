@@ -55,7 +55,7 @@ const streamingModel = () =>
     }),
   })
 
-type ProviderSlot = { anthropicProvider: unknown }
+type ProviderSlot = { resolveModel: unknown }
 
 describe('briefing chat turns in Agent Observability', () => {
   let exporter: InMemorySpanExporter
@@ -108,11 +108,9 @@ describe('briefing chat turns in Agent Observability', () => {
     headers = { headers: { 'X-Organization-Slug': slug } }
 
     const llm = service.app.get(LlmService) as unknown as ProviderSlot
-    originalProvider = llm.anthropicProvider
+    originalProvider = llm.resolveModel
     const model = streamingModel()
-    llm.anthropicProvider = {
-      languageModel: () => model as LanguageModel,
-    }
+    llm.resolveModel = () => model as LanguageModel
 
     exporter = new InMemorySpanExporter()
     const provider = new BasicTracerProvider({
@@ -123,9 +121,8 @@ describe('briefing chat turns in Agent Observability', () => {
 
   afterEach(() => {
     trace.disable()
-    ;(
-      service.app.get(LlmService) as unknown as ProviderSlot
-    ).anthropicProvider = originalProvider
+    ;(service.app.get(LlmService) as unknown as ProviderSlot).resolveModel =
+      originalProvider
   })
 
   it('files the generation under briefing_annotation, not the generic chat agent', async () => {

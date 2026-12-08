@@ -50,7 +50,7 @@ const campaign = (overrides: Partial<CampaignWithLiveContext> = {}) =>
     plan: 'pro',
     planPricingModel: 'one_time',
     planPaidAt: daysAgo(3),
-    planEndsAt: new Date('2026-12-05T12:00:00Z'),
+    planEndsAt: new Date('2031-06-15T12:00:00Z'),
     planEndedAt: null,
     outreachCreditCents: 17500,
     details: {},
@@ -78,7 +78,7 @@ describe('PlanCard', () => {
 
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText('One time')).toBeInTheDocument()
-    expect(screen.getByText('Dec 5, 2026')).toBeInTheDocument()
+    expect(screen.getByText('Jun 15, 2031')).toBeInTheDocument()
     expect(screen.getByText('$175.00')).toBeInTheDocument()
   })
 

@@ -9,7 +9,13 @@ import {
 import { createArmContext, probeArm, type ArmName, type ArmUser } from './arm'
 import { createArmWatch, type ArmWatch } from './armVersion'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
-import { createGrader, DEFAULT_DIMENSIONS, type GradedPair } from './grade'
+import {
+  createGrader,
+  DEFAULT_DIMENSIONS,
+  GradingFailedError,
+  type FailedTry,
+  type GradedPair,
+} from './grade'
 import { resolveJudgeModel } from './model'
 import { noisyCriteria } from './noiseList'
 import {
@@ -144,6 +150,8 @@ export type NotJudgedAttempt = {
   side: ArmName | 'grader'
   runs: Pick<AgentRunResult, 'runId' | 'status'>[]
   error: string
+  // The grader's tries, when every one of them failed a retryable way.
+  failedTries?: FailedTry[]
 }
 
 // An arm's whole output, or why it has none. The `pairwise-run` annotation
@@ -349,6 +357,9 @@ export const registerPairwiseSuite = <Input>(
                     reasoning,
                     handled,
                     changes,
+                    tries,
+                    finishReason,
+                    usage,
                   } of pair.orders) {
                     await annotate(
                       JSON.stringify({
@@ -357,6 +368,9 @@ export const registerPairwiseSuite = <Input>(
                         reasoning,
                         handledWhen: handled,
                         changes,
+                        tries,
+                        finishReason,
+                        usage,
                       }),
                       'pairwise-order',
                     )
@@ -379,6 +393,9 @@ export const registerPairwiseSuite = <Input>(
                       ({ runId, status }) => ({ runId, status }),
                     ),
                     error: excerpt(String(error)),
+                    ...(error instanceof GradingFailedError
+                      ? { failedTries: error.failedTries }
+                      : {}),
                   })
                   await annotate(
                     `Attempt ${attempt}: ${excerpt(String(error))}`,

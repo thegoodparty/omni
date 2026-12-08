@@ -2,9 +2,9 @@
 name: product-brief
 description: >-
   Turn a product idea or problem into one Problems Roadmap card in ClickUp: the
-  one-pager in the card, and a linked Doc holding the brief (customer evidence,
-  what the product does today, outside research), agent notes and a first draft
-  the feedback loop learns from. Use when a PM or designer wants to explore a
+  one-pager at the top of the card, the brief (customer evidence, what the
+  product does today, outside research) and agent notes below it, and a first
+  draft in a shared Doc that the feedback loop learns from. Use when a PM or designer wants to explore a
   feature, opportunity or "how do users do X" question, or says "write a product
   brief", "research brief for <feature>", "explore <feature> for Win/Serve",
   "create a one-pager", "make a ClickUp feature card", "file this brief in
@@ -13,17 +13,21 @@ description: >-
 
 # Product brief
 
-One idea is one card on the Problems Roadmap board. The card's description is the one-pager. A
-ClickUp Doc linked from the card holds everything behind it. An agent or a person picking up the
-card should never need to look anywhere else.
+One idea is one card on the Problems Roadmap board, and the card holds everything: the one-pager
+at the top, then the brief and agent notes as the last sections of its description. An agent or a
+person picking up the card should never need to look anywhere else.
 
 | Where | What |
 |---|---|
-| Card description | The one-pager. The PM edits it here. |
-| Doc page "Brief" | Customer evidence, what the product does today, outside research, what we learned |
-| Doc page "Agent notes" | Files, routes and events read, ClickUp IDs |
-| Doc page "First draft: <problem>" | An exact copy of the one-pager as this skill first wrote it. Never edited. |
-| Doc page "Design" | Added later by `gp-design` |
+| Card description, top | The one-pager. The PM edits it here. |
+| Card section `## Brief` | Customer evidence, what the product does today, outside research, what we learned |
+| Card section `## Agent notes` | Files, routes and events read, ClickUp IDs |
+| Card section `## Design notes` | Added later by `gp-design` |
+| Page "First draft: <card name>" in the shared "One-pager first drafts" Doc | An exact copy of the one-pager as this skill first wrote it. Never edited. |
+
+No Doc is created per card. A per-card Doc sits in the board list, clutters the board and is hard
+to find. ClickUp's API turns collapsible sections into literal text, so the brief and agent notes
+are plain sections at the bottom of the card.
 
 The design step comes after, with `gp-design`, which writes its result back into the card's Design
 section. This skill builds nothing and draws nothing.
@@ -52,8 +56,9 @@ edit that file: its own loop maintains it.
 Confirm at runtime; IDs can change.
 
 - **Workspace:** `90132012119`
-- **Board:** `901327608453`, "Problems Roadmap (Board)" in the Product space. Cards and their Docs
-  go here.
+- **Board:** `901327608453`, "Problems Roadmap (Board)" in the Product space. Cards go here.
+- **First drafts Doc:** `2ky4jq2q-183913`, "One-pager first drafts" in the Product space
+  (`90138877031`). One page per card.
 - **Template task:** `86aj8eucg`, "Feature One-Pager". Read it for the current body and fields.
 
 ## Step 1: Play the problem back
@@ -77,11 +82,8 @@ Create the card in backlog before writing anything long, so the work has a home 
   of view** (Step 6 covers naming). Assign it to the person running the skill (resolve `"me"` with
   `clickup_resolve_assignees`), and set the same person on **1- D - Driver**.
 - Never set or change the card's status. A new card takes the list default.
-- `clickup_create_document` named after the card, parent the board list (`type: "6"`, id
-  `901327608453`), visibility `PUBLIC`, `create_page: false`. The Doc's pages are added in
-  Steps 4 and 7.
-- Set the card's description to one line linking the Doc: `> Doc: [<problem>](<doc url>)`. The
-  Brief link joins it in Step 7, once the page exists.
+- Leave the description empty for now. The brief and agent notes go in at Step 4, the one-pager
+  above them at Step 7.
 
 ## Step 3: Do the research
 
@@ -108,10 +110,11 @@ The one-pager is written from this summary, not from the whole conversation.
 
 Play the summary back, and check it is the right problem before writing the one-pager.
 
-## Step 4: Write the brief page
+## Step 4: Write the brief and agent notes onto the card
 
-`clickup_create_document_page` in the card's Doc, named "Brief". Match the voice and citation
-discipline of product-os `docs/research-briefs/serve-solving-issues-research.md`, the model brief.
+Set the card's description to two sections, `## Brief` then `## Agent notes`, separated by `***`.
+Inside them use `###` and `####` headings, so they never collide with the one-pager's numbered
+`##` sections. Match the voice and citation discipline of product-os `docs/research-briefs/serve-solving-issues-research.md`, the model brief.
 Sections:
 
 1. **Scope and method**: what archive, roughly how many calls, the citation discipline, the gaps.
@@ -127,7 +130,7 @@ Sections:
    says how), and the handling note: user-research content is internal only, and marketing quotes
    are cleared for external use only when tagged `[External OK]`.
 
-Then a page named "Agent notes": the files and lines read, routes, existing analytics events, ADRs
+`## Agent notes` holds the files and lines read, routes, existing analytics events, ADRs
 consulted, and the ClickUp IDs used.
 
 ## Step 5: Settle the open questions
@@ -160,9 +163,11 @@ campaign` is a problem. Reuse the brief's wording when it already says it well. 
 
 ### The reference line
 
-The first line under the title links the Doc and its brief, and nothing else:
+The first line under the title links the first draft, and nothing else:
 
-`> Doc: [<problem>](<doc url>) · Brief: [Brief](<brief page url>)`
+`> First draft: [First draft](<first draft page url>)`
+
+The brief and agent notes are on the card itself, so they need no link.
 
 ### The sections
 
@@ -184,17 +189,17 @@ Fill each from the brief. Leave a field blank rather than invent it.
 - **4. Design**: the heading and nothing under it. `gp-design` fills it once a direction is
   approved. Never write a sentence saying it is coming.
 - **5. Who it's for**: the primary user or segment and when in their journey it matters.
-- **6. Scope**: In scope by phase, then Out of scope as a bulleted list. Write each item as the
-  capability being built. Write only phases that are committed; one phase is a complete answer, and
-  later work that is real but not agreed goes in Out of scope with a reason. Do not commit an item
+- **6. Scope**: In scope, then Out of scope, each a bulleted list. No phases. Write each item as
+  the capability being built. In scope holds only what is committed; later work that is real but
+  not agreed goes in Out of scope with a reason. Do not commit an item
   to a platform, device or UI affordance nobody decided. Name the existing surface each item lands
   in (from Step 3), and invent a new one only when nothing fits, saying why.
 - **7. What it changes**: what it replaces or retires, what it pairs or overlaps with, and what is
   deprecated. When the feature moves or retires a route, or retires or renames a tracked event, add
   "Links and tracking other teams depend on": a table of old route to new home, a rule that every
   old URL lands on the same thing (redirects keep IDs and UTM parameters), and a rule that marketing
-  signs off on the change list before it ships. Add a Phase 1 scope line making that a gate on every
-  phase.
+  signs off on the change list before it ships. Add an In scope line making that a gate on the
+  release.
 - **8. Constraints**: the rules any solution must live within, each with where it comes from: an
   ADR, a pricing or plan rule, a compliance limit, an earlier decision on another card.
 - **9. How we measure success**: the top-level metric first, then the primary metric and leading
@@ -232,21 +237,25 @@ example `https://github.com/thegoodparty/product-os/blob/main/customers/user-res
 
 ## Step 7: Write it to the card
 
-1. `clickup_update_task` with `markdown_description` set to the one-pager and the custom fields:
+1. `clickup_update_task` with `markdown_description` set to the one-pager, then `***`, then the
+   `## Brief` and `## Agent notes` sections from Step 4 unchanged, and the custom fields:
    - required: **Product** (Win / Serve / Data / Other; there is no Run option, so a Run feature is
      Other), **Plan** (Free / Pro / N/A; ask if the brief does not say, and use N/A for a feature
      that spans tiers once confirmed), **Product Name** (the feature name), **Launch Tier** (Small /
      Medium / Large / N/A, default N/A);
    - where the brief supports it: **Type** = Feature, **Problem Statement** and **Hypothesis**
      (mirroring the body), **Impact**.
-2. `clickup_create_document_page` in the Doc, named "First draft: <problem>", holding an exact copy
-   of the description just written. Never change that page afterwards, even when you revise the
-   card with the person. The feedback loop compares the card against it.
+2. `clickup_create_document_page` in the "One-pager first drafts" Doc, named
+   "First draft: <card name>", holding an exact copy of the one-pager just written: everything
+   above `## Brief`. Then set the card's reference line to that page's URL
+   (`https://app.clickup.com/<workspace>/docs/<doc id>/<page id>`). Never change the page
+   afterwards, even when you revise the card with the person. The feedback loop compares the card
+   against it.
 3. Read the one-pager back to the person and change the **card** until they agree.
 
 ## Step 8: Confirm
 
-Give the card link and the Doc link, with one line on what is left blank for the person (typically
+Give the card link, with one line on what is left blank for the person (typically
 lead dev, designer, exact metrics, launch tier) and the questions still open and whose they are.
 
 ## When someone corrects the draft
@@ -263,8 +272,8 @@ this file mid-session; edit the card.
    be thin.
 3. **Route patterns through the reviewed `themes/` syntheses**, not your own recombination of calls.
 4. **Never blend Win and Serve** unless asked to compare, and label each side when you do.
-5. **Nothing goes to Omni.** The brief, the one-pager and their quotes live in ClickUp; the archive
-   stays in product-os.
+5. **Nothing goes to Omni.** The brief, the one-pager and their quotes live on the ClickUp card;
+   the archive stays in product-os.
 6. **The first draft is never edited.** It is the only record of what the skill wrote.
 7. **Read the code before proposing.** What exists decides what is cheap.
 8. **Agents, not chatbots.** GoodParty voice throughout: plain US English, no em dashes, no emoji,

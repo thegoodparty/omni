@@ -12,7 +12,6 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 | `gp-api-secret-keys.ts`                     | The `GP_API_DEV` / `GP_API_PROD` keys the task definition injects, per environment (previews use dev minus `OTEL_EXPORTER_OTLP_HEADERS`, the case scout's webhook keys and the Scale to Win sandbox keys)                               |
 | `Dockerfile`                                | Production image build (Node 24 Alpine, multi-copy with prebuilt `dist/`)                                                                                                                                                               |
 | `docker-entrypoint.sh`                      | Container bootstrap (env validation, migration check, app start; preview also runs `node dist/content/syncContent.cli.js`)                                                                                                              |
-| `deploy/scripts/run-deploy-backfills.sh`    | Release-train one-off ECS task (`dist/deployBackfills/runDeployBackfills.cli.js`) for data backfills a SQL migration cannot do; guarded by a `deploy_backfill` marker and an advisory lock                                              |
 | `components/service.ts`                     | ECS Fargate service + ALB target group                                                                                                                                                                                                  |
 | `components/vpc.ts`                         | VPC selection (existing VPC, hardcoded subnets/SGs)                                                                                                                                                                                     |
 | `components/assets-bucket.ts`               | S3 bucket for user uploads                                                                                                                                                                                                              |
@@ -65,20 +64,6 @@ A cluster parameter group `gp-api-db-cdc` (`cdcParameterGroup`) turns on logical
 - **Enhanced logical replication stays off on purpose.** Turning it on makes Aurora write every column to WAL on every UPDATE and DELETE, the same cost as `REPLICA IDENTITY FULL`, which is expensive on `campaign`, `website` and `user`. Only Aurora zero-ETL needs it.
 - **`max_slot_wal_keep_size` is the safety cap.** If a slot's WAL exceeds it, Aurora invalidates the slot and the pipeline needs a full refresh. The size is per environment, so re-check the prod value against the measured WAL rate before prod joins.
 
-### Deploy backfills
-
-Backfills that need S3 or another service a SQL migration cannot reach run as a one-off ECS task in `release.yml` before the Pulumi rollout. The runner waits for `runDeployBackfills.cli.js` to exit successfully; a failure stops the train. The CLI applies `prisma migrate deploy` before copying data. Migrations used this way must be compatible with the old service, which is still serving while they run.
-
-The image's `ENTRYPOINT` is `./docker-entrypoint.sh`, which starts the API, and `containerOverrides` cannot replace an `image` or an `entryPoint` at all (its only members are `name`, `command`, `environment`, `environmentFiles`, `cpu`, `memory`, `memoryReservation` and `resourceRequirements`). So `run-deploy-backfills.sh` copies the serving task definition into a temporary revision: the new image, `entryPoint: ["node"]`, strict-mode flag, incoming `GIT_SHA`, and serving image tag go on the backfill container. The describe-only fields (`taskDefinitionArn`, `revision`, `status`, `requiresAttributes`, `compatibilities`, `registeredAt`, `registeredBy`, `deregisteredAt`, `tags`) are dropped, because `register-task-definition` rejects them. The task runs in the service's network with no overrides and the revision is deregistered on exit. `scripts/run-deploy-backfills.self-test.sh` pins this in the `Checks` job against a fake `aws`.
-
-`src/deployBackfills/runDeployBackfills.ts` serializes work with a Postgres
-advisory lock. The release train uses strict mode in dev and prod. It verifies
-that exactly one ECS deployment has running tasks and is `COMPLETED`.
-With a `:strict` marker for the exact serving image SHA, it applies migrations
-and records `<backfill>:<incoming-sha>:strict` if absent, without rereading the
-run archive or copying its artifacts. A marker for a different SHA does not
-prove what is serving.
-
 ## Postgres objects (migration `add_databricks_lakeflow_replication`)
 
 The role, the grants and the publication come from a Prisma migration, so they exist in every environment, including previews, CI and local. None of it needs `wal_level = logical`, and it creates no replication slot.
@@ -106,6 +91,14 @@ Every PR preview routes through one ALB, `gp-api-previews`. A preview stack crea
 - The **dev stack** owns it, the same as the shared preview cluster, so it deploys with `main`.
 - If the ALB is missing (before the first dev deploy that creates it), `index.ts` falls back to a per-PR ALB and DNS record, so previews keep deploying.
 - An ALB holds 100 listener rules by default, so ~100 concurrent previews is the ceiling before a quota raise. The stale-stack sweep keeps the count well under that.
+
+## gp-api release target safety
+
+An explicitly selected gp-api SHA must contain the [#4324 TOC writer](https://github.com/thegoodparty/omni/pull/4324)
+and be an ancestor of the running release workflow. Both dev and prod enforce
+this floor, even on `force`. A pre-writer image can change a verified code record
+without replacing its TOC. Dispatch the current workflow for recovery; do not
+rerun a historical workflow that lacks this floor.
 
 ## Shared preview cluster (`components/preview-shared-cluster.ts`)
 
@@ -137,6 +130,25 @@ Dev and prod share one AWS account and region, so the identities (`outreachmail-
 ## Outreach email replies (`components/email-inbound.ts`)
 
 SES allows one active receipt rule set per account and region, so the prod stack owns `outreach-inbound`, with one rule per environment writing to that environment's `goodparty-email-inbound-<env>` bucket (S3 names are global, and plain `email-inbound-<env>` belongs to another account) and publishing to its `email-inbound-<env>` topic. Prod's rule for dev names dev's bucket and topic by fixed name, so the dev stack must deploy first (the release train does), and dev replies start landing only after the first prod deploy. Each stack subscribes its own topic to its gp-api webhook, after the ECS service has stabilized, because the webhook answers 503 until `EMAIL_INBOUND_TOPIC_ARN` is set; that variable is a fixed ARN computed in `index.ts`, and `EMAIL_INBOUND_BUCKET` pins the reply handler to the bucket. The task role reads the bucket (`taskRoleReadOnlyBucketNames`). Don't rename the rule set without updating the bucket policy's `AWS:SourceArn`.
+
+## Inference
+
+Dev, preview, and prod task roles share the same model-agnostic, invoke-only
+Bedrock grant. Preview roles also have `GpApiPreviewRoleBoundary`, owned by
+[Ops #650](https://github.com/thegoodparty/ops/pull/650). All three can consume
+the account's shared Bedrock quota. No stack creates profiles, looks them up
+at runtime, or injects a Bedrock token.
+
+Before the cutover, verify account model entitlement, any required Anthropic
+[first-time use case](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
+and Marketplace activation, and destination-region SCPs/quotas. ACTIVE
+metadata alone does not show a task can invoke. IAM remains invocation-only;
+operators bootstrap entitlement separately. This does not use BYOM, imported
+models, Bifrost, or Anthropic keys on the deployed Claude path.
+
+A separately issued `FIREWORKS_API_KEY` must exist in each of `GP_API_DEV` and
+`GP_API_PROD` before merge; the deploy stops on missing declared secrets.
+Previews get no Fireworks key. The credential alone does not select a model.
 
 ## Gotchas
 

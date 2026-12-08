@@ -373,7 +373,7 @@ copying them.
     same link.
     When the person asks for a Claude Design canvas as well (one they move
     and comment on in Claude), run `node scripts/flow/design-canvas.mjs
-    <work>` and publish it as its own section says: it builds the same frames
+<work>` and publish it as its own section says: it builds the same frames
     from the same images. Only the session that made it can read its
     comments, so it is never the only canvas.
     Pass `--update` when you republish. Publishing needs `npx vercel login`
@@ -394,9 +394,11 @@ copying them.
     components, variants and mutations each option needs, numbered so each
     can be answered by number (or "None"), the skip line from
     `no-build-shape.txt` if there is one, every line under "Decisions needed"
-    as a question for a person, and the "Rulebook vs code" lines as FYI. Add any cheap
+    as a question for a person, and the "Rulebook vs code" lines as FYI. Say
+    that comments on the card, the prototype or any frame of the canvas all
+    get picked up. Add any cheap
     variants worth testing later. Say that viewing needs a Good Party Vercel
-    sign-in, and that comments can go on the prototype, the canvas or the card.
+    sign-in.
 
 ## One design
 
@@ -424,17 +426,8 @@ When people comment after the first publish:
 1. Once a direction is picked, drop the other options. Keep only the chosen one,
    and mark it on the page (`<main class="page" data-picked="a">`) so `check.py`
    checks one option.
-2. Read every open comment in all three places, every round:
-   - **The prototype and the canvas:** Vercel comments (see the `artifacts`
-     skill; the canvas's are on `canvas.html`, and the frame id says which
-     screen), or, when they are Claude artifacts, their comments
-     (`ArtifactComments`), and a Claude Design canvas's when one was made.
-   - **The card:** `clickup_get_task_comments` and the replies in each thread.
-
-   Reply to each where it was left and resolve it. When a comment on one
-   surface changes what another shows, update both and say so in the reply.
-   Only comments a person sent to Claude are read without asking; for the
-   others, ask the person before reading them.
+2. Read every open comment, wherever it was left (Comments, below). Act on
+   each, and reply and resolve where the place allows it.
 3. Ambiguity: apply a comment's fix everywhere the same pattern appears and say so
    in the reply, or ask. Never take the narrowest reading.
 4. Rebuild the appendix to cover every state the build will need, and add the
@@ -448,6 +441,32 @@ When people comment after the first publish:
 6. Post which screens are today's and which are new, and ping the Slack thread.
 7. When the direction is approved, write it to the card as §5 of `../SKILL.md`
    says.
+
+### Comments
+
+Reviewers comment in three places. Read all three every round, before the
+card is written (§5 of `../SKILL.md`), and whenever the person says "check
+the comments".
+
+- **The card.** `clickup_get_task_comments` on the ticket, with
+  `clickup_get_threaded_comments` for replies. Answer in the same thread.
+- **The prototype and the canvas.** On Vercel, read, reply and resolve with
+  the `artifacts` skill's "Read and answer comments"; the canvas's comments
+  are on `canvas.html`, and the frame id says which screen. Published as
+  Claude artifacts (the fallback in step 10), a comment sent to Claude (Send
+  to Claude or @claude) reaches the session at once; plain ones are read with
+  `ArtifactComments`. Reply on and resolve the ones sent to Claude; report
+  the plain ones in chat, since only sent ones take a reply. A Claude Design
+  canvas, when one was made, works the same way.
+
+When a comment on one surface changes what another shows, update both and
+say so in the reply. A comment on a screen names that screen. Apply its fix
+on the page, run Revision rounds step 5 (first-publish steps 7 and 9), then
+run `shoot.mjs` once more on the final `index.html`, so the canvas is made
+from the same build as the prototype. Republish both (step 10). If the card
+already holds the design, redo §5 steps 3 and 4 of `../SKILL.md`: attach the
+new screens and `index.html`, and rewrite the Design section so it names only
+the new attachments.
 
 ## Staying in sync with the design system
 

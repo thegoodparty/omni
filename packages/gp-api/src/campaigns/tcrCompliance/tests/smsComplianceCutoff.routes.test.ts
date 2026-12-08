@@ -96,6 +96,12 @@ const spyOnTrack = () =>
 
 const spyOnQueue = () => vi.spyOn(service.app.get(JobsService), 'send')
 
+// Every job goes through JobsService.send, and a campaign write now also queues
+// the CRM company sync (ENG-11842), so "nothing was queued" has to name the
+// kickoff instead of asserting on the send call itself.
+const kickoffCalls = (queue: ReturnType<typeof spyOnQueue>) =>
+  queue.mock.calls.filter(([name]) => name === 'agenticComplianceKickoff')
+
 beforeEach(() => {
   vi.spyOn(
     service.app.get(CrmCampaignsService),
@@ -127,7 +133,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
       where: { id: campaign.id },
     })
     expect(after.details.einNumber).toBe(submission.ein)
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).not.toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,
@@ -160,7 +166,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
     })
     expect(record.kickoffSentAt).toBeNull()
     expect(record.status).not.toBe(TcrComplianceStatus.error)
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,
@@ -189,7 +195,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic', () => {
     })
     expect(recreated.id).not.toBe(record.id)
     expect(recreated.kickoffSentAt).toBeNull()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
   })
 
   it('accepts a new submission while the window is open', async () => {
@@ -274,7 +280,7 @@ describe('POST /v1/campaigns/tcr-compliance/agentic restart', () => {
       where: { id: campaign.id },
     })
     expect(after.details.einNumber).toBeUndefined()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
   })
 })
 
@@ -309,7 +315,7 @@ describe('agentic kickoff claim', () => {
       tcr.enqueueAgenticKickoffIfNeeded(campaign.id),
     ])
 
-    expect(queue).toHaveBeenCalledTimes(1)
+    expect(kickoffCalls(queue)).toHaveLength(1)
     const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
       where: { campaignId: campaign.id },
     })
@@ -471,7 +477,7 @@ describe('Pro payment webhook', () => {
       where: { campaignId: campaign.id },
     })
     expect(record.kickoffSentAt).toBeNull()
-    expect(queue).not.toHaveBeenCalled()
+    expect(kickoffCalls(queue)).toHaveLength(0)
     expect(track).toHaveBeenCalledWith(
       service.user.id,
       EVENTS.Outreach.ComplianceSubmissionBlocked,

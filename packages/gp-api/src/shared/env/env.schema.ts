@@ -148,10 +148,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
-  SLACK_BOT_TEVYN_API_CHANNEL_TOKEN: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
   SLACK_CAS_CLICKUP_TASKS_CHANNEL_ID: {
     tier: 'degradable',
     feature: 'slack-notifications',
@@ -177,11 +173,8 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     placeholder: 'some_key',
   },
 
-  // LlmService only checks presence, so the .env.example placeholder boots
-  // fine and every chat then 401s. Declaring it lets setup name the gap.
   ANTHROPIC_API_KEY: {
-    tier: 'degradable',
-    feature: 'ai-chat',
+    tier: 'optional',
     placeholder: 'your-anthropic-key',
   },
 
@@ -289,6 +282,7 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   AI_MODELS: { tier: 'optional' },
   AI_FALLBACK_MODEL: { tier: 'optional' },
+  FIREWORKS_API_KEY: { tier: 'optional' },
   // Not read directly by our code; the `ai` SDK's provider registry checks
   // this name automatically when resolving a together.ai-hosted model id
   // out of AI_MODELS. Stubbed out in llm.service tests to keep them

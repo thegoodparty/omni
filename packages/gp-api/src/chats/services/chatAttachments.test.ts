@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import PDFDocument from 'pdfkit'
+import { CHAT_ATTACHMENT_MAX_PAGES } from '@goodparty_org/contracts'
 import {
   ChatAttachmentSource,
   ChatAttachmentStatus,
@@ -52,6 +54,22 @@ const seedAttachment = async (
       createdAt: overrides?.createdAt,
     },
   })
+
+// A real PDF past the page cap, so the rejection comes from the same
+// page-count branch the prod incident took rather than a stubbed parser.
+const manyPagePdf = async (pages: number): Promise<Buffer> => {
+  const doc = new PDFDocument({ autoFirstPage: false })
+  const chunks: Buffer[] = []
+  doc.on('data', (chunk: Buffer) => chunks.push(chunk))
+  const finished = new Promise<void>((resolve) => doc.on('end', resolve))
+  for (let page = 1; page <= pages; page++) {
+    doc.addPage()
+    doc.text(`page ${page}`)
+  }
+  doc.end()
+  await finished
+  return Buffer.concat(chunks)
+}
 
 const mockS3 = () => {
   const s3 = service.app.get(S3Service)
@@ -460,6 +478,73 @@ describe('finalize endpoint', () => {
     )
     expect(res.status).toBe(201)
     expect(res.data.status).toBe(ChatAttachmentStatus.ready)
+  })
+
+  // The composer offers a remove button for an attachment that is still
+  // pending, and deleteAttachment takes it in any state. The delete can land
+  // while finalize is still downloading and counting pages (8 s for this file
+  // in prod), which used to make finalize's failure write throw P2025 and turn
+  // the coded 400 into a 404 (ENG-11838).
+  it('keeps the coded 400 when the row is deleted while its pages are counted', async () => {
+    const conv = await seedConversation(orgSlug)
+    const key = `chat-attachments/${service.user.id}/att-deleted-mid-check`
+    const attachment = await service.prisma.chatAttachment.create({
+      data: {
+        conversationId: conv.id,
+        ownerUserId: service.user.id,
+        source: ChatAttachmentSource.UPLOAD,
+        storageKey: key,
+        fileName: 'oversize.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 1024,
+        status: ChatAttachmentStatus.pending,
+      },
+    })
+    fileBytesSpy.mockImplementation(async () => {
+      await service.prisma.chatAttachment.delete({
+        where: { id: attachment.id },
+      })
+      return manyPagePdf(CHAT_ATTACHMENT_MAX_PAGES + 1)
+    })
+
+    const res = await service.client.post(
+      `/v1/chats/${conv.id}/attachments`,
+      { storageKey: key },
+      header,
+    )
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.data)).toContain('too_many_pages')
+  })
+
+  it('answers 400, not a P2025 404, when the row is deleted before a ready transition', async () => {
+    const conv = await seedConversation(orgSlug)
+    const key = `chat-attachments/${service.user.id}/att-deleted-before-ready`
+    const attachment = await service.prisma.chatAttachment.create({
+      data: {
+        conversationId: conv.id,
+        ownerUserId: service.user.id,
+        source: ChatAttachmentSource.UPLOAD,
+        storageKey: key,
+        fileName: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 1024,
+        status: ChatAttachmentStatus.pending,
+      },
+    })
+    rangeBytesSpy.mockImplementation(async () => {
+      await service.prisma.chatAttachment.delete({
+        where: { id: attachment.id },
+      })
+      return Buffer.from([0xff, 0xd8, 0xff])
+    })
+
+    const res = await service.client.post(
+      `/v1/chats/${conv.id}/attachments`,
+      { storageKey: key },
+      header,
+    )
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.data)).toContain('attachment_already_processed')
   })
 
   it('extracts a DOCX on the job, which fails one that is not a zip', async () => {

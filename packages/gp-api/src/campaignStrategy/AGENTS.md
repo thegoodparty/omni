@@ -40,12 +40,9 @@ linked run uses the usual run-status checks. Manual opponent entry still adds
 candidate-supplied names during the lease but cannot stamp the pending section
 as persisted before the dispatcher links its run.
 
-The provenance backfill marked generated opponents only on an exact artifact
-match near the persistence stamp, with no manual URL hints or manual-entry
-defaults. Ambiguous rows stayed unmarked. Plan polls repair missing or stale
-provenance from the linked current run before story or roster resets. Those
-polls do not read the run archive or S3. Remove the backfill’s archive reads
-before dropping the table. See [the decision record](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
+Plan polls repair missing or stale provenance from the linked native run
+before story or roster resets. Ambiguous rows are retained; the product does
+not read archived opponent artifacts. See [the decision record](../../../../docs/adr/2026-12-05-campaign-generation-evidence-lives-on-product-rows.md).
 
 `superseded` is not in flight. `supersede` starts a successor under a new run id
 that nothing points the plan at, so that run can never land: it has to read as

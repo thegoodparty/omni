@@ -49,8 +49,8 @@ import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.to
 import { buildOrdinanceFlowSystemPrompt } from './services/ordinanceFlowPrompt'
 
 // Sensitive scope: the ordinance record and its research (constituent-derived
-// rationales, drafts) flow into the model context, so it runs Anthropic-only.
-// The registry fails closed if any of these is not claude-routed.
+// rationales, drafts) flow into the model context, so it runs only supported Claude models.
+// The registry fails closed if an unsupported model is configured.
 export const ORDINANCE_FLOW_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',

@@ -3,9 +3,11 @@ import { formatISO } from 'date-fns'
 import { z } from 'zod'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
-import { OrdinanceCodeReadService } from '@/ordinances/services/ordinanceCodeRead.service'
-import type { OrdinanceTocEntry } from '@/ordinances/services/ordinanceCodeRead.service'
-import { Ordinance, OrdinanceQualityLoopStatus } from '@/generated/prisma'
+import {
+  Ordinance,
+  OrdinanceQualityLoopStatus,
+  Prisma,
+} from '@/generated/prisma'
 import {
   OrdinanceCodeResponseSchema,
   type OrdinanceCodeResponse,
@@ -47,7 +49,7 @@ export type OrdinanceCodeSourceResult =
       available: true
       source: OrdinanceCodeResponse
       verifiedEvidence: string
-      toc?: OrdinanceTocEntry[]
+      toc?: { title: string; number?: string }[]
       guidance: string
     }
   | { available: false; reason: 'no_record'; guidance: string }
@@ -60,10 +62,7 @@ export type OrdinanceCodeSourceResult =
 export class OrdinanceFlowToolsService extends createPrismaBase(
   MODELS.Ordinance,
 ) {
-  constructor(
-    private readonly ordinanceCode: OrdinanceCodeReadService,
-    private readonly qualityLoop: OrdinanceQualityLoopService,
-  ) {
+  constructor(private readonly qualityLoop: OrdinanceQualityLoopService) {
     super()
   }
 
@@ -75,8 +74,12 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
     }
   }
 
-  private async findOwned(ordinanceId: string, electedOfficeId: string) {
-    const ordinance = await this.model.findFirst({
+  private async findOwned(
+    ordinanceId: string,
+    electedOfficeId: string,
+    tx: Prisma.TransactionClient = this.client,
+  ) {
+    const ordinance = await tx.ordinance.findFirst({
       where: { id: ordinanceId, electedOfficeId, deletedAt: null },
     })
     if (!ordinance) {
@@ -404,10 +407,34 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
     electedOfficeId: string,
     organizationSlug: string,
   ): Promise<OrdinanceCodeSourceResult> {
-    await this.findOwned(ordinanceId, electedOfficeId)
-    const record = await this.client.ordinanceCodeRecord.findUnique({
-      where: { organizationSlug },
-    })
+    const record = await this.client.$transaction(
+      async (tx) => {
+        await this.findOwned(ordinanceId, electedOfficeId, tx)
+        return tx.ordinanceCodeRecord.findUnique({
+          where: {
+            organizationSlug,
+            organization: { electedOffice: { id: electedOfficeId } },
+          },
+          select: {
+            codeFound: true,
+            dataQuality: true,
+            confidence: true,
+            hostType: true,
+            url: true,
+            editionOrDate: true,
+            place: true,
+            state: true,
+            verifiedAt: true,
+            verifiedEvidence: true,
+            tocEntries: {
+              orderBy: { ordinal: Prisma.SortOrder.asc },
+              select: { title: true, number: true },
+            },
+          },
+        })
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    )
     // Degrade instead of throwing: a thrown tool error kills the SSE stream.
     // The record is our own row, so a parse miss means schema drift, not user
     // input — surface it as unavailable and log for follow-up.
@@ -428,35 +455,18 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
           'Ask the user to confirm the source before relying on it.',
       }
     }
-    const toc = await this.readArtifactToc(record, organizationSlug)
+    const toc = record.tocEntries.map(({ title, number }) =>
+      number === null ? { title } : { title, number },
+    )
     return {
       available: true,
       source: parsed.data,
       verifiedEvidence: record.verifiedEvidence,
-      ...(toc && { toc }),
+      ...(toc.length && { toc }),
       guidance:
         'Route on dataQuality, not on url presence: a found:false or ' +
         'uncodified result can still carry a pointer to where ordinances ' +
         'live. Use fetch_url to read specific chapters from the source url.',
-    }
-  }
-
-  private async readArtifactToc(
-    record: {
-      artifactBucket: string | null
-      artifactKey: string | null
-      agentRunId: string | null
-    },
-    organizationSlug: string,
-  ): Promise<OrdinanceTocEntry[] | null> {
-    try {
-      return await this.ordinanceCode.readArtifactToc(record)
-    } catch (err) {
-      this.logger.warn(
-        { err, organizationSlug },
-        'Failed to read ordinance code artifact for toc',
-      )
-      return null
     }
   }
 }

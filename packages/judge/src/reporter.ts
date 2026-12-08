@@ -2,7 +2,13 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import type { Reporter, TestCase, TestModule } from 'vitest/node'
 import type { suiteVerdictAnnotation } from './annotation'
 import type { ArmsSeen } from './armVersion'
-import type { HandledValue, MaterialChange, OrientedChange } from './grade'
+import type {
+  FailedTry,
+  HandledValue,
+  MaterialChange,
+  OrientedChange,
+  OrientedOrder,
+} from './grade'
 import type { ArmReply, NotJudgedAttempt, PairwiseReply } from './pairwise'
 import {
   ATTEMPTS_PER_PASS,
@@ -117,23 +123,45 @@ export type NotJudgedBy = {
   grader: number
   // Attempts never run because the invocation stopped.
   notRun: number
+  // How the grader's last try ended on each pair it could not grade, counted:
+  // the AI SDK's finish reason (`length` is the output cap), `rate limited`, or
+  // `other error` when the call threw an error that is never retried.
+  graderLastTry: Record<string, number>
+}
+
+const lastTryEnding = (failedTries: readonly FailedTry[] | undefined) => {
+  const last = failedTries?.at(-1)
+  if (last === undefined) return 'other error'
+  if (last.failure === 'rate_limited') return 'rate limited'
+  return last.finishReason ?? 'no finish reason'
 }
 
 export const countNotJudged = (
   attempts: readonly NotJudgedAttempt[],
   notJudged: number,
 ): NotJudgedBy => {
+  const key = ({ caseId, attempt }: NotJudgedAttempt) =>
+    JSON.stringify([caseId, attempt])
   const pairs = (side?: NotJudgedAttempt['side']) =>
     new Set(
       attempts
         .filter((attempt) => side === undefined || attempt.side === side)
-        .map(({ caseId, attempt }) => JSON.stringify([caseId, attempt])),
+        .map(key),
     ).size
+  const graderLastTry: Record<string, number> = {}
+  const counted = new Set<string>()
+  for (const attempt of attempts) {
+    if (attempt.side !== 'grader' || counted.has(key(attempt))) continue
+    counted.add(key(attempt))
+    const ending = lastTryEnding(attempt.failedTries)
+    graderLastTry[ending] = (graderLastTry[ending] ?? 0) + 1
+  }
   return {
     base: pairs('base'),
     candidate: pairs('candidate'),
     grader: pairs('grader'),
     notRun: Math.max(0, notJudged - pairs()),
+    graderLastTry,
   }
 }
 
@@ -143,6 +171,7 @@ export const renderPairwiseVerdicts = (
   const rows: string[] = []
   const changeRows: string[] = []
   const possibleRows: string[] = []
+  const possibleImprovementRows: string[] = []
   const caseRows: string[] = []
   const notJudgedRows: string[] = []
   const armRows: string[] = []
@@ -215,6 +244,7 @@ export const renderPairwiseVerdicts = (
         )
       }
       const possible = verdict.possible ?? []
+      const possibleImprovements = verdict.possibleImprovements ?? []
       const label = pairwiseVoid ? VOID_LABEL : verdict.label
       if (pairwiseVoid) anyVoid = true
       const arms = pairwiseArms ?? NO_ARMS
@@ -250,6 +280,7 @@ export const renderPairwiseVerdicts = (
           regressions,
           improvements,
           possible.length,
+          possibleImprovements.length,
           ties,
           disagreements,
         ].join(' | '),
@@ -262,7 +293,7 @@ export const renderPairwiseVerdicts = (
             escapeCell(change.criterion),
             change.direction === 'worse' ? 'regression' : 'improvement',
             // A confirmed regression has been through the re-check, so it was
-            // read over both passes; an improvement over pass 1 alone.
+            // read over both passes; an improvement in all of pass 1 alone.
             `${change.attempts.length} of ${change.direction === 'worse' ? 2 * ATTEMPTS_PER_PASS : ATTEMPTS_PER_PASS}`,
             escapeCell(
               shorten(
@@ -284,6 +315,25 @@ export const renderPairwiseVerdicts = (
             `${entry.attempts.length} of ${entry.outOf}`,
             entry.betterAttempts,
             possibleWords(entry),
+          ].join(' | '),
+        )
+      for (const entry of possibleImprovements)
+        possibleImprovementRows.push(
+          [
+            escapeCell(suite.fullName),
+            escapeCell(entry.caseId),
+            escapeCell(entry.criterion),
+            `${entry.attempts.length} of ${entry.outOf}`,
+            entry.worseAttempts,
+            escapeCell(
+              shorten(
+                entry.attempts
+                  .flatMap(({ evidence }) =>
+                    evidence.filter((line) => line.length > 0),
+                  )
+                  .join(' / '),
+              ),
+            ),
           ].join(' | '),
         )
       for (const tally of cases)
@@ -316,8 +366,8 @@ export const renderPairwiseVerdicts = (
     '',
     '## Pairwise eval verdicts',
     '',
-    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Possible regressions | Ties | Disagreements |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Possible regressions | Possible improvements | Ties | Disagreements |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...rows.sort().map((row) => `| ${row} |`),
     '',
     ...(anyVoid
@@ -350,7 +400,7 @@ export const renderPairwiseVerdicts = (
       ? [
           '### Confirmed changes',
           '',
-          'A change is confirmed when both grading orders read the same criterion in the same direction in at least two attempts of one case. A regression must then repeat on a re-check of that case, with at least five of the six attempts reading it worse and none better.',
+          'A change is confirmed when both grading orders read the same criterion in the same direction in attempts of one case: at least two for a regression, all three of the first pass for an improvement. A regression must then repeat on a re-check of that case, with at least five of the six attempts reading it worse and none better.',
           '',
           '| Suite | Case | Criterion | Direction | Attempts | Evidence |',
           '| --- | --- | --- | --- | --- | --- |',
@@ -367,6 +417,18 @@ export const renderPairwiseVerdicts = (
           '| Suite | Case | Criterion | Attempts worse | Attempts better | Re-check |',
           '| --- | --- | --- | --- | ---: | --- |',
           ...possibleRows.map((row) => `| ${row} |`),
+          '',
+        ]
+      : []),
+    ...(possibleImprovementRows.length
+      ? [
+          '### Possible improvements',
+          '',
+          'Read in two of the three first-pass attempts, not all three. Never BETTER: read the attempts before deciding.',
+          '',
+          '| Suite | Case | Criterion | Attempts better | Attempts worse | Evidence |',
+          '| --- | --- | --- | --- | ---: | --- |',
+          ...possibleImprovementRows.map((row) => `| ${row} |`),
           '',
         ]
       : []),
@@ -413,6 +475,11 @@ export type PairwiseOrderResult = {
   reasoning: string
   handledWhen: { base: HandledValue; candidate: HandledValue } | null
   changes: OrientedChange[]
+  // More than 1 is a retry that recovered, which no other record shows.
+  tries: OrientedOrder['tries']
+  // Of the call that returned this reading.
+  finishReason: OrientedOrder['finishReason']
+  usage: OrientedOrder['usage']
 }
 
 export type PairwiseAttemptResult = {
@@ -462,14 +529,11 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
   for (const { type, message } of test.annotations()) {
     if (type !== 'pairwise-decision' && type !== 'pairwise-order') continue
     const parsed = parseJson(message) as
-      | {
+      | (Omit<PairwiseOrderResult, 'changes'> & {
           attempt: number
-          aArm: Arm
-          reasoning: string
-          handledWhen: PairwiseOrderResult['handledWhen']
           changes: unknown
           disagreements: string[]
-        }
+        })
       | undefined
     if (!parsed) continue
     if (type === 'pairwise-decision')
@@ -485,6 +549,9 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
           reasoning: parsed.reasoning,
           handledWhen: parsed.handledWhen,
           changes: (parsed.changes ?? []) as PairwiseOrderResult['changes'],
+          tries: parsed.tries,
+          finishReason: parsed.finishReason,
+          usage: parsed.usage,
         },
       ])
   }

@@ -114,10 +114,9 @@ BEGIN
     ASSERT NOT "runtime_compat_is_compat_run"(NULL);
 
     SET LOCAL app.compat_dispatch = 'on';
-    INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at")
-    VALUES ('new-opportunities', org, 'opportunities_and_challenges', 'queued', '{"raceId":"race"}', '{}', '', test_time);
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "updated_at")
-    VALUES ('new-opposition', org, 'opposition_research', 'AWAITING_RESUME', '{"race_id":"race"}', test_time);
+    INSERT INTO "agent_run" ("id", "organization_slug", "agent_name", "status", "input", "manifest", "shape_hash", "updated_at") VALUES
+        ('new-opportunities', org, 'opportunities_and_challenges', 'queued', '{"raceId":"race"}', '{}', '', test_time),
+        ('new-opposition', org, 'opposition_research', 'queued', '{"raceId":"race"}', '{}', '', test_time);
     UPDATE "agent_run" SET "status" = 'running' WHERE "id" = 'compat-collection-agent';
     UPDATE "campaign" SET "race_opponent_collection_run_id" = 'compat-collection-agent',
         "race_opponent_collection_claimed_at" = test_time - INTERVAL '6 minutes' WHERE "id" = campaign_id;
@@ -146,7 +145,7 @@ BEGIN
     EXCEPTION WHEN unique_violation THEN
         ASSERT SQLERRM LIKE 'Compatibility update rejected: opportunities_and_challenges%still active%';
     END;
-    UPDATE "experiment_run" SET "status" = 'COMPLETED' WHERE "run_id" = 'new-opposition';
+    UPDATE "agent_run" SET "status" = 'completed' WHERE "id" = 'new-opposition';
     UPDATE "agent_run" SET "status" = 'completed' WHERE "id" = 'new-opportunities';
     BEGIN
         UPDATE "campaign_strategy" SET "opposition_persisted_at" = test_time WHERE "id" = strategy_id;
@@ -413,7 +412,7 @@ BEGIN
         ('compat-dual-pmf-upload', 'compat-office', DATE '2099-02-02', 'URL', owner_id,
             'compat-briefing-agent', 'compat-briefing-pmf', test_time, DATE '2099-02-02', test_time);
     DELETE FROM "experiment_run" WHERE "run_id" = 'compat-briefing-detached-pmf';
-    ASSERT (SELECT "agent_run_id" = 'compat-briefing-agent' AND "experiment_run_id" IS NULL
+    ASSERT (SELECT "agent_run_id" = 'compat-briefing-agent' AND "experiment_run_id" = 'compat-briefing-detached-pmf'
         AND ("published_at", "published_meeting_date") = (test_time, DATE '2099-02-01')
         FROM "user_agenda_upload" WHERE "id" = 'compat-dual-native-upload');
     DELETE FROM "meeting_briefing" WHERE "id" = 'compat-briefing';

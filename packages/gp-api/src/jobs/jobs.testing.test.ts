@@ -9,6 +9,7 @@ import {
   nextMondayUtcMidnight,
 } from '@/shared/util/date.util'
 import { useTestService } from '@/test-service'
+import { JOBS } from './jobs.registry'
 import { JobsService } from './jobs.service'
 
 // The test utilities on useTestService({ jobs: true }): settle() and
@@ -141,5 +142,42 @@ describe('service.jobs', () => {
       /- weeklyTasksDigestCampaign \((created|active)\)/,
     )
     await service.jobs.settle()
+  })
+
+  describe('when a test leaves its jobs running', () => {
+    let hung = false
+
+    it('starts jobs that never finish, one per worker', async () => {
+      const workers = JOBS.weeklyTasksDigestCampaign.concurrency ?? 1
+      let started = 0
+      const allStarted = Promise.withResolvers<void>()
+      vi.spyOn(service.app.get(AnalyticsService), 'track').mockImplementation(
+        () => {
+          if (++started === workers) allStarted.resolve()
+          return new Promise(() => undefined)
+        },
+      )
+      for (let i = 0; i < workers; i++) {
+        await sendDigestJob((await makeDigestCampaign()).id)
+      }
+      await allStarted.promise
+      hung = true
+    })
+
+    it('frees its worker for the next test', async () => {
+      expect(hung).toBe(true)
+      const campaign = await makeDigestCampaign()
+      const track = vi
+        .spyOn(service.app.get(AnalyticsService), 'track')
+        .mockResolvedValue(TRACKED)
+      await sendDigestJob(campaign.id)
+
+      expect(await service.jobs.settle({ timeoutMs: 10_000 })).toEqual({
+        deadLetters: [],
+      })
+      expect(track.mock.calls.map(([userId]) => userId)).toEqual([
+        campaign.userId,
+      ])
+    })
   })
 })

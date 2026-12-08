@@ -5,6 +5,7 @@ import { gitChangedPathsBetween } from './baseSkewCli'
 import { CODE_MAP } from './codeMap'
 import { resolveGuardVerdict, type SuiteVerdictRow } from './guardVerdict'
 import { suiteDirectoriesFrom } from './reach'
+import { worseSteps } from './resultMapping'
 
 const EnvSchema = z.object({
   GUARD_SUITES: z.string().default(''),
@@ -12,6 +13,9 @@ const EnvSchema = z.object({
   GUARD_EVAL_FILES_FILE: z.string().min(1),
   GUARD_PREVIEW_READY: z.string().optional(),
   GITHUB_OUTPUT: z.string().min(1),
+  GITHUB_RUN_ID: z.string().optional(),
+  GUARD_RESULTS_FILE: z.string().optional(),
+  GUARD_RESULTS_UPLOADED: z.string().optional(),
 })
 
 const RowsSchema = z.array(
@@ -31,6 +35,13 @@ const RowsSchema = z.array(
         candidate: z.number().int().nonnegative(),
         grader: z.number().int().nonnegative(),
         notRun: z.number().int().nonnegative(),
+        // Open keys: a finish reason a newer AI SDK adds must not refuse the
+        // file. The comment echoes only lowercase words. A value this cannot
+        // read drops the counts, not the row: a refused row reads as a crash.
+        graderLastTry: z
+          .record(z.string(), z.number().int().nonnegative())
+          .optional()
+          .catch(undefined),
       })
       .optional(),
     // Why the invocation stopped, when it did. A plain object, so an unknown
@@ -90,10 +101,23 @@ export const main = (): void => {
     baseChanges,
   )
 
+  const fails = verdict.worseSuites.length > 0
+  // The upload step is continue-on-error and ignores a missing file, so both
+  // are read, as the comment's evidence line does.
+  const resultsUploaded =
+    env.GUARD_RESULTS_UPLOADED === 'true' &&
+    env.GUARD_RESULTS_FILE !== undefined &&
+    existsSync(env.GUARD_RESULTS_FILE)
+  const note = fails
+    ? `${verdict.note}\n\n${worseSteps(env.GITHUB_RUN_ID ?? '<id>', resultsUploaded)}`
+    : verdict.note
   writeOutput(env.GITHUB_OUTPUT, 'outcome', verdict.outcome)
-  writeOutput(env.GITHUB_OUTPUT, 'note', verdict.note)
+  writeOutput(env.GITHUB_OUTPUT, 'note', note)
+  writeOutput(env.GITHUB_OUTPUT, 'fails', String(fails))
 
-  console.log(`::notice::guard verdict: outcome=${verdict.outcome}`)
+  console.log(
+    `::notice::guard verdict: outcome=${verdict.outcome} fails=${fails}`,
+  )
 }
 
 if (require.main === module) {

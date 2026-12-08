@@ -1,8 +1,10 @@
 # `src/llm/`
 
-Centralized LLM call surface. Wraps the Vercel `ai` SDK against Anthropic Claude.
-Application code goes through `LlmService` rather than importing `ai` or
-`@ai-sdk/anthropic` directly.
+The shared resolver in `services/inferenceModels.ts` supplies the same Claude
+models to background agents, the five chat scopes, one-offs and Case Scout.
+Deployed gp-api (preview, dev and prod) calls Bedrock; local runs and direct
+local evals still use Anthropic. No deployed call falls back to another
+provider. Gemini and Python keep their own clients.
 
 - **Non-streaming** (`chatCompletion`, `jsonCompletion`, `toolCompletion`) use
   `generateText` / `generateObject` from the `ai` SDK.
@@ -10,6 +12,34 @@ Application code goes through `LlmService` rather than importing `ai` or
   private people tools, either the supplied abort signal or an HTTP disconnect
   cancels the stream and its people reads. Cancellation is not a tool error;
   real private tool failures still surface only as a generic error.
+
+## Inference transports
+
+The AI SDK's native Claude adapter uses `InvokeModel` and
+`InvokeModelWithResponseStream` on `bedrock-runtime` in Oregon, signed by the
+ECS task role. No bearer token or per-call metadata lookup. Calls use the
+AWS-owned US profiles rather than bare model IDs, which AWS exposes only via
+an inference profile. gp-api creates no application profiles.
+
+The AI SDK provider registry resolves explicit references such as
+`bedrock:us.anthropic.claude-sonnet-4-6`. Existing bare Claude IDs keep their
+model and fallback order: deployed gp-api resolves them to the matching US
+system profile; local runs resolve them to direct Anthropic. `LlmService`
+uses a 64,000-token Bedrock output budget when a caller supplies none.
+Structured calls use native
+[`output_config.format`](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-structured-outputs.html)
+(including strict Opus 4.7), not a JSON tool. PDF uploads still use native
+vision and chat citations are still persisted for replay. A streaming failure
+is not grounds to restart a turn on another model. Scoped queries, no-cache
+behavior and private-tool receipts remain unchanged. No user-ID header is
+sent to Bedrock.
+
+The shared resolver accepts an explicit `fireworks:accounts/fireworks/models/...`
+reference for Fireworks using the deployment's `FIREWORKS_API_KEY`. No shipped
+model points there; a fallback chain cannot mix providers. Sensitive scopes
+still use only Claude models. Fireworks reports billed costs by deployment
+key and model. Bedrock system profiles do not separate billed costs by gp-api
+workload or environment.
 
 ## Prompt caching
 
@@ -37,24 +67,39 @@ DTOs defined in `src/llm/types/llmMessages.types.ts`.
 
 ## Agent Observability
 
-`streamChatCompletion` passes `experimental_telemetry` so the AI SDK emits its
-generation spans, and a chat turn passes `agentTrace` so Grafana Agent
-Observability picks them up (`agentTrace.ts`). That tracer stamps every span the
-SDK starts — the generation, each tool call — with the attributes the app
-requires (`agento11y.record`, `gen_ai.conversation.id`, `gen_ai.agent.name`) and
-the `gen_ai.operation.name`/`gen_ai.provider.name` pair it keys generations on.
-Export is unchanged: it delegates to the tracer the SDK would have used, so
-`src/otel.ts` still sends everything to Grafana.
+The pinned AI SDK emits provider-call spans via the existing
+[Grafana OTLP path](https://grafana.com/docs/grafana-cloud/observe-and-act/agent-observability/get-started/opentelemetry/).
+Keep run and tool spans for context, not as extra generations. Deployed Claude
+spans report the US profile ID in the request, the returned Claude ID in the
+response, and input/output totals plus the SDK cache-read and cache-write
+attributes. Keep `recordInputs` and `recordOutputs` off. No additional
+processor, exporter, model metrics or dashboard.
 
-A call with no `agentTrace` stays a plain Tempo trace — the non-streaming calls
-and anything that is not a chat turn. `recordInputs`/`recordOutputs` stay off
-either way, because prompts here carry voter data.
+### Verify in dev before production
 
-The agent name comes from the chat scope, so a turn is filed under the scope it
-declares. Briefing chat's annotation route declares no scope — scope also
-decides attachment injection and which product a citation is attributed to —
-so `StreamArgs.agentName` names its agent explicitly (`briefing_annotation`)
-instead of falling back to the generic `chat`.
+Use the release train's dev gate. On dev, check one streaming and one
+non-streaming call in **Agent Observability → Conversations** and
+[**Analytics → Usage & cost**](https://grafana.com/docs/grafana-cloud/observe-and-act/agent-observability/observe-and-troubleshoot/dashboards/).
+Confirm exactly one priced generation per model call, no prompt or response
+content, correct provider and model labels, and the expected token totals
+and cache split. Confirm acceptance and replay for attachments and tools,
+vision for scanned 10DLC filings, and strict Opus JSON with both cache points.
+Mocked wire tests and ACTIVE model metadata are not evidence of account
+entitlement, actual responses, or correct pricing in Grafana.
+
+Check whether the observed provider/model pair has the right default catalog
+price. For a missing model or different rate, an authorized operator can use
+[Grafana native model rates](https://grafana.com/docs/grafana-cloud/observe-and-act/agent-observability/configure/model-prices/)
+(`gcx agento11y model-rates list` and `create`). Use the exact pair displayed
+in Analytics and the provider's USD per million input, output, cache read and
+cache write rates as applicable; also check per-request fees and long-context
+tiers. A rate replaces all catalog token prices for the pair and only applies
+prospectively. Verify with a new generation after configuration. By-label
+filters outside Provider / Model / Agent can show list-price estimates instead.
+A missing rate, dropped span, failed or aborted call without usage, or missing
+cache split is incomplete coverage, not zero cost. Reconcile against vendor
+billing, including charges not exposed as model-token usage. No sampling changes
+are needed to make a local span exportable.
 
 Use this module when you need an LLM call. Don't add new direct `ai` SDK or
 `@ai-sdk/anthropic` imports outside `src/llm/services/`.

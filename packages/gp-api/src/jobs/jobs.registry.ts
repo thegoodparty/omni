@@ -11,6 +11,7 @@ import { ContactUploadStuckService } from '@/contactUploads/services/contactUplo
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
+import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -580,6 +581,20 @@ export const JOBS = {
     worker: (job, { get }) => get(WinOfficeService).syncScheduled(job),
     alertAfterWaitingMinutes: 60,
     maxConcurrent: 3,
+  }),
+  // One campaign's HubSpot company sync. The save path queues this instead of
+  // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
+  // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
+  // syncs run in order and a create cannot race the save that follows it. A
+  // retry re-reads the campaign: an update rewrites the same properties, and a
+  // create is only retried by the campaign's next sync.
+  crmCampaignSync: defineJob({
+    schema: z.object({ campaignId: z.number().int().positive() }),
+    worker: async (job, { get }) => {
+      await get(CrmCampaignsService).trackCampaign(job.data.campaignId)
+    },
+    // Nobody waits on this: the CRM company lags the save by a minute at most.
+    alertAfterWaitingMinutes: 60,
   }),
   // One campaign's one-time plan ended, from planExpirySweep.
   planExpire: defineJob({

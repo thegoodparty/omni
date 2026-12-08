@@ -12,9 +12,8 @@ All paths below are under `packages/gp-api/`.
 
 Every interactive surface funnels through one wrapper — `src/llm/` (`LlmService`
 plus the `ai`-SDK `tool()` definitions in `src/llm/tools/`) — which calls **Anthropic
-Claude through the Vercel `ai` SDK**. There is a single provider and a single code
-path; a surface is just a controller plus the choices it makes when it calls
-`LlmService`:
+Claude through the Vercel `ai` SDK**. A surface is a controller plus the choices
+it makes when it calls `LlmService`:
 
 - **Prompt source** — assembled in-code from composable blocks (`src/chats/`).
 - **Tools** — a surface may register `ai`-SDK tools for the model to call, or none.
@@ -29,15 +28,9 @@ on those axes.
 ## `LlmService` — the central wrapper
 
 `src/llm/services/llm.service.ts`. The whole interactive model funnels through this
-one class. Dependencies (`package.json`): `ai` and `@ai-sdk/anthropic`.
-`LlmService` throws at construction when `ANTHROPIC_API_KEY` is unset. Local
-setup vends it from `LOCAL_DEV_ENV`; left at its `.env.example` placeholder,
-the API boots and every chat call fails with a 401.
-
-All paths resolve to Anthropic via `@ai-sdk/anthropic` (`resolveChatModel` always
-calls `anthropicProvider.languageModel(model)`). DI tokens:
-`STREAM_TEXT_TOKEN` / `GENERATE_TEXT_TOKEN` / `GENERATE_OBJECT_TOKEN` /
-`ANTHROPIC_PROVIDER_FACTORY_TOKEN`.
+one class. Deployed chats use the native [Claude Bedrock adapter](../packages/gp-api/src/llm/README.md#inference-transports).
+Local chat uses the direct Anthropic key from `LOCAL_DEV_ENV`. This keeps the
+same model chain and does not change Brave, attachments, or tools.
 
 - **Non-streaming** (`chatCompletion`, `toolCompletion`) use `generateText` from the
   `ai` SDK. `jsonCompletion` uses `generateObject` with a Zod schema.
@@ -80,7 +73,7 @@ then retry; 4xx errors `bail()` immediately.
 | **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 30) | `ORDINANCE_FLOW_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']` | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
 
 Other non-chat **generation** surfaces (not interactive chat) live elsewhere and
-split across two providers. Some go through `LlmService` (Anthropic) non-streaming
+split across two providers. Some go through `LlmService` (Claude) non-streaming
 methods — `src/polls/` (poll bias analysis), `src/topIssues/`, and the
 `src/elections/` race-location extraction. Others go through a separate
 `GeminiService` (`src/vendors/google/`) for Google-Search-grounded generation —
