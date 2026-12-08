@@ -1,7 +1,7 @@
 name: Case stability
 
 # A new eval case joins its suite only once it reads NO DIFFERENCE FOUND on
-# identical code 10 times (docs/adr/2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md).
+# identical code 10 times (docs/adr/2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md).
 # This runs that check on the case scout's PRs: for each case the PR adds, the
 # stability script (packages/judge/src/stability/) judges that one case with
 # dev on both arms, run after run, one case at a time. The case lives in the

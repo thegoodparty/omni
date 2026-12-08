@@ -212,11 +212,11 @@ dead-letters.
 comes from a `case-scout/<runId>` branch and only appends cases. The case
 stability check (`.github/workflows/judge-case-stability.yml`) runs every case
 it adds with dev on both arms until the case reads NO DIFFERENCE FOUND 10
-times; a case that reads WORSE on identical code, or BETTER on an improvement
-that held in all 3 first-pass pairs, is flaky, and the check fails. A dev batch's PR (`[dev]` in the title) is skipped: it is
+times; a case that reads WORSE or BETTER on identical code is flaky, and the
+check fails. A dev batch's PR (`[dev]` in the title) is skipped: it is
 a draft that never merges. It is not a required check. How it works and how to run
 it locally: `docs/agent-evals.md` § The case stability check. Decision record:
-`docs/adr/2026-12-06-a-new-case-fails-on-better-only-when-it-holds-in-all-three-pairs.md`.
+`docs/adr/2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md`.
 
 ## Retries
 

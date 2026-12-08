@@ -66,6 +66,20 @@ const confirmed = readVerdict({
       noisy: [],
       skipped: 'over_cap',
     }),
+    readCaseVerdict({
+      caseId: 'a5-maybe',
+      readings: [1, 2].map((attempt) => ({
+        attempt,
+        changes: [
+          {
+            criterion: 'tone',
+            direction: 'better' as const,
+            evidence: ['candidate was warmer', ''],
+          },
+        ],
+        disagreements: [],
+      })),
+    }),
   ],
   notJudged: 1,
 })
@@ -193,7 +207,7 @@ describe('PairwiseReporter', () => {
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const summary = readFileSync(path, 'utf8')
       expect(summary).toContain(
-        "| suite &#124; name | CAN'T JUDGE | 17 | 1 | 1 | 0 | 2 | 4 | 1 |",
+        "| suite &#124; name | CAN'T JUDGE | 19 | 1 | 1 | 0 | 2 | 1 | 4 | 1 |",
       )
       expect(summary).toContain(
         '| suite &#124; name | a1-baseline | grounding | regression | 5 of 6 | base cited a source, candidate did not',
@@ -213,6 +227,13 @@ describe('PairwiseReporter', () => {
       )
       expect(summary).toContain(
         '| suite &#124; name | a4-late | NO DIFFERENCE FOUND | 3 | 0 | 1 | 0 | did not run: over the re-check cap | none |',
+      )
+      expect(summary).toContain('### Possible improvements')
+      expect(summary).toContain(
+        '| suite &#124; name | a5-maybe | tone | 2 of 3 | 0 | candidate was warmer / candidate was warmer |',
+      )
+      expect(summary).toContain(
+        '| suite &#124; name | a5-maybe | NO DIFFERENCE FOUND | 2 | 0 | 0 | 0 | not needed | none |',
       )
       expect(summary).toContain(
         '| suite &#124; name | a2-thin | 2 | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
@@ -481,6 +502,14 @@ describe('PairwiseReporter', () => {
       expect(suite.verdict.possible).toEqual([
         expect.objectContaining({ caseId: 'a3-flaky', outcome: 'weak' }),
         expect.objectContaining({ caseId: 'a4-late', reason: 'over_cap' }),
+      ])
+      expect(suite.verdict.possibleImprovements).toEqual([
+        expect.objectContaining({
+          caseId: 'a5-maybe',
+          criterion: 'tone',
+          worseAttempts: 0,
+          outOf: 3,
+        }),
       ])
       expect(suite.cases).toEqual([
         {
