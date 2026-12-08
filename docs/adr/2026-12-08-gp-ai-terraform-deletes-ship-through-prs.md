@@ -3,7 +3,7 @@ title: gp-ai Terraform deletes and replacements ship through PRs
 status: active
 decided_by: [swain]
 date: 2026-12-08
-code: ['pending']
+code: ['#4342']
 scope:
   - packages/gp-ai/infrastructure/scripts/ci-apply-root.sh
   - .github/workflows/gp-ai.yml
