@@ -95,7 +95,7 @@ export const sendTextDeliverySlackMessage = async (
   const handler = agentHandoff?.handler ?? 'agent'
 
   await client.filesUploadV2({
-    channel_id: SLACK_CHANNEL_IDS[SlackChannel.botTevynApi].channelId,
+    channel_id: SLACK_CHANNEL_IDS[SlackChannel.botTevynApi].apiChannelId,
     file: csv.fileContent,
     filename: csv.filename,
     blocks: [

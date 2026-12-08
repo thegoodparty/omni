@@ -32,7 +32,7 @@ export const sendTevynAPIPollMessage = async (
   },
 ) => {
   await client.filesUploadV2({
-    channel_id: SLACK_CHANNEL_IDS['bot-tevyn-api'].channelId,
+    channel_id: SLACK_CHANNEL_IDS['bot-tevyn-api'].apiChannelId,
     file: csv.fileContent,
     filename: csv.filename,
     blocks: [
