@@ -15,7 +15,7 @@
     },
     {
       "rulePriority": 2,
-      "description": "Keep 400 autopilot-agent images (base + playwright). See module README.",
+      "description": "Keep 400 autopilot-agent images (base + playwright). See README.md here.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
@@ -30,7 +30,7 @@
     },
     {
       "rulePriority": 3,
-      "description": "Keep 300 serve-analyze images. See module README.",
+      "description": "Keep 300 serve-analyze images. See README.md here.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
@@ -90,7 +90,7 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep 300 ddhq-matcher images. See module README.",
+      "description": "Keep 300 ddhq-matcher images. See README.md here.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [

@@ -103,9 +103,12 @@ echo "every service gp-ai.yml builds ($(echo $services | tr '\n' ' '))has a rete
 # `InvalidParameterException: ... is too long`, and prod gp-ai blocked until it
 # was fixed. There is no other check on this file that would notice.
 #
-# The reasoning behind those numbers belongs in the module's main.tf, not in a
-# field AWS will one day refuse to store.
+# The reasoning behind those numbers belongs in the module, not in a field AWS
+# will one day refuse to store. A description that points at a file should point
+# at one that exists: the first version of this fix said "See module README" when
+# the module had no README, which is a pointer stored in AWS that leads nowhere.
 MAX_DESCRIPTION=255
+MODULE_DIR=$(dirname "$POLICY")
 for entry in $(python3 -c "
 import json
 for rule in json.load(open('$POLICY'))['rules']:
@@ -118,6 +121,20 @@ for rule in json.load(open('$POLICY'))['rules']:
     fail=1
   fi
 done
+
+# Any `<name>.md` a description names must exist beside the policy.
+while read -r ref; do
+  [ -n "$ref" ] || continue
+  if [ ! -f "$MODULE_DIR/$ref" ]; then
+    echo "::error::$POLICY names '$ref' in a rule description, but $MODULE_DIR/$ref does not exist. A description is stored in AWS and outlives the repo layout it points at." >&2
+    fail=1
+  fi
+done <<<"$(python3 -c "
+import json, re
+for rule in json.load(open('$POLICY'))['rules']:
+    for m in re.findall(r'[A-Za-z0-9_./-]+\.md', rule.get('description', '')):
+        print(m)
+")"
 
 MIN_KEPT=100
 for rule in $(python3 -c "
