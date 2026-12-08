@@ -9,7 +9,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Separator,
 } from '@styleguide'
 import { useState } from 'react'
 import Image from 'next/image'
@@ -189,29 +188,25 @@ export const AccountInformationCard = ({
           )}
         </>
       ) : freePlan ? (
-        <>
-          <Separator />
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-4">
-              <Badge variant="soft">Free</Badge>
-              <span className="text-sm font-semibold text-foreground">$0</span>
-            </div>
-            <p className="m-0 text-sm text-muted-foreground">
-              Campaign plan, your campaign agent, your story and public profile.
-            </p>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">
+            Account type
+          </span>
+          <div>
+            <Badge variant="soft">Free</Badge>
           </div>
-          <div className="flex justify-end">
+          <p className="m-0 text-sm text-foreground">
+            Need voter data?{' '}
             <Button asChild variant="link" size="inline">
               <Link
                 href={plansHrefWithBackTo('/dashboard/account')}
                 onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
               >
-                See plans
+                Upgrade
               </Link>
             </Button>
-          </div>
-          <Separator />
-        </>
+          </p>
+        </div>
       ) : (
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">
