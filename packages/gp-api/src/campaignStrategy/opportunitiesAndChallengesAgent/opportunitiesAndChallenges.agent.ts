@@ -14,6 +14,7 @@ import {
 // tool: every bullet cites either the race numbers in the input or a page this
 // run fetched.
 export const opportunitiesAndChallengesAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: OpportunitiesAndChallengesInputSchema,
   output: OpportunitiesAndChallengesOutputSchema,
   model: 'claude-sonnet-4-6',

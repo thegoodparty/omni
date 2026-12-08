@@ -217,15 +217,17 @@ describe('admin job dead letters', () => {
         data: { slug: organizationSlug, ownerId: service.user.id },
       })
       const onArtifact = vi.fn().mockRejectedValue(new Error('write failed'))
+      const onFailure = vi.fn().mockResolvedValue(undefined)
       const agentName = 'deadLetterTestAgent'
       AGENTS[agentName] = defineAgent({
+        allowDeadLetterRedrive: retryable,
         input: z.object({ organizationSlug: z.string() }),
         output: z.object({ summary: z.string() }),
         model: 'claude-sonnet-4-6',
         prompt: 'Return a briefing.',
         tools: {},
-        ...(retryable && { allowDeadLetterRedrive: true as const }),
         onArtifact,
+        onFailure,
       })
       try {
         const runId = await service.prisma.$transaction(async (tx) => {
@@ -246,11 +248,14 @@ describe('admin job dead letters', () => {
           error: 'write failed',
         })
 
-        const listed = await listDeadLetters({ sourceQueue: AGENT_RUN_QUEUE })
-        const { data } = z
-          .object({ data: z.tuple([z.object({ id: z.uuid() })]) })
-          .parse(listed.data)
-        const [{ id }] = data
+        expect(onFailure).toHaveBeenCalledTimes(1)
+        const deadLetterId = async () => {
+          const listed = await listDeadLetters({ sourceQueue: AGENT_RUN_QUEUE })
+          return z
+            .object({ data: z.tuple([z.object({ id: z.uuid() })]) })
+            .parse(listed.data).data[0].id
+        }
+        const id = await deadLetterId()
         const heldId = randomUUID()
         if (retryable) {
           await service.prisma.$executeRaw`
@@ -265,8 +270,9 @@ describe('admin job dead letters', () => {
             DELETE FROM pgboss.job
             WHERE name = ${AGENT_RUN_QUEUE} AND state = 'failed'`
         }
-        const redrive = () => service.client.post(`${LIST_PATH}/${id}/redrive`)
-        expect((await redrive()).status).toBe(HttpStatus.CONFLICT)
+        const redrive = (id: string) =>
+          service.client.post(`${LIST_PATH}/${id}/redrive`)
+        expect((await redrive(id)).status).toBe(HttpStatus.CONFLICT)
         expect(await getRun()).toMatchObject({
           status: AgentRunStatus.failed,
           error: 'write failed',
@@ -278,8 +284,24 @@ describe('admin job dead letters', () => {
           DELETE FROM pgboss.job
           WHERE (name = ${AGENT_RUN_QUEUE} AND state = 'failed')
             OR id = ${heldId}::uuid`
+        expect((await redrive(id)).status).toBe(HttpStatus.CREATED)
+        await service.jobs.settle({ allowDeadLetters: true })
+        expect(await getRun()).toMatchObject({
+          status: AgentRunStatus.failed,
+          error: 'write failed',
+        })
+        expect(onFailure).toHaveBeenCalledTimes(2)
+        expect(onFailure).toHaveBeenLastCalledWith(
+          { runId, input, error: 'write failed' },
+          expect.anything(),
+        )
+        const nextId = await deadLetterId()
+        expect(nextId).not.toBe(id)
+        await service.prisma.$executeRaw`
+          DELETE FROM pgboss.job
+          WHERE name = ${AGENT_RUN_QUEUE} AND state = 'failed'`
         onArtifact.mockReset().mockResolvedValue(undefined)
-        expect((await redrive()).status).toBe(HttpStatus.CREATED)
+        expect((await redrive(nextId)).status).toBe(HttpStatus.CREATED)
         await service.jobs.settle()
         expect(await getRun()).toMatchObject({
           status: AgentRunStatus.completed,

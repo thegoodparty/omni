@@ -1,7 +1,7 @@
 ---
 title: A dead-letter redrive reopens only agent runs that can safely resume
 status: active
-decided_by: [agent]
+decided_by: [swain]
 date: 2026-12-08
 code: ['#3970', '#4348']
 scope:
@@ -15,11 +15,20 @@ supersedes: []
 
 ## Decision
 
-The admin redrive reopens a failed run and moves the job back to its recorded
-source queue in the same database transaction. Only agents that opt in may
-reopen a failed run. Preserve the checkpoint and artifact, and let the
-worker revalidate ownership and resume as it does on an automatic retry. The
-CLI does not redrive agent jobs because it cannot apply this policy.
+Every background agent must declare `allowDeadLetterRedrive: true` or `false`.
+There is no default. Admin redrive reopens a failed run only if its agent
+allows it, resetting the run and moving the job to its recorded source queue
+in the same database transaction. Preserve the checkpoint and artifact and
+apply the normal run validation and schema compatibility rules. The setting
+does not change automatic retries or redrive that does not reopen a failed
+run. Agent jobs use the admin redrive path, not the CLI.
+
+Redrive does not undo the previous failure handler. If the same run exhausts
+its attempts again, `onFailure` runs again with the same run ID. Allow
+reopening only when the failure hook and write paths are safe to repeat,
+including after newer work has started. The
+[agent guide](../../packages/gp-api/src/agents/AGENTS.md#dead-letter-redrive-policy-by-agent)
+records each agent’s choice.
 
 ## Context
 
@@ -32,7 +41,9 @@ safety decision can duplicate that work or confuse its ownership.
 
 ## Alternatives rejected
 
-- Reopen every failed run: not every agent can undo the product effects of
-  its failure hook.
+- Reopen every failed run: not every agent can safely resume after its
+  failure hook has run or newer work has started.
+- Default every agent to either value: silence would hide a product decision
+  the author must make.
 - Create a fresh run on every redrive: a generic queue operation cannot
   safely rebind product records, and would discard a usable checkpoint.

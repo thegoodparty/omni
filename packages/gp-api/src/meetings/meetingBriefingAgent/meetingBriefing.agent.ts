@@ -109,11 +109,11 @@ const releaseDocuments = (runId: string) => {
 // Keep the legacy data-required carve-out so a run that read no data can
 // still submit a placeholder.
 export const meetingBriefingAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
   model: 'claude-sonnet-5-5',
   prompt: MEETING_BRIEFING_PROMPT,
-  allowDeadLetterRedrive: true,
   dataRequiredUnless: {
     field: 'briefing_status',
     values: ['awaiting_agenda', 'no_meeting_found', 'error'],

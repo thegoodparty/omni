@@ -12,6 +12,7 @@ import {
 // plan's Opposition Research section. The original model is "sonnet" with
 // thinking off, and WebSearch was its only outside-world tool.
 export const oppositionResearchAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: OppositionResearchInputSchema,
   output: OppositionResearchOutputSchema,
   model: 'claude-sonnet-4-6',

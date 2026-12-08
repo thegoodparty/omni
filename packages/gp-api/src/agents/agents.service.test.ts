@@ -39,6 +39,7 @@ let artifacts: { runId: string; topic: string; artifact: unknown }[] = []
 let failures: { runId: string; topic: string; error: string | null }[] = []
 
 const testAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: InputSchema,
   output: OutputSchema,
   model: 'claude-sonnet-4-6',
@@ -930,6 +931,7 @@ describe('AgentsService', () => {
   // row records or stop the job's own error from reaching the dead letter.
   it('keeps the recorded failure when the onFailure hook throws', async () => {
     const throwing = defineAgent({
+      allowDeadLetterRedrive: false,
       input: InputSchema,
       output: OutputSchema,
       model: 'claude-sonnet-4-6',
