@@ -169,10 +169,11 @@ above, not your memory of them:
 
 After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
 links: the page, `?view=desktop`, `?view=build` and the overview (every
-screen on one page, step 10). The page shows the flow in a
+screen on one page, step 10); published as a Claude artifact, the one link
+to the page, which holds the rest. The page shows the flow in a
 phone frame, with a Desktop preview button that opens the same flow at the
-window's width in a new tab, and Show how it's built, which opens the build
-shape in a new tab. If the person asked not to
+window's width, and Show how it's built, which opens the build shape: in a
+new tab on Vercel, in place in a Claude artifact. If the person asked not to
 publish, give the local path to `index.html` instead (for a prototype in gp-webapp, the branch and route). Add one line on
 what it is, the gaps and proposed components (or "None"), and every open
 question for a person. Add what the review found and fixed, anything left
