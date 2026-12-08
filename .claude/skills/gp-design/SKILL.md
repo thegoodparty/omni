@@ -250,9 +250,10 @@ capture what this run learned, once per run. Don't wait to be asked.
    about this feature: drop it. Default to dropping.
 3. Send each kept correction to the doc that owns it (the section above):
    most go to `docs/design-memory/learned.md`. There, consolidate rather than
-   append: merge a rule that overlaps an existing one, and add this run's
-   correction count to the session log. A correction about the mock data goes
-   to `fixtures.md`.
+   append: merge a rule that overlaps an existing one, keep existing rule
+   numbers (other docs cite them), tag a new rule `(earned)`, and add a line
+   to the session log: the date, the feature, and this run's correction
+   count. A correction about the mock data goes to `fixtures.md`.
 4. Show the person the list: each correction, kept or dropped and why, and
    the doc diff. On their yes, open one PR with the `ship-pr` skill. Nothing
    from a private brief, customer quote or real person's data goes in: omni
