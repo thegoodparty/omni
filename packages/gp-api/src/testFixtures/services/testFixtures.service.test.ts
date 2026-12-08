@@ -37,7 +37,7 @@ const fixtures = () => service.app.get(TestFixturesService)
 
 let clerkDeleteUser: ReturnType<typeof vi.fn>
 let getToken: ReturnType<typeof vi.fn>
-let trackCampaign: ReturnType<typeof vi.fn>
+let scheduleCampaignTrack: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   const clerk = service.app.get<ClerkClient>(CLERK_CLIENT_PROVIDER_TOKEN)
@@ -77,8 +77,8 @@ beforeEach(() => {
     ReturnType<ElectionsService['getPositionByBallotReadyId']>
   >)
 
-  trackCampaign = vi
-    .spyOn(service.app.get(CrmCampaignsService), 'trackCampaign')
+  scheduleCampaignTrack = vi
+    .spyOn(service.app.get(CrmCampaignsService), 'scheduleCampaignTrack')
     .mockResolvedValue(undefined) as unknown as ReturnType<typeof vi.fn>
 })
 
@@ -152,7 +152,7 @@ describe('createFixtureUser', () => {
     })
     expect(user.zip).toBe('82001')
 
-    expect(trackCampaign).not.toHaveBeenCalled()
+    expect(scheduleCampaignTrack).not.toHaveBeenCalled()
   })
 
   it('pro-win: additionally flips isPro', async () => {
@@ -162,7 +162,7 @@ describe('createFixtureUser', () => {
       where: { id: result.campaignId },
     })
     expect(campaign.isPro).toBe(true)
-    expect(trackCampaign).not.toHaveBeenCalled()
+    expect(scheduleCampaignTrack).not.toHaveBeenCalled()
   })
 
   it('serve: creates a completed elected office with a custom position name', async () => {
