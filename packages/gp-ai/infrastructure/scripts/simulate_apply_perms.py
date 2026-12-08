@@ -901,10 +901,7 @@ def run_self_test() -> int:
     )
     check(
         "ecr repository ARN is predicted from the bare name",
-        all(
-            c.resource_arn == f"arn:aws:ecr:{region}:{account_id}:repository/gp-ai-projects"
-            for c in ecr_checks
-        ),
+        all(c.resource_arn == f"arn:aws:ecr:{region}:{account_id}:repository/gp-ai-projects" for c in ecr_checks),
     )
 
     # Verdict logic: one allowed, one explicit deny.
