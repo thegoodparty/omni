@@ -106,7 +106,7 @@ beforeEach(async () => {
 })
 
 describe('ordinance TOC reconciliation', () => {
-  it('recovers a pruned legacy source by key and replaces a stale stamped TOC in artifact order', async () => {
+  it('recovers a pruned legacy source with its retained ID and replaces a stale stamped TOC in artifact order', async () => {
     const run = await service.prisma.experimentRun.create({
       data: {
         runId: LEGACY_ID,
@@ -145,7 +145,7 @@ describe('ordinance TOC reconciliation', () => {
     const projected = await findRecord()
     expect(projected).toMatchObject({
       ...LEGACY_POINTER,
-      experimentRunId: null,
+      experimentRunId: LEGACY_ID,
       tocSourceRunId: LEGACY_ID,
       tocEntries: [
         { ordinal: 0, title: 'Zoning', number: '17' },
@@ -211,15 +211,7 @@ describe('ordinance TOC reconciliation', () => {
   })
 
   it('rejects a canonical legacy key that disagrees with the linked run before reading S3', async () => {
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        runId: 'other-legacy-run',
-        experimentType: AGENT,
-        organizationSlug: ORG,
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
-    await seedRecord({ ...LEGACY_POINTER, experimentRunId: run.runId })
+    await seedRecord({ ...LEGACY_POINTER, experimentRunId: 'other-legacy-run' })
     const readObject = vi.fn<ReadObject>()
     const log = vi.fn<(message: string) => void>()
 

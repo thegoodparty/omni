@@ -46,11 +46,6 @@ model ExperimentRun {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  meetingBriefings         MeetingBriefing[]
-  meetingResourceLocations MeetingResourceLocation[]
-  userAgendaUploads        UserAgendaUpload[]
-  ordinanceCodeRecords     OrdinanceCodeRecord[]
-
   @@index([organizationSlug, experimentType])
   @@index([status, resumeScheduledFor])
   @@index([experimentType, status])

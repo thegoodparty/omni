@@ -80,7 +80,7 @@ describe('OrdinanceCodeRecord model', () => {
     expect(isUniqueConstraintError(await secondCreate)).toBe(true)
   })
 
-  it('keeps the record but nulls the run link when the run is deleted', async () => {
+  it('keeps the record and its historical run ID when the run is deleted', async () => {
     const org = await seedOrg('ord-rec-run-delete')
     const run = await seedRun(org.slug)
     await service.prisma.ordinanceCodeRecord.create({
@@ -94,7 +94,7 @@ describe('OrdinanceCodeRecord model', () => {
     const found = await service.prisma.ordinanceCodeRecord.findUnique({
       where: { organizationSlug: org.slug },
     })
-    expect(found?.experimentRunId).toBeNull()
+    expect(found?.experimentRunId).toBe(run.runId)
     expect(found?.codeFound).toBe(true)
   })
 
