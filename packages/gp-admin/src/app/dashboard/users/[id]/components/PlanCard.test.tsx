@@ -78,7 +78,9 @@ describe('PlanCard', () => {
 
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText('One time')).toBeInTheDocument()
-    expect(screen.getByText('Dec 5, 2026')).toBeInTheDocument()
+    expect(screen.getByText('Good through').nextSibling).toHaveTextContent(
+      /^Dec 5, 2026$/
+    )
     expect(screen.getByText('$175.00')).toBeInTheDocument()
   })
 
