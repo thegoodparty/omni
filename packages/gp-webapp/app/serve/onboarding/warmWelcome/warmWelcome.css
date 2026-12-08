@@ -9,8 +9,8 @@
  * Motion rule for these screens: nothing snaps. Content fades and rises in,
  * buttons last; a step slides out sideways as the next slides in; a change
  * inside a step rises away before the next rises in; the frame itself slides
- * open and closed. Reduced motion turns the animations off and leaves every
- * end state in place.
+ * open, and on Done everything fades out where it is. Reduced motion turns
+ * the animations off and leaves every end state in place.
  *
  * Three of the design's class names are spelled differently because Tailwind
  * owns the originals: .ol (outline), .locked (fixed) and .hring (ring).
@@ -41,6 +41,16 @@
   to {
     opacity: 0;
     transform: translateX(calc(var(--s-slide) * -1));
+  }
+}
+@keyframes ww-stepfade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ww-stepback {
+  from {
+    opacity: 0;
   }
 }
 @keyframes ww-stepin {
@@ -345,6 +355,7 @@
   --s-out: 360ms;
   --s-in: 520ms;
   --s-slide: 40px;
+  --s-end: 240ms;
 }
 .ww .w {
   display: inline-block;
@@ -366,6 +377,27 @@
 .ww .step.enter {
   animation: ww-stepin var(--s-in) cubic-bezier(0, 0, 0.2, 1) both;
   animation-delay: 120ms;
+}
+/* Done: everything on screen fades out in place (the step, what is in the
+   header and footer, the confetti), then home loads. Nothing slides and no
+   color covers the screen. A save that fails fades it all back. */
+.ww .step.fadeout {
+  animation: ww-stepfade var(--s-end) ease both;
+  pointer-events: none;
+}
+.ww .step.fadeback {
+  animation: ww-stepback var(--s-end) ease both;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell.ending .notice {
+  opacity: 0;
+  pointer-events: none;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell .notice {
+  transition: opacity var(--s-end) ease;
 }
 .ww .ui {
   opacity: 0;
@@ -391,7 +423,9 @@
     transform: none;
   }
   .ww .step.leave,
-  .ww .step.enter {
+  .ww .step.enter,
+  .ww .step.fadeout,
+  .ww .step.fadeback {
     animation: none;
   }
   .ww .wi.rip {
@@ -410,12 +444,12 @@
 .ww .confetti.fade {
   opacity: 0;
 }
-/* Done: the canvas sits above the stage, so it fades out with it. The
-   confetti script sets the canvas's own opacity each time pieces start, so
-   this has to outrank an inline style. */
+/* Done: the canvas fades out with everything else on screen. The confetti
+   script sets the canvas's own opacity each time pieces start, so this has
+   to outrank an inline style. */
 .ww .confetti.leave {
   opacity: 0 !important;
-  transition: opacity 1.3s ease;
+  transition: opacity var(--s-end) ease;
 }
 .ww .stage {
   background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
@@ -2721,26 +2755,6 @@
 .ww .map .maplibregl-ctrl-bottom-right,
 .ww .thumb .maplibregl-ctrl-bottom-right {
   z-index: 3;
-}
-
-/* Done: the frame slides closed and the stage goes dark before the page changes. */
-.ww .exit {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  background: #000;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 1.3s ease;
-}
-.ww .exit.in {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ww .exit {
-    transition: none;
-  }
 }
 
 /* A message outside the flow (impersonation), above the stage. */

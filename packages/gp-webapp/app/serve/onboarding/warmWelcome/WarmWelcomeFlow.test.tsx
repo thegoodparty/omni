@@ -1392,6 +1392,50 @@ describe('the warm welcome', () => {
     expect(eventProps('Serve Onboarding - Net New Completed')).toEqual([])
   })
 
+  it('fades everything out in place on Done, with nothing over the screen', async () => {
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-recap' }),
+    })
+    const { container } = renderFlow()
+
+    await press(user, 'Done')
+    await waitFor(() =>
+      expect(container.querySelector('.ww .shell')).toHaveClass('ending'),
+    )
+    expect(container.querySelector('.ww .step')).toHaveClass('fadeout')
+    await waitFor(() =>
+      expect(container.querySelector('.ww .topbar')).not.toHaveClass('off'),
+    )
+    expect(container.querySelector('.ww .foot')).not.toHaveClass('off')
+    expect(container.querySelector('.ww .exit')).toBeNull()
+    await waitFor(() =>
+      expect(calls.saves.at(-1)).toMatchObject({
+        onboardingStep: 'warm-recap',
+      }),
+    )
+  })
+
+  it('fades the screen back when Done cannot be saved', async () => {
+    const user = userEvent.setup()
+    mockLoad({ office: buildOffice({ onboardingStep: 'warm-recap' }) })
+    api.mock('PUT /v1/elected-office/:id', {
+      status: 500,
+      data: { message: 'boom' },
+    })
+    const { container } = renderFlow()
+
+    await press(user, 'Done')
+    expect(
+      await screen.findByText(
+        'We couldn’t finish setting up your office. Please try again.',
+      ),
+    ).toBeInTheDocument()
+    expect(container.querySelector('.ww .shell')).not.toHaveClass('ending')
+    expect(container.querySelector('.ww .step')).toHaveClass('fadeback')
+    expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
+  })
+
   it('goes back a step from the footer and from the breadcrumb', async () => {
     reduceMotion()
     const user = userEvent.setup()

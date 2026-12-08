@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  type Frame,
   type Locator,
   type Page,
   type TestInfo,
@@ -281,6 +282,132 @@ export const takePicture = async (
   // Map tiles and web fonts land a moment after the words do.
   await page.waitForTimeout(600)
   await page.screenshot({ path: resolve(folder, `${name}.png`) })
+}
+
+declare global {
+  interface Window {
+    // When Done was pressed and when the screen had faded, for doneToHome.
+    __welcomeDone?: { pressed: number; faded: number }
+  }
+}
+
+export interface DoneTiming {
+  // From the press on Done, in ms.
+  fadedMs: number
+  homeAskedMs: number
+  // From home's page being asked for, in ms, with the hold taken out.
+  homeAnsweredMs: number
+  homePaintedMs: number | null
+  homeShownMs: number
+}
+
+// Done fades the screen out where it is and loads home, with no page in
+// between. `watch` runs it with motion on: it holds home's page back for
+// `holdMs`, which is the empty frame a winner sees when home is slow and how
+// that frame gets its picture, and it times each part.
+export const doneToHome = async (
+  page: Page,
+  watch?: { pictures: string; holdMs: number },
+): Promise<DoneTiming | null> => {
+  const visited: string[] = []
+  const note = (frame: Frame): void => {
+    if (frame === page.mainFrame()) visited.push(new URL(frame.url()).pathname)
+  }
+  page.on('framenavigated', note)
+  const arrive = async (): Promise<void> => {
+    await page.waitForURL('**/dashboard/chief-of-staff**', {
+      timeout: 60_000,
+      waitUntil: 'commit',
+    })
+    page.off('framenavigated', note)
+    expect(visited, 'no page between the welcome and home').toEqual([
+      '/dashboard/chief-of-staff',
+    ])
+  }
+
+  if (!watch) {
+    await pressDock(page, 'Done')
+    await arrive()
+    return null
+  }
+
+  let askedAt = 0
+  let releasedAt = 0
+  await page.route('**/dashboard/chief-of-staff', async (route) => {
+    if (route.request().resourceType() !== 'document') {
+      await route.fallback()
+      return
+    }
+    askedAt = Date.now()
+    await new Promise((resolve) => setTimeout(resolve, watch.holdMs))
+    releasedAt = Date.now()
+    await route.fallback()
+  })
+  await page.evaluate(() => {
+    const marks = { pressed: 0, faded: 0 }
+    window.__welcomeDone = marks
+    document.addEventListener(
+      'click',
+      () => {
+        if (!marks.pressed) marks.pressed = Date.now()
+      },
+      true,
+    )
+    document.addEventListener(
+      'animationend',
+      (event) => {
+        if (event.animationName === 'ww-stepfade') marks.faded = Date.now()
+      },
+      true,
+    )
+  })
+
+  await pressDock(page, 'Done')
+  await expect(page.locator('.ww .shell')).toHaveClass(/ending/)
+  await expect(page.locator('.ww .step')).toHaveCSS('opacity', '0')
+  await expect(page.locator('.ww .topbar > *').first()).toHaveCSS(
+    'opacity',
+    '0',
+  )
+  await expect(page.locator('.ww .foot > div')).toHaveCSS('opacity', '0')
+  await expect(page.locator('.ww .confetti')).toHaveCSS('opacity', '0')
+  // Nothing is drawn over the stage, and it keeps its own background.
+  await expect(page.locator('.ww .exit')).toHaveCount(0)
+  expect(
+    await page
+      .locator('.ww .stage')
+      .evaluate((stage) => getComputedStyle(stage).backgroundImage),
+  ).toContain('gradient')
+  const marks = await page.evaluate(() => window.__welcomeDone)
+  await takePicture(page, watch.pictures, 'done-1-faded')
+  // Home has not answered yet, and the welcome's empty frame is still up.
+  expect(new URL(page.url()).pathname).toBe('/serve/onboarding')
+
+  await arrive()
+  const answeredAt = Date.now()
+  await expect(
+    page.getByRole('heading', { name: 'Chief of Staff' }).first(),
+  ).toBeVisible({ timeout: 30_000 })
+  const shownAt = Date.now()
+  const paintedAt = await page.evaluate(() => {
+    const paint = performance
+      .getEntriesByType('paint')
+      .find((entry) => entry.name === 'first-contentful-paint')
+    return paint ? performance.timeOrigin + paint.startTime : null
+  })
+  await page.unroute('**/dashboard/chief-of-staff')
+  await takePicture(page, watch.pictures, 'done-2-home-arriving')
+  await page.waitForTimeout(3000)
+  await takePicture(page, watch.pictures, 'done-3-home')
+
+  return {
+    fadedMs: (marks?.faded ?? 0) - (marks?.pressed ?? 0),
+    homeAskedMs: askedAt - (marks?.pressed ?? 0),
+    homeAnsweredMs: answeredAt - releasedAt,
+    homePaintedMs:
+      paintedAt === null ? null : Math.round(paintedAt - releasedAt),
+    homeShownMs: shownAt - releasedAt,
+  }
 }
 
 // The Priorities cards get their two facts from a live search that starts

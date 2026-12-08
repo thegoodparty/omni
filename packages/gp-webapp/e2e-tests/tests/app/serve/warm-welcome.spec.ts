@@ -6,6 +6,7 @@ import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   cardShapes,
   dockButton,
+  doneToHome,
   fitOnScreen,
   goBack,
   heading,
@@ -229,8 +230,7 @@ const yesToEverything = async (
   await expect(page.locator('.ww .recap .rline')).toHaveCount(3)
   await expect(dockButton(page, 'Done')).toBeVisible({ timeout: 30_000 })
   await onScreen('recap')
-  await pressDock(page, 'Done')
-  await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 60_000 })
+  await doneToHome(page)
   return arrival
 }
 
@@ -501,6 +501,22 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
     .click()
   await expect(heading(page, ASK)).toBeVisible()
 
+  // On to Done with motion on. Everything on screen fades out where it is,
+  // nothing covers the stage, and home is the next page: the welcome's empty
+  // frame stays up for as long as home takes.
+  await pressDock(page, 'Skip for now')
+  await expect(focusCards(page).first()).toBeVisible({ timeout: 30_000 })
+  if ((await page.locator('.ww .picks .pk.on').count()) === 0) {
+    await pressWhenIn(focusCards(page).first())
+  }
+  await pressDock(page, 'Start with this')
+  await expect(heading(page, /You’re all set/)).toBeVisible()
+  await expect(recap.locator('.rline').last()).toHaveCSS('opacity', '1', {
+    timeout: 30_000,
+  })
+  const done = await doneToHome(page, { pictures: 'done', holdMs: 4000 })
+  recordTiming(testInfo, 'done-to-home', { ...done })
+
   rating.stop()
   recordTiming(testInfo, 'other-answers', { ...arrival, ...rating.reading })
   expect(pageErrors.errors).toEqual([])
@@ -594,8 +610,7 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   await page.reload()
   await expect(heading(page, /You’re all set/)).toBeVisible({ timeout: 30_000 })
 
-  await pressDock(page, 'Done')
-  await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 60_000 })
+  await doneToHome(page)
 
   // The term they entered in the stepper is still theirs.
   const finished = await winOffice(client)

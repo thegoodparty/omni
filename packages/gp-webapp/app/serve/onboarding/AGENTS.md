@@ -154,11 +154,21 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
 party, `onboardingCompletedAt` and `onboardingStep: 'warm-recap'`. It sends
 no `pledgedAt` and no term dates: the welcome never sets a term (a first
 meeting is not the start of one), and gp-api lets a win office finish
-without when the save carries `warm-recap`. The frame then slides closed, the stage goes dark, and it leaves
-through `/post-auth-redirect` like the stepper. The confetti canvas sits
-above the stage, so it fades out with it (`ConfettiLayer`'s `leaving`); the
-script sets the canvas's own opacity, which is why that rule is
-`!important`. From the next day the
+without when the save carries `warm-recap`.
+
+**How Done leaves** (Olly Farshi, Dec 8: "We don't fade to black. It's not
+a movie."). On the press everything on screen fades out where it is in
+240ms (`--s-end`): the step, what is in the header and footer, and the
+confetti. Nothing slides, the frame keeps its size, and no color covers the
+screen. The save runs under the fade; if it fails, the screen fades back
+with the error. Then the page changes straight to
+`/dashboard/chief-of-staff`, a full page load with the office's organization
+selected by the welcome itself, so the spinner page at
+`/post-auth-redirect` never shows. The browser keeps the welcome's empty
+frame on screen until home paints, so a slow home is the welcome's own
+background and nothing else. Reduced motion skips the fade. The confetti
+script sets the canvas's own opacity, which is why its fade
+(`ConfettiLayer`'s `leaving`) is `!important`. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add
 their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
 
@@ -168,7 +178,7 @@ warm welcome does not know (the stepper's `confirm`) starts at the win.
 
 Motion follows the design's rule that nothing snaps: `Words` and `Rise`
 bring content in with buttons last, steps slide sideways, states inside a
-step hand off vertically (`useHandoff`), the frame slides open and closed,
+step hand off vertically (`useHandoff`), the frame slides open,
 and reduced motion shows every end state at once. A step names its footer
 buttons with `useDock(id, delay, actions)`. Confetti is Matter.js rigid
 bodies on one canvas (`ConfettiLayer`), cleared whenever the step changes;
