@@ -76,8 +76,8 @@ them, so adding a service silently added an unbounded prefix.
   so it would be absent exactly when it is needed. Sizing the windows is the
   version that fails safe.
 - **A smaller autopilot count.** 30 per variant is under two days at 21 builds a
-  day, which is shorter than the window the ECS circuit breaker needs to revert a
-  crash-on-boot. 200 catches both variants together (~100 each, 5.3 days).
+  day, far under any stall the train has actually seen. 400 catches both variants
+  together (~200 each, 11 days).
 - **Expiring the torn-down services entirely.** A prefix nothing builds could be
   dropped to zero, but pmf-engine, broker and engineer-agent keep five images
   each on purpose: the teardowns were recent, and five is the rollback if one
