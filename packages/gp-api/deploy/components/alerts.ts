@@ -1274,12 +1274,26 @@ export const GLOBAL_ALERTS: Alert[] = [
     // rule that counted no-status requests as failures but not as traffic
     // would read over 100% during a pure timeout wave, and the volume floor
     // would be measuring a smaller population than the ratio it guards.
+    //
+    // Both halves drop a reply that carries `Retry-After` (ENG-11850). This
+    // controller is behind the election read cap, which refuses a machine
+    // read with a 503 and a retry hint; route-alerts.ts explains at
+    // `notARetryLater` why that refusal is a decision and not a fault. On
+    // 2026-12-08 a gp-marketing crawl paged this rule on three routes at
+    // 17:26Z, and every one of the 2,693 5xx lines in the window joined by
+    // requestId to a `Machine read refused` line.
+    //
+    // Dropped from the denominator too, because a refused read was never
+    // tried, so it is neither a lookup that resolved nor one that failed.
+    // Left in, a wave of refusals dilutes the real errors that come with it,
+    // and the floor would count traffic the route never served.
     expr: [
       '( sum by (request_endpoint) (count_over_time(',
       '{service_name="gp-api", deployment_environment_name="$ENV"}',
       '|= "Request completed" | json',
       '| request_endpoint =~ `^[A-Z]+ /v1/public-person-profiles(/.*)?$`',
       '| ( response_statusCode >= 500 ) or ( response_statusCode = "" )',
+      '| response_retryAfter = ""',
       '[10m]))',
       '/',
       '( sum by (request_endpoint) (count_over_time(',
@@ -1287,6 +1301,7 @@ export const GLOBAL_ALERTS: Alert[] = [
       '|= "Request completed" | json',
       '| request_endpoint =~ `^[A-Z]+ /v1/public-person-profiles(/.*)?$`',
       '| ( response_statusCode != 404 ) or ( response_statusCode = "" )',
+      '| response_retryAfter = ""',
       '[10m])) > 20 ) )',
     ].join(' '),
     threshold: 0.1,
@@ -1300,6 +1315,7 @@ export const GLOBAL_ALERTS: Alert[] = [
     message: [
       'More than 10% of the requests to `{{ $labels.request_endpoint }}` that did not legitimately miss returned a server error, or no status at all, in the last 10 minutes (status ≥ 500 or null).',
       'These routes back the public candidate profiles on the marketing site. 404s are excluded because most requests here are meant to miss: the caller asks about every candidate, and a person who maps to no L2 district has no heat map to return.',
+      'A 503 that carries `Retry-After` is not counted at all: it is the election read cap turning a machine read away, which `machine-read-shed` watches.',
       'Click *View in Grafana* to find the failing requests. The voter-density route answers 502 when its election database read fails, so look for a P1001 or P2024 next to those requests.',
       'A **null** status means gp-api never wrote one: the request was killed in flight, usually by the gateway’s ~120s idle timeout. Check `responseTimeMs` on those lines — a cluster at ~120,000ms is the timeout rather than the handler, and points at how long the query takes rather than at what it returned.',
     ].join('\n\n'),

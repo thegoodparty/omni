@@ -7,6 +7,7 @@ code: ['#4346']
 scope:
   - packages/gp-api/deploy/components/alerting/**
   - packages/gp-api/src/observability/logging/logger-module.ts
+  - packages/gp-api/deploy/components/alerts.ts
 supersedes: []
 superseded_by:
 ---
@@ -70,9 +71,12 @@ completion line through `res.getHeaders()` on the raw response, which is the sam
 seam `response.bytes` has always used: it needs a plugin to have written the header
 before Fastify flushes it, and `@fastify/helmet` does that in every real boot (a
 bare Fastify app logs no `retryAfter`), so the field is verified in prod, not in a
-unit test. And the hand-written `public-person-profiles-error-ratio` on a
-cap-gated controller still counts a retry-hinted 503, so a shed wave large enough
-to clear its 20-request floor can page that rule once; excluding the mark there is
-a deliberate follow-up rather than part of this change, because re-tuning a live
-rule's expression wants its own replay (see the note on
-`public-campaigns-lookup-error-ratio`).
+unit test. And the hand-written `public-person-profiles-error-ratio`, the one
+hand-written 5xx rule on a cap-gated controller, applies the same mark to both
+halves of its ratio (ENG-11850): a refused read is neither a failure nor a lookup
+the route tried to serve, so it is out of the denominator as well as the
+numerator, where it would otherwise dilute real errors arriving with a wave. It
+was replayed against prod before the change by joining each `Machine read
+refused` line to its completion line by `requestId`, since no line carries the
+mark until this deploys. The cost is that a wedged cap refusing every machine
+read is now visible only to `machine-read-shed`, above its floor.
