@@ -113,9 +113,9 @@ describe('streamPack', () => {
 
   // The alert on this event counts firings, so a scan that ran into the 25s
   // statement timeout and a build that fell over immediately notify
-  // identically. This duration is what lets the `known_causes` entry for
-  // `door-knocking-pack-build-failed` tell them apart before a human is asked
-  // to, so it has to measure the build and not the envelope around it.
+  // identically. This duration is what lets the reader tell them apart from
+  // the log line, so it has to measure the build and not the envelope around
+  // it.
   // Fake timers rather than a real delay: the number asserted below is exact,
   // and a real sleep would make it approximate — which is the same as making
   // the assertion loose enough that a duration measured from the wrong start

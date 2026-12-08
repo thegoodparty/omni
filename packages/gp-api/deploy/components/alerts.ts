@@ -759,29 +759,6 @@ export const GLOBAL_ALERTS: Alert[] = [
       'The candidate saw the map fail to load. Because the response was already committed as a 200, the per-route error alert cannot see this — the log line is the only signal.',
       'Click *View in Grafana* to find the line (search "DoorKnockingPackBuildFailed") for the organizationSlug, districtId, elapsedMs and the underlying error. A `Databricks statement exceeded` there is the 60s statement timeout on one of the pack\'s batches, and `districtId` is the district whose scan did not fit; anything else is an unhandled build failure. Every line names a `districtId`: the district resolve and the voter-data eligibility gate both run before the response head, so an organization that was never eligible answers 4xx and cannot reach this alert.',
     ].join('\n\n'),
-    // The statement timeout is the case this whole registry was built for: the
-    // Slack message for it is identical to the message for an unhandled build
-    // failure, because the rule counts the event and cannot see the error
-    // inside it. Telling them apart has always meant opening Grafana and
-    // reading one field, which is exactly the work the filter can do first.
-    knownCauses: [
-      {
-        id: 'people-db-statement-timeout',
-        summary:
-          "A district large enough that one of the pack's batches exceeds the 60s Databricks statement timeout. The query plan does not scale to districts this size yet, so it is a known capacity limit rather than a regression, and it recurs for the same district until that district is reassigned or the plan is changed.",
-        // Narrow: the same line filter the alert uses, plus the JSON parse, so
-        // this reads the handful of event lines rather than the window.
-        evidence: [
-          '{service_name="gp-api", deployment_environment_name="$ENV"}',
-          '|= "DoorKnockingPackBuildFailed"',
-          '| json',
-          '| event = "DoorKnockingPackBuildFailed"',
-        ].join(' '),
-        confirmedBy:
-          'Every matched line carries `Databricks statement exceeded` in its error, names a `districtId`, and has `elapsedMs` at or above 60000. A single line missing any of the three means something other than a timed-out scan is mixed in, and the alert is not this cause. Report the districtId values so the thread names which districts are over the limit.',
-        action: 'suppress',
-      },
-    ],
   },
   // ------ People (public profiles) ------ //
   {
@@ -845,21 +822,6 @@ export const GLOBAL_ALERTS: Alert[] = [
       "Visitors' asks are still being stored in `person_profile_claim_request` and the public endpoint is unaffected — this is a detached side-effect. But the counter marketing segments on is drifting, and because the same lookup establishes whether HubSpot holds a contact for the subject at all, nothing downstream can tell an absent contact from an unread one while this is failing.",
       'Click *View in Grafana*, then check the log line "candidate_profile_requests sync failed (non-fatal)" for the underlying error. The counter is a computed total rather than an increment, so it self-heals on the next submission once the cause is fixed — no replay is needed.',
     ].join('\n\n'),
-    knownCauses: [
-      {
-        id: 'databricks-invalid-client',
-        summary:
-          "The shared Serve Databricks service principal is being rejected, so the person-mart read that resolves the subject's HubSpot contact id never runs.",
-        evidence: [
-          '{service_name="gp-api", deployment_environment_name="$ENV"}',
-          '|= "candidate_profile_requests sync failed"',
-          '|= "invalid_client"',
-        ].join(' '),
-        confirmedBy:
-          'Every matched line carries `invalid_client (Client authentication failed)` and names `DatabricksOAuthManager.getTokenM2M` in its stack. A matched line missing either is a different sync failure and this is not the cause. What this confirms is narrow but useful: the token endpoint rejected the DATABRICKS_CLIENT_ID / DATABRICKS_CLIENT_SECRET pair from the GP_API_PROD secret, which is authentication and happens before any warehouse or table grant is consulted — so a permission change cannot be the cause and a deploy cannot be the fix. It does NOT say which of expired, replaced, mistyped, or never-valid-for-this-workspace applies; check the service principal in Databricks against the client id actually in the secret before assuming a rotation is what is needed.',
-        action: 'annotate',
-      },
-    ],
   },
   {
     slug: 'people-person-contact-email-lookup-failing',
@@ -975,7 +937,7 @@ export const GLOBAL_ALERTS: Alert[] = [
     // would fire on, and the 5k-a-day era it was reasoning from is over. The
     // two rules now stack rather than substitute — the generated one answers
     // "did anything fail at all" within a minute, this one answers "is the
-    // route substantially broken" and carries the known causes below.
+    // route substantially broken".
     //
     // Keep this rule anyway. It is the one that still works if the volume
     // returns, and the argument above becomes true again the moment it does.
@@ -1033,29 +995,6 @@ export const GLOBAL_ALERTS: Alert[] = [
       'This endpoint backs the public candidate profiles on the marketing site: while it fails, claimed candidates render as unclaimed. 404s are excluded — most requests legitimately miss, because the caller asks about every candidate, not only claimed ones.',
       'Click *View in Grafana* to find the failing requests. Response validation failures are the known shape of this: search context="ZodResponseInterceptor", whose log names the schema path that rejected the response.',
     ].join('\n\n'),
-    knownCauses: [
-      {
-        id: 'zod-response-validation',
-        summary:
-          'The response failed its own schema validation rather than the handler failing. The 500 is ZodResponseInterceptor rejecting a shape, so the named schema path is the fix site.',
-        // DELIBERATELY NOT SCOPED TO THE ENDPOINT, though `request_endpoint`
-        // rides on every request-scoped line (app.ts sets `req.route` before
-        // pino-http, for exactly this). Filtering it here would make the
-        // condition below true of anything the query could return, because the
-        // lines that disconfirm the cause — rejections from other routes — are
-        // the ones the filter would have removed. The classifier has to be able
-        // to see them to reject on them.
-        evidence: [
-          '{service_name="gp-api", deployment_environment_name="$ENV"}',
-          '|= "ZodResponseInterceptor"',
-          '| json',
-          '| context = "ZodResponseInterceptor"',
-        ].join(' '),
-        confirmedBy:
-          'Every matched line is a rejection on `GET /v1/public-campaigns` — read `request_endpoint` — and names a schema path under `issues`. Matched lines from other routes only means unrelated response-validation noise and is NOT this cause; no matched lines at all means the 500s came from the handler rather than from the response shape, which is also not this cause. Claimed candidates render as unclaimed either way, so confirming this names the cause without making the alert less urgent.',
-        action: 'annotate',
-      },
-    ],
   },
   {
     slug: 'admin-impersonation-email-fallback-spike',
@@ -1126,44 +1065,6 @@ export const GLOBAL_ALERTS: Alert[] = [
       'This usually means the auto-district-matching pipeline broke *silently*: the election database is returning a position with no associated district (or no position) rather than an error. Likely causes: a district-association / dbt mart regression, or an election data load that stopped attaching districts. Note that failed reads (failureKind="error") are excluded here — those page via the per-route error alerts instead.',
       'Click *View in Grafana* to see the failure logs (event="DistrictMatch", failureKind="no_match"), then inspect the affected positionId / ballotreadyPositionId values and confirm whether the election database still has districts for them.',
     ].join('\n\n'),
-    // BOTH ARE `annotate`, NOT `suppress`, and the distinction is the whole
-    // reason this alert is worth listing at all. The two shapes below are
-    // genuinely understood, but this rule fires on a SPIKE across five or more
-    // distinct campaigns — and a spike of a known-benign cause is how a real
-    // pipeline regression looks on its way in. So the filter says which shape
-    // it found and still shows the alert, which saves the reader the Grafana
-    // round-trip without deciding on their behalf that nothing happened.
-    knownCauses: [
-      {
-        id: 'position-resolved-without-district',
-        summary:
-          'The election database has the position but no district attached to it, so the match silently found nothing. Usually a district-association or dbt mart gap for that position rather than an outage.',
-        evidence: [
-          '{service_name="gp-api", deployment_environment_name="$ENV"}',
-          '|= "DistrictMatch"',
-          '| json',
-          '| event = "DistrictMatch"',
-          '| failureKind = "no_match"',
-        ].join(' '),
-        confirmedBy:
-          'The matched lines name positionId / ballotreadyPositionId values and carry no upstream error. A concentration on a handful of positions points at those positions; a spread across many unrelated ones points at the pipeline and is NOT this cause.',
-        action: 'annotate',
-      },
-      {
-        id: 'upstream-position-lookup-404',
-        summary:
-          'The election database has no such position, so there was nothing to match against. Distinct from the read failing, which pages through the per-route controller alerts instead.',
-        evidence: [
-          '{service_name="gp-api", deployment_environment_name="$ENV"}',
-          '|= "DistrictMatch"',
-          '| json',
-          '| event = "DistrictMatch"',
-        ].join(' '),
-        confirmedBy:
-          'The matched lines carry failureKind="no_match" with a reason naming no position. Any failureKind="error" in the same window means the read itself failed instead, which is a different alert and a different response.',
-        action: 'annotate',
-      },
-    ],
   },
   // ------ The alert about the alerting ------ //
   //
@@ -1190,17 +1091,15 @@ export const GLOBAL_ALERTS: Alert[] = [
     for: '5m',
     message: [
       'Grafana failed to deliver alert notifications in the last 10 minutes. **Alerts are firing and not arriving.**',
-      'The likely cause is the `gpbot-alert-filter` contact point: the filter Lambda is a single point of failure for everything routed through it, so a Lambda that is erroring or timing out stops notifications rather than merely delaying them. Check `/aws/lambda/alert-filter-prod` in CloudWatch, then Grafana Alerting → Contact points → the delivery error on `gpbot-alert-filter`.',
-      'To restore alerting immediately, repoint the affected notification policy back at the plain Slack contact point. Alerts resume unfiltered, which is the state this whole feature started from and is always safe to return to.',
+      'Delivery goes straight to Slack, so the fault is between Grafana and its contact point: a webhook that is erroring or timing out fails the notification rather than delaying it. Open Grafana Alerting → Contact points and read the delivery error on the configured contact point, then check that its webhook target is up and answering.',
+      'To restore delivery immediately, repair that target or point the policy tree at a contact point that works; *Test* on a contact point sends one notification and shows the error. Routing is hand-maintained in Grafana, so this is an ops change rather than a deploy.',
     ].join('\n\n'),
-    // What makes this alert work is its ROUTE: this rule's whole premise is
-    // that the path carrying notifications is broken, so the notification
-    // policy must send this slug to a contact point that does not pass through
-    // the filter. That cannot be expressed here, because the policy tree is not
-    // provisioned by this repo; it is the second half of the ops step in
-    // gp-ai/alert_filter/README.md. If it fires unrouted it still appears in
-    // Grafana's own alert list, which is the last channel left when every other
-    // one depends on the thing that broke.
+    // WHAT MAKES THIS ALERT WORK IS ITS ROUTE, and that cannot be expressed
+    // here: the policy tree is hand-maintained in Grafana Cloud and is not
+    // provisioned by this repo. The route this slug takes has to be one that
+    // does not depend on what broke. If it fires unrouted it still appears in
+    // Grafana's own alert list, which is the last channel left when every
+    // other one depends on the thing that broke.
   },
   {
     slug: 'public-person-profiles-error-ratio',

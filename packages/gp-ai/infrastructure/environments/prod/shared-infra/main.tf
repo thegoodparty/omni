@@ -138,74 +138,55 @@ resource "aws_lb_listener_rule" "ddhq_matcher_invalid" {
   }
 }
 
-data "terraform_remote_state" "alert_filter" {
-  backend = "s3"
-
-  config = {
-    bucket = "goodparty-terraform-state-us-west-2"
-    key    = "alert-filter/prod/terraform.tfstate"
-    region = "us-west-2"
-  }
-}
-
-resource "aws_lb_target_group" "alert_filter" {
-  name        = "alert-filter-${var.environment}"
-  target_type = "lambda"
-
-  tags = {
-    Name        = "alert-filter-${var.environment}"
-    Environment = var.environment
-    Purpose     = "Grafana Alert Filter Webhook"
-  }
-}
-
-resource "aws_lb_target_group_attachment" "alert_filter" {
-  target_group_arn = aws_lb_target_group.alert_filter.arn
-  target_id        = data.terraform_remote_state.alert_filter.outputs.lambda_function_arn
-  depends_on       = [aws_lambda_permission.alert_filter_alb_invoke]
-}
-
-resource "aws_lambda_permission" "alert_filter_alb_invoke" {
-  statement_id  = "AllowExecutionFromALB"
-  action        = "lambda:InvokeFunction"
-  function_name = data.terraform_remote_state.alert_filter.outputs.lambda_function_name
-  principal     = "elasticloadbalancing.amazonaws.com"
-  source_arn    = aws_lb_target_group.alert_filter.arn
-}
-
-# NO `x-api-key` CONDITION, unlike the ddhq-matcher rules above, and the
-# difference is worth stating because the omission looks like one.
+# THE ALERT FILTER'S FOUR LOAD-BALANCER OBJECTS ARE RETIRED.
 #
-# Grafana's webhook contact point cannot send an arbitrary header alongside
-# basic auth without a custom notifier, so a header condition here would mean
-# either giving up basic auth or maintaining a notifier template. The
-# authentication instead happens inside the function, which compares the basic
-# auth password with `hmac.compare_digest` and answers 401 before reading a
-# single byte of the body — and, deliberately, before fetching any secret, so an
-# open endpoint cannot be used to run up a Secrets Manager bill.
+# They are released here rather than deleted, and the distinction is the whole
+# hand-off. `removed { lifecycle { destroy = false } }` drops a resource from
+# terraform's state without destroying the live object, which is what has to
+# happen first: the four belong to the alert filter, and the release train's
+# `ci-destroy-root.sh` step destroys them alongside the filter's own eleven.
 #
-# The trade is that an unauthenticated request costs one Lambda invocation
-# rather than being rejected at the load balancer. That is a real cost and it is
-# the cheaper side of the trade: an ALB fixed-response arm keyed on a header
-# Grafana cannot send would reject Grafana too.
-resource "aws_lb_listener_rule" "alert_filter" {
-  listener_arn = module.alb.https_listener_arn
-  priority     = 25
-
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.alert_filter.arn
+# WHY NOT LET THEM BE DELETED HERE. `ci-apply-root.sh` refuses any plan with a
+# delete, and that guard is deliberate and stays. Releasing them here means this
+# apply reports "no longer managed, not destroyed" — zero destroys, which is
+# exactly what the guard allows — and the teardown root then owns the deletion
+# under a checked plan. Neither root needs a manual step.
+#
+# `destroy = true` would delete them in this apply, which the guard refuses, and
+# which would also break the release the moment the Lambda's own root had not
+# yet released its state. So: forget now, destroy in the teardown step.
+#
+# ORDER IN THE RELEASE TRAIN: this apply runs before the teardown step, so by
+# the time ci-destroy-root.sh reads shared-infra's state these four addresses
+# are already gone from it and its own `-target` plan finds nothing to do for
+# this file. That is the intended, self-healing end state — the targets stay
+# listed in the script because a release that runs on a commit BEFORE this one
+# merged would still find them here.
+removed {
+  from = aws_lb_target_group.alert_filter
+  lifecycle {
+    destroy = false
   }
+}
 
-  condition {
-    path_pattern {
-      values = ["/grafana/alert-webhook"]
-    }
+removed {
+  from = aws_lb_target_group_attachment.alert_filter
+  lifecycle {
+    destroy = false
   }
+}
 
-  tags = {
-    Name        = "alert-filter-${var.environment}"
-    Environment = var.environment
+removed {
+  from = aws_lambda_permission.alert_filter_alb_invoke
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_lb_listener_rule.alert_filter
+  lifecycle {
+    destroy = false
   }
 }
 

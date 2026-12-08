@@ -330,6 +330,14 @@ TypeScript ones:
 - **Every main commit builds every gp-ai image**, even unchanged services.
   Terraform pins `<service>-<sha>`, so a service without an image at that commit
   would point at a tag that was never pushed. Unchanged services are cache hits.
+- **Retiring a root is the one destructive path.** `ci-apply-root.sh` refuses
+  any plan containing a delete or a replace. A retired root is destroyed
+  instead by `ci-destroy-root.sh`, which runs one step in the prod stage with a
+  hardcoded allowlist of root, state keys, account, region and addresses, plans
+  with `-destroy`, refuses any plan with a create or update, and applies only
+  the saved planfile it checked. It exits 0 when a state is already empty, so
+  the step stays in the release train permanently. `docs/adr/2026-12-08-a-retired-root-is-destroyed-by-one-allowlisted-script.md`
+  has the reasoning and the ordering rule it depends on.
 
 Details worth knowing:
 

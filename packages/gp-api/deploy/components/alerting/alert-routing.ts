@@ -205,15 +205,18 @@ export const groupFor = (
  * only and the suite goes green while the deploy applies different membership,
  * or add it to the deploy's copy only and a real misrouting stops failing PRs.
  *
- * Two names, not one: where prod alerts go today, and where they go once the
- * alert filter is routed. Naming them is the point — adding a destination is a
- * reviewed change, rather than something that happens because a slug matched a
- * pattern nobody remembers writing.
+ * One name, because there is one destination: prod alerts go straight to
+ * #dev-alerts. This list held two while there were two prod destinations, and
+ * naming a destination here is still the point — adding one is a reviewed
+ * change, rather than something that happens because a slug matched a pattern
+ * nobody remembers writing.
+ *
+ * The guard itself is not about that list's length. It catches a stale route
+ * sending a production alert anywhere nobody reads it, which is what a
+ * hand-edited policy tree drifts into and what no alert rule can report about
+ * itself.
  */
-export const EXPECTED_PROD_RECEIVERS = [
-  'dev-alerts',
-  'gpbot-alert-filter',
-] as const
+export const EXPECTED_PROD_RECEIVERS = ['dev-alerts'] as const
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

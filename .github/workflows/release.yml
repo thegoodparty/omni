@@ -1270,9 +1270,6 @@ jobs:
       - name: apply prod/ddhq-matcher-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/alert-filter
       - name: apply prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/case-scout
@@ -1293,6 +1290,35 @@ jobs:
       # `prod/shared-infra: plan failed` took down every release for a day and
       # blocked all prod gp-ai infrastructure, not just the new root. Ordering it
       # after its inputs means the next root to be added cannot do that again.
+      # THE TEARDOWN, and it runs BEFORE shared-infra's apply.
+      #
+      # THE ORDER IS THE WHOLE HAND-OFF, and getting it backwards leaves orphaned
+      # infrastructure. Those four load-balancer objects are in shared-infra's
+      # state and this same commit stops declaring them there. If the apply ran
+      # first, its `removed { destroy = false }` blocks would forget them —
+      # dropping them from state without deleting them in AWS — and this script,
+      # which finds its targets by address in that state, would then have nothing
+      # to destroy. Four objects would be left running forever, invisible to
+      # terraform and to anyone reading the config.
+      #
+      # Running the destroy first is what makes the hand-off work: the objects are
+      # still declared in shared-infra's state, so its `-target` plan can see and
+      # delete them. Only then does the apply run, and by that point its `removed`
+      # blocks are describing addresses this script already emptied — which
+      # terraform accepts silently, which is what makes a SECOND release report
+      # nothing to do on both sides.
+      #
+      # NOT `background: true`, unlike the applies above. This is the only
+      # destructive step in the release train and it holds the state lock on
+      # shared-infra, a root that other steps in this job also touch. Running it
+      # serially costs seconds and removes a whole class of lock contention.
+      #
+      # IT IS IDEMPOTENT. Once there is nothing left to destroy the plan is empty
+      # and the script exits 0, so this step stays in the file permanently rather
+      # than needing a follow-up PR to remove it before it fails every release.
+      - name: destroy prod/alert-filter-teardown
+        run: bash packages/gp-ai/infrastructure/scripts/ci-destroy-root.sh prod/alert-filter-teardown
+
       - name: apply prod/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/shared-infra
 
@@ -1311,9 +1337,6 @@ jobs:
       - name: reverify prod/ddhq-matcher-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/alert-filter
       - name: reverify prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/case-scout

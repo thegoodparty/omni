@@ -11,7 +11,8 @@ request 401s, a ClickUp/Slack/GitHub/Amplitude call is skipped or refused).
 An env var with the runtime name wins over the bundle. That is what lets the
 tests and local runs set a credential directly and never reach AWS; with no
 override and no AI_SECRETS_NAME there is nothing to fetch, and the value is
-empty. Same shape as alert_filter's secret().
+empty. The env-var override, and the empty string when nothing resolves, are the
+whole contract.
 
 Copied, not imported from shared/, for the reason every module here is (see
 handler.py's module docstring): this Lambda's zip is a plain copy of lambda/
