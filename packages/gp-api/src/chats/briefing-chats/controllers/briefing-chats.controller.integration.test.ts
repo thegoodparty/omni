@@ -6,10 +6,10 @@ import {
   ChatConversation,
   ChatScope,
   ElectedOffice,
-  ExperimentRunStatus,
   MeetingBriefing,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 const service = useTestService()
@@ -43,12 +43,8 @@ const createBriefingFixtures = async (
   meetingDate: string = MEETING_DATE,
 ): Promise<Fixtures> => {
   const { slug, electedOffice } = await createOrgAndElectedOffice(userId)
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: slug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, slug, {
+    experimentType: 'meeting_briefing',
   })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {

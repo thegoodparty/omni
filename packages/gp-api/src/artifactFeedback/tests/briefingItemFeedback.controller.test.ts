@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ExperimentRunStatus, MeetingBriefing } from '../../generated/prisma'
+import { MeetingBriefing } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 const service = useTestService()
@@ -21,12 +22,8 @@ const seedBriefing = async (
   orgSlug: string,
   meetingDate: string,
 ): Promise<MeetingBriefing> => {
-  const briefingRun = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const briefingRun = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

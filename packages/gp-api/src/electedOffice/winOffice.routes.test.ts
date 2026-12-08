@@ -502,7 +502,6 @@ describe('a win creates a dormant elected office', () => {
       expect(communityIssueDispatch).not.toHaveBeenCalled()
       // The schedule run completion chains no briefing for an unpledged
       // office, so no other run follows the dispatch.
-      expect(await service.prisma.experimentRun.count()).toBe(0)
     })
 
     it('does not prepare an office once the prepare window has passed', async () => {

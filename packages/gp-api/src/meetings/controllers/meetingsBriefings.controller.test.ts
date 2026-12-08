@@ -2,12 +2,13 @@ import { AgentsService } from '@/agents/agents.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
 import { HttpStatus } from '@nestjs/common'
-import { AgentRunStatus, ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus } from '../../generated/prisma'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { addDays, getDay, parseISO, subDays } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 const service = useTestService()
@@ -35,15 +36,11 @@ const seedScheduleRow = async (
     where: { organizationSlug },
     select: { id: true },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey: 'schedule-key.json',
-      ...(options?.createdAt ? { createdAt: options.createdAt } : {}),
-    },
+  const run = await seedArchivedAgentRun(service.prisma, organizationSlug, {
+    experimentType: 'meeting_schedule',
+    artifactBucket: 'schedule-bucket',
+    artifactKey: 'schedule-key.json',
+    ...(options?.createdAt ? { createdAt: options.createdAt } : {}),
   })
   await service.prisma.meetingSchedule.upsert({
     where: { electedOfficeId: office.id },
@@ -124,14 +121,10 @@ const seedBriefingTarget = async (orgSlug: string, rrule: string) => {
     isServeIcp: true,
   })
   const artifactKey = `schedule-${orgSlug}.json`
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_schedule',
+    artifactBucket: 'schedule-bucket',
+    artifactKey,
   })
   const scheduleArtifact = {
     status: 'found',
@@ -793,12 +786,8 @@ const seedBriefing = async (
     artifact?: PrismaJson.MeetingBriefingArtifact
   },
 ) => {
-  const briefingRun = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const briefingRun = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

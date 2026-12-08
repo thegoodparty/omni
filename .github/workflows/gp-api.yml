@@ -148,16 +148,19 @@ jobs:
           npx prisma migrate deploy
           npm run check:databricks-lakeflow
 
-      # These fixtures reuse the migrated cdc_guard database and roll back
-      # before checking for leaked rows.
-      - name: Check runtime compatibility guards and legacy run preservation
+      - name: Check the populated legacy run upgrade
+        working-directory: ${{ env.WORKSPACE }}
+        run: |
+          PGPASSWORD=prisma psql -h 127.0.0.1 -U prisma -d shadow -X -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE legacy_run_upgrade'
+          node prisma/legacy-run-drop.test.mjs postgresql://prisma:prisma@127.0.0.1:5432/legacy_run_upgrade
+
+      - name: Check native run and provenance fences
         working-directory: ${{ env.WORKSPACE }}
         run: |
           export PGPASSWORD=prisma
           psql -h localhost -U prisma -d cdc_guard -X -v ON_ERROR_STOP=1 \
-            -f prisma/runtime-compatibility-guards.test.sql \
-            -f prisma/runtime-compatibility-fences.test.sql \
-            -f prisma/legacy-run-preservation.test.sql
+            -f prisma/runtime-compatibility-fences.test.sql
           leftover=$(psql -h localhost -U prisma -d cdc_guard -tAc \
             "SELECT count(*) FROM organization WHERE slug LIKE 'runtime-compat-%'")
           if [ "$leftover" != "0" ]; then

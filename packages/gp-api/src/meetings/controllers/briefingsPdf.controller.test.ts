@@ -1,7 +1,7 @@
 import { HttpStatus } from '@nestjs/common'
 import { describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus } from '../../generated/prisma'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { BriefingPdfService } from '../services/briefingPdf.service'
 import { useAppEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
@@ -40,12 +40,8 @@ const seedBriefing = async (
     artifact?: PrismaJson.MeetingBriefingArtifact
   },
 ) => {
-  const briefingRun = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const briefingRun = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

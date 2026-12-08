@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ExperimentRunStatus } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { AdminBriefingsService } from './services/adminBriefings.service'
 
@@ -24,12 +24,8 @@ const seedBriefing = async ({
   const eo = await service.prisma.electedOffice.create({
     data: { organizationSlug: orgSlug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {
@@ -59,12 +55,8 @@ const seedBriefingForOffice = async (
   orgSlug: string,
   meetingDate: string,
 ) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

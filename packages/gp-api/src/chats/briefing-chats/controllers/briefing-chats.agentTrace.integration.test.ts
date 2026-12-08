@@ -12,10 +12,10 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   ChatScope,
-  ExperimentRunStatus,
 } from '../../../generated/prisma'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
 import { LlmService } from '@/llm/services/llm.service'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 // A briefing turn runs through the shared conversation-keyed route, so the
@@ -71,12 +71,8 @@ describe('briefing chat turns in Agent Observability', () => {
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: slug, userId: service.user.id },
     })
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: slug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
+    const run = await seedArchivedAgentRun(service.prisma, slug, {
+      experimentType: 'meeting_briefing',
     })
     const briefing = await service.prisma.meetingBriefing.create({
       data: {

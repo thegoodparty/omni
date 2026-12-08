@@ -1,4 +1,5 @@
 import { AgentsService } from '@/agents/agents.service'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import { subDays } from 'date-fns'
@@ -925,14 +926,10 @@ describe('POST /v1/community-issues/seed', () => {
     artifactBucket: string,
     artifactKey: string,
   ) => {
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: eoOrgSlug,
-        experimentType: 'meeting_briefing',
-        status: 'COMPLETED',
-        artifactBucket,
-        artifactKey,
-      },
+    const run = await seedArchivedAgentRun(service.prisma, eoOrgSlug, {
+      experimentType: 'meeting_briefing',
+      artifactBucket,
+      artifactKey,
     })
     return service.prisma.meetingBriefing.create({
       data: {

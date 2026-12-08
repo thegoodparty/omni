@@ -8,9 +8,9 @@ import {
   AgentMessageRole,
   AgentRunStatus,
   ElectedOfficeWinSource,
-  ExperimentRunStatus,
   UserAgendaSource,
 } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import * as agentModels from '@/agents/agentModels'
@@ -188,13 +188,9 @@ describe('an older run cannot replace a newer one’s briefing', () => {
     const uploadDate = isoDate(addDays(new Date(), 1))
     const briefingDate = addDays(parseIsoDateAsUTC(uploadDate), 1)
     const meetingDate = isoDate(briefingDate)
-    const previous = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: BRIEFING,
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: subDays(new Date(), 1),
-      },
+    const previous = await seedArchivedAgentRun(service.prisma, orgSlug, {
+      experimentType: BRIEFING,
+      createdAt: subDays(new Date(), 1),
     })
     const slot = await service.prisma.meetingBriefing.create({
       data: {

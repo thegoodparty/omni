@@ -6,10 +6,10 @@ import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   Prisma,
   UserAgendaSource,
 } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
@@ -61,14 +61,10 @@ const mockS3 = (opts?: {
 }
 
 const seedScheduleRow = async (orgSlug: string, electedOfficeId: string) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey: 'schedule.json',
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_schedule',
+    artifactBucket: 'schedule-bucket',
+    artifactKey: 'schedule.json',
   })
   await service.prisma.meetingSchedule.create({
     data: {
@@ -623,19 +619,11 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       'yyyy-MM-dd',
     )
     const meetingDate = parseIsoDateAsUTC(selectedDate)
-    const oldRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
+    const oldRun = await seedArchivedAgentRun(service.prisma, orgSlug, {
+      experimentType: 'meeting_briefing',
     })
-    const replacement = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
+    const replacement = await seedArchivedAgentRun(service.prisma, orgSlug, {
+      experimentType: 'meeting_briefing',
     })
     const briefing = hasBriefing
       ? await service.prisma.meetingBriefing.create({

@@ -47,26 +47,24 @@ BEGIN
         ('fence-opposition', org, 'opposition_research', 'completed', '{"raceId":"race"}', '{}', '', test_time),
         ('fence-new-opposition', org, 'opposition_research', 'completed', '{"raceId":"race"}', '{}', '', test_time),
         ('fence-collection', org, 'race_opponent_collection', 'completed', '{}', '{}', '', test_time);
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "updated_at") VALUES
-        ('fence-opportunities', org, 'opportunities_and_challenges', 'COMPLETED', '{"race_id":"race"}', test_time),
-        ('fence-summary', org, 'race_opponent_summary', 'COMPLETED', '{}', test_time),
-        ('fence-pmf-top_community_issues', org, 'top_community_issues', 'SUPERSEDED', '{}', test_time),
-        ('fence-pmf-trending_issues', org, 'trending_issues', 'SUPERSEDED', '{}', test_time),
-        ('fence-pmf-tracker', org, 'campaign_tracker_tasks', 'SUPERSEDED', '{}', test_time);
-    SET LOCAL app.compat_dispatch = 'off';
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "updated_at")
-    VALUES ('fence-legacy-summary', org, 'race_opponent_summary', 'COMPLETED', test_time);
+    INSERT INTO staff_agent_history.archived_run (
+        run_id, organization_slug, experiment_type, status, params, dispatch_generation,
+        priority, resume_attempts, created_at, updated_at
+    ) SELECT 'fence-pmf-' || kind, org, kind, 'SUPERSEDED', '{}', 'compat',
+        'DEFAULT', 0, test_time, test_time
+    FROM unnest(ARRAY['top_community_issues', 'trending_issues', 'campaign_tracker_tasks']) AS kind;
     INSERT INTO legacy_run_guard.protected_owner (run_id, organization_slug)
     VALUES ('fence-opportunities', org), ('fence-summary', org);
 
     FOREACH reader IN ARRAY ARRAY['databricks_federation', 'databricks_lakeflow']::name[] LOOP
         ASSERT NOT has_schema_privilege(reader, 'legacy_run_guard', 'USAGE');
         ASSERT NOT has_any_column_privilege(reader, 'legacy_run_guard.protected_owner', 'SELECT');
+        ASSERT NOT has_schema_privilege(reader, 'staff_agent_history', 'USAGE');
+        ASSERT NOT has_any_column_privilege(reader, 'staff_agent_history.archived_run', 'SELECT');
     END LOOP;
     ASSERT NOT EXISTS (SELECT 1 FROM pg_publication_tables
-        WHERE pubname = 'databricks_lakeflow' AND schemaname = 'legacy_run_guard');
+        WHERE schemaname IN ('legacy_run_guard', 'staff_agent_history'));
 
-    ALTER TABLE "experiment_run" RENAME TO "fixture_legacy_source";
     UPDATE "campaign_strategy"
     SET "opposition_run_id" = 'fence-opposition', "opposition_persisted_at" = test_time,
         "opportunities_run_id" = 'fence-opportunities', "opportunities_persisted_at" = test_time

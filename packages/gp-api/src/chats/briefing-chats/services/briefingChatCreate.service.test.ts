@@ -3,10 +3,10 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   ChatScope,
-  ExperimentRunStatus,
   User,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { BriefingChatCreateService } from './briefingChatCreate.service'
 
@@ -27,12 +27,8 @@ const createBriefingForUser = async (
   const electedOffice = await service.prisma.electedOffice.create({
     data: { organizationSlug: slug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: slug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, slug, {
+    experimentType: 'meeting_briefing',
   })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {

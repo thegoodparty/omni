@@ -1,12 +1,12 @@
 import { subHours, subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
   Prisma,
 } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import type { FindExistingOrdinancesOutput } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
 import { OrdinanceCodePersistService } from './ordinanceCodePersist.service'
@@ -419,13 +419,9 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
   })
 
   it('uses provenance written by a previous release to reject a late native result', async () => {
-    const pmf = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: ORG,
-        experimentType: 'find_existing_ordinances',
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: new Date('2026-07-01T00:00:00Z'),
-      },
+    const pmf = await seedArchivedAgentRun(service.prisma, ORG, {
+      experimentType: 'find_existing_ordinances',
+      createdAt: new Date('2026-07-01T00:00:00Z'),
     })
     const before = await service.prisma.ordinanceCodeRecord.create({
       data: {
@@ -469,18 +465,14 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     })
   })
 
-  it('keeps the historical run ID and start when both producing runs are pruned', async () => {
+  it('keeps the historical run ID and start when the native and archived runs are pruned', async () => {
     const native = await seedAgentRun({
       createdAt: new Date('2026-07-01T00:00:00Z'),
     })
     await write(native, municodeArtifact())
-    const pmf = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: ORG,
-        experimentType: 'find_existing_ordinances',
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: new Date('2026-07-02T00:00:00Z'),
-      },
+    const pmf = await seedArchivedAgentRun(service.prisma, ORG, {
+      experimentType: 'find_existing_ordinances',
+      createdAt: new Date('2026-07-02T00:00:00Z'),
     })
     await service.prisma.ordinanceCodeRecord.update({
       where: { organizationSlug: ORG },
@@ -495,7 +487,9 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
       sourceRunCreatedAt: pmf.createdAt,
     })
 
-    await service.prisma.experimentRun.delete({ where: { runId: pmf.runId } })
+    await service.prisma.$executeRaw`
+      DELETE FROM staff_agent_history.archived_run WHERE run_id = ${pmf.runId}
+    `
     expect(await findRecord()).toMatchObject({
       agentRunId: native.id,
       experimentRunId: pmf.runId,

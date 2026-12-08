@@ -4,9 +4,9 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   ChatScope,
-  ExperimentRunStatus,
 } from '../../../generated/prisma'
 import { describe, expect, it } from 'vitest'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 // The migration is what makes a briefing conversation created before the shared
@@ -34,12 +34,8 @@ const seedBriefing = async (
   const electedOffice = await service.prisma.electedOffice.create({
     data: { organizationSlug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, organizationSlug, {
+    experimentType: 'meeting_briefing',
   })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {

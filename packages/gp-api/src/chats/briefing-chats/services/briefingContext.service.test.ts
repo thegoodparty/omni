@@ -2,10 +2,10 @@ import { BadRequestException, NotFoundException } from '@nestjs/common'
 import {
   AnnotationKind,
   AnnotationResourceType,
-  ExperimentRunStatus,
   Prisma,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { BriefingContextService } from './briefingContext.service'
@@ -43,12 +43,8 @@ const createOrgAndElectedOffice = async (
 }
 
 const createExperimentRun = async (organizationSlug: string) =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  seedArchivedAgentRun(service.prisma, organizationSlug, {
+    experimentType: 'meeting_briefing',
   })
 
 const createBriefing = async (params: {

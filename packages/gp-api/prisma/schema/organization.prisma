@@ -10,7 +10,6 @@ model Organization {
   campaign                          Campaign?
   electedOffice                     ElectedOffice?
   voterFileFilters                  VoterFileFilter[]
-  experimentRuns                    ExperimentRun[]
   legacyAgentCoverage               OrganizationLegacyAgentCoverage?
   agentRuns                         AgentRun[]
   artifactFeedbacks                 ArtifactFeedback[]

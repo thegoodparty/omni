@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDays, format } from 'date-fns'
-import {
-  DashboardCardType,
-  ExperimentRunStatus,
-  MeetingBriefing,
-} from '../../generated/prisma'
+import { DashboardCardType, MeetingBriefing } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { FeaturesService } from '@/features/services/features.service'
 import { DashboardCardsService } from '../services/dashboardCards.service'
@@ -60,12 +57,8 @@ const seedBriefing = async (
   meetingDate: string,
   artifact: PrismaJson.MeetingBriefingArtifact,
 ): Promise<MeetingBriefing> => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

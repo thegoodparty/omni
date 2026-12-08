@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
 } from '../../generated/prisma'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 
 const service = useTestService()
@@ -16,12 +16,8 @@ const seedOrg = async (slug: string) =>
   })
 
 const seedRun = async (orgSlug: string) =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'find_existing_ordinances',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'find_existing_ordinances',
   })
 
 const recordData = (orgSlug: string, experimentRunId?: string) => ({
@@ -80,16 +76,16 @@ describe('OrdinanceCodeRecord model', () => {
     expect(isUniqueConstraintError(await secondCreate)).toBe(true)
   })
 
-  it('keeps the record and its historical run ID when the run is deleted', async () => {
+  it('keeps the record and its historical run ID when the archived run is deleted', async () => {
     const org = await seedOrg('ord-rec-run-delete')
     const run = await seedRun(org.slug)
     await service.prisma.ordinanceCodeRecord.create({
       data: recordData(org.slug, run.runId),
     })
 
-    await service.prisma.experimentRun.delete({
-      where: { runId: run.runId },
-    })
+    await service.prisma.$executeRaw`
+      DELETE FROM staff_agent_history.archived_run WHERE run_id = ${run.runId}
+    `
 
     const found = await service.prisma.ordinanceCodeRecord.findUnique({
       where: { organizationSlug: org.slug },

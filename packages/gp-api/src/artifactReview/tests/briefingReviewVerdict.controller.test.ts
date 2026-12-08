@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
-import { ExperimentRunStatus } from '../../generated/prisma'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { BriefingReviewVerdictService } from '../services/briefingReviewVerdict.service'
 
@@ -22,12 +22,8 @@ const seedBriefing = async (
   orgSlug: string,
   meetingDate: string,
 ) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, orgSlug, {
+    experimentType: 'meeting_briefing',
   })
   return service.prisma.meetingBriefing.create({
     data: {

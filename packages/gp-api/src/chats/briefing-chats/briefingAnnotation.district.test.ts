@@ -1,10 +1,7 @@
-import {
-  AnnotationKind,
-  AnnotationResourceType,
-  ExperimentRunStatus,
-} from '../../generated/prisma'
+import { AnnotationKind, AnnotationResourceType } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
+import { seedArchivedAgentRun } from '@/shared/test-utils/archivedAgentRun.test-util'
 import { useTestService } from '@/test-service'
 import { BriefingAnnotationHandler } from './briefingAnnotation.handler'
 import { BriefingContextService } from './services/briefingContext.service'
@@ -33,12 +30,8 @@ const seedBriefingChat = async (userId: number, spec: OfficeSpec) => {
   const electedOffice = await service.prisma.electedOffice.create({
     data: { organizationSlug: org.slug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: org.slug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
+  const run = await seedArchivedAgentRun(service.prisma, org.slug, {
+    experimentType: 'meeting_briefing',
   })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {
