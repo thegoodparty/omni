@@ -95,6 +95,7 @@ const lookUpCall = (): LanguageModelV3StreamPart[] => [
 describe('an agent run at shutdown', () => {
   beforeAll(() => {
     AGENTS.testAgent = defineAgent({
+      allowDeadLetterRedrive: false,
       input: z.object({ organizationSlug: z.string() }),
       output: z.object({ summary: z.string() }),
       model: 'claude-sonnet-4-6',

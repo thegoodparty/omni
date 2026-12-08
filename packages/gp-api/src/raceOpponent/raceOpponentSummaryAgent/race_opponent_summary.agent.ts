@@ -11,6 +11,7 @@ import {
 // instruction forbids networking outright - this is a single-pass synthesis over
 // its own input - so it has no tools at all.
 export const raceOpponentSummaryAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: RaceOpponentSummaryInputSchema,
   output: RaceOpponentSummaryOutputSchema,
   model: 'claude-sonnet-4-6',

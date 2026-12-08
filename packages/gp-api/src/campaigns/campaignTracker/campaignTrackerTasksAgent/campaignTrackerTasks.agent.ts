@@ -16,6 +16,7 @@ import { listCampaignTrackerTasks } from './listCampaignTrackerTasks.tool'
 // warehouse tool: a task comes from the menu in the prompt and an event from a
 // page this run read.
 export const campaignTrackerTasksAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: CampaignTrackerTasksInputSchema,
   output: CampaignTrackerTasksOutputSchema,
   model: 'claude-sonnet-4-6',

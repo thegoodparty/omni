@@ -5,7 +5,8 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
-import { PgBoss } from 'pg-boss'
+import { fromPrisma, PgBoss } from 'pg-boss'
+import { z } from 'zod'
 import {
   DeleteJobDeadLetterResult,
   JobDeadLetter,
@@ -14,12 +15,15 @@ import {
   PaginatedList,
   RedriveJobDeadLetterResult,
 } from '@goodparty_org/contracts'
-import { Prisma } from '@/generated/prisma'
+import { AGENTS } from '@/agents/agents.registry'
+import { AgentRunStatus, Prisma } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
 import { requireEnv } from '@/shared/util/env.util'
 import { isJsonObject } from '@/shared/util/objects.util'
 import { DEFAULT_PAGINATION_OFFSET } from '@/shared/constants/paginationOptions.consts'
 import { deadLetterQueue } from '@/jobs/jobs.service'
+
+const agentJobData = z.object({ runId: z.uuid() })
 
 type DeadLetterRow = {
   id: string
@@ -162,11 +166,13 @@ export class AdminJobDeadLettersService implements OnModuleDestroy {
           'has nowhere to go',
       )
     }
-    const moved = await boss.redrive(deadLetter.name, {
-      ids: [id],
-      sourceName: sourceQueue,
-    })
-    if (moved !== 1) {
+    const requeue = async (tx?: Prisma.TransactionClient) => {
+      const moved = await boss.redrive(deadLetter.name, {
+        ids: [id],
+        sourceName: sourceQueue,
+        ...(tx && { db: fromPrisma(tx) }),
+      })
+      if (moved === 1) return
       // pg-boss skips a dead letter from a key_strict_fifo queue while another
       // active, retrying or failed job there holds its singleton key, and
       // leaves it in the dead letter queue.
@@ -177,6 +183,46 @@ export class AdminJobDeadLettersService implements OnModuleDestroy {
         )
       }
       throw new ConflictException(`Dead letter ${id} was already redriven`)
+    }
+    if (sourceQueue === 'agentRun' || sourceQueue === 'agentRunCompat') {
+      const payload = agentJobData.safeParse(deadLetter.data)
+      if (!payload.success) {
+        throw new ConflictException('The dead letter has no valid agent run ID')
+      }
+      const { runId } = payload.data
+      await this.prisma.$transaction(async (tx) => {
+        const run = await tx.agentRun.findUnique({
+          where: { id: runId },
+          select: { agentName: true, status: true },
+        })
+        if (!run) throw new ConflictException(`Agent run ${runId} is missing`)
+        if (run.status === AgentRunStatus.failed) {
+          if (!AGENTS[run.agentName]?.allowDeadLetterRedrive) {
+            throw new ConflictException(
+              `Failed ${run.agentName} runs need product-specific recovery`,
+            )
+          }
+          const { count } = await tx.agentRun.updateMany({
+            where: { id: runId, status: AgentRunStatus.failed },
+            data: {
+              status: AgentRunStatus.queued,
+              finishedAt: null,
+              error: null,
+            },
+          })
+          if (count !== 1) {
+            throw new ConflictException(`Agent run ${runId} changed status`)
+          }
+        } else if (
+          run.status !== AgentRunStatus.queued &&
+          run.status !== AgentRunStatus.running
+        ) {
+          throw new ConflictException(`Agent run ${runId} is ${run.status}`)
+        }
+        await requeue(tx)
+      })
+    } else {
+      await requeue()
     }
     this.logger.info(
       { deadLetterId: id, sourceQueue },

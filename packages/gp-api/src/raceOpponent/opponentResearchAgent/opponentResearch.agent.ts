@@ -48,6 +48,7 @@ const { query_people_data, describe_people_data } = agentPeopleTools(
 )
 
 export const opponentResearchAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: OpponentResearchInputSchema,
   output: OpponentResearchOutputSchema,
   model: 'claude-sonnet-4-6',
