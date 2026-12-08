@@ -300,6 +300,15 @@ provider and model used for [usage and cost](../llm/README.md#agent-observabilit
 the enclosing run span is not another generation. Prompt and reply text are
 never recorded.
 
+A model call that fails on a run with private people tools is the one failure
+the loop replaces, with `Model generation failed`, because the provider's own
+text can echo the prompt. It logs the provider's name, message, HTTP status and
+cause on an `agent model call failed` line with the run id, the agent and the
+model (`modelCallFailure` in `aiSdkLoop.ts`), and hands over those fields
+rather than the error object, which carries the request body. Everything else
+is thrown as the provider threw it and reaches the queue's dead-letter log
+intact.
+
 ## Tests
 
 `agents.service.test.ts` is the pattern: register a test agent in `AGENTS`

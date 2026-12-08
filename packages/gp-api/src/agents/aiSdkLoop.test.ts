@@ -1,4 +1,4 @@
-import { simulateReadableStream } from 'ai'
+import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { SpanStatusCode, trace } from '@opentelemetry/api'
 import {
@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { type AgentMessageRow, toModelMessages } from './agentMessages'
 import {
   type AgentLoopArgs,
+  type ModelCallFailure,
   runAgentLoop,
   RunBudgetError,
   RunStoppedError,
@@ -708,5 +709,81 @@ describe('the trace of a run', () => {
       'error.type': 'rejected',
     })
     expect(toolSpan('queryDatabricks').status.code).toBe(SpanStatusCode.ERROR)
+  })
+
+  // The refusal that dead-lettered twelve briefings on 2026-12-08 (ENG-11846)
+  // reached the logs only as "Model generation failed", which is why the
+  // diagnosis took a Tempo trace. The prompt is in the provider error's own
+  // request body, so what the loop reports is fields, never the error.
+  it('reports the provider failure a private-tools run replaces, without the prompt', async () => {
+    const promptMarker = 'PRIVATE-ROW-7f3a'
+    const reported: ModelCallFailure[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new APICallError({
+          message:
+            'Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions',
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: { prompt: promptMarker },
+          responseBody: promptMarker,
+          statusCode: 403,
+          isRetryable: false,
+          cause: new Error(
+            'Your AWS Marketplace subscription cannot be completed',
+          ),
+        })
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          tools: {
+            query_people_data: {
+              description: 'Read people rows.',
+              input: z.object({}),
+              execute: async () => 'rows',
+            },
+          },
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model generation failed')
+
+    expect(reported).toHaveLength(1)
+    expect(reported[0]).toEqual({
+      name: 'AI_APICallError',
+      message: expect.stringContaining('Marketplace actions'),
+      status: 403,
+      cause: 'Error: Your AWS Marketplace subscription cannot be completed',
+    })
+    expect(JSON.stringify(reported)).not.toContain(promptMarker)
+  })
+
+  // Everything else already reaches the queue's dead-letter log as itself, so
+  // there is nothing to report and nothing to mask.
+  it('leaves a failure outside the private-tools mask as the provider threw it', async () => {
+    const reported: ModelCallFailure[] = []
+    const providerError = new APICallError({
+      message: 'Model access is denied',
+      url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-4-6/invoke-with-response-stream',
+      requestBodyValues: {},
+      statusCode: 403,
+      isRetryable: false,
+    })
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw providerError
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model access is denied')
+    expect(reported).toEqual([])
   })
 })

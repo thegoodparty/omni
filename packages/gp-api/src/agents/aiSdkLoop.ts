@@ -39,6 +39,61 @@ const LENGTH_NUDGE = `Your last reply hit the output limit before \`${SUBMIT_TOO
 
 const FINISH_NUDGE = `You ended your turn without calling \`${SUBMIT_TOOL}\`. Carry on with the work, or if it is done, call \`${SUBMIT_TOOL}\` now with your structured output.`
 
+// A provider failure the loop replaced, reduced to the fields that name it.
+// The AI SDK's APICallError keeps the request body (the whole prompt) and the
+// response body as own properties, and a run carrying private people tools may
+// have put private rows in either, so the loop hands over these fields and
+// never the error itself.
+export type ModelCallFailure = {
+  name: string
+  message: string
+  status?: number
+  cause?: string
+}
+
+const MAX_FAILURE_TEXT = 500
+
+const errorName = (value: unknown): string =>
+  value instanceof Error ? value.name : 'UnknownError'
+
+const errorMessage = (value: unknown): string =>
+  value instanceof Error
+    ? value.message
+    : typeof value === 'string'
+      ? value
+      : String(value)
+
+// An HTTP status the provider or the SDK put on the error, from either field
+// they use for it.
+const httpStatus = (value: unknown): number | undefined => {
+  if (!isRecord(value)) return undefined
+  return [value.status, value.statusCode].find(
+    (candidate): candidate is number =>
+      typeof candidate === 'number' &&
+      Number.isInteger(candidate) &&
+      candidate >= 100 &&
+      candidate < 600,
+  )
+}
+
+export const modelCallFailure = (error: unknown): ModelCallFailure => {
+  const status = httpStatus(error)
+  // A retry wrapper keeps the error it gave up on in `lastError`; everything
+  // else, the provider included, uses `cause`.
+  const cause = isRecord(error) ? (error.cause ?? error.lastError) : undefined
+  return {
+    name: errorName(error),
+    message: errorMessage(error).slice(0, MAX_FAILURE_TEXT),
+    ...(status !== undefined && { status }),
+    ...(cause !== undefined && {
+      cause: `${errorName(cause)}: ${errorMessage(cause)}`.slice(
+        0,
+        MAX_FAILURE_TEXT,
+      ),
+    }),
+  }
+}
+
 export class RunStoppedError extends Error {
   constructor() {
     super('run stopped after its current step; the job resumes it')
@@ -224,6 +279,10 @@ export type AgentLoopArgs = {
   maxNudges: number
   stopRequested: () => boolean
   abortSignal: AbortSignal
+  // The provider's own failure, called only when the loop replaces it with a
+  // message the run can store: without it a run with private people tools
+  // records nothing about why the model call failed.
+  onModelCallError?: (failure: ModelCallFailure) => void
   saveRows: (rows: AgentMessageRow[]) => Promise<void>
 }
 
@@ -384,10 +443,12 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         ({ steps }) => steps.at(-1)?.finishReason === 'length',
       ],
       onError: ({ error }) => {
-        streamError =
-          hasPrivatePeopleTools && !(error instanceof RunStoppedError)
-            ? new Error('Model generation failed')
-            : error
+        if (hasPrivatePeopleTools && !(error instanceof RunStoppedError)) {
+          args.onModelCallError?.(modelCallFailure(error))
+          streamError = new Error('Model generation failed')
+          return
+        }
+        streamError = error
       },
       onStepFinish: async (step) => {
         // The SDK drops finish-step on abort. One already delivered can
