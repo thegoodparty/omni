@@ -34,8 +34,8 @@ time limit, and a failing train can leave prod behind indefinitely. If the pinne
 tag falls out of the newest-N window, ECR expires it and the next task launch
 fails with `CannotPullContainerError` on the live serve-analyze path.
 
-So the live prefixes keep 19 days of pushes (`serve-analyze-`, `ddhq-matcher-`
-at 300) and autopilot keeps 11 (400 across both variants). The first version of
+So the live prefixes keep 18 days of pushes (`serve-analyze-`, `ddhq-matcher-`
+at 300) and autopilot keeps 11.5 (400 across both variants). The first version of
 this policy kept 5 `ddhq-matcher-` images — about 30 hours — which a review
 correctly refused.
 
@@ -47,7 +47,7 @@ under 100 images.
 
 The policy was applied by hand in 2026, and drifted from reality. When this
 change was written the repository held 5,304 images and 11.5 TiB, growing about
-20 GiB a day at roughly $700/month of storage. The hand-written rules kept 300
+20 GiB a day. The hand-written rules kept 300
 of `broker-`, `pmf-engine-`, `serve-analyze-`, `ddhq-matcher-` and
 `engineer-agent-` — three of those services were torn down, and two of the four
 services still building (`autopilot-agent`, `autopilot-agent-playwright`) had no
@@ -75,9 +75,9 @@ them, so adding a service silently added an unbounded prefix.
   tag. The failure mode this protects against is precisely the train not running,
   so it would be absent exactly when it is needed. Sizing the windows is the
   version that fails safe.
-- **A smaller autopilot count.** 30 per variant is under two days at 21 builds a
-  day, far under any stall the train has actually seen. 400 catches both variants
-  together (~200 each, 11 days).
+- **A smaller autopilot count.** 30 per variant is under two days of pushes at
+  the observed merge rate, far under any stall the train has actually seen. 400
+  catches both variants together (~200 each, 11.5 days).
 - **Expiring the torn-down services entirely.** A prefix nothing builds could be
   dropped to zero, but pmf-engine, broker and engineer-agent keep five images
   each on purpose: the teardowns were recent, and five is the rollback if one
