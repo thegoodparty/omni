@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
@@ -51,6 +51,11 @@ const runningFeed = {
   issues: [],
   refresh: { status: 'running' as const, lastCompletedAt: null },
 }
+
+beforeEach(() => {
+  vi.mocked(trackEvent).mockClear()
+  vi.mocked(router.refresh).mockClear()
+})
 
 describe('IssueFeedList', () => {
   it('renders issues from both feeds', () => {

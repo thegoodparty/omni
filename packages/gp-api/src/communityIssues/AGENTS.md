@@ -77,7 +77,11 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   official stops seeing the issue on Priorities and Community Issues.
   Idempotent (the first stamp wins), `404` for another org's issue. Only the
   official sets it: the upsert never touches the column, so a refresh that
-  carries the issue's id keeps it dismissed. The list and detail reads report
+  carries the issue's id keeps it dismissed, and archive-by-omission skips a
+  dismissed row, so a run that leaves it out cannot archive it and later
+  recreate it as a new row. Both agent prompts tell the model to leave a
+  `dismissed` issue out of its output and never recreate it, so it takes no
+  slot. The list and detail reads report
   it as `dismissed` and do not filter on it, because the top-issues agent
   reads the list through the same service: an issue missing from its view
   would come back as a new, undismissed row. The webapp filters instead, and

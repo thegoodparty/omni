@@ -57,6 +57,7 @@ const makeFeedDetail = (
 
 beforeEach(() => {
   vi.mocked(trackEvent).mockClear()
+  router.push?.mockClear()
   pollsFlag.enabled = false
 })
 

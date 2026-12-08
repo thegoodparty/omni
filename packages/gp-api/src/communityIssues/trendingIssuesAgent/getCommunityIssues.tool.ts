@@ -10,7 +10,7 @@ const getCommunityIssuesInput = z.object({
 // GET_community_issues MCP tool reads it (GET /v1/community-issues).
 export const getCommunityIssues = defineTool({
   description:
-    "List the organization's current community issues on one list, with each issue's id, title, category, priority, rank and whether the official prioritized it.",
+    "List the organization's current community issues on one list, with each issue's id, title, category, priority, rank, whether the official prioritized it, and whether the official dismissed it.",
   input: getCommunityIssuesInput,
   execute: async ({ list }, ctx) => {
     const read = ctx.get(CommunityIssueReadService)
