@@ -140,6 +140,58 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does an unknown suite or another test or workflow error. A possible regression does not fail the check on its own.
 
+## Try the small pairwise judge
+
+`JUDGE_MICRO=1` runs an existing pairwise suite without changing its definition.
+One case runs once on each arm. The judge receives the two full outputs in a
+blind order and can use Brave search to check public facts. It does not read the
+case's `grading` fields. There is no second round or suite-level vote.
+
+Each case is one Vitest test. **Worse** fails; **Better** and **No difference**
+pass. If an arm or the grader fails, the test fails without a verdict. The
+reporter prints one row per case and, with `JUDGE_MICRO_REPORT` set, writes the
+same Markdown for use as a PR comment. The required guard is unchanged.
+
+| Case | Result | Verdict | Why |
+| --- | --- | --- | --- |
+| meeting briefing / fee schedule | Fail | Worse | The candidate gives the wrong re-roof permit fee. |
+
+Set both judge URLs and the usual Clerk and model credentials, plus
+`BRAVE_API_KEY`. Use only synthetic or cleared outputs. Do not run cases that
+can return private data, or post fixture runs or their reports to public PRs.
+
+```sh
+JUDGE_MICRO=1 JUDGE_MICRO_REPORT=/tmp/pairwise-results.md \
+  npm run eval -w packages/gp-api -- meeting_briefing.eval.ts \
+  --reporter=default --reporter=../judge/src/microjudge/reporter.ts
+```
+
+To check the judge itself, point `JUDGE_FIXTURE_DIR` at the absolute path to a
+local fixture directory with `original`, `same`, `worse`, and `better` JSON
+files per agent. The files stay out of git. Each comparison is a separate test
+in each order. A test passes only if the actual verdict matches the label.
+
+```sh
+JUDGE_FIXTURE_DIR="$PWD/scratch/eval-fixtures/fixtures" \
+  npm test -w packages/judge -- src/microjudge/fixtures.test.ts \
+  --maxWorkers=4 --reporter=default --reporter=./src/microjudge/reporter.ts
+```
+
+For a known-answer test, ask a yes/no question in plain English. Use the
+existing Vitest `expect` for pass/fail; the judge just returns the answer and a
+short reason.
+
+```ts
+const { holds, reason } = await judgeStatement(
+  'The briefing cites a concrete dollar figure from the budget.',
+  { on: briefing },
+)
+expect(holds, reason).toBe(true)
+```
+
+`judgeStatement` is exported by `@goodparty_org/judge`. It needs `JUDGE_MODEL`
+and its provider key. It does not use web search.
+
 ## The PR guard
 
 `judge-guard.yml` judges a PR's agent changes without a comment. It runs on every
