@@ -216,14 +216,14 @@ describe('AccountInformationCard plans', () => {
     expect(screen.queryByText(/\$299/)).not.toBeInTheDocument()
   })
 
-  it('shows a Free campaign Free and a link to the plans page', () => {
+  it('shows a Free campaign Free and an upgrade link to the plans page', () => {
     mockCampaign.mockReturnValue({ isPro: false, plan: 'free' })
     renderCard(false)
     expect(screen.getByText('Free')).toBeInTheDocument()
-    expect(screen.getByText('$0')).toBeInTheDocument()
+    expect(screen.getByText(/Need voter data\?/)).toBeInTheDocument()
     expect(screen.queryByText(/\$299/)).not.toBeInTheDocument()
     expect(screen.queryByText(/outreach credit/)).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'See plans' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute(
       'href',
       '/dashboard/plans?backTo=%2Fdashboard%2Faccount',
     )
