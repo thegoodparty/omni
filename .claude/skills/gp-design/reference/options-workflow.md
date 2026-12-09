@@ -328,9 +328,12 @@ copying them.
     - Any cheap variants worth testing later.
     - That viewing needs a Good Party Vercel sign-in.
 
-    With a ticket, post the same as a comment on it, unless the person asked
-    not to post; reply in the Slack thread too, if one asked. With no ticket,
-    the chat reply is the post-back.
+    Whether a design goes out for review is the person's call: post nothing
+    on your own, not on the ticket and not in Slack. Post the same as a
+    comment on the ticket, or in a thread, only when the person asks. A run
+    with no person (a ticket moved to Committed) posts it on the ticket,
+    since that is the only way it reaches anyone. Otherwise the chat reply is
+    the post-back.
 
 ## One design
 
@@ -376,9 +379,8 @@ and the round goes on.
    `check.py` fails on a stale build shape, so it can't be published. A
    revision that skips them drifts. Say in
    the post-back that they ran.
-6. Hand back in one short line: what changed and the link. No Slack ping and
-   no full hand-back per round; those are for the first publish and the
-   approved design.
+6. Hand back in one short line: what changed and the link. Post nothing
+   for review anywhere unless the person asks.
 7. When a decision under Decisions needed is answered, move it in the same
    publish to Settled (`#settled`): the answer, who decided and the date.
 8. When the direction is approved, write it to the card as §5 of `../SKILL.md`

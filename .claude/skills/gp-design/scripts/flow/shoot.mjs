@@ -1015,13 +1015,20 @@ if (!only) {
       const p = await pair('screen', key)
       if (p) others.push({ id: uniq(`${x}-${slug(key)}`), title: key, ...p })
     }
+    // States follow the story: those on step 1 first, then step 2, and
+    // states on no step last.
+    const at = (s) => {
+      const i = meta.steps.findIndex((t) => t.key === s.of)
+      return i < 0 ? meta.steps.length : i
+    }
     const states = []
-    for (const s of meta.states) {
+    for (const s of [...meta.states].sort((a, b) => at(a) - at(b))) {
       const p = await pair('state', s.key)
       if (p)
         states.push({
           id: uniq(`${x}-state-${slug(s.key)}`),
           title: s.of ? `${s.label} (on ${label(s.of)})` : s.label,
+          step: at(s),
           ...p,
         })
     }
@@ -1076,7 +1083,17 @@ if (!only) {
         o.steps.length
           ? `<h3>The flow: desktop, then phone</h3>${rows(o.steps)}`
           : ''
-      }${o.others.length ? `<h3>Other screens in the flow</h3>${rows(o.others, 8)}` : ''}${o.states.length ? `<h3>States a click can't reach</h3>${rows(o.states, 8)}` : ''}${
+      }${o.others.length ? `<h3>Other screens in the flow</h3>${rows(o.others, 8)}` : ''}${[
+        ...new Set(o.states.map((s) => s.step)),
+      ]
+        .map((n) => {
+          const group = o.states.filter((s) => s.step === n)
+          const head = o.steps[n]
+            ? `States on ${o.steps[n].title}`
+            : "Other states a click can't reach"
+          return `<h3>${esc(head)}</h3>${rows(group, 8)}`
+        })
+        .join('')}${
         o.affected.length
           ? `<h3>Also affected in the product</h3>${rows(o.affected, 8)}`
           : ''

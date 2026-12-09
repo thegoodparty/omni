@@ -165,9 +165,8 @@ requested".
 
 After step 9 (and the senior review, when asked for), publish per step 10 and
 hand back per step 11 of `reference/options-workflow.md`, which says what the
-hand-back and the post-back to the ticket hold. The design shape review
-happens live in the weekly product sync, or async in `#design-review` when
-waiting would block (product-os `processes/pm-rituals.md`).
+hand-back holds. Whether and where the design goes out for review is the
+person's call; post nothing for review unless they ask.
 
 ## 5. Write the approved design to the card
 

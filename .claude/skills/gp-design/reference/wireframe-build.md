@@ -451,10 +451,14 @@ text in What changes from today ("Every option must have").
   that implies one beyond A, B, C.
 - The design comes first, at the top of the page: three sections,
   `#option-a`, `#option-b`, `#option-c` (one on a one-design page). How we
-  read the task (`#brief`) follows. When the person asks for more (numbered
-  sections in flow order, what the user saw last), add them between the
-  design and `#brief`, in flow order. Nothing they didn't ask for: no ways-in
-  boards, no flow diagrams, no questions page. How we read the task is short, one or two
+  read the task (`#brief`) follows. The page tells the story in the order the
+  user lives it: sections follow the experience from where it starts to
+  where it ends, one numbered section per moment, across every person it
+  reaches (the official, then residents, then what comes back). Each section
+  shows its happy path first, with its states folded under it. Anything the
+  user only sees later goes later on the page, even when it is built first.
+  The canvas follows the same order. No ways-in boards, no flow diagrams, no
+  questions page. How we read the task is short, one or two
   sentences each, and answers the questions in `review-lens.md`. "Unknown" is
   a valid answer, and each one is also a line in `#questions`. It holds:
   1. The elevator summary: `#brief-user`, `#brief-problem`,
