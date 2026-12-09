@@ -179,7 +179,8 @@ export class OutreachSmsReviewService extends createPrismaBase(
     ]
     if (!outreach.date || audience.length === 0) return null
 
-    const others = await this.model.count({
+    const others = await this.model.findMany({
+      select: { date: true },
       where: {
         campaignId,
         id: { not: outreach.id },
@@ -196,7 +197,18 @@ export class OutreachSmsReviewService extends createPrismaBase(
         ],
       },
     })
-    return others >= FREQUENCY_OTHERS_THRESHOLD
+    const t = outreach.date.getTime()
+    const times = others
+      .flatMap(({ date }) => (date ? [date.getTime()] : []))
+      .sort((a, b) => a - b)
+    const crowded = times.some((lo, i) => {
+      const hi = times[i + FREQUENCY_OTHERS_THRESHOLD - 1]
+      return (
+        hi !== undefined &&
+        Math.max(t, hi) - Math.min(t, lo) <= FREQUENCY_WINDOW_MS
+      )
+    })
+    return crowded
       ? { rule: 'send_frequency', source: 'code', verdict: 'unsure' }
       : null
   }

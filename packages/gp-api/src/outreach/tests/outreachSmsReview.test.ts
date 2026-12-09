@@ -122,6 +122,26 @@ describe('OutreachSmsReviewService send frequency', () => {
     expect(result.verdict).toBe('pass')
   })
 
+  it('does not flag sends 6 days before and 6 days after, which never share a 7-day window', async () => {
+    await seed(-6)
+    await seed(6)
+    const current = await seed(0)
+
+    const result = await review(current, 'job')
+
+    expect(result.findings.map((f) => f.rule)).not.toContain('send_frequency')
+  })
+
+  it('flags three sends that fit inside 7 days when the review is the middle one', async () => {
+    await seed(-2)
+    await seed(4)
+    const current = await seed(0)
+
+    const result = await review(current, 'job')
+
+    expect(result.findings.map((f) => f.rule)).toContain('send_frequency')
+  })
+
   it('counts sends that share a voter file filter even on different lists', async () => {
     const filter = await service.prisma.voterFileFilter.create({
       data: { name: 'Likely voters', organizationSlug: 'campaign-4402' },
