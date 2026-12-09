@@ -1,43 +1,18 @@
-import { isChunkLoadError } from './isChunkLoadError'
-import {
-  reportClientError,
-  reportClientInterruption,
-} from './reportClientError'
+import { retryChunkLoadOnce } from './chunkLoadRecovery'
+import { reportClientError } from './reportClientError'
 
-const RETRY_WINDOW_MS = 60_000
-
+/**
+ * A route boundary's use of the shared chunk-load policy
+ * (`chunkLoadRecovery.ts`): retry a failed script chunk load once per page per
+ * tab, and report everything else, including the failure that follows a retry
+ * inside the window.
+ */
 export const recoverOrReportRouteError = (error: Error) => {
-  if (!isChunkLoadError(error)) {
+  const cancelRetry = retryChunkLoadOnce(error)
+  if (!cancelRetry) {
     reportClientError(error)
     return undefined
   }
 
-  const key = `chunk-reload:${window.location.pathname}`
-  try {
-    const lastReload = window.sessionStorage.getItem(key)
-    if (
-      lastReload !== null &&
-      Date.now() - Number(lastReload) < RETRY_WINDOW_MS
-    ) {
-      reportClientError(error)
-      return undefined
-    }
-  } catch {
-    reportClientError(error)
-    return undefined
-  }
-
-  reportClientInterruption('Retrying after a chunk failed to load')
-  // Faro sends what it has batched every 250ms. Reloading on the spot could
-  // tear the page down before the batch holding this log goes out.
-  const reload = setTimeout(() => {
-    try {
-      window.sessionStorage.setItem(key, String(Date.now()))
-    } catch {
-      reportClientError(error)
-      return
-    }
-    window.location.reload()
-  }, 500)
-  return () => clearTimeout(reload)
+  return cancelRetry
 }
