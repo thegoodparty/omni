@@ -77,6 +77,7 @@ import { OutreachSocialGenerationService } from './services/outreachSocialGenera
 import { OutreachPhoneBankingGenerationService } from './services/outreachPhoneBankingGeneration.service'
 import { OutreachDoorKnockingGenerationService } from './services/outreachDoorKnockingGeneration.service'
 import { OutreachSmsGenerationService } from './services/outreachSmsGeneration.service'
+import { OutreachSmsReviewService } from './services/outreachSmsReview.service'
 import { OutreachSmsRepliesService } from './services/outreachSmsReplies.service'
 import { OutreachPollResultsService } from './services/outreachPollResults.service'
 import { OutreachServeSmsCreateService } from './services/outreachServeSmsCreate.service'
@@ -241,6 +242,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachPhoneBankingGenerationService,
     OutreachDoorKnockingGenerationService,
     OutreachSmsGenerationService,
+    OutreachSmsReviewService,
     // The reply list behind the Serve results surface. Reads
     // poll_individual_message, the only table that stores inbound SMS text.
     OutreachSmsRepliesService,
