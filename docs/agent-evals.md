@@ -13,7 +13,7 @@
 
 ## Expected-result suites
 
-Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, judge, cases })` as the default. `run` defines the input and output types. `judge` takes that output and defines the judgment type. Cases must supply an `input` and `expected` that match those types; they do not influence inference.
+Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default when each case provides its own `check`. If every case needs the same judgment, use `{ run, judge, cases }` and give each case an `expected` value instead. `run` defines the input and output types. Each case runs three times and fails if any attempt fails.
 
 Use a deterministic `judge` when the output has a value you can check directly. Otherwise, call `ctx.judgeModel(schema, prompt)` for a structured judgment. The judge also receives `ctx.input`. Each case runs three times and every judgment must equal `expected`. Use `await ctx.annotate(message, type)` in `run` to show useful intermediate results in Vitest. Model judging adds prompt and judgment annotations.
 
@@ -30,32 +30,40 @@ export default defineExpectedResultEvalSuite('message_classifier', {
 
 See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. The automated SMS review's model half is the `sms_review` suite ([cases](../packages/gp-api/src/outreach/sms_review.cases.ts)); it needs `ANTHROPIC_API_KEY` and an `AI_MODELS` that names a catalog model, and its injection cases sit in the same file. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
 
-### Check a statement about text
+### Write checks in a case
 
-Use a normal assertion when an exact field or value is available. When the
-same behavior can be expressed in different words, `judgeStatement` checks one
-falsifiable sentence against one output. It returns `{ holds, reason }` and
-leaves pass or fail to Vitest:
+`check` gets the output of one attempt, Vitest's `expect`, and `expectThat`.
+Use `expect` for exact values. Use `await expectThat('…')` for a statement
+that must be true of the output. The runner supplies the output, so you don't
+pass it to `expectThat` or unpack a judgment.
 
 ```ts
-import { judgeStatement } from '@goodparty_org/judge'
+import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
 
-const { holds, reason } = await judgeStatement(
-  'The briefing gives a dollar amount for the permit fee.',
-  { on: briefingText },
-)
-expect(holds, reason).toBe(true)
+export default defineExpectedResultEvalSuite('meeting_briefing', {
+  run: runMeetingBriefing,
+  cases: [
+    {
+      id: 'fee-schedule',
+      input: feeScheduleMeeting,
+      check: async ({ output, expect, expectThat }) => {
+        expect(output.briefing_status).toBe('briefing_ready')
+        await expectThat('The briefing gives a dollar amount for the permit fee.')
+      },
+    },
+  ],
+})
 ```
 
-In an expected-result suite, use the same helper inside `judge` and return
-`holds`; set the case's `expected` to `true` or `false`. The suite still runs
-each case three times and checks that all three match. The helper makes a
-single model judgment per output with a 60-second deadline, no search, and no
-comparison against another build. It checks the supplied text, not whether the
-text is true in the world.
-Include a source excerpt in `on` when the statement requires agreement with
-that source. A provider error or invalid response fails the test; it does not
-return `false`. Set `JUDGE_MODEL` and that provider's credentials.
+In this example `runMeetingBriefing` is the suite's own adapter; the runner
+hands it `feeScheduleMeeting` on each attempt. Use either per-case `check`
+or a suite-wide `judge` with `expected` values, not both.
+
+A false statement fails the attempt and shows the judge's reason. A provider
+error or invalid response fails the attempt without a true/false judgment.
+`expectThat` checks the supplied output, not whether it is true in the world.
+It makes one model call with a 60-second deadline and no search. Only cases
+that call it need `JUDGE_MODEL` and that provider's credentials.
 
 ## Pairwise suites
 

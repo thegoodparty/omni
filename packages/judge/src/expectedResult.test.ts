@@ -11,6 +11,9 @@ import {
   type VitestGlobals,
 } from './expectedResult'
 import { createJudgeModel, type JudgeGenerateObjectFn } from './judgeModel'
+import { judgeStatement } from './judgeStatement'
+
+vi.mock('./judgeStatement', () => ({ judgeStatement: vi.fn() }))
 
 // Fake `describe`/`it`: they collect what the helper registers instead of
 // running anything, so a test drives one case's callback itself.
@@ -305,6 +308,96 @@ describe('registerSuite', () => {
     )
     const { context } = recordingContext()
     await expect(tests[0]!.run(context)).rejects.toThrow(/JUDGE_MODEL is not/)
+  })
+})
+
+describe('case checks', () => {
+  it('binds expectThat to each fresh output and fails if any of the three judgments is false', async () => {
+    const { globals, tests } = fakeVitest()
+    const { context } = recordingContext()
+    Object.assign(context, { expect })
+    const statement = 'The briefing names the permit fee.'
+    const judge = vi.mocked(judgeStatement)
+    judge.mockReset()
+    judge.mockResolvedValueOnce({ holds: true, reason: 'It names the fee.' })
+    judge.mockResolvedValueOnce({ holds: false, reason: 'The fee is missing.' })
+    judge.mockResolvedValueOnce({ holds: true, reason: 'It names the fee.' })
+    let attempt = 0
+
+    vi.stubGlobal('describe', globals.describe)
+    vi.stubGlobal('it', globals.it)
+    try {
+      defineExpectedResultEvalSuite('briefing', {
+        run: async (meetingDate: string) => ({
+          meetingDate,
+          attempt: ++attempt,
+        }),
+        cases: [
+          {
+            id: 'fee',
+            input: '2026-12-08',
+            check: async ({ output, expect, expectThat }) => {
+              expectTypeOf(output).toEqualTypeOf<{
+                meetingDate: string
+                attempt: number
+              }>()
+              expect(output.meetingDate).toBe('2026-12-08')
+              await expectThat(statement)
+            },
+          },
+        ],
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    expect(tests.map(({ id }) => id)).toEqual(['fee'])
+    await expect(tests[0]!.run(context)).rejects.toThrow(
+      'attempt 2: The briefing names the permit fee.\nThe fee is missing.',
+    )
+    expect(judge.mock.calls).toEqual(
+      [1, 2, 3].map((n) => [
+        statement,
+        {
+          on: JSON.stringify(
+            { meetingDate: '2026-12-08', attempt: n },
+            null,
+            2,
+          ),
+        },
+      ]),
+    )
+  })
+
+  it('runs a deterministic case check three times without using a model', async () => {
+    const { globals, tests } = fakeVitest()
+    const { context } = recordingContext()
+    Object.assign(context, { expect })
+    const judge = vi.mocked(judgeStatement)
+    judge.mockReset()
+    const run = vi.fn(async () => ({ claims: [] }))
+
+    vi.stubGlobal('describe', globals.describe)
+    vi.stubGlobal('it', globals.it)
+    try {
+      defineExpectedResultEvalSuite('no-meeting', {
+        run,
+        cases: [
+          {
+            id: 'no-claims',
+            input: null,
+            check: ({ output, expect }) =>
+              expect(output.claims).toHaveLength(0),
+          },
+        ],
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    await tests[0]!.run(context)
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(judge).not.toHaveBeenCalled()
   })
 })
 

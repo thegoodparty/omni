@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { SuiteAPI, TestAPI } from 'vitest'
+import type { SuiteAPI, TestAPI, TestContext } from 'vitest'
 import {
   excerpt,
   annotateWith,
@@ -8,6 +8,7 @@ import {
   summarizePrompt,
 } from './annotation'
 import { createJudgeModel, type JudgeModel } from './judgeModel'
+import { judgeStatement } from './judgeStatement'
 
 // An expected-result suite is a plain Vitest file. It grades a run against a
 // result a person already ruled correct, where a pairwise suite compares two
@@ -56,6 +57,32 @@ export type ExpectedResultEvalSuiteDefinition<Input, Output, Judgment> = {
   cases: ExpectedResultEvalCase<Input, Judgment>[]
 }
 
+export type ExpectedResultCheckContext<Output> = {
+  output: Output
+  expect: TestContext['expect']
+  expectThat: (statement: string) => Promise<void>
+}
+
+export type ExpectedResultCheckCase<Input, Output> = {
+  id: string
+  input: NoInfer<Input>
+  expected?: never
+  check: (
+    context: ExpectedResultCheckContext<NoInfer<Output>>,
+  ) => void | Promise<void>
+}
+
+type CheckedSuiteDefinition<Input, Output> = {
+  run: (input: Input, ctx: ExpectedResultRunContext) => Promise<Output>
+  judge?: never
+  cases: ExpectedResultCheckCase<Input, Output>[]
+}
+
+type CheckedSuite<Input, Output> = CheckedSuiteDefinition<Input, Output> & {
+  readonly isExpectedResultEvalSuite: true
+  name: string
+}
+
 export type VitestGlobals = { describe: SuiteAPI; it: TestAPI }
 
 export const vitestGlobals = (): VitestGlobals | undefined => {
@@ -79,6 +106,21 @@ export const annotateJudgeModel =
     return answer
   }
 
+const runOutput = async <Input, Output>(
+  run: (input: Input, ctx: ExpectedResultRunContext) => Promise<Output>,
+  theCase: { id: string; input: Input },
+  attempt: number,
+  annotate: Annotate,
+): Promise<Output> => {
+  await annotate(
+    `${theCase.id}, attempt ${attempt} of ${ATTEMPTS_PER_CASE}`,
+    'attempt',
+  )
+  const output = await run(theCase.input, { annotate })
+  await annotate(`run output: ${excerpt(renderValue(output))}`, 'run-output')
+  return output
+}
+
 const runAttempt = async <Input, Output, Judgment>(
   suite: ExpectedResultEvalSuite<Input, Output, Judgment>,
   theCase: ExpectedResultEvalCase<Input, Judgment>,
@@ -86,12 +128,7 @@ const runAttempt = async <Input, Output, Judgment>(
   model: JudgeModel,
   annotate: Annotate,
 ): Promise<Judgment> => {
-  await annotate(
-    `${theCase.id}, attempt ${attempt} of ${ATTEMPTS_PER_CASE}`,
-    'attempt',
-  )
-  const output = await suite.run(theCase.input, { annotate })
-  await annotate(`run output: ${excerpt(renderValue(output))}`, 'run-output')
+  const output = await runOutput(suite.run, theCase, attempt, annotate)
   const judgment = await suite.judge(output, {
     input: theCase.input,
     judgeModel: annotateJudgeModel(annotate, model),
@@ -135,10 +172,61 @@ export const registerSuite = <Input, Output, Judgment>(
   })
 }
 
-export const defineExpectedResultEvalSuite = <Input, Output, Judgment>(
+const registerCheckedSuite = <Input, Output>(
+  suite: CheckedSuite<Input, Output>,
+  vitest: VitestGlobals,
+) => {
+  vitest.describe(suite.name, () => {
+    for (const theCase of suite.cases) {
+      vitest.it.concurrent(theCase.id, async (context) => {
+        const annotate = annotateWith(context)
+        const failures: string[] = []
+        for (let attempt = 1; attempt <= ATTEMPTS_PER_CASE; attempt++) {
+          try {
+            const output = await runOutput(
+              suite.run,
+              theCase,
+              attempt,
+              annotate,
+            )
+            await theCase.check({
+              output,
+              expect: context.expect,
+              expectThat: async (statement) => {
+                const { holds, reason } = await judgeStatement(statement, {
+                  on: renderValue(output),
+                })
+                context.expect(holds, `${statement}\n${reason}`).toBe(true)
+              },
+            })
+          } catch (error) {
+            failures.push(
+              `attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+          }
+        }
+        if (failures.length) throw new Error(failures.join('\n'))
+      })
+    }
+  })
+}
+
+export function defineExpectedResultEvalSuite<Input, Output, Judgment>(
   name: string,
   definition: ExpectedResultEvalSuiteDefinition<Input, Output, Judgment>,
-): ExpectedResultEvalSuite<Input, Output, Judgment> => {
+): ExpectedResultEvalSuite<Input, Output, Judgment>
+export function defineExpectedResultEvalSuite<Input, Output>(
+  name: string,
+  definition: CheckedSuiteDefinition<Input, Output>,
+): CheckedSuite<Input, Output>
+export function defineExpectedResultEvalSuite<Input, Output, Judgment>(
+  name: string,
+  definition:
+    | ExpectedResultEvalSuiteDefinition<Input, Output, Judgment>
+    | CheckedSuiteDefinition<Input, Output>,
+):
+  | ExpectedResultEvalSuite<Input, Output, Judgment>
+  | CheckedSuite<Input, Output> {
   if (!name) throw new Error('An eval suite needs a name')
   if (definition.cases.length === 0) {
     throw new Error(`Suite '${name}' has no cases`)
@@ -151,12 +239,15 @@ export const defineExpectedResultEvalSuite = <Input, Output, Judgment>(
     }
     ids.add(theCase.id)
   }
-  const suite: ExpectedResultEvalSuite<Input, Output, Judgment> = {
+  const suite = {
     ...definition,
     name,
-    isExpectedResultEvalSuite: true,
+    isExpectedResultEvalSuite: true as const,
   }
   const vitest = vitestGlobals()
-  if (vitest) registerSuite(suite, vitest, createJudgeModel())
+  if (vitest) {
+    if (suite.judge === undefined) registerCheckedSuite(suite, vitest)
+    else registerSuite(suite, vitest, createJudgeModel())
+  }
   return suite
 }
