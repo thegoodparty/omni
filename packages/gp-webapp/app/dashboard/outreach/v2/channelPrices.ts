@@ -1,5 +1,4 @@
 import {
-  EMAIL_MIN_CHARGE_CENTS,
   PRICE_PER_EMAIL_TENTH_CENTS,
   PRICE_PER_TEXT,
 } from '@goodparty_org/contracts'
@@ -23,11 +22,10 @@ export const TILE_PRICES = {
 }
 
 // Tile prices in cents (Nov 23 board): the Serve hub always, the Win hub with
-// the per-campaign pricing flag on. The email tile also carries its minimum,
-// the Stripe floor, which the credit never lowers.
+// the per-campaign pricing flag on.
 export const CENTS_TILE_PRICES = {
   text: `${centsLabel(PRICE_PER_TEXT * 100)}/text`,
   robocall: `${centsLabel(robocallCost * 100)}/call`,
-  email: `${centsLabel(PRICE_PER_EMAIL_TENTH_CENTS / 10)} each, ${EMAIL_MIN_CHARGE_CENTS}¢ minimum`,
+  email: `${centsLabel(PRICE_PER_EMAIL_TENTH_CENTS / 10)}/email`,
   freeWithPro: 'Free with Pro',
 }

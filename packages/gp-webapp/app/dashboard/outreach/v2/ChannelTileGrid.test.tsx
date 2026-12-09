@@ -638,11 +638,11 @@ describe('ChannelTileGrid — header with per-campaign pricing', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('prices the email tile with its 50¢ minimum', () => {
+  it('prices the email tile in cents', () => {
     renderGrid({ onCreateEmail: vi.fn() })
 
     expect(screen.getByText('Email').closest('button')?.textContent).toContain(
-      '1\u00a2 each, 50\u00a2 minimum',
+      '1\u00a2/email',
     )
   })
 
@@ -697,7 +697,7 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     expect(subCopy('Robocall')).toContain('4.5¢/call')
     expect(subCopy('Phone banking')).toContain('Free with Pro')
     expect(subCopy('Door knocking')).toContain('Free with Pro')
-    expect(subCopy('Email')).toContain('1¢ each, 50¢ minimum')
+    expect(subCopy('Email')).toContain('1¢/email')
   })
 
   it('shows one grid with no lock for a Pro campaign', () => {

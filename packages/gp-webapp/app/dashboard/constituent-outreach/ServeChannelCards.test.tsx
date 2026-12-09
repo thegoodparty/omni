@@ -180,7 +180,7 @@ describe('ServeChannelCards prices', () => {
     expect(card('Social media')).toContain('Free')
     expect(card('SMS')).toContain('3.5¢/text')
     expect(card('Poll / Survey')).toContain('3.5¢/text')
-    expect(card('Email')).toContain('1¢ each, 50¢ minimum')
+    expect(card('Email')).toContain('1¢/email')
     expect(card('Phone banking')).toContain('Free')
     expect(card('Door knocking')).toContain('Free')
   })
