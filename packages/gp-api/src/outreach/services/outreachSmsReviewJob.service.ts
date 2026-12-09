@@ -84,7 +84,7 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       await this.jobs.send(
         'outreachSmsReview',
         { outreachId, messageHash, trigger },
-        { key: `${outreachId}:${messageHash}` },
+        { group: `outreachSmsReview:${outreachId}` },
       )
     } catch (err) {
       this.logger.error(

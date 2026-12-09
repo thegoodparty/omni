@@ -385,6 +385,23 @@ describe('outreachSmsReview job', () => {
       expect(await reviewsOf(row.id)).toHaveLength(0)
     })
 
+    it('saves no verdict when the model call fails, so a retry can still review the text', async () => {
+      const row = await seedOutreach()
+      jsonCompletion.mockRejectedValue(new Error('bedrock 503'))
+
+      const result = await service.app
+        .get(JobsService)
+        .send('outreachSmsReview', {
+          outreachId: row.id,
+          messageHash: hashSmsMessage(OLD_SCRIPT),
+          trigger: OutreachReviewTrigger.finalize,
+        })
+        .then(() => service.jobs.settle({ allowDeadLetters: true }))
+
+      expect(await reviewsOf(row.id)).toHaveLength(0)
+      expect(result.deadLetters).toHaveLength(1)
+    })
+
     it('dead-letters when the review cannot be saved, instead of dropping it', async () => {
       const row = await seedOutreach()
       vi.spyOn(
