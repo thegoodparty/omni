@@ -346,4 +346,26 @@ describe('SmsFlow compose-time review', () => {
     expect(await screen.findByText(SCHEDULE_TITLE)).toBeVisible()
     expect(reviewCalls).toHaveLength(0)
   })
+
+  it.each([
+    [true, 24],
+    [false, 48],
+  ])(
+    'tells the Win candidate the lead-time floor when the flag is %s',
+    async (enabled, hours) => {
+      autoApproveFlag.enabled = enabled
+      mockReview({ verdict: 'pass', findings: [] })
+      await reachCompose()
+
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      expect(await screen.findByText(SCHEDULE_TITLE)).toBeVisible()
+      expect(
+        screen.getAllByText(new RegExp(`${hours} hours`)).length,
+      ).toBeGreaterThan(0)
+      expect(
+        screen.queryByText(new RegExp(`${hours === 24 ? 48 : 24} hours`)),
+      ).not.toBeInTheDocument()
+    },
+  )
 })
