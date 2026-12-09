@@ -54,6 +54,12 @@ needs and no code computes it, use a plausible value, keep every date after
 that today, and add "add <what> to fixtures.md" under Decisions needed.
 "Gap:" is for components only.
 
+One story runs end to end: pick one fixture case (one issue, one survey, one
+message) and keep it on every screen, result, text, email and record of
+every option. Every date and state agrees across screens on that one today:
+a survey open on one screen is open on all of them, and a count that goes
+up between steps goes up by what the flow did.
+
 ## Process
 
 Work in a scratch folder outside any repo, `<work>/`, and keep the page in
@@ -178,8 +184,10 @@ copying them.
    screen, section and state on the page answers a clause of the ticket or
    the direction, or is a screen the flow passes through to get there.
    Anything more you think the feature needs (another section, a step after
-   the flow, a settings change, a new notice) goes under "Decisions needed"
-   as a question, not onto the page.
+   the flow, a settings change, a new notice) stays off the page and out of
+   Decisions needed: one line each in `#brief-not-solved`, under "Not
+   drawn". Decisions needed holds only real open questions, the ones the
+   design can't settle without a person.
 6. **Build the page.** Copy `assets/page-template.html` to
    `<work>/page/src.html` and fill in the three options' text, and copy
    `assets/flow-template.tsx` to `<work>/flow/option-a.tsx` (b, c) and draw
@@ -345,13 +353,17 @@ rounds step 4), with no six-state cap. These parts of this workflow do not apply
 
 ## Revision rounds
 
-When people comment after the first publish:
+When people comment after the first publish. A round never stops to ask:
+it applies every comment, rebuilds, republishes and replies. A comment that
+only a person can settle gets its reply and a line under Decisions needed,
+and the round goes on.
 
 1. Once a direction is picked, drop the other options. Keep only the chosen one,
    and mark it on the page (`<main class="page" data-picked="a">`) so `check.py`
    checks one option.
 2. Read every open comment, wherever it was left (Comments, below). Act on
-   each, and reply and resolve where the place allows it.
+   each, and reply where the place allows it. Never resolve a thread: the
+   person who left it resolves it after reading the reply.
 3. Ambiguity: apply a comment's fix everywhere the same pattern appears and say so
    in the reply, or ask. Never take the narrowest reading.
 4. Rebuild the appendix to cover every state the build will need, and add the
@@ -364,8 +376,12 @@ When people comment after the first publish:
    `check.py` fails on a stale build shape, so it can't be published. A
    revision that skips them drifts. Say in
    the post-back that they ran.
-6. Post which screens are today's and which are new, and ping the Slack thread.
-7. When the direction is approved, write it to the card as §5 of `../SKILL.md`
+6. Hand back in one short line: what changed and the link. No Slack ping and
+   no full hand-back per round; those are for the first publish and the
+   approved design.
+7. When a decision under Decisions needed is answered, move it in the same
+   publish to Settled (`#settled`): the answer, who decided and the date.
+8. When the direction is approved, write it to the card as §5 of `../SKILL.md`
    says.
 
 ### Comments
@@ -376,7 +392,7 @@ the comments".
 
 - **The card.** `clickup_get_task_comments` on the ticket, with
   `clickup_get_threaded_comments` for replies. Answer in the same thread.
-- **The prototype and the canvas.** On Vercel, read, reply and resolve with
+- **The prototype and the canvas.** On Vercel, read and reply with
   the `artifacts` skill's "Read and answer comments"; the canvas's comments
   are on `canvas.html`, and the frame id says which screen. Published as a
   Claude artifact, or with a Claude Design canvas: `reference/publish-fallbacks.md`,

@@ -180,7 +180,11 @@ const browser = await launch(chromium)
 // The same console error on every load is one problem, not one per shot.
 const consoleSeen = new Set()
 const open = async (width, height, query) => {
-  const ctx = await browser.newContext({ viewport: { width, height } })
+  // At 2x, so the canvas and the attachments stay sharp on a retina screen.
+  const ctx = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: 2,
+  })
   const page = await ctx.newPage()
   page.on('pageerror', (e) =>
     found.push(`page error at ${query || 'page'} ${width}: ${e.message}`),
@@ -907,6 +911,7 @@ if (!only) {
     const head = readFileSync(src).subarray(16, 24)
     const w = head.readUInt32BE(0)
     const h = head.readUInt32BE(4)
+    // The shot is at 2x (open() above); the canvas lays it out at its CSS size.
     await cpage.setViewportSize({ width: w, height: h })
     await cpage.goto(pathToFileURL(src).href)
     const img = await cpage.$('img')
@@ -915,9 +920,9 @@ if (!only) {
     await img.screenshot({
       path: path.join(out, file),
       type: 'jpeg',
-      quality: 70,
+      quality: 85,
     })
-    return { file, w, h }
+    return { file, w: Math.round(w / 2), h: Math.round(h / 2) }
   }
   const full = (name) =>
     existsSync(path.join(out, `${name}-full.png`))

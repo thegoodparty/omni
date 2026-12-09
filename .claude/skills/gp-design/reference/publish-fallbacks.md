@@ -50,7 +50,7 @@ gives the one link to the prototype, which holds the rest.
 
 On a Claude artifact, a comment sent to Claude (Send to Claude or @claude)
 reaches the session at once; plain ones are read with `ArtifactComments`.
-Reply on and resolve the ones sent to Claude; report the plain ones in chat,
+Reply on the ones sent to Claude, and leave resolving to the person; report the plain ones in chat,
 since only sent ones take a reply. A Claude Design canvas, when one was made,
 works the same way. Read them every round, with the card's, as "Comments" in
 `reference/options-workflow.md` says.

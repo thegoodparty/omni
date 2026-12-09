@@ -451,8 +451,10 @@ text in What changes from today ("Every option must have").
   that implies one beyond A, B, C.
 - The design comes first, at the top of the page: three sections,
   `#option-a`, `#option-b`, `#option-c` (one on a one-design page). How we
-  read the task (`#brief`) follows. Nothing else: no ways-in boards, no flow
-  diagrams, no questions page. How we read the task is short, one or two
+  read the task (`#brief`) follows. When the person asks for more (numbered
+  sections in flow order, what the user saw last), add them between the
+  design and `#brief`, in flow order. Nothing they didn't ask for: no ways-in
+  boards, no flow diagrams, no questions page. How we read the task is short, one or two
   sentences each, and answers the questions in `review-lens.md`. "Unknown" is
   a valid answer, and each one is also a line in `#questions`. It holds:
   1. The elevator summary: `#brief-user`, `#brief-problem`,
@@ -466,12 +468,14 @@ text in What changes from today ("Every option must have").
      nothing does.
   4. `#feedback-ask`: one to three specific asks.
   5. `#questions`: every question for a person, from steps 1 to 4 and step 9
-     of `options-workflow.md`, in two lists: "Decisions needed", open, and
-     "Rulebook vs code (copied, no action)", collapsed. "None" when a list is
-     empty.
+     of `options-workflow.md`, in three lists: "Decisions needed", open
+     questions only; "Settled" (`#settled`), each answered one with the
+     decider and the date; and "Rulebook vs code (copied, no action)". The
+     last two are collapsed. "None" when a list is empty.
   6. `#brief-sources`: what this reading rests on, the ticket, notes, docs and
      code paths read.
-  7. `#brief-not-solved`: what the design leaves out of the task and why, or
+  7. `#brief-not-solved`: what the design leaves out of the task and why,
+     then "Not drawn": ideas beyond the task, one line each, or
      "None".
 
   "Decisions needed" stays open; the rest of How we read the task, `#reach`,
