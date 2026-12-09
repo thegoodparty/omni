@@ -508,7 +508,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
 
     // Only this office's saved text is linked. The purchase deletes it once
     // the send is paid for, so an abandoned checkout keeps it.
-    const sourceDraft =
+    const named =
       input.sourceDraftOutreachId === undefined
         ? null
         : await this.model.findFirst({
@@ -517,10 +517,15 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               organizationSlug,
               campaignId: null,
               outreachType: OutreachType.text,
-              status: OutreachStatus.draft,
             },
-            select: { id: true, proposalKey: true },
+            select: {
+              id: true,
+              status: true,
+              proposalKey: true,
+              cardProposalKey: true,
+            },
           })
+    const sourceDraft = named?.status === OutreachStatus.draft ? named : null
     // A second tab can still name a draft another send has replaced or been
     // paid from (and deleted). It keeps the link and the card those sends
     // hold, so the duplicate guards see it.
@@ -540,13 +545,23 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               priorityCheckSide: true,
             },
           })
+    // A draft gone with nothing naming it was deleted, or paid and its card
+    // moved on; a send from it could not be tied to its card.
+    if (
+      input.sourceDraftOutreachId !== undefined &&
+      !named &&
+      siblings.length === 0
+    ) {
+      throw new ConflictException('This draft is gone. Start the text again.')
+    }
     const cardSibling = siblings.find((row) => row.cardProposalKey !== null)
     const lineage = {
       sourceDraftOutreachId:
         sourceDraft?.id ??
         (siblings.length > 0 ? (input.sourceDraftOutreachId ?? null) : null),
       cardProposalKey:
-        sourceDraft?.proposalKey ??
+        named?.cardProposalKey ??
+        named?.proposalKey ??
         cardSibling?.cardProposalKey ??
         link.proposalKey ??
         null,

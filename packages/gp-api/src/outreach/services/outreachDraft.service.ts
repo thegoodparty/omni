@@ -31,6 +31,7 @@ import { RobocallComplianceResultService } from './robocallComplianceResult.serv
 import { requireBoundPassingCompliance } from '../util/robocallComplianceGate.util'
 import {
   proposalHolderRefusal,
+  UNBOOKED_STATUSES,
   UNSENT_PROPOSAL_STATUSES,
 } from '../util/createUnderProposalKey.util'
 import { resolveProposalLink } from '@/priorities/util/proposalLink.util'
@@ -415,10 +416,19 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           organizationSlug: true,
           cardProposalKey: true,
           proposalKey: true,
+          status: true,
         },
       })
       const key = paid.cardProposalKey
-      if (key === null || paid.proposalKey === key) return
+      // A redelivery can reach a send that has since failed or been
+      // canceled; it must not take the card back from the work after it.
+      if (
+        key === null ||
+        paid.proposalKey === key ||
+        UNBOOKED_STATUSES.some((status) => status === paid.status)
+      ) {
+        return
+      }
       const holder = await tx.outreach.findUnique({
         where: { proposalKey: key },
         select: { id: true, organizationSlug: true, status: true },

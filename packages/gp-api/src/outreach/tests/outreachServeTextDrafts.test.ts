@@ -358,7 +358,7 @@ describe('Serve text drafts', () => {
     ).toBeNull()
   })
 
-  it("links no other office's draft", async () => {
+  it("refuses another office's draft", async () => {
     const other = `eo-other-${Date.now()}`
     await service.prisma.organization.create({
       data: { slug: other, ownerId: service.user.id },
@@ -374,13 +374,8 @@ describe('Serve text drafts', () => {
     })
 
     const send = await createSend({ sourceDraftOutreachId: foreign.id })
-    await pay(send.data.outreachId)
 
-    expect(
-      await service.prisma.outreach.findUniqueOrThrow({
-        where: { id: send.data.outreachId },
-      }),
-    ).toMatchObject({ sourceDraftOutreachId: null })
+    expect(send.status).toBe(HttpStatus.CONFLICT)
     expect(
       await service.prisma.outreach.findUnique({ where: { id: foreign.id } }),
     ).not.toBeNull()

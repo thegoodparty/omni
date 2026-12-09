@@ -253,6 +253,46 @@ describe('a Win text carrying a proposal key', () => {
       expect(await finalize(saved.id)).toBe('duplicate_refused')
     })
 
+    it('refuses a send from a tab on the card draft after it was converted and paid', async () => {
+      const saved = await saveCardDraft()
+      await submitDraft({ draftOutreachId: saved.id })
+      await service.prisma.outreach.update({
+        where: { id: saved.id },
+        data: { status: OutreachStatus.pending },
+      })
+
+      const stale = await submitDraft({ sourceDraftOutreachId: saved.id })
+
+      expect(stale.status).toBe(HttpStatus.CONFLICT)
+    })
+
+    it('refuses a send from a draft that is gone with nothing naming it', async () => {
+      const saved = await saveCardDraft()
+      await service.prisma.outreach.delete({ where: { id: saved.id } })
+
+      const stale = await submitDraft({ sourceDraftOutreachId: saved.id })
+
+      expect(stale.status).toBe(HttpStatus.CONFLICT)
+    })
+
+    it('leaves the card with the work after a send that later failed', async () => {
+      const saved = await saveCardDraft()
+      const send = await submitDraft({ sourceDraftOutreachId: saved.id })
+      const sendId = (send.data as { id: number }).id
+      await finalize(sendId)
+      await service.prisma.outreach.update({
+        where: { id: sendId },
+        data: { status: OutreachStatus.failed, proposalKey: null },
+      })
+      const again = await saveCardDraft()
+
+      await service.app.get(OutreachDraftService).takeCardKey(sendId)
+
+      expect(
+        await service.prisma.outreach.findUnique({ where: { id: again.id } }),
+      ).toMatchObject({ proposalKey: PROPOSAL_KEY })
+    })
+
     describe('paid at once', () => {
       // The trigger holds each claim's write open, so the second payment
       // reaches its sibling check while the first is uncommitted. Without

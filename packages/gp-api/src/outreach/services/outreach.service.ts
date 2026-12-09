@@ -500,8 +500,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       }
 
       // Only a draft of this campaign's own is linked: any other id would
-      // let this send delete a row it was never built from.
-      const sourceDraft =
+      // let this send delete a row it was never built from. A draft
+      // converted in place still names its card.
+      const named =
         createOutreachDto.sourceDraftOutreachId === undefined
           ? null
           : await this.model.findFirst({
@@ -509,10 +510,15 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
                 id: createOutreachDto.sourceDraftOutreachId,
                 campaignId: campaign.id,
                 outreachType: OutreachType.p2p,
-                status: OutreachStatus.draft,
               },
-              select: { id: true, proposalKey: true },
+              select: {
+                id: true,
+                status: true,
+                proposalKey: true,
+                cardProposalKey: true,
+              },
             })
+      const sourceDraft = named?.status === OutreachStatus.draft ? named : null
       // A second tab can still name a draft another send has replaced or
       // been booked from (and deleted). It keeps that draft's link and card,
       // which the sends built from it hold, so the duplicate guards see it.
@@ -526,6 +532,15 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
               },
               select: { cardProposalKey: true },
             })
+      // A draft gone with nothing naming it was deleted, or paid and its
+      // card moved on; a send from it could not be tied to its card.
+      if (
+        createOutreachDto.sourceDraftOutreachId !== undefined &&
+        !named &&
+        siblings.length === 0
+      ) {
+        throw new ConflictException('This draft is gone. Start the text again.')
+      }
       const lineage = {
         sourceDraftOutreachId:
           sourceDraft?.id ??
@@ -533,7 +548,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             ? (createOutreachDto.sourceDraftOutreachId ?? null)
             : null),
         cardProposalKey:
-          sourceDraft?.proposalKey ??
+          named?.cardProposalKey ??
+          named?.proposalKey ??
           siblings.find(({ cardProposalKey }) => cardProposalKey !== null)
             ?.cardProposalKey ??
           null,
