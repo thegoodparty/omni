@@ -30,6 +30,32 @@ export default defineExpectedResultEvalSuite('message_classifier', {
 
 See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. The automated SMS review's model half is the `sms_review` suite ([cases](../packages/gp-api/src/outreach/sms_review.cases.ts)); it needs `ANTHROPIC_API_KEY` and an `AI_MODELS` that names a catalog model, and its injection cases sit in the same file. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
 
+### Check a statement about text
+
+Use a normal assertion when an exact field or value is available. When the
+same behavior can be expressed in different words, `judgeStatement` checks one
+falsifiable sentence against one output. It returns `{ holds, reason }` and
+leaves pass or fail to Vitest:
+
+```ts
+import { judgeStatement } from '@goodparty_org/judge'
+
+const { holds, reason } = await judgeStatement(
+  'The briefing gives a dollar amount for the permit fee.',
+  { on: briefingText },
+)
+expect(holds, reason).toBe(true)
+```
+
+In an expected-result suite, use the same helper inside `judge` and return
+`holds`; set the case's `expected` to `true` or `false`. The suite still runs
+each case three times and checks that all three match. The helper makes a
+single model judgment per output, with no search or comparison against another
+build. It checks the supplied text, not whether the text is true in the world.
+Include a source excerpt in `on` when the statement requires agreement with
+that source. A provider error or invalid response fails the test; it does not
+return `false`. Set `JUDGE_MODEL` and that provider's credentials.
+
 ## Pairwise suites
 
 Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. A Win suite that writes campaign details should name the race its profile binds (by default Cheyenne City Council - Ward 1, WY): `query_constituent_data` states that district's scope every turn, so a record naming another place shows the agent two races (see `campaign_assistant`). Each attempt on each side gets a fresh test user and org. Leave `profile` empty unless a case reads the candidate's name: the name is also the campaign slug, and gp-api gives up after 100 suffixes on a shared dev database, so a suite that reuses one name fails every run at test-user `POST /v1/campaigns` once that namespace fills. A case supplies an `id`, `input`, optional async `setup(ctx)`, and optional `grading`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`.
