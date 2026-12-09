@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import type { SmsReviewFinding } from '@goodparty_org/contracts'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { EmailService } from '@/email/email.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
+import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   WIN_SMS_AUTO_APPROVE_FLAG,
@@ -18,6 +20,9 @@ import {
   OutreachType,
 } from '../../generated/prisma'
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
+import { reviewFlaggedEmailBody } from '../util/reviewFlaggedEmail.util'
+import { formatScheduledSend } from '../util/scheduledSendLabel.util'
+import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachReviewService } from './outreachReview.service'
 import {
   OutreachSmsReviewService,
@@ -48,6 +53,8 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     private readonly smsReview: OutreachSmsReviewService,
     private readonly reviews: OutreachReviewService,
     private readonly analytics: AnalyticsService,
+    private readonly notifications: OutreachNotificationService,
+    private readonly emailService: EmailService,
   ) {
     super()
   }
@@ -192,6 +199,73 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       this.logger.error(
         { err, outreachId: saved.outreachId, reviewId: saved.id },
         'SMS review completed event failed',
+      )
+    }
+    if (!saved.shadow && saved.verdict !== 'pass') {
+      await this.notifyFlagged(saved, review)
+    }
+  }
+
+  private findForNotice(outreachId: number) {
+    return this.model.findUnique({
+      where: { id: outreachId },
+      include: { voterFileFilter: true, campaign: { include: { user: true } } },
+    })
+  }
+
+  // Runs once per live review row: the row is written once per text version
+  // and a retry sees it and exits before reaching here. Each channel is
+  // best-effort so one failing never costs the others.
+  private async notifyFlagged(
+    saved: OutreachReview,
+    review: SmsReviewOutput,
+  ): Promise<void> {
+    let outreach: Awaited<ReturnType<typeof this.findForNotice>> = null
+    try {
+      outreach = await this.findForNotice(saved.outreachId)
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: saved.outreachId, reviewId: saved.id },
+        'Flagged text notice lookup failed; no notice sent',
+      )
+      return
+    }
+    const campaign = outreach?.campaign
+    const user = campaign?.user
+    if (!outreach || !campaign || !user) return
+    const reviewParams = {
+      verdict: review.verdict,
+      findings: review.findings,
+    }
+
+    await this.notifications.notifyFlagged({
+      user,
+      campaign,
+      outreach,
+      review: reviewParams,
+    })
+
+    try {
+      await this.emailService.sendEmail({
+        to: user.email,
+        subject: 'Your text needs a few changes',
+        message: reviewFlaggedEmailBody(
+          user,
+          formatScheduledSend({
+            date: outreach.date,
+            scheduledLocalDate: outreach.scheduledLocalDate,
+            scheduledLocalTime: outreach.scheduledLocalTime,
+            timeZone: resolveSendWindowTimeZone(
+              outreach.didState ?? campaign.details?.state,
+            ),
+          }),
+          review.findings,
+        ),
+      })
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: outreach.id, reviewId: saved.id },
+        'Flagged text candidate email failed',
       )
     }
   }

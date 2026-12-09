@@ -10,12 +10,14 @@ import {
   type ProposalOutreachLink,
 } from '@/priorities/util/proposalLink.util'
 import {
+  CandidateOutreachReview,
   DoorKnockingOutreachDetail,
   OutreachDetail,
   OutreachDraftStateSchema,
   PhoneBankingOutreachDetail,
   ProposalLink,
   ServeSocialSaveRequest,
+  SmsReviewFindingSchema,
   SocialSaveRequest,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -34,6 +36,8 @@ import {
   SupportAnswer,
 } from '../../generated/prisma'
 import { SOCIAL_PLATFORM_KIND } from '../util/socialAssets.util'
+import { OutreachReviewService } from './outreachReview.service'
+import { hashSmsMessage } from './outreachSmsReviewJob.service'
 
 type OutreachWithSocial = Prisma.OutreachGetPayload<{
   include: { social: { include: { assets: true } }; robocall: true }
@@ -63,6 +67,7 @@ const toOutreachDetail = (
   outreach: OutreachWithSocial,
   phoneBanking?: PhoneBankingOutreachDetail,
   doorKnocking?: DoorKnockingOutreachDetail,
+  review?: CandidateOutreachReview,
 ): OutreachDetail => ({
   ...outreach,
   draftState: OutreachDraftStateSchema.safeParse(outreach.draftState).data,
@@ -86,6 +91,7 @@ const toOutreachDetail = (
     outreach.outreachType === OutreachType.p2p
       ? outreach.approvedAt !== null || outreach.canvassRequestedAt !== null
       : undefined,
+  review,
   // The two fields a resume cannot re-derive plus the priced landline count
   // (the history's People figure) and the settlement state the E2E spec reads
   // to confirm the capture job ran.
@@ -107,6 +113,7 @@ export class OutreachSocialService extends createPrismaBase(
     private readonly doorKnockingCounts: DoorKnockingTurfCountsService,
     private readonly analytics: AnalyticsService,
     private readonly priorityStatus: PriorityStatusService,
+    private readonly reviews: OutreachReviewService,
   ) {
     super()
   }
@@ -317,7 +324,30 @@ export class OutreachSocialService extends createPrismaBase(
             outreach,
           )
         : undefined
-    return toOutreachDetail(outreach, phoneBanking, doorKnocking)
+    const review =
+      outreach.outreachType === OutreachType.p2p
+        ? await this.candidateReview(outreach)
+        : undefined
+    return toOutreachDetail(outreach, phoneBanking, doorKnocking, review)
+  }
+
+  // What the candidate may be told about a held text. Shadow reviews and
+  // approved rows read as null, so a flag-off candidate sees nothing and the
+  // approval stamps stay out of the drawer.
+  private async candidateReview(
+    outreach: OutreachWithSocial,
+  ): Promise<CandidateOutreachReview> {
+    if (outreach.approvedAt !== null) return null
+    const latest = await this.reviews.latestFor(outreach.id)
+    if (!latest || latest.shadow || latest.verdict === 'pass') return null
+    // An edit lands before its re-review does; the old reason is not about
+    // the text the candidate is looking at.
+    const message = outreach.message ?? outreach.script
+    if (!message || latest.messageHash !== hashSmsMessage(message)) return null
+    return {
+      verdict: latest.verdict,
+      findings: SmsReviewFindingSchema.array().parse(latest.findings),
+    }
   }
 
   // Keyed on the TURF, which the envelope names directly. It used to be

@@ -325,4 +325,54 @@ describe('OutreachDetailsDrawer — edit message', () => {
       expect.anything(),
     )
   })
+
+  it('shows why a held text was flagged, above Edit message', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...detail,
+        isLockedForEdit: false,
+        review: {
+          verdict: 'fail',
+          findings: [
+            { rule: 'opt_out_line', source: 'code', verdict: 'fail' },
+            {
+              rule: 'voice_and_voting_claims',
+              source: 'ai',
+              verdict: 'fail',
+              note: 'It says voting is closed.',
+            },
+            { rule: 'engagement_prompt', source: 'ai', verdict: 'unsure' },
+          ],
+        },
+      },
+    })
+    render(<OutreachDetailsDrawer row={row} onOpenChange={vi.fn()} />)
+    expect(
+      await screen.findByText(
+        'Add a line telling people to reply STOP to opt out.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Some claims about voting or the voter may not/),
+    ).toHaveTextContent('It says voting is closed.')
+    expect(
+      screen.queryByText('A question can help voters reply to your message.'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Edit message' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no flag notice when the review is null', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...detail, isLockedForEdit: false, review: null },
+    })
+    render(<OutreachDetailsDrawer row={row} onOpenChange={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Edit message' })
+    expect(
+      screen.queryByText('Fix this before it can go out'),
+    ).not.toBeInTheDocument()
+  })
 })

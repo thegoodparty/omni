@@ -24,6 +24,7 @@ import { DoorKnockingOutreachDetailSchema } from '../doorKnocking/DoorKnockingTu
 import { OutreachRobocallDetailSchema } from './RobocallPurchase.schema'
 import { DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH } from './DoorKnockingTalkingPoints.schema'
 import { BROADCAST_OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
+import { CandidateOutreachReviewSchema } from './SmsReview.schema'
 
 // Social shares the canonical outreach vocabulary (OutreachPurpose.schema.ts),
 // less the purpose that asks a question, plus its own extra `issue_update`.
@@ -386,5 +387,9 @@ export const OutreachDetailSchema = z.object({
   // A p2p text staff have approved or booked: the candidate can no longer
   // edit it. Absent on every other channel.
   isLockedForEdit: z.boolean().optional(),
+  // A p2p text the automated review held and staff have not approved yet:
+  // null once it is approved or when the review passed. Absent on every
+  // other channel.
+  review: CandidateOutreachReviewSchema.optional(),
 })
 export type OutreachDetail = z.infer<typeof OutreachDetailSchema>
