@@ -10,8 +10,11 @@ existing stack with the v7 schema before applying changes. Infrastructure
 previews refresh dev to surface migration differences without applying them.
 CI previews prod against its saved state: the PR role cannot refresh several
 prod resources. The trusted prod deploy still refreshes before applying.
-Review both plans for unexpected replacement or deletion before merging a
-provider upgrade.
+Before merging a provider upgrade, run `npm run infra -w packages/gp-api --
+diff dev` and `npm run infra -w packages/gp-api -- diff prod` outside CI, with
+credentials that can refresh each stack and `IMAGE_URI` set to that stack's
+serving image. Record the results on the PR. Do not merge if either plan has
+an unexplained replacement or deletion.
 
 ## Key files
 
