@@ -682,6 +682,18 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     ).catch(translate('Failed to set the email in Clerk'))
   }
 
+  // The id currently tracked for the user's open Pro checkout, re-read from
+  // the row rather than from a user object fetched earlier in the request: a
+  // caller that lost the compare-and-swap has to tell a rival checkout from
+  // its own cleanup, and only the stored value says which.
+  async getCheckoutSessionId(userId: number): Promise<string | null> {
+    const user = await this.model.findUnique({
+      where: { id: userId },
+      select: { metaData: true },
+    })
+    return user?.metaData?.checkoutSessionId ?? null
+  }
+
   // Atomic compare-and-swap on the single tracked checkout session id: the
   // write only lands when the stored id still matches what the caller read,
   // so concurrent checkout creations and expiry webhooks can't clobber each
