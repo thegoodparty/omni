@@ -768,10 +768,12 @@ export interface OffLadderText {
   selector: string
 }
 
-// Every size of text on the screen that is not on the ladder. Two things are
-// sized from their neighbor and left out: the small "th" and "pm" that hang
-// off a date word (.sfx, .ap), and the name handwritten on the briefing
-// folder, which is scaled to fit its tag.
+// Every size of text on the screen that is not on the ladder. Three things
+// are sized from what is around them and left out: the small "th" and "pm"
+// that hang off a date word (.sfx, .ap), the name handwritten on the
+// briefing folder, which is scaled to fit its tag, and the You won number
+// once it has been shrunk to leave room in its card (it carries its own
+// font size then; at the design's size it is still checked).
 export const offLadderText = (
   page: Page,
   width: keyof typeof LADDER,
@@ -785,7 +787,13 @@ export const offLadderText = (
       const text = (node.textContent ?? '').trim()
       const element = node.parentElement
       if (!text || !element) continue
-      if (element.closest('.sfx, .ap, .sticker, .maplibregl-map')) continue
+      if (
+        element.closest(
+          '.sfx, .ap, .sticker, .maplibregl-map, .bignum[style*="font-size"]',
+        )
+      ) {
+        continue
+      }
       const style = getComputedStyle(element)
       const box = element.getBoundingClientRect()
       if (
