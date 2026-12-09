@@ -1,6 +1,5 @@
 import * as aws from '@pulumi/aws'
 import type * as pulumi from '@pulumi/pulumi'
-import { electionDbPhysical } from './election-db'
 
 const POSTGRES_PORT = 5432
 
@@ -25,8 +24,6 @@ const electionDbIngress = { dev: true, prod: false }
 export const dataPlatformJobsSettings = (environment: 'dev' | 'prod') => ({
   clusterName: `data-platform-jobs-${environment}`,
   securityGroupName: `data-platform-jobs-${environment}`,
-  // The election cluster's own group, so the two cannot drift apart.
-  electionDbSecurityGroupId: electionDbPhysical[environment].securityGroup,
   electionDbIngress: electionDbIngress[environment],
 })
 
