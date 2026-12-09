@@ -9,6 +9,7 @@ import { createDatabricksReplication } from './components/databricks-replication
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
+import { createLokiExportBucket } from './components/loki-export-bucket'
 import { createMeetingPipelineBucket } from './components/meeting-pipeline-bucket'
 import {
   createPreviewSharedAlb,
@@ -78,6 +79,9 @@ export = async () => {
     // creates it (same single-owner pattern as the preview shared cluster
     // on the dev stack).
     createSitemapsBucket()
+    // Grafana's log archiver writes here. One bucket for the prod cell, so
+    // only the prod stack creates it; dev and preview share nothing with it.
+    createLokiExportBucket()
   }
 
   const secretName = select({
