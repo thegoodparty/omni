@@ -428,7 +428,7 @@ describe('AgentsService', () => {
     }
   })
 
-  it('reports a people tool message write failure without its payload', async () => {
+  it('logs a people tool message write failure without its payload', async () => {
     const payload = 'SYNTHETIC_ROW_IN_DB_ERROR'
     const name = 'query_people_data'
     AGENTS.privatePeopleWriteTest = {
@@ -441,6 +441,7 @@ describe('AgentsService', () => {
         },
       },
     }
+    const logged = vi.spyOn(service.app.get(AgentsService).logger, 'error')
     const write = vi
       .spyOn(service.prisma.agentMessage, 'createMany')
       .mockRejectedValue(
@@ -466,7 +467,23 @@ describe('AgentsService', () => {
           where: { id: runId },
         }),
       ).toMatchObject({ status: AgentRunStatus.failed, error })
+      // What the refused step was, never what it held: without these fields the
+      // dead letter names no cause at all (ENG-11839).
+      expect(logged).toHaveBeenCalledWith(
+        {
+          runId,
+          agent: 'privatePeopleWriteTest',
+          stepIndex: 1,
+          rows: 2,
+          bytes: expect.any(Number),
+          errName: 'PrismaClientKnownRequestError',
+          errCode: 'P2000',
+        },
+        'agent message write failed',
+      )
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(payload)
     } finally {
+      logged.mockRestore()
       write.mockRestore()
       delete AGENTS.privatePeopleWriteTest
     }
