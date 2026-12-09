@@ -11,6 +11,10 @@ import {
 import { subMinutes } from 'date-fns'
 import { PeerlyBillingException } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
+import {
+  PeerlyApiException,
+  PeerlyBrandProbeException,
+} from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import {
   AgentRunStatus,
@@ -3231,9 +3235,12 @@ describe('CampaignTcrComplianceService - PIN submission', () => {
         'token',
       )
       expect(result).toEqual({ brand: 'ok' })
+      // The PIN-entry route passes no background flag: the candidate is waiting,
+      // so its Peerly failures stay at error level.
       expect(mockPeerly.submitCampaignVerifyTokenToBrand).toHaveBeenCalledWith(
         tcrCompliance,
         'token',
+        undefined,
       )
     })
   })
@@ -3652,6 +3659,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     retrieveCampaignVerifyStatus: ReturnType<typeof vi.fn>
     createCampaignVerifyToken: ReturnType<typeof vi.fn>
     submitCampaignVerifyTokenToBrand: ReturnType<typeof vi.fn>
+    reportBackgroundReadPassFailures: ReturnType<typeof vi.fn>
   }
   let mockCampaigns: { findUnique: ReturnType<typeof vi.fn> }
   let mockModel: {
@@ -3705,6 +3713,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
       submitCampaignVerifyTokenToBrand: vi
         .fn()
         .mockResolvedValue({ brand: 'ok' }),
+      reportBackgroundReadPassFailures: vi.fn(),
     }
     mockCampaigns = { findUnique: vi.fn().mockResolvedValue(campaign) }
     mockModel = {
@@ -3764,13 +3773,18 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
       await submitUsecaseIfVerified(service, stuckRecord)
     })
 
+    // The sweep is a background pass, so every Peerly call it makes carries
+    // `backgroundRead`: a single record's failure is a warn plus the pass
+    // total, never a page (ENG-11834).
     expect(mockPeerly.createCampaignVerifyToken).toHaveBeenCalledWith(
       'peerly-stuck',
       campaign,
+      { backgroundRead: true },
     )
     expect(mockPeerly.submitCampaignVerifyTokenToBrand).toHaveBeenCalledWith(
       stuckRecord,
       'cv-token-1',
+      { backgroundRead: true },
     )
     expect(mockModel.update).toHaveBeenCalledWith({
       where: { id: 'tcr-stuck' },
@@ -3896,6 +3910,129 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     expect(mockModel.update).toHaveBeenCalledWith({
       where: { id: 'tcr-b' },
       data: { status: TcrComplianceStatus.pending },
+    })
+  })
+
+  // One failed record in a pass never pages on its own: the per-record line is
+  // a `warn` and the counter reports the single failure without the pass total
+  // crossing the page threshold.
+  it('counts a single failed record without paging', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.getIdentityProfile.mockRejectedValueOnce(
+      new PeerlyApiException('Peerly API ERROR'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
+      polled: 1,
+    })
+  })
+
+  // The counter adds up the failures that were demoted to `warn`. A write that
+  // keeps the error level (the brand /approve after the mint) already pages and
+  // posts on its own, so counting it here would add a second, false
+  // "Peerly may be down" line for two bad-data 400s in one pass.
+  it('does not count an approve failure as a background-read failure', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.submitCampaignVerifyTokenToBrand.mockRejectedValueOnce(
+      new PeerlyApiException('Peerly API error: 400'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 0,
+      polled: 1,
+    })
+  })
+
+  // The profile probe inside submitCampaignVerifyTokenToBrand runs before any
+  // brand write, so its failure must not park the record in `error`: a warn was
+  // its only trace, and an `error` record leaves the sweep set for good.
+  it('leaves the record submitted when the pre-approve probe fails', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.submitCampaignVerifyTokenToBrand.mockRejectedValueOnce(
+      new PeerlyBrandProbeException('Peerly API ERROR'),
+    )
+
+    await sweep(service)
+
+    expect(mockModel.update).not.toHaveBeenCalledWith({
+      where: { id: 'tcr-stuck' },
+      data: { status: TcrComplianceStatus.error },
+    })
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
+      polled: 1,
+    })
+  })
+
+  // Each background read failure is a `warn` now, so the sweep's pass total is
+  // the only thing that can still page when Peerly is down.
+  it('reports the pass total after a Peerly failure on several records', async () => {
+    const a = { ...stuckRecord, id: 'tcr-a', campaignId: 1 }
+    const b = { ...stuckRecord, id: 'tcr-b', campaignId: 2 }
+    mockModel.findMany.mockResolvedValueOnce([a, b])
+    mockPeerly.getIdentityProfile.mockRejectedValue(
+      new PeerlyApiException('Peerly API error: 400'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 2,
+      polled: 2,
+    })
+  })
+
+  // The report only runs from `finally` if an aborted sweep still writes it.
+  it('reports the pass total when the sweep is aborted mid-pass', async () => {
+    const a = { ...stuckRecord, id: 'tcr-a', campaignId: 1 }
+    const b = { ...stuckRecord, id: 'tcr-b', campaignId: 2 }
+    mockModel.findMany.mockResolvedValueOnce([a, b])
+    const controller = new AbortController()
+    mockPeerly.getIdentityProfile.mockImplementationOnce(async () => {
+      controller.abort()
+      throw new PeerlyApiException('Peerly API ERROR')
+    })
+
+    await expect(
+      service.runUnsubmittedUsecaseSweep(controller.signal),
+    ).rejects.toThrow()
+
+    expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
+      polled: 1,
+    })
+  })
+
+  it('does not count a non-Peerly failure as a Peerly outage', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.getIdentityProfile.mockRejectedValue(
+      new BadGatewayException('Something else: 400'),
+    )
+
+    await sweep(service)
+
+    expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+      pass: 'TCR usecase sweep',
+      failed: 0,
+      polled: 1,
     })
   })
 })
