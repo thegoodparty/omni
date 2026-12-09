@@ -22,11 +22,15 @@ import {
   OutreachHandoffHandler,
   OutreachHandoffStatus,
   OutreachStatus,
+  Prisma,
   User,
 } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { csvEscape } from '@/shared/util/csv.util'
-import { normalizePhoneNumber } from '@/shared/util/strings.util'
+import {
+  normalizePhoneNumber,
+  phoneDigitsKey,
+} from '@/shared/util/strings.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import {
@@ -175,6 +179,19 @@ type ResolvedRecipient = {
   lastName: string | null
   cellPhone: string
 }
+
+// Numbers this send must not text, as phoneDigitsKey keys. `optedOut` is
+// every number that replied STOP to the org. `invited` is every number an
+// earlier civic panel invite texted, filled only for a send that invites:
+// the invite criteria exclude people, and a second voter record on the same
+// number would otherwise be invited again.
+type PhoneScrub = {
+  optedOut: Set<string>
+  invited: Set<string>
+}
+
+const toPhoneKeys = (phones: string[]): Set<string> =>
+  new Set(phones.flatMap((phone) => phoneDigitsKey(phone) ?? []))
 
 type ResolvedAudience = {
   recipients: ResolvedRecipient[]
@@ -530,6 +547,10 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     const organizationSlug = organization.slug
 
     const excludePersonIds = await this.resolveOptOutScrub(organizationSlug)
+    const phoneScrub = await this.resolvePhoneScrub(
+      organizationSlug,
+      outreachId,
+    )
 
     const bucket = resolveBucket()
     let csv = await this.s3Service.getFile(bucket, sendKey)
@@ -547,6 +568,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         audience,
         organization,
         excludePersonIds,
+        phoneScrub,
         outreachId,
         signal,
       )
@@ -774,10 +796,43 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     return new Set(optedOutIds)
   }
 
+  private async resolvePhoneScrub(
+    organizationSlug: string,
+    outreachId: number,
+  ): Promise<PhoneScrub> {
+    const outreach = await this.client.outreach.findUnique({
+      where: { id: outreachId },
+      select: { asksToJoinCivicPanel: true },
+    })
+    const [optedOut, invited] = await Promise.all([
+      this.contactInteractionTextService.findOptedOutPhones(organizationSlug),
+      outreach?.asksToJoinCivicPanel
+        ? this.invitedPhones(organizationSlug, outreachId)
+        : [],
+    ])
+    return { optedOut: toPhoneKeys(optedOut), invited: toPhoneKeys(invited) }
+  }
+
+  private async invitedPhones(
+    organizationSlug: string,
+    outreachId: number,
+  ): Promise<string[]> {
+    const rows = await this.client.$queryRaw<{ phone: string }[]>(Prisma.sql`
+      SELECT DISTINCT recipient.phone
+      FROM outreach_text_recipient recipient
+      JOIN outreach ON outreach.id = recipient.outreach_id
+      WHERE recipient.organization_slug = ${organizationSlug}
+      AND outreach.asks_to_join_civic_panel
+      AND recipient.outreach_id <> ${outreachId}
+    `)
+    return rows.map((row) => row.phone)
+  }
+
   private resolveAudience(
     audience: TextDeliveryAudience,
     organization: Organization,
     excludePersonIds: Set<string>,
+    phoneScrub: PhoneScrub,
     outreachId: number,
     signal: AbortSignal | undefined,
   ): Promise<ResolvedAudience> {
@@ -786,12 +841,14 @@ export class OutreachTextDeliveryService extends createPrismaBase(
           audience.voterFileFilterId,
           organization,
           excludePersonIds,
+          phoneScrub,
           signal,
         )
       : this.resolveSampleAudience(
           audience,
           organization,
           excludePersonIds,
+          phoneScrub,
           outreachId,
         )
   }
@@ -801,6 +858,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     voterFileFilterId: number,
     organization: Organization,
     excludePersonIds: Set<string>,
+    phoneScrub: PhoneScrub,
     signal: AbortSignal | undefined,
   ): Promise<ResolvedAudience> {
     const filter =
@@ -817,6 +875,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
 
     const recipients: ResolvedRecipient[] = []
     let excludedOptedOutCount = 0
+    let excludedInvitedCount = 0
 
     // `for await...of` discards a generator's RETURN value, and the duplicate
     // count is the return value — drive the iterator by hand.
@@ -850,9 +909,19 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       // opted-out person neither claims a phone number nor spends a
       // recipient — the same position the upstream filter had.
       isEligible: (person) => {
-        if (!excludePersonIds.has(person.id)) return true
-        excludedOptedOutCount += 1
-        return false
+        const phone = phoneDigitsKey(person.cellPhone)
+        if (
+          excludePersonIds.has(person.id) ||
+          (phone !== null && phoneScrub.optedOut.has(phone))
+        ) {
+          excludedOptedOutCount += 1
+          return false
+        }
+        if (phone !== null && phoneScrub.invited.has(phone)) {
+          excludedInvitedCount += 1
+          return false
+        }
+        return true
       },
       limitExceededMessage:
         'This list is over the recipient limit for one send — narrow it and ' +
@@ -867,7 +936,8 @@ export class OutreachTextDeliveryService extends createPrismaBase(
 
     return {
       recipients,
-      excludedDuplicateCount: next.value.excludedDuplicatePhoneCount,
+      excludedDuplicateCount:
+        next.value.excludedDuplicatePhoneCount + excludedInvitedCount,
       excludedOptedOutCount,
     }
   }
@@ -881,13 +951,16 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     audience: Extract<TextDeliveryAudience, { kind: 'sample' }>,
     organization: Organization,
     excludePersonIds: Set<string>,
+    phoneScrub: PhoneScrub,
     outreachId: number,
   ): Promise<ResolvedAudience> {
     // The sample branch keeps sending exclusions UPSTREAM, unlike the filter
     // branch. A sample is a request for N people, so the scrub has to narrow
     // the pool the sample is drawn FROM; scrubbing afterwards would return
-    // fewer than N. That makes `excludedOptedOutCount` 0 here and correct: a
-    // caller asking for N still gets N, so this audience lost nobody.
+    // fewer than N. The one exception is the phone scrub below: people-api
+    // cannot filter by number, so a voter whose number opted out under
+    // another record is dropped after the draw, and only those count in
+    // `excludedOptedOutCount` here.
     //
     // The exclusion list rides to people-api as an id filter, which caps it
     // at `MAX_ID_FILTER_VALUES`; a poll's org will not reach that.
@@ -942,9 +1015,18 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     const seenPhones = new Set<string>()
     const recipients: ResolvedRecipient[] = []
     let excludedDuplicateCount = 0
+    let excludedOptedOutCount = 0
     for (const person of sample) {
       if (!person.cellPhone) continue
-      if (seenPhones.has(person.cellPhone)) {
+      const phone = phoneDigitsKey(person.cellPhone)
+      if (phone !== null && phoneScrub.optedOut.has(phone)) {
+        excludedOptedOutCount += 1
+        continue
+      }
+      if (
+        seenPhones.has(person.cellPhone) ||
+        (phone !== null && phoneScrub.invited.has(phone))
+      ) {
         excludedDuplicateCount += 1
         continue
       }
@@ -952,7 +1034,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       recipients.push(toRecipient({ ...person, cellPhone: person.cellPhone }))
     }
 
-    return { recipients, excludedDuplicateCount, excludedOptedOutCount: 0 }
+    return { recipients, excludedDuplicateCount, excludedOptedOutCount }
   }
 
   /**
