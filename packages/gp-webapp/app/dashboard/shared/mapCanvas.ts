@@ -1,5 +1,5 @@
 import maplibregl from 'maplibre-gl'
-import { reportClientError } from '@shared/observability/reportClientError'
+import { reportClientInterruption } from '@shared/observability/reportClientError'
 
 // What a surface shows in the map's place on a machine that cannot draw one.
 export const MAP_UNAVAILABLE_MESSAGE =
@@ -15,9 +15,12 @@ export const MAP_UNAVAILABLE_MESSAGE =
 //
 // Every surface that builds a map comes through here, so that answer lives in
 // one place instead of four optimistic `new maplibregl.Map()` calls. Null means
-// "draw the fallback instead". The error is still reported, because catching it
-// also keeps it away from Faro's global handler, and how many machines lose the
-// map is the number that says whether this is worth more work.
+// "draw the fallback instead". The refusal is still counted — how many machines
+// lose the map is the number that says whether this is worth more work — but as
+// a warning log line, never an exception: no change of ours turns a GPU path
+// that is off back on, and the exception stream is what the front-end error
+// alerts page on. Reporting it there made one machine's refusal after a quiet
+// week read as a regression and open a ticket (ENG-11869).
 export const createMap = (
   options: maplibregl.MapOptions,
   surface: string,
@@ -25,7 +28,10 @@ export const createMap = (
   try {
     return new maplibregl.Map(options)
   } catch (error) {
-    reportClientError(error, { mapSurface: surface })
+    reportClientInterruption(`map refused on ${surface}`, {
+      mapSurface: surface,
+      error: error instanceof Error ? error.message : String(error),
+    })
     return null
   }
 }

@@ -248,7 +248,11 @@ E2E or QA test user is signed in.
   measurements a later report needs, is the same kind of line: the walk's
   route fit logs the canvas and sheet heights behind its band
   (`reportClientInterruption`, ENG-11804) rather than pushing an exception
-  that would page on every device the guard protects.
+  that would page on every device the guard protects. So does a browser that
+  refuses a WebGL context: `createMap`
+  (`app/dashboard/shared/mapCanvas.ts`) answers null, renders
+  `MAP_UNAVAILABLE_MESSAGE`, and logs `map refused on <surface>` with the
+  surface and the browser's own message (ENG-11869).
 - **Find an error.** Grafana, Frontend, Frontend Apps, `gp-webapp-prod`,
   Errors. Stack traces are source-mapped when the build uploaded its maps
   (`scripts/upload-faro-sourcemaps.mjs`), and each error carries the user, the
