@@ -63,6 +63,21 @@ export class ContactInteractionTextService extends createPrismaBase(
     return rows.map((row) => row.personId)
   }
 
+  // A STOP revokes texts to a number, not to a voter record: anyone else
+  // the voter file puts on that number is opted out too.
+  async findOptedOutPhones(organizationSlug: string): Promise<string[]> {
+    const rows = await this.client.$queryRaw<{ phone: string }[]>(Prisma.sql`
+      SELECT DISTINCT recipient.phone
+      FROM outreach_text_recipient recipient
+      JOIN contact_interaction_text text
+        ON text.outreach_id = recipient.outreach_id
+        AND text.person_id = recipient.person_id
+      WHERE recipient.organization_slug = ${organizationSlug}
+      AND text.opted_out_at IS NOT NULL
+    `)
+    return rows.map((row) => row.phone)
+  }
+
   // Scoped to the outreach, not the org: two outreaches sharing a Peerly
   // job produce identical synthetic event ids, and an org-wide screen
   // would let the first outreach swept suppress the second's write-back.

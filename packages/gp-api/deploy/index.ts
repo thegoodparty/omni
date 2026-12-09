@@ -25,6 +25,7 @@ import {
 import { emailEventsBucketName } from './components/email-events'
 import { createEmailOutreach } from './components/email-outreach'
 import { createElectionDb } from './components/election-db'
+import { createDataPlatformJobs } from './components/data-platform-jobs'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
@@ -520,8 +521,12 @@ export = async () => {
       : undefined
 
   // Previews read the shared dev election cluster and must not own it.
+  // The data-platform jobs cluster sits beside it because its only door is
+  // into that database.
+  let dataPlatformJobs: ReturnType<typeof createDataPlatformJobs> | undefined
   if (environment !== 'preview') {
     createElectionDb(environment)
+    dataPlatformJobs = createDataPlatformJobs(environment, vpcId)
   }
 
   // The dev stack owns the always-on shared preview Aurora cluster. Every PR
@@ -1200,5 +1205,6 @@ jwIDAQAB
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
     databricksReplicationHost: databricksReplication?.nlb.dnsName,
+    dataPlatformJobsSecurityGroupId: dataPlatformJobs?.securityGroup.id,
   }
 }
