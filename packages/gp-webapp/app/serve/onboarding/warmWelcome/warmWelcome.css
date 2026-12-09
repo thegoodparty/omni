@@ -379,8 +379,8 @@
   animation-delay: 120ms;
 }
 /* Done: everything on screen fades out in place (the step, what is in the
-   header and footer, the confetti), then home loads. Nothing slides and no
-   color covers the screen. A save that fails fades it all back. */
+   header and footer, the confetti), then home loads. Nothing slides. A save
+   that fails fades it all back. */
 .ww .step.fadeout {
   animation: ww-stepfade var(--s-end) ease both;
   pointer-events: none;
@@ -398,6 +398,21 @@
 .ww .shell.ending .foot > div,
 .ww .shell .notice {
   transition: opacity var(--s-end) ease;
+}
+/* The header and footer are white bands around the stage. As the screen
+   fades, the stage's own background comes up over the whole frame, so what
+   is left until home paints is that background from edge to edge. */
+.ww .wash {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--s-end) ease;
+}
+.ww .shell.ending .wash {
+  opacity: 1;
 }
 .ww .ui {
   opacity: 0;
@@ -427,6 +442,9 @@
   .ww .step.fadeout,
   .ww .step.fadeback {
     animation: none;
+  }
+  .ww .wash {
+    transition: none;
   }
   .ww .wi.rip {
     animation: none;

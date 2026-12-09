@@ -329,6 +329,7 @@ export const WarmWelcomeShell = ({
                 </div>
               </div>
             </footer>
+            <div className="wash" aria-hidden />
           </div>
         </ShellContext.Provider>
       </ConfettiLayer>
