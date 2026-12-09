@@ -257,15 +257,14 @@ yargs(hideBin(process.argv))
       // them in the PR comment (infrastructure-diffs.yml:66), so we're
       // not losing information.
       const isJsonInCi = argv.json && Boolean(process.env.CI)
-      run(
-        argv.json
-          ? 'pulumi preview --json --refresh --run-program'
-          : 'pulumi preview --diff --refresh --run-program',
-        {
-          stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
-          silentOnFailure: isJsonInCi,
-        },
-      )
+      const refresh =
+        argv.environment === 'prod' && process.env.CI
+          ? ''
+          : ' --refresh --run-program'
+      run(`pulumi preview ${argv.json ? '--json' : '--diff'}${refresh}`, {
+        stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
+        silentOnFailure: isJsonInCi,
+      })
     },
   )
   .command(

@@ -7,9 +7,11 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 The gp-api stacks use Pulumi AWS Classic v7. Dev and prod run
 `pulumi up --refresh --run-program` so the deployed provider refreshes the
 existing stack with the v7 schema before applying changes. Infrastructure
-previews use the same refresh flags to surface state migration differences
-without applying them. Review the dev and prod infrastructure previews for
-unexpected replacement or deletion before merging a provider upgrade.
+previews refresh dev to surface migration differences without applying them.
+CI previews prod against its saved state: the PR role cannot refresh several
+prod resources. The trusted prod deploy still refreshes before applying.
+Review both plans for unexpected replacement or deletion before merging a
+provider upgrade.
 
 ## Key files
 
