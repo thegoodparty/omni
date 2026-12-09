@@ -309,9 +309,9 @@ for (const { name, enabled } of observabilityPlusProjects) {
 // Severity is configured per monitor, not per project, so one floor shared by
 // two projects of different size made a routine crawl of 944 candidate sites a
 // medium incident (ENG-11870): gp-ui's median is ~56k requests an hour,
-// candidate-sites' ~2.9k. Three monitors, so each project pays for the floor
-// its own scale justifies. Alerts below a floor are still recorded in
-// Observability; the floor only decides what reaches the swarm.
+// candidate-sites' ~2.9k. Two monitors, so each project pays for what its own
+// scale justifies. Alerts below a floor are still recorded in Observability;
+// the floor only decides what reaches the swarm.
 
 // 5xx errors, both projects, medium: a failed request is a visitor seeing an
 // error whatever the project's size. The aliases keep the URNs from before
@@ -343,26 +343,18 @@ new vercel.MonitorWebhookNotification(
   },
 )
 
-// gp-ui keeps the medium floor, the one it was chosen for: its own anomalies
-// had all scored below high.
-const gpUiUsageAnomalies = new vercel.Monitor(
-  'gp-ui-usage-anomalies',
-  {
-    type: 'built-in',
-    name: 'gp-ui usage anomalies',
-    ruleScope: { type: 'include', projectIds: [gpUi.id] },
-    triggers: [{ type: 'usage_anomaly' }],
-    matchMinimumSeverityLevel: 'medium',
-    notificationSettings: { enableTeamOwnerNotifications: false },
-  },
-  { provider, protect: true },
-)
-
-new vercel.MonitorWebhookNotification(
-  'gp-ui-usage-anomalies-delegate-swarm',
-  { monitorId: gpUiUsageAnomalies.id, webhookId: DELEGATE_SWARM_WEBHOOK_ID },
-  { provider, protect: true },
-)
+// gp-ui gets no usage monitor. Its usage series is 92.6% preview traffic: the
+// end-to-end suite runs six Playwright shards against every PR preview and dev
+// (1,347,560 of the 1,455,000 requests in the 24 hours to 2026-12-09T17:00Z),
+// and this trigger's only filter is the meter name, so no floor here can
+// separate that suite from visitors. On 2026-12-09 a pile-up of twelve runs
+// crossed three meters in one quarter-hour and filed four tickets for a CI
+// coincidence (ENG-11873 to ENG-11876). Reaching the medium floor at all takes
+// 95,653 requests per quarter-hour, 22x the busiest production quarter-hour of
+// that day, so no real traffic event could trip it either: removing it loses no
+// true positive. The 5xx monitor above stays, because a failed request is what
+// a visitor actually feels, and ar_default still emails team owners at high
+// severity and up.
 
 // candidate-sites, high only. Its low baseline (735 requests per 15 minutes,
 // 48 a minute across the whole fleet) makes any crawl a 5x lift worth a medium
