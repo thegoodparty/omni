@@ -83,5 +83,37 @@ case "$code" in
   *) fail "plan failed" ;;
 esac
 
+# Refuse a plan that deletes or replaces an S3 bucket whose stored `force_destroy`
+# is false. A replace deletes the bucket too, with the same stored value.
+#
+# Terraform reads that flag from STATE at destroy time, not from the config in
+# the destroying apply, so a PR that both adds `force_destroy = true` and empties
+# the root that would apply it destroys the bucket with the old value and halts
+# on BucketNotEmpty — after every other resource in the root is already gone.
+# That is a half-destroyed root someone finishes by hand, and it is exactly what
+# happened to be queued when prod/shared-infra's root was emptied.
+#
+# Catching it in the saved plan costs one jq over state that is already on disk.
+# The fix when this fires is not to bypass it: apply the earlier release that
+# writes `force_destroy` first, then re-run.
+#
+# FAIL CLOSED on an unreadable plan. A guard that passes when it cannot see the
+# plan is the same as no guard, and this one exists precisely for the run nobody
+# is watching. A saved planfile from the step above is always readable, so a
+# failure here means something is genuinely wrong with the plan.
+if ! plan_json=$(terraform show -json tfplan 2>>"$log"); then
+  fail "could not read the saved plan as JSON, so the force_destroy guard cannot check it"
+fi
+guarded=$(jq -r '
+  [ .resource_changes[]?
+    | select(.type == "aws_s3_bucket")
+    | select(.change.actions | index("delete"))
+    | select(.change.before.force_destroy != true)
+    | .address ] | .[]?' <<<"$plan_json" 2>/dev/null) \
+  || fail "could not evaluate the force_destroy guard against the plan JSON"
+if [ -n "$guarded" ]; then
+  fail "plan deletes bucket(s) with force_destroy false in state: $guarded. Apply the release that sets force_destroy first, or empty the bucket by hand, or the apply halts on BucketNotEmpty with the rest already destroyed."
+fi
+
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
 echo "$root: applied"

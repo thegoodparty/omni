@@ -46,10 +46,22 @@ provider "aws" {
 #   * without `provider "aws"` the destroy would run in whatever region the
 #     runner defaults to, against resources that live in us-west-2.
 #
-# The output bucket's `force_destroy` is already true in state as of the PR that
-# pulled the matcher off the ALB, because terraform reads that flag at destroy
-# time and setting it here in the same apply would be too late: the destroy
-# would halt on BucketNotEmpty with everything before it already gone.
+# PRECONDITION, and it cannot be checked from this file: terraform reads a
+# bucket's `force_destroy` from STATE at destroy time, not from any configuration
+# in the apply that destroys it. So the flag has to already be true in this
+# root's state before this configuration is applied. It is set on
+# modules/ddhq-matcher-fargate by the PR that pulled the matcher off the ALB, and
+# that PR's release-train apply is what writes it here.
+#
+# If that apply has NOT run, the destroy gets as far as the output bucket and
+# halts on BucketNotEmpty with the ECS cluster, Lambda and SNS topic already
+# gone, leaving a half-destroyed root to finish by hand. Check first:
+#
+#   terraform -chdir=<this root> state pull \
+#     | jq -r '.resources[] | select(.type=="aws_s3_bucket")
+#              | .instances[].attributes.force_destroy'
+#
+# Anything but `true` means stop and apply the earlier PR's release first.
 #
 # The next PR deletes this directory and the step names that deploy it. The
 # directory has to outlive the destroy by one release, because

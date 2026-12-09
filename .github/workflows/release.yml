@@ -1263,11 +1263,13 @@ jobs:
 
       - wait-all:
 
-      # shared-infra applies alone, after everything above, because it is the
-      # only root that consumes another root's outputs: it reads the lambda ARN
-      # and name out of serve-analyze-fargate state to build a target group and
-      # permission for it. Nothing reads shared-infra in turn, so it is free to
-      # go last.
+      # shared-infra applies alone, after everything above, because it used to
+      # be the only root that consumed another root's outputs: it read the lambda
+      # ARN and name out of the ddhq-matcher and alert-filter states to build a
+      # target group and permission for each. Both of those roots are retired, so
+      # prod/shared-infra now reads no remote state at all and this ordering no
+      # longer buys it anything. It stays because the ordering rule is what
+      # matters, not the current absence of a reader.
       #
       # It used to apply inside the batch above, which worked only because those
       # states already existed — an unordered read returns whatever the previous
@@ -1275,8 +1277,9 @@ jobs:
       # rarely changes. Adding a root broke that: `terraform_remote_state` on a
       # key with no object is a hard plan failure, not an empty result, so
       # `prod/shared-infra: plan failed` took down every release for a day and
-      # blocked all prod gp-ai infrastructure, not just the new root. Ordering it
-      # after its inputs means the next root to be added cannot do that again.
+      # blocked all prod gp-ai infrastructure, not just the new root. Ordering a
+      # reader after its inputs means the next root to be added cannot do that
+      # again.
       - name: apply prod/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/shared-infra
 
