@@ -1,10 +1,11 @@
 import { HttpStatus } from '@nestjs/common'
 import { addDays } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
+import { EmailService } from '@/email/email.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { JobsService } from '@/jobs/jobs.service'
@@ -59,6 +60,8 @@ const enabledFlags = new Set<string>()
 const track = vi.fn()
 const requestCanvassers = vi.fn()
 let jsonCompletion: ReturnType<typeof vi.spyOn>
+const slackMessage = vi.fn()
+const sendEmail = vi.fn()
 
 let campaignId: number
 let orgSlug: string
@@ -86,10 +89,17 @@ beforeEach(async () => {
   const peerly = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerly, 'updatePeerlyP2pJob').mockResolvedValue(undefined)
   vi.spyOn(peerly, 'createPeerlyP2pJob').mockResolvedValue('peerly-job-new')
+  slackMessage.mockReset().mockResolvedValue('ok')
+  sendEmail.mockReset().mockResolvedValue(undefined)
+  vi.spyOn(service.app.get(SlackService), 'message').mockImplementation(
+    slackMessage,
+  )
+  vi.spyOn(service.app.get(EmailService), 'sendEmail').mockImplementation(
+    sendEmail,
+  )
   requestCanvassers.mockReset().mockResolvedValue(undefined)
   vi.spyOn(peerly, 'requestCanvassers').mockImplementation(requestCanvassers)
   vi.spyOn(peerly, 'activateJob').mockResolvedValue(undefined)
-  vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue('ok')
   vi.spyOn(
     service.app.get(CrmCampaignsService),
     'scheduleCampaignTrack',
@@ -487,6 +497,31 @@ describe('outreachSmsReview job', () => {
       )
     })
 
+    it('tells staff and the candidate once when a pass is turned unsure by a closed send window', async () => {
+      const row = await seedClean({
+        scheduledLocalDate: formatInTimeZone(
+          addDays(new Date(), -2),
+          EASTERN_TIMEZONE,
+          'yyyy-MM-dd',
+        ),
+      })
+
+      await queueReview(row.id)
+      await queueReview(row.id)
+
+      const heldCalls = slackMessage.mock.calls
+        .map(([message]) => JSON.stringify(message))
+        .filter((text) => text.includes('Held for Review'))
+      expect(heldCalls).toHaveLength(1)
+      expect(heldCalls[0]).toContain('send window is closed')
+      expect(sendEmail).toHaveBeenCalledTimes(1)
+      const email = sendEmail.mock.calls[0]?.[0]
+      expect(email.to).toBe(service.user.email)
+      expect(email.message).toContain(
+        'The send window for this text has closed.',
+      )
+    })
+
     it('does not overwrite a staff approval that lands just before the bot claims', async () => {
       const row = await seedClean()
       const satellite = service.prisma.outreachP2pSms
@@ -716,9 +751,10 @@ describe('outreachSmsReview job', () => {
 
     it('dead-letters when the review cannot be saved, instead of dropping it', async () => {
       const row = await seedOutreach()
-      vi.spyOn(service.prisma.outreachReview, 'create').mockRejectedValue(
-        new Error('db down'),
-      )
+      const create = vi
+        .spyOn(service.prisma.outreachReview, 'create')
+        .mockRejectedValue(new Error('db down'))
+      onTestFinished(() => create.mockRestore())
 
       const result = await service.app
         .get(JobsService)
@@ -732,6 +768,149 @@ describe('outreachSmsReview job', () => {
       expect(result.deadLetters).toHaveLength(1)
       expect(result.deadLetters[0]?.name).toBe('outreachSmsReview')
       expect(await reviewsOf(row.id)).toHaveLength(0)
+    })
+  })
+
+  describe('flagged text notices', () => {
+    const failVerdicts = {
+      ...passVerdicts,
+      voice_and_voting_claims: { verdict: 'fail' },
+      engagement_prompt: { verdict: 'unsure' },
+    }
+    const verdictWith = (object: typeof passVerdicts | typeof failVerdicts) =>
+      jsonCompletion.mockResolvedValue({
+        object,
+        tokens: 30,
+        inputTokens: 20,
+        outputTokens: 10,
+        model: 'claude-sonnet-4-6',
+      })
+    // A candidate edit posts its own edit notice to the same channel.
+    const flaggedSlackCalls = () =>
+      slackMessage.mock.calls
+        .map(([message]) => JSON.stringify(message))
+        .filter((text) => /Failed Review|Held for Review/.test(text))
+    const slackText = () => flaggedSlackCalls()[0]
+    const getDetail = (id: number) =>
+      service.client.get(`/v1/outreach/${id}`, {
+        headers: { 'x-organization-slug': orgSlug },
+      })
+
+    it('tells staff and the candidate once when a live review fails', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      verdictWith(failVerdicts)
+      const row = await seedOutreach()
+
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(flaggedSlackCalls()).toHaveLength(1)
+      expect(slackText()).toContain('Failed Review')
+      expect(slackText()).toContain('misleading claim about voting')
+      expect(slackText()).toContain(`/dashboard/sms-outreach/${row.id}`)
+      expect(slackText()).not.toContain('engagement prompt')
+      expect(sendEmail).toHaveBeenCalledTimes(1)
+      const email = sendEmail.mock.calls[0]?.[0]
+      expect(email.to).toBe(service.user.email)
+      expect(email.message).toContain('Some claims about voting')
+      expect(email.html).toContain('What to fix:<br />- ')
+      expect(email.message).not.toContain('A question can help')
+      expect(email.message).toContain('for ')
+
+      const detail = await getDetail(row.id)
+      expect(detail.data.review).toMatchObject({ verdict: 'fail' })
+      expect(detail.data.review.findings).toContainEqual(
+        expect.objectContaining({ rule: 'voice_and_voting_claims' }),
+      )
+    })
+
+    it('does not notify again when the same text is queued again', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      verdictWith(failVerdicts)
+      const row = await seedOutreach()
+      const send = () =>
+        service.app
+          .get(JobsService)
+          .send('outreachSmsReview', {
+            outreachId: row.id,
+            messageHash: hashSmsMessage(OLD_SCRIPT),
+            trigger: OutreachReviewTrigger.finalize,
+          })
+          .then(() => service.jobs.settle())
+
+      await send()
+      await send()
+
+      expect(flaggedSlackCalls()).toHaveLength(1)
+      expect(sendEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it('notifies no one and shows no review for a shadow review', async () => {
+      verdictWith(failVerdicts)
+      const row = await seedOutreach()
+
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(await reviewsOf(row.id)).toHaveLength(1)
+      expect(flaggedSlackCalls()).toHaveLength(0)
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect((await getDetail(row.id)).data.review).toBeNull()
+    })
+
+    it('notifies no one when a live review passes', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      const row = await seedOutreach()
+
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(flaggedSlackCalls()).toHaveLength(0)
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect((await getDetail(row.id)).data.review).toBeNull()
+    })
+
+    it('still emails the candidate when the Slack post fails', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      verdictWith(failVerdicts)
+      slackMessage.mockRejectedValue(new Error('slack down'))
+      const row = await seedOutreach()
+
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(sendEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows no review once staff approve the flagged text', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      verdictWith(failVerdicts)
+      const row = await seedOutreach()
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+      expect((await getDetail(row.id)).data.review).not.toBeNull()
+
+      await service.prisma.outreach.update({
+        where: { id: row.id },
+        data: { approvedAt: new Date() },
+      })
+
+      expect((await getDetail(row.id)).data.review).toBeNull()
+    })
+
+    it('hides the old reason after an edit, until the new text is reviewed', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      verdictWith(failVerdicts)
+      const row = await seedOutreach()
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      await service.prisma.outreach.update({
+        where: { id: row.id },
+        data: { script: NEWER_SCRIPT, message: NEWER_SCRIPT },
+      })
+
+      expect((await getDetail(row.id)).data.review).toBeNull()
     })
   })
 })

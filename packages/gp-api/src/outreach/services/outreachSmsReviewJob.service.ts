@@ -10,9 +10,11 @@ import {
 } from '@goodparty_org/contracts'
 import { z } from 'zod'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { EmailService } from '@/email/email.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
+import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   WIN_SMS_AUTO_APPROVE_FLAG,
@@ -26,11 +28,14 @@ import {
   OutreachType,
 } from '../../generated/prisma'
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
+import { reviewFlaggedEmailBody } from '../util/reviewFlaggedEmail.util'
+import { formatScheduledSend } from '../util/scheduledSendLabel.util'
 import {
   AUTOMATED_REVIEW_APPROVER,
   SmsPaymentNotSettledException,
   SmsSendWindowClosedException,
 } from '../util/smsApproveRefusal.util'
+import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachReviewService } from './outreachReview.service'
 import type { OutreachSmsAdminService } from './outreachSmsAdmin.service'
 import { OutreachSmsReviewService } from './outreachSmsReview.service'
@@ -59,6 +64,8 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     private readonly smsReview: OutreachSmsReviewService,
     private readonly reviews: OutreachReviewService,
     private readonly analytics: AnalyticsService,
+    private readonly notifications: OutreachNotificationService,
+    private readonly emailService: EmailService,
   ) {
     super()
   }
@@ -191,7 +198,6 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     await this.handleVerdict(row.campaign.userId, saved, job, approve)
   }
 
-  // The flagged notices (task 08) hook in after the verdict is final.
   private async handleVerdict(
     userId: number,
     saved: OutreachReview,
@@ -225,6 +231,69 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       this.logger.error(
         { err, outreachId: final.outreachId, reviewId: final.id },
         'SMS review completed event failed',
+      )
+    }
+    if (!final.shadow && final.verdict !== 'pass') {
+      await this.notifyFlagged(final)
+    }
+  }
+
+  private findForNotice(outreachId: number) {
+    return this.model.findUnique({
+      where: { id: outreachId },
+      include: { voterFileFilter: true, campaign: { include: { user: true } } },
+    })
+  }
+
+  // Runs once per live review row: the row is written once per text version
+  // and a retry sees it and exits before reaching here. Each channel is
+  // best-effort so one failing never costs the others.
+  private async notifyFlagged(saved: OutreachReview): Promise<void> {
+    let outreach: Awaited<ReturnType<typeof this.findForNotice>> = null
+    try {
+      outreach = await this.findForNotice(saved.outreachId)
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: saved.outreachId, reviewId: saved.id },
+        'Flagged text notice lookup failed; no notice sent',
+      )
+      return
+    }
+    const campaign = outreach?.campaign
+    const user = campaign?.user
+    if (!outreach || !campaign || !user) return
+    const findings = parseFindings(saved.findings)
+
+    await this.notifications.notifyFlagged({
+      user,
+      campaign,
+      outreach,
+      review: { verdict: saved.verdict, findings },
+    })
+
+    try {
+      const message = reviewFlaggedEmailBody(
+        user,
+        formatScheduledSend({
+          date: outreach.date,
+          scheduledLocalDate: outreach.scheduledLocalDate,
+          scheduledLocalTime: outreach.scheduledLocalTime,
+          timeZone: resolveSendWindowTimeZone(
+            outreach.didState ?? campaign.details?.state,
+          ),
+        }),
+        findings,
+      )
+      await this.emailService.sendEmail({
+        to: user.email,
+        subject: 'Your text needs a few changes',
+        message,
+        html: message.replace(/\n/g, '<br />'),
+      })
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: outreach.id, reviewId: saved.id },
+        'Flagged text candidate email failed',
       )
     }
   }

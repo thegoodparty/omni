@@ -75,6 +75,24 @@ by construction, since every replay returns at the claim above. It is keyed on
 `campaign.userId`, NOT the loaded `user` relation, so a missing user record does
 not silently drop the OKR signal the way it skips the notifications.
 
+## Automated text review: flagged notices
+
+A live (`win-sms-auto-approve` on, `OutreachReview.shadow = false`) review that
+lands `unsure` or `fail` leaves the text with staff and tells three people why.
+Shadow reviews tell no one. `outreachSmsReviewJob.service.ts` `handleVerdict`
+fires, once per review row: `OutreachNotificationService.notifyFlagged` (CAS
+Slack: the edit-notice block set, each blocking finding's
+`SMS_REVIEW_RULE_COPY[rule].staff` and a link to
+`GP_ADMIN_BASE_URL/dashboard/sms-outreach/<id>`) and an email built by
+`reviewFlaggedEmailBody` (`util/reviewFlaggedEmail.util.ts`, the candidate copy
+and the send date). `engagement_prompt` is advisory and never counted as a
+reason. The candidate drawer reads `OutreachDetail.review`, set by
+`OutreachSocialService.findDetail` only for a p2p row that is unapproved, whose
+latest review is live `unsure`/`fail` and hashes to the current text; otherwise
+`null`, so approval stamps and stale reasons never reach the candidate. Editing
+from the drawer depends on `win-sms-preview-edit-results` being on for the same
+users.
+
 ## Saved drafts (`status: draft`)
 
 Distinct from the `pending_payment` purchase draft above: that one is a paid

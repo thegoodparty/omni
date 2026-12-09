@@ -28,9 +28,19 @@ import {
 } from 'src/voters/util/voterOutreach.util'
 import { VoterFileFilterService } from 'src/voters/services/voterFileFilter.service'
 import { VOTER_FILE_ROUTE } from 'src/voters/voterFile/voterFile.constants'
+import {
+  SMS_REVIEW_RULE_COPY,
+  type SmsReviewFinding,
+  type SmsReviewVerdict,
+} from '@goodparty_org/contracts'
+import { blockingFindings } from '../util/reviewFlaggedEmail.util'
 import { CreateOutreachSchema } from '../schemas/createOutreachSchema'
 import { OutreachWithVoterFileFilter } from '../types/outreach.types'
 import { OutreachStep } from '../types/outreachStepError'
+
+const smsAdminRowUrl = (outreachId: number) =>
+  `${(process.env.GP_ADMIN_BASE_URL || 'http://localhost:3500').replace(/\/+$/, '')}` +
+  `/dashboard/sms-outreach/${outreachId}`
 
 const turndownService = new TurndownService()
 
@@ -156,6 +166,53 @@ export class OutreachNotificationService {
       this.logger.error(
         { err, outreachId: outreach.id, campaignId: campaign.id },
         'CAS candidate edit Slack message failed',
+      )
+    }
+  }
+
+  /**
+   * The held-text notice: the edit-notice block set under its own header,
+   * then why the automated review held it and where staff decide. Posted
+   * once per live review row. Best-effort like the others.
+   */
+  async notifyFlagged(
+    params: NotifySuccessParams & {
+      review: { verdict: SmsReviewVerdict; findings: SmsReviewFinding[] }
+    },
+  ): Promise<void> {
+    const { campaign, outreach, review } = params
+    if (!shouldNotifyCAS(outreach.outreachType)) return
+    try {
+      const message = await this.buildCampaignBlocks(
+        params,
+        review.verdict === 'fail'
+          ? '⛔ P2P Text Failed Review'
+          : '⚠️ P2P Text Held for Review',
+      )
+      const reasons = blockingFindings(review.findings)
+        .map((finding) => `• ${SMS_REVIEW_RULE_COPY[finding.rule].staff}`)
+        .join('\n')
+      await this.slack.message(
+        {
+          blocks: [
+            ...(message.blocks ?? []),
+            {
+              type: SlackMessageType.SECTION,
+              text: {
+                type: SlackMessageType.MRKDWN,
+                text:
+                  `*Why it was held:*\n${reasons}\n` +
+                  `<${smsAdminRowUrl(outreach.id)}|Open in the approval queue>`,
+              },
+            },
+          ],
+        },
+        TARGET_CHANNEL,
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: outreach.id, campaignId: campaign.id },
+        'CAS flagged text Slack message failed',
       )
     }
   }
