@@ -695,8 +695,8 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     expect(subCopy('Social media')).toContain('Free')
     expect(subCopy('SMS')).toContain('3.5¢/text')
     expect(subCopy('Robocall')).toContain('4.5¢/call')
-    expect(subCopy('Phone banking')).toContain('Included with Pro')
-    expect(subCopy('Door knocking')).toContain('Included with Pro')
+    expect(subCopy('Phone banking')).toContain('Free with Pro')
+    expect(subCopy('Door knocking')).toContain('Free with Pro')
     expect(subCopy('Email')).toContain('1¢ each, 50¢ minimum')
   })
 
@@ -705,7 +705,7 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     renderGrid()
 
     expect(screen.queryByLabelText('Locked')).not.toBeInTheDocument()
-    expect(subCopy('Phone banking')).toContain('Included')
+    expect(subCopy('Phone banking')).toContain('Free')
     expect(subCopy('Phone banking')).not.toContain('with Pro')
   })
 
@@ -719,6 +719,6 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     renderGrid()
 
     expect(screen.getByLabelText('Locked')).toBeInTheDocument()
-    expect(subCopy('Phone banking')).toContain('Included with Pro')
+    expect(subCopy('Phone banking')).toContain('Free with Pro')
   })
 })

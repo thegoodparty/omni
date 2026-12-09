@@ -76,12 +76,9 @@ const tilePrice = (
   if (type === OUTREACH_TYPES.text) return prices.text
   if (type === OUTREACH_TYPES.robocall) return prices.robocall
   // Phone banking and door knocking cost nothing once a campaign has Pro, but
-  // a free campaign cannot use them, so with per-campaign pricing "Free" is
-  // kept for social, the one channel every plan can send.
-  if (planPricing && type !== OUTREACH_TYPES.socialMedia) {
-    return freePlan
-      ? CENTS_TILE_PRICES.includedWithPro
-      : CENTS_TILE_PRICES.included
+  // a free campaign cannot use them, so its tiles say so.
+  if (planPricing && freePlan && type !== OUTREACH_TYPES.socialMedia) {
+    return CENTS_TILE_PRICES.freeWithPro
   }
   return TILE_PRICES.free
 }
@@ -321,7 +318,7 @@ export const ChannelTileGrid = ({
             <p className="flex h-6 items-center text-sm font-medium text-muted-foreground">
               Free
             </p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-1">
+            <div className="grid flex-1">
               {renderTile(OUTREACH_TYPES.socialMedia)}
             </div>
           </div>

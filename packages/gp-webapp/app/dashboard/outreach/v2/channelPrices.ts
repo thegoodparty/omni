@@ -29,6 +29,5 @@ export const CENTS_TILE_PRICES = {
   text: `${centsLabel(PRICE_PER_TEXT * 100)}/text`,
   robocall: `${centsLabel(robocallCost * 100)}/call`,
   email: `${centsLabel(PRICE_PER_EMAIL_TENTH_CENTS / 10)} each, ${EMAIL_MIN_CHARGE_CENTS}¢ minimum`,
-  included: 'Included',
-  includedWithPro: 'Included with Pro',
+  freeWithPro: 'Free with Pro',
 }
