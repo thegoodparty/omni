@@ -257,6 +257,39 @@ describe("a Serve card's text draft", () => {
     })
   })
 
+  it('refuses a stale send once a keyed send replaced its draft and was paid', async () => {
+    const draft = await saveDraft()
+    const keyed = await service.client.post(
+      '/v1/outreach/serve/sms',
+      {
+        name: 'Flood block renters',
+        message: MESSAGE,
+        imageUrl: 'https://assets.test/send.png',
+        scheduledLocalDate: format(
+          addBusinessDays(new Date(), 5),
+          'yyyy-MM-dd',
+        ),
+        voterFileFilterId: filterId,
+        proposalKey: PROPOSAL_KEY,
+        priorityId,
+        stepId: 'define',
+        side: 'main',
+      },
+      headers(),
+    )
+    expect(keyed.status).toBe(HttpStatus.CREATED)
+    await service.app
+      .get(OutreachServeSmsPurchaseHandlerService)
+      .executePostPurchase('cs_test_card', {
+        outreachId: String(keyed.data.outreachId),
+        organizationSlug: slug,
+      })
+
+    const stale = await send(draft.data.id)
+
+    expect(stale.status).toBe(HttpStatus.CONFLICT)
+  })
+
   it('lists the card drafts for the assistants, by priority', async () => {
     const draft = await saveDraft()
     const outreach = service.app.get(PriorityFlowOutreachService)

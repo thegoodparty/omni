@@ -515,31 +515,40 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
               },
               select: { id: true },
             })
-      // A second tab still naming a draft that another send has already
-      // booked (and deleted) would otherwise go out as a plain, unlinked
-      // send that no duplicate guard sees.
+      // A second tab can still name a draft another send has replaced or
+      // been booked from (and deleted). It keeps the link those sends hold,
+      // so the duplicate guards see it, and once one is booked it is refused.
+      const siblings =
+        createOutreachDto.sourceDraftOutreachId === undefined || sourceDraft
+          ? []
+          : await this.model.findMany({
+              where: {
+                campaignId: campaign.id,
+                sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
+              },
+              select: { status: true },
+            })
       if (
-        createOutreachDto.sourceDraftOutreachId !== undefined &&
-        !sourceDraft
+        siblings.some(
+          ({ status }) =>
+            status !== null && !UNBOOKED_STATUSES.includes(status),
+        )
       ) {
-        const spent = await this.model.findFirst({
-          where: {
-            campaignId: campaign.id,
-            sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
-            status: { notIn: UNBOOKED_STATUSES },
-          },
-          select: { id: true },
-        })
-        if (spent) {
-          throw new ConflictException(
-            'A send built from this draft already went out',
-          )
-        }
+        throw new ConflictException(
+          'A send built from this draft already went out',
+        )
       }
 
       return await this.createP2pDraft(
         campaign,
-        { ...createOutreachDto, sourceDraftOutreachId: sourceDraft?.id },
+        {
+          ...createOutreachDto,
+          sourceDraftOutreachId:
+            sourceDraft?.id ??
+            (siblings.length > 0
+              ? createOutreachDto.sourceDraftOutreachId
+              : undefined),
+        },
         imageUrl,
         createOutreachDto.script,
       )
@@ -1215,7 +1224,16 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             organizationSlug: campaign.organizationSlug,
             outreachType: outreachData.outreachType,
           },
-          (tx) => tx.outreach.create({ data, include }),
+          (tx, supersededDraftId) =>
+            tx.outreach.create({
+              data: {
+                ...data,
+                ...(supersededDraftId !== null && {
+                  sourceDraftOutreachId: supersededDraftId,
+                }),
+              },
+              include,
+            }),
           (id) => this.model.findUniqueOrThrow({ where: { id }, include }),
         )
   }

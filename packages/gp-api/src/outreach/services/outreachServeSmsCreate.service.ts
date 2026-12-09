@@ -517,31 +517,34 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             },
             select: { id: true },
           })
-    // A second tab still naming a draft that another send has already paid
-    // for (and deleted) would otherwise go out as a plain, unlinked text.
-    if (input.sourceDraftOutreachId !== undefined && !sourceDraft) {
-      const spent = await this.model.findFirst({
-        where: {
-          organizationSlug,
-          campaignId: null,
-          sourceDraftOutreachId: input.sourceDraftOutreachId,
-          status: {
-            notIn: [
-              OutreachStatus.pending_payment,
-              OutreachStatus.canceled,
-              OutreachStatus.denied,
-              OutreachStatus.failed,
-            ],
-          },
-        },
-        select: { id: true },
-      })
-      if (spent) {
-        throw new ConflictException(
-          'A send built from this draft already went out',
-        )
-      }
+    // A second tab can still name a draft another send has replaced or been
+    // paid from (and deleted). It keeps the link those sends hold, so the
+    // duplicate guards see it, and once one is paid it is refused.
+    const siblings =
+      input.sourceDraftOutreachId === undefined || sourceDraft
+        ? []
+        : await this.model.findMany({
+            where: {
+              organizationSlug,
+              campaignId: null,
+              sourceDraftOutreachId: input.sourceDraftOutreachId,
+            },
+            select: { status: true },
+          })
+    const unpaid: (OutreachStatus | null)[] = [
+      OutreachStatus.pending_payment,
+      OutreachStatus.canceled,
+      OutreachStatus.denied,
+      OutreachStatus.failed,
+    ]
+    if (siblings.some(({ status }) => !unpaid.includes(status))) {
+      throw new ConflictException(
+        'A send built from this draft already went out',
+      )
     }
+    const sourceDraftOutreachId =
+      sourceDraft?.id ??
+      (siblings.length > 0 ? (input.sourceDraftOutreachId ?? null) : null)
 
     const data = {
       // Serve scope: org only, never a campaign. The Outreach CHECK
@@ -566,7 +569,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       scheduledLocalDate: input.scheduledLocalDate,
       voterFileFilterId: input.voterFileFilterId,
       reportBackForOutreachId: input.reportBackForOutreachId ?? null,
-      sourceDraftOutreachId: sourceDraft?.id ?? null,
+      sourceDraftOutreachId,
       // Server-derived, and the only number the purchase handler prices
       // from.
       textCount: recipientCount,
@@ -588,9 +591,17 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
     // transaction as the first send it belongs to, so a create that fails
     // leaves neither behind, and it carries no proposal key: the first send
     // holds the card's.
-    const insert = async (tx: Prisma.TransactionClient) => {
+    const insert = async (
+      tx: Prisma.TransactionClient,
+      supersededDraftId: number | null = null,
+    ) => {
       const created = await tx.outreach.create({
-        data,
+        data: {
+          ...data,
+          ...(supersededDraftId !== null && {
+            sourceDraftOutreachId: supersededDraftId,
+          }),
+        },
         select: { id: true },
       })
       if (followUp) {
@@ -629,7 +640,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             async (id) => ({ id }),
           )
         : followUp
-          ? await this.client.$transaction(insert)
+          ? await this.client.$transaction((tx) => insert(tx))
           : await this.model.create({ data, select: { id: true } })
     const followUpRow = followUp
       ? await this.model.findUnique({

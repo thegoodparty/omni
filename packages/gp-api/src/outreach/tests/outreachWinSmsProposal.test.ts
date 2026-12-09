@@ -268,6 +268,40 @@ describe('a Win text carrying a proposal key', () => {
       expect(stale.status).toBe(HttpStatus.CONFLICT)
     })
 
+    it('refuses a stale send once a keyed send replaced its draft and was paid', async () => {
+      const saved = await saveCardDraft()
+      const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
+      await finalize((keyed.data as { id: number }).id)
+
+      const stale = await submitDraft({ sourceDraftOutreachId: saved.id })
+
+      expect(stale.status).toBe(HttpStatus.CONFLICT)
+    })
+
+    it.each([
+      ['before', true],
+      ['after', false],
+    ])(
+      'refuses a stale send made %s a keyed send replaced its draft',
+      async (_when, staleFirst) => {
+        const saved = await saveCardDraft()
+        const createStale = () =>
+          submitDraft({
+            sourceDraftOutreachId: saved.id,
+            script: `${SCRIPT} Edited in the other tab.`,
+          })
+        const early = staleFirst ? await createStale() : null
+        const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
+        const stale = early ?? (await createStale())
+        expect(stale.status).toBe(HttpStatus.CREATED)
+
+        await finalize((keyed.data as { id: number }).id)
+        expect(await finalize((stale.data as { id: number }).id)).toBe(
+          'duplicate_refused',
+        )
+      },
+    )
+
     it('finishes the key hand-off on a redelivery after it failed', async () => {
       const saved = await saveCardDraft()
       const send = await submitDraft({ sourceDraftOutreachId: saved.id })
