@@ -40,6 +40,7 @@ it('judges one statement about the supplied text without tools', async () => {
   expect(resolveJudgeModel).toHaveBeenCalledWith('anthropic/test')
   expect(model.doGenerateCalls).toHaveLength(1)
   expect(model.doGenerateCalls[0]).toMatchObject({
+    maxOutputTokens: 128_000,
     responseFormat: { type: 'json' },
     prompt: expect.arrayContaining([
       {

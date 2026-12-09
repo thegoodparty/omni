@@ -50,8 +50,9 @@ expect(holds, reason).toBe(true)
 In an expected-result suite, use the same helper inside `judge` and return
 `holds`; set the case's `expected` to `true` or `false`. The suite still runs
 each case three times and checks that all three match. The helper makes a
-single model judgment per output, with no search or comparison against another
-build. It checks the supplied text, not whether the text is true in the world.
+single model judgment per output with a 60-second deadline, no search, and no
+comparison against another build. It checks the supplied text, not whether the
+text is true in the world.
 Include a source excerpt in `on` when the statement requires agreement with
 that source. A provider error or invalid response fails the test; it does not
 return `false`. Set `JUDGE_MODEL` and that provider's credentials.
