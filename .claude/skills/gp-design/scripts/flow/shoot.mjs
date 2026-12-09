@@ -1029,6 +1029,9 @@ if (!only) {
           id: uniq(`${x}-state-${slug(s.key)}`),
           title: s.of ? `${s.label} (on ${label(s.of)})` : s.label,
           step: at(s),
+          stepTitle: meta.steps[at(s)]
+            ? `${at(s) + 1}. ${meta.steps[at(s)].label}`
+            : null,
           ...p,
         })
     }
@@ -1088,8 +1091,8 @@ if (!only) {
       ]
         .map((n) => {
           const group = o.states.filter((s) => s.step === n)
-          const head = o.steps[n]
-            ? `States on ${o.steps[n].title}`
+          const head = group[0].stepTitle
+            ? `States on ${group[0].stepTitle}`
             : "Other states a click can't reach"
           return `<h3>${esc(head)}</h3>${rows(group, 8)}`
         })
