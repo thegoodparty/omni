@@ -146,6 +146,10 @@ const logoHeader = (): HTMLElement => {
   return header
 }
 
+// The welcome's background, laid over the whole screen on the way to it.
+const backdrop = (): HTMLElement | null =>
+  document.getElementById('gp-welcome-backdrop')
+
 const proCampaign = (party?: string): MockCampaign => ({
   id: 1,
   isPro: true,
@@ -155,6 +159,7 @@ const proCampaign = (party?: string): MockCampaign => ({
 describe('ElectionResultPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    backdrop()?.remove()
     mockIsImpersonating.mockReturnValue(false)
     mockCampaign.current = { id: 1, details: { electionDate: '2025-05-20' } }
     welcomeFlag.ready = true
@@ -658,10 +663,13 @@ describe('ElectionResultPage', () => {
 
       answerWon()
 
-      // The welcome congratulates them itself, so neither old step shows,
-      // and the answer they pressed shows the wait.
+      // The welcome congratulates them itself, so neither old step shows.
+      // Its background goes over the screen on the press, and the answer
+      // they pressed shows no spinner under it.
       const pressed = screen.getByRole('button', { name: 'I won' })
+      expect(backdrop()).not.toBeNull()
       await waitFor(() => expect(pressed).toBeDisabled())
+      expect(document.querySelector('.animate-spin')).toBeNull()
       await waitFor(() => {
         expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
       })
@@ -680,6 +688,7 @@ describe('ElectionResultPage', () => {
       expect(mockSetSelectedSlug).toHaveBeenCalledWith('eo-1')
       // Still waiting when the page changes, so the question never flashes back.
       expect(pressed).toBeDisabled()
+      expect(backdrop()).not.toBeNull()
     })
 
     it('does the same when the chat or the Home card answered "I won"', async () => {
@@ -687,11 +696,11 @@ describe('ElectionResultPage', () => {
       const created = mockOfficeCreated()
       render(<ElectionResultPage startWithWin />)
 
-      // Already answered, so the wait is a spinner: the question's loading
-      // skeleton would read as another screen loading in.
-      expect(
-        screen.getByRole('status', { name: 'Loading' }),
-      ).toBeInTheDocument()
+      // Already answered, so the wait is the welcome's own background and
+      // nothing else: no spinner, no skeleton, no header.
+      expect(screen.getByTestId('welcome-wait')).toBeInTheDocument()
+      expect(backdrop()).not.toBeNull()
+      expect(document.querySelector('.animate-spin')).toBeNull()
       expect(
         screen.queryByTestId('election-result-loading'),
       ).not.toBeInTheDocument()
@@ -709,13 +718,10 @@ describe('ElectionResultPage', () => {
       expect(
         screen.queryByRole('heading', { name: /Did you win/ }),
       ).not.toBeInTheDocument()
-      // The spinner holds until the page changes.
-      expect(
-        screen.getByRole('status', { name: 'Loading' }),
-      ).toBeInTheDocument()
-      expect(
-        screen.queryByTestId('election-result-loading'),
-      ).not.toBeInTheDocument()
+      // The background holds until the welcome takes it down.
+      expect(screen.getByTestId('welcome-wait')).toBeInTheDocument()
+      expect(backdrop()).not.toBeNull()
+      expect(document.querySelector('.animate-spin')).toBeNull()
     })
 
     it('waits for the flag before it acts on an "I won" from the chat', async () => {
@@ -831,6 +837,25 @@ describe('ElectionResultPage', () => {
         screen.getByRole('heading', { name: /Did you win/ }),
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'I won' })).toBeEnabled()
+      await waitFor(() => expect(backdrop()).toBeNull())
+    })
+
+    it.each([
+      ['in a major party', 'Democratic Party'],
+      ['with no party on the campaign', undefined],
+    ])('puts no welcome background up for a winner %s', async (_who, party) => {
+      mockCampaign.current = proCampaign(party)
+      mockOfficeCreated()
+      render(<ElectionResultPage />)
+
+      answerWon()
+
+      expect(
+        await screen.findByRole('heading', {
+          name: 'Congratulations, you won!',
+        }),
+      ).toBeInTheDocument()
+      expect(backdrop()).toBeNull()
     })
   })
 })

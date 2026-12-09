@@ -21,6 +21,7 @@ import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { longDay, monthDayTogether } from './firstMeeting'
 import { FOCUS_VERDICTS } from './warmWelcomeConfig'
+import { hideWelcomeBackdrop, showWelcomeBackdrop } from './welcomeBackdrop'
 
 vi.mock('helpers/analyticsHelper', async (importActual) => {
   const actual = await importActual<typeof import('helpers/analyticsHelper')>()
@@ -790,7 +791,7 @@ describe('the warm welcome', () => {
     )
   })
 
-  it('shrinks a number too wide for its card to 92% of the room inside it', async () => {
+  it('shrinks a number too wide for its card to 78% of the room inside it', async () => {
     reduceMotion()
     const sheet = document.createElement('style')
     sheet.textContent =
@@ -808,17 +809,19 @@ describe('the warm welcome', () => {
     })
     renderFlow()
 
-    // 480 of room inside the card, 92% of it for a number 600 wide at 100px.
-    const number = await screen.findByRole(
-      'img',
-      { name: '2,345,678' },
-      { timeout: 4000 },
-    )
-    await waitFor(() => expect(number.style.fontSize).toBe('73px'))
-
-    cardWidth.mockRestore()
-    numberWidth.mockRestore()
-    sheet.remove()
+    // 480 of room inside the card, 78% of it for a number 600 wide at 100px.
+    try {
+      const number = await screen.findByRole(
+        'img',
+        { name: '2,345,678' },
+        { timeout: 4000 },
+      )
+      await waitFor(() => expect(number.style.fontSize).toBe('62px'))
+    } finally {
+      cardWidth.mockRestore()
+      numberWidth.mockRestore()
+      sheet.remove()
+    }
   })
 
   it('leaves the card out when there is no number at all', async () => {
@@ -1597,5 +1600,55 @@ describe('who gets the warm welcome', () => {
     renderFlow()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+  })
+
+  it('waits on its own background, with no spinner, where the welcome is about to open', () => {
+    reduceMotion()
+    welcomeFlag.ready = false
+    mockLoad()
+    const { container } = render(
+      <SnackbarProvider>
+        <ServeOnboardingFlow opensWelcome />
+      </SnackbarProvider>,
+    )
+    expect(screen.getByTestId('welcome-wait')).toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('keeps the spinner for everyone the welcome does not open for', () => {
+    reduceMotion()
+    welcomeFlag.ready = false
+    mockLoad()
+    const { container } = renderFlow()
+    expect(screen.queryByTestId('welcome-wait')).not.toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).not.toBeNull()
+  })
+
+  describe('the background "I won" put up', () => {
+    const backdrop = (): HTMLElement | null =>
+      document.getElementById('gp-welcome-backdrop')
+
+    afterEach(() => {
+      hideWelcomeBackdrop()
+    })
+
+    it('comes down when the welcome opens', async () => {
+      reduceMotion()
+      mockLoad()
+      showWelcomeBackdrop()
+      expect(backdrop()).not.toBeNull()
+      renderFlow()
+      expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+      expect(backdrop()).toBeNull()
+    })
+
+    it('comes down when the stepper opens instead', async () => {
+      reduceMotion()
+      mockLoad({ office: buildOffice({ party: 'democratic' }) })
+      showWelcomeBackdrop()
+      renderFlow()
+      await stepperLoads()
+      await waitFor(() => expect(backdrop()).toBeNull())
+    })
   })
 })

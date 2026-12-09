@@ -115,6 +115,11 @@
     filter: hue-rotate(var(--bg-hue));
   }
 }
+@keyframes ww-tintin {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes ww-zin {
   0% {
     opacity: 0;
@@ -462,6 +467,14 @@
   --bg-hue: 15deg;
   --bg-op: 0.95;
 }
+/* The wait before the welcome is up: the stage's gradient over the whole
+   screen and nothing on it. The stage opens on the same gradient, and its
+   two drifting tints fade in from there, so nothing swaps when it arrives. */
+.ww .wait {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
+}
 .ww .stage::before,
 .ww .stage::after {
   content: '';
@@ -479,7 +492,8 @@
   );
   animation:
     ww-bgA var(--bg-speed) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite;
+    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite,
+    ww-tintin 0.9s ease both;
 }
 .ww .stage::after {
   background: radial-gradient(
@@ -489,7 +503,8 @@
   );
   animation:
     ww-bgB calc(var(--bg-speed) * 1.35) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse;
+    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse,
+    ww-tintin 0.9s ease both;
 }
 @media (prefers-reduced-motion: reduce) {
   .ww .stage::before,
@@ -2147,6 +2162,40 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ww .pk .factsfold {
+    transition: none;
+  }
+}
+/* Long titles (Olly Farshi, Dec 9: titles in full, with the rule and the
+   two facts lined up). Three across, the cards share two rows, so the title
+   row is as tall as the longest title and nothing is cut or shrunk. The gap
+   above the facts is the fold's own padding here, so a row of cards with no
+   facts adds no height. On phones the cards stack and a long title only
+   makes its own card taller. */
+@media (min-width: 960px) {
+  .ww .picks {
+    grid-template-rows: auto auto;
+    row-gap: 0;
+  }
+  .ww .picks .pk {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pk .factsfold {
+    padding-top: 12px;
+    transition:
+      grid-template-rows 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      padding-top 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 0.45s ease 0.12s;
+  }
+  .ww .picks .pk .factsfold.off {
+    padding-top: 0;
+    margin-top: 0;
+  }
+}
+@media (min-width: 960px) and (prefers-reduced-motion: reduce) {
+  .ww .picks .pk .factsfold {
     transition: none;
   }
 }

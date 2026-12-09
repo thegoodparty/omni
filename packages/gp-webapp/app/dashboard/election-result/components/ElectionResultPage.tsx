@@ -25,7 +25,6 @@ import {
   AlertAction,
 } from '@styleguide/components/ui/alert'
 import { Button } from '@styleguide/components/ui/button'
-import { Spinner } from '@styleguide/components/ui/spinner'
 import { ClockIcon, HeartIcon, InfoIcon } from '@styleguide/components/ui/icons'
 import { SERVE_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
 import {
@@ -40,7 +39,12 @@ import { CongratulationsStep } from './CongratulationsStep'
 import { PrepareToServe } from './PrepareToServe'
 import { ElectionResultHeader } from './ElectionResultHeader'
 import { servePartyFromCampaign } from 'app/serve/onboarding/winParty'
-import { isWarmWelcomeOffice } from 'app/serve/onboarding/warmWelcome/warmWelcomeConfig'
+import {
+  hideWelcomeBackdrop,
+  showWelcomeBackdrop,
+  WELCOME_BACKGROUND,
+} from 'app/serve/onboarding/warmWelcome/welcomeBackdrop'
+import { winGoesToWelcome } from '../winGoesToWelcome'
 import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
 import { MY_ELECTED_OFFICES_QUERY_KEY } from 'app/dashboard/shared/myElectedOfficesQuery'
 
@@ -95,15 +99,7 @@ export default function ElectionResultPage({
   // created with the campaign's party, which is what the welcome's own rule
   // reads. Not the treatment itself, so no exposure is tracked here.
   const welcomeFlag = useServeWarmWelcomeFlag(false)
-  const goesStraightToWelcome =
-    welcomeFlag.enabled &&
-    wasEverPro &&
-    campaign !== null &&
-    campaign !== undefined &&
-    isWarmWelcomeOffice(
-      { campaignId: campaign.id, onboardingCompletedAt: null },
-      servePartyFromCampaign(campaign.details) ?? null,
-    )
+  const goesStraightToWelcome = winGoesToWelcome(campaign, welcomeFlag.enabled)
 
   function handleDismiss() {
     dismissElectionResult()
@@ -211,6 +207,7 @@ export default function ElectionResultPage({
       await startServeHandoff()
     } catch (e) {
       console.error('Error submitting General Result:', e)
+      hideWelcomeBackdrop()
       errorSnackbar('Failed to submit election result.')
       setRequestState({ submitting: false, error: true })
     }
@@ -225,6 +222,10 @@ export default function ElectionResultPage({
     }
     if (selection === RESULT_WON && wasEverPro) {
       if (goesStraightToWelcome) {
+        // No loading state between the answer and the welcome: its own
+        // background fades in over this page at once, and the welcome opens
+        // on it when the office is ready.
+        showWelcomeBackdrop()
         await handleStartServing()
         return
       }
@@ -279,17 +280,26 @@ export default function ElectionResultPage({
   // An ever-Pro candidate's "I won" depends on the flag, so the answers wait
   // for it: a press before it loads would take the two old steps and then
   // the welcome, congratulating them twice.
-  const isLoading = !campaign || (wasEverPro && !welcomeFlag.ready)
+  const answered = startWithWin && view === 'ask' && !requestState.error
+  const isLoading = !campaign || (wasEverPro && !welcomeFlag.ready) || answered
 
-  // An "I won" from the chat or the Home card is already answered, so the
-  // wait is the spinner onboarding shows next, not the question's skeleton.
-  if (startWithWin && view === 'ask' && !requestState.error) {
+  // An "I won" from the chat or the Home card is already answered. On its
+  // way to the welcome this page is the welcome's background and nothing
+  // else, under the one the press laid over the screen. Until the campaign
+  // and the flag say which way the win goes it draws nothing, so the
+  // question's skeleton never comes before the welcome.
+  if (answered && goesStraightToWelcome) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Spinner />
-      </div>
+      <div
+        role="status"
+        aria-label="Loading"
+        data-testid="welcome-wait"
+        className="fixed inset-0 z-50"
+        style={{ background: WELCOME_BACKGROUND }}
+      />
     )
   }
+  if (answered && (!campaign || !welcomeFlag.ready)) return <></>
 
   if (view === 'won' && wasEverPro) {
     return (
@@ -367,6 +377,7 @@ export default function ElectionResultPage({
                       option={option}
                       selected={selectedOption === option.key}
                       submitting={requestState.submitting}
+                      quiet={goesStraightToWelcome}
                       onSelect={handleSelection}
                     />
                   ))}

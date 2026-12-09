@@ -46,9 +46,10 @@ const padded = (value: number, digits: number): string =>
 
 // A number at its final value has to fit its card: at the design's size a
 // district of two million ran past the card's edge. This is the size that
-// fills 92% of the card's inner width, or null when the design's size
-// already fits. It is measured on the final value, commas included.
-const FIT_SHARE = 0.92
+// fills 78% of the card's inner width, or null when the design's size
+// already fits, so a long number keeps clear space on both sides. It is
+// measured on the final value, commas included.
+const FIT_SHARE = 0.78
 const fittedSize = (number: HTMLElement, value: number): number | null => {
   const card = number.parentElement
   if (!card) return null

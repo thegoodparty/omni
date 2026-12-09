@@ -74,8 +74,10 @@ export interface WelcomeWinner {
   // When the welcome first opened and asked gp-api to start the search that
   // finds issues and rates the cards (the runner's clock, in ms).
   openedAt: number
-  // What showed between "I won" and the welcome, in order, with how long.
+  // What showed between "I won" and the welcome, in order, with how long,
+  // and the same for the page load that comes back to it.
   handoff: string
+  comingBack: string
 }
 
 // "Wednesday, December 16", as the welcome writes a day.
@@ -117,12 +119,14 @@ export const listMeetings = async (
   return data.meetings
 }
 
-// What a winner sees from "I won" until the welcome is up. A recorder in the
-// page notes it every 30ms and keeps it in session storage, which a full
-// page load does not clear. The election result page's grey loading skeleton
-// reads as another screen loading in, so it must not show once they have
-// answered, and neither may any other screen's heading.
+// What a winner sees from "I won" until the welcome is up, and again when
+// they come back to it. A recorder in the page notes it every 30ms and keeps
+// it in session storage, which a full page load does not clear. The wait is
+// the welcome's own background and nothing else (Olly Farshi, Dec 9: no
+// spinner): a spinner, the election result page's grey loading skeleton or
+// any other screen's heading fails the test.
 const HANDOFF_KEY = 'e2e-welcome-handoff'
+const RETURN_KEY = 'e2e-welcome-return'
 
 interface HandoffRun {
   shows: string
@@ -134,14 +138,21 @@ const recordHandoff = (key: string): void => {
   const kept = sessionStorage.getItem(key)
   const runs = kept ? (JSON.parse(kept) as HandoffRun[]) : []
   const shows = (): string => {
-    if (document.querySelector('.ww')) return 'welcome'
+    if (document.querySelector('.ww .shell')) return 'welcome'
+    const backdrop = document.getElementById('gp-welcome-backdrop')
+    if (
+      document.querySelector('[data-testid="welcome-wait"]') ||
+      (backdrop && Number(getComputedStyle(backdrop).opacity) > 0.98)
+    ) {
+      return 'background'
+    }
     if (document.querySelector('[data-testid="election-result-loading"]')) {
       return 'skeleton'
     }
+    if (document.querySelector('.animate-spin')) return 'spinner'
     if (document.querySelector('#election-results-heading')) return 'question'
     const heading = document.querySelector('h1')?.textContent
-    if (heading) return `heading "${heading.slice(0, 40)}"`
-    return document.querySelector('.animate-spin') ? 'spinner' : 'blank'
+    return heading ? `heading "${heading.slice(0, 40)}"` : 'blank'
   }
   let current: HandoffRun | null = null
   let since = 0
@@ -160,6 +171,30 @@ const recordHandoff = (key: string): void => {
       clearInterval(timer)
     }
   }, 30)
+}
+
+// Reads a recording back once the welcome is up, and holds it to what may
+// show: `allowed`, the welcome's background, and the welcome.
+const readHandoff = async (
+  page: Page,
+  key: string,
+  allowed: string[],
+  what: string,
+): Promise<string> => {
+  await page.waitForFunction(
+    (name) => sessionStorage.getItem(`${name}-over`) !== null,
+    key,
+    { timeout: 30_000 },
+  )
+  const kept = await page.evaluate((name) => sessionStorage.getItem(name), key)
+  const runs = JSON.parse(kept ?? '[]') as HandoffRun[]
+  const seen = runs.map((run) => run.shows)
+  const expected = [...allowed, 'blank', 'background', 'welcome']
+  expect(
+    seen.filter((shows) => !expected.includes(shows)),
+    `${what}: ${seen.join(' > ')}`,
+  ).toEqual([])
+  return runs.map((run) => `${run.shows} ${run.ms}ms`).join(' > ')
 }
 
 // With the flag on, "I won" is the whole handoff: the office is created and
@@ -185,30 +220,14 @@ const winStraightToWelcome = async (
   await expect(
     page.getByRole('button', { name: 'Start preparing to serve' }),
   ).toHaveCount(0)
-  await page.waitForFunction(
-    (key) => sessionStorage.getItem(`${key}-over`) !== null,
+  // An answer pressed on the page fades out under the background; one from
+  // the chat is already answered, so the question never shows.
+  return readHandoff(
+    page,
     HANDOFF_KEY,
-    { timeout: 30_000 },
+    from === 'page' ? ['question'] : [],
+    'between "I won" and the welcome',
   )
-  const kept = await page.evaluate(
-    (key) => sessionStorage.getItem(key),
-    HANDOFF_KEY,
-  )
-  const runs = JSON.parse(kept ?? '[]') as HandoffRun[]
-  const seen = runs.map((run) => run.shows)
-  // An answer pressed on the page shows its own wait on the question; one
-  // from the chat is already answered, so the question never shows.
-  const expected = [
-    ...(from === 'page' ? ['question'] : []),
-    'spinner',
-    'blank',
-    'welcome',
-  ]
-  expect(
-    seen.filter((shows) => !expected.includes(shows)),
-    `between "I won" and the welcome: ${seen.join(' > ')}`,
-  ).toEqual([])
-  return runs.map((run) => `${run.shows} ${run.ms}ms`).join(' > ')
 }
 
 // A Pro candidate who has just pressed "I won" and sits on the welcome's
@@ -266,10 +285,17 @@ export const setupWelcomeWinner = async (
       ],
     }),
   )
+  await page.addInitScript(recordHandoff, RETURN_KEY)
   await page.reload()
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
+  const comingBack = await readHandoff(
+    page,
+    RETURN_KEY,
+    [],
+    'coming back to the welcome',
+  )
 
-  return { client, office, meetingDay, openedAt, handoff }
+  return { client, office, meetingDay, openedAt, handoff, comingBack }
 }
 
 export const wonHeading = (page: Page): Locator =>

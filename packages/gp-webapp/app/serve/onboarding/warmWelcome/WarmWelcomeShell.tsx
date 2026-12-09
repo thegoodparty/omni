@@ -15,6 +15,7 @@ import {
   STEP_ENTRANCE_OFFSET_MS,
 } from './Reveal'
 import { Btn, cx, FoilLogo, Tap, vars, type BtnKind } from './parts'
+import { hideWelcomeBackdrop } from './welcomeBackdrop'
 import {
   WARM_WELCOME_COPY,
   WARM_WELCOME_STEP_LABELS,
@@ -164,6 +165,9 @@ export const WarmWelcomeShell = ({
   const dockRef = useRef<Dock | null>(null)
   const footerRef = useRef<HTMLDivElement>(null)
   const [shell, setShell] = useState<HTMLElement | null>(null)
+
+  // The frame is up, on the same background an "I won" laid over the screen.
+  useEffect(() => hideWelcomeBackdrop(), [])
 
   useEffect(() => {
     let second = 0

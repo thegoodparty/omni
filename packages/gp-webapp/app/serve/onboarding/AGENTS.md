@@ -15,6 +15,8 @@ progress bar; the step set and order live in `serveOnboardingConfig.ts`.
 | `warmWelcome/WarmWelcomeFlow.tsx`     | The warm welcome: who gets it, its data, checkpoints, saves and Done  |
 | `warmWelcome/warmWelcomeConfig.ts`    | Its step ids, which steps are in the flow, office wording, all copy   |
 | `warmWelcome/WarmWelcomeShell.tsx`    | Its frame: breadcrumb, stage, Back, and the footer's docked buttons   |
+| `warmWelcome/WelcomeWait.tsx`         | What shows while the welcome loads: its background, nothing on it     |
+| `warmWelcome/welcomeBackdrop.ts`      | The same background, put up on "I won" and kept across the page change |
 | `warmWelcome/warmWelcome.css`         | The design's own stylesheet, scoped under `.ww`                       |
 | `warmWelcome/parts.tsx`               | The one raw `<button>` (`Tap`), `Btn`, the foil logo                  |
 | `warmWelcome/Reveal.tsx`              | Word-by-word reveal, rise, and the handoff between a step's states    |
@@ -78,10 +80,12 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
   vote count on file shows the one number; neither leaves the card out.
-  A number wider than its card is shrunk to 92% of the room inside it (Olly
-  Farshi, Dec 9, on a district of over two million). The size is worked out
-  from the final value before its zeros arrive and never changes while it
-  counts (`fittedSize` in `WonStep.tsx`).
+  A number wider than 78% of the room inside its card is shrunk to that
+  share (Olly Farshi, Dec 9, on a district of over two million: "those
+  numbers are running right to the edge of the container"), so seven digits
+  keep clear space on both sides on a desktop and on a phone. The size is
+  worked out from the final value before its zeros arrive and never changes
+  while it counts (`fittedSize` in `WonStep.tsx`).
   The headline names the winner unless the name takes it past three lines
   or off the side of the screen, measured as laid out (`lineCount.ts`);
   then it is the line for a winner with no first name.
@@ -145,6 +149,14 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   attributes so nothing is read out), so it is as tall as the longest at
   any width, and a shorter verdict sits centered in it.
 
+  A title is shown in full, however long (gp-api allows 120 characters):
+  never cut, never shrunk (Olly Farshi, Dec 9). Three across (from 960px)
+  the cards share two grid rows (`subgrid`), so the title row is as tall as
+  the longest title and the rule and the two facts line up across the
+  cards. Below that the cards stack and each is as tall as its own title.
+  The gap between the title and the facts is the facts' own padding, so a
+  card with no facts yet has none.
+
   **The two facts are a search's rating, and nothing stands in for one**
   (Olly Farshi, Nov 30). A card gp-api has not rated comes back with both
   facts null. `useShownFocus` (`focusCards.ts`) decides what is on screen:
@@ -182,6 +194,34 @@ script sets the canvas's own opacity, which is why its fade
 (`ConfettiLayer`'s `leaving`) is `!important`. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add
 their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
+
+**The wait before the welcome is the welcome's own background, never a
+spinner** (Olly Farshi, Dec 9: "do we even need the spinner? Can we just go
+straight to it?"). Creating the office, saving the win, switching
+organization and loading this page take real time; none of it looks like
+loading. Three pieces draw the same gradient (`WELCOME_BACKGROUND`, the
+stage's base):
+
+- `showWelcomeBackdrop` (`welcomeBackdrop.ts`) appends one element to
+  `document.body` on the "I won" press (the page, the chat, the Home card)
+  and fades it in over everything in 240ms. It is plain DOM, not React, so
+  it survives the route change and the remount an organization switch
+  causes. The shell's mount fades it out; so do the stepper opening instead
+  and a failed handoff, and it takes itself down after 20 seconds.
+- `WelcomeWait` is what `/serve/onboarding` renders until the shell mounts:
+  the page's Suspense fallback, the gate's wait for the flag and the
+  office, and the flow's wait for its first data. `page.tsx` works out
+  `opensWelcome` on the server (the flag, and `isWarmWelcomeOffice` on the
+  office it found), so a reload starts on the background too. Everyone the
+  welcome does not open for keeps the stepper's spinner.
+- The shell opens with its header and footer closed, so its first frame is
+  that gradient full screen. The stage's two drifting tints fade in
+  (`ww-tintin`), which is why nothing changes on screen when the shell takes
+  over from the wait.
+
+You won's entrance starts when the data is ready. `warm-welcome.spec.ts`
+records what shows from the press to the welcome, and on the reload, and
+fails on a spinner, a skeleton or another screen's heading.
 
 Each forward move writes its step id to `onboardingStep` behind the move.
 gp-api's `SERVE_ONBOARDING_STEPS` lists the `warm-*` ids; a checkpoint the

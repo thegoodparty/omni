@@ -369,6 +369,7 @@ test.describe('the warm welcome, yes to everything', () => {
       ...arrival,
       ...rating.reading,
       handoff: winner.handoff,
+      comingBack: winner.comingBack,
     })
     expect(pageErrors.errors).toEqual([])
   })
@@ -416,10 +417,8 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
   // This winner answered in the campaign manager chat, not on the page.
-  const { client, meetingDay, openedAt, handoff } = await setupWelcomeWinner(
-    page,
-    { staff: true, from: 'chat' },
-  )
+  const { client, meetingDay, openedAt, handoff, comingBack } =
+    await setupWelcomeWinner(page, { staff: true, from: 'chat' })
   const rating = watchRating(client, openedAt, RATING_WATCH_MS)
   const corrected = addDays(meetingDay, -1)
   const savedDate = { meetingDate: isoDay(corrected), meetingTime: '18:00' }
@@ -528,6 +527,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
     ...arrival,
     ...rating.reading,
     handoff,
+    comingBack,
   })
   expect(pageErrors.errors).toEqual([])
 })
