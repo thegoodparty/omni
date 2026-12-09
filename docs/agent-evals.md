@@ -145,8 +145,9 @@ On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example
 `JUDGE_PAIRWISE=agentic` runs existing pairwise suites without changing their
 definitions. One case runs once on each arm. The judge receives the two full
 outputs in a blind order and can use Amazon Bedrock AgentCore Web Search to
-check public facts. It does not read the case's `grading` fields. There is no
-second round or suite-level vote.
+check public facts. The grader has up to 15 steps and cannot search on the
+last one. It does not read the case's `grading` fields. There is no second
+round or suite-level vote.
 
 Each case is one Vitest test. **Worse** fails; **Better** and **No difference**
 pass. If an arm or the grader fails, the test fails without a verdict. The

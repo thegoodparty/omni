@@ -25,6 +25,8 @@ const comparison = z.object({
   reason,
 })
 
+const pairwiseStepLimit = 15
+
 const comparePrompt = `Compare outputs A and B for the same task. You do not know which build produced either output.
 Prefer the output that is materially more correct or useful. If neither is materially better, choose same. Do not reward style, length, or phrasing alone.
 Give one short reason for your judgment. If a public fact could decide the verdict, you may check it with web search.
@@ -38,7 +40,7 @@ const generateJudgment = async <Value>(
   schema: z.ZodType<Value>,
   options: Pick<
     Parameters<typeof generateText>[0],
-    'system' | 'tools' | 'stopWhen' | 'timeout'
+    'system' | 'tools' | 'stopWhen' | 'prepareStep' | 'timeout'
   > & { prompt: string },
 ): Promise<Value> => {
   const format = Output.object({ schema })
@@ -86,7 +88,9 @@ export const compareOutputs = async (a: string, b: string) =>
   generateJudgment(comparison, {
     system: comparePrompt,
     prompt: JSON.stringify({ A: a, B: b }),
-    stopWhen: stepCountIs(4),
+    stopWhen: stepCountIs(pairwiseStepLimit),
+    prepareStep: ({ stepNumber }) =>
+      stepNumber === pairwiseStepLimit - 1 ? { activeTools: [] } : undefined,
     timeout: 90_000,
     tools: {
       web_search: tool({

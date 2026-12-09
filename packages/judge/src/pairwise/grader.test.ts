@@ -27,22 +27,23 @@ const answer = (text: string) => ({
   warnings: [],
 })
 
+const searchCall = (query: string, id: string) => ({
+  ...answer(''),
+  content: [
+    {
+      type: 'tool-call' as const,
+      toolCallId: id,
+      toolName: 'web_search',
+      input: JSON.stringify({ query }),
+    },
+  ],
+  finishReason: { unified: 'tool-calls' as const, raw: 'tool-calls' },
+})
+
 const usesSearch = (query: string) => {
   const model = new MockLanguageModelV3({
     doGenerate: [
-      {
-        content: [
-          {
-            type: 'tool-call',
-            toolCallId: 'search-1',
-            toolName: 'web_search',
-            input: JSON.stringify({ query }),
-          },
-        ],
-        finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
-        usage,
-        warnings: [],
-      },
+      searchCall(query, 'search-1'),
       answer('{"preference":"B","reason":"Only B gives the correct fee."}'),
     ],
   })
@@ -98,6 +99,29 @@ it('searches AgentCore and uses the result to complete the same grading loop', a
   expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
     'Fee schedule',
   )
+})
+
+it('keeps search available for 14 steps and reserves step 15 for the verdict', async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: [
+      ...Array.from({ length: 14 }, (_, step) =>
+        searchCall('published permit fee', `search-${step}`),
+      ),
+      answer('{"preference":"B","reason":"B gives the correct fee."}'),
+    ],
+  })
+  vi.mocked(resolveJudgeModel).mockReturnValue(model)
+  send.mockResolvedValue({ results: [] })
+
+  await expect(compareOutputs('first', 'second')).resolves.toMatchObject({
+    preference: 'B',
+  })
+  expect(send).toHaveBeenCalledTimes(14)
+  expect(model.doGenerateCalls).toHaveLength(15)
+  expect(model.doGenerateCalls[13]?.tools).toMatchObject([
+    { name: 'web_search' },
+  ])
+  expect(model.doGenerateCalls[14]?.tools ?? []).toEqual([])
 })
 
 it('does not search for an email or turn a refused search into a verdict', async () => {
