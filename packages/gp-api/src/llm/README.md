@@ -21,10 +21,12 @@ ECS task role. No bearer token or per-call metadata lookup. Calls use the
 AWS-owned US profiles rather than bare model IDs, which AWS exposes only via
 an inference profile. gp-api creates no application profiles.
 
-The AI SDK provider registry resolves explicit references such as
-`bedrock:us.anthropic.claude-sonnet-4-6`. Existing bare Claude IDs keep their
-model and fallback order: deployed gp-api resolves them to the matching US
-system profile; local runs resolve them to direct Anthropic. `LlmService`
+[`modelCatalog.ts`](modelCatalog.ts) is the supported model list. Callers use
+provider-qualified IDs and TypeScript checks them against the catalog. Config
+strings are checked at runtime. In an existing local `.env`, use catalog IDs
+for `AI_MODELS` and `AI_FALLBACK_MODEL`, not bare Claude IDs.
+`bedrock.anthropic.claude-sonnet-4-6` uses `us.anthropic.claude-sonnet-4-6`
+on deployed gp-api and `claude-sonnet-4-6` on local Anthropic. `LlmService`
 uses a 64,000-token Bedrock output budget when a caller supplies none.
 Structured calls use native
 [`output_config.format`](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-structured-outputs.html)
@@ -34,10 +36,12 @@ is not grounds to restart a turn on another model. Scoped queries, no-cache
 behavior and private-tool receipts remain unchanged. No user-ID header is
 sent to Bedrock.
 
-The shared resolver accepts an explicit `fireworks:accounts/fireworks/models/...`
-reference for Fireworks using the deployment's `FIREWORKS_API_KEY`. No shipped
-model points there; a fallback chain cannot mix providers. Sensitive scopes
-still use only Claude models. Fireworks reports billed costs by deployment
+Fireworks is selected explicitly as `fireworks.deepseek-v4p1-flash-1017`.
+The resolver sends `accounts/fireworks/models/deepseek-v4p1-flash-1017`
+on the wire, using the deployment’s
+`FIREWORKS_API_KEY`. No product fallback points there. A fallback chain
+cannot mix providers, and sensitive chat scopes use only Bedrock catalog
+models (direct Anthropic locally). Fireworks reports billed costs by deployment
 key and model. Bedrock system profiles do not separate billed costs by gp-api
 workload or environment.
 
@@ -72,7 +76,10 @@ The pinned AI SDK emits provider-call spans via the existing
 Keep run and tool spans for context, not as extra generations. Deployed Claude
 spans report the US profile ID in the request, the returned Claude ID in the
 response, and input/output totals plus the SDK cache-read and cache-write
-attributes. Keep `recordInputs` and `recordOutputs` off. No additional
+attributes. The SDK also sends `ai.telemetry.metadata.catalogModelId` with
+the provider-qualified catalog ID. Keep the wire IDs on the standard
+request/response model attributes for pricing. Keep `recordInputs` and
+`recordOutputs` off. No additional
 processor, exporter, model metrics or dashboard.
 
 ### Verify in dev before production

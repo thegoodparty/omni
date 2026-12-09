@@ -87,8 +87,8 @@ import { voterFilterBaseSchema } from '@/shared/schemas/voterFilterBase.schema'
 // outreach all flow into the model context, so it runs only supported Claude models. The
 // registry fails closed if an unsupported model is configured.
 export const PRIORITY_FLOW_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // Every draft goes out under the official's name, and the drawer refuses one

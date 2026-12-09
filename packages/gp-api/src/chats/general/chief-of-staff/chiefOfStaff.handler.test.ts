@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import { asSchema } from 'ai'
 import { ChatScope } from '../../../generated/prisma'
 import {
@@ -102,7 +103,7 @@ describe('ChiefOfStaffHandler', () => {
     expect(handler.scope).toBe(ChatScope.chief_of_staff)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...CHIEF_OF_STAFF_MODELS])
-    expect(handler.models.every((m) => m.startsWith('claude'))).toBe(true)
+    expect(handler.models.every(isBedrockModelId)).toBe(true)
   })
 
   it('builds the safe v1 tool set (priorities + briefing reads)', async () => {

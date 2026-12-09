@@ -363,6 +363,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       experimental_telemetry: {
         isEnabled: true,
         functionId: `agent.${args.agentName}`,
+        metadata: { catalogModelId: args.modelId },
         recordInputs: false,
         recordOutputs: false,
       },

@@ -98,7 +98,7 @@ describe('an agent run at shutdown', () => {
       allowDeadLetterRedrive: false,
       input: z.object({ organizationSlug: z.string() }),
       output: z.object({ summary: z.string() }),
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       prompt: 'Keep looking it up.',
       tools: {
         lookUp: {
@@ -129,7 +129,7 @@ describe('an agent run at shutdown', () => {
           return { stream: simulateReadableStream({ chunks: lookUpCall() }) }
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     await service.prisma.organization.create({
@@ -175,7 +175,7 @@ describe('an agent run at shutdown', () => {
     })
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     const onArtifact = vi.spyOn(AGENTS.testAgent!, 'onArtifact')
@@ -248,7 +248,7 @@ describe('an agent run at shutdown', () => {
           }
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     await service.prisma.organization.create({

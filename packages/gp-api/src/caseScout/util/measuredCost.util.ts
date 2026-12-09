@@ -16,7 +16,7 @@ export type CaseScoutInferenceProvider = 'anthropic' | 'bedrock'
 // write is priced at that rate. Keyed by the model, so changing SCORING_MODEL
 // does not compile until its prices are added here.
 const PRICES = {
-  'claude-opus-4-7': {
+  'bedrock.anthropic.claude-opus-4-7': {
     anthropic: { input: 5, cacheWrite: 6.25, cacheRead: 0.5, output: 25 },
     bedrock: { input: 5.5, cacheWrite: 6.875, cacheRead: 0.55, output: 27.5 },
   },

@@ -19,7 +19,7 @@ export const campaignTrackerTasksAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: CampaignTrackerTasksInputSchema,
   output: CampaignTrackerTasksOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: CAMPAIGN_TRACKER_TASKS_PROMPT,
   tools: {
     listCampaignTrackerTasks,

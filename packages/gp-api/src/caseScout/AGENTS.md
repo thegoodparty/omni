@@ -257,7 +257,7 @@ and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Inference and spend
 
-All three calls use `claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
+All three calls use `bedrock.anthropic.claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
 in deployed gp-api. Local calls still use direct Anthropic. Scoring preserves
 the strict native schema and both cache points; none of the calls use tools or
 SDK generation retries. The flat estimated budget is unchanged.

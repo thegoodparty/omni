@@ -1,5 +1,6 @@
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmTool, LlmStreamUsage } from '@/llm/services/llm.service'
+import type { InferenceModelId } from '@/llm/modelCatalog'
 import type { ChatAnchor } from '@goodparty_org/contracts'
 import type { FinalizeTurn } from '@/chats/services/chatStream.service'
 
@@ -30,7 +31,7 @@ export interface ChatScopeHandler<
   // turn's context.
   isSensitive: boolean
   // Claude-only model chain for this scope, in fallback order.
-  models: string[]
+  models: readonly InferenceModelId[]
   // Raises the tool-loop step budget for research-heavy scopes.
   readonly maxSteps?: number
   // Braintrust trace name for the turn. Defaults to `${scope}-chat-stream`.

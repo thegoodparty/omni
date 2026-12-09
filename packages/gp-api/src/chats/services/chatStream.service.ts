@@ -13,6 +13,7 @@ import {
   PEOPLE_TOOL_RECEIPT,
 } from '@/llm/tools/peopleDataReceipt'
 import { isToolRefusal } from '@goodparty_org/contracts'
+import type { InferenceModelId } from '@/llm/modelCatalog'
 import {
   type LlmFilePart,
   type LlmMessage,
@@ -136,7 +137,7 @@ export interface StreamArgs {
   // The user message's own id, when the client sent one. It becomes that
   // row's id, so a retried send finds the turn already stored.
   userMessageId?: string
-  models?: string[]
+  models?: readonly InferenceModelId[]
   maxSteps?: number
   // Called once after a clean finish with the turn's resolved token usage and
   // the model that produced it. Optional so only scopes that meter usage (the

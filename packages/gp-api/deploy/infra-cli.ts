@@ -282,14 +282,11 @@ yargs(hideBin(process.argv))
         await checkSecretKeys(argv.environment)
       }
       if (process.env.CI) {
-        // A preview stack is throwaway, so the plan-then-apply pass `up`
-        // runs by default only cost it ~15s of a second program run. dev and
-        // prod keep it.
-        run(
-          argv.environment === 'preview'
-            ? 'pulumi up --diff --yes --skip-preview'
-            : 'pulumi up --diff --yes --refresh --run-program',
-        )
+        // Preview stacks still skip planning, but v7 must refresh existing
+        // queue state before applying to avoid an empty SetQueueAttributes.
+        const skipPreview =
+          argv.environment === 'preview' ? ' --skip-preview' : ''
+        run(`pulumi up --diff --yes --refresh --run-program${skipPreview}`)
       } else {
         run('pulumi up --diff --refresh --run-program')
       }

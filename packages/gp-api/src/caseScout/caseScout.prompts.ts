@@ -1,10 +1,12 @@
 import { buildProductKnowledgeBlocks } from '@/chats/general/product-knowledge/productKnowledgePrompt'
 import type { ProductMode } from '@/chats/general/product-knowledge/productMap'
+import type { BedrockModelId } from '@/llm/modelCatalog'
 
 // The quality bench graded these prompts. A change here is a prompt change:
 // run the bench before and after (src/chats/evals/caseScoutBench/README.md).
 
-export const SCORING_MODEL = 'claude-opus-4-7'
+export const SCORING_MODEL =
+  'bedrock.anthropic.claude-opus-4-7' satisfies BedrockModelId
 
 // The judge seeds every campaign_assistant case with this race, so drafts name
 // it on purpose. The second read sees no fixture note and read it as a real

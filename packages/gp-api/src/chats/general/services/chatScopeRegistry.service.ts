@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import {
   CHAT_SCOPE_HANDLERS,
   ChatScopeHandler,
@@ -13,7 +14,7 @@ export class ChatScopeRegistry {
     for (const handler of handlers) {
       // Reject an unsupported model in a sensitive scope before its first turn.
       if (handler.isSensitive) {
-        const offending = handler.models.filter((m) => !m.startsWith('claude-'))
+        const offending = handler.models.filter((m) => !isBedrockModelId(m))
         if (handler.models.length === 0 || offending.length > 0) {
           throw new Error(
             `Sensitive chat scope "${handler.scope}" must declare a ` +

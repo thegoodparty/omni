@@ -31,7 +31,7 @@ const buildHandler = (
   ({
     scope: SCOPE,
     isSensitive: true,
-    models: ['claude-sonnet-4-6'],
+    models: ['bedrock.anthropic.claude-sonnet-4-6'],
     resolveConversation: vi.fn(() =>
       Promise.resolve({ conversationId: 'conv-new', created: true }),
     ),
@@ -316,7 +316,7 @@ describe('GeneralChatsService', () => {
       expect(streamArgs.value).toMatchObject({
         conversationId: 'c1',
         systemPrompt: 'system',
-        models: ['claude-sonnet-4-6'],
+        models: ['bedrock.anthropic.claude-sonnet-4-6'],
       })
     },
   )

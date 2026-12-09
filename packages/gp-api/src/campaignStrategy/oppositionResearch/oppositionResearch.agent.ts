@@ -15,7 +15,7 @@ export const oppositionResearchAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: OppositionResearchInputSchema,
   output: OppositionResearchOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: OPPOSITION_RESEARCH_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   // The native dispatch commits its run and plan link together, so the section

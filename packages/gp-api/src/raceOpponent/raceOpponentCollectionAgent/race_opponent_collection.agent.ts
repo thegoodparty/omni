@@ -16,7 +16,7 @@ export const raceOpponentCollectionAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: RaceOpponentCollectionInputSchema,
   output: RaceOpponentCollectionOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_COLLECTION_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   // The collection's own persist, shared with the PMF Engine's result consumer:

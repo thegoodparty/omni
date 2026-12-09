@@ -13,7 +13,7 @@ export const raceOpponentActionsAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: RaceOpponentActionsInputSchema,
   output: RaceOpponentActionsOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_ACTIONS_PROMPT,
   // The original scope rule. A run that read no warehouse data
   // may not submit cards claiming district numbers unless it declares one of

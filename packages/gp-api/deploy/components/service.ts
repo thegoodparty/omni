@@ -35,6 +35,7 @@ export interface ServiceConfig {
     }[]
   >
   dependsOn: pulumi.ResourceOptions['dependsOn']
+  modelAgreements: pulumi.Resource[]
 }
 
 // Owned by thegoodparty/ops (step 6a of its docs/deploy-role-trust.md). The
@@ -89,6 +90,7 @@ export function createService({
   environmentVariables,
   permissions,
   dependsOn,
+  modelAgreements,
 }: ServiceConfig): ServiceOutput {
   const isProd = environment === 'prod'
   const serviceName = `gp-api-${stage}`
@@ -464,7 +466,9 @@ export function createService({
     {
       customTimeouts: { create: '10m', update: '10m' },
       // ECS rejects a target group that no load balancer forwards to yet.
-      dependsOn: listenerRule ? [listenerRule] : [],
+      dependsOn: listenerRule
+        ? [listenerRule, ...modelAgreements]
+        : modelAgreements,
       // Autoscaling owns the dev and prod task count. Without this, a deploy
       // can reset it to the minimum mid-traffic.
       ignoreChanges: environment === 'preview' ? [] : ['desiredCount'],
