@@ -30,6 +30,11 @@ import {
 } from '../types/llmMessages.types'
 import { agentTraceTracer, type AgentTraceIdentity } from './agentTrace'
 import { resolveInferenceModel } from './inferenceModels'
+import {
+  isFireworksModelId,
+  parseInferenceModelId,
+  type InferenceModelId,
+} from '../modelCatalog'
 import { toModelMessages } from './messageConversion'
 
 export { toModelMessages } from './messageConversion'
@@ -37,7 +42,7 @@ export type { AgentTraceIdentity } from './agentTrace'
 
 export interface LlmChatCompletionOptions {
   messages: LlmMessage[]
-  models?: string[]
+  models?: readonly InferenceModelId[]
   temperature?: number
   topP?: number
   maxTokens?: number
@@ -230,7 +235,7 @@ export interface LlmToolCallErrorEvent {
 export interface LlmStreamOptions {
   messages: LlmMessage[]
   tools?: Record<string, LlmTool>
-  models?: string[]
+  models?: readonly InferenceModelId[]
   temperature?: number
   topP?: number
   maxOutputTokens?: number
@@ -310,10 +315,15 @@ export type ModelResolver = (modelId: string) => LanguageModel
 // Inputs and outputs are deliberately off. They default to ON, and prompts here
 // carry voter and campaign data while responses are unbounded — neither belongs
 // in a span attribute.
-const llmTelemetry = (functionId: string, agentTrace?: AgentTraceIdentity) =>
+const llmTelemetry = (
+  functionId: string,
+  modelId: string,
+  agentTrace?: AgentTraceIdentity,
+) =>
   ({
     isEnabled: true,
     functionId,
+    metadata: { catalogModelId: modelId },
     recordInputs: false,
     recordOutputs: false,
     ...(agentTrace && { tracer: agentTraceTracer(agentTrace) }),
@@ -321,8 +331,8 @@ const llmTelemetry = (functionId: string, agentTrace?: AgentTraceIdentity) =>
 
 @Injectable()
 export class LlmService {
-  private readonly defaultModels: string[]
-  private readonly chatFallbackModel?: string
+  private readonly defaultModels: InferenceModelId[]
+  private readonly chatFallbackModel?: InferenceModelId
   private readonly defaultRetries = 3
   private readonly defaultMaxSteps = 5
   private readonly resolveModel: ModelResolver
@@ -355,6 +365,7 @@ export class LlmService {
     this.defaultModels = AI_MODELS.split(',')
       .map((m) => m.trim())
       .filter((m) => m.length > 0)
+      .map(parseInferenceModelId)
 
     if (this.defaultModels.length === 0) {
       throw new Error('AI_MODELS must contain at least one model')
@@ -362,7 +373,7 @@ export class LlmService {
 
     const fallback = AI_FALLBACK_MODEL?.trim()
     if (fallback) {
-      this.chatFallbackModel = fallback
+      this.chatFallbackModel = parseInferenceModelId(fallback)
     }
 
     this.resolveModel = modelResolver ?? resolveInferenceModel
@@ -552,6 +563,9 @@ export class LlmService {
           streamSignal,
         )
       : undefined
+    if (hasPrivatePeopleTools && models.some(isFireworksModelId)) {
+      throw new Error('Private people tools require a Claude model')
+    }
     const modelMessages = toModelMessages(messages)
 
     const prepareStep: PrepareStepFunction = ({
@@ -605,6 +619,7 @@ export class LlmService {
           }),
           experimental_telemetry: llmTelemetry(
             'llm.stream-chat-completion',
+            currentModel,
             agentTrace,
           ),
           ...(toolSet && { tools: toolSet, prepareStep }),
@@ -836,7 +851,7 @@ export class LlmService {
    * to retry the whole loop.
    */
   private async withModelFallback<R>(
-    models: string[],
+    models: readonly InferenceModelId[],
     retries: number,
     operationLabel: string,
     fn: (model: string) => Promise<R>,
@@ -926,9 +941,11 @@ export class LlmService {
     return false
   }
 
-  private prepareModelList(models?: string[]): string[] {
+  private prepareModelList(
+    models?: readonly InferenceModelId[],
+  ): readonly InferenceModelId[] {
     const chain = models && models.length > 0 ? models : this.defaultModels
-    const fireworks = chain.filter((model) => model.startsWith('fireworks:'))
+    const fireworks = chain.filter(isFireworksModelId)
     if (fireworks.length > 0 && fireworks.length !== chain.length) {
       throw new Error('Cannot mix inference providers in a model chain')
     }
@@ -975,7 +992,7 @@ export class LlmService {
       messages: toModelMessages(messages),
       temperature,
       topP,
-      experimental_telemetry: llmTelemetry('llm.chat-completion'),
+      experimental_telemetry: llmTelemetry('llm.chat-completion', model),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -1022,7 +1039,7 @@ export class LlmService {
       schema,
       temperature,
       topP,
-      experimental_telemetry: llmTelemetry('llm.json-completion'),
+      experimental_telemetry: llmTelemetry('llm.json-completion', model),
       ...(abortSignal && { abortSignal }),
     })
     return {
@@ -1083,7 +1100,7 @@ export class LlmService {
       ...(sdkToolChoice && { toolChoice: sdkToolChoice }),
       temperature,
       topP,
-      experimental_telemetry: llmTelemetry('llm.tool-completion'),
+      experimental_telemetry: llmTelemetry('llm.tool-completion', model),
       ...(abortSignal && { abortSignal }),
     })
 

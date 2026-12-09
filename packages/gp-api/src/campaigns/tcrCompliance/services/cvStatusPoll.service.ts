@@ -16,6 +16,7 @@ import {
   PEERLY_PROFILE_STATUS_WAITING_TO_FINALIZE,
 } from '../../../vendors/peerly/services/peerly.const'
 import { PeerlyIdentityService } from '../../../vendors/peerly/services/peerlyIdentity.service'
+import { isPeerlyApiError } from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignTcrComplianceService } from './campaignTcrCompliance.service'
 import { VENDOR_CRONS_ENABLED } from 'src/shared/util/appEnvironment.util'
 import { sleep } from 'src/shared/util/sleep.util'
@@ -169,29 +170,48 @@ export class CvStatusPollService extends createPrismaBase(
         '[CV fresh poll] Fresh backlog exceeds per-scan cap',
       )
     }
-    for (const record of freshCandidates.slice(0, FRESH_SCAN_RECORD_CAP)) {
-      if (opts.signal?.aborted) {
-        throw new Error(
-          '[CV fresh poll] Stopped for shutdown; the next run resumes',
-        )
+    // Same reasoning as runScan: reported from `finally` so an aborted pass
+    // still surfaces the outage, and by record so one record counted twice is
+    // not a threshold crossing.
+    const failedRecordIds = new Set<string>()
+    let polled = 0
+    try {
+      for (const record of freshCandidates.slice(0, FRESH_SCAN_RECORD_CAP)) {
+        if (opts.signal?.aborted) {
+          throw new Error(
+            '[CV fresh poll] Stopped for shutdown; the next run resumes',
+          )
+        }
+        try {
+          await this.pollCvRecord(record)
+        } catch (err) {
+          if (isPeerlyApiError(err)) {
+            failedRecordIds.add(record.id)
+          }
+          this.logger.error(
+            { err, tcrComplianceId: record.id, scanKey },
+            '[CV fresh poll] CV poll failed for record',
+          )
+        }
+        polled++
+        await sleep(spacingMs, opts.signal)
       }
-      try {
-        await this.pollCvRecord(record)
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id, scanKey },
-          '[CV fresh poll] CV poll failed for record',
-        )
-      }
-      await sleep(spacingMs, opts.signal)
-    }
-    this.logger.info(
-      {
+      const freshPolled = Math.min(
+        freshCandidates.length,
+        FRESH_SCAN_RECORD_CAP,
+      )
+      this.logger.info(
+        { scanKey, freshPolled },
+        '[CV fresh poll] Fresh scan complete',
+      )
+    } finally {
+      this.peerlyIdentityService.reportBackgroundReadPassFailures({
+        pass: 'CV fresh poll',
         scanKey,
-        freshPolled: Math.min(freshCandidates.length, FRESH_SCAN_RECORD_CAP),
-      },
-      '[CV fresh poll] Fresh scan complete',
-    )
+        failed: failedRecordIds.size,
+        polled,
+      })
+    }
   }
 
   // On `signal` (shutdown) the scan throws between records, so its job goes
@@ -236,66 +256,90 @@ export class CvStatusPollService extends createPrismaBase(
         '[CV status scan] In-flight backlog exceeds per-scan cap',
       )
     }
-    for (const record of cvCandidates.slice(0, SCAN_RECORD_CAP)) {
-      if (signal?.aborted) {
-        throw new Error(
-          '[CV status scan] Stopped for shutdown; the next run resumes',
-        )
+    // Counted across the whole pass, both read kinds, by record: a record that
+    // reaches VERIFIED mid-pass is profile-polled twice (inside pollCvRecord,
+    // then again by the profile query below), and one failure there must not
+    // look like two. Reported in `finally` because the per-record lines are
+    // `warn`s — an aborted pass would otherwise drop the outage signal.
+    const failedRecordIds = new Set<string>()
+    let polled = 0
+    try {
+      for (const record of cvCandidates.slice(0, SCAN_RECORD_CAP)) {
+        if (signal?.aborted) {
+          throw new Error(
+            '[CV status scan] Stopped for shutdown; the next run resumes',
+          )
+        }
+        try {
+          await this.pollCvRecord(record)
+        } catch (err) {
+          if (isPeerlyApiError(err)) {
+            failedRecordIds.add(record.id)
+          }
+          this.logger.error(
+            { err, tcrComplianceId: record.id, scanKey },
+            '[CV status scan] CV poll failed for record',
+          )
+        }
+        polled++
+        await sleep(RETRIEVE_CV_SPACING_MS, signal)
       }
-      try {
-        await this.pollCvRecord(record)
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id, scanKey },
-          '[CV status scan] CV poll failed for record',
-        )
-      }
-      await sleep(RETRIEVE_CV_SPACING_MS, signal)
-    }
 
-    // VERIFIED in-flight records still need their identity-profile state
-    // tracked (case 3a/3b stall detection + finalize escalation), but never
-    // another retrieve_cv read. Queried after the CV pass so a record that
-    // just reached VERIFIED gets its first profile read in the same scan.
-    const profileCandidates: RecordWithCampaignUser[] =
-      await this.model.findMany({
-        where: {
-          campaign: scannableCampaign,
-          internalTestingAt: null,
-          peerlyIdentityId: { not: null },
-          status: {
-            in: [TcrComplianceStatus.submitted, TcrComplianceStatus.pending],
+      // VERIFIED in-flight records still need their identity-profile state
+      // tracked (case 3a/3b stall detection + finalize escalation), but never
+      // another retrieve_cv read. Queried after the CV pass so a record that
+      // just reached VERIFIED gets its first profile read in the same scan.
+      const profileCandidates: RecordWithCampaignUser[] =
+        await this.model.findMany({
+          where: {
+            campaign: scannableCampaign,
+            internalTestingAt: null,
+            peerlyIdentityId: { not: null },
+            status: {
+              in: [TcrComplianceStatus.submitted, TcrComplianceStatus.pending],
+            },
+            peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
           },
-          peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
-        },
-        include: { campaign: { include: { user: true } } },
-        orderBy: { updatedAt: Prisma.SortOrder.asc },
-      })
-    for (const record of profileCandidates.slice(0, SCAN_RECORD_CAP)) {
-      if (signal?.aborted) {
-        throw new Error(
-          '[CV status scan] Stopped for shutdown; the next run resumes',
-        )
+          include: { campaign: { include: { user: true } } },
+          orderBy: { updatedAt: Prisma.SortOrder.asc },
+        })
+      for (const record of profileCandidates.slice(0, SCAN_RECORD_CAP)) {
+        if (signal?.aborted) {
+          throw new Error(
+            '[CV status scan] Stopped for shutdown; the next run resumes',
+          )
+        }
+        try {
+          await this.pollProfileStatus(record)
+        } catch (err) {
+          if (isPeerlyApiError(err)) {
+            failedRecordIds.add(record.id)
+          }
+          this.logger.error(
+            { err, tcrComplianceId: record.id, scanKey },
+            '[CV status scan] Profile poll failed for record',
+          )
+        }
+        polled++
+        await sleep(PROFILE_READ_SPACING_MS, signal)
       }
-      try {
-        await this.pollProfileStatus(record)
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id, scanKey },
-          '[CV status scan] Profile poll failed for record',
-        )
-      }
-      await sleep(PROFILE_READ_SPACING_MS, signal)
-    }
 
-    this.logger.info(
-      {
+      const cvPolled = Math.min(cvCandidates.length, SCAN_RECORD_CAP)
+      const profilesPolled = Math.min(profileCandidates.length, SCAN_RECORD_CAP)
+      this.logger.info(
+        { scanKey, cvPolled, profilesPolled },
+        '[CV status scan] Scan complete',
+      )
+    } finally {
+      // Per-record failures are `warn`s now, so this is the pass's only
+      // error-level line and the one that still pages when Peerly is down.
+      this.peerlyIdentityService.reportBackgroundReadPassFailures({
+        pass: 'CV status scan',
         scanKey,
-        cvPolled: Math.min(cvCandidates.length, SCAN_RECORD_CAP),
-        profilesPolled: Math.min(profileCandidates.length, SCAN_RECORD_CAP),
-      },
-      '[CV status scan] Scan complete',
-    )
+        failed: failedRecordIds.size,
+        polled,
+      })
+    }
   }
 
   private async pollCvRecord(record: RecordWithCampaignUser) {
@@ -304,13 +348,16 @@ export class CvStatusPollService extends createPrismaBase(
       return
     }
 
-    // Suppress per-identity Slack alerts — a Peerly outage during the scan
-    // would otherwise page once per record; logs are the surface here.
+    // Nobody is waiting on this read: a failure is logged at `warn`, the
+    // record is skipped and the next pass re-reads it. `backgroundRead` is the
+    // one flag behind both halves of that judgement — Slack and the log level
+    // the alert counts. `runScan`/`runFreshScan` turn several failures in one
+    // pass back into a single error line, so a Peerly outage still pages.
     const details =
       await this.peerlyIdentityService.retrieveCampaignVerifyDetails(
         peerlyIdentityId,
         record.campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
 
     // The same observation drives PIN-delivery detection and late-rejection
@@ -382,7 +429,7 @@ export class CvStatusPollService extends createPrismaBase(
     // rather than preserving it, or case 3a would flag the record forever.
     const profileResponse = await this.peerlyIdentityService
       .getIdentityProfile(peerlyIdentityId, record.campaign, {
-        suppressSlackAlert: true,
+        backgroundRead: true,
       })
       .catch((err: Error) => {
         if (err instanceof NotFoundException) {

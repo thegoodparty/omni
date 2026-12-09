@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
-import { ExperimentRunStatus } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { BriefingReviewVerdictService } from '../services/briefingReviewVerdict.service'
 
@@ -22,20 +21,13 @@ const seedBriefing = async (
   orgSlug: string,
   meetingDate: string,
 ) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   return service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eoId,
       meetingDate: new Date(meetingDate + 'T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: 'briefing-bucket',
       artifactKey: `${meetingDate}.json`,
     },

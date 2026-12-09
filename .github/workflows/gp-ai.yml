@@ -399,6 +399,14 @@ jobs:
       - name: Check every terraform root is deployed
         run: bash packages/gp-ai/infrastructure/scripts/ci-check-root-coverage.sh
 
+      # Same class of defect, one file over: adding a service to the build matrix
+      # above silently adds an unbounded ECR tag prefix, and no plan or test can
+      # fail on a lifecycle rule that was never written. The last time that
+      # happened the repository reached 5,304 images and 11.5 TiB. Needs no AWS
+      # and no terraform, so it runs here beside the root-coverage check.
+      - name: Check every built image has a retention rule
+        run: bash packages/gp-ai/infrastructure/scripts/ci-check-ecr-retention.sh
+
       # The pull-request role, not `vars.AWS_ROLE_ARN`, the admin deploy role:
       # the Terraform comes from the pull request. The role reads what the
       # dev roots manage through ReadOnlyAccess, and its denies keep it off
@@ -526,7 +534,7 @@ jobs:
             if (destroying.length || replacing.length) {
               head += `> [!WARNING]\n> This plan would `
               head += [destroying.length && 'destroy', replacing.length && 'replace'].filter(Boolean).join(' and ')
-              head += ` resources. Neither is applied automatically — an operator must review and apply by hand.\n\n`
+              head += ` resources in dev. Review the changes below before merging. The release train can apply deletes and replacements after merge; this preview does not cover prod.\n\n`
             }
             head += `| root | result |\n| --- | --- |\n`
             for (const r of rows) head += `| \`${r.slug.replace(/^dev-/, '')}\` | ${label(r)} |\n`

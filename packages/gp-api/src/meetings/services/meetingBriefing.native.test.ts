@@ -8,7 +8,6 @@ import {
   AgentMessageRole,
   AgentRunStatus,
   ElectedOfficeWinSource,
-  ExperimentRunStatus,
   UserAgendaSource,
 } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
@@ -188,22 +187,15 @@ describe('an older run cannot replace a newer one’s briefing', () => {
     const uploadDate = isoDate(addDays(new Date(), 1))
     const briefingDate = addDays(parseIsoDateAsUTC(uploadDate), 1)
     const meetingDate = isoDate(briefingDate)
-    const previous = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: BRIEFING,
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: subDays(new Date(), 1),
-      },
-    })
+    const historicalBriefingId = 'historical-briefing'
     const slot = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eo.id,
         meetingDate: briefingDate,
         meetingTime: '19:00',
         meetingTimezone: 'America/Chicago',
-        experimentRunId: previous.runId,
-        sourceRunCreatedAt: previous.createdAt,
+        experimentRunId: historicalBriefingId,
+        sourceRunCreatedAt: subDays(new Date(), 1),
         artifactBucket: 'legacy-artifacts',
         artifactKey: 'meeting_briefing/artifact.json',
       },
@@ -215,7 +207,7 @@ describe('an older run cannot replace a newer one’s briefing', () => {
         source: UserAgendaSource.URL,
         sourceUrl: 'https://city.gov/agenda.pdf',
         uploadedByUserId: service.user.id,
-        experimentRunId: previous.runId,
+        experimentRunId: historicalBriefingId,
         publishedAt: slot.updatedAt,
         publishedMeetingDate: slot.meetingDate,
       },
@@ -717,7 +709,7 @@ describe('native briefing people evidence', () => {
     ]
     const prompts: string[] = []
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
       model: new MockLanguageModelV3({
         doStream: async ({ prompt }) => {

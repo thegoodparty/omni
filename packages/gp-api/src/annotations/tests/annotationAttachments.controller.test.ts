@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ATTACHMENT_MAX_BYTES } from '@goodparty_org/contracts'
-import { ExperimentRunStatus, OcrStatus } from '../../generated/prisma'
+import { OcrStatus } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { OcrService } from '@/ocr/ocr.service'
@@ -25,20 +25,13 @@ const seedBriefingAndNote = async (
   authorUserId: number = userId,
 ) => {
   const eo = await seedElectedOffice(orgSlug, userId)
-  const briefingRun = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eo.id,
       meetingDate: new Date('2026-06-08T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: briefingRun.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: 'briefing-bucket',
       artifactKey: '2026-06-08.json',
     },
@@ -487,27 +480,17 @@ describe('the ocrAttachment job', () => {
 
   it('does not overwrite a body the user typed', async () => {
     const eo = await seedElectedOffice('eo-ocr-noclobber')
-    const briefing = await service.prisma.experimentRun
-      .create({
-        data: {
-          organizationSlug: 'eo-ocr-noclobber',
-          experimentType: 'meeting_briefing',
-          status: ExperimentRunStatus.COMPLETED,
-        },
-      })
-      .then((run) =>
-        service.prisma.meetingBriefing.create({
-          data: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date('2026-06-08T00:00:00Z'),
-            meetingTime: '19:00',
-            meetingTimezone: 'America/Denver',
-            experimentRunId: run.runId,
-            artifactBucket: 'briefing-bucket',
-            artifactKey: 'noclobber.json',
-          },
-        }),
-      )
+    const briefing = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-08T00:00:00Z'),
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Denver',
+        experimentRunId: 'historical-briefing-noclobber',
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'noclobber.json',
+      },
+    })
     const annotation = await service.prisma.annotation.create({
       data: {
         author: { connect: { id: service.user.id } },

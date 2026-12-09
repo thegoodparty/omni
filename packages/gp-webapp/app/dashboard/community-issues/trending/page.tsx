@@ -21,6 +21,7 @@ export default async function Page(): Promise<React.JSX.Element> {
   const { data } = await serverRequest('GET /v1/community-issues', {
     list: 'trending',
   })
+  const issues = data.issues.filter((issue) => !issue.dismissed)
 
   return (
     <DashboardLayout
@@ -41,14 +42,14 @@ export default async function Page(): Promise<React.JSX.Element> {
           <h1 className="text-base font-semibold text-foreground">
             Trending community issues
           </h1>
-          {data.issues.length === 0 ? (
+          {issues.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No trending issues yet.
             </p>
           ) : (
             <div className="overflow-hidden rounded-lg border border-border bg-card">
               <div className="divide-y divide-border">
-                {data.issues.map((issue) => (
+                {issues.map((issue) => (
                   <IssueCard key={issue.id} issue={issue} />
                 ))}
               </div>

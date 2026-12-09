@@ -1688,6 +1688,7 @@ export {
   type SmsReplyBackfillResponse,
 } from './outreach/SmsAdminConsole.schema'
 export * from './outreach/CandidateSms.schema'
+export * from './outreach/SmsReview.schema'
 export {
   MAX_WIDE_RATIO,
   MAX_TALL_RATIO,

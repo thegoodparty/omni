@@ -223,11 +223,11 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
               ref={helpButtonRef}
               type="button"
               variant="ghost"
-              size="small"
+              size="xSmall"
               aria-label={HELP_LABEL}
               onClick={() => setHelpOpen(true)}
             >
-              <CircleHelpIcon className="size-4" aria-hidden />
+              <CircleHelpIcon aria-hidden />
             </IconButton>
           </TooltipTrigger>
           <TooltipContent>{HELP_LABEL}</TooltipContent>

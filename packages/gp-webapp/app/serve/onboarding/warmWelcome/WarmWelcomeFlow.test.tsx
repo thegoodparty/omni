@@ -584,6 +584,21 @@ describe('the warm welcome', () => {
     expect(cards[0]).toHaveTextContent('Time to first winWeeks')
     expect(cards[1]).toHaveTextContent('Time to first winA year or more')
     expect(cards[2]).toHaveTextContent('Resident interestLow')
+    // Each value carries a meter: bars for interest, dots for the wait. They
+    // are decoration, so the word is still what gets read out.
+    const filled = (card: HTMLElement, meter: string): number =>
+      card.querySelectorAll(`.${meter} i.f`).length
+    expect(
+      cards.map((card) => [filled(card, 'm-interest'), filled(card, 'm-time')]),
+    ).toEqual([
+      [3, 1],
+      [3, 3],
+      [1, 2],
+    ])
+    for (const meter of cards[0]!.querySelectorAll('.m-interest, .m-time')) {
+      expect(meter).toHaveAttribute('aria-hidden', 'true')
+      expect(meter.querySelectorAll('i')).toHaveLength(3)
+    }
     expect(
       screen.queryByRole('button', { name: 'Start with this' }),
     ).not.toBeInTheDocument()
@@ -1027,6 +1042,38 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['the bubble itself, beside or between its lines', 'bubble'],
+    ['a line they cannot change', 'locked'],
+  ])('starts editing on the first click on %s', async (_where, target) => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes')
+    const editable = await screen.findByRole('textbox', {
+      name: 'The part of the invitation you can change',
+    })
+    // Only the letters of the editable words used to take the click, so
+    // one on the blank line between its paragraphs did nothing.
+    const clicked =
+      target === 'bubble'
+        ? editable.parentElement!
+        : screen.getByText(/Reply JOIN to share your perspectives\./)
+    await user.click(clicked)
+
+    expect(
+      await screen.findByRole('button', { name: 'Done editing' }),
+    ).toBeInTheDocument()
+    expect(editable).toHaveFocus()
+    await user.keyboard(' Thank you!')
+    expect(editable).toHaveTextContent(/please reply with JOIN\. Thank you!$/)
+  })
+
   it('saves a swearing-in more than 30 days away as a plan, not an approval', async () => {
     reduceMotion()
     const user = userEvent.setup()
@@ -1241,6 +1288,7 @@ describe('the warm welcome', () => {
       ])
       expect(screen.queryByText('Resident interest')).not.toBeInTheDocument()
       expect(screen.queryByText('Time to first win')).not.toBeInTheDocument()
+      expect(document.querySelector('.m-interest, .m-time')).toBeNull()
 
       await user.click(cards[0]!)
       expect(await screen.findByRole('status')).toHaveTextContent(
@@ -1342,6 +1390,50 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
     expect(eventProps('Serve Onboarding - Net New Completed')).toEqual([])
+  })
+
+  it('fades everything out in place on Done, with nothing over the screen', async () => {
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-recap' }),
+    })
+    const { container } = renderFlow()
+
+    await press(user, 'Done')
+    await waitFor(() =>
+      expect(container.querySelector('.ww .shell')).toHaveClass('ending'),
+    )
+    expect(container.querySelector('.ww .step')).toHaveClass('fadeout')
+    await waitFor(() =>
+      expect(container.querySelector('.ww .topbar')).not.toHaveClass('off'),
+    )
+    expect(container.querySelector('.ww .foot')).not.toHaveClass('off')
+    expect(container.querySelector('.ww .exit')).toBeNull()
+    await waitFor(() =>
+      expect(calls.saves.at(-1)).toMatchObject({
+        onboardingStep: 'warm-recap',
+      }),
+    )
+  })
+
+  it('fades the screen back when Done cannot be saved', async () => {
+    const user = userEvent.setup()
+    mockLoad({ office: buildOffice({ onboardingStep: 'warm-recap' }) })
+    api.mock('PUT /v1/elected-office/:id', {
+      status: 500,
+      data: { message: 'boom' },
+    })
+    const { container } = renderFlow()
+
+    await press(user, 'Done')
+    expect(
+      await screen.findByText(
+        'We couldn’t finish setting up your office. Please try again.',
+      ),
+    ).toBeInTheDocument()
+    expect(container.querySelector('.ww .shell')).not.toHaveClass('ending')
+    expect(container.querySelector('.ww .step')).toHaveClass('fadeback')
+    expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
   })
 
   it('goes back a step from the footer and from the breadcrumb', async () => {

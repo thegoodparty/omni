@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import * as aws from '@pulumi/aws'
 import * as pulumi from '@pulumi/pulumi'
 import * as grafana from '@pulumiverse/grafana'
 import { Alert } from './alerting/alerts.types'
@@ -8,8 +7,6 @@ import { GLOBAL_ALERTS } from './alerts'
 import {
   buildAlertDescription,
   buildAlertSummary,
-  buildKnownCausesAnnotation,
-  KNOWN_CAUSES_ANNOTATION,
 } from './alerting/alert-notification'
 import {
   ROUTE_EVALUATION_SECONDS,
@@ -51,25 +48,6 @@ const datasourceConfig = {
   usage: { uid: USAGE_DATASOURCE_UID, queryType: 'instant' },
   cloudwatch: { uid: CLOUDWATCH_DATASOURCE_UID, queryType: '' },
 } as const
-
-/**
- * Where the alert filter answers, per environment.
- *
- * PROD ONLY, and that is not an omission. One Lambda serves both environments'
- * alerts — a notification carries its own `environment` label, which the
- * handler reads — so `environments/dev/alert-filter` does not exist and there
- * is no dev endpoint to point at. A dev deploy therefore skips the contact
- * point, loudly, rather than provisioning one aimed at a host that would 404.
- *
- * The path must equal the ALB listener rule's `path_pattern` in
- * prod/shared-infra (priority 25). Two places, because Pulumi and Terraform
- * own separate state and cannot share a constant; `grafana.test.ts` reads the
- * Terraform and fails if they drift, which is the only thing making the
- * duplication safe rather than merely conventional.
- */
-export const ALERT_FILTER_WEBHOOK_URLS: Record<string, string> = {
-  prod: 'https://ai.goodparty.org/grafana/alert-webhook',
-}
 
 /**
  * The window an alert's query fetches, as Grafana's seconds-before-now pair.
@@ -231,146 +209,6 @@ const checkAlertRouting = async ({
         `to win-peerly-warnings for months via a stale ".*warning.*" route.`,
     )
   }
-}
-
-/**
- * The webhook's shared secret, from the bundle the filter Lambda reads.
- *
- * Returns empty rather than throwing when the key is absent, so that a deploy
- * of everything else still succeeds and says what is missing. Throwing would
- * make one unset key fail the whole gp-api deploy, which is a much worse
- * outcome than alerts continuing to route the way they route today.
- */
-const alertFilterWebhookSecret = async (
-  environment: string,
-): Promise<string> => {
-  const secretId = `AI_SECRETS_${environment.toUpperCase()}`
-  try {
-    const version = await aws.secretsmanager.getSecretVersion({ secretId })
-    // JSON.parse returns any; this bundle is a flat string map by construction,
-    // and the only key read from it here is checked by the caller.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    const bundle = JSON.parse(version.secretString || '{}') as Record<
-      string,
-      string
-    >
-    return bundle.WEBHOOK_SECRET || ''
-  } catch (error) {
-    pulumi.log.warn(
-      `Could not read ${secretId} for the alert filter webhook secret: ` +
-        `${error instanceof Error ? error.message : String(error)}`,
-    )
-    return ''
-  }
-}
-
-/**
- * A contact point that posts every notification to the gpbot alert filter
- * instead of straight to Slack.
- *
- * CREATING THIS ROUTES NOTHING. A contact point is a destination; which alerts
- * reach it is decided by the notification policy tree, and that tree is not
- * managed here — it was configured by hand in Grafana Cloud before this repo
- * provisioned any alerting, and taking it over would mean importing routing
- * whose current shape cannot be read from CI. So this resource is deliberately
- * inert until somebody repoints a route at it, which is the one step in the
- * whole feature that is a conscious human decision: it is the moment the
- * channel's contents start depending on a Lambda. See
- * gp-ai/alert_filter/README.md.
- *
- * WHAT THE POLICY TREE MUST STILL DO, and it is not optional: keep a route for
- * this contact point's OWN failures that does not pass through it. The filter
- * is a single point of failure for whatever is routed to it — a Lambda that is
- * down means notifications that go nowhere — so the alert on Grafana's own
- * delivery failures has to reach Slack by a path this function cannot break.
- * `maxAlerts` below is the other half of that: it bounds the blast radius of
- * one enormous grouped delivery rather than letting it time the webhook out.
- */
-const alertFilterContactPoint = async ({
-  environment,
-}: {
-  environment: string
-}) => {
-  // DERIVED, not configured. This used to read ALERT_FILTER_WEBHOOK_URL from
-  // the deploy environment, which meant the resource could not be created by CI
-  // at all: nothing sets that variable, so every prod deploy logged the warning
-  // below and skipped, and the feature sat dark waiting on a human to export
-  // something. The address is not a deployment choice — it is the ALB listener
-  // rule in prod/shared-infra, at priority 25, whose path is fixed in the
-  // Terraform beside it. A constant here and a path there can disagree, so the
-  // path is stated once in each and the pairing is what the rollout check
-  // verifies; there is no third place it can drift to.
-  const url = ALERT_FILTER_WEBHOOK_URLS[environment]
-
-  // FROM THE SAME BUNDLE THE LAMBDA READS, rather than a second copy in a
-  // second place that has to be kept equal to the first. The handler compares
-  // the basic-auth password against AI_SECRETS_<ENV>.WEBHOOK_SECRET, so that is
-  // the value, and two bundles holding it would mean a silent auth failure the
-  // day one is rotated and the other is not.
-  //
-  // Not generated in Terraform either, though that would need no human at all,
-  // because the handler's `secret()` documents the invariant it is protecting:
-  // these credentials never appear in Lambda environment variables, where
-  // `get-function-configuration` shows them to anyone with Lambda read access,
-  // nor in Terraform state, where they sit in plaintext in S3. A
-  // `random_password` resource is exactly Terraform state.
-  const secret = await alertFilterWebhookSecret(environment)
-  // Skipped rather than defaulted when unconfigured. A contact point pointing
-  // at the wrong URL is worse than an absent one: absent fails at provision
-  // time, where somebody is watching, while wrong fails silently the first time
-  // an alert has to be delivered.
-  //
-  // ANNOUNCED, though, because the first version of this skipped in silence and
-  // the infra diff came back clean — two rule groups updated, no contact point,
-  // nothing to suggest one had been expected. A deploy that quietly omits the
-  // resource the rest of this feature routes through is the same shape of
-  // failure the feature exists to catch, so it says so.
-  if (!url || !secret) {
-    pulumi.log.warn(
-      `gpbot-alert-filter contact point NOT created for ${environment}: ` +
-        (!url
-          ? `no webhook URL is known for this environment. The filter is a ` +
-            `single prod stack serving both environments' alerts, so only the ` +
-            `environments in ALERT_FILTER_WEBHOOK_URLS have one.`
-          : `WEBHOOK_SECRET is not set in AI_SECRETS_${environment.toUpperCase()}. ` +
-            `Add it there — the same bundle and key the filter Lambda reads — ` +
-            `and redeploy. See gp-ai/alert_filter/README.md.`) +
-        ` Alerts keep routing wherever they route today, which is safe.`,
-    )
-    return undefined
-  }
-
-  return new grafana.alerting.ContactPoint('gpbot-alert-filter', {
-    name: `gpbot-alert-filter-${environment}`,
-    webhooks: [
-      {
-        url,
-        httpMethod: 'POST',
-        // Basic auth because it is what this integration can send without a
-        // custom notifier, and the handler compares it with
-        // `hmac.compare_digest`. The user is ignored; only the password is
-        // checked.
-        basicAuthUser: 'grafana',
-        // WRAPPED, because `alerting.ContactPoint` does not declare
-        // `basicAuthPassword` in its `additionalSecretOutputs` the way
-        // `oncall.OutgoingWebhook` declares its `password`. Without this the
-        // shared secret that guards a public endpoint sits in plaintext in
-        // Pulumi state and prints unmasked in a preview. Same pattern as the
-        // RDS master password in this deploy.
-        basicAuthPassword: pulumi.secret(secret),
-        // The filter runs a Loki query and a model call per alert, so a
-        // delivery carrying hundreds would exceed the webhook's patience and
-        // get retried — which is the one way a grouped delivery could turn
-        // into duplicate posts. Grafana truncates past this and says so in the
-        // payload, which the handler treats as an ordinary delivery.
-        maxAlerts: 20,
-        // Resolved notifications are suppressed here rather than filtered in
-        // the handler. `payload.firings` drops them anyway, so forwarding them
-        // would only spend an invocation to decide to do nothing.
-        disableResolveMessage: true,
-      },
-    ],
-  })
 }
 
 export const createGrafanaResources = async ({
@@ -626,8 +464,6 @@ export const createGrafanaResources = async ({
     title: `${environment.toUpperCase()} Alerts (provisioned via gp-api)`,
   })
 
-  await alertFilterContactPoint({ environment })
-
   await checkAlertRouting({
     environment,
     slugs: provisionedAlertSlugs(),
@@ -636,8 +472,6 @@ export const createGrafanaResources = async ({
   const alertToRule = (
     alert: Alert,
   ): grafana.types.input.alerting.RuleGroupRule => {
-    const knownCauses = buildKnownCausesAnnotation(alert, environment)
-
     return {
       name: alert.name,
       condition: 'C',
@@ -671,7 +505,6 @@ export const createGrafanaResources = async ({
       annotations: {
         summary: buildAlertSummary(alert, environment),
         description: buildAlertDescription(alert, environment),
-        ...(knownCauses ? { [KNOWN_CAUSES_ANNOTATION]: knownCauses } : {}),
       },
       labels: {
         environment,

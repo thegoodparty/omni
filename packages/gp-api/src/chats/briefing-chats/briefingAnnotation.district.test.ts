@@ -1,8 +1,4 @@
-import {
-  AnnotationKind,
-  AnnotationResourceType,
-  ExperimentRunStatus,
-} from '../../generated/prisma'
+import { AnnotationKind, AnnotationResourceType } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { useTestService } from '@/test-service'
@@ -33,17 +29,10 @@ const seedBriefingChat = async (userId: number, spec: OfficeSpec) => {
   const electedOffice = await service.prisma.electedOffice.create({
     data: { organizationSlug: org.slug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: org.slug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: electedOffice.id,
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${org.slug}`,
       artifact: { meeting_name: 'City Council' },
       meetingDate: new Date('2026-06-01T00:00:00Z'),
       meetingTime: '18:00',

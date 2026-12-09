@@ -12,7 +12,6 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   ChatScope,
-  ExperimentRunStatus,
 } from '../../../generated/prisma'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
 import { LlmService } from '@/llm/services/llm.service'
@@ -28,7 +27,7 @@ const service = useTestService()
 const streamingModel = () =>
   new MockLanguageModelV3({
     provider: 'anthropic.messages',
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     doStream: async () => ({
       stream: new ReadableStream({
         start(controller) {
@@ -71,17 +70,10 @@ describe('briefing chat turns in Agent Observability', () => {
     const electedOffice = await service.prisma.electedOffice.create({
       data: { organizationSlug: slug, userId: service.user.id },
     })
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: slug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
     const briefing = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: `historical-briefing-${slug}`,
         artifact: { meeting_name: 'City Council' },
         meetingDate: new Date('2026-06-01T00:00:00Z'),
         meetingTime: '18:00',

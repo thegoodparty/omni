@@ -1258,9 +1258,6 @@ jobs:
       - name: apply prod/ddhq-matcher-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/alert-filter
       - name: apply prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/case-scout
@@ -1299,9 +1296,6 @@ jobs:
       - name: reverify prod/ddhq-matcher-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/alert-filter
       - name: reverify prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/case-scout

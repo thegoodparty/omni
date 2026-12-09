@@ -25,6 +25,10 @@ import { PeerlyErrorHandlingService } from './peerlyErrorHandling.service'
 import { PeerlyHttpService } from './peerlyHttp.service'
 import { PeerlyIdentityService } from './peerlyIdentity.service'
 import {
+  isPeerlyApiError,
+  PeerlyBrandProbeException,
+} from '../utils/peerlyApiError.util'
+import {
   PeerlyBillingException,
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../utils/peerlyBillingError.util'
@@ -1120,6 +1124,68 @@ describe('PeerlyIdentityService', () => {
     })
   })
 
+  describe('createCampaignVerifyToken', () => {
+    const campaign = campaignFactory({ id: 7 }) as Campaign
+
+    // Timeout-shaped (no response body): the branch that carries the
+    // uppercase `Peerly API ERROR` message a real outage produces.
+    const createFailure = () => ({
+      isAxiosError: true,
+      code: 'ECONNABORTED',
+      message: 'timeout of 10000ms exceeded',
+      config: {
+        url: '/v2/tdlc/peerly-final/create_cv_token',
+        method: 'post',
+      },
+    })
+
+    // The usecase sweep mints the token itself. A failure there leaves the
+    // record `submitted`, so the next pass retries it: a warn plus the pass
+    // total, never a page (ENG-11834).
+    it('logs the sweep mint at warn, not the error the alert counts', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const logger = service['logger']
+      httpService.post = vi.fn().mockRejectedValueOnce(createFailure())
+      Object.defineProperty(service, 'peerlyErrorHandling', {
+        value: new PeerlyErrorHandlingService(),
+        configurable: true,
+      })
+
+      await expect(
+        service.createCampaignVerifyToken('peerly-final', campaign, {
+          backgroundRead: true,
+        }),
+      ).rejects.toThrow('Peerly API ERROR')
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
+    // The PIN-entry mint has the candidate waiting on it: it stays at `error`.
+    it('keeps the PIN-entry mint failure at error level', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const logger = service['logger']
+      httpService.post = vi.fn().mockRejectedValueOnce(createFailure())
+      Object.defineProperty(service, 'peerlyErrorHandling', {
+        value: new PeerlyErrorHandlingService(),
+        configurable: true,
+      })
+
+      await expect(
+        service.createCampaignVerifyToken('peerly-final', campaign),
+      ).rejects.toThrow('Peerly API ERROR')
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+      expect(logger.warn).not.toHaveBeenCalled()
+    })
+  })
+
   describe('submitCampaignVerifyTokenToBrand', () => {
     const tcr = {
       peerlyIdentityId: 'peerly-final',
@@ -1314,6 +1380,127 @@ describe('PeerlyIdentityService', () => {
         expect.stringContaining('/finalize'),
       )
     })
+
+    // The sweep's probe is the one hop of this method that is a background
+    // read: a failure leaves the record `submitted`, so the next pass retries
+    // it and the pass total still catches an outage (ENG-11834 B1).
+    // The assertion that matters to the alert is the level actually written,
+    // so this one runs the real error handler: a single record's probe failure
+    // on the sweep writes a `warn` and no `Peerly API ERROR` line at `error`.
+    it('logs a single record’s probe failure at warn, not error', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const campaignsService = module.get(CampaignsService)
+      const logger = service['logger']
+      vi.mocked(campaignsService.findFirstOrThrow).mockResolvedValue(
+        campaignFactory({ id: 7 }) as Campaign,
+      )
+      // Un-mock the handler for this one test.
+      Object.defineProperty(service, 'peerlyErrorHandling', {
+        value: new PeerlyErrorHandlingService(),
+        configurable: true,
+      })
+      httpService.get = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        status: 502,
+        config: { url: '/identities/peerly-final/getProfile', method: 'get' },
+        response: { data: {} },
+      })
+
+      // The class is how the sweep tells a failed probe (skip the record, retry
+      // next pass) from a failed write (park it in `error`).
+      const thrown = await service
+        .submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1', {
+          backgroundRead: true,
+        })
+        .catch((error: unknown) => error)
+
+      expect(thrown).toBeInstanceOf(PeerlyBrandProbeException)
+      // Still counted as a Peerly failure by the class the sweeps match on.
+      expect(isPeerlyApiError(thrown)).toBe(true)
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
+    // Same failure on the PIN-entry route: the candidate is waiting on it, so
+    // it must keep the error level the alert counts.
+    it('keeps the PIN-entry probe failure at error level', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const campaignsService = module.get(CampaignsService)
+      const logger = service['logger']
+      vi.mocked(campaignsService.findFirstOrThrow).mockResolvedValue(
+        campaignFactory({ id: 7 }) as Campaign,
+      )
+      Object.defineProperty(service, 'peerlyErrorHandling', {
+        value: new PeerlyErrorHandlingService(),
+        configurable: true,
+      })
+      httpService.get = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        status: 502,
+        config: { url: '/identities/peerly-final/getProfile', method: 'get' },
+        response: { data: {} },
+      })
+
+      await expect(
+        service.submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1'),
+      ).rejects.toThrow('Peerly API error')
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+    })
+
+    // The writes below the probe are one-shot: a failed brand approval marks
+    // the record `error`, so nothing retries it and the pass total would be the
+    // only trace. The caller's background flag stops at the probe, so an
+    // approve failure keeps the error line (and the Slack post) the alert
+    // still pages on.
+    it('keeps a brand approve failure at error level on the sweep call', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const campaignsService = module.get(CampaignsService)
+      const logger = service['logger']
+      vi.mocked(campaignsService.findFirstOrThrow).mockResolvedValue(
+        campaignFactory({ id: 7 }) as Campaign,
+      )
+      Object.defineProperty(service, 'peerlyErrorHandling', {
+        value: new PeerlyErrorHandlingService(),
+        configurable: true,
+      })
+      httpService.get = vi
+        .fn()
+        .mockResolvedValueOnce({ data: { profile: { status: 'pending' } } })
+      httpService.post = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        code: 'ECONNABORTED',
+        message: 'timeout of 10000ms exceeded',
+        config: { url: '/v2/tdlc/peerly-final/approve', method: 'post' },
+      })
+
+      await expect(
+        service.submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1', {
+          backgroundRead: true,
+        }),
+      ).rejects.toThrow('Peerly API ERROR')
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+      // Scoped to the error-handler message: the profile body in this fixture
+      // also draws a `warn` from response-schema validation.
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('Peerly API ERROR'),
+      )
+    })
   })
 
   describe('retrieveCampaignVerifyStatus', () => {
@@ -1482,6 +1669,62 @@ describe('PeerlyIdentityService', () => {
 
       expect(slackService.message).not.toHaveBeenCalled()
       expect(errorHandling.handleApiError).toHaveBeenCalled()
+    })
+
+    // backgroundRead is the one flag behind both surfaces: no Slack notice AND
+    // a `warn` instead of the `error` win-peerly-warnings pages on.
+    it('passes backgroundRead through and silences the Slack alert', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const usersService = module.get(UsersService)
+      const slackService = module.get(SlackService)
+      const errorHandling = module.get(PeerlyErrorHandlingService)
+      usersService.findByCampaign = vi.fn().mockResolvedValue(baseUser)
+      httpService.get = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        status: 400,
+        response: { data: { Error: 'transient Peerly error' } },
+      })
+
+      await service.getIdentityProfile('peerly-400', campaign, {
+        backgroundRead: true,
+      })
+
+      expect(slackService.message).not.toHaveBeenCalled()
+      expect(errorHandling.handleApiError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ backgroundRead: true }),
+        }),
+      )
+    })
+  })
+
+  describe('reportBackgroundReadPassFailures', () => {
+    const logger = () => service['logger']
+
+    // The pass total is the only error-level line a background sweep writes
+    // now, so it has to keep the message and context the alert counts.
+    it('writes one error-level line when several reads failed in a pass', () => {
+      service.reportBackgroundReadPassFailures({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 3,
+        polled: 35,
+      })
+
+      expect(logger().error).toHaveBeenCalledExactlyOnceWith(
+        { pass: 'CV status scan', scanKey: 'slot', failed: 3, polled: 35 },
+        expect.stringContaining('Peerly API ERROR'),
+      )
+    })
+
+    it("stays silent for a single record's hiccup", () => {
+      service.reportBackgroundReadPassFailures({
+        pass: 'CV status scan',
+        failed: 1,
+        polled: 35,
+      })
+
+      expect(logger().error).not.toHaveBeenCalled()
     })
   })
 

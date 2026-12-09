@@ -22,6 +22,12 @@ This infrastructure is designed for **scalable AI pipeline processing**:
   it is the one resource here with no environment dimension, so it belongs to no
   env's deploy. Six roots used to read its state; they now resolve the repo live
   via `data.aws_ecr_repository`, which needs no state and no hardcoded account id.
+- **Retention**: `prod/shared-infra` owns the repository's lifecycle policy,
+  through `modules/ecr-lifecycle`. The repository stays console-managed; only its
+  retention is code. Every prefix `gp-ai.yml` builds has a rule, so an image is
+  never kept forever because someone forgot one. Change the rules in
+  `modules/ecr-lifecycle/lifecycle-policy.json` — a tag prefix with no rule is a
+  leak, and the policy is the only thing that bounds the repository's size.
 
 ### Terraform State Bucket
 - **Name**: `goodparty-terraform-state-us-west-2`

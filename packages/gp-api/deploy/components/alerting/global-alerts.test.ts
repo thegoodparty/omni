@@ -292,6 +292,69 @@ describe('machine-read-shed', () => {
   })
 })
 
+describe('machine-read-shed', () => {
+  const [alert] = routeShedAlerts()
+
+  it('is the only shed rule, and it pages once for the whole fleet', () => {
+    expect(routeShedAlerts()).toHaveLength(1)
+    // No `by (`, no `keep`: one series, so one alert instance and one page for
+    // a wave that hit eleven routes. Grouping it per route is what this rule
+    // exists to stop.
+    expect(alert!.expr).not.toContain('sum by')
+    expect(alert!.expr).not.toContain('request_endpoint')
+    expect(alert!.summaryDetail).toBeUndefined()
+  })
+
+  // The refusal is a decision the cap made, so the rule counts the refusal's
+  // own line rather than a status code. Counting 503s would page on every real
+  // server error on these routes too.
+  it('counts the refusal line, not a status code', () => {
+    expect(alert!.expr).toContain('|= "Machine read refused"')
+    expect(alert!.expr).not.toContain('response_statusCode')
+  })
+
+  // A floor is the whole reason this rule can exist: the benign wave must stay
+  // under it and the wave that means the cap is losing must clear it. Both
+  // figures are measured, and the comment beside them says so — see
+  // routeShedAlerts in route-alerts.ts.
+  it('holds a floor above a benign crawl wave and below a harmful one', () => {
+    expect(alert!.threshold).toBe(SHED_REFUSAL_FLOOR)
+    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(594)
+    expect(SHED_REFUSAL_FLOOR).toBeLessThan(5_072)
+  })
+
+  // A ten-minute window judged every ten minutes would page, resolve and page
+  // again on a wave that straddles two evaluations. The hold is what makes one
+  // crawl one notification, and `or vector(0)` is what the hold depends on.
+  it('holds one wave as one page', () => {
+    expect(alert!.keepFiringFor).toBe(SHED_KEEP_FIRING_FOR)
+    expect(alert!.expr).toMatch(/ or vector\(0\)$/)
+  })
+
+  // The ten-minute window is what makes the floor a rate rather than a spike,
+  // and the interval is what keeps it at one read a day.
+  it('judges ten minutes, once per ten minutes', () => {
+    expect(widestRangeSeconds(alert!.expr)).toBe(600)
+    expect(alert!.timeRangeSeconds).toBe(600)
+    expect(alert!.evaluationIntervalSeconds).toBe(600)
+    expect(rereadFactor(alert!)).toBe(1)
+  })
+
+  // The same message-versus-query check the ratio rules get: the responder is
+  // told a window, and the window has to be the one the query read.
+  it('promises the reader the window it actually queried', () => {
+    expect(promisedSeconds(alert!.message)).toEqual(
+      widestRangeSeconds(alert!.expr),
+    )
+  })
+
+  // Without this the counted vector is one series per refusal line, and the
+  // day the wave is largest is the day the per-query series cap matters.
+  it('bounds the counted vector to the stream, not to the wave', () => {
+    expect(alert!.expr).toContain('| keep service_name')
+  })
+})
+
 /** Seconds covered by every range vector in a LogQL expression, summed. */
 const totalRangeSeconds = (expr: string) =>
   [...expr.matchAll(/\[(\d+)([smhd])\]/g)].reduce(
@@ -800,125 +863,6 @@ describe('geoapify daily budget tiers', () => {
   })
 })
 
-// The registry is the only place in this repo where a code change makes an
-// alert stop reaching a human. Every rule below is about keeping that power
-// narrow enough that misuse is a visible mistake rather than a quiet one.
-describe('known causes', () => {
-  const withCauses = GLOBAL_ALERTS.filter((a) => a.knownCauses?.length)
-
-  const allCauses = withCauses.flatMap((alert) =>
-    alert.knownCauses!.map((cause) => [alert, cause] as const),
-  )
-
-  it('is declared by at least one alert', () => {
-    expect(withCauses.length).toBeGreaterThan(0)
-  })
-
-  // `id` is reported as a metric dimension, so the weekly digest groups
-  // firings by it. Two causes sharing one id inside an alert merge into a
-  // single row, and the row that reads "suppressed 40 times" would be hiding
-  // two different decisions.
-  it('gives each cause an id unique within its alert', () => {
-    for (const alert of withCauses) {
-      const ids = alert.knownCauses!.map((c) => c.id)
-      expect(new Set(ids).size, `duplicate id in ${alert.slug}`).toBe(
-        ids.length,
-      )
-    }
-  })
-
-  // Suppressing means nobody is told. Deciding that from the notification
-  // alone is deciding it from text the rule wrote before the incident
-  // happened, which cannot distinguish the benign case from the regression —
-  // that indistinguishability is the reason the registry exists. So a
-  // suppressing cause has to be confirmable against logs.
-  it('makes every suppressing cause prove itself from logs', () => {
-    for (const [alert, cause] of allCauses) {
-      if (cause.action !== 'suppress') continue
-      expect(cause.evidence, `${alert.slug}/${cause.id}`).toBeTruthy()
-    }
-  })
-
-  // An evidence query without a line filter reads the whole stream for the
-  // window, on every firing, and Loki bills decompressed bytes. The label
-  // selector alone is not a query, it is a bill.
-  it('narrows every evidence query past its label selector', () => {
-    for (const [alert, cause] of allCauses) {
-      if (!cause.evidence) continue
-      expect(cause.evidence, `${alert.slug}/${cause.id}`).toMatch(
-        /\|=|\|~|\|\s*json|\|\s*logfmt/,
-      )
-    }
-  })
-
-  // Evidence is substituted at provision time exactly like `expr`, so a query
-  // that pins an environment literally would have the dev rule reading prod
-  // logs to decide what to hide from a dev channel.
-  it('leaves the environment for provisioning to fill in', () => {
-    for (const [alert, cause] of allCauses) {
-      if (!cause.evidence) continue
-      const pinned = /deployment_environment_name="(?!\$ENV)/.test(
-        cause.evidence,
-      )
-      expect(pinned, `${alert.slug}/${cause.id} pins an environment`).toBe(
-        false,
-      )
-    }
-  })
-
-  // `confirmedBy` is what the classifier checks the logs against. Phrased as
-  // a hint it is unfalsifiable, and an unfalsifiable condition is one that
-  // confirms for any output it is shown — which for a suppressing cause means
-  // suppressing everything the alert ever does.
-  it('states each confirmation as a checkable condition', () => {
-    for (const [alert, cause] of allCauses) {
-      expect(cause.confirmedBy, `${alert.slug}/${cause.id}`).not.toMatch(
-        /^\s*(look for|check for|see if|probably|maybe|might be)\b/i,
-      )
-      expect(
-        cause.confirmedBy.length,
-        `${alert.slug}/${cause.id} is too terse to check`,
-      ).toBeGreaterThan(20)
-    }
-  })
-
-  // The failure the rule above does not catch, and it shipped once: a condition
-  // that is phrased as a condition and still confirms for anything, because it
-  // asks only whether the query returned something. "Matched lines exist and
-  // name a schema path" is true of every output a query filtered to that shape
-  // can produce, so the cause is confirmed by its own evidence gather.
-  //
-  // What separates the two is whether the entry says what would DISCONFIRM it.
-  // A prose check is a blunt instrument, but the alternative is no check on the
-  // one property that decides whether the classifier can ever answer no — and
-  // the sibling entries were already written this way, so the shape being
-  // asserted is the house style rather than a new requirement.
-  it('says what would rule each cause out', () => {
-    for (const [alert, cause] of allCauses) {
-      expect(
-        cause.confirmedBy,
-        `${alert.slug}/${cause.id} states no disconfirming condition: say what a matched line, or the absence of one, would look like if this were NOT the cause`,
-      ).toMatch(/\bis not\b|\bis NOT\b|\binstead\b|\bmissing\b|\bno matched\b/)
-    }
-  })
-
-  // A suppressing cause with no ticket is how a known issue becomes a
-  // permanently invisible one: the alert stops arriving and nothing is left
-  // pointing at the work. This is not an error — shipping the mechanism
-  // before the tickets exist is reasonable — but the digest has to be able to
-  // name them, so the set is asserted explicitly and changing it is a
-  // deliberate edit rather than a side effect.
-  it('accounts for suppressing causes that track no ticket', () => {
-    const untracked = allCauses
-      .filter(([, cause]) => cause.action === 'suppress' && !cause.ticket)
-      .map(([alert, cause]) => `${alert.slug}/${cause.id}`)
-
-    expect(untracked).toEqual([
-      'door-knocking-pack-build-failed/people-db-statement-timeout',
-    ])
-  })
-})
-
 // The alert about the alerting, and the only rule in this file whose premise is
 // that the other rules cannot be delivered. Everything asserted here is a
 // property that makes it survive the outage it describes.
@@ -927,7 +871,7 @@ describe('alert-notification-delivery-failing', () => {
     (a) => a.slug === 'alert-notification-delivery-failing',
   )!
 
-  it('exists, because routing alerts through a Lambda makes that Lambda a single point of failure', () => {
+  it('exists, because the delivery path failing is what takes every other rule with it', () => {
     expect(alert).toBeDefined()
   })
 
@@ -939,16 +883,18 @@ describe('alert-notification-delivery-failing', () => {
     expect(alert.expr).not.toContain('service_name="gp-api"')
   })
 
-  // The message has to carry the escape hatch, because whoever reads it is
-  // reading it at the moment alerting is down and should not have to find a
-  // runbook first.
+  // The message has to carry both halves of the response, because whoever reads
+  // it is reading it at the moment alerting is down and should not have to find
+  // a runbook first: where in Grafana the delivery error is, and what to do
+  // about it now.
   it('tells the reader how to restore alerting immediately', () => {
+    expect(alert.message).toContain('To restore alerting immediately')
     expect(alert.message).toContain('repoint')
-    expect(alert.message.toLowerCase()).toContain('slack contact point')
   })
 
-  it('names the log group to look in', () => {
-    expect(alert.message).toContain('alert-filter-prod')
+  it('names the Grafana place the delivery error is recorded', () => {
+    expect(alert.message).toContain('Alerting → Contact points')
+    expect(alert.message).toContain('webhook target')
   })
 
   // A delivery failure that cleared on its own is not worth interrupting
@@ -956,13 +902,6 @@ describe('alert-notification-delivery-failing', () => {
   it('waits long enough to exclude a single transient failure', () => {
     expect(alert.for).toBe('5m')
     expect(alert.threshold).toBe(0)
-  })
-
-  // It must not be routed through the filter, which is a policy-tree property
-  // this repo cannot express — so the rule declares no known causes, because a
-  // known cause would imply the filter gets to see it.
-  it('declares no known causes, since the filter must never classify it', () => {
-    expect(alert.knownCauses).toBeUndefined()
   })
 })
 

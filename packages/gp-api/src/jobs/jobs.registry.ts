@@ -11,6 +11,7 @@ import { ContactUploadStuckService } from '@/contactUploads/services/contactUplo
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
+import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -85,10 +86,8 @@ import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.s
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
 import { AgentsService } from '@/agents/agents.service'
 
-// A judge sweep queues 42 runs for one suite. Keep room for that on the
-// compat queue while the old queue drains without taking those slots.
-const LEGACY_AGENT_RUN_MAX_CONCURRENT = 10
-const COMPAT_AGENT_RUN_MAX_CONCURRENT = 50
+// A judge sweep queues 42 runs for one suite.
+const AGENT_RUN_MAX_CONCURRENT = 50
 
 // The fields a worker may read.
 export type JobRun<T extends object> = Pick<
@@ -155,16 +154,6 @@ export type ScheduleDefinition = {
 export const defineSchedule = (
   definition: ScheduleDefinition,
 ): ScheduleDefinition => definition
-
-// A retry continues from the run's last saved step; a deploy stops it
-// after its current step and it resumes on a new task.
-const agentRunJob = defineJob({
-  schema: z.object({ runId: z.string().min(1) }),
-  worker: (job, context) => context.get(AgentsService).execute(job, context),
-  alertAfterWaitingMinutes: 60,
-  timeoutMinutes: 120,
-  attempts: 5,
-})
 
 // Every job gp-api runs, keyed by pg-boss queue name. Only JobsModule imports
 // this at runtime: workers import feature services, and feature services
@@ -339,19 +328,20 @@ export const JOBS = {
     // Each step's LLM call has its own 4-minute budget.
     timeoutMinutes: 10,
   }),
+  // A retry continues from the run's last saved step; a deploy stops it
+  // after its current step and it resumes on a new task.
   // As many slots a task as the cap: the cap alone decides how many runs
   // go at once, and no task count is part of it. pg-boss spawns a worker
   // per slot, so a task can be handed every queued run up to the cap.
-  agentRun: {
-    ...agentRunJob,
-    concurrency: LEGACY_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: LEGACY_AGENT_RUN_MAX_CONCURRENT,
-  },
-  agentRunCompat: {
-    ...agentRunJob,
-    concurrency: COMPAT_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: COMPAT_AGENT_RUN_MAX_CONCURRENT,
-  },
+  agentRun: defineJob({
+    schema: z.object({ runId: z.string().min(1) }),
+    worker: (job, context) => context.get(AgentsService).execute(job, context),
+    alertAfterWaitingMinutes: 60,
+    timeoutMinutes: 120,
+    attempts: 5,
+    concurrency: AGENT_RUN_MAX_CONCURRENT,
+    maxConcurrent: AGENT_RUN_MAX_CONCURRENT,
+  }),
   // Agent-run dispatchers fanned out by their daily schedules, one office,
   // org, row or campaign each. The agent platform queues the runs themselves.
   // The briefing and community-issue crons dispatched 10 offices at a time
@@ -580,6 +570,20 @@ export const JOBS = {
     worker: (job, { get }) => get(WinOfficeService).syncScheduled(job),
     alertAfterWaitingMinutes: 60,
     maxConcurrent: 3,
+  }),
+  // One campaign's HubSpot company sync. The save path queues this instead of
+  // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
+  // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
+  // syncs run in order and a create cannot race the save that follows it. A
+  // retry re-reads the campaign: an update rewrites the same properties, and a
+  // create is only retried by the campaign's next sync.
+  crmCampaignSync: defineJob({
+    schema: z.object({ campaignId: z.number().int().positive() }),
+    worker: async (job, { get }) => {
+      await get(CrmCampaignsService).trackCampaign(job.data.campaignId)
+    },
+    // Nobody waits on this: the CRM company lags the save by a minute at most.
+    alertAfterWaitingMinutes: 60,
   }),
   // One campaign's one-time plan ended, from planExpirySweep.
   planExpire: defineJob({

@@ -134,13 +134,15 @@ describe('ProgressSection', () => {
     expect(progressBar.getAttribute('aria-valuenow')).toBe('0')
   })
 
-  it('opens info modal when clicking the needed-to-win text', async () => {
+  it('opens info modal when clicking the contacts needed info button', async () => {
     const user = userEvent.setup()
     renderWithProviders(makeCampaign(1000))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    await user.click(screen.getByText('1,000 voter contacts needed to win'))
+    await user.click(
+      screen.getByRole('button', { name: 'How contacts needed is worked out' }),
+    )
 
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(
@@ -148,14 +150,18 @@ describe('ProgressSection', () => {
     ).toBeGreaterThan(0)
   })
 
-  it('closes info modal when clicking the needed-to-win text again', async () => {
+  it('closes info modal when clicking the contacts needed info button again', async () => {
     const user = userEvent.setup()
     renderWithProviders(makeCampaign(1000))
 
-    await user.click(screen.getByText('1,000 voter contacts needed to win'))
+    await user.click(
+      screen.getByRole('button', { name: 'How contacts needed is worked out' }),
+    )
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-    await user.click(screen.getByText('1,000 voter contacts needed to win'))
+    await user.click(
+      screen.getByRole('button', { name: 'How contacts needed is worked out' }),
+    )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

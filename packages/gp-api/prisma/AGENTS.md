@@ -50,78 +50,38 @@ block native dispatch. The ordinance trigger stamps native link changes only.
 Strategy publication and race-opponent delete fences also consult
 `legacy_run_guard.protected_owner`. It preserves only the compatibility IDs
 bound to those product rows at cutover and their organization, for cascade.
-It is outside the public publication and inaccessible to Databricks. The
-preservation function and the legacy-only compliance owner trigger still rely
-on `experiment_run`; the source table and status enum remain in place.
+It is outside the public publication and inaccessible to Databricks.
 
-The compatibility and archive fixtures run in gp-api CI's `Checks` job, in the
-`Check runtime compatibility guards and legacy run preservation` step. It reuses
-the migrated `cdc_guard` database and checks that no fixture organizations
-remain. The fence fixture also runs `legacy-run-detachment.test.sql`. To run
-them against a disposable migrated database:
+The native guard and archive fixtures run in gp-api CI's `Checks` job against
+its migrated `cdc_guard` database. The fence fixture also runs
+`legacy-run-detachment.test.sql`. To run them against a disposable migrated database:
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 \
   -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql \
   -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql \
-  -f packages/gp-api/prisma/legacy-run-preservation.test.sql
+  -f packages/gp-api/prisma/legacy-run-archive.test.sql
 ```
 
 Each file opens its own transaction and ends in `ROLLBACK`.
 
-`src/prisma/legacy-run-protected-owner.test.ts` runs in gp-api's Vitest suite.
-It seeds a disposable clone and executes the detachment migration's actual
-backfill `INSERT`, checking the exact run IDs and organizations projected from
-both strategy columns and all four race-opponent tables.
-
-The detachment migration acquires its table locks before DDL. The `organization`
-lock blocks writers and row-locking reads, but allows ordinary `SELECT`s. If a
-`NOWAIT` lock fails, it releases the whole batch and backs off 100 ms before
-retrying. After 250 failed attempts (~25 seconds) it aborts with `55P03`; any
-other lock wait has a one-second `lock_timeout` per lock. If Prisma records a
-failed migration, clear the blocker and resolve it as rolled back before
-redeploying.
-
-The two-session check runs and commits the migration SQL directly. Use separate
-throwaway loopback databases migrated through
-`20261207170000_add_ordinance_code_toc`, not the app database:
-
-```bash
-node packages/gp-api/prisma/legacy-run-detachment-locks.test.mjs "$FINALIZE_DB_URL" finalize
-node packages/gp-api/prisma/legacy-run-detachment-locks.test.mjs "$BRIEFING_DB_URL" briefing
-node packages/gp-api/prisma/legacy-run-detachment-locks.test.mjs "$ORG_LOCK_DB_URL" organization
-```
-
-Migration `20261206190400_runtime_compatibility_guard_repair` reasserts the
-compatibility columns and guard functions idempotently.
-
 ## Legacy run preservation
 
-The snapshot's `2026-12-07-legacy-run-preservation` marker is written in the
-same transaction as the archive and product evidence. The snapshot function
-refuses queued, running or parked PMF rows before the first copy. A repeat after
-success is a no-op.
+`experiment_run`, its schema, and its existing analytics access are retained
+for historical reporting. Application code must not read or write it.
 
-`staff_agent_history.archived_run` keeps the original IDs, parameters, status,
-metadata and S3 pointers. It is outside Prisma's public schema and the public
-Lakeflow publication, denied to both Databricks roles, and follows organization
-deletion. The archive does not own agent work. Existing staff permissions and
-S3 reads stay as they are. `legacy-run-preservation.test.sql` in gp-api CI
-checks row fidelity, active-run refusal, idempotence, permissions, product
-projections and organization cascade.
+`staff_agent_history.archived_run` is the private staff snapshot. It keeps
+original IDs, parameters, status, metadata and S3 pointers, and follows
+organization deletion. The archive is outside the public Lakeflow publication
+and inaccessible to Databricks. Staff run lookups and 10DLC reports read the
+archive alongside native runs; product gates use bounded product evidence.
+Do not release pre-native images or rerun the old cutover deploy hooks.
 
-The staff list, detail, artifact and transcript lookups and 10DLC reports now
-read the private archive alongside native runs. Product gates use only the
-bounded projections. Before applying the detachment migration, verify that
-both environments serve native-only writers and the archive readers with the
-old deploy hook absent. Verify the preservation marker, archive/source parity,
-product evidence, and that no PMF work is active. Ordinance chat reads the
-verified record and its TOC entries without a legacy run lookup. Do not release
-pre-native images.
-
-Before a separate source-table drop, reconcile external Airbyte, Lakeflow,
-federation, and Databricks/dbt reporting dependencies. Keep the private archive
-unavailable to those consumers and leave the retained S3 buckets in place.
+The hook-retirement migration retries its `NOWAIT` lock for about 25 seconds
+before aborting with `55P03`. If Prisma records a failed migration, have an
+authorized operator confirm the failure and transaction rollback in the
+affected environment, address the cause, and resolve that migration as rolled
+back before redeploying.
 
 ## Gotchas
 

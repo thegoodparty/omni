@@ -127,6 +127,7 @@ export class PriorityFocusService extends createPrismaBase(
           organizationSlug: office.organizationSlug,
           list: CommunityIssueList.top_community,
           archivedAt: null,
+          dismissedAt: null,
         },
         orderBy: [
           { rank: { sort: Prisma.SortOrder.asc, nulls: 'last' } },

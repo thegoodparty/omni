@@ -1,7 +1,7 @@
+import { ExperimentRunStatusSchema } from '@goodparty_org/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   type AgentRun,
   type Prisma,
 } from '../../generated/prisma'
@@ -12,6 +12,8 @@ import {
   toStaffAgentRun,
   type ComplianceRunReads,
 } from './complianceRuns.util'
+
+const archivedStatus = ExperimentRunStatusSchema.enum
 
 const agentRun = (overrides: Partial<AgentRun> = {}): AgentRun => ({
   id: 'run-agent',
@@ -79,8 +81,8 @@ describe('complianceRuns.util', () => {
     it('answers for ids on either table and normalizes the gp-api status', async () => {
       const client = reads({
         queryRaw: vi.fn().mockResolvedValue([
-          { runId: 'run-pmf', status: ExperimentRunStatus.COMPLETED },
-          { runId: 'run-agent', status: ExperimentRunStatus.FAILED },
+          { runId: 'run-pmf', status: archivedStatus.COMPLETED },
+          { runId: 'run-agent', status: archivedStatus.FAILED },
         ]),
         agentRun: {
           findMany: vi
@@ -96,8 +98,8 @@ describe('complianceRuns.util', () => {
         'run-agent',
       ])
 
-      expect(statuses.get('run-pmf')).toBe(ExperimentRunStatus.COMPLETED)
-      expect(statuses.get('run-agent')).toBe(ExperimentRunStatus.SUPERSEDED)
+      expect(statuses.get('run-pmf')).toBe(archivedStatus.COMPLETED)
+      expect(statuses.get('run-agent')).toBe(archivedStatus.SUPERSEDED)
     })
 
     it('skips both queries for an empty id list', async () => {
@@ -122,7 +124,7 @@ describe('complianceRuns.util', () => {
 
       expect(normalized.runId).toBe('run-agent')
       expect(normalized.experimentType).toBe('compliance_setup')
-      expect(normalized.status).toBe(ExperimentRunStatus.RUNNING)
+      expect(normalized.status).toBe(archivedStatus.RUNNING)
       expect(normalized.resumeAttempts).toBe(4)
       expect(normalized.durationSeconds).toBe(100)
       // The gp-api engine stores no cost on the run row.
@@ -145,16 +147,16 @@ describe('complianceRuns.util', () => {
 
   describe('status maps', () => {
     it('maps every PMF status that has a gp-api equivalent', () => {
-      expect(agentStatusesFor(ExperimentRunStatus.QUEUED)).toEqual([
+      expect(agentStatusesFor(archivedStatus.QUEUED)).toEqual([
         AgentRunStatus.queued,
       ])
-      expect(agentStatusesFor(ExperimentRunStatus.SUPERSEDED)).toEqual([
+      expect(agentStatusesFor(archivedStatus.SUPERSEDED)).toEqual([
         AgentRunStatus.superseded,
       ])
     })
 
     it('maps AWAITING_RESUME to no gp-api status at all', () => {
-      expect(agentStatusesFor(ExperimentRunStatus.AWAITING_RESUME)).toEqual([])
+      expect(agentStatusesFor(archivedStatus.AWAITING_RESUME)).toEqual([])
     })
   })
 })

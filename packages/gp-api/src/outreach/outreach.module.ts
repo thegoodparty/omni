@@ -54,6 +54,7 @@ import { OutreachCompletionService } from './services/outreachCompletion.service
 import { OutreachInboundSweepService } from './services/outreachInboundSweep.service'
 import { OutreachMaterializationService } from './services/outreachMaterialization.service'
 import { OutreachAssignmentService } from './services/outreachAssignment.service'
+import { OutreachReviewService } from './services/outreachReview.service'
 import { OutreachService } from './services/outreach.service'
 import { OutreachDraftService } from './services/outreachDraft.service'
 import { OutreachDraftExpiryService } from './services/outreachDraftExpiry.service'
@@ -294,6 +295,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachP2pSmsPromoService,
     OutreachMaterializationService,
     OutreachAssignmentService,
+    OutreachReviewService,
   ],
   exports: [
     OutreachService,
@@ -305,6 +307,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     // PeerlyModule imports OutreachModule (forwardRef) to reach it.
     OutreachP2pSmsCaptureService,
     OutreachAssignmentService,
+    OutreachReviewService,
     // The dev activity seed writes its Serve replies through the real
     // ingest, so panel joins land the way production writes them.
     OutreachTextHandoffService,

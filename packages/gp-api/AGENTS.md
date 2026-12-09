@@ -147,14 +147,15 @@ In gp-pi, that server is a sidecar started from the host with
 Two things about that container and the per-test reset are load-bearing, not
 incidental. It runs with `fsync`/`synchronous_commit`/`full_page_writes` off,
 because every test commits many small writes and the container is thrown away,
-so durability only costs time. And the reset is a `DELETE` from every table in
-one `DO` block under `session_replication_role = replica`, not a `TRUNCATE`:
+so durability only costs time. And the reset is a `DELETE` from the test tables
+in one `DO` block under `session_replication_role = replica`, not a `TRUNCATE`:
 TRUNCATE swaps in a new relation file per table, which invalidates every pooled
 connection's cached view of it and cost ~55ms a test, against ~5ms for deleting
 a handful of rows. Replica mode skips foreign key checks, so table order does
 not matter. Each suite then drops its own clone in `afterAll` so a reused
-container doesn't accumulate one database per suite forever. Post-condition is unchanged: every table is empty and user
-`123` exists.
+container doesn't accumulate one database per suite forever. The test tables
+are empty and user `123` exists after each reset. The retained reporting table
+`experiment_run` is untouched.
 
 If you touched `prisma/`, make sure there are no undeclared schema changes (the
 migration-diff step in `Checks` will fail otherwise — see `npm run migrate:dev`).

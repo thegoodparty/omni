@@ -205,15 +205,14 @@ export const groupFor = (
  * only and the suite goes green while the deploy applies different membership,
  * or add it to the deploy's copy only and a real misrouting stops failing PRs.
  *
- * Two names, not one: where prod alerts go today, and where they go once the
- * alert filter is routed. Naming them is the point — adding a destination is a
- * reviewed change, rather than something that happens because a slug matched a
- * pattern nobody remembers writing.
+ * ONE NAME, where it used to be two. Naming it is the point — adding a second
+ * destination is then a reviewed change, rather than something that happens
+ * because a slug matched a pattern nobody remembers writing. It is also what
+ * the guard is for: a stale route sends a prod alert to a receiver nobody
+ * reads, and Grafana reports no delivery error because it delivered exactly
+ * where it was told.
  */
-export const EXPECTED_PROD_RECEIVERS = [
-  'dev-alerts',
-  'gpbot-alert-filter',
-] as const
+export const EXPECTED_PROD_RECEIVERS = ['dev-alerts'] as const
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

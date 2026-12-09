@@ -1031,7 +1031,7 @@ describe('the compliance agent worker', () => {
         .spyOn(agentModels, 'resolveAgentModel')
         .mockReturnValue({
           model,
-          modelId: 'claude-sonnet-4-6',
+          modelId: 'bedrock.anthropic.claude-sonnet-4-6',
           provider: 'anthropic',
         })
       try {

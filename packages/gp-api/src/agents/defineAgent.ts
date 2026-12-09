@@ -1,6 +1,8 @@
 import type { z } from 'zod'
 import type { Prisma } from '@/generated/prisma'
 import type { WorkerContext } from '@/jobs/jobs.registry'
+import { isFireworksModelId, type InferenceModelId } from '@/llm/modelCatalog'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import type { AgentTool } from './tools/tool'
 
 export type RecordedToolResults = ReadonlyMap<
@@ -29,7 +31,7 @@ export type AgentDefinition<
   // Checked when the model calls submitOutput. The agent schemas and tool
   // contracts are the run's manifest, hashed as shapeHash (manifest.ts).
   output: O
-  model: string
+  model: InferenceModelId
   // The system prompt.
   prompt: string
   // Every tool the agent has, by name. The name is the agent's, not the tool's:
@@ -78,11 +80,15 @@ export type AgentDefinition<
     replacementId: string,
     tx: Prisma.TransactionClient,
   ) => Promise<void>
+  // Staff may reopen a failed run only if its failure hook and product writes
+  // are safe to repeat, including after newer work has started.
+  allowDeadLetterRedrive: boolean
   // A run that ended `failed` after a completion decision or its last attempt.
   // An agent whose product chains off its completion needs this:
   // without it a failed link leaves the next one waiting on a run that never
   // lands, and the page polls a chain that will never settle. Runs after the
-  // failure is recorded and never on a requeue, so one failure is one call.
+  // failure is recorded. If a redriven run fails again, this hook runs again
+  // for the same run ID.
   onFailure?: (
     run: { runId: string; input: z.infer<I>; error: string | null },
     context: WorkerContext,
@@ -98,6 +104,12 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
+  if (
+    isFireworksModelId(definition.model) &&
+    Object.keys(definition.tools).some(isPrivatePeopleTool)
+  ) {
+    throw new Error('Agents with private people tools must use a Claude model')
+  }
   const {
     completion,
     onFailure,

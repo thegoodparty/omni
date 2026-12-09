@@ -51,6 +51,7 @@ const telemetry = (functionId: string) =>
   ({
     isEnabled: true,
     functionId,
+    metadata: { catalogModelId: SCORING_MODEL },
     recordInputs: false,
     recordOutputs: false,
   }) as const

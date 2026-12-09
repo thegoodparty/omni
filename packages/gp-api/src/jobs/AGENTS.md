@@ -355,16 +355,15 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   `alertAfterWaitingMinutes`, since a cap too low for the work is a
   problem; set the wait with the cap in mind.
 - **A queue whose cap is the only limit wants `concurrency` equal to it.**
-  `agentRunCompat` caps new runs at 50, per task and fleet-wide. The retained
-  `agentRun` queue is capped at 10. The caps limit paid model loops
-  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`). A run is
-  20 to 50 minutes of waiting on the provider, so a task count in the middle
-  of it only decides which task holds a wait. Every other queue's
+  `agentRun` caps runs at 50, per task and fleet-wide. The cap limits paid
+  model loops (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`).
+  A run is 20 to 50 minutes of waiting on the provider, so a task count in the
+  middle of it only decides which task holds a wait. Every other queue's
   `concurrency` × tasks is what its work needs.
 - **The consequence: one task can be handed the whole cap.** A single task
-  may run all model loops admitted by the caps at once, and jobs held by the
-  cap are not backlog a new task could start (§ Scaling), so these queues
-  do not scale the fleet out. What bounds them is the cap and
+  may run all model loops admitted by the cap at once, and jobs held by the
+  cap are not backlog a new task could start (§ Scaling), so this queue does
+  not scale the fleet out. What bounds the runs is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
 
@@ -401,6 +400,12 @@ a second redrive of the same dead letter finds it gone (404) rather than
 queueing it twice. A source queue that no longer exists, or that still holds
 a job under the dead letter's `singletonKey`, answers 409 and leaves the dead
 letter in place.
+
+Redrive agent jobs in gp-admin, not from the CLI. For an agent that allows
+it, redrive reopens a failed run and requeues its job in one transaction. The
+run keeps its messages and any saved artifact. A refused reopen returns 409
+and keeps the dead letter for product-specific recovery. See the
+[per-agent policy](../agents/AGENTS.md#dead-letter-redrive-policy-by-agent).
 
 ## Scaling
 

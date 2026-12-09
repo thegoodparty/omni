@@ -2,6 +2,36 @@
 
 Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `infra-cli.ts` wrapper used by the `npm run infra` commands. Targets these environments: `preview` (per-PR), `dev` (deployed on push to `main`, the single long-lived branch), and `prod`. A push to `main` deploys dev; `prod` is reached only by the release train (`release.yml`) — it deploys the commit to dev, runs the E2E, then promotes the same commit to prod. It is forward-only (ECS circuit breaker auto-reverts a crash-on-boot; there is no manual rollback). There is no manual promotion.
 
+## AWS provider
+
+The gp-api stacks use Pulumi AWS Classic v7. All deploys run
+`pulumi up --refresh --run-program` to reconcile saved state with the v7
+schema before applying changes. PR deployments still skip the planning pass,
+but they refresh before updating existing SQS queues. Infrastructure
+previews refresh dev to surface migration differences without applying them.
+CI previews prod against its saved state: the PR role cannot refresh several
+prod resources. The trusted prod deploy still refreshes before applying.
+Before merging a provider upgrade, run `npm run infra -w packages/gp-api --
+diff dev` and `npm run infra -w packages/gp-api -- diff prod` outside CI, with
+credentials that can refresh each stack and `IMAGE_URI` set to that stack's
+serving image. Record the results on the PR. Do not merge if either plan has
+an unexplained replacement or deletion.
+
+## Bedrock model agreements
+
+The dev stack owns the shared account’s Marketplace agreements for all Bedrock
+IDs in `src/llm/modelCatalog.ts`. `components/bedrock-model-agreements.ts`
+checks the US profiles, reads existing agreements without taking ownership,
+and uses `aws.bedrockfoundation.ModelAgreement` to accept a public offer for
+a missing agreement. The provider waits for `AVAILABLE` on creation; dev ECS
+depends on the resources. Once active, new agreements also become read-only
+references. Removing a catalog entry does not unsubscribe the shared account.
+
+Prod and preview do not provision agreements. The normal release train reaches
+prod only after dev deploy and E2E pass. Break-glass promotion bypasses dev:
+use it only for a revision whose agreements already exist. The ECS task role
+stays invoke-only.
+
 ## Key files
 
 | Path                                        | Purpose                                                                                                                                                                                                                                 |
@@ -146,9 +176,10 @@ metadata alone does not show a task can invoke. IAM remains invocation-only;
 operators bootstrap entitlement separately. This does not use BYOM, imported
 models, Bifrost, or Anthropic keys on the deployed Claude path.
 
-A separately issued `FIREWORKS_API_KEY` must exist in each of `GP_API_DEV` and
-`GP_API_PROD` before merge; the deploy stops on missing declared secrets.
-Previews get no Fireworks key. The credential alone does not select a model.
+`GP_API_DEV` and `GP_API_PROD` hold separately issued `FIREWORKS_API_KEY`
+values. PR previews use the dev key so Universal Judge can compare an agent
+that selects Fireworks to its current dev model. The credential alone does
+not select a model.
 
 ## Gotchas
 

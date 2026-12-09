@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
 import {
@@ -201,7 +202,7 @@ describe('OrdinanceFlowHandler', () => {
     expect(handler.scope).toBe(ChatScope.ordinance_flow)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...ORDINANCE_FLOW_MODELS])
-    expect(handler.models.every((m) => m.startsWith('claude'))).toBe(true)
+    expect(handler.models.every(isBedrockModelId)).toBe(true)
   })
 
   it('creates a conversation when none exists for that (ordinance, step)', async () => {

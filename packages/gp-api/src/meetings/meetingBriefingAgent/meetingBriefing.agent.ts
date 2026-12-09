@@ -7,7 +7,7 @@ import { agentPeopleTools } from '@/agents/tools/peopleData'
 import { renderPage } from '@/agents/tools/renderPage'
 import type { ToolContext } from '@/agents/tools/tool'
 import { webSearch } from '@/agents/tools/webSearch'
-import { getCommunityIssues } from '@/communityIssues/trendingIssuesAgent/getCommunityIssues.tool'
+import { getLiveCommunityIssues } from '@/communityIssues/trendingIssuesAgent/getCommunityIssues.tool'
 import type { MeetingBriefingOutput as BriefingArtifact } from '@/generated/agent-job-contracts'
 import { AgentMessageRole } from '@/generated/prisma'
 import type { WorkerContext } from '@/jobs/jobs.registry'
@@ -109,9 +109,10 @@ const releaseDocuments = (runId: string) => {
 // Keep the legacy data-required carve-out so a run that read no data can
 // still submit a placeholder.
 export const meetingBriefingAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
-  model: 'claude-sonnet-5-5',
+  model: 'bedrock.anthropic.claude-sonnet-5-5',
   prompt: MEETING_BRIEFING_PROMPT,
   dataRequiredUnless: {
     field: 'briefing_status',
@@ -125,7 +126,7 @@ export const meetingBriefingAgent = defineAgent({
   validateOutputEvidence,
   tools: {
     getPriorities,
-    getCommunityIssues,
+    getCommunityIssues: getLiveCommunityIssues,
     webSearch,
     fetchPage,
     checkLink,

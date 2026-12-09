@@ -98,31 +98,45 @@ describe('<OpponentFreePreview>', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the empty state and what Pro gives when nobody else filed', async () => {
+  it('shows the empty field and one locked research card when nobody else filed', async () => {
     mockField({ candidates: [] })
     render(<OpponentFreePreview />)
 
     expect(
       await screen.findByRole('heading', {
+        level: 2,
         name: 'No one else has filed for this seat yet',
       }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Join Pro to research everyone who files and add the candidates you expect.',
-      ),
+      screen.getByText('Your opponents will show up here when they file.'),
     ).toBeInTheDocument()
+    // The two placeholder rows are decoration, hidden from screen readers.
+    const placeholders = screen.getByTestId('opponent-field-placeholders')
+    expect(placeholders).toHaveAttribute('aria-hidden', 'true')
+    expect(placeholders.children).toHaveLength(2)
+
+    const card = screen.getByRole('region', {
+      name: 'Research everyone running against you',
+    })
+    expect(within(card).getByLabelText('Locked')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'What you get with Pro' }),
+      within(card).getByRole('heading', {
+        name: 'Research everyone running against you',
+      }),
     ).toBeInTheDocument()
     for (const label of [
-      'A brief on everyone who files',
+      'A brief on every opponent',
       'A threat level for each',
       'Ways to stand out',
-      'Add candidates you expect',
     ]) {
-      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(within(card).getByText(label)).toBeInTheDocument()
     }
+    expect(
+      within(card).getByRole('button', { name: 'Unlock with Pro' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('What you get with Pro')).toBeNull()
+    expect(screen.queryByText('Add candidates you expect')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Upgrade' })).toBeNull()
   })
 
@@ -156,11 +170,7 @@ describe('<OpponentFreePreview>', () => {
       THREE,
     ],
     ['Upgrade', 'Join Pro to see ways to stand out', THREE],
-    [
-      'Join Pro to research',
-      'Join Pro to research your race',
-      { candidates: [] },
-    ],
+    ['Unlock with Pro', 'Join Pro to research your race', { candidates: [] }],
   ])(
     'opens the opponent gate from %s, titled %s',
     async (button, title, data) => {

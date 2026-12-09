@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { BedrockModelId } from '@/llm/modelCatalog'
 import { Injectable } from '@nestjs/common'
 import { z } from 'zod'
 import {
@@ -10,12 +11,15 @@ import { Ordinance } from '../../generated/prisma'
 
 // Sensitive: the draft and its constituent-derived rationale go into the model
 // context, so QC runs Claude-only.
-const QC_MODELS = ['claude-sonnet-4-6', 'claude-opus-4-7']
+const QC_MODELS = [
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
+] as const
 
 const UNEVALUATED_NOTE = 'This check could not be evaluated.'
 
 export interface OrdinanceQcOptions {
-  models?: string[]
+  models?: readonly BedrockModelId[]
   retries?: number
   abortSignal?: AbortSignal
 }

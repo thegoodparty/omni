@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import {
@@ -131,7 +132,7 @@ describe('PriorityFlowHandler', () => {
     expect(handler.scope).toBe(ChatScope.priority_flow)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...PRIORITY_FLOW_MODELS])
-    expect(handler.models.every((m) => m.startsWith('claude'))).toBe(true)
+    expect(handler.models.every(isBedrockModelId)).toBe(true)
 
     const registry = new ChatScopeRegistry([handler as ChatScopeHandler])
     expect(registry.has(ChatScope.priority_flow)).toBe(true)

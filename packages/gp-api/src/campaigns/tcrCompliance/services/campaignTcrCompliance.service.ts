@@ -96,6 +96,10 @@ import {
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
+import {
+  isPeerlyApiError,
+  PeerlyBrandProbeException,
+} from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignVerifyPinNotIssuedException } from '../utils/campaignVerifyPinNotIssued.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
@@ -498,54 +502,75 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       },
     })
 
-    for (const record of candidates) {
-      signal?.throwIfAborted()
-      // Claimed in its own committed write before any Peerly call, so no
-      // connection or transaction is held open across them, and cleared
-      // after, scoped to this pass's stamp.
-      const claimedAt = new Date()
-      const claim = await this.model.updateMany({
-        where: {
-          id: record.id,
-          status: TcrComplianceStatus.submitted,
-          OR: [
-            { usecaseSubmitClaimedAt: null },
-            {
-              usecaseSubmitClaimedAt: {
-                lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+    // Per-record Peerly failures are `warn`s (nobody is waiting on this
+    // sweep), so the pass counts them itself: several in one pass is a Peerly
+    // outage and still pages, once. Reported from `finally` so an aborted pass
+    // still surfaces it.
+    const failedRecordIds = new Set<string>()
+    let polled = 0
+    try {
+      for (const record of candidates) {
+        signal?.throwIfAborted()
+        // Claimed in its own committed write before any Peerly call, so no
+        // connection or transaction is held open across them, and cleared
+        // after, scoped to this pass's stamp.
+        const claimedAt = new Date()
+        const claim = await this.model.updateMany({
+          where: {
+            id: record.id,
+            status: TcrComplianceStatus.submitted,
+            OR: [
+              { usecaseSubmitClaimedAt: null },
+              {
+                usecaseSubmitClaimedAt: {
+                  lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+                },
               },
-            },
-          ],
-        },
-        data: { usecaseSubmitClaimedAt: claimedAt },
-      })
-      if (claim.count === 0) {
-        this.logger.info(
-          { tcrComplianceId: record.id },
-          '[TCR Compliance] Usecase submission already in progress; skipping',
-        )
-        continue
-      }
-      try {
-        // Re-read after the claim: a pass that finished since the read above
-        // has moved the record off `submitted`.
-        const current = await this.model.findUnique({
-          where: { id: record.id },
+            ],
+          },
+          data: { usecaseSubmitClaimedAt: claimedAt },
         })
-        if (current?.status === TcrComplianceStatus.submitted) {
-          await this.submitUsecaseIfVerified(current)
+        if (claim.count === 0) {
+          this.logger.info(
+            { tcrComplianceId: record.id },
+            '[TCR Compliance] Usecase submission already in progress; skipping',
+          )
+          continue
         }
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id },
-          '[TCR Compliance] Failed to submit usecase for verified record',
-        )
-      } finally {
-        await this.model.updateMany({
-          where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
-          data: { usecaseSubmitClaimedAt: null },
-        })
+        try {
+          // Re-read after the claim: a pass that finished since the read above
+          // has moved the record off `submitted`.
+          const current = await this.model.findUnique({
+            where: { id: record.id },
+          })
+          if (current?.status === TcrComplianceStatus.submitted) {
+            await this.submitUsecaseIfVerified(current, () =>
+              failedRecordIds.add(record.id),
+            )
+          }
+        } catch (err) {
+          // Counting happens where the demoted call fails, not here: an
+          // /approve or /finalize failure already pages on its own at the
+          // error level it keeps, and adding it here would write a second,
+          // false "Peerly may be down" line for a data 400.
+          this.logger.error(
+            { err, tcrComplianceId: record.id },
+            '[TCR Compliance] Failed to submit usecase for verified record',
+          )
+        } finally {
+          await this.model.updateMany({
+            where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
+            data: { usecaseSubmitClaimedAt: null },
+          })
+        }
+        polled++
       }
+    } finally {
+      this.peerlyIdentityService.reportBackgroundReadPassFailures({
+        pass: 'TCR usecase sweep',
+        failed: failedRecordIds.size,
+        polled,
+      })
     }
   }
 
@@ -639,7 +664,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
   }
 
-  private async submitUsecaseIfVerified(tcrCompliance: TcrCompliance) {
+  // `onBackgroundReadFailure` counts this record's failure for the sweep: only
+  // the two calls demoted with `backgroundRead` (the probe and the mint) report
+  // through it, because those are the ones that leave no other trace. The
+  // writes after them keep the error level and the Slack post, so they need no
+  // pass counter on top of that.
+  private async submitUsecaseIfVerified(
+    tcrCompliance: TcrCompliance,
+    onBackgroundReadFailure?: () => void,
+  ) {
     const { peerlyIdentityId } = tcrCompliance
     if (!peerlyIdentityId) {
       return
@@ -660,12 +693,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     let profileResponse: PeerlyIdentityProfileResponseBody | null
     try {
       // This is a background sweep with no human waiting, so a transient Peerly
-      // read failure must not page the 10DLC Slack channel (it logs + throws
-      // below, and the next sweep retries).
+      // read failure is a `warn`, not a page (it logs + throws below, and the
+      // next sweep retries). The sweep's pass counter turns several failures
+      // into the one error line a real outage still gets.
       profileResponse = await this.peerlyIdentityService.getIdentityProfile(
         peerlyIdentityId,
         campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
     } catch (err) {
       // A deleted/orphaned Peerly identity 404s here; skip rather than letting
@@ -673,17 +707,32 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       if (err instanceof NotFoundException) {
         return
       }
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
       throw err
     }
     if (profileResponse?.profile?.status !== PEERLY_PROFILE_STATUS_PENDING) {
       return
     }
 
-    const campaignVerifyToken =
-      await this.peerlyIdentityService.createCampaignVerifyToken(
-        peerlyIdentityId,
-        campaign,
-      )
+    // One record's create_cv_token failure is this background pass's failure,
+    // not an incident: `backgroundRead` keeps it at `warn` (no Slack post) and
+    // the pass total below is what still pages when Peerly is down.
+    let campaignVerifyToken: string | undefined
+    try {
+      campaignVerifyToken =
+        await this.peerlyIdentityService.createCampaignVerifyToken(
+          peerlyIdentityId,
+          campaign,
+          { backgroundRead: true },
+        )
+    } catch (err) {
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
+      throw err
+    }
     if (!campaignVerifyToken) {
       return
     }
@@ -697,8 +746,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       approveResult = await this.submitCampaignVerifyToken(
         tcrCompliance,
         campaignVerifyToken,
+        { backgroundRead: true },
       )
     } catch (err) {
+      // A failed probe is a read, not a write: the record has not been touched
+      // at the vendor, so leave it `submitted` for the next pass and count it,
+      // instead of parking it in `error` where nothing re-reads it and only a
+      // warn was logged.
+      if (err instanceof PeerlyBrandProbeException) {
+        onBackgroundReadFailure?.()
+        throw err
+      }
+      // On approve failure, mark the record `error` so the sweep's `submitted`
+      // filter stops re-selecting it every hour (each retry re-fires the
+      // bot10DlcCompliance alert from handleApiError). `error` is retryable — a
+      // re-submit through createAgentic resets it.
       await this.model.update({
         where: { id: tcrCompliance.id },
         data: { status: TcrComplianceStatus.error },
@@ -3398,6 +3460,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   async submitCampaignVerifyToken(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ) {
     // Synthetic rows hold the bypass token, never a real Peerly PIN; posting
     // it to the brand would send a fake token to the vendor.
@@ -3407,6 +3470,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return this.peerlyIdentityService.submitCampaignVerifyTokenToBrand(
       tcrCompliance,
       campaignVerifyToken,
+      options,
     )
   }
 }

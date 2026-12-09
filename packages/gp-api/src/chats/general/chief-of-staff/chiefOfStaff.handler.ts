@@ -77,8 +77,8 @@ const COS_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
 )
 
 export const CHIEF_OF_STAFF_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 @Injectable()

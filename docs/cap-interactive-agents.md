@@ -46,7 +46,9 @@ same model chain and does not change Brave, attachments, or tools.
   fall back to a fixed could-not-find reply.
 
 Models come from env: `AI_MODELS` (comma-separated default chain, required — set to
-`claude-sonnet-4-6` in `deploy/index.ts`) plus an optional `AI_FALLBACK_MODEL`.
+`bedrock.anthropic.claude-sonnet-4-6` in `deploy/index.ts`) plus an optional
+`AI_FALLBACK_MODEL`. Both resolve only IDs in
+[`modelCatalog.ts`](../packages/gp-api/src/llm/modelCatalog.ts).
 `withModelFallback` wraps `async-retry` — transient errors cascade to the next model
 then retry; 4xx errors `bail()` immediately.
 **Streaming fallback applies only at connect-time, not mid-stream.**
@@ -68,9 +70,9 @@ then retry; 4xx errors `bail()` immediately.
 
 | Surface                                     | Controller / endpoints                                                                                                         | Method                                                        | Models                                                            | Tools                                                                                                                                             |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Briefing chat** (elected officials)       | `POST /briefing-chats` + `DELETE /briefing-chats/:annotationId` in `src/chats/briefing-chats/controllers/briefing-chats.controller.ts`; turns on `chats`' `…/:conversationId/messages?scope=briefing_annotation` (SSE) | `streamChatCompletion` via `ChatStreamService`                | `BRIEFING_CHAT_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']`  | `get_artifacts`, `web_search`, `district_insights`, `list_district_topics`, `get_my_notes`                                                        |
-| **Chief of Staff chat** (elected officials) | `src/chats/general/controllers/general-chats.controller.ts` — `POST /v1/chats`, `…/:conversationId/messages` (SSE)             | `streamChatCompletion` via `ChatStreamService`                | `CHIEF_OF_STAFF_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']` | `crud_priorities`, `list_briefings`, `get_briefing`, `web_search`, `query_constituent_data`, `describe_constituent_data`, `read_community_issues` |
-| **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 30) | `ORDINANCE_FLOW_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']` | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
+| **Briefing chat** (elected officials)       | `POST /briefing-chats` + `DELETE /briefing-chats/:annotationId` in `src/chats/briefing-chats/controllers/briefing-chats.controller.ts`; turns on `chats`' `…/:conversationId/messages?scope=briefing_annotation` (SSE) | `streamChatCompletion` via `ChatStreamService`                | `BRIEFING_CHAT_MODELS`: Sonnet 4.6, then Opus 4.7  | `get_artifacts`, `web_search`, `district_insights`, `list_district_topics`, `get_my_notes`                                                        |
+| **Chief of Staff chat** (elected officials) | `src/chats/general/controllers/general-chats.controller.ts` — `POST /v1/chats`, `…/:conversationId/messages` (SSE)             | `streamChatCompletion` via `ChatStreamService`                | `CHIEF_OF_STAFF_MODELS`: Sonnet 4.6, then Opus 4.7 | `crud_priorities`, `list_briefings`, `get_briefing`, `web_search`, `query_constituent_data`, `describe_constituent_data`, `read_community_issues` |
+| **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 30) | `ORDINANCE_FLOW_MODELS`: Sonnet 4.6, then Opus 4.7 | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
 
 Other non-chat **generation** surfaces (not interactive chat) live elsewhere and
 split across two providers. Some go through `LlmService` (Claude) non-streaming

@@ -9,6 +9,7 @@ import { createDatabricksReplication } from './components/databricks-replication
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
+import { createLokiExportBucket } from './components/loki-export-bucket'
 import { createMeetingPipelineBucket } from './components/meeting-pipeline-bucket'
 import {
   createPreviewSharedAlb,
@@ -29,6 +30,8 @@ import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
+import type { BedrockModelId } from '../src/llm/modelCatalog'
+import { createBedrockModelAgreements } from './components/bedrock-model-agreements'
 
 export = async () => {
   const config = new pulumi.Config()
@@ -78,6 +81,9 @@ export = async () => {
     // creates it (same single-owner pattern as the preview shared cluster
     // on the dev stack).
     createSitemapsBucket()
+    // Grafana's log archiver writes here. One bucket for the prod cell, so
+    // only the prod stack creates it; dev and preview share nothing with it.
+    createLokiExportBucket()
   }
 
   const secretName = select({
@@ -733,7 +739,11 @@ export = async () => {
     }).map((key) => [key, pulumi.interpolate`${secretInfo.arn}:${key}::`]),
   )
 
+  const modelAgreements =
+    environment === 'dev' ? await createBedrockModelAgreements(region) : []
+
   const service = createService({
+    modelAgreements,
     dependsOn: rdsInstance ? [rdsInstance] : [],
     environment,
     stage,
@@ -861,7 +871,7 @@ jwIDAQAB
         dev: 'https://gp-marketing-git-develop-good-party.vercel.app/api/revalidate-person',
         prod: '',
       }),
-      AI_MODELS: 'claude-sonnet-4-6',
+      AI_MODELS: 'bedrock.anthropic.claude-sonnet-4-6' satisfies BedrockModelId,
       SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
       // select()-ed by environment on purpose: gp-admin is a single

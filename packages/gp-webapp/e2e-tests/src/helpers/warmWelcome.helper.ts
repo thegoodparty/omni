@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  type Frame,
   type Locator,
   type Page,
+  type Request,
   type TestInfo,
   expect,
 } from '@playwright/test'
@@ -11,7 +13,7 @@ import type { AxiosInstance } from 'axios'
 import { addDays, format } from 'date-fns'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
-import { setupProCampaignUser, winRaceAsPro } from 'src/helpers/organizations'
+import { setupProCampaignUser } from 'src/helpers/organizations'
 
 // Helpers for the Serve warm welcome (app/serve/onboarding/warmWelcome), the
 // onboarding a Pro candidate sees right after "I won".
@@ -113,6 +115,21 @@ export const listMeetings = async (
   return data.meetings
 }
 
+// With the flag on, "I won" is the whole handoff: the office is created and
+// the welcome opens on You won. The election result flow's own celebration
+// and its "Start preparing to serve" step never show, so nothing else is
+// pressed here, and a winner is congratulated once.
+const winStraightToWelcome = async (page: Page): Promise<void> => {
+  await page.goto('/dashboard/election-result')
+  await page
+    .getByRole('button', { name: 'I won', exact: true })
+    .click({ timeout: 10_000 })
+  await page.waitForURL('**/serve/onboarding', { timeout: 30_000 })
+  await expect(
+    page.getByRole('button', { name: 'Start preparing to serve' }),
+  ).toHaveCount(0)
+}
+
 // A Pro candidate who has just pressed "I won" and sits on the welcome's
 // first screen, with everything the six screens need. `staff` gives the
 // winner a staff-shaped email, the only kind of test user gp-api serves the
@@ -146,7 +163,7 @@ export const setupWelcomeWinner = async (
       searchAskedAt = Date.now()
     }
   })
-  await winRaceAsPro(page)
+  await winStraightToWelcome(page)
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
   const openedAt = searchAskedAt ?? Date.now()
 
@@ -266,6 +283,260 @@ export const takePicture = async (
   // Map tiles and web fonts land a moment after the words do.
   await page.waitForTimeout(600)
   await page.screenshot({ path: resolve(folder, `${name}.png`) })
+}
+
+// What was on screen at one moment after Done: how see-through each part
+// is, whether anything is drawn over the stage, and the frame's two bars.
+interface DoneSample {
+  ms: number
+  ending: boolean
+  step: number
+  header: number
+  footer: number
+  confetti: number
+  covers: number
+  stageKeepsItsBackground: boolean
+  headerHeight: number
+  footerHeight: number
+}
+
+interface DoneRecord {
+  pressed: number
+  faded: number
+  left: number
+  samples: DoneSample[]
+}
+
+const DONE_RECORD_KEY = 'e2e-welcome-done'
+const FADED = { step: 0, header: 0, footer: 0, confetti: 0 }
+
+export interface DoneTiming {
+  // From the press on Done, in ms.
+  fadedMs: number
+  welcomeLeftMs: number
+  // How long the save was held back, how long it then took, and whether the
+  // picture of the faded frame was taken before home was asked for.
+  saveHeldMs: number
+  saveMs: number
+  fadedPictureBeforeHome: boolean
+  // From home's page being asked for, in ms.
+  homeAnsweredMs: number
+  homePaintedMs: number | null
+  homeShownMs: number
+}
+
+// Done fades the screen out where it is and loads home, with no page in
+// between. `watch` runs it with motion on: it holds the save back for
+// `holdMs`, which is the empty frame a winner sees when things are slow and
+// how that frame gets its picture, and it times each part.
+//
+// The welcome watches itself leave: a recorder in the page notes what is on
+// screen every 50ms from the press until the page goes, and keeps it in
+// session storage, which home can read. Playwright cannot be the one
+// reading, or taking a picture, once home is asked for: it holds its checks
+// and its screenshots back while a page is on its way. That is why the hold
+// is on the save and not on home's page.
+export const doneToHome = async (
+  page: Page,
+  watch?: { pictures: string; holdMs: number },
+): Promise<DoneTiming | null> => {
+  const visited: string[] = []
+  const note = (frame: Frame): void => {
+    if (frame === page.mainFrame()) visited.push(new URL(frame.url()).pathname)
+  }
+  page.on('framenavigated', note)
+  const arrive = async (): Promise<void> => {
+    await page.waitForURL('**/dashboard/chief-of-staff**', {
+      timeout: 60_000,
+      waitUntil: 'commit',
+    })
+    page.off('framenavigated', note)
+    expect(visited, 'no page between the welcome and home').toEqual([
+      '/dashboard/chief-of-staff',
+    ])
+  }
+
+  if (!watch) {
+    await pressDock(page, 'Done')
+    await arrive()
+    return null
+  }
+
+  const SAVE = '**/v1/elected-office/*'
+  let saveHeldAt = 0
+  let saveSentAt = 0
+  let savedAt = 0
+  let askedAt = 0
+  await page.route(SAVE, async (route) => {
+    const request = route.request()
+    if (
+      request.method() !== 'PUT' ||
+      !request.postData()?.includes('onboardingCompletedAt')
+    ) {
+      await route.fallback()
+      return
+    }
+    saveHeldAt = Date.now()
+    await new Promise((resolve) => setTimeout(resolve, watch.holdMs))
+    saveSentAt = Date.now()
+    await route.fallback()
+  })
+  const onFinished = (request: Request): void => {
+    if (
+      request.method() === 'PUT' &&
+      request.postData()?.includes('onboardingCompletedAt')
+    ) {
+      savedAt = Date.now()
+    }
+  }
+  const onRequest = (request: Request): void => {
+    if (
+      request.isNavigationRequest() &&
+      new URL(request.url()).pathname === '/dashboard/chief-of-staff'
+    ) {
+      askedAt = Date.now()
+    }
+  }
+  page.on('requestfinished', onFinished)
+  page.on('request', onRequest)
+  await page.evaluate((key) => {
+    const record: DoneRecord = { pressed: 0, faded: 0, left: 0, samples: [] }
+    const keep = (): void => sessionStorage.setItem(key, JSON.stringify(record))
+    const opacity = (selector: string): number => {
+      const element = document.querySelector(selector)
+      return element ? Number(getComputedStyle(element).opacity) : -1
+    }
+    const height = (selector: string): number =>
+      document.querySelector(selector)?.getBoundingClientRect().height ?? -1
+    const sample = (): void => {
+      const stage = document.querySelector('.ww .stage')
+      record.samples.push({
+        ms: Date.now() - record.pressed,
+        ending:
+          document.querySelector('.ww .shell')?.classList.contains('ending') ??
+          false,
+        step: opacity('.ww .step'),
+        header: opacity('.ww .topbar > *'),
+        footer: opacity('.ww .foot > div'),
+        confetti: opacity('.ww .confetti'),
+        covers: document.querySelectorAll('.ww .exit').length,
+        stageKeepsItsBackground: stage
+          ? getComputedStyle(stage).backgroundImage.includes('gradient')
+          : false,
+        headerHeight: height('.ww .topbar'),
+        footerHeight: height('.ww .foot'),
+      })
+      keep()
+    }
+    // The first sample is the screen as Done was pressed, before it changes.
+    document.addEventListener(
+      'click',
+      () => {
+        if (record.pressed) return
+        record.pressed = Date.now()
+        sample()
+        const timer = setInterval(() => {
+          if (record.samples.length >= 400) clearInterval(timer)
+          else sample()
+        }, 50)
+      },
+      true,
+    )
+    document.addEventListener(
+      'animationend',
+      (event) => {
+        if (event.animationName !== 'ww-stepfade') return
+        record.faded = Date.now()
+        keep()
+      },
+      true,
+    )
+    window.addEventListener('pagehide', () => {
+      record.left = Date.now()
+      sample()
+    })
+  }, DONE_RECORD_KEY)
+
+  await pressDock(page, 'Done')
+  // Long enough for the fade on a CI runner, which draws a few frames a
+  // second, and well inside the hold.
+  await page.waitForTimeout(1200)
+  await takePicture(page, watch.pictures, 'done-1-faded')
+  const fadedPictureBeforeHome = askedAt === 0
+
+  await arrive()
+  const answeredAt = Date.now()
+  await expect(
+    page.getByRole('heading', { name: 'Chief of Staff' }).first(),
+  ).toBeVisible({ timeout: 30_000 })
+  const shownAt = Date.now()
+  page.off('requestfinished', onFinished)
+  page.off('request', onRequest)
+  await page.unroute(SAVE)
+  const { record, paintedAt } = await page.evaluate((key) => {
+    const kept = sessionStorage.getItem(key)
+    const paint = performance
+      .getEntriesByType('paint')
+      .find((entry) => entry.name === 'first-contentful-paint')
+    return {
+      record: kept ? (JSON.parse(kept) as DoneRecord) : null,
+      paintedAt: paint ? performance.timeOrigin + paint.startTime : null,
+    }
+  }, DONE_RECORD_KEY)
+  await takePicture(page, watch.pictures, 'done-2-home-arriving')
+  await page.waitForTimeout(3000)
+  await takePicture(page, watch.pictures, 'done-3-home')
+
+  expect(record, 'the welcome was watched leaving').not.toBeNull()
+  if (!record) return null
+  const [atPress, ...after] = record.samples
+  expect(atPress, 'the screen at the press').toBeDefined()
+  expect(after.length, 'the screen after the press').toBeGreaterThan(0)
+  if (!atPress) return null
+  expect(
+    after.filter((each) => !each.ending),
+    'the fade starts on the press',
+  ).toEqual([])
+  expect(
+    after.filter((each) => each.covers > 0 || !each.stageKeepsItsBackground),
+    'nothing covers the stage, and it keeps its own background',
+  ).toEqual([])
+  expect(
+    after.filter(
+      (each) =>
+        each.headerHeight !== atPress.headerHeight ||
+        each.footerHeight !== atPress.footerHeight,
+    ),
+    'the frame keeps its size: nothing slides',
+  ).toEqual([])
+  const parts = ['step', 'header', 'footer', 'confetti'] as const
+  expect(
+    after.filter((each, at) => {
+      const earlier = after[at - 1] ?? atPress
+      return parts.some((part) => each[part] > earlier[part] + 0.01)
+    }),
+    'everything only fades out',
+  ).toEqual([])
+  // With the save held back the welcome is up for seconds, so the last thing
+  // it showed, as home took over, was the empty frame.
+  const welcomeLeftMs = record.left - record.pressed
+  if (welcomeLeftMs >= 2000) {
+    expect(after.at(-1), 'the empty frame stays until home').toMatchObject(
+      FADED,
+    )
+  }
+
+  return {
+    fadedMs:
+      after.find((each) => parts.every((part) => each[part] === 0))?.ms ?? -1,
+    welcomeLeftMs,
+    saveHeldMs: saveSentAt - saveHeldAt,
+    saveMs: savedAt - saveSentAt,
+    fadedPictureBeforeHome,
+    homeAnsweredMs: answeredAt - askedAt,
+    homePaintedMs: paintedAt === null ? null : Math.round(paintedAt - askedAt),
+    homeShownMs: shownAt - askedAt,
+  }
 }
 
 // The Priorities cards get their two facts from a live search that starts

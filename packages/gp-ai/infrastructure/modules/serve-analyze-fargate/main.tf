@@ -691,9 +691,7 @@ resource "aws_lambda_permission" "allow_sns_invoke_swarm_forwarder" {
 }
 
 # Slack used to be the destination for these failures; the swarm triages them as
-# bugs now. The release train refuses any plan that deletes, so the old
-# subscription is forgotten here rather than unsubscribed: it stays in AWS, still
-# delivering to shared-slack-notifier, until an operator deletes it by hand.
+# bugs now. The old subscription was dropped from state without unsubscribing.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

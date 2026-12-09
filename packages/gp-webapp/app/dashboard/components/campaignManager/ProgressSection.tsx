@@ -1,12 +1,11 @@
 'use client'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { useVoterContacts } from '@shared/hooks/useVoterContacts'
-import { Card, Progress } from '@styleguide'
+import { Card, IconButton, InfoIcon, Progress } from '@styleguide'
 import { calculateVoterContactCounts } from '../voterGoalsHelpers'
 import { numberFormatter } from 'helpers/numberHelper'
 import { useState } from 'react'
 
-import { Info } from 'lucide-react'
 import { CountsInfoModal } from './CountsInfoModal'
 import { RecordVoterContactsModal } from './RecordVoterContactsModal'
 
@@ -41,12 +40,17 @@ export default function ProgressSection() {
         <Progress value={progress} className="w-full" />
         <div className="flex w-full flex-wrap justify-between items-center gap-x-4 gap-y-1 text-sm font-normal font-opensans">
           <div>{numberFormatter(contacted)} voters contacted</div>
-          <div
-            onClick={toggleModalOpen}
-            className="cursor-pointer flex items-center gap-2"
-          >
+          <div className="flex items-center gap-1">
             <div>{numberFormatter(needed)} voter contacts needed to win</div>
-            <Info className="inline-block" size={16} />
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="xSmall"
+              aria-label="How contacts needed is worked out"
+              onClick={toggleModalOpen}
+            >
+              <InfoIcon aria-hidden />
+            </IconButton>
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   cardShapes,
   dockButton,
+  doneToHome,
   fitOnScreen,
   goBack,
   heading,
@@ -127,6 +128,29 @@ test.afterEach(async ({ page }, testInfo) => {
   ).catch(() => undefined)
 })
 
+// One click inside the invite, on the blank line between its two paragraphs,
+// starts editing. Only the letters used to take the click, so a click there
+// did nothing and the next one, on a word, worked.
+const startEditingFromBlankLine = async (page: Page): Promise<void> => {
+  const bubble = page.locator('.ww .bubble')
+  const position = await bubble.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const lines = [...(element.querySelector('.chunk')?.getClientRects() ?? [])]
+    const blank = lines.find((line) => line.width === 0) ?? lines[0]
+    return {
+      x: box.width / 2,
+      y: blank ? blank.top + blank.height / 2 - box.top : box.height / 2,
+    }
+  })
+  await bubble.click({ position })
+  await expect(dockButton(page, 'Done editing')).toBeVisible()
+  await expect(
+    page.getByRole('textbox', {
+      name: 'The part of the invitation you can change',
+    }),
+  ).toBeFocused()
+}
+
 // Yes to everything: every screen in order, to Done and the dashboard.
 // `onScreen` runs once a screen (or a state inside one) is fully on show.
 const yesToEverything = async (
@@ -171,6 +195,8 @@ const yesToEverything = async (
     }),
   ).toBeVisible()
   await onScreen('invite')
+  await startEditingFromBlankLine(page)
+  await pressDock(page, 'Done editing')
   await pressDock(page, 'Pick a day')
 
   await expect(
@@ -204,8 +230,7 @@ const yesToEverything = async (
   await expect(page.locator('.ww .recap .rline')).toHaveCount(3)
   await expect(dockButton(page, 'Done')).toBeVisible({ timeout: 30_000 })
   await onScreen('recap')
-  await pressDock(page, 'Done')
-  await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 60_000 })
+  await doneToHome(page)
   return arrival
 }
 
@@ -476,6 +501,22 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
     .click()
   await expect(heading(page, ASK)).toBeVisible()
 
+  // On to Done with motion on. Everything on screen fades out where it is,
+  // nothing covers the stage, and home is the next page: the welcome's empty
+  // frame stays up until home takes over.
+  await pressDock(page, 'Skip for now')
+  await expect(focusCards(page).first()).toBeVisible({ timeout: 30_000 })
+  if ((await page.locator('.ww .picks .pk.on').count()) === 0) {
+    await pressWhenIn(focusCards(page).first())
+  }
+  await pressDock(page, 'Start with this')
+  await expect(heading(page, /You’re all set/)).toBeVisible()
+  await expect(recap.locator('.rline').last()).toHaveCSS('opacity', '1', {
+    timeout: 30_000,
+  })
+  const done = await doneToHome(page, { pictures: 'done', holdMs: 3500 })
+  recordTiming(testInfo, 'done-to-home', { ...done })
+
   rating.stop()
   recordTiming(testInfo, 'other-answers', { ...arrival, ...rating.reading })
   expect(pageErrors.errors).toEqual([])
@@ -569,8 +610,7 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   await page.reload()
   await expect(heading(page, /You’re all set/)).toBeVisible({ timeout: 30_000 })
 
-  await pressDock(page, 'Done')
-  await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 60_000 })
+  await doneToHome(page)
 
   // The term they entered in the stepper is still theirs.
   const finished = await winOffice(client)

@@ -4,7 +4,7 @@
  * Contract under test:
  *   - A single `POST /v1/outreach` produces a Slack notification, an Outreach DB
  *     row, a Peerly job (for p2p), an incremented textCampaignCount, and a
- *     HubSpot trackCampaign call.
+ *     queued HubSpot campaign sync job.
  *   - Failures during create (invalid input, Peerly failure, etc.) ALSO fire a
  *     Slack notification — distinct template, no counter increment, no HubSpot.
  *   - Slack delivery itself failing must not change the HTTP response.
@@ -46,7 +46,7 @@ const service = useTestService()
 const slackMessage = vi.fn().mockResolvedValue('ok')
 const peerlyCreatePeerlyP2pJob = vi.fn()
 const tcrFindFirstOrThrow = vi.fn()
-const crmTrackCampaign = vi.fn()
+const crmScheduleCampaignTrack = vi.fn()
 const crmGetCrmCompanyOwnerName = vi.fn().mockResolvedValue('Test PA')
 const placesGetAddressByPlaceId = vi.fn().mockResolvedValue({ predictions: [] })
 const areaCodeFromZip = vi.fn().mockResolvedValue(['512'])
@@ -72,7 +72,9 @@ beforeEach(async () => {
   vi.spyOn(tcrSvc, 'findFirstOrThrow').mockImplementation(tcrFindFirstOrThrow)
 
   const crmSvc = service.app.get(CrmCampaignsService)
-  vi.spyOn(crmSvc, 'trackCampaign').mockImplementation(crmTrackCampaign)
+  vi.spyOn(crmSvc, 'scheduleCampaignTrack').mockImplementation(
+    crmScheduleCampaignTrack,
+  )
   vi.spyOn(crmSvc, 'getCrmCompanyOwnerName').mockImplementation(
     crmGetCrmCompanyOwnerName,
   )
@@ -257,8 +259,8 @@ async function assertSuccessfulOutreach(opts: SuccessOutcomeOpts) {
     (refreshed.data as { textCampaignCount?: number })?.textCampaignCount,
   ).toBe(opts.expectedTextCountAfter)
 
-  // HubSpot synced.
-  expect(crmTrackCampaign).toHaveBeenCalledWith(campaign.id)
+  // HubSpot sync queued (the campaign save never waits on the CRM, ENG-11842).
+  expect(crmScheduleCampaignTrack).toHaveBeenCalledWith(campaign.id)
 
   // Segment-derived VoterOutreachActivity writes are retired (ENG-10731):
   // a successful launch must not write to the deprecated model.
@@ -299,7 +301,7 @@ async function assertFailedOutreach(opts: FailureOutcomeOpts) {
   expect(
     (refreshed.data as { textCampaignCount?: number })?.textCampaignCount ?? 0,
   ).toBe(0)
-  expect(crmTrackCampaign).not.toHaveBeenCalled()
+  expect(crmScheduleCampaignTrack).not.toHaveBeenCalled()
 }
 
 // -- Tests ----------------------------------------------------------------------------

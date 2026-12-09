@@ -82,7 +82,7 @@ beforeEach(async () => {
   spies.push(
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: scriptedModel(),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     }),
   )
@@ -185,7 +185,7 @@ describe('find_existing_ordinances on gp-api agents', () => {
     spies.push(
       vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
         model,
-        modelId: 'claude-sonnet-4-6',
+        modelId: 'bedrock.anthropic.claude-sonnet-4-6',
         provider: 'anthropic',
       }),
     )

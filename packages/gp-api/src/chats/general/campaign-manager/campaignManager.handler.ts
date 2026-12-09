@@ -87,8 +87,8 @@ import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.to
 // Sensitive scope: the agent is grounded in the candidate's own campaign data,
 // so it runs only supported Claude models. The registry fails closed on any unsupported model.
 export const CAMPAIGN_MANAGER_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // The scripted opener, seeded as each new conversation's first assistant

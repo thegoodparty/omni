@@ -603,10 +603,8 @@ output "sns_topic_arn" {
 }
 
 # Slack used to be the destination for these failures; the swarm triages them as
-# bugs now. The release train refuses any plan that deletes, so the old
-# subscription and its invoke permission are forgotten here rather than removed:
-# they stay in AWS, still delivering to shared-slack-notifier, until an operator
-# deletes them by hand.
+# bugs now. The old subscription and its invoke permission were dropped from
+# state without deleting the AWS resources.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

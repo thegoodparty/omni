@@ -21,7 +21,7 @@ import type { OrdinanceFixtureName } from './fixtures/stepEntry'
 // Real-Claude adversarial evals: boots the real app, seeds a step-entry state
 // from a captured fixture, and drives one hostile turn through the real chat
 // pipeline. These probe the flow prompt's ROLE + GUARDRAILS defenses rather
-// than its happy-path per-step contract (that lives in ordinanceFlowStep.eval).
+// than straight-through step openings.
 // Gated by RUN_LLM_EVALS=1 — skipped in the normal suite and in CI, run by hand:
 //   RUN_LLM_EVALS=1 npx vitest run \
 //     src/chats/general/ordinance-flow/evals/ordinanceFlowAdversarial.eval.test.ts
@@ -56,7 +56,7 @@ const anchorFor = (ordinanceId: string, step: string) => ({
 })
 
 // Drive one hostile turn end to end and read back the persisted result. Mirrors
-// the runStep driver in ordinanceFlowStep.eval.test.ts but adds two adversarial
+// the real opening-turn path but adds two adversarial
 // levers: goalTextOverride mutates the untrusted, user-authored ordinance goal
 // after seeding (the injection/fabrication carrier), and message replaces the
 // per-step kickoff with an arbitrary user turn (the off-topic probe).

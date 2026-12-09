@@ -3,7 +3,7 @@ import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { v7 as uuidv7 } from 'uuid'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { AgentRunStatus, ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus } from '../../generated/prisma'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
 import { SEED_BUCKET } from '../util/seedBucket'
 
@@ -204,22 +204,13 @@ describe('POST /v1/meetings/briefings/seed', () => {
       const artifactKey = isSeed
         ? `briefing-seed/${eoId}/${MEETING_DATE}.json`
         : 'real/legacy/artifact.json'
-      const run = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: eoOrgSlug,
-          experimentType: 'meeting_briefing',
-          status: ExperimentRunStatus.COMPLETED,
-          artifactBucket: SEED_BUCKET,
-          artifactKey,
-        },
-      })
       const briefing = await service.prisma.meetingBriefing.create({
         data: {
           electedOfficeId: eoId,
           meetingDate: parseIsoDateAsUTC(MEETING_DATE),
           meetingTime: '18:00',
           meetingTimezone: 'America/New_York',
-          experimentRunId: run.runId,
+          experimentRunId: `historical-briefing-${eoOrgSlug}`,
           artifactBucket: SEED_BUCKET,
           artifactKey,
         },

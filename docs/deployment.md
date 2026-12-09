@@ -310,11 +310,17 @@ The Python AI services deploy by Terraform apply, not by repointing a service at
 an image, so their dev and prod stages look slightly different from the
 TypeScript ones:
 
-- **Applies run in parallel, not in dependency order.** The roots read each
-  other's `terraform_remote_state` and that graph is _cyclic_
-  (`serve-analyze-fargate` and `ddhq-matcher-fargate` are read by `shared-infra`
-  while reading shared state back), so no topological order exists. Ordering
-  would be false comfort.
+- **Most roots apply in parallel.** `shared-infra` applies last so it can read
+  the Lambda outputs the earlier roots just wrote. `autopilot-bot` still
+  applies in parallel with `autopilot-agent-fargate`, whose state it reads.
+- **Terraform deletes and replacements ship through reviewed PRs.** The PR
+  plan flags destructive changes in dev only. The release train makes a fresh
+  plan in each environment after merge and applies it, including deletes and
+  replacements Terraform allows. Check both environments and deploy any changes
+  that remove dependent references before deleting the resource or output they
+  use. For example, [gp-api's deploy](../packages/gp-api/deploy/index.ts) references
+  the `case-scout` and `serve-analyze-data` buckets by name. A Terraform plan will
+  not flag those gp-api references. Terraform resource protections still apply.
 - **A convergence pass follows.** Every root is re-planned after the applies and
   must come back clean. That is what catches a stale cross-root read — an apply
   that consumed a value another apply then changed.

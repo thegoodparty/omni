@@ -57,10 +57,14 @@ party and incumbency only, never research. Its states:
   overlay makes the whole row its hit area, then
   Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
   dashed card, "Upgrade"). No Export brief.
-- **Empty** (nobody else filed, no filing data, or no race match): `EmptyState`
-  ("No one else has filed for this seat yet", "Join Pro to research"), then a
-  "What you get with Pro" list. No Ways to stand out: it compares you to
-  opponents, and there are none yet.
+- **Empty** (nobody else filed, no filing data, or no race match): the
+  candidates state's structure with nobody in it. The same section header
+  ("No one else has filed for this seat yet" / "Your opponents will show up
+  here when they file."), two dashed placeholder rows (`aria-hidden`, muted
+  circle and bars), then one locked card in the Ways to stand out pattern
+  (dashed, `ProLockedLockup`): "Research everyone running against you", the
+  three Pro benefit lines and "Unlock with Pro". No Ways to stand out card: it
+  compares you to opponents, and there are none yet.
 - **Failed**: a destructive `Alert`, "We couldn't load who filed for this seat",
   with Try again.
 
@@ -72,7 +76,7 @@ Pro to see ways to stand out", "Join Pro to research your race". The pitch card
 is `OPPONENT_PRO_COPY` for all three, and it borrows voter data's tint.
 
 **The gate copy is tied to the report.** `OPPONENT_PRO_COPY` and the empty
-state's "What you get with Pro" list claim only what the Pro report renders
+state's locked card benefit lines (`PRO_BENEFITS`) claim only what the Pro report renders
 (`docs/design-memory/learned.md` rule 53). Any change to what the report
 renders, a section added or dropped, updates both in the same change, or the
 pitch sells a section the report no longer has.

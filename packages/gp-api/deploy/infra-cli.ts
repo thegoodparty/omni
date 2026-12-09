@@ -257,7 +257,11 @@ yargs(hideBin(process.argv))
       // them in the PR comment (infrastructure-diffs.yml:66), so we're
       // not losing information.
       const isJsonInCi = argv.json && Boolean(process.env.CI)
-      run(argv.json ? 'pulumi preview --json' : 'pulumi preview --diff', {
+      const refresh =
+        argv.environment === 'prod' && process.env.CI
+          ? ''
+          : ' --refresh --run-program'
+      run(`pulumi preview ${argv.json ? '--json' : '--diff'}${refresh}`, {
         stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
         silentOnFailure: isJsonInCi,
       })
@@ -278,16 +282,13 @@ yargs(hideBin(process.argv))
         await checkSecretKeys(argv.environment)
       }
       if (process.env.CI) {
-        // A preview stack is throwaway, so the plan-then-apply pass `up`
-        // runs by default only cost it ~15s of a second program run. dev and
-        // prod keep it.
-        run(
-          argv.environment === 'preview'
-            ? 'pulumi up --diff --yes --skip-preview'
-            : 'pulumi up --diff --yes',
-        )
+        // Preview stacks still skip planning, but v7 must refresh existing
+        // queue state before applying to avoid an empty SetQueueAttributes.
+        const skipPreview =
+          argv.environment === 'preview' ? ' --skip-preview' : ''
+        run(`pulumi up --diff --yes --refresh --run-program${skipPreview}`)
       } else {
-        run('pulumi up --diff')
+        run('pulumi up --diff --refresh --run-program')
       }
     },
   )
@@ -304,7 +305,7 @@ yargs(hideBin(process.argv))
       // We don't need an image URI to refresh, so we'll just use a placeholder
       process.env.IMAGE_URI = 'placeholder'
       await setupStack(argv.environment)
-      run('pulumi refresh --diff')
+      run('pulumi refresh --diff --run-program')
     },
   )
   .demandCommand(1, 'You must specify a command')

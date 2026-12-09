@@ -11,9 +11,10 @@ import {
 // instruction forbids networking outright - this is a single-pass synthesis over
 // its own input - so it has no tools at all.
 export const raceOpponentSummaryAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: RaceOpponentSummaryInputSchema,
   output: RaceOpponentSummaryOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_SUMMARY_PROMPT,
   tools: {},
   // The summary's own persist, shared with the PMF Engine's result consumer: it

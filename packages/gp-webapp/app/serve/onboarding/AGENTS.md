@@ -109,10 +109,27 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   within reach, and that confirmation is the approval. Both
   reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
   panel is not offered and its recap row is left out. A panel already
-  being built skips the ask.
+  being built skips the ask. A click anywhere on the invite bubble starts
+  editing, not only on its letters: the editable words are an inline span,
+  so the blank line between its paragraphs and the space beside a short
+  line belong to the bubble. The caret goes where they clicked when that is
+  in the part they can change, else to its end. While editing, the bubble's
+  tail fades out so the outline is whole. The day cards keep their
+  four-across width and center as a row, so three of them (no day in office
+  to offer) sit in the middle. They are sized from the row, never the
+  viewport (a scrollbar or a notch takes room `100vw` does not know about);
+  a column in this flow is only as wide as its contents, so the day
+  screen's column (`.ls-when`) takes the full width to make that share
+  definite.
 - **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
   it is started when the flow opens). A tease, then the cards with Resident
-  interest and Time to first win; picking one brings up a verdict
+  interest and Time to first win. A card is its title, a rule, then two
+  equal cells with the label above its value, all in Open Sans (Olly
+  Farshi, Dec 8). Each value leads with a small meter, decoration only
+  (`aria-hidden`; the word is what is read out): three rising bars filled
+  to the level of interest (`.m-interest`), and three dots filled to how
+  long the first win takes, in the value's own color (`.m-time`). Picking
+  one brings up a verdict
   (`focusVerdict`) and "Start with this", which saves
   `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
   what was picked.
@@ -137,8 +154,21 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
 party, `onboardingCompletedAt` and `onboardingStep: 'warm-recap'`. It sends
 no `pledgedAt` and no term dates: the welcome never sets a term (a first
 meeting is not the start of one), and gp-api lets a win office finish
-without when the save carries `warm-recap`. The frame then slides closed, the stage goes dark, and it leaves
-through `/post-auth-redirect` like the stepper. From the next day the
+without when the save carries `warm-recap`.
+
+**How Done leaves** (Olly Farshi, Dec 8: "We don't fade to black. It's not
+a movie."). On the press everything on screen fades out where it is in
+240ms (`--s-end`): the step, what is in the header and footer, and the
+confetti. Nothing slides, the frame keeps its size, and no color covers the
+screen. The save runs under the fade; if it fails, the screen fades back
+with the error. Then the page changes straight to
+`/dashboard/chief-of-staff`, a full page load with the office's organization
+selected by the welcome itself, so the spinner page at
+`/post-auth-redirect` never shows. The browser keeps the welcome's empty
+frame on screen until home paints, so a slow home is the welcome's own
+background and nothing else. Reduced motion skips the fade. The confetti
+script sets the canvas's own opacity, which is why its fade
+(`ConfettiLayer`'s `leaving`) is `!important`. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add
 their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
 
@@ -148,7 +178,7 @@ warm welcome does not know (the stepper's `confirm`) starts at the win.
 
 Motion follows the design's rule that nothing snaps: `Words` and `Rise`
 bring content in with buttons last, steps slide sideways, states inside a
-step hand off vertically (`useHandoff`), the frame slides open and closed,
+step hand off vertically (`useHandoff`), the frame slides open,
 and reduced motion shows every end state at once. A step names its footer
 buttons with `useDock(id, delay, actions)`. Confetti is Matter.js rigid
 bodies on one canvas (`ConfettiLayer`), cleared whenever the step changes;
@@ -173,7 +203,10 @@ created from the campaign org: `campaignId` set, the campaign's position on
 the new `eo-<id>` org, its party mapped to Serve's values when it has one,
 an `onboardingStep` of `confirm`, and no `onboardingCompletedAt` or term
 dates. With `serve-warm-welcome` on and a party that is not a major one it
-opens the warm welcome above. Otherwise the stepper resolves the prefill branch and lands on the
+opens the warm welcome above, and "I won" goes straight to it: the election
+result page creates the office and saves the win on that press and skips its
+own celebration and "Get ready to serve" step, since the welcome opens on
+You won (`app/dashboard/election-result/AGENTS.md`). Otherwise the stepper resolves the prefill branch and lands on the
 term step (then `confirm`), or straight on `confirm` once dates are known;
 with no party it starts at `party`. The pledge stamps it like any other
 office.
