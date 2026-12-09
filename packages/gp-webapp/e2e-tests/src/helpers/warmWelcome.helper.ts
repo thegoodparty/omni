@@ -74,6 +74,8 @@ export interface WelcomeWinner {
   // When the welcome first opened and asked gp-api to start the search that
   // finds issues and rates the cards (the runner's clock, in ms).
   openedAt: number
+  // What showed between "I won" and the welcome, in order, with how long.
+  handoff: string
 }
 
 // "Wednesday, December 16", as the welcome writes a day.
@@ -115,19 +117,98 @@ export const listMeetings = async (
   return data.meetings
 }
 
+// What a winner sees from "I won" until the welcome is up. A recorder in the
+// page notes it every 30ms and keeps it in session storage, which a full
+// page load does not clear. The election result page's grey loading skeleton
+// reads as another screen loading in, so it must not show once they have
+// answered, and neither may any other screen's heading.
+const HANDOFF_KEY = 'e2e-welcome-handoff'
+
+interface HandoffRun {
+  shows: string
+  ms: number
+}
+
+const recordHandoff = (key: string): void => {
+  if (window.top !== window || sessionStorage.getItem(`${key}-over`)) return
+  const kept = sessionStorage.getItem(key)
+  const runs = kept ? (JSON.parse(kept) as HandoffRun[]) : []
+  const shows = (): string => {
+    if (document.querySelector('.ww')) return 'welcome'
+    if (document.querySelector('[data-testid="election-result-loading"]')) {
+      return 'skeleton'
+    }
+    if (document.querySelector('#election-results-heading')) return 'question'
+    const heading = document.querySelector('h1')?.textContent
+    if (heading) return `heading "${heading.slice(0, 40)}"`
+    return document.querySelector('.animate-spin') ? 'spinner' : 'blank'
+  }
+  let current: HandoffRun | null = null
+  let since = 0
+  const timer = setInterval(() => {
+    const now = shows()
+    if (current?.shows === now) {
+      current.ms = Math.round(performance.now() - since)
+    } else {
+      since = performance.now()
+      current = { shows: now, ms: 0 }
+      runs.push(current)
+    }
+    sessionStorage.setItem(key, JSON.stringify(runs))
+    if (now === 'welcome') {
+      sessionStorage.setItem(`${key}-over`, '1')
+      clearInterval(timer)
+    }
+  }, 30)
+}
+
 // With the flag on, "I won" is the whole handoff: the office is created and
 // the welcome opens on You won. The election result flow's own celebration
 // and its "Start preparing to serve" step never show, so nothing else is
 // pressed here, and a winner is congratulated once.
-const winStraightToWelcome = async (page: Page): Promise<void> => {
-  await page.goto('/dashboard/election-result')
-  await page
-    .getByRole('button', { name: 'I won', exact: true })
-    .click({ timeout: 10_000 })
+const winStraightToWelcome = async (
+  page: Page,
+  from: 'page' | 'chat',
+): Promise<string> => {
+  if (from === 'chat') {
+    // The chat's and the Home card's "I won" open this address.
+    await page.addInitScript(recordHandoff, HANDOFF_KEY)
+    await page.goto('/dashboard/election-result?result=won')
+  } else {
+    await page.goto('/dashboard/election-result')
+    const won = page.getByRole('button', { name: 'I won', exact: true })
+    await expect(won).toBeVisible({ timeout: 10_000 })
+    await page.evaluate(recordHandoff, HANDOFF_KEY)
+    await won.click()
+  }
   await page.waitForURL('**/serve/onboarding', { timeout: 30_000 })
   await expect(
     page.getByRole('button', { name: 'Start preparing to serve' }),
   ).toHaveCount(0)
+  await page.waitForFunction(
+    (key) => sessionStorage.getItem(`${key}-over`) !== null,
+    HANDOFF_KEY,
+    { timeout: 30_000 },
+  )
+  const kept = await page.evaluate(
+    (key) => sessionStorage.getItem(key),
+    HANDOFF_KEY,
+  )
+  const runs = JSON.parse(kept ?? '[]') as HandoffRun[]
+  const seen = runs.map((run) => run.shows)
+  // An answer pressed on the page shows its own wait on the question; one
+  // from the chat is already answered, so the question never shows.
+  const expected = [
+    ...(from === 'page' ? ['question'] : []),
+    'spinner',
+    'blank',
+    'welcome',
+  ]
+  expect(
+    seen.filter((shows) => !expected.includes(shows)),
+    `between "I won" and the welcome: ${seen.join(' > ')}`,
+  ).toEqual([])
+  return runs.map((run) => `${run.shows} ${run.ms}ms`).join(' > ')
 }
 
 // A Pro candidate who has just pressed "I won" and sits on the welcome's
@@ -136,7 +217,7 @@ const winStraightToWelcome = async (page: Page): Promise<void> => {
 // Civic Panel to on dev and previews.
 export const setupWelcomeWinner = async (
   page: Page,
-  { staff }: { staff: boolean },
+  { staff, from = 'page' }: { staff: boolean; from?: 'page' | 'chat' },
 ): Promise<WelcomeWinner> => {
   // Before sign-in, so the first server render already has the flag on.
   await setFlagOverrides(page, { [WELCOME_FLAG_KEY]: 'on' })
@@ -163,7 +244,7 @@ export const setupWelcomeWinner = async (
       searchAskedAt = Date.now()
     }
   })
-  await winStraightToWelcome(page)
+  const handoff = await winStraightToWelcome(page, from)
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
   const openedAt = searchAskedAt ?? Date.now()
 
@@ -188,7 +269,7 @@ export const setupWelcomeWinner = async (
   await page.reload()
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
 
-  return { client, office, meetingDay, openedAt }
+  return { client, office, meetingDay, openedAt, handoff }
 }
 
 export const wonHeading = (page: Page): Locator =>

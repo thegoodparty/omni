@@ -687,6 +687,18 @@ describe('ElectionResultPage', () => {
       const created = mockOfficeCreated()
       render(<ElectionResultPage startWithWin />)
 
+      // Already answered, so the wait is a spinner: the question's loading
+      // skeleton would read as another screen loading in.
+      expect(
+        screen.getByRole('status', { name: 'Loading' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByTestId('election-result-loading'),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Close' }),
+      ).not.toBeInTheDocument()
+
       await waitFor(() => {
         expect(router.replace).toHaveBeenCalledWith('/serve/onboarding')
       })
@@ -696,6 +708,13 @@ describe('ElectionResultPage', () => {
       ).not.toBeInTheDocument()
       expect(
         screen.queryByRole('heading', { name: /Did you win/ }),
+      ).not.toBeInTheDocument()
+      // The spinner holds until the page changes.
+      expect(
+        screen.getByRole('status', { name: 'Loading' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByTestId('election-result-loading'),
       ).not.toBeInTheDocument()
     })
 
@@ -723,6 +742,7 @@ describe('ElectionResultPage', () => {
       expect(
         screen.queryByRole('button', { name: 'I won' }),
       ).not.toBeInTheDocument()
+      expect(screen.getByTestId('election-result-loading')).toBeInTheDocument()
 
       welcomeFlag.ready = true
       rerender(<ElectionResultPage />)

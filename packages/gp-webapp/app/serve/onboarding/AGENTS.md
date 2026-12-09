@@ -78,6 +78,10 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
   vote count on file shows the one number; neither leaves the card out.
+  A number wider than its card is shrunk to 92% of the room inside it (Olly
+  Farshi, Dec 9, on a district of over two million). The size is worked out
+  from the final value before its zeros arrive and never changes while it
+  counts (`fittedSize` in `WonStep.tsx`).
   The headline names the winner unless the name takes it past three lines
   or off the side of the screen, measured as laid out (`lineCount.ts`);
   then it is the line for a winner with no first name.
@@ -106,7 +110,10 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   cannot be scheduled more than 30 days out, so "After I'm sworn in" beyond
   that is saved as a plan (`PUT .../managed/plan`), not an approval; the
   dashboard's `CivicPanelPlanConfirm` asks them to confirm once the day is
-  within reach, and that confirmation is the approval. Both
+  within reach, and that confirmation is the approval. The day screen has
+  no button back to the text: the footer's Back returns to it, and Back
+  from the text leaves the step (a step hands the footer its own Back as
+  `useDock`'s fourth argument). The confirmation reads "All set." Both
   reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
   panel is not offered and its recap row is left out. A panel already
   being built skips the ask. A click anywhere on the invite bubble starts
@@ -132,7 +139,11 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   one brings up a verdict
   (`focusVerdict`) and "Start with this", which saves
   `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
-  what was picked.
+  what was picked. The verdict's box keeps one height whichever card is
+  picked (Olly Farshi, Dec 9: the page must not jump): it holds every
+  verdict unseen in the same grid cell (`FOCUS_VERDICTS`, drawn from data
+  attributes so nothing is read out), so it is as tall as the longest at
+  any width, and a shorter verdict sits centered in it.
 
   **The two facts are a search's rating, and nothing stands in for one**
   (Olly Farshi, Nov 30). A card gp-api has not rated comes back with both
@@ -180,7 +191,10 @@ Motion follows the design's rule that nothing snaps: `Words` and `Rise`
 bring content in with buttons last, steps slide sideways, states inside a
 step hand off vertically (`useHandoff`), the frame slides open,
 and reduced motion shows every end state at once. A step names its footer
-buttons with `useDock(id, delay, actions)`. Confetti is Matter.js rigid
+buttons with `useDock(id, delay, actions)`. A button beside the primary is
+always `kind: 'outline'`: a white pill with a dark border, on a phone too
+(Olly Farshi, Dec 9). Back is the only ghost, and nothing in the footer is
+a link. Confetti is Matter.js rigid
 bodies on one canvas (`ConfettiLayer`), cleared whenever the step changes;
 `matter-js` and `maplibre-gl` load on first use. Pieces pile up on the
 footer's top edge only where there is room: the Priorities pop passes its

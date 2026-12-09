@@ -44,6 +44,31 @@ const padded = (value: number, digits: number): string =>
     .padStart(digits, '0')
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 
+// A number at its final value has to fit its card: at the design's size a
+// district of two million ran past the card's edge. This is the size that
+// fills 92% of the card's inner width, or null when the design's size
+// already fits. It is measured on the final value, commas included.
+const FIT_SHARE = 0.92
+const fittedSize = (number: HTMLElement, value: number): number | null => {
+  const card = number.parentElement
+  if (!card) return null
+  const style = getComputedStyle(card)
+  const room =
+    (card.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight)) *
+    FIT_SHARE
+  const probe = document.createElement('span')
+  probe.className = 'bignum'
+  probe.style.cssText = 'position:absolute;visibility:hidden'
+  probe.textContent = padded(value, 0)
+  card.appendChild(probe)
+  const width = probe.offsetWidth
+  const base = parseFloat(getComputedStyle(probe).fontSize)
+  card.removeChild(probe)
+  return room > 0 && width > room ? Math.floor((base * room) / width) : null
+}
+
 type Phase = 'wait' | 'zeros' | 'counting' | 'landed'
 
 // One card: it slides in once, then its label and number change in place.
@@ -111,6 +136,28 @@ const Tallies = ({ tallies }: { tallies: Tally[] }): React.JSX.Element => {
     }
   }, [reduced, tallies, confetti])
 
+  // The size is set before a number's zeros arrive and left alone while it
+  // counts, so the digits never change size as they move.
+  const [size, setSize] = useState<number | null>(null)
+  const value = tallies[at]?.value
+  const counting = phase === 'counting'
+  useLayoutEffect(() => {
+    if (counting || value === undefined) return
+    let live = true
+    const fit = (): void => {
+      if (live && numberRef.current) {
+        setSize(fittedSize(numberRef.current, value))
+      }
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    void document.fonts?.ready.then(fit)
+    return () => {
+      live = false
+      window.removeEventListener('resize', fit)
+    }
+  }, [value, counting])
+
   const tally = tallies[at]
   if (!tally) return <></>
   const digits = String(tally.value).length
@@ -126,7 +173,7 @@ const Tallies = ({ tallies }: { tallies: Tally[] }): React.JSX.Element => {
             swapping && 'swap',
             phase === 'landed' && !reduced && 'pop',
           )}
-          style={{ color: tally.color }}
+          style={{ color: tally.color, fontSize: size ?? undefined }}
           role="img"
           aria-label={tally.value.toLocaleString('en-US')}
         >

@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { updateCampaign } from 'app/onboarding/shared/ajaxActions'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -25,6 +25,7 @@ import {
   AlertAction,
 } from '@styleguide/components/ui/alert'
 import { Button } from '@styleguide/components/ui/button'
+import { Spinner } from '@styleguide/components/ui/spinner'
 import { ClockIcon, HeartIcon, InfoIcon } from '@styleguide/components/ui/icons'
 import { SERVE_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
 import {
@@ -184,7 +185,11 @@ export default function ElectionResultPage({
         (org) => org.electedOfficeId === newOffice.id,
       )
       if (newOrg) {
-        setSelectedSlug(newOrg.slug)
+        // In a transition, with the navigation below: this page stays as it
+        // is until onboarding is ready. Switched outright, it remounts on the
+        // office's organization, where there is no campaign, and shows its
+        // loading skeleton until the page changes.
+        startTransition(() => setSelectedSlug(newOrg.slug))
       }
     } catch (e) {
       console.error('Error switching to elected-office org:', e)
@@ -274,10 +279,17 @@ export default function ElectionResultPage({
   // An ever-Pro candidate's "I won" depends on the flag, so the answers wait
   // for it: a press before it loads would take the two old steps and then
   // the welcome, congratulating them twice.
-  const isLoading =
-    !campaign ||
-    (wasEverPro && !welcomeFlag.ready) ||
-    (startWithWin && view === 'ask' && !requestState.error)
+  const isLoading = !campaign || (wasEverPro && !welcomeFlag.ready)
+
+  // An "I won" from the chat or the Home card is already answered, so the
+  // wait is the spinner onboarding shows next, not the question's skeleton.
+  if (startWithWin && view === 'ask' && !requestState.error) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
 
   if (view === 'won' && wasEverPro) {
     return (
@@ -322,6 +334,7 @@ export default function ElectionResultPage({
               <div
                 className="pt-4 md:pt-16 pb-8 max-w-[450px] mx-auto w-full animate-pulse"
                 aria-hidden
+                data-testid="election-result-loading"
               >
                 <div className="h-8 md:h-10 bg-slate-200 rounded w-3/4 mx-auto" />
                 <div className="h-4 bg-slate-200 rounded w-5/6 mx-auto mt-6" />

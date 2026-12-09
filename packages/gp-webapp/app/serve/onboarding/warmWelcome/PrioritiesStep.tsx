@@ -14,6 +14,7 @@ import {
 } from './Reveal'
 import { useDock } from './WarmWelcomeShell'
 import {
+  FOCUS_VERDICTS,
   focusVerdict,
   WARM_WELCOME_COPY,
   type FirstWin,
@@ -322,9 +323,20 @@ export const PrioritiesStep = ({
                   <span className="ic">
                     <SparklesIcon className="i" aria-hidden />
                   </span>
-                  <p>
-                    <b>{verdict?.title}</b> <span>{verdict?.text}</span>
-                  </p>
+                  <div className="vtext">
+                    <p>
+                      <b>{verdict?.title}</b> <span>{verdict?.text}</span>
+                    </p>
+                    {FOCUS_VERDICTS.map((each) => (
+                      <p
+                        key={each.title + each.text}
+                        className="vsize"
+                        aria-hidden
+                        data-title={each.title}
+                        data-text={each.text}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

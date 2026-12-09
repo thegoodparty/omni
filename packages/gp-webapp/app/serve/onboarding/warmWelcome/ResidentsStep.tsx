@@ -284,7 +284,7 @@ export const ResidentsStep = ({
       {
         key: 'skip',
         label: copy.skip,
-        kind: 'link',
+        kind: 'outline',
         onClick: () => onNext(outcome('skipped')),
       },
       {
@@ -327,12 +327,6 @@ export const ResidentsStep = ({
     when: day
       ? [
           {
-            key: 'back',
-            label: copy.backToText,
-            kind: 'link',
-            onClick: () => go('invite'),
-          },
-          {
             key: 'go',
             label: copy.setUp,
             kind: 'primary',
@@ -356,6 +350,8 @@ export const ResidentsStep = ({
       : `residents-${shown}`,
     offset + DOCK_DELAY_MS[shown],
     actions[shown],
+    // From choosing the day, the footer's Back returns to the text.
+    shown === 'when' ? () => go('invite') : undefined,
   )
 
   const mapTitle = copy.mapTitle(place)

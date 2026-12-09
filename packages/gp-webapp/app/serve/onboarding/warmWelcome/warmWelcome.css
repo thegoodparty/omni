@@ -541,6 +541,7 @@
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ww .plabel {
   font-family: var(--outfit);
@@ -672,13 +673,15 @@
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }
+/* The secondary button, the one beside the primary: always a white pill
+   with a dark border, at every width. Back is the only ghost. */
 .ww .btn.ol {
-  background: transparent;
+  background: #fff;
   color: var(--tertiary-dark);
   border-color: var(--tertiary-dark);
 }
 .ww .btn.ol:hover {
-  background: rgba(15, 23, 42, 0.05);
+  background: #f1f3f6;
 }
 .ww .btn.ghost {
   background: transparent;
@@ -2371,7 +2374,7 @@
 .ww .verdict {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   width: min(470px, 100%);
   background: var(--surface);
   border-radius: var(--r-md);
@@ -2396,6 +2399,30 @@
   font-size: var(--t-body);
   line-height: var(--lh-body);
   text-wrap: pretty;
+}
+/* The box keeps one height: every verdict is laid out in the same cell, and
+   only the one picked is shown. The others are drawn from attributes, so
+   they hold the room without being text on the page. */
+.ww .verdict .vtext {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: center;
+}
+.ww .verdict .vtext > p {
+  grid-area: 1 / 1;
+}
+.ww .verdict .vsize {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ww .verdict .vsize::before {
+  content: attr(data-title);
+  font-family: var(--outfit);
+  font-weight: 600;
+}
+.ww .verdict .vsize::after {
+  content: ' ' attr(data-text);
 }
 .ww .verdict b {
   font-family: var(--outfit);
@@ -2616,12 +2643,7 @@
     display: none;
   }
   .ww .foot .facts .btn.ol {
-    background: transparent;
-    border-color: transparent;
-    color: var(--tertiary-dark);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    padding: 0 6px;
+    padding: 0 12px;
   }
   .ww .menu,
   .ww .menu.up {
@@ -2710,11 +2732,13 @@
   }
   .ww .foot .facts .btn {
     font-size: var(--t-small);
-    padding: 0 12px;
+    padding: 0 10px;
   }
-  .ww .foot .facts .btn.link,
-  .ww .foot .facts .btn.ol {
+  .ww .foot .facts .btn.link {
     padding: 0 4px;
+  }
+  .ww .foot .facts .btn.ol {
+    padding: 0 8px;
   }
   .ww .foot .facts .acts .btn.iv-send.out {
     margin-left: -6px;

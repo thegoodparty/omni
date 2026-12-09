@@ -62,8 +62,20 @@ with. "I won", on the page or arriving from the chat or the Home card, does
 what "Start preparing to serve" does (creates the office unfinished, saves
 `wonGeneral`, switches to the office's organization) and goes to
 `/serve/onboarding`, where the welcome opens on You won. The pressed answer
-shows its spinner until the page changes; from the chat the page holds its
-loading state, and it waits for the flag before acting. An ever-Pro
+shows its spinner until the page changes, and it waits for the flag before
+acting.
+
+**Nothing else shows between "I won" and the welcome** (Olly Farshi, Dec 9:
+"a flash of some other wireframe loading in"). An answer from the chat or
+the Home card (`startWithWin`) waits on a plain centered spinner, the one
+onboarding shows next, with no header or card: the question's grey loading
+skeleton belongs to a question they have already answered. The switch to
+the office's organization runs in a transition with the navigation
+(`startTransition`, the organization picker's pattern), so this page stays
+as it is until onboarding is ready. Switched outright, it remounts on the
+office's organization, where there is no campaign, and draws that skeleton.
+`warm-welcome.spec.ts` records what shows from the press to the welcome, on
+both paths, and fails on the skeleton or another screen's heading. An ever-Pro
 candidate's answers stay behind the loading state until the flag has loaded,
 so a press cannot land before the page knows which way "I won" goes. A failed create
 leaves them on the question with the usual error. Flag off, a major party,
