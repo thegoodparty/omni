@@ -257,10 +257,15 @@ yargs(hideBin(process.argv))
       // them in the PR comment (infrastructure-diffs.yml:66), so we're
       // not losing information.
       const isJsonInCi = argv.json && Boolean(process.env.CI)
-      run(argv.json ? 'pulumi preview --json' : 'pulumi preview --diff', {
-        stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
-        silentOnFailure: isJsonInCi,
-      })
+      run(
+        argv.json
+          ? 'pulumi preview --json --refresh --run-program'
+          : 'pulumi preview --diff --refresh --run-program',
+        {
+          stdio: isJsonInCi ? ['inherit', 'inherit', 'ignore'] : 'inherit',
+          silentOnFailure: isJsonInCi,
+        },
+      )
     },
   )
   .command(
@@ -284,10 +289,10 @@ yargs(hideBin(process.argv))
         run(
           argv.environment === 'preview'
             ? 'pulumi up --diff --yes --skip-preview'
-            : 'pulumi up --diff --yes',
+            : 'pulumi up --diff --yes --refresh --run-program',
         )
       } else {
-        run('pulumi up --diff')
+        run('pulumi up --diff --refresh --run-program')
       }
     },
   )
@@ -304,7 +309,7 @@ yargs(hideBin(process.argv))
       // We don't need an image URI to refresh, so we'll just use a placeholder
       process.env.IMAGE_URI = 'placeholder'
       await setupStack(argv.environment)
-      run('pulumi refresh --diff')
+      run('pulumi refresh --diff --run-program')
     },
   )
   .demandCommand(1, 'You must specify a command')

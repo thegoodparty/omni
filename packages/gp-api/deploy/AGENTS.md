@@ -2,6 +2,15 @@
 
 Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `infra-cli.ts` wrapper used by the `npm run infra` commands. Targets these environments: `preview` (per-PR), `dev` (deployed on push to `main`, the single long-lived branch), and `prod`. A push to `main` deploys dev; `prod` is reached only by the release train (`release.yml`) — it deploys the commit to dev, runs the E2E, then promotes the same commit to prod. It is forward-only (ECS circuit breaker auto-reverts a crash-on-boot; there is no manual rollback). There is no manual promotion.
 
+## AWS provider
+
+The gp-api stacks use Pulumi AWS Classic v7. Dev and prod run
+`pulumi up --refresh --run-program` so the deployed provider refreshes the
+existing stack with the v7 schema before applying changes. Infrastructure
+previews use the same refresh flags to surface state migration differences
+without applying them. Review the dev and prod infrastructure previews for
+unexpected replacement or deletion before merging a provider upgrade.
+
 ## Key files
 
 | Path                                        | Purpose                                                                                                                                                                                                                                 |
