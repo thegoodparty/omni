@@ -3,7 +3,7 @@ title: Text sends scrub opt-outs and civic panel invites by phone number
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-09
-code: ['#TBD']
+code: ['#4399']
 scope:
   - packages/gp-api/src/outreach/services/outreachTextDelivery.service.ts
   - packages/gp-api/src/contactInteraction/services/contactInteractionText.service.ts
