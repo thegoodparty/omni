@@ -292,69 +292,6 @@ describe('machine-read-shed', () => {
   })
 })
 
-describe('machine-read-shed', () => {
-  const [alert] = routeShedAlerts()
-
-  it('is the only shed rule, and it pages once for the whole fleet', () => {
-    expect(routeShedAlerts()).toHaveLength(1)
-    // No `by (`, no `keep`: one series, so one alert instance and one page for
-    // a wave that hit eleven routes. Grouping it per route is what this rule
-    // exists to stop.
-    expect(alert!.expr).not.toContain('sum by')
-    expect(alert!.expr).not.toContain('request_endpoint')
-    expect(alert!.summaryDetail).toBeUndefined()
-  })
-
-  // The refusal is a decision the cap made, so the rule counts the refusal's
-  // own line rather than a status code. Counting 503s would page on every real
-  // server error on these routes too.
-  it('counts the refusal line, not a status code', () => {
-    expect(alert!.expr).toContain('|= "Machine read refused"')
-    expect(alert!.expr).not.toContain('response_statusCode')
-  })
-
-  // A floor is the whole reason this rule can exist: the benign wave must stay
-  // under it and the wave that means the cap is losing must clear it. Both
-  // figures are measured, and the comment beside them says so — see
-  // routeShedAlerts in route-alerts.ts.
-  it('holds a floor above a benign crawl wave and below a harmful one', () => {
-    expect(alert!.threshold).toBe(SHED_REFUSAL_FLOOR)
-    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(594)
-    expect(SHED_REFUSAL_FLOOR).toBeLessThan(5_072)
-  })
-
-  // A ten-minute window judged every ten minutes would page, resolve and page
-  // again on a wave that straddles two evaluations. The hold is what makes one
-  // crawl one notification, and `or vector(0)` is what the hold depends on.
-  it('holds one wave as one page', () => {
-    expect(alert!.keepFiringFor).toBe(SHED_KEEP_FIRING_FOR)
-    expect(alert!.expr).toMatch(/ or vector\(0\)$/)
-  })
-
-  // The ten-minute window is what makes the floor a rate rather than a spike,
-  // and the interval is what keeps it at one read a day.
-  it('judges ten minutes, once per ten minutes', () => {
-    expect(widestRangeSeconds(alert!.expr)).toBe(600)
-    expect(alert!.timeRangeSeconds).toBe(600)
-    expect(alert!.evaluationIntervalSeconds).toBe(600)
-    expect(rereadFactor(alert!)).toBe(1)
-  })
-
-  // The same message-versus-query check the ratio rules get: the responder is
-  // told a window, and the window has to be the one the query read.
-  it('promises the reader the window it actually queried', () => {
-    expect(promisedSeconds(alert!.message)).toEqual(
-      widestRangeSeconds(alert!.expr),
-    )
-  })
-
-  // Without this the counted vector is one series per refusal line, and the
-  // day the wave is largest is the day the per-query series cap matters.
-  it('bounds the counted vector to the stream, not to the wave', () => {
-    expect(alert!.expr).toContain('| keep service_name')
-  })
-})
-
 /** Seconds covered by every range vector in a LogQL expression, summed. */
 const totalRangeSeconds = (expr: string) =>
   [...expr.matchAll(/\[(\d+)([smhd])\]/g)].reduce(
