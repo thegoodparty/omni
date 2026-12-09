@@ -26,6 +26,10 @@ A text opened from a chat card autosaves a `draft` row under the card's
 it the same way. The send built from the draft names it
 (`sourceDraftOutreachId`) and carries no key. At payment, one transaction
 nulls the draft's key and sets it on the paid row, then the draft is deleted.
+Every send of a card also records the card in a non-unique `cardProposalKey`,
+so two tabs can each build one; the purchase claims a card's sends under a
+lock on that key, refuses the one paid second, and moves `proposalKey` from
+whichever unpaid row holds it to the one paid.
 On Serve the card's priority link lives in the draft's `draftState`
 (`channel: 'text'`), and the send's create copies it from there.
 
@@ -39,6 +43,10 @@ paid one may read as sent.
 
 ## Alternatives rejected
 
+- **Track a card's sends through the draft chain alone.** Once the key moved
+  more than once (a keyed send replacing the draft, a stale tab, a reopen),
+  the guards keyed on `sourceDraftOutreachId` missed a duplicate in each new
+  arrangement; the card itself is the stable thing to key on.
 - **Key on both the draft and the send.** The column is unique.
 - **Key on the send from checkout on, as before.** The card would lose its
   draft the moment checkout starts, and an abandoned checkout would leave

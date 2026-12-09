@@ -119,3 +119,28 @@ export const createUnderProposalKey = async <T>(
       return load(winner.id)
     })
 }
+
+// A send in any other status was paid for and booked.
+export const UNBOOKED_STATUSES: OutreachStatus[] = [
+  OutreachStatus.draft,
+  OutreachStatus.pending_payment,
+  OutreachStatus.canceled,
+  OutreachStatus.denied,
+  OutreachStatus.failed,
+]
+
+// The rows a send would duplicate: the other sends of its card, and those
+// built from the same saved draft.
+export const sameLineage = (
+  row: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
+): Prisma.OutreachWhereInput[] => [
+  ...(row.sourceDraftOutreachId === null
+    ? []
+    : [{ sourceDraftOutreachId: row.sourceDraftOutreachId }]),
+  ...(row.cardProposalKey === null
+    ? []
+    : [
+        { cardProposalKey: row.cardProposalKey },
+        { proposalKey: row.cardProposalKey },
+      ]),
+]

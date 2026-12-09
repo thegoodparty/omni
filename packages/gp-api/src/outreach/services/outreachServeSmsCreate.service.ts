@@ -49,7 +49,11 @@ import {
   type ProposalLink,
 } from '@goodparty_org/contracts'
 import { roundTwoExclusions } from '@/priorities/util/roundTwoExclusions.util'
-import { createUnderProposalKey } from '../util/createUnderProposalKey.util'
+import {
+  createUnderProposalKey,
+  sameLineage,
+  UNBOOKED_STATUSES,
+} from '../util/createUnderProposalKey.util'
 import { assertServeSmsLockedLines } from '../util/serveSmsLockedLines.util'
 import {
   ElectedOffice,
@@ -515,11 +519,11 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               outreachType: OutreachType.text,
               status: OutreachStatus.draft,
             },
-            select: { id: true },
+            select: { id: true, proposalKey: true },
           })
     // A second tab can still name a draft another send has replaced or been
-    // paid from (and deleted). It keeps the link those sends hold, so the
-    // duplicate guards see it, and once one is paid it is refused.
+    // paid from (and deleted). It keeps the link and the card those sends
+    // hold, so the duplicate guards see it.
     const siblings =
       input.sourceDraftOutreachId === undefined || sourceDraft
         ? []
@@ -529,28 +533,51 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               campaignId: null,
               sourceDraftOutreachId: input.sourceDraftOutreachId,
             },
-            select: { status: true, proposalKey: true },
+            select: {
+              cardProposalKey: true,
+              priorityId: true,
+              priorityStepId: true,
+              priorityCheckSide: true,
+            },
           })
-    const unpaid: (OutreachStatus | null)[] = [
-      OutreachStatus.pending_payment,
-      OutreachStatus.canceled,
-      OutreachStatus.denied,
-      OutreachStatus.failed,
-    ]
-    if (siblings.some(({ status }) => !unpaid.includes(status))) {
+    const cardSibling = siblings.find((row) => row.cardProposalKey !== null)
+    const lineage = {
+      sourceDraftOutreachId:
+        sourceDraft?.id ??
+        (siblings.length > 0 ? (input.sourceDraftOutreachId ?? null) : null),
+      cardProposalKey:
+        sourceDraft?.proposalKey ??
+        cardSibling?.cardProposalKey ??
+        link.proposalKey ??
+        null,
+    }
+    const sent =
+      input.sourceDraftOutreachId === undefined
+        ? null
+        : await this.model.findFirst({
+            where: {
+              organizationSlug,
+              campaignId: null,
+              status: { notIn: UNBOOKED_STATUSES },
+              OR: sameLineage(lineage),
+            },
+            select: { id: true },
+          })
+    if (sent) {
       throw new ConflictException(
-        'A send built from this draft already went out',
+        'A send built from this card or draft already went out',
       )
     }
-    // Its key and priority link went to the send that replaced it there.
-    if (siblings.some(({ proposalKey }) => proposalKey !== null)) {
-      throw new ConflictException(
-        "This card's text was started again in another tab",
-      )
-    }
-    const sourceDraftOutreachId =
-      sourceDraft?.id ??
-      (siblings.length > 0 ? (input.sourceDraftOutreachId ?? null) : null)
+    // The card's priority link is read off its draft, so once the draft is
+    // gone it comes from the send that replaced it.
+    const cardLink =
+      sourceDraft || !cardSibling || link.priorityId !== undefined
+        ? {}
+        : {
+            priorityId: cardSibling.priorityId,
+            priorityStepId: cardSibling.priorityStepId,
+            priorityCheckSide: cardSibling.priorityCheckSide,
+          }
 
     const data = {
       // Serve scope: org only, never a campaign. The Outreach CHECK
@@ -575,11 +602,13 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       scheduledLocalDate: input.scheduledLocalDate,
       voterFileFilterId: input.voterFileFilterId,
       reportBackForOutreachId: input.reportBackForOutreachId ?? null,
-      sourceDraftOutreachId,
+      sourceDraftOutreachId: lineage.sourceDraftOutreachId,
+      cardProposalKey: lineage.cardProposalKey,
       // Server-derived, and the only number the purchase handler prices
       // from.
       textCount: recipientCount,
       ...link,
+      ...cardLink,
     } satisfies Prisma.OutreachUncheckedCreateInput
     const followUp =
       input.roundTwoSize === undefined
@@ -615,6 +644,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
           data: {
             ...data,
             proposalKey: null,
+            cardProposalKey: null,
             sourceDraftOutreachId: null,
             roundOneOutreachId: created.id,
             scheduledLocalDate: followUp.scheduledLocalDate,

@@ -56,6 +56,8 @@ import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { OutreachStepError } from '../types/outreachStepError'
 import {
   createUnderProposalKey,
+  sameLineage,
+  UNBOOKED_STATUSES,
   UNSENT_PROPOSAL_STATUSES,
 } from '../util/createUnderProposalKey.util'
 import { OutreachMaterializationService } from './outreachMaterialization.service'
@@ -79,14 +81,6 @@ export type { P2pJobGeographyResult } from '../util/campaignGeography.util'
 export type OutreachScope =
   | { campaignId: number }
   | { organizationSlug: string; campaignId: null }
-
-// A send in any other status was paid for and booked.
-const UNBOOKED_STATUSES: OutreachStatus[] = [
-  OutreachStatus.pending_payment,
-  OutreachStatus.canceled,
-  OutreachStatus.denied,
-  OutreachStatus.failed,
-]
 
 const paymentFailedEmailBody = (user: User, sendDate: Date | null) => {
   const greeting = user.firstName ? `Hi ${user.firstName},` : 'Hi,'
@@ -289,7 +283,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   // be self-contained — resolved script, identity, name, and geography.
   private async createP2pDraft(
     campaign: Campaign,
-    createOutreachDto: CreateOutreachSchema,
+    createOutreachDto: CreateOutreachSchema & { cardProposalKey?: string },
     imageUrl: string,
     script: string,
   ) {
@@ -513,11 +507,11 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
                 outreachType: OutreachType.p2p,
                 status: OutreachStatus.draft,
               },
-              select: { id: true },
+              select: { id: true, proposalKey: true },
             })
       // A second tab can still name a draft another send has replaced or
-      // been booked from (and deleted). It keeps the link those sends hold,
-      // so the duplicate guards see it, and once one is booked it is refused.
+      // been booked from (and deleted). It keeps that draft's link and card,
+      // which the sends built from it hold, so the duplicate guards see it.
       const siblings =
         createOutreachDto.sourceDraftOutreachId === undefined || sourceDraft
           ? []
@@ -526,22 +520,34 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
                 campaignId: campaign.id,
                 sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
               },
-              select: { status: true, proposalKey: true },
+              select: { cardProposalKey: true },
             })
-      if (
-        siblings.some(
-          ({ status }) =>
-            status !== null && !UNBOOKED_STATUSES.includes(status),
-        )
-      ) {
-        throw new ConflictException(
-          'A send built from this draft already went out',
-        )
+      const lineage = {
+        sourceDraftOutreachId:
+          sourceDraft?.id ??
+          (siblings.length > 0
+            ? (createOutreachDto.sourceDraftOutreachId ?? null)
+            : null),
+        cardProposalKey:
+          sourceDraft?.proposalKey ??
+          siblings.find(({ cardProposalKey }) => cardProposalKey !== null)
+            ?.cardProposalKey ??
+          null,
       }
-      // Its key went to the send that replaced it there.
-      if (siblings.some(({ proposalKey }) => proposalKey !== null)) {
+      const sent =
+        sameLineage(lineage).length === 0
+          ? null
+          : await this.model.findFirst({
+              where: {
+                campaignId: campaign.id,
+                status: { notIn: UNBOOKED_STATUSES },
+                OR: sameLineage(lineage),
+              },
+              select: { id: true },
+            })
+      if (sent) {
         throw new ConflictException(
-          "This card's text was started again in another tab",
+          'A send built from this card or draft already went out',
         )
       }
 
@@ -549,11 +555,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         campaign,
         {
           ...createOutreachDto,
-          sourceDraftOutreachId:
-            sourceDraft?.id ??
-            (siblings.length > 0
-              ? createOutreachDto.sourceDraftOutreachId
-              : undefined),
+          sourceDraftOutreachId: lineage.sourceDraftOutreachId ?? undefined,
+          ...(lineage.cardProposalKey !== null && {
+            cardProposalKey: lineage.cardProposalKey,
+          }),
         },
         imageUrl,
         createOutreachDto.script,
@@ -616,6 +621,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         phoneListId: true,
         outreachType: true,
         sourceDraftOutreachId: true,
+        cardProposalKey: true,
         p2pSms: { select: { peerlyPhoneListId: true } },
       },
     })
@@ -636,7 +642,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       outreachId,
       campaignId,
       chargeRef,
-      sourceDraftId,
+      {
+        sourceDraftOutreachId: sourceDraftId,
+        cardProposalKey: draft?.cardProposalKey ?? null,
+      },
     )
     // A redelivery of a draft the duplicate guard already refused: nothing is
     // left to record or redeem, the same outcome the first delivery returned.
@@ -644,11 +653,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     if (!claimed) {
       // The send is booked. A failure after booking left the card's hand-off
       // undone, and only a redelivery reaches here to finish it.
+      await this.drafts.takeCardKey(outreachId)
       if (sourceDraftId !== null) {
-        await this.drafts.takeProposalKeyFromSourceDraft(
-          outreachId,
-          sourceDraftId,
-        )
         await this.drafts.deleteSourceDraft(campaignId, sourceDraftId)
       }
       return 'deferred'
@@ -743,13 +749,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     })
     await this.smsReviewJob.enqueue(outreachId, OutreachReviewTrigger.finalize)
 
+    // A Campaign Manager card's key moves to the booked send, so the card
+    // reads as sent.
+    await this.drafts.takeCardKey(outreachId)
     if (outreach.sourceDraftOutreachId !== null) {
-      // A Campaign Manager card's saved text hands its key to the booked
-      // send, so the card reads as sent.
-      await this.drafts.takeProposalKeyFromSourceDraft(
-        outreachId,
-        outreach.sourceDraftOutreachId,
-      )
       await this.drafts.deleteSourceDraft(
         campaign.id,
         outreach.sourceDraftOutreachId,
@@ -949,7 +952,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     outreachId: number,
     campaignId: number,
     chargeRef: string | undefined,
-    sourceDraftId: number | null,
+    lineage: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
   ): Promise<{ bookedSiblingId: number | null } | false | 'canceled'> {
     const where = {
       id: outreachId,
@@ -957,21 +960,26 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       status: OutreachStatus.pending_payment,
     }
     const data = { status: OutreachStatus.pending }
-    // Two sends built from one saved draft can both be paid (a second tab,
-    // a card reopened on its draft). Their claims are serialized per draft,
-    // and a send claimed after a sibling is refused as a duplicate.
+    // Two sends built from one card or saved draft can both be paid (a
+    // second tab, a card reopened on its draft). Their claims are
+    // serialized per card, else per draft, and a send claimed after a
+    // sibling is refused as a duplicate.
+    const lineageWhere = sameLineage(lineage)
+    const lockKey =
+      lineage.cardProposalKey !== null
+        ? `card:${lineage.cardProposalKey}`
+        : `source_draft:${lineage.sourceDraftOutreachId}`
     const claim = () =>
-      sourceDraftId === null
+      lineageWhere.length === 0
         ? this.model
             .updateMany({ where, data })
             .then(({ count }) => ({ count, bookedSiblingId: null }))
         : this.client.$transaction(async (tx) => {
-            const lockKey = `source_draft:${sourceDraftId}`
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
             const sibling = await tx.outreach.findFirst({
               where: {
                 campaignId,
-                sourceDraftOutreachId: sourceDraftId,
+                OR: lineageWhere,
                 id: { not: outreachId },
                 status: { notIn: UNBOOKED_STATUSES },
               },
@@ -1204,7 +1212,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     campaign: Campaign,
     // scheduledLocalDate is server-derived at draft creation, never client
     // input — hence the widening rather than a schema field.
-    createOutreachDto: CreateOutreachSchema & { scheduledLocalDate?: string },
+    createOutreachDto: CreateOutreachSchema & {
+      scheduledLocalDate?: string
+      cardProposalKey?: string
+    },
     imageUrl?: string,
     identityId?: string,
   ) {
@@ -1219,6 +1230,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       organizationSlug: campaign.organizationSlug,
       ...(imageUrl ? { imageUrl } : {}),
       ...(identityId ? { identityId } : {}),
+      ...(outreachData.proposalKey !== undefined && {
+        cardProposalKey: outreachData.proposalKey,
+      }),
     }
     const include = { voterFileFilter: true }
     return outreachData.proposalKey === undefined

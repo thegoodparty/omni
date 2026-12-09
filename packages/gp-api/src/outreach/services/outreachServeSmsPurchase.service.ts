@@ -25,6 +25,10 @@ import {
 } from 'src/vendors/slack/slackService.types'
 import { trackForOffice } from '@/priorities/util/priorityAnalytics.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
+import {
+  sameLineage,
+  UNBOOKED_STATUSES,
+} from '../util/createUnderProposalKey.util'
 
 /**
  * The Serve SMS purchase handler: paying for a text send from an elected
@@ -186,6 +190,7 @@ export class OutreachServeSmsPurchaseHandlerService
         textCount: true,
         reportBackForOutreachId: true,
         sourceDraftOutreachId: true,
+        cardProposalKey: true,
         outreachType: true,
         voterFileFilter: { select: { sampleSize: true, sampledAt: true } },
         roundTwo: { select: { id: true, textCount: true, status: true } },
@@ -233,11 +238,11 @@ export class OutreachServeSmsPurchaseHandlerService
           claimData,
           sessionId,
         )
-      : row.sourceDraftOutreachId
+      : row.sourceDraftOutreachId || row.cardProposalKey
         ? await this.claimFromSourceDraft(
             outreachId,
             organizationSlug,
-            row.sourceDraftOutreachId,
+            row,
             claimWhere,
             claimData,
             row.roundTwo,
@@ -354,18 +359,15 @@ export class OutreachServeSmsPurchaseHandlerService
 
   private async takeCardKey(
     outreachId: number,
-    row: Pick<Outreach, 'sourceDraftOutreachId' | 'outreachType'>,
+    row: Pick<Outreach, 'cardProposalKey' | 'outreachType'>,
   ): Promise<void> {
     if (
-      row.sourceDraftOutreachId === null ||
+      row.cardProposalKey === null ||
       row.outreachType !== OutreachType.text
     ) {
       return
     }
-    await this.drafts.takeProposalKeyFromSourceDraft(
-      outreachId,
-      row.sourceDraftOutreachId,
-    )
+    await this.drafts.takeCardKey(outreachId)
   }
 
   // A text's draft is a text and a poll's is a poll.
@@ -722,14 +724,15 @@ export class OutreachServeSmsPurchaseHandlerService
     )
   }
 
-  // Two sends built from one saved draft can both pass checkout when they
-  // are paid at once (checkout's sibling check runs before either is
-  // claimed). The claim is serialized per draft, and only the first goes
-  // out: the other is canceled unsent and refunded, as a report back is.
+  // Two sends of one card, or of one saved draft, can both pass checkout
+  // when they are paid at once (checkout's sibling check runs before either
+  // is claimed). The claim is serialized per card (else per draft), and
+  // only the first goes out: the other is canceled unsent and refunded, as
+  // a report back is.
   private async claimFromSourceDraft(
     outreachId: number,
     organizationSlug: string,
-    sourceDraftOutreachId: number,
+    lineage: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
     where: Prisma.OutreachWhereInput,
     data: Prisma.OutreachUpdateManyMutationInput,
     roundTwo: {
@@ -740,22 +743,17 @@ export class OutreachServeSmsPurchaseHandlerService
     sessionId: string,
   ): Promise<{ count: number }> {
     const outcome = await this.client.$transaction(async (tx) => {
-      const lockKey = `source_draft:${sourceDraftOutreachId}`
+      const lockKey = lineage.cardProposalKey
+        ? `card:${lineage.cardProposalKey}`
+        : `source_draft:${lineage.sourceDraftOutreachId}`
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
       const sibling = await tx.outreach.findFirst({
         where: {
           organizationSlug,
           campaignId: null,
-          sourceDraftOutreachId,
           id: { not: outreachId },
-          status: {
-            notIn: [
-              OutreachStatus.pending_payment,
-              OutreachStatus.canceled,
-              OutreachStatus.denied,
-              OutreachStatus.failed,
-            ],
-          },
+          status: { notIn: UNBOOKED_STATUSES },
+          OR: sameLineage(lineage),
         },
         select: { id: true },
       })
@@ -804,7 +802,7 @@ export class OutreachServeSmsPurchaseHandlerService
     )
     await this.refundDuplicate(outreachId, sessionId)
     throw new BadRequestException(
-      `A send built from draft ${sourceDraftOutreachId} already went out`,
+      'A send built from this card or draft already went out',
     )
   }
 
@@ -915,6 +913,7 @@ export class OutreachServeSmsPurchaseHandlerService
         textCount: true,
         reportBackForOutreachId: true,
         sourceDraftOutreachId: true,
+        cardProposalKey: true,
         roundTwo: { select: { status: true, textCount: true } },
       },
     })
@@ -955,30 +954,23 @@ export class OutreachServeSmsPurchaseHandlerService
       }
     }
 
-    // Two sends built from one saved draft can both reach checkout (a
+    // Two sends of one card or one saved draft can both reach checkout (a
     // reload, a second tab, a card reopened on its draft); only the first
     // paid may go out.
-    if (draft.sourceDraftOutreachId) {
+    if (draft.sourceDraftOutreachId || draft.cardProposalKey) {
       const paidSibling = await this.model.findFirst({
         where: {
           organizationSlug,
           campaignId: null,
-          sourceDraftOutreachId: draft.sourceDraftOutreachId,
           id: { not: draft.id },
-          status: {
-            notIn: [
-              OutreachStatus.pending_payment,
-              OutreachStatus.canceled,
-              OutreachStatus.denied,
-              OutreachStatus.failed,
-            ],
-          },
+          status: { notIn: UNBOOKED_STATUSES },
+          OR: sameLineage(draft),
         },
         select: { id: true },
       })
       if (paidSibling) {
         throw new BadRequestException(
-          `A send built from draft ${draft.sourceDraftOutreachId} already went out`,
+          'A send built from this card or draft already went out',
         )
       }
     }

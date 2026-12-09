@@ -257,6 +257,14 @@ describe("a Serve card's text draft", () => {
     })
   })
 
+  const pay = (outreachId: number) =>
+    service.app
+      .get(OutreachServeSmsPurchaseHandlerService)
+      .executePostPurchase('cs_test_card', {
+        outreachId: String(outreachId),
+        organizationSlug: slug,
+      })
+
   const sendKeyed = () =>
     service.client.post(
       '/v1/outreach/serve/sms',
@@ -277,27 +285,34 @@ describe("a Serve card's text draft", () => {
       headers(),
     )
 
-  it.each([
-    ['unpaid', false],
-    ['paid', true],
-  ])(
-    'refuses a stale send once a keyed send replaced its draft (%s)',
-    async (_state, paid) => {
-      const draft = await saveDraft()
-      const keyed = await sendKeyed()
-      expect(keyed.status).toBe(HttpStatus.CREATED)
-      if (paid) {
-        await service.app
-          .get(OutreachServeSmsPurchaseHandlerService)
-          .executePostPurchase('cs_test_card', {
-            outreachId: String(keyed.data.outreachId),
-            organizationSlug: slug,
-          })
-      }
+  it('refuses a stale send once a keyed send replaced its draft and was paid', async () => {
+    const draft = await saveDraft()
+    const keyed = await sendKeyed()
+    expect(keyed.status).toBe(HttpStatus.CREATED)
+    await pay(keyed.data.outreachId)
 
-      expect((await send(draft.data.id)).status).toBe(HttpStatus.CONFLICT)
-    },
-  )
+    expect((await send(draft.data.id)).status).toBe(HttpStatus.CONFLICT)
+  })
+
+  it('keeps the card on a stale send made after the replace', async () => {
+    const draft = await saveDraft()
+    const keyed = await sendKeyed()
+    const stale = await send(draft.data.id)
+    expect(stale.status).toBe(HttpStatus.CREATED)
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: stale.data.outreachId },
+      }),
+    ).toMatchObject({ cardProposalKey: PROPOSAL_KEY, priorityId })
+
+    await pay(stale.data.outreachId)
+    await expect(pay(keyed.data.outreachId)).rejects.toThrow('already went out')
+    const card = await service.client.get(
+      `/v1/outreach/by-proposal-key/${PROPOSAL_KEY}`,
+      headers(),
+    )
+    expect(card.data.id).toBe(stale.data.outreachId)
+  })
 
   it('lists the card drafts for the assistants, by priority', async () => {
     const draft = await saveDraft()

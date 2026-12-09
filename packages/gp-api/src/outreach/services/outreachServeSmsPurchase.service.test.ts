@@ -48,7 +48,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
   let priorityStatus: { recordOutreachSent: ReturnType<typeof vi.fn> }
   let drafts: {
     deleteServeSourceDraft: ReturnType<typeof vi.fn>
-    takeProposalKeyFromSourceDraft: ReturnType<typeof vi.fn>
+    takeCardKey: ReturnType<typeof vi.fn>
   }
 
   beforeEach(async () => {
@@ -65,7 +65,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     priorityStatus = { recordOutreachSent: vi.fn() }
     drafts = {
       deleteServeSourceDraft: vi.fn(),
-      takeProposalKeyFromSourceDraft: vi.fn(),
+      takeCardKey: vi.fn(),
     }
 
     const module = await Test.createTestingModule({

@@ -286,11 +286,14 @@ describe('a Win text carrying a proposal key', () => {
         })
       const idOf = (res: { data: unknown }) => (res.data as { id: number }).id
 
-      it('refuses the stale send made after the replace', async () => {
+      it('keeps the card on a stale send made after the replace', async () => {
         const saved = await saveCardDraft()
-        await submitDraft({ proposalKey: PROPOSAL_KEY })
+        const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
+        const stale = await createStale(saved.id)
+        expect(stale.status).toBe(HttpStatus.CREATED)
 
-        expect((await createStale(saved.id)).status).toBe(HttpStatus.CONFLICT)
+        await finalize(idOf(keyed))
+        expect(await finalize(idOf(stale))).toBe('duplicate_refused')
       })
 
       it('refuses the stale send paid second', async () => {
@@ -320,7 +323,7 @@ describe('a Win text carrying a proposal key', () => {
       const sendId = (send.data as { id: number }).id
       vi.spyOn(
         service.app.get(OutreachDraftService),
-        'takeProposalKeyFromSourceDraft',
+        'takeCardKey',
       ).mockRejectedValueOnce(new Error('connection reset'))
 
       await expect(finalize(sendId)).rejects.toThrow('connection reset')

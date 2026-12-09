@@ -29,7 +29,10 @@ import {
 import { OutreachSocialService } from './outreachSocial.service'
 import { RobocallComplianceResultService } from './robocallComplianceResult.service'
 import { requireBoundPassingCompliance } from '../util/robocallComplianceGate.util'
-import { proposalHolderRefusal } from '../util/createUnderProposalKey.util'
+import {
+  proposalHolderRefusal,
+  UNSENT_PROPOSAL_STATUSES,
+} from '../util/createUnderProposalKey.util'
 import { resolveProposalLink } from '@/priorities/util/proposalLink.util'
 
 class DraftAlreadyConverted extends Error {}
@@ -95,13 +98,6 @@ type P2pDraftFields = {
 // A free campaign keeps one draft per channel, so the wizard resumes it rather
 // than stacking half-built sends. A paid one saves a draft for every send it
 // builds ahead of time.
-const UNPAID_SEND_STATUSES: OutreachStatus[] = [
-  OutreachStatus.pending_payment,
-  OutreachStatus.canceled,
-  OutreachStatus.denied,
-  OutreachStatus.failed,
-]
-
 const capsDrafts = (campaign: Campaign): boolean => !campaign.isPro
 
 const draftNoLongerDraft = (): ConflictException =>
@@ -406,45 +402,48 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     return saved.id
   }
 
-  // A paid send built from a card's saved text takes the card's key off the
-  // draft, so the card reads as sent from then on. The draft held it until
-  // now so the card could reopen it, and a checkout left unpaid keeps it
-  // there. Runs before the draft is deleted; a draft that no longer holds a
-  // key (a fresh send under the key took it) leaves the send unkeyed.
-  async takeProposalKeyFromSourceDraft(
-    outreachId: number,
-    sourceDraftOutreachId: number,
-  ): Promise<void> {
+  // A paid send takes its card's key, so the card reads as sent from then
+  // on. Until now the key sat on whatever row last held it for that card:
+  // its saved draft, or an unpaid send another tab started. A draft holding
+  // it goes, since the paid send replaces it; an unpaid send just gives it
+  // up. Idempotent, so a redelivery can run it again.
+  async takeCardKey(outreachId: number): Promise<void> {
     await this.client.$transaction(async (tx) => {
       const paid = await tx.outreach.findUniqueOrThrow({
         where: { id: outreachId },
-        select: { organizationSlug: true },
-      })
-      // The card's draft, or, when a fresh keyed send replaced it in
-      // another tab, that unpaid send, which names the draft it replaced.
-      const holder = await tx.outreach.findFirst({
-        where: {
-          proposalKey: { not: null },
-          OR: [
-            { id: sourceDraftOutreachId, status: OutreachStatus.draft },
-            {
-              sourceDraftOutreachId,
-              organizationSlug: paid.organizationSlug,
-              id: { not: outreachId },
-              status: { in: UNPAID_SEND_STATUSES },
-            },
-          ],
+        select: {
+          organizationSlug: true,
+          cardProposalKey: true,
+          proposalKey: true,
         },
-        select: { id: true, proposalKey: true },
       })
-      if (!holder?.proposalKey) return
-      await tx.outreach.update({
-        where: { id: holder.id },
-        data: { proposalKey: null },
+      const key = paid.cardProposalKey
+      if (key === null || paid.proposalKey === key) return
+      const holder = await tx.outreach.findUnique({
+        where: { proposalKey: key },
+        select: { id: true, organizationSlug: true, status: true },
       })
+      if (holder) {
+        if (
+          holder.organizationSlug !== paid.organizationSlug ||
+          !UNSENT_PROPOSAL_STATUSES.some((status) => status === holder.status)
+        ) {
+          return
+        }
+        if (holder.status === OutreachStatus.draft) {
+          await tx.outreach.deleteMany({
+            where: { id: holder.id, status: OutreachStatus.draft },
+          })
+        } else {
+          await tx.outreach.update({
+            where: { id: holder.id },
+            data: { proposalKey: null },
+          })
+        }
+      }
       await tx.outreach.updateMany({
         where: { id: outreachId, proposalKey: null },
-        data: { proposalKey: holder.proposalKey },
+        data: { proposalKey: key },
       })
     })
   }
