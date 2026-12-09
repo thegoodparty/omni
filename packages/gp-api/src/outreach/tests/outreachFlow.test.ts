@@ -28,7 +28,10 @@ import { Campaign, OutreachStatus, OutreachType } from '../../generated/prisma'
 import { OutreachDraftService } from '../services/outreachDraft.service'
 import { OutreachService } from '../services/outreach.service'
 import { OutreachPurchaseHandlerService } from '../services/outreachPurchase.service'
+import { format, addDays, parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FeaturesService } from '@/features/services/features.service'
+import { WIN_SMS_AUTO_APPROVE_FLAG } from '@/shared/util/winSmsHold.util'
 import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 
@@ -577,12 +580,14 @@ describe('Outreach submission flow — single API call contract', () => {
     // (Peerly's job title, gp-admin's Campaign column) must carry the day
     // the candidate picked, not the server's (Danielle Mead, 2026-10-05:
     // titled 10/06 for an Oct 5 7 PM PDT text).
+    const sendDay = format(addDays(new Date(), 10), 'yyyy-MM-dd')
+
     it('names the row for the candidate-local send day, not the UTC day', async () => {
       const res = await submitOutreach({
         outreachType: OutreachType.p2p,
         script: draftScript,
         phoneListId: 3180213,
-        date: '2026-10-05T19:00:00-07:00',
+        date: `${sendDay}T19:00:00-07:00`,
         scheduledLocalTime: '19:00',
         draft: true,
       })
@@ -593,8 +598,43 @@ describe('Outreach submission flow — single API call contract', () => {
           where: { campaignId: campaign.id },
         }),
       )
-      expect(row.name).toBe('jane-doe - 10/05/2026')
-      expect(row.scheduledLocalDate).toBe('2026-10-05')
+      expect(row.name).toBe(
+        `jane-doe - ${format(parseISO(sendDay), 'MM/dd/yyyy')}`,
+      )
+      expect(row.scheduledLocalDate).toBe(sendDay)
+    })
+
+    describe('lead time floor', () => {
+      const hoursOut = (hours: number) =>
+        new Date(Date.now() + hours * 3600_000).toISOString()
+      const submitAt = (hours: number) =>
+        submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: hoursOut(hours),
+          draft: true,
+        })
+      const setAutoApprove = (on: boolean) =>
+        vi
+          .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+          .mockImplementation(
+            async ({ feature }) => on && feature === WIN_SMS_AUTO_APPROVE_FLAG,
+          )
+
+      it('flag on: 23h out is a 400 and 25h out is created', async () => {
+        setAutoApprove(true)
+
+        expect((await submitAt(23)).status).toBe(400)
+        expect((await submitAt(25)).status).toBe(201)
+      })
+
+      it('flag off: 30h out is a 400 and 49h out is created', async () => {
+        setAutoApprove(false)
+
+        expect((await submitAt(30)).status).toBe(400)
+        expect((await submitAt(49)).status).toBe(201)
+      })
     })
 
     it.each(['08:00', '20:30', '21:00', '6pm', '19:99'])(

@@ -44,6 +44,8 @@ import {
   parseIsoDateAsUTC,
 } from 'src/shared/util/date.util'
 import { ModuleRef } from '@nestjs/core'
+import { WIN_SMS_AUTO_APPROVE_FLAG } from '@/shared/util/winSmsHold.util'
+import { smsLeadTimeHours } from '@/outreach/util/smsLeadTime.util'
 import { isTestUser } from '@/users/util/users.util'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import {
@@ -1310,6 +1312,16 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     })
   }
 
+  // Loaded on use: a top-level import of the features service closes an import
+  // cycle that leaves its constructor metadata undefined.
+  private async isAutoApproveOn(userId: number) {
+    const { FeaturesService } =
+      await import('@/features/services/features.service.js')
+    return this.moduleRef
+      .get(FeaturesService, { strict: false })
+      .isFeatureEnabled({ user: userId, feature: WIN_SMS_AUTO_APPROVE_FLAG })
+  }
+
   // The candidate picks the task's date. Like a put-off, the date is theirs
   // from then on (alignTrackerTaskDates leaves it alone); unlike one, the task
   // is not skipped, so a put-off it replaces is cleared. The controller fires
@@ -1340,17 +1352,23 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     if (isBefore(newDate, today)) {
       throw new BadRequestException(`${date} has already passed`)
     }
-    // A text or robocall needs 48 hours' notice to go out, as the send flow
-    // requires. The picker holds it to 48 hours in her time zone; here, with
-    // the same day of slack, that is no sooner than UTC tomorrow.
+    // A send needs its notice, as the send flow requires: 48 hours for a
+    // robocall, and for a text 24 once automated review approves it. The
+    // picker holds it in her time zone; here, with the same day of slack, the
+    // floor is a UTC day per 24 hours.
     if (
-      (task.flowType === CampaignTaskType.text ||
-        task.flowType === CampaignTaskType.robocall) &&
-      isBefore(newDate, addDays(today, 2))
+      task.flowType === CampaignTaskType.text ||
+      task.flowType === CampaignTaskType.robocall
     ) {
-      throw new BadRequestException(
-        `${date} is less than 48 hours away for a send`,
-      )
+      const autoApprove =
+        task.flowType === CampaignTaskType.text &&
+        (await this.isAutoApproveOn(campaign.userId))
+      const hours = smsLeadTimeHours(autoApprove)
+      if (isBefore(newDate, addDays(today, hours / 24))) {
+        throw new BadRequestException(
+          `${date} is less than ${hours} hours away for a send`,
+        )
+      }
     }
     const electionDate = this.resolveElectionDate(campaign)
     if (electionDate && isAfter(newDate, electionDate)) {

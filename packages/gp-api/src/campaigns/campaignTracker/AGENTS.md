@@ -16,7 +16,7 @@ overview: `docs/features/campaign-tracker-v3.md`.
 | `services/campaignPlanSendReminders.service.ts` | `campaignPlanSendReminders` pg-boss schedule (daily 14:09 UTC), one `campaignPlanSendRemindersCampaign` job per campaign; fires `Campaign Plan - Send Reminder Triggered` for HubSpot's nudge emails.          |
 | `campaignTrackerTasksAgent/`                    | `campaign_tracker_tasks` on gp-api's own agents: the agent definition, the prompt, the schemas, and `listCampaignTrackerTasks` (the MCP tool's successor).                                                     |
 | `schemas/trackerTaskResponse.schema.ts`         | `@ResponseSchema` for the GET (required for the MCP tool).                                                                                                                                                     |
-| `campaignTracker.consts.ts`                     | Agent name, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                   |
+| `campaignTracker.consts.ts`                     | Agent name, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                        |
 
 ## Patterns / non-obvious logic
 
@@ -271,8 +271,8 @@ overview: `docs/features/campaign-tracker-v3.md`.
   `z.string().nullable()`, not `z.iso.date()`: `details.electionDate` is
   free-form (a saved `toISOString()`, an empty string), so a date check would
   refuse campaigns that carry one.
-Bootstrap and weekly dispatch share an advisory lock per organization. The
-coverage check and native job enqueue run in the same transaction.
+  Bootstrap and weekly dispatch share an advisory lock per organization. The
+  coverage check and native job enqueue run in the same transaction.
 
 - **Weekly generation has a six-day coverage gate.** `dispatchIfNeeded` skips
   a campaign covered by a native non-failed run or by its backfilled timestamp

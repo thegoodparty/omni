@@ -4,6 +4,8 @@ import { EVENTS } from 'src/vendors/segment/segment.types'
 import { HttpStatus } from '@nestjs/common'
 import { addDays, format } from 'date-fns'
 import { describe, expect, it, vi } from 'vitest'
+import { FeaturesService } from '@/features/services/features.service'
+import { WIN_SMS_AUTO_APPROVE_FLAG } from '@/shared/util/winSmsHold.util'
 import { CampaignTrackerTask } from '../../../generated/prisma'
 
 const service = useTestService()
@@ -175,9 +177,17 @@ describe('Campaign tracker tasks - reschedule', () => {
     expect(result.status).toBe(HttpStatus.BAD_REQUEST)
   })
 
+  const setAutoApprove = (on: boolean) =>
+    vi
+      .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+      .mockImplementation(
+        async ({ feature }) => on && feature === WIN_SMS_AUTO_APPROVE_FLAG,
+      )
+
   // The picker holds sends to 48 hours out in the candidate's time zone; the
   // route keeps a day of slack for it, so UTC tomorrow can be her day two.
-  it('refuses a send moved to today', async () => {
+  it('refuses a text moved to today or tomorrow with auto-approve off', async () => {
+    setAutoApprove(false)
     const task = await createTask({ flowType: 'text' })
 
     const today = await reschedule(task.id, { date: day(0) })
@@ -185,6 +195,26 @@ describe('Campaign tracker tasks - reschedule', () => {
 
     expect(today.status).toBe(HttpStatus.BAD_REQUEST)
     expect(twoDaysOut.status).toBe(HttpStatus.OK)
+  })
+
+  it('lets a text move to tomorrow with auto-approve on, not to yesterday', async () => {
+    setAutoApprove(true)
+    const task = await createTask({ flowType: 'text' })
+
+    const yesterday = await reschedule(task.id, { date: day(-1) })
+    const tomorrow = await reschedule(task.id, { date: day(1) })
+
+    expect(yesterday.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(tomorrow.status).toBe(HttpStatus.OK)
+  })
+
+  it('holds a robocall to 48 hours even with auto-approve on', async () => {
+    setAutoApprove(true)
+    const task = await createTask({ flowType: 'robocall' })
+
+    const today = await reschedule(task.id, { date: day(0) })
+
+    expect(today.status).toBe(HttpStatus.BAD_REQUEST)
   })
 
   it('lets a task that is not a send move to today', async () => {
