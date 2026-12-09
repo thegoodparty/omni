@@ -305,7 +305,7 @@ export const ChannelTileGrid = ({
             Pick a channel to draft and send.
           </p>
         </div>
-        <OutreachCreditBalance />
+        {!groupByPlan && <OutreachCreditBalance />}
       </div>
       {groupByPlan ? (
         <div
@@ -328,7 +328,10 @@ export const ChannelTileGrid = ({
               onCreateEmail && 'lg:col-span-5',
             )}
           >
-            <ProLockedLockup />
+            <div className="flex h-6 items-center justify-between gap-4">
+              <ProLockedLockup />
+              <OutreachCreditBalance />
+            </div>
             <div
               className={cn(
                 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4',
