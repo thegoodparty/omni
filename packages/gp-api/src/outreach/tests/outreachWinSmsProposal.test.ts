@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common'
 import FormData from 'form-data'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
@@ -236,6 +236,67 @@ describe('a Win text carrying a proposal key', () => {
       ).mockResolvedValue({
         bytes: Buffer.from('fake-image-bytes'),
         contentType: 'image/png',
+      })
+    })
+
+    it('refuses the card draft converted in place once a send from it was paid', async () => {
+      const saved = await saveCardDraft()
+      const send = await submitDraft({ sourceDraftOutreachId: saved.id })
+      const converted = await submitDraft({
+        draftOutreachId: saved.id,
+        script: `${SCRIPT} Edited in the other tab.`,
+      })
+      expect(converted.status).toBe(HttpStatus.CREATED)
+
+      await finalize((send.data as { id: number }).id)
+
+      expect(await finalize(saved.id)).toBe('duplicate_refused')
+    })
+
+    describe('paid at once', () => {
+      // The trigger holds each claim's write open, so the second payment
+      // reaches its sibling check while the first is uncommitted. Without
+      // the per-card lock both read no booked sibling and both book.
+      beforeEach(async () => {
+        await service.prisma.$executeRawUnsafe(`
+          CREATE OR REPLACE FUNCTION test_slow_outreach_claim() RETURNS trigger AS $$
+          BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END;
+          $$ LANGUAGE plpgsql
+        `)
+        await service.prisma.$executeRawUnsafe(`
+          CREATE TRIGGER test_slow_outreach_claim
+          BEFORE UPDATE OF status ON outreach
+          FOR EACH ROW EXECUTE FUNCTION test_slow_outreach_claim()
+        `)
+      })
+      afterEach(async () => {
+        await service.prisma.$executeRawUnsafe(
+          'DROP TRIGGER IF EXISTS test_slow_outreach_claim ON outreach',
+        )
+      })
+
+      it('books one send of the card and refuses the other', async () => {
+        const saved = await saveCardDraft()
+        const ids = [
+          await submitDraft({ proposalKey: PROPOSAL_KEY }),
+          await submitDraft({
+            sourceDraftOutreachId: saved.id,
+            script: `${SCRIPT} Edited in the other tab.`,
+          }),
+        ].map((res) => (res.data as { id: number }).id)
+
+        const results = await Promise.all(ids.map((id) => finalize(id)))
+
+        expect(results.filter((r) => r === 'duplicate_refused')).toHaveLength(1)
+        const rows = await service.prisma.outreach.findMany({
+          where: { id: { in: ids } },
+        })
+        expect(
+          rows.find((r) => r.status === OutreachStatus.canceled),
+        ).toMatchObject({ projectId: null })
+        expect(
+          rows.filter((r) => r.status !== OutreachStatus.canceled),
+        ).toHaveLength(1)
       })
     })
 

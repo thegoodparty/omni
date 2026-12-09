@@ -572,11 +572,18 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
     // gone it comes from the send that replaced it.
     const cardLink =
       sourceDraft || !cardSibling || link.priorityId !== undefined
-        ? {}
+        ? link
         : {
-            priorityId: cardSibling.priorityId,
-            priorityStepId: cardSibling.priorityStepId,
-            priorityCheckSide: cardSibling.priorityCheckSide,
+            ...link,
+            ...(cardSibling.priorityId !== null && {
+              priorityId: cardSibling.priorityId,
+            }),
+            ...(cardSibling.priorityStepId !== null && {
+              priorityStepId: cardSibling.priorityStepId,
+            }),
+            ...(cardSibling.priorityCheckSide !== null && {
+              priorityCheckSide: cardSibling.priorityCheckSide,
+            }),
           }
 
     const data = {
@@ -607,7 +614,6 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       // Server-derived, and the only number the purchase handler prices
       // from.
       textCount: recipientCount,
-      ...link,
       ...cardLink,
     } satisfies Prisma.OutreachUncheckedCreateInput
     const followUp =
@@ -617,7 +623,9 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             organization,
             filter,
             input,
-            link,
+            cardLink.priorityId === undefined
+              ? link
+              : { ...link, priorityId: cardLink.priorityId },
             recipientCount,
           )
     // The follow-up goes out on a copy of the list's criteria holding a

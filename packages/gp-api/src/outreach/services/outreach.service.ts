@@ -377,6 +377,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: draft.id, status: OutreachStatus.draft },
       data: {
         status: OutreachStatus.pending_payment,
+        // A card's draft keeps the card when its key moves to another send.
+        ...(draft.proposalKey !== null && {
+          cardProposalKey: draft.proposalKey,
+        }),
         phoneListId: createOutreachDto.phoneListId,
         // The audience the resume was priced and scheduled against; left
         // untouched when the client sends none.
@@ -622,6 +626,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         outreachType: true,
         sourceDraftOutreachId: true,
         cardProposalKey: true,
+        proposalKey: true,
         p2pSms: { select: { peerlyPhoneListId: true } },
       },
     })
@@ -644,7 +649,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       chargeRef,
       {
         sourceDraftOutreachId: sourceDraftId,
-        cardProposalKey: draft?.cardProposalKey ?? null,
+        // A card's draft converted in place holds the key itself.
+        cardProposalKey: draft?.cardProposalKey ?? draft?.proposalKey ?? null,
       },
     )
     // A redelivery of a draft the duplicate guard already refused: nothing is

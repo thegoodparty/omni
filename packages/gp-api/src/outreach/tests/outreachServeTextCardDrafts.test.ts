@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
 import { addBusinessDays, format } from 'date-fns'
 import FormData from 'form-data'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parsePriorityStatus, type Person } from '@goodparty_org/contracts'
 import { PriorityFlowOutreachService } from '@/chats/general/priority-flow/services/priorityFlowOutreach.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
@@ -312,6 +312,76 @@ describe("a Serve card's text draft", () => {
       headers(),
     )
     expect(card.data.id).toBe(stale.data.outreachId)
+  })
+
+  it('sends a stale tab in two rounds with the card it inherits', async () => {
+    vi.spyOn(service.app.get(ContactsService), 'countWithin').mockResolvedValue(
+      30,
+    )
+    const draft = await saveDraft()
+    await sendKeyed()
+
+    const stale = await service.client.post(
+      '/v1/outreach/serve/sms',
+      {
+        name: 'Flood block renters',
+        message: MESSAGE,
+        imageUrl: 'https://assets.test/send.png',
+        scheduledLocalDate: format(
+          addBusinessDays(new Date(), 5),
+          'yyyy-MM-dd',
+        ),
+        voterFileFilterId: filterId,
+        sourceDraftOutreachId: draft.data.id,
+        roundTwoSize: 25,
+      },
+      headers(),
+    )
+
+    expect(stale.status).toBe(HttpStatus.CREATED)
+  })
+
+  describe('two sends of one card paid at once', () => {
+    // The trigger holds each claim's write open, so the second payment
+    // reaches its sibling check while the first is uncommitted. Without the
+    // per-card lock both read no booked sibling and both go out.
+    beforeEach(async () => {
+      await service.prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION test_slow_outreach_claim() RETURNS trigger AS $$
+        BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END;
+        $$ LANGUAGE plpgsql
+      `)
+      await service.prisma.$executeRawUnsafe(`
+        CREATE TRIGGER test_slow_outreach_claim
+        BEFORE UPDATE OF status ON outreach
+        FOR EACH ROW EXECUTE FUNCTION test_slow_outreach_claim()
+      `)
+    })
+    afterEach(async () => {
+      await service.prisma.$executeRawUnsafe(
+        'DROP TRIGGER IF EXISTS test_slow_outreach_claim ON outreach',
+      )
+    })
+
+    it('sends one and cancels the other', async () => {
+      const draft = await saveDraft()
+      const keyed = await sendKeyed()
+      const stale = await send(draft.data.id)
+      const ids = [keyed.data.outreachId, stale.data.outreachId]
+
+      const results = await Promise.allSettled(ids.map((id) => pay(id)))
+
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+      const rows = await service.prisma.outreach.findMany({
+        where: { id: { in: ids } },
+      })
+      const sent = rows.filter((r) => r.status === OutreachStatus.pending)
+      expect(sent).toHaveLength(1)
+      expect(
+        rows.find((r) => r.status === OutreachStatus.canceled),
+      ).toMatchObject({ canceledBy: 'source_draft_already_sent' })
+      expect(sent[0]?.proposalKey).toBe(PROPOSAL_KEY)
+    })
   })
 
   it('lists the card drafts for the assistants, by priority', async () => {
