@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common'
 import {
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findCivicPanelJoinLine,
@@ -513,6 +517,31 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             },
             select: { id: true },
           })
+    // A second tab still naming a draft that another send has already paid
+    // for (and deleted) would otherwise go out as a plain, unlinked text.
+    if (input.sourceDraftOutreachId !== undefined && !sourceDraft) {
+      const spent = await this.model.findFirst({
+        where: {
+          organizationSlug,
+          campaignId: null,
+          sourceDraftOutreachId: input.sourceDraftOutreachId,
+          status: {
+            notIn: [
+              OutreachStatus.pending_payment,
+              OutreachStatus.canceled,
+              OutreachStatus.denied,
+              OutreachStatus.failed,
+            ],
+          },
+        },
+        select: { id: true },
+      })
+      if (spent) {
+        throw new ConflictException(
+          'A send built from this draft already went out',
+        )
+      }
+    }
 
     const data = {
       // Serve scope: org only, never a campaign. The Outreach CHECK

@@ -6,6 +6,7 @@ import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { useTestService } from '@/test-service'
 import { OutreachService } from '../services/outreach.service'
+import { OutreachDraftService } from '../services/outreachDraft.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { GooglePlacesService } from '@/vendors/google/services/google-places.service'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
@@ -93,13 +94,14 @@ describe('a Win text carrying a proposal key', () => {
       proposalKey?: string
       draftOutreachId?: number
       sourceDraftOutreachId?: number
+      script?: string
     } = {},
   ) => {
     const form = new FormData()
     form.append('campaignId', String(campaign.id))
     form.append('outreachType', OutreachType.p2p)
     form.append('status', OutreachStatus.pending)
-    form.append('script', SCRIPT)
+    form.append('script', overrides.script ?? SCRIPT)
     form.append('phoneListId', '3180213')
     form.append('date', new Date(Date.now() + 7 * 86400_000).toISOString())
     form.append('draft', 'true')
@@ -211,6 +213,78 @@ describe('a Win text carrying a proposal key', () => {
     const found = await probe()
     expect(found.status).toBe(HttpStatus.OK)
     expect((found.data as { id: number }).id).toBe(sendId)
+  })
+
+  describe('two sends from one card draft', () => {
+    const saveCardDraft = () =>
+      service.prisma.outreach.create({
+        data: {
+          campaignId: campaign.id,
+          organizationSlug: orgSlug,
+          outreachType: OutreachType.p2p,
+          status: OutreachStatus.draft,
+          proposalKey: PROPOSAL_KEY,
+        },
+      })
+    const finalize = (id: number) =>
+      service.app.get(OutreachService).finalizeOutreachPurchase(id, campaign.id)
+
+    beforeEach(() => {
+      vi.spyOn(
+        service.app.get(S3Service),
+        'getFileBytesWithContentType',
+      ).mockResolvedValue({
+        bytes: Buffer.from('fake-image-bytes'),
+        contentType: 'image/png',
+      })
+    })
+
+    it('refuses the second one paid, even with its words edited', async () => {
+      const saved = await saveCardDraft()
+      const first = await submitDraft({ sourceDraftOutreachId: saved.id })
+      const second = await submitDraft({
+        sourceDraftOutreachId: saved.id,
+        script: `${SCRIPT} Edited in the other tab.`,
+      })
+      const secondId = (second.data as { id: number }).id
+
+      await finalize((first.data as { id: number }).id)
+      expect(await finalize(secondId)).toBe('duplicate_refused')
+
+      expect(
+        await service.prisma.outreach.findUniqueOrThrow({
+          where: { id: secondId },
+        }),
+      ).toMatchObject({ status: OutreachStatus.canceled, projectId: null })
+    })
+
+    it('refuses a send from a tab still naming the draft once it went out', async () => {
+      const saved = await saveCardDraft()
+      const first = await submitDraft({ sourceDraftOutreachId: saved.id })
+      await finalize((first.data as { id: number }).id)
+
+      const stale = await submitDraft({ sourceDraftOutreachId: saved.id })
+
+      expect(stale.status).toBe(HttpStatus.CONFLICT)
+    })
+
+    it('finishes the key hand-off on a redelivery after it failed', async () => {
+      const saved = await saveCardDraft()
+      const send = await submitDraft({ sourceDraftOutreachId: saved.id })
+      const sendId = (send.data as { id: number }).id
+      vi.spyOn(
+        service.app.get(OutreachDraftService),
+        'takeProposalKeyFromSourceDraft',
+      ).mockRejectedValueOnce(new Error('connection reset'))
+
+      await expect(finalize(sendId)).rejects.toThrow('connection reset')
+      await finalize(sendId)
+
+      expect(
+        await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+      ).toBeNull()
+      expect((await probe()).data).toMatchObject({ id: sendId })
+    })
   })
 
   it('reads a build-mode draft under the key as not sent', async () => {

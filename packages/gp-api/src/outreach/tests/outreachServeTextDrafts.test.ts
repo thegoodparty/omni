@@ -331,6 +331,16 @@ describe('Serve text drafts', () => {
     ).toMatchObject({ status: OutreachStatus.pending })
   })
 
+  it('refuses a send from a tab still naming the draft once it went out', async () => {
+    const draft = await postDraft(textForm())
+    const first = await createSend({ sourceDraftOutreachId: draft.data.id })
+    await pay(first.data.outreachId)
+
+    const stale = await createSend({ sourceDraftOutreachId: draft.data.id })
+
+    expect(stale.status).toBe(HttpStatus.CONFLICT)
+  })
+
   it('deletes the draft on a redelivered payment too', async () => {
     const draft = await postDraft(textForm())
     const send = await createSend({ sourceDraftOutreachId: draft.data.id })

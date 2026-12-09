@@ -80,6 +80,14 @@ export type OutreachScope =
   | { campaignId: number }
   | { organizationSlug: string; campaignId: null }
 
+// A send in any other status was paid for and booked.
+const UNBOOKED_STATUSES: OutreachStatus[] = [
+  OutreachStatus.pending_payment,
+  OutreachStatus.canceled,
+  OutreachStatus.denied,
+  OutreachStatus.failed,
+]
+
 const paymentFailedEmailBody = (user: User, sendDate: Date | null) => {
   const greeting = user.firstName ? `Hi ${user.firstName},` : 'Hi,'
   const when = sendDate
@@ -507,6 +515,27 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
               },
               select: { id: true },
             })
+      // A second tab still naming a draft that another send has already
+      // booked (and deleted) would otherwise go out as a plain, unlinked
+      // send that no duplicate guard sees.
+      if (
+        createOutreachDto.sourceDraftOutreachId !== undefined &&
+        !sourceDraft
+      ) {
+        const spent = await this.model.findFirst({
+          where: {
+            campaignId: campaign.id,
+            sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
+            status: { notIn: UNBOOKED_STATUSES },
+          },
+          select: { id: true },
+        })
+        if (spent) {
+          throw new ConflictException(
+            'A send built from this draft already went out',
+          )
+        }
+      }
 
       return await this.createP2pDraft(
         campaign,
@@ -571,6 +600,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       select: {
         phoneListId: true,
         outreachType: true,
+        sourceDraftOutreachId: true,
         p2pSms: { select: { peerlyPhoneListId: true } },
       },
     })
@@ -586,15 +616,28 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       return 'deferred'
     }
 
+    const sourceDraftId = draft?.sourceDraftOutreachId ?? null
     const claimed = await this.claimDraftForFinalize(
       outreachId,
       campaignId,
       chargeRef,
+      sourceDraftId,
     )
     // A redelivery of a draft the duplicate guard already refused: nothing is
     // left to record or redeem, the same outcome the first delivery returned.
     if (claimed === 'canceled') return 'duplicate_refused'
-    if (!claimed) return 'deferred'
+    if (!claimed) {
+      // The send is booked. A failure after booking left the card's hand-off
+      // undone, and only a redelivery reaches here to finish it.
+      if (sourceDraftId !== null) {
+        await this.drafts.takeProposalKeyFromSourceDraft(
+          outreachId,
+          sourceDraftId,
+        )
+        await this.drafts.deleteSourceDraft(campaignId, sourceDraftId)
+      }
+      return 'deferred'
+    }
 
     let outreach
     let duplicateOfId
@@ -606,7 +649,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
           campaign: { include: { user: true } },
         },
       })
-      duplicateOfId = await this.findLiveDuplicateId(outreach)
+      duplicateOfId =
+        claimed.bookedSiblingId ?? (await this.findLiveDuplicateId(outreach))
     } catch (err) {
       // Hand the claim back: the stranded-draft sweep skips `pending`, and a
       // redelivery would only wait out the poll and throw.
@@ -889,20 +933,45 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   private async claimDraftForFinalize(
     outreachId: number,
     campaignId: number,
-    chargeRef?: string,
-  ): Promise<boolean | 'canceled'> {
+    chargeRef: string | undefined,
+    sourceDraftId: number | null,
+  ): Promise<{ bookedSiblingId: number | null } | false | 'canceled'> {
+    const where = {
+      id: outreachId,
+      campaignId,
+      status: OutreachStatus.pending_payment,
+    }
+    const data = { status: OutreachStatus.pending }
+    // Two sends built from one saved draft can both be paid (a second tab,
+    // a card reopened on its draft). Their claims are serialized per draft,
+    // and a send claimed after a sibling is refused as a duplicate.
+    const claim = () =>
+      sourceDraftId === null
+        ? this.model
+            .updateMany({ where, data })
+            .then(({ count }) => ({ count, bookedSiblingId: null }))
+        : this.client.$transaction(async (tx) => {
+            const lockKey = `source_draft:${sourceDraftId}`
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+            const sibling = await tx.outreach.findFirst({
+              where: {
+                campaignId,
+                sourceDraftOutreachId: sourceDraftId,
+                id: { not: outreachId },
+                status: { notIn: UNBOOKED_STATUSES },
+              },
+              select: { id: true },
+            })
+            const { count } = await tx.outreach.updateMany({ where, data })
+            return { count, bookedSiblingId: sibling?.id ?? null }
+          })
     // One takeover only. A second lost claim means something else is racing
     // us, and a redelivery is a better place to resolve that than a loop.
     for (let takeovers = 0; ; takeovers++) {
-      const claimed = await this.model.updateMany({
-        where: {
-          id: outreachId,
-          campaignId,
-          status: OutreachStatus.pending_payment,
-        },
-        data: { status: OutreachStatus.pending },
-      })
-      if (claimed.count > 0) return true
+      const claimed = await claim()
+      if (claimed.count > 0) {
+        return { bookedSiblingId: claimed.bookedSiblingId }
+      }
 
       const observed = await this.awaitConcurrentFinalize(
         outreachId,
