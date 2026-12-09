@@ -298,6 +298,8 @@ export class OutreachSmsReviewService extends createPrismaBase(
         { errorName: err instanceof Error ? err.name : 'unknown', mode },
         'SMS review model call failed; marking AI rules unsure',
       )
+      // A saved unsure row would stop the job's retries for this text.
+      if (mode === 'job') throw err
       return { findings: unsureForAiRules() }
     } finally {
       clearTimeout(timer)

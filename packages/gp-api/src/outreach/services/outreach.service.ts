@@ -17,10 +17,12 @@ import {
   Outreach,
   OutreachStatus,
   OutreachType,
+  OutreachReviewTrigger,
   Prisma,
   RobocallSettleState,
   User,
 } from '../../generated/prisma'
+import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import { AreaCodeFromZipService } from 'src/ai/util/areaCodeFromZip.util'
 import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
@@ -134,6 +136,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly features: FeaturesService,
     private readonly credits: OutreachCreditsService,
     private readonly drafts: OutreachDraftService,
+    private readonly smsReviewJob: OutreachSmsReviewJobService,
   ) {
     super()
   }
@@ -679,6 +682,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: outreachId },
       data: { projectId: jobId },
     })
+    await this.smsReviewJob.enqueue(outreachId, OutreachReviewTrigger.finalize)
 
     if (outreach.sourceDraftOutreachId !== null) {
       await this.drafts.deleteSourceDraft(

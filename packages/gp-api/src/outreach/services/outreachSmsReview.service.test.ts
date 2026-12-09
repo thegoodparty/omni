@@ -210,6 +210,12 @@ describe('OutreachSmsReviewService.review', () => {
     expect(result.verdict).toBe('unsure')
   })
 
+  it('rethrows a model failure in job mode so the job can retry', async () => {
+    jsonCompletion.mockRejectedValue(new Error('bedrock 503'))
+
+    await expect(review(CLEAN_MESSAGE, 'job')).rejects.toThrow('bedrock 503')
+  })
+
   it('gives the job a longer budget than compose', async () => {
     const delays = shrinkComposeTimeout()
     jsonCompletion.mockImplementation(

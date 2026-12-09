@@ -37,6 +37,7 @@ import {
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { EASTERN_TIMEZONE } from 'src/shared/util/date.util'
 import {
+  OutreachReviewTrigger,
   OutreachStatus,
   OutreachType,
   P2pSmsSettleState,
@@ -60,6 +61,8 @@ import {
 } from 'src/vendors/peerly/utils/sendWindowStart.util'
 import { resolveSendWindowTimeZone } from 'src/shared/util/sendWindowTimeZone.util'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
+import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
+import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { CrmCampaignsService } from 'src/campaigns/services/crmCampaigns.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
@@ -92,18 +95,6 @@ const DATE_FMT = 'yyyy-MM-dd'
 // team's chosen cutoff predates the console and was resolved (or
 // abandoned) through the old manual process.
 const SMS_ADMIN_QUEUE_CUTOFF = new Date('2026-06-02T00:00:00Z')
-
-// The hourly completion sweep (outreachCompletion.service.ts) ratchets a
-// row pending -> in_progress at UTC midnight of its Peerly start_date
-// whether or not CAS ever approved it, so on the send day an unapproved
-// request reads `in_progress` with a still-unbooked vendor job. The
-// console keys on approval state, not lifecycle status: both statuses are
-// reviewable (Marshall Travis, 2026-09-14, dropped out of the queue ~20h
-// before its send and had to be booked in Peerly by hand).
-const REVIEWABLE_STATUSES: OutreachStatus[] = [
-  OutreachStatus.pending,
-  OutreachStatus.in_progress,
-]
 
 // The Sent tab is an after-the-fact record (CAS request, 2026-09-30), not
 // an archive: every queue row costs a registration and HubSpot owner read,
@@ -229,6 +220,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     private readonly outreachService: OutreachService,
     private readonly p2pSmsCancel: OutreachP2pSmsCancelService,
     private readonly notifications: OutreachNotificationService,
+    private readonly smsReviewJob: OutreachSmsReviewJobService,
   ) {
     super()
   }
@@ -928,6 +920,12 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       )
       throw new ConflictException('This campaign is no longer editable')
     }
+    if (!row.approvedAt) {
+      await this.smsReviewJob.enqueue(
+        outreachId,
+        OutreachReviewTrigger.staff_edit,
+      )
+    }
 
     const updated = await this.model.findFirstOrThrow({
       where: { id: outreachId },
@@ -1050,6 +1048,11 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         'This text changed while you were editing it, refresh and try again',
       )
     }
+
+    await this.smsReviewJob.enqueue(
+      outreachId,
+      OutreachReviewTrigger.candidate_edit,
+    )
 
     try {
       const notifRow = await this.model.findFirst({
