@@ -25,7 +25,11 @@ import {
 import { emailEventsBucketName } from './components/email-events'
 import { createEmailOutreach } from './components/email-outreach'
 import { createElectionDb } from './components/election-db'
-import { createDataPlatformJobs } from './components/data-platform-jobs'
+import {
+  createDataPlatformJobsCluster,
+  createDataPlatformJobsSecurityGroup,
+  dataPlatformJobsElectionDbIngress,
+} from './components/data-platform-jobs'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
@@ -279,6 +283,13 @@ export = async () => {
       })
     : undefined
 
+  // gp-data-platform's in-VPC jobs. Created ahead of the RDS security group,
+  // whose inline ingress names it; see components/data-platform-jobs.ts.
+  const dataPlatformJobsSecurityGroup =
+    environment !== 'preview'
+      ? createDataPlatformJobsSecurityGroup(environment, vpcId)
+      : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -332,6 +343,10 @@ export = async () => {
                 },
               ]
             : []),
+          ...dataPlatformJobsElectionDbIngress(
+            environment,
+            dataPlatformJobsSecurityGroup?.id,
+          ),
           ...(databricksReplicationNlbSecurityGroup
             ? [
                 {
@@ -523,10 +538,9 @@ export = async () => {
   // Previews read the shared dev election cluster and must not own it.
   // The data-platform jobs cluster sits beside it because its only door is
   // into that database.
-  let dataPlatformJobs: ReturnType<typeof createDataPlatformJobs> | undefined
   if (environment !== 'preview') {
     createElectionDb(environment)
-    dataPlatformJobs = createDataPlatformJobs(environment, vpcId)
+    createDataPlatformJobsCluster(environment)
   }
 
   // The dev stack owns the always-on shared preview Aurora cluster. Every PR
@@ -1205,6 +1219,6 @@ jwIDAQAB
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
     databricksReplicationHost: databricksReplication?.nlb.dnsName,
-    dataPlatformJobsSecurityGroupId: dataPlatformJobs?.securityGroup.id,
+    dataPlatformJobsSecurityGroupId: dataPlatformJobsSecurityGroup?.id,
   }
 }
