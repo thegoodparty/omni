@@ -1310,9 +1310,13 @@ if (!shared && stepsExport && ts.isArrayLiteralExpression(stepsExport)) {
     if (k && screens && !screens.includes(k.text))
       fail(k, `steps: "${k.text}" names no screen`)
 }
-const statesExport = exported('states')
-if (!shared && statesExport && ts.isObjectLiteralExpression(statesExport))
-  for (const p of statesExport.properties) {
+for (const [name, kind] of [
+  ['states', 'state'],
+  ['affected', 'affected screen'],
+]) {
+  const ex = exported(name)
+  if (shared || !ex || !ts.isObjectLiteralExpression(ex)) continue
+  for (const p of ex.properties) {
     const o = ts.isPropertyAssignment(p) ? unwrap(p.initializer) : null
     if (!o || !ts.isObjectLiteralExpression(o)) continue
     const of = o.properties.find(
@@ -1320,13 +1324,17 @@ if (!shared && statesExport && ts.isObjectLiteralExpression(statesExport))
     )
     if (!of) continue
     if (!ts.isStringLiteralLike(of.initializer))
-      fail(of, `state ${propName(p)}: write of as the screen key it belongs to`)
+      fail(
+        of,
+        `${kind} ${propName(p)}: write of as the screen key it belongs to`,
+      )
     else if (screens && !screens.includes(of.initializer.text))
       fail(
         of,
-        `state ${propName(p)}: of "${of.initializer.text}" names no screen (screens has ${screens.join(', ')})`,
+        `${kind} ${propName(p)}: of "${of.initializer.text}" names no screen (screens has ${screens.join(', ')})`,
       )
   }
+}
 const affected = keysOf('affected')
 if (!shared && (states === null || !states.length))
   problems.push({

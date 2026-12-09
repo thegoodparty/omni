@@ -198,6 +198,7 @@ copying them.
    Decisions needed: one line each in `#brief-not-solved`, under "Not
    drawn". Decisions needed holds only real open questions, the ones the
    design can't settle without a person.
+
 6. **Build the page.** Copy `assets/page-template.html` to
    `<work>/page/src.html` and fill in the three options' text, and copy
    `assets/flow-template.tsx` to `<work>/flow/option-a.tsx` (b, c) and draw

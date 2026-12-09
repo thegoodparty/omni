@@ -1,8 +1,8 @@
 // Lay out a Claude Design canvas from the canvas shoot.mjs wrote, on request only
 // (options-workflow.md, "Claude Design canvas (on request)"): Summary and Questions
-// on the left, then per option its steps at desktop across the top with the phone
-// under each, the states a click can't reach, and the screens elsewhere in the
-// product the change touches.
+// on the left, then per option one section per step in the order the user lives
+// it: the step's screen, its states and the screens elsewhere it changes, each at
+// desktop with the phone under it.
 //
 // Usage: node design-canvas.mjs <work-dir> [--urls <uploads.json>] [--prototype <url>]
 // Reads <work>/screens/canvas-frames.json and the images in <work>/screens/canvas/.
@@ -276,41 +276,11 @@ let y = 0
 for (const o of data.options) {
   const x = o.oid.slice(-1)
   const named = (t) => (data.options.length > 1 ? `${o.name}: ${t}` : t)
-  if (y) y += 420
-  title(`${x}-flow`, named('the flow'), X0, y, width(o.steps))
-  y = row(o.steps, y)
-  if (o.others?.length) {
-    y += 420
-    title(
-      `${x}-others`,
-      named('other screens in the flow'),
-      X0,
-      y,
-      width(o.others),
-    )
-    y = row(o.others, y)
-  }
-  if (o.states.length) {
-    y += 420
-    title(
-      `${x}-states`,
-      named('states a click can’t reach'),
-      X0,
-      y,
-      width(o.states),
-    )
-    y = row(o.states, y)
-  }
-  if (o.affected.length) {
-    y += 420
-    title(
-      `${x}-affected`,
-      named('also affected in the product'),
-      X0,
-      y,
-      width(o.affected),
-    )
-    y = row(o.affected, y)
+  // One section per step, in the order the user lives it (shoot.mjs).
+  for (const [i, m] of o.moments.entries()) {
+    if (y) y += 420
+    title(`${x}-m${i + 1}`, named(m.title), X0, y, width(m.frames))
+    y = row(m.frames, y)
   }
 }
 

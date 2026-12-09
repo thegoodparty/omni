@@ -29,7 +29,9 @@ imports the real components from `packages/styleguide`
   these, and `check.py` fails when they differ.
 - `affected` (optional): screens elsewhere in the product the change touches
   (a list that shows the new field, a menu that gains an item), each
-  `{ label, where, screen }`, where `where` is how a person gets there.
+  `{ label, where, screen }`, where `where` is how a person gets there, plus
+  `of` naming the step after which the user sees it, so the canvas shows it
+  in that moment.
   `shoot.mjs` screenshots each at 375 and 1280; `?affected=<key>` opens one.
 - `products` (optional): `['serve', 'win']` when the ticket names both ("Win
   and Serve").
@@ -454,8 +456,10 @@ text in What changes from today ("Every option must have").
   read the task (`#brief`) follows. The page tells the story in the order the
   user lives it: sections follow the experience from where it starts to
   where it ends, one numbered section per moment, across every person it
-  reaches (the official, then residents, then what comes back). Each section
-  shows its happy path first, with its states folded under it. Anything the
+  reaches (the user, then the people they reach, then what comes back). Each
+  section shows its happy path first, with its states folded under it: give
+  every state and affected screen `of`, and the Other states appendix and the
+  canvas both group by it. Anything the
   user only sees later goes later on the page, even when it is built first.
   The canvas follows the same order. No ways-in boards, no flow diagrams, no
   questions page. How we read the task is short, one or two

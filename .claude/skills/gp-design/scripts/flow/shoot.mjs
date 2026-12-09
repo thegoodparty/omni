@@ -891,9 +891,10 @@ await pool([
   }
 }
 // canvas.html, the hand-back's second link: every screen on one page, no clicking.
-// Summary and Questions first, then per option its steps in order as a row at
-// 1280 over the same steps at 375, the states a click can't reach, and the
-// screens elsewhere in the product the change touches. A frame holds only the
+// Summary and Questions first, then per option one section per step in the
+// order the user lives it: the step's screen, then its states and the screens
+// elsewhere it changes, each at 1280 over 375; what has no step comes last
+// (wireframe-build.md, the page tells the story). A frame holds only the
 // screen at full height; its title sits above it. Each frame has its own id, so
 // a Vercel comment pinned to it names the screen. No inner scroll, links or
 // script: the page is as wide as its longest row and scrolls as a whole.
@@ -996,6 +997,12 @@ if (!only) {
       const phone = await jpeg(full(`${base}-phone`))
       return desktop && phone ? { desktop, phone } : null
     }
+    // Which step a state or an affected screen belongs to: its of, else after
+    // the last step.
+    const at = (s) => {
+      const i = meta.steps.findIndex((t) => t.key === s.of)
+      return i < 0 ? meta.steps.length : i
+    }
     const steps = []
     for (const [i, s] of meta.steps.entries()) {
       const p = await pair('screen', s.key)
@@ -1003,6 +1010,7 @@ if (!only) {
         steps.push({
           id: uniq(`${x}-${slug(s.key)}`),
           title: `${i + 1}. ${s.label}`,
+          step: i,
           ...p,
         })
       else found.push(`canvas: no screenshot of ${oid} step ${s.key}`)
@@ -1013,25 +1021,22 @@ if (!only) {
     const onPath = new Set(meta.steps.map((s) => s.key))
     for (const key of (meta.screens ?? []).filter((k) => !onPath.has(k))) {
       const p = await pair('screen', key)
-      if (p) others.push({ id: uniq(`${x}-${slug(key)}`), title: key, ...p })
-    }
-    // States follow the story: those on step 1 first, then step 2, and
-    // states on no step last.
-    const at = (s) => {
-      const i = meta.steps.findIndex((t) => t.key === s.of)
-      return i < 0 ? meta.steps.length : i
+      if (p)
+        others.push({
+          id: uniq(`${x}-${slug(key)}`),
+          title: key,
+          step: meta.steps.length,
+          ...p,
+        })
     }
     const states = []
-    for (const s of [...meta.states].sort((a, b) => at(a) - at(b))) {
+    for (const s of meta.states) {
       const p = await pair('state', s.key)
       if (p)
         states.push({
           id: uniq(`${x}-state-${slug(s.key)}`),
           title: s.of ? `${s.label} (on ${label(s.of)})` : s.label,
           step: at(s),
-          stepTitle: meta.steps[at(s)]
-            ? `${at(s) + 1}. ${meta.steps[at(s)].label}`
-            : null,
           ...p,
         })
     }
@@ -1042,10 +1047,31 @@ if (!only) {
         affected.push({
           id: uniq(`${x}-affected-${slug(s.key)}`),
           title: `${s.label} (${s.where})`,
+          step: at(s),
           ...p,
         })
     }
-    options.push({ oid, name, sentence, steps, others, states, affected })
+    // The canvas tells the story in the order the user lives it: one section
+    // per step, its screen first, then its states and the screens elsewhere
+    // it changes. What belongs to no step comes last.
+    const moments = [...meta.steps, null]
+      .map((s, i) => ({
+        title: s ? `${i + 1}. ${s.label}` : 'Not on a step',
+        frames: [...steps, ...states, ...others, ...affected].filter(
+          (f) => f.step === i,
+        ),
+      }))
+      .filter((m) => m.frames.length)
+    options.push({
+      oid,
+      name,
+      sentence,
+      steps,
+      others,
+      states,
+      affected,
+      moments,
+    })
   }
   await conv.close()
   writeFileSync(
@@ -1056,8 +1082,8 @@ if (!only) {
     const shot = item[view]
     return `<div class="cell"><p class="t">${esc(item.title)}, ${view}</p><div class="frame ${view}" id="${view}-${item.id}"><img src="${esc(shot.file.split('/').map(encodeURIComponent).join('/'))}" width="${shot.w}" height="${shot.h}" alt="${esc(item.title)}, ${view}"></div></div>`
   }
-  // Steps stay on one row, in flow order; states and affected screens wrap every
-  // eight, so thirty states don't make a page 40,000px wide.
+  // A section's frames wrap every eight, so thirty states don't make a page
+  // 40,000px wide.
   const rows = (items, per = items.length) => {
     const out = []
     for (let i = 0; i < items.length; i += per) {
@@ -1082,25 +1108,9 @@ if (!only) {
   ]
   const sections = options.map(
     (o) =>
-      `<section id="${o.oid}"><h2 class="option">${esc(o.name)}</h2>${o.sentence ? `<p class="note">${esc(o.sentence)}</p>` : ''}${
-        o.steps.length
-          ? `<h3>The flow: desktop, then phone</h3>${rows(o.steps)}`
-          : ''
-      }${o.others.length ? `<h3>Other screens in the flow</h3>${rows(o.others, 8)}` : ''}${[
-        ...new Set(o.states.map((s) => s.step)),
-      ]
-        .map((n) => {
-          const group = o.states.filter((s) => s.step === n)
-          const head = group[0].stepTitle
-            ? `States on ${group[0].stepTitle}`
-            : "Other states a click can't reach"
-          return `<h3>${esc(head)}</h3>${rows(group, 8)}`
-        })
-        .join('')}${
-        o.affected.length
-          ? `<h3>Also affected in the product</h3>${rows(o.affected, 8)}`
-          : ''
-      }</section>`,
+      `<section id="${o.oid}"><h2 class="option">${esc(o.name)}</h2>${o.sentence ? `<p class="note">${esc(o.sentence)}</p>` : ''}${o.moments
+        .map((m) => `<h3>${esc(m.title)}</h3>${rows(m.frames, 8)}`)
+        .join('')}</section>`,
   )
   writeFileSync(
     path.join(out, 'canvas.html'),
@@ -1112,7 +1122,7 @@ h2.option{font-size:28px;margin:0 0 4px}.note{margin:0;color:#52525b;max-width:8
 h3{font-size:18px;margin:56px 0 0}
 .rows{display:grid;gap:56px 80px;align-items:start;margin-top:8px}.rows+.rows{margin-top:80px}
 .t{margin:0 0 8px;font-size:13px;font-weight:600;color:#3f3f46}
-.frame{background:#fff;overflow:hidden}.frame img{display:block}
+.frame{background:#fff;overflow:hidden;width:max-content}.frame img{display:block}
 .frame.phone{border-radius:28px;outline:1px solid #d4d4d8;outline-offset:-1px}
 .frame.text{width:640px;box-sizing:border-box;padding:24px;border-radius:12px}
 .text h1{font-size:22px;margin:0 0 16px}.text h2{font-size:18px;margin:0 0 12px}

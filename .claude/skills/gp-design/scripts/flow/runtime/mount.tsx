@@ -243,14 +243,30 @@ const Option = ({
         : null}
       {nodes.states
         ? createPortal(
-            Object.entries(flow.states ?? {}).map(([id, s]) => (
-              <figure key={id} id={`${x}-state-${id}`}>
-                <figcaption>{s.label}</figcaption>
-                <Frame className="gp-frame gp-frame--phone">
-                  <StateScreen flow={flow} id={id} />
-                </Frame>
-              </figure>
-            )),
+            // In story order: the states of step 1 first, each captioned with
+            // its step; states on no step last.
+            Object.entries(flow.states ?? {})
+              .map(([id, s]) => ({
+                id,
+                s,
+                at: stepOrder(flow).indexOf(s.of ?? ''),
+              }))
+              .sort(
+                (a, b) =>
+                  (a.at < 0 ? Infinity : a.at) - (b.at < 0 ? Infinity : b.at),
+              )
+              .map(({ id, s, at }) => (
+                <figure key={id} id={`${x}-state-${id}`}>
+                  <figcaption>
+                    {at < 0
+                      ? s.label
+                      : `${at + 1}. ${flow.steps?.find((t) => t.key === s.of)?.label ?? s.of}: ${s.label}`}
+                  </figcaption>
+                  <Frame className="gp-frame gp-frame--phone">
+                    <StateScreen flow={flow} id={id} />
+                  </Frame>
+                </figure>
+              )),
             nodes.states,
           )
         : null}
@@ -300,7 +316,7 @@ export const mount = (flows: Record<string, FlowModule>) => {
     Object.fromEntries(
       Object.entries(flows).map(([oid, f]) => [oid, f.paths ?? {}]),
     )
-  // shoot.mjs lays out the canvas from these: steps in order, then states and affected screens.
+  // shoot.mjs lays out the canvas from these: one section per step, with the states and affected screens whose of names it.
   ;(window as unknown as { gpCanvas: Record<string, unknown> }).gpCanvas =
     Object.fromEntries(
       Object.entries(flows).map(([oid, f]) => [
@@ -320,6 +336,7 @@ export const mount = (flows: Record<string, FlowModule>) => {
             key,
             label: s.label,
             where: s.where,
+            of: s.of ?? null,
           })),
         },
       ]),

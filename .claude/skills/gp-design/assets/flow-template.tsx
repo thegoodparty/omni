@@ -133,11 +133,13 @@ export const states: States = {
 
 // Screens elsewhere in the product this change touches (a list that shows the new
 // field, a menu that gains an item): label, where it lives, and the screen as it
-// will look. shoot.mjs screenshots each at 375 and 1280.
+// will look, and of, the step after which the user sees it. shoot.mjs screenshots
+// each at 375 and 1280.
 export const affected: Affected = {
   elsewhere: {
     label: 'Affected screen label',
     where: 'Menu item > Page',
+    of: '1',
     screen: () => <div className="p-6">Affected screen</div>,
   },
 }

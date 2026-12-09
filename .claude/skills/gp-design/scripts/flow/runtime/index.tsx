@@ -42,7 +42,7 @@ export type States = Record<
 >
 export type Affected = Record<
   string,
-  { label: string; where: string; screen: Screen }
+  { label: string; where: string; screen: Screen; of?: string }
 >
 export type FlowModule = {
   screens: Screens
