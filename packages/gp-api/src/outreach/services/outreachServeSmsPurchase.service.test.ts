@@ -431,12 +431,15 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     })
 
     it('deletes the saved poll it was finished from', async () => {
-      prisma.outreach.findFirst.mockResolvedValue({
-        ...pollRow,
-        sourceDraftOutreachId: 55,
-      })
+      prisma.outreach.findFirst
+        .mockResolvedValueOnce({ ...pollRow, sourceDraftOutreachId: 55 })
+        .mockResolvedValueOnce(null)
       prisma.outreach.updateMany.mockResolvedValue({ count: 1 })
       prisma.outreach.findUnique.mockResolvedValue(pollRecord)
+      const tx = { ...prisma, $executeRaw: vi.fn() }
+      Object.assign(prisma, {
+        $transaction: (run: (client: typeof tx) => Promise<object>) => run(tx),
+      })
 
       await service.executePostPurchase(SESSION_ID, stripeMetadata)
 

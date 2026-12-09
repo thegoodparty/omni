@@ -233,14 +233,24 @@ export class OutreachServeSmsPurchaseHandlerService
           claimData,
           sessionId,
         )
-      : row.roundTwo?.status === OutreachStatus.pending_payment
-        ? await this.claimWithFollowUp(
+      : row.sourceDraftOutreachId
+        ? await this.claimFromSourceDraft(
+            outreachId,
+            organizationSlug,
+            row.sourceDraftOutreachId,
             claimWhere,
             claimData,
             row.roundTwo,
             sessionId,
           )
-        : await this.model.updateMany({ where: claimWhere, data: claimData })
+        : row.roundTwo?.status === OutreachStatus.pending_payment
+          ? await this.claimWithFollowUp(
+              claimWhere,
+              claimData,
+              row.roundTwo,
+              sessionId,
+            )
+          : await this.model.updateMany({ where: claimWhere, data: claimData })
 
     const isPoll = row.outreachType === OutreachType.poll
 
@@ -712,6 +722,92 @@ export class OutreachServeSmsPurchaseHandlerService
     )
   }
 
+  // Two sends built from one saved draft can both pass checkout when they
+  // are paid at once (checkout's sibling check runs before either is
+  // claimed). The claim is serialized per draft, and only the first goes
+  // out: the other is canceled unsent and refunded, as a report back is.
+  private async claimFromSourceDraft(
+    outreachId: number,
+    organizationSlug: string,
+    sourceDraftOutreachId: number,
+    where: Prisma.OutreachWhereInput,
+    data: Prisma.OutreachUpdateManyMutationInput,
+    roundTwo: {
+      id: number
+      textCount: number | null
+      status: OutreachStatus | null
+    } | null,
+    sessionId: string,
+  ): Promise<{ count: number }> {
+    const outcome = await this.client.$transaction(async (tx) => {
+      const lockKey = `source_draft:${sourceDraftOutreachId}`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      const sibling = await tx.outreach.findFirst({
+        where: {
+          organizationSlug,
+          campaignId: null,
+          sourceDraftOutreachId,
+          id: { not: outreachId },
+          status: {
+            notIn: [
+              OutreachStatus.pending_payment,
+              OutreachStatus.canceled,
+              OutreachStatus.denied,
+              OutreachStatus.failed,
+            ],
+          },
+        },
+        select: { id: true },
+      })
+      if (!sibling) {
+        return {
+          claimed:
+            roundTwo?.status === OutreachStatus.pending_payment
+              ? await this.claimRowWithFollowUp(
+                  tx,
+                  where,
+                  data,
+                  roundTwo,
+                  sessionId,
+                )
+              : await tx.outreach.updateMany({ where, data }),
+          duplicateOf: null,
+        }
+      }
+      const canceled = await tx.outreach.updateMany({
+        where,
+        data: {
+          ...data,
+          status: OutreachStatus.canceled,
+          canceledAt: new Date(),
+          canceledBy: 'source_draft_already_sent',
+        },
+      })
+      // A redelivery of the loser finds it already canceled and refunded.
+      if (canceled.count === 0) return { claimed: canceled, duplicateOf: null }
+      if (roundTwo?.status === OutreachStatus.pending_payment) {
+        await tx.outreach.updateMany({
+          where: { id: roundTwo.id, status: OutreachStatus.pending_payment },
+          data: {
+            status: OutreachStatus.canceled,
+            canceledAt: new Date(),
+            canceledBy: 'source_draft_already_sent',
+          },
+        })
+      }
+      return { claimed: null, duplicateOf: sibling.id }
+    })
+    if (outcome.claimed) return outcome.claimed
+    this.logger.error(
+      { outreachId, duplicateOf: outcome.duplicateOf, sessionId },
+      'Serve text paid after another from its draft went out; canceled unsent',
+    )
+    await this.refundDuplicate(outreachId, sessionId)
+    throw new BadRequestException(
+      `A send built from draft ${sourceDraftOutreachId} already went out`,
+    )
+  }
+
   // A priority text's follow-up is paid for in its first send's checkout,
   // so both are claimed in one write: a paid first send never leaves its
   // follow-up unpaid, and the follow-up then waits on its draw like any
@@ -722,26 +818,36 @@ export class OutreachServeSmsPurchaseHandlerService
     followUp: { id: number; textCount: number | null },
     sessionId: string,
   ): Promise<{ count: number }> {
-    return this.client.$transaction(async (tx) => {
-      const claimed = await tx.outreach.updateMany({
-        where: claimWhere,
-        data: claimData,
-      })
-      if (claimed.count === 0) return claimed
-      await tx.outreach.updateMany({
-        where: { id: followUp.id, status: OutreachStatus.pending_payment },
-        data: {
-          status: OutreachStatus.pending,
-          ...(followUp.textCount === null
-            ? {}
-            : { billableTextCount: followUp.textCount }),
-          ...(sessionId.startsWith('cs_')
-            ? { stripeCheckoutSessionId: sessionId }
-            : {}),
-        },
-      })
-      return claimed
+    return this.client.$transaction((tx) =>
+      this.claimRowWithFollowUp(tx, claimWhere, claimData, followUp, sessionId),
+    )
+  }
+
+  private async claimRowWithFollowUp(
+    tx: Prisma.TransactionClient,
+    claimWhere: Prisma.OutreachWhereInput,
+    claimData: Prisma.OutreachUpdateManyMutationInput,
+    followUp: { id: number; textCount: number | null },
+    sessionId: string,
+  ): Promise<{ count: number }> {
+    const claimed = await tx.outreach.updateMany({
+      where: claimWhere,
+      data: claimData,
     })
+    if (claimed.count === 0) return claimed
+    await tx.outreach.updateMany({
+      where: { id: followUp.id, status: OutreachStatus.pending_payment },
+      data: {
+        status: OutreachStatus.pending,
+        ...(followUp.textCount === null
+          ? {}
+          : { billableTextCount: followUp.textCount }),
+        ...(sessionId.startsWith('cs_')
+          ? { stripeCheckoutSessionId: sessionId }
+          : {}),
+      },
+    })
+    return claimed
   }
 
   // The same refund a cancel-before-send issues, keyed on the row so a

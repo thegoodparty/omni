@@ -307,6 +307,30 @@ describe('Serve text drafts', () => {
     ).rejects.toThrow('already went out')
   })
 
+  it('cancels a second send from one draft paid after the first', async () => {
+    const draft = await postDraft(textForm())
+    const first = await createSend({ sourceDraftOutreachId: draft.data.id })
+    const second = await createSend({ sourceDraftOutreachId: draft.data.id })
+    await pay(first.data.outreachId)
+
+    await expect(pay(second.data.outreachId)).rejects.toThrow(
+      'already went out',
+    )
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: second.data.outreachId },
+      }),
+    ).toMatchObject({
+      status: OutreachStatus.canceled,
+      canceledBy: 'source_draft_already_sent',
+    })
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: first.data.outreachId },
+      }),
+    ).toMatchObject({ status: OutreachStatus.pending })
+  })
+
   it('deletes the draft on a redelivered payment too', async () => {
     const draft = await postDraft(textForm())
     const send = await createSend({ sourceDraftOutreachId: draft.data.id })

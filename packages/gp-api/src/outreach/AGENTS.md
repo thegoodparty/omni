@@ -172,7 +172,8 @@ report back, and never on the follow-up row); from a card's draft the
 create copies the priority link off that `draftState` and checks it again
 (`resolveSourceDraftLink`). Checkout refuses a send whose draft already
 has another send paid (a reload, a second tab, a card reopened on its
-draft), and the Serve purchase
+draft), and two paid at once are claimed under a per-draft lock: the
+second is canceled unsent and refunded, like a duplicate report back. The Serve purchase
 handler deletes that draft once the send is enqueued, or on a redelivery
 that finds it already claimed
 (`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
