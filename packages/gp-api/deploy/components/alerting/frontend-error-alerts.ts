@@ -24,7 +24,7 @@ import { Alert } from './alerts.types'
  * previous error tracker recorded about 85 issues in the 30 days to
  * 2026-11-04, and Faro wrote 85 exception lines to this stream in the 7 days
  * to 2026-11-11, of which these two rules count 9. See
- * {@link SHIPPED_CODE_FRAMES} for what the rest were.
+ * {@link OUR_CODE_FRAMES} for what the rest were.
  */
 
 /**
@@ -56,17 +56,31 @@ export const NETWORK_FAILURE_MESSAGES =
   '^(\\[[a-z]+\\] "[^"]*": <no response> )?(failed to fetch|load failed|networkerror when attempting to fetch resource\\.?|network request failed)( \\(.*\\))?$'
 
 /**
- * A stack frame from code we ship: a frame the browser points at one of our
- * built chunks (`/_next/static/…`), or at the source-mapped path Faro
- * resolves it to (`turbopack:///…`, the Next 16 build).
+ * A stack frame in code WE wrote: the attribution test both rules apply, and
+ * the property that decides whether an exception is a bug we can fix.
+ *
+ * Three shapes count:
+ *
+ * - a frame whose source-mapped path sits in a source root we compile into the
+ *   bundle, either one of gp-webapp's own directories
+ *   (`turbopack:///[project]/packages/gp-webapp/app/…`) or the styleguide it
+ *   transpiles from source (`…/packages/styleguide/src/…`), both in the Next
+ *   16 build;
+ * - a frame the browser points at one of our built chunks, `/_next/static/…`.
+ *   The chunk-load failure that names a chunk which no longer exists says so
+ *   in its MESSAGE, and a line filter reads the message as readily as a frame,
+ *   which is why the chunk shape is a path and not a frame position;
+ * - a React render error React throws itself, which it names by a minified
+ *   code in the MESSAGE. It is ours, it frames only in react-dom, and its
+ *   message is the only place this pattern can see it.
  *
  * THIS IS A POSITIVE FILTER, and that is the point. A rule can carry a list
  * of things that are not ours — an extension scheme, a fetch wording, a tag
  * runtime — and that list has no end: every browser release and every
  * extension adds one, and each one pages a human until somebody widens the
- * list. "A frame in the build we just shipped" is instead a property we can
- * test, and everything that fails it is by definition not a bug we can fix.
- * What fails it:
+ * list. "A frame in code we wrote" is instead a property we can test, and
+ * everything that fails it is by definition not a bug we can fix. What fails
+ * it:
  *
  * - a script injected into the page by the browser or an extension. It runs
  *   in the page's own context, so its frame is the DOCUMENT URL with a
@@ -82,18 +96,82 @@ export const NETWORK_FAILURE_MESSAGES =
  *   load).
  * - an exception Faro recorded with no stack at all, which has no frame for a
  *   reader to act on anyway.
+ * - an error a library we bundle raises on its own account, which is what the
+ *   build-wide test this replaced could not tell apart from ours.
+ *
+ * THAT LAST ONE IS WHY THE SOURCE ROOTS ARE NAMED. The test used to be the bare
+ * `turbopack:///`, i.e. "is any frame in the build we just shipped", and the
+ * build contains every dependency, so a frame in `node_modules` passed it:
+ * ENG-11833 filed a ticket on Clerk's own script loader failing to fetch a
+ * script from Clerk's CDN (2026-12-02T23:08:12Z, /dashboard/outreach, one
+ * Android Chrome session), a throw no change of ours can make or fix. It was
+ * the third of its kind, and the two before it were dropped by adding a message
+ * to a list rather than by fixing the test: the DOM node-staleness wording
+ * (ENG-11620, ce283335f9, whose own commit message already says the frame test
+ * is "necessary and not sufficient") and the ofetch wrapper (ENG-11636, #3787).
+ * A fourth message would have kept the same defect, so the test now names the
+ * source roots we compile into the bundle: the directories of gp-webapp that
+ * exist today, and the styleguide package it transpiles from source. Which
+ * `node_modules` the frame sits in decides the shape of the fix: hoisted dependency frames
+ * read `[project]/node_modules/…`, and Next's compiled react-dom frames read
+ * `packages/gp-webapp/node_modules/next/…`, so a bare `packages/gp-webapp/`
+ * prefix would count a dependency's throw as ours again.
+ *
+ * THE STYLEGUIDE IS A SOURCE ROOT TOO. gp-webapp builds `packages/styleguide`
+ * from TypeScript rather than from a dist (`transpilePackages` in its
+ * `next.config.ts`; `@styleguide` maps to `../styleguide/src` in its
+ * `tsconfig.json`), so a throw inside a styleguide dialog, form input or data
+ * table frames there and nowhere in gp-webapp. Unnamed, it was dropped with
+ * the dependencies: no line in the prod stream carried such a frame in the 14
+ * days measured below, so naming it moves no count.
+ *
+ * THE REACT ARM IS THE WHOLE MINIFIED-ERROR FAMILY, not the hydration codes it
+ * started as. React throws its invariants from inside react-dom, during a
+ * render pass React itself drove, so the component that caused one never gets
+ * a frame and the code in the message is all a reader has: #418/#419 and
+ * #421–#425 are hydration mismatches, but #31 (an object rendered as a child),
+ * #130 (an undefined element type, i.e. a bad import or export) and #310 (more
+ * hooks on a second render) are defects in our code with exactly that shape.
+ * A hand-picked list of six codes counted the hydration family and dropped the
+ * rest, so a render regression after a deploy would file no ticket; a prefix
+ * for the family cannot miss a code the way a hand-written character class did
+ * (#424 was missing from #42[1235]). What it lets in is a React invariant
+ * tripped inside a dependency's own component, which is still a bug we can fix
+ * by upgrading that dependency, and which the build-wide test counted too.
+ *
+ * The list cannot be a negative ("anything but node_modules") because RE2 has
+ * no lookahead, so it is checked instead: frontend-error-alerts.test.ts walks
+ * the top-level directories of both roots and fails when one that ships is
+ * missing here, so a new source root cannot quietly drop out of the alerts.
+ * The walk spells out the install and test output it skips (`node_modules`,
+ * `coverage`, `test-results`, `playwright-report`) instead of filtering it
+ * quietly, so it asserts those are dropped too.
  *
  * The cost: an error thrown by inline script in our own HTML has no chunk
  * frame and is dropped with them. Nothing in the stream above came from
- * inline code, and gp-webapp's app code is all chunks.
+ * inline code, and gp-webapp's app code is all chunks. A frame in one of
+ * gp-webapp's root-level entry files (`instrumentation-client.ts`, `appEnv.ts`)
+ * is outside the alternation too; no line in the 14 days measured below
+ * carried one.
  *
- * RE2 syntax, sent inside the double-quoted LogQL string below. It is a line
- * filter, so it searches the whole line rather than matching the parsed
- * `stacktrace` value whole — which also keeps a chunk-load failure whose
- * MESSAGE names an `/_next/static/` URL while its stack does not, the safe
+ * Measured on the prod stream over the 14 days to 2026-12-03: this pattern
+ * keeps 10 error groups and 53 lines where the build-wide test kept 12 and 57.
+ * The four lines it removes are exactly the Clerk loader (one) and the ofetch
+ * wrapper's `<no response> Load failed` (three), and the hydration group
+ * survives on the message arm, its 28 lines framing inside the package's own
+ * tree. Widening that arm from the six codes to the whole React family removed
+ * nothing and added nothing: the only React error in the window was #418.
+ *
+ * RE2 syntax, sent as a raw (backtick) LogQL string below so the backslashes
+ * reach Loki as written. It is a line filter, so it searches the whole line
+ * rather than matching the parsed `stacktrace` value whole — which is what lets
+ * a message carry the match for a chunk or a hydration mismatch, the safe
  * direction to be wrong in.
  */
-export const SHIPPED_CODE_FRAMES = 'turbopack:///|/_next/static/'
+export const OUR_CODE_FRAMES =
+  'turbopack:///\\[project\\]/packages/(gp-webapp/(app|pages|helpers|gpApi|styles|types)|styleguide/src)/' +
+  '|/_next/static/' +
+  '|Minified React error #'
 
 /**
  * The DOM's own wording when the node `insertBefore` or `removeChild` is given
@@ -106,8 +184,15 @@ export const SHIPPED_CODE_FRAMES = 'turbopack:///|/_next/static/'
  * THE CAUSE IS NEVER OUR CODE. react-dom passes `insertBefore` the sibling it
  * committed for that parent, so the call only fails once something outside
  * React has moved, wrapped or replaced that node. The throw site is in our
- * bundle, react-dom being a dependency, which is why the frame filters keep
- * it, but the frame says where the DOM refused, not what made the tree stale.
+ * bundle, react-dom being a dependency, so the frame test counted it while it
+ * asked only whether a frame was in the build we shipped; the frame says where
+ * the DOM refused, not what made the tree stale.
+ *
+ * The message filter stays although the frame arm of {@link OUR_CODE_FRAMES}
+ * no longer matches a react-dom path, and this message is not a React error so
+ * the React arm does not match it either: a portal into a node our own code
+ * found in the DOM puts a frame of ours above the throw, and the class is one
+ * nobody can close either way.
  *
  * On 2026-11-11T05:27:07Z, on /onboarding/office-selection, the cause was
  * Chrome translating the page: `browser_language=ko-KR` on `<html lang="en">`
@@ -147,7 +232,7 @@ export const DOM_MUTATION_MESSAGES = '.*is not a child of this node.*'
 const ourExceptions = (keep: string) =>
   [
     '{service_name="gp-webapp-$ENV", kind="exception"}',
-    `|~ "${SHIPPED_CODE_FRAMES}"`,
+    `|~ \`${OUR_CODE_FRAMES}\``,
     '| logfmt app_environment, type, value, session_id',
     '| app_environment = "$ENV"',
     `| value !~ \`(?i)${NETWORK_FAILURE_MESSAGES}\``,
@@ -163,7 +248,7 @@ const FIND_IT = [
 ].join(' ')
 
 const NOT_COUNTED =
-  'Not counted here: a network failure, a browser-extension error, and the DOM "is not a child of this node" error, which means a browser feature (auto-translate, an extension, autofill) rewrote the page under React. None of the three is fixed by a change to our code.'
+  'Not counted here: a network failure, an error raised inside a dependency we bundle rather than in our own source (a React render error excepted: React throws those from its own package, and the message says which), a browser-extension error, and the DOM "is not a child of this node" error, which means a browser feature (auto-translate, an extension, autofill) rewrote the page under React. None of them is fixed by a change to our code, and a React render error is.'
 
 export const FRONTEND_ERROR_ALERTS: Alert[] = [
   {
