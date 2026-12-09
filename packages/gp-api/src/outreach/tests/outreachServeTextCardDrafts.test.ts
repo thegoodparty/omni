@@ -257,9 +257,8 @@ describe("a Serve card's text draft", () => {
     })
   })
 
-  it('refuses a stale send once a keyed send replaced its draft and was paid', async () => {
-    const draft = await saveDraft()
-    const keyed = await service.client.post(
+  const sendKeyed = () =>
+    service.client.post(
       '/v1/outreach/serve/sms',
       {
         name: 'Flood block renters',
@@ -277,18 +276,28 @@ describe("a Serve card's text draft", () => {
       },
       headers(),
     )
-    expect(keyed.status).toBe(HttpStatus.CREATED)
-    await service.app
-      .get(OutreachServeSmsPurchaseHandlerService)
-      .executePostPurchase('cs_test_card', {
-        outreachId: String(keyed.data.outreachId),
-        organizationSlug: slug,
-      })
 
-    const stale = await send(draft.data.id)
+  it.each([
+    ['unpaid', false],
+    ['paid', true],
+  ])(
+    'refuses a stale send once a keyed send replaced its draft (%s)',
+    async (_state, paid) => {
+      const draft = await saveDraft()
+      const keyed = await sendKeyed()
+      expect(keyed.status).toBe(HttpStatus.CREATED)
+      if (paid) {
+        await service.app
+          .get(OutreachServeSmsPurchaseHandlerService)
+          .executePostPurchase('cs_test_card', {
+            outreachId: String(keyed.data.outreachId),
+            organizationSlug: slug,
+          })
+      }
 
-    expect(stale.status).toBe(HttpStatus.CONFLICT)
-  })
+      expect((await send(draft.data.id)).status).toBe(HttpStatus.CONFLICT)
+    },
+  )
 
   it('lists the card drafts for the assistants, by priority', async () => {
     const draft = await saveDraft()

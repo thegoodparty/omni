@@ -95,6 +95,13 @@ type P2pDraftFields = {
 // A free campaign keeps one draft per channel, so the wizard resumes it rather
 // than stacking half-built sends. A paid one saves a draft for every send it
 // builds ahead of time.
+const UNPAID_SEND_STATUSES: OutreachStatus[] = [
+  OutreachStatus.pending_payment,
+  OutreachStatus.canceled,
+  OutreachStatus.denied,
+  OutreachStatus.failed,
+]
+
 const capsDrafts = (campaign: Campaign): boolean => !campaign.isPro
 
 const draftNoLongerDraft = (): ConflictException =>
@@ -409,22 +416,35 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     sourceDraftOutreachId: number,
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
-      const draft = await tx.outreach.findFirst({
-        where: {
-          id: sourceDraftOutreachId,
-          status: OutreachStatus.draft,
-          proposalKey: { not: null },
-        },
-        select: { proposalKey: true },
+      const paid = await tx.outreach.findUniqueOrThrow({
+        where: { id: outreachId },
+        select: { organizationSlug: true },
       })
-      if (!draft?.proposalKey) return
+      // The card's draft, or, when a fresh keyed send replaced it in
+      // another tab, that unpaid send, which names the draft it replaced.
+      const holder = await tx.outreach.findFirst({
+        where: {
+          proposalKey: { not: null },
+          OR: [
+            { id: sourceDraftOutreachId, status: OutreachStatus.draft },
+            {
+              sourceDraftOutreachId,
+              organizationSlug: paid.organizationSlug,
+              id: { not: outreachId },
+              status: { in: UNPAID_SEND_STATUSES },
+            },
+          ],
+        },
+        select: { id: true, proposalKey: true },
+      })
+      if (!holder?.proposalKey) return
       await tx.outreach.update({
-        where: { id: sourceDraftOutreachId },
+        where: { id: holder.id },
         data: { proposalKey: null },
       })
       await tx.outreach.updateMany({
         where: { id: outreachId, proposalKey: null },
-        data: { proposalKey: draft.proposalKey },
+        data: { proposalKey: holder.proposalKey },
       })
     })
   }

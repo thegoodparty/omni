@@ -526,7 +526,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
                 campaignId: campaign.id,
                 sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
               },
-              select: { status: true },
+              select: { status: true, proposalKey: true },
             })
       if (
         siblings.some(
@@ -536,6 +536,12 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       ) {
         throw new ConflictException(
           'A send built from this draft already went out',
+        )
+      }
+      // Its key went to the send that replaced it there.
+      if (siblings.some(({ proposalKey }) => proposalKey !== null)) {
+        throw new ConflictException(
+          "This card's text was started again in another tab",
         )
       }
 

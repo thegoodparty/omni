@@ -278,29 +278,41 @@ describe('a Win text carrying a proposal key', () => {
       expect(stale.status).toBe(HttpStatus.CONFLICT)
     })
 
-    it.each([
-      ['before', true],
-      ['after', false],
-    ])(
-      'refuses a stale send made %s a keyed send replaced its draft',
-      async (_when, staleFirst) => {
-        const saved = await saveCardDraft()
-        const createStale = () =>
-          submitDraft({
-            sourceDraftOutreachId: saved.id,
-            script: `${SCRIPT} Edited in the other tab.`,
-          })
-        const early = staleFirst ? await createStale() : null
-        const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
-        const stale = early ?? (await createStale())
-        expect(stale.status).toBe(HttpStatus.CREATED)
+    describe('a stale tab and a keyed send that replaced its draft', () => {
+      const createStale = (sourceDraftOutreachId: number) =>
+        submitDraft({
+          sourceDraftOutreachId,
+          script: `${SCRIPT} Edited in the other tab.`,
+        })
+      const idOf = (res: { data: unknown }) => (res.data as { id: number }).id
 
-        await finalize((keyed.data as { id: number }).id)
-        expect(await finalize((stale.data as { id: number }).id)).toBe(
-          'duplicate_refused',
-        )
-      },
-    )
+      it('refuses the stale send made after the replace', async () => {
+        const saved = await saveCardDraft()
+        await submitDraft({ proposalKey: PROPOSAL_KEY })
+
+        expect((await createStale(saved.id)).status).toBe(HttpStatus.CONFLICT)
+      })
+
+      it('refuses the stale send paid second', async () => {
+        const saved = await saveCardDraft()
+        const stale = await createStale(saved.id)
+        const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
+
+        await finalize(idOf(keyed))
+        expect(await finalize(idOf(stale))).toBe('duplicate_refused')
+      })
+
+      it('hands the key to the stale send paid first', async () => {
+        const saved = await saveCardDraft()
+        const stale = await createStale(saved.id)
+        const keyed = await submitDraft({ proposalKey: PROPOSAL_KEY })
+
+        await finalize(idOf(stale))
+
+        expect((await probe()).data).toMatchObject({ id: idOf(stale) })
+        expect(await finalize(idOf(keyed))).toBe('duplicate_refused')
+      })
+    })
 
     it('finishes the key hand-off on a redelivery after it failed', async () => {
       const saved = await saveCardDraft()

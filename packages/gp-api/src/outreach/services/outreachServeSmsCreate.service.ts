@@ -529,7 +529,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               campaignId: null,
               sourceDraftOutreachId: input.sourceDraftOutreachId,
             },
-            select: { status: true },
+            select: { status: true, proposalKey: true },
           })
     const unpaid: (OutreachStatus | null)[] = [
       OutreachStatus.pending_payment,
@@ -540,6 +540,12 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
     if (siblings.some(({ status }) => !unpaid.includes(status))) {
       throw new ConflictException(
         'A send built from this draft already went out',
+      )
+    }
+    // Its key and priority link went to the send that replaced it there.
+    if (siblings.some(({ proposalKey }) => proposalKey !== null)) {
+      throw new ConflictException(
+        "This card's text was started again in another tab",
       )
     }
     const sourceDraftOutreachId =
