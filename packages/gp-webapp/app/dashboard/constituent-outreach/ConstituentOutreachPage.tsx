@@ -72,6 +72,23 @@ import {
   outreachEventProps,
 } from 'app/dashboard/outreach/util/outreachAnalytics'
 
+// A text saved from a chat card reopens as the card's text: linked to the
+// card's priority and check, with its follow-up, so the send it becomes is
+// the one the card proposed.
+const smsCardContext = (draft: OutreachDetail | null) => {
+  const card = draft?.draftState?.channel === 'text' ? draft.draftState : null
+  if (!draft?.proposalKey || !card) return {}
+  return {
+    proposalLink: {
+      proposalKey: draft.proposalKey,
+      ...(card.priorityId !== undefined && { priorityId: card.priorityId }),
+      ...(card.stepId !== undefined && { stepId: card.stepId }),
+      ...(card.side !== undefined && { side: card.side }),
+    },
+    ...(card.roundTwoSize !== undefined && { roundTwoSize: card.roundTwoSize }),
+  }
+}
+
 interface ConstituentOutreachPageProps {
   pathname?: string
   outreaches?: HistoryRow[]
@@ -700,6 +717,7 @@ const ConstituentOutreachContent = () => {
           }}
           onScheduled={refetchOutreaches}
           resumeDraft={smsResumeDraft}
+          {...smsCardContext(smsResumeDraft)}
           onDraftSaved={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
           duplicateOf={duplicateText}

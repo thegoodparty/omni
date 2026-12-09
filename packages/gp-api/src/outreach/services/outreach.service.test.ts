@@ -237,7 +237,10 @@ describe('OutreachService', () => {
         },
         {
           provide: OutreachDraftService,
-          useValue: { deleteSourceDraft: vi.fn() },
+          useValue: {
+            deleteSourceDraft: vi.fn(),
+            takeProposalKeyFromSourceDraft: vi.fn(),
+          },
         },
         {
           provide: OutreachSmsReviewJobService,

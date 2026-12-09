@@ -264,16 +264,24 @@ there is the agent's to say, once, in its message; no card repeats it.
   for the campaign alone (`winResolved`). The card's
   `proposalKey` rides Win's `POST /v1/outreach` create, and
   `GET /v1/outreach/by-proposal-key/:proposalKey` resolves it once paid.
-  The key rides a fresh create only, never a resume. A free campaign's build
-  mode saves a draft instead (`POST /v1/outreach/drafts`), and that draft
-  carries the key as its own slot: it neither 409s into the draft the hub
-  saved (which resumed that draft's old audience and lost the card's) nor
-  replaces it, and saving again updates it. The draft reads as unsent until
-  its resume is paid. A card's "Join Pro to send" opens the flow, goes to the
+  On Win and Serve, a card's text saves a draft under the card's key as it
+  is written (`POST /v1/outreach/drafts`, `/v1/outreach/serve/drafts`), with
+  the card's priority link, round 2 size and purpose in its `draftState` on
+  Serve. That draft is the card's own slot: it neither 409s into the draft
+  the hub saved nor replaces it, and saving again updates it. Clicking the
+  card fetches it (`GET /v1/outreach/by-proposal-key/:proposalKey/draft`,
+  `proposalDraftQueryOptions`) and resumes it, so closing the flow loses
+  nothing, and history's Resume on the Serve hub restores the card's
+  context from the draft (`smsCardContext`). The send built from it names
+  the draft (`sourceDraftOutreachId`) and carries no key; gp-api moves the
+  key to the send once paid, so the draft reads as unsent until then. The
+  Chief of Staff, priority flow and Campaign Manager read these drafts with
+  `read_card_drafts`. With no draft saved, the key rides a fresh create, never
+  a resume. A card's "Join Pro to send" opens the flow, goes to the
   review step once nothing is missing (the card's headshot is the one thing it
   may lack, and the flow lands on its step first), and there does what the
   review button does: saves the draft and opens the Pro gate over it. Closing
-  the gate on a card's flow leaves the review step open. A create refused while carrying the key (a 409: already sent) has
+  the gate on a card's flow leaves the review step open. A create refused from a card (a 409: already sent) has
   the provider re-read the card, and a card that resolves as sent closes
   the flow. The other channels open Win's own flows with no `surface`:
   `PhoneBankingFlow` and `SocialFlow` over the chat, and door knocking on

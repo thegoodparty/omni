@@ -258,7 +258,9 @@ export const useServeSmsSend = ({
           // way toISOString() would.
           scheduledLocalDate: format(scheduledAt, 'yyyy-MM-dd'),
           voterFileFilterId: selectedListId,
-          ...proposalLink,
+          // A card's saved draft holds the card's link itself, and hands
+          // the key to this send once it is paid for.
+          ...(sourceDraftOutreachId === null && proposalLink),
           ...(reportBackForOutreachId !== undefined && {
             reportBackForOutreachId,
           }),

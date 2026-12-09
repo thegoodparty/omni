@@ -2141,11 +2141,21 @@ describe('SmsFlow', () => {
 
       await waitFor(() =>
         expect(vi.mocked(createOutreach)).toHaveBeenCalledWith(
-          expect.objectContaining({ proposalKey, voterFileFilterId: 41 }),
+          expect.objectContaining({
+            sourceDraftOutreachId: 77,
+            voterFileFilterId: 41,
+          }),
           expect.anything(),
           expect.any(Function),
         ),
       )
+      expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+        expect.objectContaining({ proposalKey }),
+        expect.anything(),
+      )
+      expect(
+        vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
+      ).not.toHaveProperty('proposalKey')
     })
 
     it('tells the card when the create carrying its key is refused', async () => {

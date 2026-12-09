@@ -468,7 +468,7 @@ describe('SmsFlow serve send path', () => {
     })
     expect(bodies[0]?.message).not.toContain('Reply JOIN')
     expect(bodies[0]?.name).toEqual(expect.stringContaining('Northside'))
-    // A card's text is written from its card, never kept as a draft.
+    // A report back is written from its card, never kept as a draft.
     expect(createOutreachDraft).not.toHaveBeenCalled()
     expect(bodies[0]).not.toHaveProperty('sourceDraftOutreachId')
   })
@@ -515,11 +515,24 @@ describe('SmsFlow serve send path', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(vi.mocked(createOutreachDraft).mock.calls.at(-1)?.[0]).toMatchObject(
+      {
+        outreachType: 'text',
+        proposalKey: '6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7',
+        draftState: {
+          channel: 'text',
+          priorityId: 'priority-1',
+          roundTwoSize: 300,
+        },
+      },
+    )
     expect(bodies[0]).toMatchObject({
       roundTwoSize: 300,
       voterFileFilterId: 41,
-      priorityId: 'priority-1',
+      sourceDraftOutreachId: 77,
     })
+    expect(bodies[0]).not.toHaveProperty('priorityId')
+    expect(bodies[0]).not.toHaveProperty('proposalKey')
     expect(bodies[0]?.message).toMatch(
       /first\? Reply YES or NO\.\nReply STOP to opt out\.$/,
     )

@@ -51,6 +51,7 @@ import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.to
 import { buildPresentOutsideContactTool } from '../chat-tools/presentOutsideContact.tool'
 import { buildPresentOutreachProposalTool } from '../chat-tools/presentOutreachProposal.tool'
 import { buildPresentPastOutreachTool } from '../chat-tools/presentPastOutreach.tool'
+import { buildReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
 import { buildReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import { FeaturesService } from '@/features/services/features.service'
@@ -316,6 +317,12 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
         })
       }
       tools.present_past_outreach = buildPresentPastOutreachTool()
+      tools.read_card_drafts = buildReadCardDraftsTool({
+        outreach: this.pastOutreach,
+        organizationSlug: ctx.organizationSlug,
+        priorityId: null,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      })
     }
 
     if (this.communityIssueRead) {

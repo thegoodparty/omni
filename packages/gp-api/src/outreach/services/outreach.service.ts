@@ -685,6 +685,12 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     await this.smsReviewJob.enqueue(outreachId, OutreachReviewTrigger.finalize)
 
     if (outreach.sourceDraftOutreachId !== null) {
+      // A Campaign Manager card's saved text hands its key to the booked
+      // send, so the card reads as sent.
+      await this.drafts.takeProposalKeyFromSourceDraft(
+        outreachId,
+        outreach.sourceDraftOutreachId,
+      )
       await this.drafts.deleteSourceDraft(
         campaign.id,
         outreach.sourceDraftOutreachId,
@@ -1823,6 +1829,19 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         proposalKey,
         organizationSlug,
         status: { notIn: UNSENT_PROPOSAL_STATUSES },
+      },
+      include: { voterFileFilter: true },
+    })
+  }
+
+  // A card's saved text: the draft holds the key until the send built from
+  // it is paid for.
+  async findDraftByProposalKey(proposalKey: string, organizationSlug: string) {
+    return this.model.findFirst({
+      where: {
+        proposalKey,
+        organizationSlug,
+        status: OutreachStatus.draft,
       },
       include: { voterFileFilter: true },
     })

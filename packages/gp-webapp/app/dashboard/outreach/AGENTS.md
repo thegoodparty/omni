@@ -133,9 +133,10 @@ never a broken step). A chat card's proposal mounts the flows itself
 (`shared/agent-chat/cards/proposalFlows.tsx`): the Serve surfaces for Chief
 of Staff, and Win's own flows for a Campaign Manager card: `SmsFlow` behind
 the same text gate the SMS tile runs, `PhoneBankingFlow` and `SocialFlow`
-on their default surfaces. That Win text create carries the card's
-`proposalKey` on `POST /v1/outreach` (never beside `draftOutreachId`), so
-the card reads as sent once the text is paid for; the Win phone banking
+on their default surfaces. A card's text, Win or Serve, saves a draft under
+the card's `proposalKey`, and the send names that draft
+(`sourceDraftOutreachId`) while gp-api moves the key over once paid, so
+the card reads as sent only then (`shared/agent-chat/AGENTS.md`, "Cards"); the Win phone banking
 and social creates take the key alone, never a Serve link's priority. It adds two seeds: phone
 banking's `initialName`, and `proposedAudience` on phone banking and SMS, an
 audience the agent counted but did not save. For text and phone banking, on

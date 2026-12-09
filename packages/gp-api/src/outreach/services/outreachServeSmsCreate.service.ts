@@ -40,7 +40,10 @@ import {
   type ProposalOutreachLink,
 } from '@/priorities/util/proposalLink.util'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import type { ProposalLink } from '@goodparty_org/contracts'
+import {
+  TextDraftStateSchema,
+  type ProposalLink,
+} from '@goodparty_org/contracts'
 import { roundTwoExclusions } from '@/priorities/util/roundTwoExclusions.util'
 import { createUnderProposalKey } from '../util/createUnderProposalKey.util'
 import { assertServeSmsLockedLines } from '../util/serveSmsLockedLines.util'
@@ -386,6 +389,47 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
    */
   resolveProposalLink(link: ProposalLink, electedOfficeId: string) {
     return resolveProposalLink(this.client, link, electedOfficeId)
+  }
+
+  // A send built from a chat card's saved text is linked to the card's
+  // priority and check, read off the draft. The key itself stays on the
+  // draft until this send is paid for (the purchase moves it), so a checkout
+  // left unpaid leaves the card's draft where the card finds it.
+  async resolveSourceDraftLink(
+    electedOffice: Pick<ElectedOffice, 'id' | 'organizationSlug'>,
+    sourceDraftOutreachId: number,
+  ): Promise<ProposalOutreachLink> {
+    const draft = await this.model.findFirst({
+      where: {
+        id: sourceDraftOutreachId,
+        organizationSlug: electedOffice.organizationSlug,
+        campaignId: null,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.draft,
+      },
+      select: { proposalKey: true, draftState: true },
+    })
+    const card = TextDraftStateSchema.safeParse(draft?.draftState)
+    if (!draft?.proposalKey || !card.success) return {}
+    const link = await resolveProposalLink(
+      this.client,
+      {
+        proposalKey: draft.proposalKey,
+        priorityId: card.data.priorityId,
+        stepId: card.data.stepId,
+        side: card.data.side,
+      },
+      electedOffice.id,
+    )
+    return {
+      ...(link.priorityId !== undefined && { priorityId: link.priorityId }),
+      ...(link.priorityStepId !== undefined && {
+        priorityStepId: link.priorityStepId,
+      }),
+      ...(link.priorityCheckSide !== undefined && {
+        priorityCheckSide: link.priorityCheckSide,
+      }),
+    }
   }
 
   async createDraft(

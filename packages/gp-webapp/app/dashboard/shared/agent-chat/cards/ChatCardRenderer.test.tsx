@@ -122,7 +122,7 @@ describe('OutreachProposalCard', () => {
   })
 
   it.each([
-    ['text', 'Start the text'],
+    ['text', 'Review the text'],
     ['phoneBanking', 'Start the calls'],
     ['social', 'Start the post'],
     ['doorKnocking', 'Start the walk'],
@@ -149,7 +149,7 @@ describe('OutreachProposalCard', () => {
 
     expect(await screen.findByText('Text 4,000 of 58,520')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Start the text' }),
+      screen.getByRole('button', { name: 'Review the text' }),
     ).toBeInTheDocument()
   })
 

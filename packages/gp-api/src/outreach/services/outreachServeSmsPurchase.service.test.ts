@@ -46,7 +46,10 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
   let analytics: { track: ReturnType<typeof vi.fn> }
   let jobs: { sendMany: ReturnType<typeof vi.fn> }
   let priorityStatus: { recordOutreachSent: ReturnType<typeof vi.fn> }
-  let drafts: { deleteServeSourceDraft: ReturnType<typeof vi.fn> }
+  let drafts: {
+    deleteServeSourceDraft: ReturnType<typeof vi.fn>
+    takeProposalKeyFromSourceDraft: ReturnType<typeof vi.fn>
+  }
 
   beforeEach(async () => {
     prisma = {
@@ -60,7 +63,10 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     analytics = { track: vi.fn() }
     jobs = { sendMany: vi.fn().mockResolvedValue(['job-1']) }
     priorityStatus = { recordOutreachSent: vi.fn() }
-    drafts = { deleteServeSourceDraft: vi.fn() }
+    drafts = {
+      deleteServeSourceDraft: vi.fn(),
+      takeProposalKeyFromSourceDraft: vi.fn(),
+    }
 
     const module = await Test.createTestingModule({
       providers: [

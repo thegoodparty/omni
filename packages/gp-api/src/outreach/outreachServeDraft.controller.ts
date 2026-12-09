@@ -92,11 +92,7 @@ export class OutreachServeDraftController {
     )
     let id: number
     try {
-      id = await this.drafts.createServeTextDraft(
-        organizationSlug,
-        body,
-        imageUrl,
-      )
+      id = await this.drafts.createServeTextDraft(electedOffice, body, imageUrl)
     } catch (error) {
       await this.s3.deleteObject(ASSET_DOMAIN, imageKey).catch(() => undefined)
       throw error

@@ -41,6 +41,7 @@ import {
   mergeTagToken,
   PRICE_PER_TEXT,
   REPORT_BACK_PURPOSE,
+  ServeSmsPurposeSchema,
   SMS_COMPOSED_MAX_LENGTH,
   type ServeSmsCreateResponse,
 } from '@goodparty_org/contracts'
@@ -465,9 +466,9 @@ interface SmsFlowProps {
   // Serve: a priority's round 2, the number of texts its card proposed.
   // Rides on the create, which draws who gets them before the send date.
   roundTwoSize?: number
-  // Win's create was refused while carrying the card's key, which is how a
-  // card sent from another tab or an earlier session answers (409). The
-  // card's surface decides whether that means it already went out.
+  // Win's create from a card was refused, which is how a card sent from
+  // another tab or an earlier session answers (409). The card's surface
+  // decides whether that means it already went out.
   onProposalCreateFailed?: () => void
   // `?recommended=` off the voter data page: a recommendation not saved yet,
   // which the audience step saves on arrival (see useOutreachAudience).
@@ -1010,9 +1011,9 @@ export const SmsFlow = ({
   // A Win candidate who can send, and every elected official, keeps their
   // text as they build it, the way an email draft is kept: saved on each step
   // from the message on and on Exit, so leaving loses nothing. A chat card's
-  // text has its own keyed draft, build mode saves through the gate instead,
-  // and the managed invite, a report back and a priority's two rounds are
-  // written from their card.
+  // text saves under the card's key, so the card opens it again. Build mode
+  // saves through the gate instead, and the managed invite and a report back
+  // are written from their card.
   const lastSavedImageRef = useRef<File | null>(null)
   // A reopened draft whose image never loaded is converted in place when
   // review opens: from then on the row is the send, and a PUT to it 409s.
@@ -1020,9 +1021,7 @@ export const SmsFlow = ({
   const autosavesDraft =
     !managed &&
     reportBackForOutreachId === undefined &&
-    roundTwoSize === undefined &&
     !buildMode &&
-    proposalLink === undefined &&
     !scheduled &&
     !convertedInPlace
   const autosave = useDraftAutosave({
@@ -1692,10 +1691,10 @@ export const SmsFlow = ({
     audience,
     tracker,
     purpose,
-    ...(proposalLink && !resumeDraft && { proposalLink }),
+    ...(proposalLink && { proposalLink }),
     ...(reportBackForOutreachId !== undefined &&
       !resumeDraft && { reportBackForOutreachId }),
-    ...(roundTwoSize !== undefined && !resumeDraft && { roundTwoSize }),
+    ...(roundTwoSize !== undefined && { roundTwoSize }),
     launchSource,
     sourceDraftOutreachId: autosave.draftId,
     holdForDraft: autosave.saving || resumeImageLoading,
@@ -2198,8 +2197,30 @@ export const SmsFlow = ({
         ...draftFields(audience.selectedListId),
         // A chat card's draft has its own slot under the card's key, so it
         // never meets the draft the hub saved (a 409 that resumed it, and
-        // the card's draft with it), and saving again updates it.
+        // the card's draft with it), and saving again updates it. An
+        // official's keeps the card's priority, follow-up and purpose too,
+        // so it reopens as the card's text from the history.
         ...(proposalLink ? { proposalKey: proposalLink.proposalKey } : {}),
+        ...(proposalLink && surface.isServe
+          ? {
+              draftState: {
+                channel: 'text' as const,
+                ...(proposalLink.priorityId !== undefined && {
+                  priorityId: proposalLink.priorityId,
+                }),
+                ...(proposalLink.stepId !== undefined && {
+                  stepId: proposalLink.stepId,
+                }),
+                ...(proposalLink.side !== undefined && {
+                  side: proposalLink.side,
+                }),
+                ...(roundTwoSize !== undefined && { roundTwoSize }),
+                ...(ServeSmsPurposeSchema.safeParse(initialPurpose).success && {
+                  purpose: ServeSmsPurposeSchema.parse(initialPurpose),
+                }),
+              },
+            }
+          : {}),
       },
       image,
     ).then((result) => {
@@ -2328,10 +2349,6 @@ export const SmsFlow = ({
     const discount = campaign?.hasFreeTextsOffer
       ? Math.min(count, FREE_TEXTS_OFFER.COUNT)
       : 0
-    // Never beside draftOutreachId: the server takes a card's key on a fresh
-    // draft only, since a saved one was built without it.
-    const sendsProposalKey =
-      proposalLink !== undefined && !(resumed && savedDraft)
     // A draft reopened from history is converted in place, so its saved
     // image stands. A paid candidate's draft saved as they went is not: the
     // send is its own row naming the draft, which gp-api deletes once the
@@ -2348,6 +2365,13 @@ export const SmsFlow = ({
         ? savedDraft.id
         : null
     const sourceDraftId = convertsDraftId === null ? autosave.draftId : null
+    // Never beside draftOutreachId: the server takes a card's key on a fresh
+    // draft only, since a saved one was built without it. A card's saved
+    // draft holds the key itself and hands it to this send once it is paid.
+    const sendsProposalKey =
+      proposalLink !== undefined &&
+      !(resumed && savedDraft) &&
+      sourceDraftId === null
     ;(async () => {
       try {
         const outreach = await createOutreach(
@@ -2440,7 +2464,7 @@ export const SmsFlow = ({
             )
         } else {
           setDraftCreateError(true)
-          if (sendsProposalKey) onProposalCreateFailed?.()
+          if (proposalLink) onProposalCreateFailed?.()
         }
       } finally {
         if (generation === draftGenerationRef.current) {

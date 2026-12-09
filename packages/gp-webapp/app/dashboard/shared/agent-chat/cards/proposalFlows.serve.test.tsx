@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ChatCard } from '@goodparty_org/contracts'
+import type { ChatCard, OutreachDetail } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { trackEvent } from 'helpers/analyticsHelper'
@@ -234,5 +234,31 @@ describe('a report back card', () => {
 
     expect(saved).toHaveLength(1)
     expect(smsFlow.props?.preselectedListId).toBe(501)
+  })
+})
+
+describe('a text card with a saved draft', () => {
+  // The card's draft is found by its key, so reopening the card resumes
+  // what the official wrote instead of starting over.
+  it('reopens the draft and saves no list', async () => {
+    api.mock('GET /v1/outreach/by-proposal-key/:proposalKey/draft', {
+      status: 200,
+      data: {
+        id: 77,
+        outreachType: 'text',
+        status: 'draft',
+        proposalKey: PROPOSAL_KEY,
+        voterFileFilterId: 41,
+      } as unknown as OutreachDetail,
+    })
+
+    await openCard(panelAndFresh)
+
+    expect(smsFlow.props?.resumeDraft).toMatchObject({ id: 77 })
+    expect(smsFlow.props).not.toHaveProperty('preselectedListId')
+    expect(smsFlow.props?.proposalLink).toMatchObject({
+      proposalKey: PROPOSAL_KEY,
+    })
+    expect(saved).toHaveLength(0)
   })
 })

@@ -5,6 +5,7 @@ import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { useTestService } from '@/test-service'
+import { OutreachService } from '../services/outreach.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { GooglePlacesService } from '@/vendors/google/services/google-places.service'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
@@ -88,7 +89,11 @@ describe('a Win text carrying a proposal key', () => {
   const headers = (slug = orgSlug) => ({ 'x-organization-slug': slug })
 
   const submitDraft = (
-    overrides: { proposalKey?: string; draftOutreachId?: number } = {},
+    overrides: {
+      proposalKey?: string
+      draftOutreachId?: number
+      sourceDraftOutreachId?: number
+    } = {},
   ) => {
     const form = new FormData()
     form.append('campaignId', String(campaign.id))
@@ -102,6 +107,12 @@ describe('a Win text carrying a proposal key', () => {
     if (overrides.proposalKey) form.append('proposalKey', overrides.proposalKey)
     if (overrides.draftOutreachId) {
       form.append('draftOutreachId', String(overrides.draftOutreachId))
+    }
+    if (overrides.sourceDraftOutreachId) {
+      form.append(
+        'sourceDraftOutreachId',
+        String(overrides.sourceDraftOutreachId),
+      )
     }
     form.append('file', Buffer.from('fake-image-bytes'), {
       filename: 'image.png',
@@ -164,6 +175,42 @@ describe('a Win text carrying a proposal key', () => {
     expect(JSON.stringify(again.data)).toContain(
       'This proposal has already been sent',
     )
+  })
+
+  // A card's saved draft holds the key; the send built from it carries none,
+  // and payment moves the key over before the draft is deleted.
+  it("hands the key from the card's draft to the send it paid for", async () => {
+    const saved = await service.prisma.outreach.create({
+      data: {
+        campaignId: campaign.id,
+        organizationSlug: orgSlug,
+        outreachType: OutreachType.p2p,
+        status: OutreachStatus.draft,
+        proposalKey: PROPOSAL_KEY,
+      },
+    })
+    const send = await submitDraft({ sourceDraftOutreachId: saved.id })
+    expect(send.status).toBe(HttpStatus.CREATED)
+    const sendId = (send.data as { id: number }).id
+    expect((await probe()).status).toBe(HttpStatus.NOT_FOUND)
+    vi.spyOn(
+      service.app.get(S3Service),
+      'getFileBytesWithContentType',
+    ).mockResolvedValue({
+      bytes: Buffer.from('fake-image-bytes'),
+      contentType: 'image/png',
+    })
+
+    await service.app
+      .get(OutreachService)
+      .finalizeOutreachPurchase(sendId, campaign.id)
+
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+    ).toBeNull()
+    const found = await probe()
+    expect(found.status).toBe(HttpStatus.OK)
+    expect((found.data as { id: number }).id).toBe(sendId)
   })
 
   it('reads a build-mode draft under the key as not sent', async () => {

@@ -51,4 +51,25 @@ export class OutreachProposalController {
     }
     return outreach
   }
+
+  // The text the official saved from the card and has not paid for yet, so
+  // opening the card again picks it back up. No draft is the normal answer
+  // too, written as a 404 the same way.
+  @Get(':proposalKey/draft')
+  @ResponseSchema(OutreachDetailSchema.nullable())
+  async findDraft(
+    @ReqOrganization() organization: Organization,
+    @Param('proposalKey', ParseUUIDPipe) proposalKey: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    const draft = await this.outreach.findDraftByProposalKey(
+      proposalKey,
+      organization.slug,
+    )
+    if (!draft) {
+      res.status(HttpStatus.NOT_FOUND)
+      return null
+    }
+    return draft
+  }
 }

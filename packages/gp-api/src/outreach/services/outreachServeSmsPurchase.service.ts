@@ -246,6 +246,7 @@ export class OutreachServeSmsPurchaseHandlerService
 
     if (claimed.count === 0) {
       await this.confirmClaimed(outreachId, organizationSlug, isPoll)
+      await this.takeCardKey(outreachId, row)
       // A redelivery records it again, which is how a status write that
       // failed after the send was enqueued gets another try.
       if (!isPoll) await this.priorityStatus.recordOutreachSent(outreachId)
@@ -324,7 +325,9 @@ export class OutreachServeSmsPurchaseHandlerService
       { outreachId, organizationSlug, sessionId },
       'Serve SMS send claimed and enqueued after payment',
     )
-    // The saved draft the office built this from is now a paid send.
+    // The saved draft the office built this from is now a paid send, and a
+    // chat card's draft hands its key to it, so the card reads as sent.
+    await this.takeCardKey(outreachId, row)
     await this.deleteSourceDraft(row, organizationSlug)
     if (row.reportBackForOutreachId) {
       void this.trackReportBackSent(
@@ -337,6 +340,22 @@ export class OutreachServeSmsPurchaseHandlerService
     // above: the send stands even if this write fails, and the throw makes
     // Stripe redeliver, which lands in the lost-claim branch and records it.
     await this.priorityStatus.recordOutreachSent(outreachId)
+  }
+
+  private async takeCardKey(
+    outreachId: number,
+    row: Pick<Outreach, 'sourceDraftOutreachId' | 'outreachType'>,
+  ): Promise<void> {
+    if (
+      row.sourceDraftOutreachId === null ||
+      row.outreachType !== OutreachType.text
+    ) {
+      return
+    }
+    await this.drafts.takeProposalKeyFromSourceDraft(
+      outreachId,
+      row.sourceDraftOutreachId,
+    )
   }
 
   // A text's draft is a text and a poll's is a poll.

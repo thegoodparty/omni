@@ -17,6 +17,7 @@ import { serializeError } from 'serialize-error'
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
 import {
   Campaign,
+  ElectedOffice,
   Outreach,
   OutreachEmail,
   OutreachRobocall,
@@ -29,6 +30,7 @@ import { OutreachSocialService } from './outreachSocial.service'
 import { RobocallComplianceResultService } from './robocallComplianceResult.service'
 import { requireBoundPassingCompliance } from '../util/robocallComplianceGate.util'
 import { proposalHolderRefusal } from '../util/createUnderProposalKey.util'
+import { resolveProposalLink } from '@/priorities/util/proposalLink.util'
 
 class DraftAlreadyConverted extends Error {}
 
@@ -264,23 +266,167 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   // or `scheduledLocalDate`, which the purchase prices from and the send
   // reads. Returns the id once committed; reading it back is the caller's.
   async createServeTextDraft(
-    organizationSlug: string,
+    electedOffice: Pick<ElectedOffice, 'id' | 'organizationSlug'>,
     input: CreateOutreachDraftRequest,
     imageUrl: string,
   ): Promise<number> {
+    const { organizationSlug } = electedOffice
     await this.requireOrgFilter(organizationSlug, input.voterFileFilterId)
+    const card = input.draftState?.channel === 'text' ? input.draftState : null
+    // The card's check is the one its send will put out, so it has to be a
+    // check on this office's own priority, exactly as the send requires.
+    if (card) {
+      await resolveProposalLink(
+        this.client,
+        {
+          proposalKey: input.proposalKey,
+          priorityId: card.priorityId,
+          stepId: card.stepId,
+          side: card.side,
+        },
+        electedOffice.id,
+      )
+    }
+    const fields = {
+      imageUrl,
+      ...this.serveTextDraftFields(input),
+      draftState: card ?? Prisma.DbNull,
+    }
+    if (input.proposalKey) {
+      return this.saveProposalServeTextDraft(
+        organizationSlug,
+        input.proposalKey,
+        fields,
+      )
+    }
     const created = await this.model.create({
       data: {
         campaignId: null,
         organizationSlug,
         outreachType: OutreachType.text,
         status: OutreachStatus.draft,
-        imageUrl,
-        ...this.serveTextDraftFields(input),
+        ...fields,
       },
       select: { id: true },
     })
     return created.id
+  }
+
+  // An official's text written from a chat card holds that card's key, the
+  // way a Win card's text does (saveProposalP2pDraft): saving the card's text
+  // again updates its own draft, a card whose earlier text was canceled or
+  // left unpaid hands the key to this draft, and a text already paid for is
+  // a 409. The key stays on the draft until the send built from it is paid.
+  private async saveProposalServeTextDraft(
+    organizationSlug: string,
+    proposalKey: string,
+    fields: Omit<
+      Prisma.OutreachUncheckedCreateInput,
+      'organizationSlug' | 'outreachType' | 'status'
+    > & { imageUrl: string },
+  ): Promise<number> {
+    const attempt = async (): Promise<{
+      id: number
+      replacedImageUrl: string | null
+    }> =>
+      this.client.$transaction(async (tx) => {
+        const holder = await tx.outreach.findUnique({
+          where: { proposalKey },
+          select: {
+            id: true,
+            organizationSlug: true,
+            outreachType: true,
+            status: true,
+            imageUrl: true,
+            campaignId: true,
+          },
+        })
+        if (holder) {
+          const refusal =
+            holder.campaignId !== null
+              ? new ConflictException('Proposal key is already in use')
+              : proposalHolderRefusal(
+                  holder,
+                  organizationSlug,
+                  OutreachType.text,
+                )
+          if (refusal) throw refusal
+          if (holder.status === OutreachStatus.draft) {
+            const { count } = await tx.outreach.updateMany({
+              where: { id: holder.id, status: OutreachStatus.draft },
+              data: fields,
+            })
+            if (count === 0) {
+              throw new ConflictException('This proposal is already being sent')
+            }
+            return { id: holder.id, replacedImageUrl: holder.imageUrl }
+          }
+          await tx.outreach.update({
+            where: { id: holder.id },
+            data: { proposalKey: null },
+          })
+        }
+        const created = await tx.outreach.create({
+          data: {
+            ...fields,
+            campaignId: null,
+            organizationSlug,
+            outreachType: OutreachType.text,
+            status: OutreachStatus.draft,
+            proposalKey,
+          },
+          select: { id: true },
+        })
+        return { id: created.id, replacedImageUrl: null }
+      })
+    let saved: Awaited<ReturnType<typeof attempt>>
+    try {
+      saved = await attempt()
+    } catch (err) {
+      // Two saves raced past the read and the unique index let one through.
+      // The row that won holds the key now, so this one updates it.
+      if (
+        !(err instanceof Prisma.PrismaClientKnownRequestError) ||
+        err.code !== 'P2002'
+      ) {
+        throw err
+      }
+      saved = await attempt()
+    }
+    if (saved.replacedImageUrl && saved.replacedImageUrl !== fields.imageUrl) {
+      await this.deleteReplacedImage(saved.id, saved.replacedImageUrl)
+    }
+    return saved.id
+  }
+
+  // A paid send built from a card's saved text takes the card's key off the
+  // draft, so the card reads as sent from then on. The draft held it until
+  // now so the card could reopen it, and a checkout left unpaid keeps it
+  // there. Runs before the draft is deleted; a draft that no longer holds a
+  // key (a fresh send under the key took it) leaves the send unkeyed.
+  async takeProposalKeyFromSourceDraft(
+    outreachId: number,
+    sourceDraftOutreachId: number,
+  ): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      const draft = await tx.outreach.findFirst({
+        where: {
+          id: sourceDraftOutreachId,
+          status: OutreachStatus.draft,
+          proposalKey: { not: null },
+        },
+        select: { proposalKey: true },
+      })
+      if (!draft?.proposalKey) return
+      await tx.outreach.update({
+        where: { id: sourceDraftOutreachId },
+        data: { proposalKey: null },
+      })
+      await tx.outreach.updateMany({
+        where: { id: outreachId, proposalKey: null },
+        data: { proposalKey: draft.proposalKey },
+      })
+    })
   }
 
   // A full replace on every save. The image stays unless a new one rides

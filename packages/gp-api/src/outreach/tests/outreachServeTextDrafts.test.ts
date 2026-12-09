@@ -341,7 +341,6 @@ describe('Serve text drafts', () => {
   it.each([
     ['a card', { proposalKey: '0b9f5c2e-6d1a-4c3b-8e7f-2a1d4c6b8e90' }],
     ['a report back', { reportBackForOutreachId: 2 }],
-    ['a two-round text', { roundTwoSize: 50 }],
   ])('refuses a source draft on %s', async (_label, extra) => {
     const res = await createSend({ sourceDraftOutreachId: 1, ...extra })
 

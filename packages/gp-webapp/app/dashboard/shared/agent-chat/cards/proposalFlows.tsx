@@ -16,6 +16,7 @@ import {
   PHONE_BANKING_NAME_MAX_LENGTH,
   REPORT_BACK_PURPOSE,
   type ChatCard,
+  type OutreachDetail,
   type ProposalChannel,
   type ProposalLink,
 } from '@goodparty_org/contracts'
@@ -51,6 +52,7 @@ import {
   SocialFlow,
 } from 'app/dashboard/outreach/v2/social/SocialFlow'
 import {
+  proposalDraftQueryOptions,
   proposalOutreachQueryKey,
   proposalOutreachQueryOptions,
 } from './cardQueries'
@@ -72,6 +74,9 @@ type Opened = {
   // A free campaign's text card pressed "Join Pro to send": the flow goes to
   // its review step with the Pro gate over it.
   proGate?: boolean
+  // The text this card saved and has not sent, read by the card's key. The
+  // flow opens on it, as the official left it, rather than on the card.
+  draft?: OutreachDetail
 }
 
 // The list a card's audience was saved as, kept by the card's key so opening
@@ -431,6 +436,27 @@ export const ProposalFlowsProvider = ({
     [mode],
   )
 
+  const openReady = useCallback(
+    async (
+      proposal: OutreachProposal,
+      link: Omit<Opened, 'proposal'>,
+      priorityId?: string,
+    ) => {
+      if (!READY_CHANNELS.has(proposal.channel)) {
+        setOpened({ proposal, ...link })
+        return
+      }
+      try {
+        const listId = await saveProposalList(proposal, priorityId)
+        setOpened({ proposal, ...link, ...(listId !== null && { listId }) })
+      } catch {
+        // The card's button stays live, so pressing it again retries.
+        errorSnackbar("We couldn't save this list. Try again.")
+      }
+    },
+    [saveProposalList, errorSnackbar],
+  )
+
   const open = useCallback(
     (
       proposal: OutreachProposal,
@@ -466,24 +492,24 @@ export const ProposalFlowsProvider = ({
         void openDoorKnocking({ proposal, ...link })
         return
       }
-      if (READY_CHANNELS.has(proposal.channel)) {
-        void saveProposalList(proposal, priorityId).then(
-          (listId) =>
-            setOpened({
-              proposal,
-              ...link,
-              ...(listId !== null && { listId }),
-            }),
-          () => {
-            // The card's button stays live, so pressing it again retries.
-            errorSnackbar("We couldn't save this list. Try again.")
-          },
-        )
+      if (proposal.channel === 'text') {
+        // A text the card already saved opens as it was left. A failed read
+        // opens the card fresh, which saves under the same key.
+        void queryClient
+          .fetchQuery(proposalDraftQueryOptions(proposal.proposalKey))
+          .catch(() => null)
+          .then((draft) => {
+            if (draft) {
+              setOpened({ proposal, ...link, draft })
+              return
+            }
+            void openReady(proposal, link, priorityId)
+          })
         return
       }
-      setOpened({ proposal, ...link })
+      void openReady(proposal, link, priorityId)
     },
-    [openDoorKnocking, mode, saveProposalList, errorSnackbar],
+    [openDoorKnocking, mode, openReady, queryClient],
   )
 
   const value = useMemo(
@@ -591,9 +617,13 @@ export const ProposalFlowsProvider = ({
             roundTwoSize: proposal.roundTwoSize,
           })}
           {...(proposal.event && { initialEvent: proposal.event })}
-          {...(listId !== undefined && { preselectedListId: listId })}
-          {...(proposedAudience && { proposedAudience })}
-          audienceSettled={readyListId !== undefined}
+          {...(opened.draft
+            ? { resumeDraft: opened.draft }
+            : {
+                ...(listId !== undefined && { preselectedListId: listId }),
+                ...(proposedAudience && { proposedAudience }),
+                audienceSettled: readyListId !== undefined,
+              })}
           proposalLink={linkOf(opened)}
           source="deep_link"
           launchSource={opened.launchSource}
@@ -609,9 +639,13 @@ export const ProposalFlowsProvider = ({
           tcrCompliance={winText.tcrCompliance}
           initialScript={proposal.message}
           {...(proposal.event && { initialEvent: proposal.event })}
-          {...(listId !== undefined && { preselectedListId: listId })}
-          {...(proposedAudience && { proposedAudience })}
-          audienceSettled={readyListId !== undefined}
+          {...(opened.draft
+            ? { resumeDraft: opened.draft }
+            : {
+                ...(listId !== undefined && { preselectedListId: listId }),
+                ...(proposedAudience && { proposedAudience }),
+                audienceSettled: readyListId !== undefined,
+              })}
           {...(opened.proGate && { openProGate: true })}
           {...(planPricing &&
             proposal.sendDate && { initialSendDate: proposal.sendDate })}

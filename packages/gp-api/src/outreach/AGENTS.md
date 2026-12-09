@@ -110,12 +110,12 @@ rides along, and a robocall draft's new recording is compliance-checked like a
 new draft's, the old one deleted once the row points at the new one. The
 write is guarded on `status: draft`, so a draft already converted to a send
 is a 409, and another campaign's row a 404. A texting draft written from a chat card
-(`proposalKey` on the request, p2p only) is outside that cap and has its own
+(`proposalKey` on the request, Win p2p or Serve text) is outside that cap and has its own
 slot under the key, so it neither 409s into the hub's draft nor replaces it:
 saving the same card again updates its row in place (the superseded image is
 deleted once the row points at the new one), a card whose earlier text was
 canceled or failed hands the key to the new draft, and a text already past
-checkout, or another org's or channel's key, is a 409. A fresh send under the key (`createUnderProposalKey`) deletes the card's saved draft rather than leaving it keyless in the hub's slot. The hub's own cap
+checkout, or another org's or channel's key, is a 409. A fresh send under the key (`createUnderProposalKey`) deletes the card's saved draft rather than leaving it keyless in the hub's slot. A send built from the card's draft carries `sourceDraftOutreachId` and no key: the draft keeps the key until payment, when `takeProposalKeyFromSourceDraft` moves it to the paid row in one transaction, right before the draft is deleted, so the card reads as sent only once paid. The card reopens its draft by key (`GET /outreach/by-proposal-key/:proposalKey/draft`, org-scoped, 404 when none), and the assistants read the scope's card drafts with `read_card_drafts`. The hub's own cap
 counts unkeyed drafts only. The convert then moves the keyed row in place, so
 its key makes the proposal sent once paid; the cap check runs INSIDE the insert's
 `Serializable` transaction (with a cheap `preflight` copy before the image
@@ -164,9 +164,13 @@ on the Win route. It keeps the send's own columns (`message`, plus `script`
 that the flow reopens from, as a Win text draft does, `imageUrl`,
 `voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
 `textCount` or `scheduledLocalDate`; the API uploads the image under
-`serve-text/<org>/draft/`. `POST /outreach/serve/sms` takes
-`sourceDraftOutreachId` (refused beside a proposal key, report back or
-`roundTwoSize`, and never on the follow-up row), and the Serve purchase
+`serve-text/<org>/draft/`. A card's text draft also carries `draftState.channel: 'text'` (the
+priority, step, side, `roundTwoSize` and purpose), written on create only
+and only beside a `proposalKey`. `POST /outreach/serve/sms` takes
+`sourceDraftOutreachId` (refused beside a proposal key, a priority link or
+report back, and never on the follow-up row); from a card's draft the
+create copies the priority link off that `draftState` and checks it again
+(`resolveSourceDraftLink`), and the Serve purchase
 handler deletes that draft once the send is enqueued, or on a redelivery
 that finds it already claimed
 (`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
