@@ -306,21 +306,27 @@ for (const { name, enabled } of observabilityPlusProjects) {
 // Vercel's default monitor only matches high severity, which every gp-ui
 // anomaly in the month before this was added fell short of, and it cannot be
 // changed or imported. No usage filter means all five usage metrics.
-// The aliases keep the URNs from before candidate-sites joined, so the rename
-// updates the live monitor and its webhook link instead of replacing them.
+// Severity is configured per monitor, not per project, so one floor shared by
+// two projects of different size made a routine crawl of 944 candidate sites a
+// medium incident (ENG-11870): gp-ui's median is ~56k requests an hour,
+// candidate-sites' ~2.9k. Three monitors, so each project pays for the floor
+// its own scale justifies. Alerts below a floor are still recorded in
+// Observability; the floor only decides what reaches the swarm.
+
+// 5xx errors, both projects, medium: a failed request is a visitor seeing an
+// error whatever the project's size. The aliases keep the URNs from before
+// candidate-sites joined, so the rename updates the live monitor and its
+// webhook link instead of replacing them.
 const projectAnomalies = new vercel.Monitor(
   'project-anomalies',
   {
     type: 'built-in',
-    name: 'gp-ui and candidate-sites usage and error anomalies',
+    name: 'gp-ui and candidate-sites 5xx error anomalies',
     ruleScope: {
       type: 'include',
       projectIds: [gpUi.id, candidateSites.id],
     },
-    triggers: [
-      { type: 'usage_anomaly' },
-      { type: 'error_anomaly', filter: 'statusGroup:5xx' },
-    ],
+    triggers: [{ type: 'error_anomaly', filter: 'statusGroup:5xx' }],
     matchMinimumSeverityLevel: 'medium',
     notificationSettings: { enableTeamOwnerNotifications: false },
   },
@@ -335,4 +341,52 @@ new vercel.MonitorWebhookNotification(
     protect: true,
     aliases: [{ name: 'gp-ui-anomalies-delegate-swarm' }],
   },
+)
+
+// gp-ui keeps the medium floor, the one it was chosen for: its own anomalies
+// had all scored below high.
+const gpUiUsageAnomalies = new vercel.Monitor(
+  'gp-ui-usage-anomalies',
+  {
+    type: 'built-in',
+    name: 'gp-ui usage anomalies',
+    ruleScope: { type: 'include', projectIds: [gpUi.id] },
+    triggers: [{ type: 'usage_anomaly' }],
+    matchMinimumSeverityLevel: 'medium',
+    notificationSettings: { enableTeamOwnerNotifications: false },
+  },
+  { provider, protect: true },
+)
+
+new vercel.MonitorWebhookNotification(
+  'gp-ui-usage-anomalies-delegate-swarm',
+  { monitorId: gpUiUsageAnomalies.id, webhookId: DELEGATE_SWARM_WEBHOOK_ID },
+  { provider, protect: true },
+)
+
+// candidate-sites, high only. Its low baseline (735 requests per 15 minutes,
+// 48 a minute across the whole fleet) makes any crawl a 5x lift worth a medium
+// score, so medium there is a page on routine traffic, not an incident. High
+// keeps genuinely large bursts, and Vercel's own default monitor ar_default
+// already covers high and emails team owners.
+const candidateSitesUsageAnomalies = new vercel.Monitor(
+  'candidate-sites-usage-anomalies',
+  {
+    type: 'built-in',
+    name: 'candidate-sites usage anomalies',
+    ruleScope: { type: 'include', projectIds: [candidateSites.id] },
+    triggers: [{ type: 'usage_anomaly' }],
+    matchMinimumSeverityLevel: 'high',
+    notificationSettings: { enableTeamOwnerNotifications: false },
+  },
+  { provider, protect: true },
+)
+
+new vercel.MonitorWebhookNotification(
+  'candidate-sites-usage-anomalies-delegate-swarm',
+  {
+    monitorId: candidateSitesUsageAnomalies.id,
+    webhookId: DELEGATE_SWARM_WEBHOOK_ID,
+  },
+  { provider, protect: true },
 )
