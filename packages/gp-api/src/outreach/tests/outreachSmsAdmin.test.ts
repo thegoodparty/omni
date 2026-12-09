@@ -226,6 +226,48 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       })
     })
 
+    it('attaches the newest review, and null when there is none', async () => {
+      const reviewed = await seedOutreach()
+      const unreviewed = await seedOutreach({ projectId: 'peerly-job-2' })
+      const base = {
+        outreachId: reviewed.id,
+        trigger: 'finalize' as const,
+        messageHash: 'hash',
+        durationMs: 5,
+      }
+      await service.prisma.outreachReview.create({
+        data: {
+          ...base,
+          verdict: 'pass',
+          findings: [],
+          shadow: true,
+          createdAt: subDays(new Date(), 1),
+        },
+      })
+      await service.prisma.outreachReview.create({
+        data: {
+          ...base,
+          verdict: 'fail',
+          findings: [{ rule: 'opt_out_line', source: 'code', verdict: 'fail' }],
+          shadow: true,
+        },
+      })
+      listAccountJobs.mockResolvedValue([])
+
+      const res = await service.client.get('/v1/outreach/admin/sms/queue')
+
+      expect(res.status).toBe(HttpStatus.OK)
+      const byId = new Map(res.data.items.map((i: { id: number }) => [i.id, i]))
+      expect(byId.get(reviewed.id)).toMatchObject({
+        review: {
+          verdict: 'fail',
+          shadow: true,
+          findings: [{ rule: 'opt_out_line', verdict: 'fail' }],
+        },
+      })
+      expect(byId.get(unreviewed.id)).toMatchObject({ review: null })
+    })
+
     it('flags standards failures and survives a vendor read failure', async () => {
       await seedOutreach({
         script: 'vote for someone, no opt out line here',

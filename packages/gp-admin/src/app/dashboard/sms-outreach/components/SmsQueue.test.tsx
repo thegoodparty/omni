@@ -485,4 +485,60 @@ describe('SmsQueue', () => {
       ).toBeInTheDocument()
     })
   })
+
+  describe('review verdict', () => {
+    const review = (verdict: 'pass' | 'unsure' | 'fail', shadow = false) => ({
+      verdict,
+      findings: [],
+      shadow,
+      createdAt: new Date('2026-09-01T00:00:00Z'),
+    })
+
+    it('renders a fail chip, a shadow marker, and no chip without a review', () => {
+      render(
+        <Theme>
+          <SmsQueue
+            viewerName={null}
+            items={[
+              item({
+                id: 41,
+                name: 'Failed send',
+                review: review('fail', true),
+              }),
+              item({ id: 42, name: 'Unreviewed send', review: null }),
+            ]}
+          />
+        </Theme>
+      )
+
+      const failedRow = screen.getByText('Failed send').closest('tr')!
+      expect(failedRow).toHaveTextContent('Fail')
+      expect(failedRow).toHaveTextContent('shadow')
+      const plainRow = screen.getByText('Unreviewed send').closest('tr')!
+      expect(plainRow).not.toHaveTextContent(/Fail|Unsure|shadow/)
+    })
+
+    it('Flagged shows only unsure and fail rows', async () => {
+      render(
+        <Theme>
+          <SmsQueue
+            viewerName={null}
+            items={[
+              item({ id: 41, name: 'Pass send', review: review('pass') }),
+              item({ id: 42, name: 'Unsure send', review: review('unsure') }),
+              item({ id: 43, name: 'Fail send', review: review('fail') }),
+              item({ id: 44, name: 'No review send', review: null }),
+            ]}
+          />
+        </Theme>
+      )
+
+      await userEvent.click(screen.getByRole('button', { name: 'Flagged' }))
+
+      expect(screen.queryByText('Pass send')).not.toBeInTheDocument()
+      expect(screen.queryByText('No review send')).not.toBeInTheDocument()
+      expect(screen.getByText('Unsure send')).toBeInTheDocument()
+      expect(screen.getByText('Fail send')).toBeInTheDocument()
+    })
+  })
 })
