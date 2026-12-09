@@ -3,7 +3,7 @@ title: The ddhq matcher is retired; serve-analyze is the only swarm failure sour
 status: active
 decided_by: [dan, hugh]
 date: 2026-12-09
-code: ['#4393', '#4394']
+code: ['#4393', '#4394', '#4395']
 scope:
   - packages/gp-ai/infrastructure/modules/swarm-alert-forwarder/**
   - packages/gp-ai/infrastructure/modules/ddhq-matcher-fargate/**
@@ -39,6 +39,17 @@ Retiring the second consumer of the forwarder is the only change to it. Its
 module had no other caller, but it was written to be per-consumer, so nothing
 about it is specific to the matcher and nothing needs to leave with it.
 
+The teardown needed three releases, and the order is load-bearing rather than
+tidy. `shared-infra` read the matcher's Lambda ARN and name out of its state, so
+removing the ALB route had to land while that state still existed. Terraform
+reads a bucket's `force_destroy` from state at destroy time, so the flag had to
+be written into both roots' state by an earlier release than the one that
+destroys them. And `ci-check-root-coverage.sh` fails a root directory with no
+apply step in both directions, so the destroy had to be applied before the
+directory could be deleted. Verified before the deletion merged: both apply
+steps reported applied, and `terraform state pull` against dev and prod returned
+zero resources each.
+
 ## Alternatives rejected
 
 - **Leave the matcher deployed but idle.** It kept an internet-reachable ALB route
@@ -47,10 +58,9 @@ about it is specific to the matcher and nothing needs to leave with it.
 - **Tear down the failure topic and the forwarder together.** The forwarder is
   per-consumer, so removing the matcher's instantiation is the whole of it; the
   serve-analyze instance is untouched.
-- **One release for code and infrastructure.** A Terraform destroy cannot land in
-  the same release as the reference removal it depends on, and
-  `ci-check-root-coverage.sh` fails a root with no apply step in both directions.
-  Three PRs: stop routing, destroy, then delete.
+- **One release for code and infrastructure.** A destroy cannot share a release
+  with the reference removal it depends on, nor with the deletion of the root it
+  runs from.
 
 ## Revisit if
 
