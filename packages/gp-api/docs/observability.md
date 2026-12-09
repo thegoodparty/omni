@@ -14,6 +14,8 @@ Two rules cover every route in the service:
 
 These are generated from the controllers in the codebase -- you don't write them by hand -- and bucketed into the smallest number of Loki queries that can still say the right thing. See [Route alerts are two grouped rules](#route-alerts-are-two-grouped-rules). Every controller's routes are covered except the few deliberately left out in `CONTROLLERS_WITHOUT_ROUTE_ALERTS` (see [Coverage](#coverage)).
 
+One more rule covers the election read cap, and it is not an error count: **Machine reads shed** (`machine-read-shed`) fires when more than 1,500 machine reads were refused in ten minutes, across every route at once. A refusal is a decision the cap made, not a broken route, and the route rules deliberately ignore it -- see [The read shed is not a route error](#the-read-shed-is-not-a-route-error).
+
 ### Global Alerts (hand-written)
 
 These cover system-wide concerns that aren't tied to a specific endpoint:
@@ -79,6 +81,14 @@ Nothing here is a liveness check; `health-check-probe-failure` is, and it is una
 
 One consequence to know about. The `max_query_series` cap on a Loki metric query is **500**, and a grouped rule returns one series per erroring route across every controller it covers. The cap only bites if more than 500 _distinct_ endpoints error inside the same window, which is a total outage rather than a regression -- and a total outage is what the CPU, memory and synthetic-probe rules are for, none of which touch Loki. `route-alerts.test.ts` fails if a rule's own route list reaches the cap, so the bound is visible before it is reached.
 
+## The read shed is not a route error
+
+The election read cap (`src/elections/interceptors/serviceReadConcurrency.interceptor.ts`) refuses a machine read with `503` and `Retry-After: 10` when the pool is saturated: a decision, answered in about a second, that the caller should come back later. A fault is a `503` with nothing to act on. The counted `Request completed` line carries only the status, so the route rules counted both alike, and one gp-marketing crawl wave on 2026-12-08 (594 refusals on 11 routes between 09:53Z and 10:02Z) paged eleven times in one minute (ENG-11848).
+
+**The refusal's identity is on its own completion line.** `completionResponse` in `src/observability/logging/logger-module.ts` writes the response's `retry-after` onto the completion line as `response_retryAfter`, because a reply that tells the caller when to come back is by definition not a fault. Both generated rules exclude that mark (`response_retryAfter = ""`), so the exclusion is never a status code: a real `503` from the same routes still pages on its first occurrence, and `HttpExceptionFilter` is the only writer of `Retry-After` in the service. **Answer a real fault with a status, not with a retry hint** -- anything that answers `Retry-After` is silently excluded from the route rules.
+
+**The wave is paged once, by volume.** `machine-read-shed` counts the cap's own warn line (`Machine read refused`) across every route with no route label, over ten minutes, evaluated every ten minutes with `keepFiringFor: 20m` and the `or vector(0)` tail (two intervals of hold, so a wave that straddles an evaluation is one page but a second, larger wave still pages). The floor is **1,500 refusals in ten minutes**, from the two waves measured in prod: 594 in ten minutes on 2026-12-08 (the benign wave above) and 5,072 in about two minutes on 2026-12-01 (the incident that replaced 21 ECS tasks). It sits 2.5x above the first and 3.4x below the second, and it is one observation of each -- record every later wave's peak in `routeShedAlerts` and re-derive the number once there is a spread. Below the floor a crawl wave pages nobody; above it, the cap is refusing at a rate that is one step from losing reads, which is worth a look.
+
 ## Door-knocking spend reads a recorded metric
 
 A recording rule runs a query on a schedule and writes its result into Prometheus as a metric. `DOOR_KNOCKING_SPEND_RECORDING_RULE` in `alerting/door-knocking-spend.ts` is the only one we provision, and it is the exception rather than the pattern.
@@ -114,7 +124,7 @@ All alerting configuration lives in `deploy/`:
 | File                                                  | Purpose                                                                                                                                    |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `deploy/components/alerts.ts`                         | The route alert opt-out list, the per-controller status override, and the global alerts                                                    |
-| `deploy/components/alerting/route-alerts.ts`          | The route groups and the two Loki rules they become; the Slack body links to the fired route's exception lines                             |
+| `deploy/components/alerting/route-alerts.ts`          | The route groups and the two Loki rules they become, plus the one shed rule; the Slack body links to the fired route's exception lines     |
 | `deploy/components/alerting/door-knocking-spend.ts`   | The one recording rule, and the helper every Geoapify alert reads it through                                                               |
 | `deploy/components/alerting/vendor-drift-alerts.ts`   | The vendor schema mismatch and prod mock row alerts                                                                                        |
 | `deploy/components/alerting/frontend-error-alerts.ts` | gp-webapp's browser-error alerts, read from Grafana Frontend Observability's exception stream; see the root `docs/observability.md`        |
@@ -246,7 +256,7 @@ The general model -- what Loki bills, why a line filter does not make a query ch
 
 **`queryType: "instant"` has to be in the model JSON**, as it does for the recording rule below; Loki ignores the DataQuery-level field. Without it a log rule runs as a range query, which reads its fetch window on top of the vector (2.4x the instant read on a 10-minute rule and 3x on an hour, measured on 2026-10-09) and, through `reduce: last`, looks back that whole span rather than the window its message states. `grafana.test.ts` pins it.
 
-**The allowance is 100x ingest, and it is one allowance.** It is shared by every rule and by whatever anyone types into Explore or asks an agent to run -- about 300 GB/day over the week to 2026-10-09, which nothing in a test can bound. So `global-alerts.test.ts` sums vectors ÷ interval across every log-backed global alert, every route alert and every recording rule, and fails a PR whose **total** exceeds `MAX_TOTAL_REREAD_FACTOR`: 120 days of the gp-api prod stream, at 2-3 GB/day per unit, a fifth to a quarter of the allowance. A per-rule ceiling of 24 sits under it. The set totals 100 today: 18 for the rules at the floor of 1 (the event rules, the two job rules among them, and the hourly HubSpot sync and poll review rules), 2 for the route rules, 1 for the door-knocking recording rule, and 79 for the six rules that need a window wider than their interval.
+**The allowance is 100x ingest, and it is one allowance.** It is shared by every rule and by whatever anyone types into Explore or asks an agent to run -- about 300 GB/day over the week to 2026-10-09, which nothing in a test can bound. So `global-alerts.test.ts` sums vectors ÷ interval across every log-backed global alert, every route alert and every recording rule, and fails a PR whose **total** exceeds `MAX_TOTAL_REREAD_FACTOR`: 120 days of the gp-api prod stream, at 2-3 GB/day per unit, a fifth to a quarter of the allowance. A per-rule ceiling of 24 sits under it. The set totals 102 today: 19 for the rules at the floor of 1 (the event rules, the two job rules among them, and the hourly HubSpot sync and poll review rules), 2 for the route rules, 1 for the shed rule, 1 for the door-knocking recording rule, and 79 for the six rules that need a window wider than their interval.
 
 Three rules follow, and they are what 2026-09-28 and 2026-09-29 cost to learn:
 

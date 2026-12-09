@@ -4,7 +4,12 @@ import { alertQueryModel } from '../grafana'
 import { Alert, RecordingRule } from './alerts.types'
 import { GEOAPIFY_DAILY_CREDIT_POOL } from './geoapify-budget-alerts'
 import { RECORDING_RULES } from './provisioned-alerts'
-import { routeErrorAlerts } from './route-alerts'
+import {
+  routeErrorAlerts,
+  routeShedAlerts,
+  SHED_KEEP_FIRING_FOR,
+  SHED_REFUSAL_FLOOR,
+} from './route-alerts'
 
 // Mirrors grafana.ts's `alert.timeRangeSeconds ?? 600` — the window the
 // alerting engine actually fetches when an alert does not pin its own.
@@ -200,6 +205,69 @@ describe('public-person-profiles-error-ratio', () => {
   })
 })
 
+describe('machine-read-shed', () => {
+  const [alert] = routeShedAlerts()
+
+  it('is the only shed rule, and it pages once for the whole fleet', () => {
+    expect(routeShedAlerts()).toHaveLength(1)
+    // No `by (`, no `keep`: one series, so one alert instance and one page for
+    // a wave that hit eleven routes. Grouping it per route is what this rule
+    // exists to stop.
+    expect(alert!.expr).not.toContain('sum by')
+    expect(alert!.expr).not.toContain('request_endpoint')
+    expect(alert!.summaryDetail).toBeUndefined()
+  })
+
+  // The refusal is a decision the cap made, so the rule counts the refusal's
+  // own line rather than a status code. Counting 503s would page on every real
+  // server error on these routes too.
+  it('counts the refusal line, not a status code', () => {
+    expect(alert!.expr).toContain('|= "Machine read refused"')
+    expect(alert!.expr).not.toContain('response_statusCode')
+  })
+
+  // A floor is the whole reason this rule can exist: the benign wave must stay
+  // under it and the wave that means the cap is losing must clear it. Both
+  // figures are measured, and the comment beside them says so — see
+  // routeShedAlerts in route-alerts.ts.
+  it('holds a floor above a benign crawl wave and below a harmful one', () => {
+    expect(alert!.threshold).toBe(SHED_REFUSAL_FLOOR)
+    expect(SHED_REFUSAL_FLOOR).toBeGreaterThan(594)
+    expect(SHED_REFUSAL_FLOOR).toBeLessThan(5_072)
+  })
+
+  // A ten-minute window judged every ten minutes would page, resolve and page
+  // again on a wave that straddles two evaluations. The hold is what makes one
+  // crawl one notification, and `or vector(0)` is what the hold depends on.
+  it('holds one wave as one page', () => {
+    expect(alert!.keepFiringFor).toBe(SHED_KEEP_FIRING_FOR)
+    expect(alert!.expr).toMatch(/ or vector\(0\)$/)
+  })
+
+  // The ten-minute window is what makes the floor a rate rather than a spike,
+  // and the interval is what keeps it at one read a day.
+  it('judges ten minutes, once per ten minutes', () => {
+    expect(widestRangeSeconds(alert!.expr)).toBe(600)
+    expect(alert!.timeRangeSeconds).toBe(600)
+    expect(alert!.evaluationIntervalSeconds).toBe(600)
+    expect(rereadFactor(alert!)).toBe(1)
+  })
+
+  // The same message-versus-query check the ratio rules get: the responder is
+  // told a window, and the window has to be the one the query read.
+  it('promises the reader the window it actually queried', () => {
+    expect(promisedSeconds(alert!.message)).toEqual(
+      widestRangeSeconds(alert!.expr),
+    )
+  })
+
+  // Without this the counted vector is one series per refusal line, and the
+  // day the wave is largest is the day the per-query series cap matters.
+  it('bounds the counted vector to the stream, not to the wave', () => {
+    expect(alert!.expr).toContain('| keep service_name')
+  })
+})
+
 /** Seconds covered by every range vector in a LogQL expression, summed. */
 const totalRangeSeconds = (expr: string) =>
   [...expr.matchAll(/\[(\d+)([smhd])\]/g)].reduce(
@@ -250,6 +318,7 @@ const rereadFactor = (alert: Alert | RecordingRule) =>
 const scheduledLokiReads = (): (Alert | RecordingRule)[] => [
   ...GLOBAL_ALERTS.filter((alert) => alert.type === 'log'),
   ...routeErrorAlerts().filter((alert) => alert.type === 'log'),
+  ...routeShedAlerts().filter((alert) => alert.type === 'log'),
   ...RECORDING_RULES,
 ]
 
@@ -284,13 +353,15 @@ const MAX_REREAD_FACTOR = 24
  * quarter of an allowance of ~1,250 GB/day (12.5 GB/day of ingest averaged
  * over the month), leaving the rest for humans and agents.
  *
- * The set totals 100 today: 18 for the rules at the floor of 1 (the event
- * rules, the two job rules among them, and the hourly HubSpot sync and poll
- * review rules), 2 for the two route rules, 1 for the door-knocking recording
- * rule, and 79 for the six that need a window wider than
- * their interval (the two ratio rules at 20 each, admin impersonation at 10,
- * the two 6h rules at 12 each, the email lookup at 5). Before the move to instant queries and the removal
- * of dev alerting the same rules cost about 340 per environment, twice over.
+ * The set totals 102 today, counted from `scheduledLokiReads()` rather than
+ * added up by hand: 19 `GLOBAL_ALERTS` at the floor of 1 (the event rules, the
+ * two job rules among them, and the hourly HubSpot sync and poll review
+ * rules), 2 for the two route rules, 1 for the shed rule, 1 for the
+ * door-knocking recording rule, and 79 for the six that need a window wider
+ * than their interval (the two ratio rules at 20 each, admin impersonation at
+ * 10, the two 6h rules at 12 each, the email lookup at 5). Before the move to
+ * instant queries and the removal of dev alerting the same rules cost about
+ * 340 per environment, twice over.
  *
  * A rule that fires on any occurrence of a line belongs at the floor: a [1m]
  * window every minute with `keepFiringFor` (EVENT RULES in alerts.ts). A rule
@@ -419,7 +490,11 @@ describe('evaluation intervals', () => {
   // alert to Normal, and the hold is skipped, so a burst a minute apart pages
   // twice. The explicit zero is what keeps the idle minute an evaluation.
   it('makes every held rule evaluate to zero when idle', () => {
-    const held = [...GLOBAL_ALERTS, ...routeErrorAlerts()].filter(
+    const held = [
+      ...GLOBAL_ALERTS,
+      ...routeErrorAlerts(),
+      ...routeShedAlerts(),
+    ].filter(
       (alert) => alert.type === 'log' && alert.keepFiringFor !== undefined,
     )
     expect(held.length).toBeGreaterThan(0)
@@ -468,7 +543,11 @@ describe('evaluation intervals', () => {
   // The stack's `unifiedAlerting.minInterval` is 1m0s, and Grafana rejects a
   // rule group faster than that, which fails the whole prod deploy.
   it('never asks for an interval below the stack minimum', () => {
-    const tooFast = [...GLOBAL_ALERTS, ...routeErrorAlerts()]
+    const tooFast = [
+      ...GLOBAL_ALERTS,
+      ...routeErrorAlerts(),
+      ...routeShedAlerts(),
+    ]
       .filter(
         (alert) =>
           (alert.evaluationIntervalSeconds ?? DEFAULT_EVALUATION_SECONDS) < 60,
@@ -483,9 +562,11 @@ describe('evaluation intervals', () => {
   // so anywhere. Keeping the two commensurate means the `for` a reader sees is
   // the delay they actually get.
   it('keeps `for` a whole number of evaluation intervals', () => {
-    const slowAlerts = [...GLOBAL_ALERTS, ...routeErrorAlerts()].filter(
-      (alert) => alert.evaluationIntervalSeconds !== undefined,
-    )
+    const slowAlerts = [
+      ...GLOBAL_ALERTS,
+      ...routeErrorAlerts(),
+      ...routeShedAlerts(),
+    ].filter((alert) => alert.evaluationIntervalSeconds !== undefined)
     expect(slowAlerts.length).toBeGreaterThan(0)
 
     for (const alert of slowAlerts) {

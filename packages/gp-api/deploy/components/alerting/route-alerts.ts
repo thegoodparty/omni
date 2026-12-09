@@ -31,6 +31,27 @@ import {
 // the real list rather than a copy of it — see payments.controller.test.ts.
 export const EXCLUDED_STATUS_CODES = [400, 401, 402, 403, 404, 409, 498]
 
+// NOT EVERY 5xx IS A FAULT, AND THE ONE THAT IS NOT IS THE READ SHED.
+//
+// The election read cap refuses a machine read with `503` plus a
+// `Retry-After` — a decision, answered in about a second, that the caller
+// should come back later (ENG-11826, serviceReadConcurrency.interceptor.ts).
+// It is not a broken route, but the counted `Request completed` line carries
+// only the status, so a rule that judges status codes cannot tell the two
+// apart: it counted 594 deliberate refusals on 11 routes in one minute and
+// paged once for each route (ENG-11848).
+//
+// A status code is still not on the exclusion list, deliberately. Excluding
+// 503 outright would hide every real one, and a volume floor cannot separate
+// a refusal from a fault when the refusal is 91% of everything those routes
+// logged in a day. What separates them is the answer's own identity: a reply
+// that tells the caller when to come back is not a fault, and
+// `completionResponse` in observability/logging/logger-module.ts writes that
+// `Retry-After` onto the completion line as `response_retryAfter`. One refusal
+// still pages nothing; one real error still pages on the first occurrence.
+const RETRY_LATER_LABEL = 'response_retryAfter'
+const notARetryLater = `${RETRY_LATER_LABEL} = ""`
+
 // The notification has to state the same vocabulary the filter applies, so it
 // reads from the constant instead of restating it. The previous hardcoded
 // prose was already one edit away from lying to whoever it paged.
@@ -100,9 +121,12 @@ const anyErrorFilter = orNoStatus(
   [
     'response_statusCode >= 400',
     ...EXCLUDED_STATUS_CODES.map((code) => `response_statusCode != ${code}`),
+    notARetryLater,
   ].join(' and '),
 )
-const serverErrorFilter = orNoStatus('response_statusCode >= 500')
+const serverErrorFilter = orNoStatus(
+  ['response_statusCode >= 500', notARetryLater].join(' and '),
+)
 // ---------------------------------------------------------------------------
 // The six queries that read Loki
 // ---------------------------------------------------------------------------
@@ -475,8 +499,8 @@ const serverErrorFilterFor = (group: RouteAlertGroup) => {
   if (silenced.length === 0) return serverErrorFilter
   return orNoStatus(
     [
-      '( response_statusCode >= 500 and response_statusCode != 504 )',
-      `( response_statusCode = 504 and ${ROUTE_LABEL} !~ \`${routeEndpointPattern(silenced)}\` )`,
+      `( response_statusCode >= 500 and response_statusCode != 504 and ${notARetryLater} )`,
+      `( response_statusCode = 504 and ${ROUTE_LABEL} !~ \`${routeEndpointPattern(silenced)}\` and ${notARetryLater} )`,
     ].join(' or '),
   )
 }
@@ -545,3 +569,87 @@ export const routeErrorAlerts = (): Alert[] =>
       ),
     } satisfies Alert
   })
+
+// THE OTHER HALF OF ENG-11848: ONE PAGE PER SHED WAVE, NOT ONE PER ROUTE.
+//
+// Excluding the refusal from the route rules is necessary and not sufficient.
+// A crawl wave that outruns the cap is worth knowing about — it is the state in
+// which a read is refused rather than delayed, and where a bigger wave would
+// start losing reads the crawl never comes back for — but a wave is ONE event,
+// and eleven routes paging on it makes an incident out of a design decision.
+//
+// SO THIS RULE COUNTS THE REFUSALS THEMSELVES, ACROSS EVERY ROUTE, WITH A
+// FLOOR. The interceptor logs one warn line per refusal
+// (`Machine read refused: ...`, serviceReadConcurrency.interceptor.ts, mirrored
+// here because deploy/ has its own dependency tree and that module imports
+// Nest) and it carries no route dimension once summed, so a wave is a single
+// series and Grafana raises a single instance from it.
+//
+// THE FLOOR IS 1,500 REFUSALS IN TEN MINUTES, and it comes from the two waves
+// anyone has measured, both in prod: 594 refusals in the ten minutes of
+// 2026-12-08 09:53-10:02Z (the wave that produced the ELEVEN pages this rule
+// replaces; verified against Loki, `sum(count_over_time(... |= "Machine read
+// refused" [10m]))` peaks at 594 there and the 24h total is 594, so this was
+// the only shed in the day), and 5,072 in about two minutes on 2026-12-01
+// (the wave that replaced 21 ECS tasks, from the interceptor's own class
+// comment). 1,500 sits 2.5x above the benign wave and 3.4x below the harmful
+// one, which is wide enough to survive a crawl growing, and it is written down
+// as ONE observation of each rather than a curve: record every later wave's
+// peak here and re-derive the number once there is a spread.
+//
+// IT COSTS ONE READ, HOURS APART: a ten-minute window evaluated every ten
+// minutes reads the stream once a day, 1x ingest, where a minute window on a
+// minute interval would spend six. A ten-minute evaluation is right for a rule
+// whose subject is a MULTI-MINUTE wave — the price is a page up to ten minutes
+// after the wave starts, which is later than any route page and irrelevant
+// here, because nothing an operator would do about a shed is measured in
+// minutes.
+//
+// `keepFiringFor` is two evaluation intervals: a wave that straddles a boundary
+// would otherwise page, resolve and page again for one crawl, and holding
+// longer than that would swallow a second, larger wave into the first page
+// instead of paging on it. `or vector(0)` is what makes the hold work at all
+// (an idle `sum(count_over_time(...))` returns no series, and `noDataState: OK`
+// resolves on no data rather than holding).
+//
+// `| keep service_name` for the reason the route rules carry theirs: without
+// it the counted vector is one series per refusal line, and a wave is measured
+// in hundreds of them. Summed either way the value is the same; the label set
+// is what can hit Loki's per-query series cap on the day the wave is largest.
+const SHED_REFUSAL_LINE = 'Machine read refused'
+const SHED_WINDOW: RouteWindow = {
+  range: '10m',
+  prose: '10 minutes',
+  seconds: 600,
+  offsetSeconds: 30,
+  offsetProse: '30 seconds',
+}
+export const SHED_REFUSAL_FLOOR = 1_500
+export const SHED_KEEP_FIRING_FOR = '20m'
+
+export const routeShedAlerts = (): Alert[] => [
+  {
+    slug: 'machine-read-shed',
+    name: 'Machine reads shed by the election read cap',
+    type: 'log' as const,
+    expr: [
+      `sum(count_over_time(`,
+      `{service_name="gp-api", deployment_environment_name="$ENV"}`,
+      `|= "${SHED_REFUSAL_LINE}"`,
+      `| keep service_name`,
+      `[${SHED_WINDOW.range}])) or vector(0)`,
+    ].join(' '),
+    threshold: SHED_REFUSAL_FLOOR,
+    for: '0m',
+    keepFiringFor: SHED_KEEP_FIRING_FOR,
+    timeRangeSeconds: SHED_WINDOW.seconds,
+    timeRangeOffsetSeconds: SHED_WINDOW.offsetSeconds,
+    evaluationIntervalSeconds: SHED_WINDOW.seconds,
+    message: [
+      `gp-api refused more than ${SHED_REFUSAL_FLOOR.toLocaleString('en-US')} machine election reads in the last ${SHED_WINDOW.prose}, across every route at once. The window ends ${SHED_WINDOW.offsetProse} before this check, so the newest refusals are not counted yet.`,
+      'Each refusal is the read cap working: a machine caller — in practice gp-marketing’s crawl — asked for more election-db reads at once than `SERVICE_READ_MAX_IN_FLIGHT` allows, waited one second for a slot and was told to come back in 10 (see the class comment in `serviceReadConcurrency.interceptor.ts`). It is NOT a route error: the per-route rules deliberately ignore a response that carries a `Retry-After` (`notARetryLater` in `route-alerts.ts`).',
+      'So the question here is volume, not breakage. A wave this size is the crawl driving the cap through its waiting room, and it is worth one look because the cap refusing at this rate is one step from the state that matters: reads being dropped while tasks are replaced, which is the 2026-12-01 incident (ENG-11826). Check whether ECS is scaling out at the same time and whether any route is answering 5xx for a reason other than the shed — those still page on their own.',
+      'Click *View in Grafana* to see the count over the last hour. The refusals themselves are in Loki: search `{service_name="gp-api", deployment_environment_name="prod"} |= "Machine read refused"` for the endpoints, instance ids and retry hints of this wave.',
+    ].join('\n\n'),
+  },
+]
