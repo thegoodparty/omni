@@ -293,6 +293,23 @@ describe('a Win text carrying a proposal key', () => {
       ).toMatchObject({ proposalKey: PROPOSAL_KEY })
     })
 
+    it('refuses a hub draft converted in place once a send from it was paid', async () => {
+      const saved = await service.prisma.outreach.create({
+        data: {
+          campaignId: campaign.id,
+          organizationSlug: orgSlug,
+          outreachType: OutreachType.p2p,
+          status: OutreachStatus.draft,
+        },
+      })
+      const send = await submitDraft({ sourceDraftOutreachId: saved.id })
+      await submitDraft({ draftOutreachId: saved.id })
+
+      await finalize((send.data as { id: number }).id)
+
+      expect(await finalize(saved.id)).toBe('duplicate_refused')
+    })
+
     describe('paid at once', () => {
       // The trigger holds each claim's write open, so the second payment
       // reaches its sibling check while the first is uncommitted. Without

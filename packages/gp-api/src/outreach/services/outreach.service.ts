@@ -377,7 +377,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: draft.id, status: OutreachStatus.draft },
       data: {
         status: OutreachStatus.pending_payment,
-        // A card's draft keeps the card when its key moves to another send.
+        // A draft converted in place stays tied to its card and to the
+        // sends built from it, so the duplicate guards see both.
+        sourceDraftOutreachId: draft.id,
         ...(draft.proposalKey !== null && {
           cardProposalKey: draft.proposalKey,
         }),

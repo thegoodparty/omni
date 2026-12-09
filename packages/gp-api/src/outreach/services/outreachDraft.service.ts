@@ -409,7 +409,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   // it goes, since the paid send replaces it; an unpaid send just gives it
   // up. Idempotent, so a redelivery can run it again.
   async takeCardKey(outreachId: number): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+    const draftHolderId = await this.client.$transaction(async (tx) => {
       const paid = await tx.outreach.findUniqueOrThrow({
         where: { id: outreachId },
         select: {
@@ -427,7 +427,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
         paid.proposalKey === key ||
         UNBOOKED_STATUSES.some((status) => status === paid.status)
       ) {
-        return
+        return null
       }
       const holder = await tx.outreach.findUnique({
         where: { proposalKey: key },
@@ -438,24 +438,36 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           holder.organizationSlug !== paid.organizationSlug ||
           !UNSENT_PROPOSAL_STATUSES.some((status) => status === holder.status)
         ) {
-          return
+          return null
         }
-        if (holder.status === OutreachStatus.draft) {
-          await tx.outreach.deleteMany({
-            where: { id: holder.id, status: OutreachStatus.draft },
-          })
-        } else {
-          await tx.outreach.update({
-            where: { id: holder.id },
-            data: { proposalKey: null },
-          })
-        }
+        // The holder keeps the card, so a tab still on it is tied to it
+        // even if the teardown below never lands.
+        await tx.outreach.update({
+          where: { id: holder.id },
+          data: { proposalKey: null, cardProposalKey: key },
+        })
       }
       await tx.outreach.updateMany({
         where: { id: outreachId, proposalKey: null },
         data: { proposalKey: key },
       })
+      return holder?.status === OutreachStatus.draft ? holder.id : null
     })
+    // A draft holder goes through the full teardown, so its image and any
+    // reserved credit go with it. Best effort: the paid send stands.
+    if (draftHolderId === null) return
+    try {
+      const row = await this.model.findFirst({
+        where: { id: draftHolderId, status: OutreachStatus.draft },
+        include: { robocall: true, email: { select: { imageUrl: true } } },
+      })
+      if (row) await this.deleteDraftRow(row)
+    } catch (error) {
+      this.logger.error(
+        { error: serializeError(error), outreachId: draftHolderId },
+        "a paid card send left the card's draft behind",
+      )
+    }
   }
 
   // A full replace on every save. The image stays unless a new one rides
