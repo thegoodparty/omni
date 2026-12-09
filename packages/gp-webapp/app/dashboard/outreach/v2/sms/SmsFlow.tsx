@@ -85,6 +85,7 @@ import {
   createOutreachDraft,
   updateOutreachDraft,
 } from 'helpers/createOutreachDraft'
+import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
 import { useWinSmsHoldFlag } from 'app/shared/experiments/winSmsHoldFlag'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { CheckoutSessionProvider } from 'app/dashboard/purchase/components/CheckoutSessionProvider'
@@ -190,6 +191,7 @@ import {
   useServeSmsSend,
   type ServeSmsCreateFn,
 } from './useServeSmsSend'
+import { useSmsComposeReview } from './useSmsComposeReview'
 
 // The managed civic panel's earliest start day: tomorrow, or the Monday
 // after when tomorrow is a weekend day.
@@ -1609,6 +1611,12 @@ export const SmsFlow = ({
     passed: standardsFailures.length === 0,
     failures: standardsFailures,
   }
+  // Win only: SmsFlow is shared with Serve, which has no automated review.
+  const { enabled: autoReviewFlagOn } = useWinSmsAutoApproveFlag(isWinSms)
+  const composeReview = useSmsComposeReview(
+    isWinSms && !managed && autoReviewFlagOn,
+    composedMessage,
+  )
   const bracketsToFill = unfilledBrackets(message)
   // gp-api refuses a JOIN line on any Serve text but the managed invite, so
   // a pasted one is caught here, in the same words, before the create.
@@ -2759,19 +2767,20 @@ export const SmsFlow = ({
                       label: 'Continue',
                       // Stays pressable while something is missing: a press
                       // shows what (design rule 4) instead of a dead button.
-                      onClick: () => {
+                      onClick: async () => {
                         if (!composeReady) {
                           setComposeContinueAttempts((n) => n + 1)
                           return
                         }
-                        if (showCropper) {
-                          if (!croppedImage) return
-                          setImage(croppedImage)
-                        }
+                        if (showCropper && !croppedImage) return
+                        if (!(await composeReview.check())) return
+                        if (showCropper && croppedImage) setImage(croppedImage)
                         setStepId(showPreviewStep ? 'preview' : 'schedule')
                       },
+                      loading: composeReview.pending,
                       disabled:
                         draftMutation.isPending ||
+                        composeReview.pending ||
                         (showCropper && croppedImage === null),
                     }
                   : stepId === 'preview'
@@ -3397,6 +3406,7 @@ export const SmsFlow = ({
             imageError={imageError}
             onImageError={setImageError}
             continueAttempts={composeContinueAttempts}
+            review={composeReview.notice}
             {...(managed && {
               onDictated: () => {
                 managedUsedDictationRef.current = true

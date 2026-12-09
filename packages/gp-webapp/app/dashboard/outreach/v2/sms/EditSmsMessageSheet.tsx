@@ -13,6 +13,7 @@ import { Loader2Icon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useCampaign } from '@shared/hooks/useCampaign'
+import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
 import { ListDetailsSheetShell } from '../listDetails/ListDetailsSheetShell'
 import { SmsComposeStep, type SmsRequiredPart } from './SmsComposeStep'
 import { SmsPreviewStep } from './SmsPreviewStep'
@@ -26,6 +27,7 @@ import {
   unfilledBrackets,
   withSampleFirstName,
 } from './smsCompose.util'
+import { useSmsComposeReview } from './useSmsComposeReview'
 
 interface EditSmsMessageSheetProps {
   outreachId: number
@@ -80,6 +82,9 @@ export const EditSmsMessageSheet = ({
     brackets.length === 0 &&
     message.length <= SMS_COMPOSED_MAX_LENGTH
 
+  const { enabled: autoReviewFlagOn } = useWinSmsAutoApproveFlag()
+  const composeReview = useSmsComposeReview(autoReviewFlagOn, message)
+
   const saveMutation = useMutation({
     mutationFn: () =>
       clientRequest('PATCH /v1/outreach/:id/sms/script', {
@@ -114,11 +119,12 @@ export const EditSmsMessageSheet = ({
     setMessage(next)
   }
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     if (!canContinue) {
       setContinueAttempts((attempts) => attempts + 1)
       return
     }
+    if (!(await composeReview.check())) return
     setStep('preview')
   }
 
@@ -152,9 +158,12 @@ export const EditSmsMessageSheet = ({
                 <Button
                   size="large"
                   className="min-w-0 flex-1"
-                  disabled={paidForByRemoved}
-                  onClick={handleContinue}
+                  disabled={paidForByRemoved || composeReview.pending}
+                  onClick={() => void handleContinue()}
                 >
+                  {composeReview.pending && (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  )}
                   Continue
                 </Button>
                 <Button
@@ -222,6 +231,7 @@ export const EditSmsMessageSheet = ({
           imageError={null}
           onImageError={() => undefined}
           continueAttempts={continueAttempts}
+          review={composeReview.notice}
         />
       ) : (
         <SmsPreviewStep

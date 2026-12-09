@@ -282,6 +282,16 @@ exact line to restore (`standardsFailureCopy` in `SmsComposeStep.tsx`), with an
 the line back where the flow writes it (`addOptOutBack` and siblings in
 `smsCompose.util.ts`).
 
+Behind `win-sms-auto-approve` (`useWinSmsAutoApproveFlag`, Win only), Continue
+on the compose step and in `EditSmsMessageSheet` first calls
+`POST /v1/outreach/sms/review` through `useSmsComposeReview`
+(`v2/sms/useSmsComposeReview.ts`); flag off makes no call. A fail keeps the
+step and `SmsComposeReviewNotice` shows each finding's
+`SMS_REVIEW_RULE_COPY.candidate` line plus the model note. An unsure shows the
+notice once and the next Continue on the same text goes on. A thrown error
+(network, 5xx, the 10s client timeout) goes on silently. The result is keyed
+to the exact script, so an edit clears it and the next Continue reviews again.
+
 On a Win new text (not Serve, the managed invite or the edit sheet) the
 compose card's bottom bar adds Bold, Italic and Add emoji on the left
 (`v2/sms/SmsFormatBar.tsx`, on when `SmsFlow` passes `formatting`). Bold and
