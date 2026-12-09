@@ -91,7 +91,13 @@ const allKeys = [
 ].map((m) => ({
   oid: m[1],
   kind: m[2],
-  key: m[3],
+  // build.py writes the key through html.escape; data-go and data-gp-step are unescaped.
+  key: m[3]
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, '&'),
 }))
 const keys = allKeys.filter(
   ({ oid, key }) => !only || only.has(`${oid.slice(-1)}/${key}`),

@@ -192,8 +192,11 @@ const measurer = await browser.newPage({
 // A text frame is as tall as its content: render it once and read the height.
 const measure = async (body) => {
   await measurer.setContent(
-    `<style>body{margin:0;font-family:Inter,system-ui,sans-serif}.n{font-size:14px;line-height:1.5}.n ul,.n ol{margin:0 0 8px;padding-left:20px}.n li+li{margin-top:4px}.n p{margin:0 0 8px}.n dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:0}.n dd{margin:0}</style><div id="m" style="width:${LEFT}px;box-sizing:border-box;padding:${PAD}px;display:flex;flex-direction:column;gap:12px">${body}</div>`,
+    `<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet"><style>body{margin:0;font-family:Inter,system-ui,sans-serif}.n{font-size:14px;line-height:1.5}.n ul,.n ol{margin:0 0 8px;padding-left:20px}.n li+li{margin-top:4px}.n p{margin:0 0 8px}.n dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:0}.n dt{color:#4a5562;font-weight:600}.n dd{margin:0}</style><div id="m" style="width:${LEFT}px;box-sizing:border-box;padding:${PAD}px;display:flex;flex-direction:column;gap:12px">${body}</div>`,
+    { waitUntil: 'networkidle' },
   )
+  // Measure in the published frame's font, or a label that wraps there is cut off.
+  await measurer.evaluate(() => document.fonts.ready)
   return (
     Math.ceil(
       await measurer.$eval('#m', (el) => el.getBoundingClientRect().height),
