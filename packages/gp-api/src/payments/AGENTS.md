@@ -191,6 +191,10 @@ each guard exists because a customer was double-billed without it):
    first: the paid-invoice webhook empties that slot right after it flips
    `isPro`, so `isPro` is what tells this request's own expiry cleanup from a
    rival checkout that was just paid (ENG-11837).
+   The CAS bumps `updated_at`, the version `patchUserMetaData` locks on, so
+   a metadata write that read the row before a swap retries instead of
+   writing the old id back over the new one. Any raw `meta_data` write
+   needs the same bump.
 
 ### Unmatched subscription events
 
