@@ -69,7 +69,8 @@ const lineOf = (node) =>
   sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
 const fail = (node, message) => problems.push({ line: lineOf(node), message })
 
-// Copied from check-design-system-count.mjs, so a flow restyles exactly what the product would.
+// Color and sized-control rules copied from check-design-system-count.mjs; the any-component
+// size rule below (ANY_SIZE_RE) is stricter than CI on purpose.
 const COLOR_WORDS =
   'primary|secondary|tertiary|destructive|success|info|warning|error|muted|accent|foreground|background|card|popover|border|input|ring|white|black|transparent|current|brand|base|neutral|grayscale|slate|gray|zinc|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|components|tw|link|disabled|inherit'
 const RESTYLE_RES = [
