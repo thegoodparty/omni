@@ -15,6 +15,7 @@ describe('OutreachController', () => {
   let mockOutreachService: {
     create: ReturnType<typeof vi.fn>
     findByCampaignId: ReturnType<typeof vi.fn>
+    assertP2pLeadTime: ReturnType<typeof vi.fn>
   }
   let mockS3Service: {
     buildKey: ReturnType<typeof vi.fn>
@@ -66,6 +67,7 @@ describe('OutreachController', () => {
     mockOutreachService = {
       create: vi.fn().mockResolvedValue({ id: 1 }),
       findByCampaignId: vi.fn().mockResolvedValue([]),
+      assertP2pLeadTime: vi.fn().mockResolvedValue(undefined),
     }
     mockS3Service = {
       buildKey: vi.fn(
@@ -259,6 +261,25 @@ describe('OutreachController', () => {
         p2pDto,
         'https://cdn.example.com/p2p.png',
       )
+    })
+
+    it('refuses a P2P date inside the floor before uploading the image', async () => {
+      mockOutreachService.assertP2pLeadTime.mockRejectedValue(
+        new BadRequestException('too soon'),
+      )
+
+      await expect(
+        controller.create(
+          mockUser,
+          baseCampaign,
+          baseOrganization,
+          p2pDto as never,
+          mockImage as never,
+        ),
+      ).rejects.toThrow('too soon')
+
+      expect(mockS3Service.uploadFile).not.toHaveBeenCalled()
+      expect(mockOutreachService.create).not.toHaveBeenCalled()
     })
 
     it('creates outreach without image when outreachType does not require one', async () => {

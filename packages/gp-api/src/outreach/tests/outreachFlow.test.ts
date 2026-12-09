@@ -625,8 +625,11 @@ describe('Outreach submission flow — single API call contract', () => {
       it('flag on: 23h out is a 400 and 25h out is created', async () => {
         setAutoApprove(true)
 
+        filesUploadFile.mockClear()
         expect((await submitAt(23)).status).toBe(400)
+        expect(filesUploadFile).not.toHaveBeenCalled()
         expect((await submitAt(25)).status).toBe(201)
+        expect(filesUploadFile).toHaveBeenCalledTimes(1)
       })
 
       it('flag off: 30h out is a 400 and 49h out is created', async () => {

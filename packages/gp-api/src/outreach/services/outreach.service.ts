@@ -415,7 +415,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   // The payload's date is an offset-annotated instant, so it compares to
   // now directly; the floor is Peerly's review window plus, with auto-approve
   // off, the staff step.
-  private async assertP2pLeadTime(user: User, date: string | undefined) {
+  async assertP2pLeadTime(user: User, date: string | undefined) {
     if (!date) return
     const autoApprove = await this.features.isFeatureEnabled({
       user,
