@@ -6,7 +6,7 @@ import { format } from '@redtea/format-axios-error'
 import { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios'
 import { Methods } from 'http-constants-ts'
 import { PinoLogger } from 'nestjs-pino'
-import { lastValueFrom, retry, timer } from 'rxjs'
+import { Observable, lastValueFrom, retry, timer } from 'rxjs'
 import { isAxiosResponse } from '@/shared/util/http.util'
 import { PeerlyBaseConfig } from '../config/peerlyBaseConfig'
 import { PeerlyAuthenticatedUser } from '../peerly.types'
@@ -123,25 +123,35 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
       data,
     })
     return lastValueFrom(
-      options?.retry === false
-        ? response$
-        : response$.pipe(
-            retry({
-              count: RETRY_MAX,
-              delay: (error: AxiosError, retryCount: number) => {
-                if (!this.isRetryableError(error)) throw error
-                this.logger.warn(
-                  {
-                    retryCount,
-                    code: error.code,
-                    status: error.response?.status,
-                  },
-                  `Peerly API request retry attempt ${retryCount}`,
-                )
-                return timer(Math.pow(2, retryCount) * 100)
-              },
-            }),
-          ),
+      options?.retry === false ? response$ : this.withRetry(response$),
+    )
+  }
+
+  /**
+   * The one retry policy every Peerly call gets. The login below reuses it
+   * rather than going without: a 502 from Peerly's edge is the same transient
+   * failure on /token-auth as on any other path, and the login gates all of
+   * them.
+   */
+  private withRetry<T>(
+    response$: Observable<AxiosResponse<T>>,
+  ): Observable<AxiosResponse<T>> {
+    return response$.pipe(
+      retry({
+        count: RETRY_MAX,
+        delay: (error: AxiosError, retryCount: number) => {
+          if (!this.isRetryableError(error)) throw error
+          this.logger.warn(
+            {
+              retryCount,
+              code: error.code,
+              status: error.response?.status,
+            },
+            `Peerly API request retry attempt ${retryCount}`,
+          )
+          return timer(Math.pow(2, retryCount) * 100)
+        },
+      }),
     )
   }
 
@@ -173,10 +183,16 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
     try {
       const response: AxiosResponse<PeerlyAuthenticationResponseBody> =
         await lastValueFrom(
-          this.httpService.post(`${this.baseUrl}/token-auth`, {
-            email: this.email,
-            password: this.password,
-          }),
+          this.withRetry(
+            this.httpService.post<PeerlyAuthenticationResponseBody>(
+              `${this.baseUrl}/token-auth`,
+              {
+                email: this.email,
+                password: this.password,
+              },
+              { timeout: this.httpTimeoutMs },
+            ),
+          ),
         )
       const { data } = response
       if (!data) {
@@ -220,9 +236,30 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
     }
   }
 
+  // A token inside the renewal window still works until its own exp, so it is
+  // usable for the calls that follow a failed refresh.
+  private hasUsableToken(): boolean {
+    return Boolean(
+      this.token &&
+      this.tokenExpiry &&
+      this.tokenExpiry - Math.floor(Date.now() / 1000) > 0,
+    )
+  }
+
   private async getToken(): Promise<string> {
     if (this.shouldRenewToken()) {
-      await this.renewToken()
+      try {
+        await this.renewToken()
+      } catch (error) {
+        // Failing the caller here takes down every Peerly path on this
+        // container for the five minutes the current token still has left.
+        // Serve it instead and let the next call try the refresh again.
+        if (!this.hasUsableToken()) throw error
+        this.logger.warn(
+          { error },
+          'Peerly token renewal failed; using the cached token until it expires',
+        )
+      }
     }
     if (!this.token) {
       throw new Error('No valid Peerly token available')
