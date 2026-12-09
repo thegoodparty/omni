@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto'
-import { APICallError, LoadAPIKeyError } from 'ai'
+import { APICallError, LoadAPIKeyError, NoObjectGeneratedError } from 'ai'
 import type { TestContext } from 'vitest'
 import { compareOutputs } from './grader'
 
@@ -57,6 +57,8 @@ export const checkPair = async (
         throw new Error(
           `Grader model refused authentication (HTTP ${error.statusCode})`,
         )
+      if (NoObjectGeneratedError.isInstance(error))
+        throw new Error('Grader did not return valid verdict JSON')
       throw new Error('Grader did not return a judgment')
     })
     const verdict =

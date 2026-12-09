@@ -117,6 +117,47 @@ it('does not return a verdict if AgentCore denies the search', async () => {
   expect(send).toHaveBeenCalledOnce()
 })
 
+it('validates the final JSON block when Bedrock puts prose before it', async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: {
+      ...answer(''),
+      content: [
+        { type: 'text', text: 'I compared the published permit fees.' },
+        {
+          type: 'text',
+          text: '{"preference":"B","reason":"B gives the correct fee."}',
+        },
+      ],
+    },
+  })
+  vi.mocked(resolveJudgeModel).mockReturnValue(model)
+  await expect(compareOutputs('first', 'second')).resolves.toEqual({
+    preference: 'B',
+    reason: 'B gives the correct fee.',
+  })
+  expect(model.doGenerateCalls).toHaveLength(1)
+})
+
+it('does not accept a final JSON block outside the verdict schema', async () => {
+  const model = new MockLanguageModelV3({
+    doGenerate: {
+      ...answer(''),
+      content: [
+        { type: 'text', text: 'I compared the published permit fees.' },
+        {
+          type: 'text',
+          text: '{"preference":"unknown","reason":"No strong signal."}',
+        },
+      ],
+    },
+  })
+  vi.mocked(resolveJudgeModel).mockReturnValue(model)
+  await expect(compareOutputs('first', 'second')).rejects.toMatchObject({
+    name: 'AI_NoObjectGeneratedError',
+  })
+  expect(model.doGenerateCalls).toHaveLength(1)
+})
+
 it('returns a native boolean with a reason for a statement', async () => {
   const model = new MockLanguageModelV3({
     doGenerate: answer('{"holds":false,"reason":"There is no dollar figure."}'),

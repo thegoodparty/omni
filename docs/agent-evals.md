@@ -164,7 +164,9 @@ fixtures stay out of git, but the model still receives the outputs. Only use
 synthetic or cleared outputs. Do not post fixture reports to public PRs.
 
 Set `JUDGE_MODEL` and the provider's key. A model authentication failure is
-reported separately from a bad verdict. For AgentCore Web Search, set
+reported separately from an invalid verdict. The judge validates the final
+JSON block separately if the provider sends it after a prose block. For
+AgentCore Web Search, set
 `AWS_PROFILE=gp-engineer` locally; in CI the runner uses the CI role. Search
 defaults to `us-west-2` unless `AWS_REGION` is set.
 
