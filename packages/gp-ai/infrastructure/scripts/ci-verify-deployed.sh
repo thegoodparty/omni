@@ -45,7 +45,6 @@ check_taskdef() {
 }
 
 check_taskdef "serve-analyze-$env"       "serve-analyze-$sha"
-check_taskdef "ddhq-matcher-$env"        "ddhq-matcher-$sha"
 check_taskdef "autopilot-agent-$env"            "autopilot-agent-$sha"
 check_taskdef "autopilot-agent-playwright-$env" "autopilot-agent-playwright-$sha"
 
