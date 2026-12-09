@@ -26,7 +26,6 @@ import {
   UserRole,
 } from '../../generated/prisma'
 import { OutreachService } from '../services/outreach.service'
-import { OutreachSmsReviewService } from '../services/outreachSmsReview.service'
 import { hashSmsMessage } from '../services/outreachSmsReviewJob.service'
 
 const service = useTestService({ jobs: true })
@@ -404,10 +403,9 @@ describe('outreachSmsReview job', () => {
 
     it('dead-letters when the review cannot be saved, instead of dropping it', async () => {
       const row = await seedOutreach()
-      vi.spyOn(
-        service.app.get(OutreachSmsReviewService),
-        'review',
-      ).mockRejectedValue(new Error('db down'))
+      vi.spyOn(service.prisma.outreachReview, 'create').mockRejectedValue(
+        new Error('db down'),
+      )
 
       const result = await service.app
         .get(JobsService)
@@ -420,6 +418,7 @@ describe('outreachSmsReview job', () => {
 
       expect(result.deadLetters).toHaveLength(1)
       expect(result.deadLetters[0]?.name).toBe('outreachSmsReview')
+      expect(await reviewsOf(row.id)).toHaveLength(0)
     })
   })
 })
