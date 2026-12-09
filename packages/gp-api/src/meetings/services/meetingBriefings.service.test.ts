@@ -118,18 +118,19 @@ const seedScheduleForOrg = async (
       data: { organizationSlug: orgSlug, userId: service.user.id },
       select: { id: true },
     }))
+  const sourceRunCreatedAt = new Date('2000-01-01T00:00:00.000Z')
   await service.prisma.meetingSchedule.upsert({
     where: { electedOfficeId: office.id },
     create: {
       electedOfficeId: office.id,
       artifact: body,
       sourceRunId: `seed-schedule-${orgSlug}`,
-      sourceRunCreatedAt: new Date(),
+      sourceRunCreatedAt,
     },
     update: {
       artifact: body,
       sourceRunId: `seed-schedule-${orgSlug}`,
-      sourceRunCreatedAt: new Date(),
+      sourceRunCreatedAt,
     },
   })
   mockS3({ [artifactKey]: JSON.stringify(body) })
