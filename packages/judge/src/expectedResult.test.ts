@@ -167,9 +167,13 @@ describe('registerSuite', () => {
     expect(tests.map(({ id }) => id)).toEqual(['clean', 'leak'])
   })
 
-  it('runs every attempt and passes when each one reproduces the expected', async () => {
+  it('starts all three attempts before any finish and passes when each reproduces the expected', async () => {
     const { globals, tests } = fakeVitest()
-    const run = vi.fn(async () => 'out')
+    const release = Promise.withResolvers<void>()
+    const run = vi.fn(async () => {
+      await release.promise
+      return 'out'
+    })
     registerSuite(
       {
         name: 'gate',
@@ -182,8 +186,15 @@ describe('registerSuite', () => {
       judgeModelWith(modelAnswering('clean')),
     )
     const { context, failures } = recordingContext()
-    await tests[0]!.run(context)
-    expect(run).toHaveBeenCalledTimes(ATTEMPTS_PER_CASE)
+    const execution = tests[0]!.run(context)
+    try {
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3), {
+        timeout: 500,
+      })
+    } finally {
+      release.resolve()
+      await execution
+    }
     expect(failures).toEqual([])
   })
 

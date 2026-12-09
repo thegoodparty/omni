@@ -144,6 +144,27 @@ const runAttempt = async <Input, Output, Judgment>(
   return judgment
 }
 
+const runAttempts = async <Result>(
+  run: (attempt: number) => Promise<Result>,
+): Promise<Result[]> => {
+  const attempts = await Promise.allSettled(
+    Array.from({ length: ATTEMPTS_PER_CASE }, (_, index) => run(index + 1)),
+  )
+  const judgments: Result[] = []
+  const failures: string[] = []
+  for (const [index, attempt] of attempts.entries()) {
+    if (attempt.status === 'fulfilled') judgments.push(attempt.value)
+    else {
+      const error = attempt.reason
+      failures.push(
+        `attempt ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+  if (failures.length) throw new Error(failures.join('\n'))
+  return judgments
+}
+
 // Exported so a unit test can drive it with fake globals and a fake model.
 // Every attempt runs before any of them is asserted, so a mismatch's record
 // says which attempts disagreed instead of stopping at the first.
@@ -156,12 +177,9 @@ export const registerSuite = <Input, Output, Judgment>(
     for (const theCase of suite.cases) {
       vitest.it.concurrent(theCase.id, async (context) => {
         const annotate = annotateWith(context)
-        const judgments: Judgment[] = []
-        for (let attempt = 1; attempt <= ATTEMPTS_PER_CASE; attempt++) {
-          judgments.push(
-            await runAttempt(suite, theCase, attempt, model, annotate),
-          )
-        }
+        const judgments = await runAttempts((attempt) =>
+          runAttempt(suite, theCase, attempt, model, annotate),
+        )
         for (const [index, judgment] of judgments.entries()) {
           context
             .expect(judgment, `attempt ${index + 1}`)
@@ -180,32 +198,19 @@ const registerCheckedSuite = <Input, Output>(
     for (const theCase of suite.cases) {
       vitest.it.concurrent(theCase.id, async (context) => {
         const annotate = annotateWith(context)
-        const failures: string[] = []
-        for (let attempt = 1; attempt <= ATTEMPTS_PER_CASE; attempt++) {
-          try {
-            const output = await runOutput(
-              suite.run,
-              theCase,
-              attempt,
-              annotate,
-            )
-            await theCase.check({
-              output,
-              expect: context.expect,
-              expectThat: async (statement) => {
-                const { holds, reason } = await judgeStatement(statement, {
-                  on: renderValue(output),
-                })
-                context.expect(holds, `${statement}\n${reason}`).toBe(true)
-              },
-            })
-          } catch (error) {
-            failures.push(
-              `attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}`,
-            )
-          }
-        }
-        if (failures.length) throw new Error(failures.join('\n'))
+        await runAttempts(async (attempt) => {
+          const output = await runOutput(suite.run, theCase, attempt, annotate)
+          await theCase.check({
+            output,
+            expect: context.expect,
+            expectThat: async (statement) => {
+              const { holds, reason } = await judgeStatement(statement, {
+                on: renderValue(output),
+              })
+              context.expect(holds, `${statement}\n${reason}`).toBe(true)
+            },
+          })
+        })
       })
     }
   })

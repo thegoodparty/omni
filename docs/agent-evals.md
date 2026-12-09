@@ -13,7 +13,7 @@
 
 ## Expected-result suites
 
-Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default when each case provides its own `check`. If every case needs the same judgment, use `{ run, judge, cases }` and give each case an `expected` value instead. `run` defines the input and output types. Each case runs three times and fails if any attempt fails.
+Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default when each case provides its own `check`. If every case needs the same judgment, use `{ run, judge, cases }` and give each case an `expected` value instead. `run` defines the input and output types. Each case starts three attempts in parallel and fails if any attempt fails.
 
 Use a deterministic `judge` when the output has a value you can check directly. Otherwise, call `ctx.judgeModel(schema, prompt)` for a structured judgment. The judge also receives `ctx.input`. Each case runs three times and every judgment must equal `expected`. Use `await ctx.annotate(message, type)` in `run` to show useful intermediate results in Vitest. Model judging adds prompt and judgment annotations.
 
