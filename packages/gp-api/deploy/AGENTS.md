@@ -16,6 +16,21 @@ credentials that can refresh each stack and `IMAGE_URI` set to that stack's
 serving image. Record the results on the PR. Do not merge if either plan has
 an unexplained replacement or deletion.
 
+## Bedrock model agreements
+
+The dev stack owns the shared account’s Marketplace agreements for all Bedrock
+IDs in `src/llm/modelCatalog.ts`. `components/bedrock-model-agreements.ts`
+checks the US profiles, reads existing agreements without taking ownership,
+and uses `aws.bedrockfoundation.ModelAgreement` to accept a public offer for
+a missing agreement. The provider waits for `AVAILABLE` on creation; dev ECS
+depends on the resources. Once active, new agreements also become read-only
+references. Removing a catalog entry does not unsubscribe the shared account.
+
+Prod and preview do not provision agreements. The normal release train reaches
+prod only after dev deploy and E2E pass. Break-glass promotion bypasses dev:
+use it only for a revision whose agreements already exist. The ECS task role
+stays invoke-only.
+
 ## Key files
 
 | Path                                        | Purpose                                                                                                                                                                                                                                 |

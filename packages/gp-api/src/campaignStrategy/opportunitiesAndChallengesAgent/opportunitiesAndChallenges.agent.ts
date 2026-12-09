@@ -17,7 +17,7 @@ export const opportunitiesAndChallengesAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: OpportunitiesAndChallengesInputSchema,
   output: OpportunitiesAndChallengesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: OPPORTUNITIES_AND_CHALLENGES_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   // The plan links this run's id immediately after dispatch, so in production

@@ -1561,7 +1561,7 @@ describe('ChatStreamService', () => {
             }),
         })
         vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-        vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+        vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
         try {
           const logger = createMockLogger()
           const realLlm = new LlmService(

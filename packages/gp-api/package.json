@@ -208,6 +208,7 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
+    "@aws-sdk/client-bedrock": "3.1172.0",
     "@contentful/rich-text-types": "^17.0.0",
     "@goodparty_org/judge": "*",
     "@graphql-codegen/cli": "^5.0.4",

@@ -223,7 +223,7 @@ describe('admin job dead letters', () => {
         allowDeadLetterRedrive: retryable,
         input: z.object({ organizationSlug: z.string() }),
         output: z.object({ summary: z.string() }),
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         prompt: 'Return a briefing.',
         tools: {},
         onArtifact,

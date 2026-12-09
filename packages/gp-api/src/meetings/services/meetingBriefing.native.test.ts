@@ -709,7 +709,7 @@ describe('native briefing people evidence', () => {
     ]
     const prompts: string[] = []
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
       model: new MockLanguageModelV3({
         doStream: async ({ prompt }) => {

@@ -50,7 +50,7 @@ export const AGENTS: Record<string, AgentDefinition> = {
     allowDeadLetterRedrive: false,
     input: z.object({ organizationSlug: z.string(), topic: z.string() }),
     output: MyOutputSchema,
-    model: 'claude-sonnet-4-6',
+    model: 'bedrock.anthropic.claude-sonnet-4-6',
     prompt: MY_PROMPT,
     tools: { webSearch, fetchPage },
     onArtifact: (artifact, run, { get }) =>

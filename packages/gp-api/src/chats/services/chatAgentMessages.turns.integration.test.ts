@@ -726,7 +726,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
           expect.objectContaining({
             inputTokens: 70,
             outputTokens: 5,
-            model: sonnet,
+            model: 'bedrock.anthropic.claude-sonnet-4-6',
           }),
         ]),
       )

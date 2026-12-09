@@ -52,8 +52,8 @@ import { buildOrdinanceFlowSystemPrompt } from './services/ordinanceFlowPrompt'
 // rationales, drafts) flow into the model context, so it runs only supported Claude models.
 // The registry fails closed if an unsupported model is configured.
 export const ORDINANCE_FLOW_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // The tools a turn calls to present or change the draft, named once here so

@@ -51,7 +51,7 @@ export const opponentResearchAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: OpponentResearchInputSchema,
   output: OpponentResearchOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: OPPONENT_RESEARCH_PROMPT,
   tools: {
     webSearch,

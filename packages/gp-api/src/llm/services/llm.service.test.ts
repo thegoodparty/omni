@@ -34,7 +34,7 @@ const build = (): {
 describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+    vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
     vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
@@ -57,13 +57,13 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     const result = await service.chatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
     expect(result.content).toBe('hello')
     expect(result.tokens).toBe(10)
-    expect(result.model).toBe('claude-sonnet-4-6')
+    expect(result.model).toBe('bedrock.anthropic.claude-sonnet-4-6')
   })
 
   it('jsonCompletion validates the object against the schema', async () => {
@@ -76,7 +76,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     const result = await service.jsonCompletion({
       messages: [USER_MSG],
       schema: z.object({ answer: z.string() }),
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -94,7 +94,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     await service.jsonCompletion({
       messages: [USER_MSG],
       schema: z.object({ answer: z.string() }),
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       maxTokens: 200,
       retries: 0,
     })
@@ -121,7 +121,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
         },
       ],
       schema: z.object({ answer: z.string() }),
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -144,7 +144,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     await service.chatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       userId: 'user-123',
       retries: 0,
     })
@@ -170,7 +170,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     const result = await service.toolCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: [
         {
@@ -207,11 +207,14 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     const result = await service.chatCompletion({
       messages: [USER_MSG],
-      models: ['claude-opus-4-7', 'claude-sonnet-4-6'],
+      models: [
+        'bedrock.anthropic.claude-opus-4-7',
+        'bedrock.anthropic.claude-sonnet-4-6',
+      ],
       retries: 0,
     })
 
-    expect(result.model).toBe('claude-sonnet-4-6')
+    expect(result.model).toBe('bedrock.anthropic.claude-sonnet-4-6')
   })
 
   it('bails immediately on a permanent 4xx error', async () => {
@@ -223,7 +226,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     await expect(
       service.chatCompletion({
         messages: [USER_MSG],
-        models: ['claude-sonnet-4-6'],
+        models: ['bedrock.anthropic.claude-sonnet-4-6'],
         retries: 2,
       }),
     ).rejects.toThrow('400')
@@ -242,7 +245,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     const result = await service.chatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 2,
     })
 
@@ -261,7 +264,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     await service.jsonCompletion({
       messages: [USER_MSG],
       schema: z.object({ answer: z.string() }),
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       abortSignal: controller.signal,
       retries: 0,
     })
@@ -282,7 +285,7 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
 
     await service.chatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       abortSignal: controller.signal,
       retries: 0,
     })
@@ -304,7 +307,10 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
       service.jsonCompletion({
         messages: [USER_MSG],
         schema: z.object({ answer: z.string() }),
-        models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+        models: [
+          'bedrock.anthropic.claude-sonnet-4-6',
+          'bedrock.anthropic.claude-opus-4-7',
+        ],
         abortSignal: controller.signal,
         retries: 2,
       }),
@@ -326,7 +332,10 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
       service.jsonCompletion({
         messages: [USER_MSG],
         schema: z.object({ answer: z.string() }),
-        models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+        models: [
+          'bedrock.anthropic.claude-sonnet-4-6',
+          'bedrock.anthropic.claude-opus-4-7',
+        ],
         abortSignal: controller.signal,
         retries: 2,
       }),
@@ -343,7 +352,10 @@ describe('LlmService non-streaming (Anthropic via ai SDK)', () => {
     await expect(
       service.chatCompletion({
         messages: [USER_MSG],
-        models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+        models: [
+          'bedrock.anthropic.claude-sonnet-4-6',
+          'bedrock.anthropic.claude-opus-4-7',
+        ],
         retries: 2,
       }),
     ).rejects.toThrow('400')

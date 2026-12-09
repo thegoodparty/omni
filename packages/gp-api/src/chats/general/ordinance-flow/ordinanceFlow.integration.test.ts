@@ -282,7 +282,7 @@ describe('ordinance_flow chat (integration)', () => {
           outputTokens: 0,
           totalTokens: 0,
         }),
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
       }
     })
 

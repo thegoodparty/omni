@@ -14,7 +14,7 @@ export const raceOpponentSummaryAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: RaceOpponentSummaryInputSchema,
   output: RaceOpponentSummaryOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_SUMMARY_PROMPT,
   tools: {},
   // The summary's own persist, shared with the PMF Engine's result consumer: it

@@ -1,6 +1,6 @@
 ---
 title: PR previews use the dev Fireworks key
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-08
 code: ['#4372']
@@ -12,7 +12,7 @@ scope:
   - packages/gp-api/deploy/gp-api-secret-keys.ts
 supersedes:
   - 2026-12-07-gp-api-claude-uses-bedrock-us-system-profiles.md
-superseded_by:
+superseded_by: 2026-12-08-gp-api-model-catalog-owns-bedrock-agreements.md
 ---
 
 # PR previews use the dev Fireworks key
