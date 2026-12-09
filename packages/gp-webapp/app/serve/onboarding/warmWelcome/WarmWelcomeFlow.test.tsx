@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { addDays, format, isWeekend, startOfDay } from 'date-fns'
+import { MANAGED_PANEL_FIRST_SEND_MAX_DAYS } from '@goodparty_org/contracts'
 import type {
   CivicPanelSummary,
   ManagedCivicPanel,
@@ -20,6 +21,12 @@ import { SnackbarProvider } from '@shared/utils/Snackbar'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { longDay, monthDayTogether } from './firstMeeting'
+import {
+  anotherDayStart,
+  canSendOn,
+  earliestSend,
+  stepWeekday,
+} from './panelDays'
 import { FOCUS_VERDICTS } from './warmWelcomeConfig'
 import { hideWelcomeBackdrop, showWelcomeBackdrop } from './welcomeBackdrop'
 
@@ -104,6 +111,8 @@ const EO_ID = 'eo-uuid-1'
 const TODAY = startOfDay(new Date())
 const FIRST_MEETING = addDays(TODAY, 12)
 const iso = (day: Date): string => format(day, 'yyyy-MM-dd')
+// As the flow counts it: gp-api's limit less a day.
+const PANEL_MAX_DAYS_OUT = MANAGED_PANEL_FIRST_SEND_MAX_DAYS - 1
 
 // A winner's office as gp-api leaves it: the campaign linked, the stepper's
 // own checkpoint, no term dates and nothing finished.
@@ -1078,6 +1087,107 @@ describe('the warm welcome', () => {
     )
     expect(calls.panel[0]?.inviteMessage).toContain(
       'please reply with JOIN. Thank you!\n\nThis is a nonpartisan panel.',
+    )
+  })
+
+  it('opens one date with earlier and later arrows for "Another day"', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+    const today = startOfDay(new Date())
+    const opensOn = anotherDayStart(today, PANEL_MAX_DAYS_OUT)
+    const short = (day: Date): string => `${format(day, 'EEE, MMM d')} at 11 am`
+
+    await press(user, 'Yes')
+    await press(user, 'Pick a day')
+    const card = await screen.findByRole('radio', { name: /Another day/ })
+    expect(card).toHaveTextContent('Any weekday at 11 am')
+    expect(document.querySelector('input[type="date"]')).toBeNull()
+    const fold = document.querySelector('.ww .stepr')?.closest('.fold')
+    expect(fold).toHaveClass('off')
+    expect(fold).toHaveAttribute('inert')
+
+    await user.click(card)
+    expect(fold).not.toHaveClass('off')
+    expect(fold).not.toHaveAttribute('inert')
+    const shown = (): HTMLElement =>
+      document.querySelector('.ww .stepr .sd') as HTMLElement
+    expect(shown()).toHaveAttribute('aria-live', 'polite')
+    expect(shown()).toHaveTextContent(`${longDay(opensOn)}at 11 am`)
+    expect(card).toHaveTextContent(short(opensOn))
+    // A day is always showing, so there is nothing more to choose first.
+    expect(
+      await screen.findByRole('button', { name: 'Set it up' }),
+    ).toBeEnabled()
+
+    const later = stepWeekday(opensOn, 1)
+    await user.click(screen.getByRole('button', { name: 'Later day' }))
+    expect(shown()).toHaveTextContent(longDay(later))
+    expect(card).toHaveTextContent(short(later))
+    expect(isWeekend(later)).toBe(false)
+
+    // Earlier stops at the first day the invites can start on.
+    const earlier = screen.getByRole('button', { name: 'Earlier day' })
+    for (
+      let presses = 0;
+      presses < 12 && !earlier.hasAttribute('disabled');
+      presses += 1
+    ) {
+      await user.click(earlier)
+    }
+    expect(earlier).toBeDisabled()
+    expect(shown()).toHaveTextContent(longDay(earliestSend(today)))
+
+    // Another card takes the day; the fourth goes back to its own line.
+    const [first] = screen.getAllByRole('radio')
+    await user.click(first!)
+    expect(card).toHaveTextContent('Any weekday at 11 am')
+    expect(fold).toHaveClass('off')
+
+    // Coming back opens where they left it.
+    await user.click(card)
+    await user.click(screen.getByRole('button', { name: 'Later day' }))
+    const chosen = stepWeekday(earliestSend(today), 1)
+    expect(card).toHaveTextContent(short(chosen))
+    await press(user, 'Set it up')
+    await waitFor(() => expect(calls.panel).toHaveLength(1))
+    expect(calls.panel[0]?.firstSendDate).toBe(iso(chosen))
+  })
+
+  it('stops the later arrow at the last day the invites can start on', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+    const today = startOfDay(new Date())
+
+    await press(user, 'Yes')
+    await press(user, 'Pick a day')
+    await user.click(await screen.findByRole('radio', { name: /Another day/ }))
+    const later = screen.getByRole('button', { name: 'Later day' })
+    let last = anotherDayStart(today, PANEL_MAX_DAYS_OUT)
+    for (
+      let presses = 0;
+      presses < 40 && !later.hasAttribute('disabled');
+      presses += 1
+    ) {
+      await user.click(later)
+      last = stepWeekday(last, 1)
+    }
+    expect(later).toBeDisabled()
+    expect(canSendOn(last, today, PANEL_MAX_DAYS_OUT)).toBe(true)
+    expect(canSendOn(stepWeekday(last, 1), today, PANEL_MAX_DAYS_OUT)).toBe(
+      false,
+    )
+    expect(document.querySelector('.ww .stepr .sd')).toHaveTextContent(
+      longDay(last),
     )
   })
 

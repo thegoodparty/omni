@@ -2871,22 +2871,101 @@
   opacity: 1;
 }
 
-.ww .dlab {
+/* Another day (Olly Farshi, Dec 9): one date with an earlier and a later
+   arrow. The arrows are white circles with the dark border, like every
+   secondary control. The date is keyed by its day, so a new one fades and
+   rises in. */
+.ww .stepr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  padding: 6px;
+  width: min(400px, 100%);
+}
+.ww .stepr button {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--tertiary-dark);
+  background: #fff;
+  color: var(--tertiary-dark);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background 0.18s,
+    opacity 0.18s;
+}
+.ww .stepr button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ww .stepr button:hover {
+  background: #f1f3f6;
+}
+.ww .stepr button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ww .stepr button:disabled:hover {
+  background: #fff;
+}
+.ww .stepr button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.ww .stepr .sd {
+  flex: 1;
+  min-width: 0;
+}
+.ww .stepr .sdin {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  line-height: 1.25;
+  animation: ww-stepday 0.24s ease both;
+}
+.ww .stepr .sdin b {
+  font-family: var(--outfit);
+  font-weight: 600;
+  font-size: var(--t-body);
+  white-space: nowrap;
+}
+.ww .stepr .sdin span {
   font-size: var(--t-small);
+  line-height: var(--lh-small);
   color: var(--subtle);
 }
-.ww .dlab input {
-  font: inherit;
-  font-size: var(--t-control);
-  padding: 8px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--fg);
+@keyframes ww-stepday {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .stepr .sdin {
+    animation: none;
+  }
+}
+@media (max-width: 379px) {
+  .ww .stepr .sdin b {
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* The day menu shares the word "days" with the row of day chips, whose

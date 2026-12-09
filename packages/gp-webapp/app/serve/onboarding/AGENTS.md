@@ -117,7 +117,17 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   within reach, and that confirmation is the approval. The day screen has
   no button back to the text: the footer's Back returns to it, and Back
   from the text leaves the step (a step hands the footer its own Back as
-  `useDock`'s fourth argument). The confirmation reads "All set." Both
+  `useDock`'s fourth argument). The last day card is "Another day": picking
+  it folds open, under the cards, one date with an earlier and a later
+  arrow (Olly Farshi, Dec 9, on the browser's date field it replaces:
+  "needlessly complex. And sort of ugly."). It opens on the first weekday
+  after the Tuesday or Thursday on offer (`anotherDayStart`), moves a
+  weekday at a time (`stepWeekday`), and an arrow is disabled where the next
+  day fails `canSendOn`, so a weekend, a past day or a day past the limit
+  cannot be chosen. A day is always showing, so "Set it up" is there as soon
+  as the card is picked, and the card's second line is that day until
+  another card is picked. The date is a polite live region; the folded pill
+  is `inert`. The confirmation reads "All set." Both
   reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
   panel is not offered and its recap row is left out. A panel already
   being built skips the ask. A click anywhere on the invite bubble starts

@@ -31,6 +31,7 @@ export type WelcomeScreen =
   | 'meeting-briefing'
   | 'civic-panel-ask'
   | 'invite'
+  | 'invite-another-day'
   | 'invite-day'
   | 'civic-panel-set'
   | 'priorities'

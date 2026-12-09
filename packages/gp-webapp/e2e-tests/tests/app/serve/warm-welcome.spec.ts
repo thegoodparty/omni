@@ -202,12 +202,19 @@ const yesToEverything = async (
   await expect(
     heading(page, 'When should the first invites go out?'),
   ).toBeVisible()
-  await pressWhenIn(
-    page
-      .getByRole('radiogroup', { name: 'Start day' })
-      .getByRole('radio')
-      .first(),
-  )
+  // "Another day" is one date with two arrows, and a day is showing as soon
+  // as it is picked.
+  const days = page.getByRole('radiogroup', { name: 'Start day' })
+  const anotherDay = days.getByRole('radio', { name: /Another day/ })
+  await pressWhenIn(anotherDay)
+  await expect(dockButton(page, 'Set it up')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Earlier day' })).toBeVisible()
+  await page.getByRole('button', { name: 'Later day' }).click()
+  await expect(anotherDay).not.toContainText('Any weekday')
+  await expect(page.locator('.ww input[type="date"]')).toHaveCount(0)
+  await onScreen('invite-another-day')
+  await pressWhenIn(days.getByRole('radio').first())
+  await expect(anotherDay).toContainText('Any weekday at 11 am')
   await expect(dockButton(page, 'Set it up')).toBeVisible()
   await onScreen('invite-day')
   await pressDock(page, 'Set it up')
