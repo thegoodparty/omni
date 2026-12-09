@@ -33,14 +33,11 @@ Members are listed under `[tool.uv.workspace] members` in the root `pyproject.to
 
 ## Non-member directories
 
-These are part of the repo but **not** workspace members. Their deps come from the root project's `dependencies` (or their own `requirements.txt` for the legacy ones):
+These are part of the repo but **not** workspace members. Their deps come from
+the root project's `dependencies`:
 
-- `ai_generated_campaign_plan/` — older module, has tests at `tests/ai_generated_campaign_plan/`.
-- `api/` — top-level entry points.
-- `llm_deployment/` — LLM hosting / deployment helpers.
-- `serve/hierarchical_discovery/`, `serve/analyze_texts/`, `serve/classify/` — siblings to `serve/v1_pipeline/` but **not** workspace members. They live under `serve/` for historical/topical reasons; only `serve/v1_pipeline/` is in `[tool.uv.workspace] members`.
+- `serve/hierarchical_discovery/` — not a workspace member, but not a stray: `serve/v1_pipeline/Dockerfile` COPYs it and `serve/v1_pipeline/adapters/clustering_adapter.py` imports it, so it ships inside the serve-analyze image.
 - `infrastructure/` — Terraform (modules + per-environment configs) for the AWS resources behind the lambdas.
-- `stitch_golden_data/`, `silver-to-gold-migration/`, `bronze_data/` — script-style data movers / configs.
 
 When in doubt about whether a directory is a workspace member, check `pyproject.toml` `[tool.uv.workspace] members`.
 

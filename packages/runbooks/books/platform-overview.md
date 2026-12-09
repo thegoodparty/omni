@@ -807,7 +807,7 @@ npx vitest run packages/gp-api/src/path/to/file.test.ts
 npm run infra <diff|deploy> <env> -w gp-api
 
 # External repos
-cd $PROJECT_ROOT/gp-ai-projects && uv sync && uv run ai_generated_campaign_plan/orchestrator.py
+cd $PROJECT_ROOT/omni/packages/gp-ai && uv sync --all-packages
 cd $PROJECT_ROOT/gp-data-platform/airflow/astro && astro dev start  # :8080
 ```
 
