@@ -3,7 +3,7 @@ title: Automated review approves through the staff approve action at finalize
 status: active
 decided_by: [agent]
 date: 2026-12-09
-code: ['#TBD']
+code: ['#4396']
 scope:
   - packages/gp-api/src/outreach/services/outreachSmsReviewJob.service.ts
   - packages/gp-api/src/outreach/services/outreachSmsReview.service.ts
