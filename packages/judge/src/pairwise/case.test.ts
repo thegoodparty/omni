@@ -43,7 +43,7 @@ describe('pairwise cases', () => {
         candidateFirst ? 'The fee is $125.' : 'The fee is $150.',
       )
       expect(test.task.meta).toMatchObject({
-        microjudge: {
+        pairwiseCase: {
           pass: false,
           verdict: 'Worse',
           reason: 'The fee is wrong.',
@@ -56,7 +56,7 @@ describe('pairwise cases', () => {
     compare.mockResolvedValue({ preference: 'same', reason: 'Same facts.' })
     await checkPair(test, pair)
     expect(test.task.meta).toMatchObject({
-      microjudge: {
+      pairwiseCase: {
         pass: true,
         verdict: 'No difference',
         reason: 'Same facts.',
@@ -71,7 +71,7 @@ describe('pairwise cases', () => {
     })
     await checkPair(test, { ...pair, candidateFirst: false })
     expect(test.task.meta).toMatchObject({
-      microjudge: { pass: true, verdict: 'Better' },
+      pairwiseCase: { pass: true, verdict: 'Better' },
     })
   })
 
@@ -79,7 +79,7 @@ describe('pairwise cases', () => {
     compare.mockResolvedValue({ preference: 'A', reason: 'The fee is wrong.' })
     await checkPair(test, { ...pair, candidateFirst: false, expected: 'Worse' })
     expect(test.task.meta).toMatchObject({
-      microjudge: { pass: true, verdict: 'Worse' },
+      pairwiseCase: { pass: true, verdict: 'Worse' },
     })
   })
 
@@ -89,7 +89,7 @@ describe('pairwise cases', () => {
       checkPair(test, { ...pair, expected: 'Better' }),
     ).rejects.toThrow('Expected Better, got No difference')
     expect(test.task.meta).toMatchObject({
-      microjudge: { pass: false, verdict: 'No difference' },
+      pairwiseCase: { pass: false, verdict: 'No difference' },
     })
   })
 
@@ -99,7 +99,7 @@ describe('pairwise cases', () => {
     ).rejects.toThrow('Candidate returned an empty or invalid output')
     expect(compare).not.toHaveBeenCalled()
     expect(test.task.meta).toMatchObject({
-      microjudge: { pass: false, verdict: null },
+      pairwiseCase: { pass: false, verdict: null },
     })
   })
 
@@ -111,7 +111,7 @@ describe('pairwise cases', () => {
       'Grader did not return a judgment',
     )
     expect(test.task.meta).toMatchObject({
-      microjudge: {
+      pairwiseCase: {
         pass: false,
         verdict: null,
         reason: 'Grader did not return a judgment',
@@ -126,7 +126,7 @@ afterEach(() => {
 })
 
 it('runs the existing suite contract without grading a missing artifact', async (test) => {
-  vi.stubEnv('JUDGE_MICRO', '1')
+  vi.stubEnv('JUDGE_PAIRWISE', 'agentic')
   vi.stubEnv('JUDGE_BASE_URL', 'https://base.invalid')
   vi.stubEnv('JUDGE_CANDIDATE_URL', 'https://candidate.invalid')
   for (const key of ['CLERK_SECRET_KEY', 'JUDGE_MODEL'])

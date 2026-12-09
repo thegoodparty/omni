@@ -3,7 +3,7 @@ import type { VitestGlobals } from '../expectedResult'
 import type { PairwiseAgentEvalSuite } from '../suite'
 import { checkPair } from './case'
 
-export const registerMicroSuite = <Input>(
+export const registerAgenticPairwiseSuite = <Input>(
   suite: PairwiseAgentEvalSuite<Input>,
   { describe, it }: VitestGlobals,
 ) => {

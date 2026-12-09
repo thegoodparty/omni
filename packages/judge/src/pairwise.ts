@@ -16,7 +16,7 @@ import {
   type FailedTry,
   type GradedPair,
 } from './grade'
-import { registerMicroSuite } from './microjudge/suite'
+import { registerAgenticPairwiseSuite } from './pairwise/suite'
 import { resolveJudgeModel } from './model'
 import { noisyCriteria } from './noiseList'
 import {
@@ -532,8 +532,8 @@ export const definePairwiseAgentEvalSuite = <Input>(
   const suite = createPairwiseAgentEvalSuite(name, definition)
   const vitest = vitestGlobals()
   const { beforeAll, afterAll } = globalThis as Partial<PairwiseVitest>
-  if (vitest && process.env.JUDGE_MICRO === '1') {
-    registerMicroSuite(suite, vitest)
+  if (vitest && process.env.JUDGE_PAIRWISE === 'agentic') {
+    registerAgenticPairwiseSuite(suite, vitest)
   } else if (vitest && beforeAll && afterAll) {
     registerPairwiseSuite(suite, { ...vitest, beforeAll, afterAll })
   }

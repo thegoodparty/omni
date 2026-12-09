@@ -140,44 +140,59 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does an unknown suite or another test or workflow error. A possible regression does not fail the check on its own.
 
-## Try the small pairwise judge
+## Run the agentic pairwise judge locally
 
-`JUDGE_MICRO=1` runs an existing pairwise suite without changing its definition.
-One case runs once on each arm. The judge receives the two full outputs in a
-blind order and can use Amazon Bedrock AgentCore Web Search to check public facts. It does not read the
-case's `grading` fields. There is no second round or suite-level vote.
+`JUDGE_PAIRWISE=agentic` runs existing pairwise suites without changing their
+definitions. One case runs once on each arm. The judge receives the two full
+outputs in a blind order and can use Amazon Bedrock AgentCore Web Search to
+check public facts. It does not read the case's `grading` fields. There is no
+second round or suite-level vote.
 
 Each case is one Vitest test. **Worse** fails; **Better** and **No difference**
 pass. If an arm or the grader fails, the test fails without a verdict. The
-reporter prints one row per case and, with `JUDGE_MICRO_REPORT` set, writes the
-same Markdown for use as a PR comment. The required guard is unchanged.
+reporter prints one row per case and, with `JUDGE_PAIRWISE_REPORT` set, writes
+the same Markdown for use as a PR comment. The required guard is unchanged.
 
 | Case | Result | Verdict | Why |
 | --- | --- | --- | --- |
 | meeting briefing / fee schedule | Fail | Worse | The candidate gives the wrong re-roof permit fee. |
 
-Set both judge URLs and the usual Clerk and model credentials. Search uses
-the caller’s AWS credentials: set `AWS_PROFILE=gp-engineer` locally, or use
-the CI role. Set `AWS_REGION` to override the `us-west-2` default.
-Use only synthetic or cleared outputs. Do not run cases that
-can return private data, or post fixture runs or their reports to public PRs.
+### Grade saved outputs
+
+Run the fixture suite without starting gp-api or provisioning test users. The
+fixtures stay out of git, but the model still receives the outputs. Only use
+synthetic or cleared outputs. Do not post fixture reports to public PRs.
+
+Set `JUDGE_MODEL` and the provider's key. For AgentCore Web Search, set
+`AWS_PROFILE=gp-engineer` locally; in CI the runner uses the CI role. Search
+defaults to `us-west-2` unless `AWS_REGION` is set.
 
 ```sh
-JUDGE_MICRO=1 JUDGE_MICRO_REPORT=/tmp/pairwise-results.md \
+AWS_PROFILE=gp-engineer JUDGE_MODEL=anthropic/claude-sonnet-5-5 \
+  JUDGE_FIXTURE_DIR="$PWD/scratch/eval-fixtures/fixtures" \
+  npm run eval:pairwise -w packages/judge
+```
+
+If you are in a worktree, use the absolute path to the fixtures in the main
+checkout. Each agent directory holds four JSON files: `original`, `same`,
+`worse`, and `better`. The runner compares each variant to the original in both
+orders. Each test passes only when the actual verdict matches the label. To
+run just the Meeting Briefing regression cases, add
+`-- -t 'meeting_briefing.*worse'`.
+
+### Compare two running builds
+
+Also set `JUDGE_BASE_URL`, `JUDGE_CANDIDATE_URL`, and `CLERK_SECRET_KEY` for dev
+Clerk. Use only suites that produce synthetic or cleared outputs.
+
+```sh
+AWS_PROFILE=gp-engineer JUDGE_PAIRWISE=agentic \
+  JUDGE_PAIRWISE_REPORT=/tmp/pairwise-results.md \
   npm run eval -w packages/gp-api -- meeting_briefing.eval.ts \
-  --reporter=default --reporter=../judge/src/microjudge/reporter.ts
+  --reporter=default --reporter=../judge/src/pairwise/reporter.ts
 ```
 
-To check the judge itself, point `JUDGE_FIXTURE_DIR` at the absolute path to a
-local fixture directory with `original`, `same`, `worse`, and `better` JSON
-files per agent. The files stay out of git. Each comparison is a separate test
-in each order. A test passes only if the actual verdict matches the label.
-
-```sh
-JUDGE_FIXTURE_DIR="$PWD/scratch/eval-fixtures/fixtures" \
-  npm test -w packages/judge -- src/microjudge/fixtures.test.ts \
-  --maxWorkers=4 --reporter=default --reporter=./src/microjudge/reporter.ts
-```
+### Check a statement
 
 For a known-answer test, ask a yes/no question in plain English. Use the
 existing Vitest `expect` for pass/fail; the judge just returns the answer and a

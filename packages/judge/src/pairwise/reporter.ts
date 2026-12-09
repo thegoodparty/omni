@@ -31,19 +31,21 @@ export const renderCaseResults = (
   ].join('\n')
 }
 
-export default class MicrojudgeReporter implements Reporter {
+export default class PairwiseCaseReporter implements Reporter {
   onTestRunEnd: NonNullable<Reporter['onTestRunEnd']> = (modules) => {
     const cases = modules.flatMap((module) =>
       [...module.children.allTests()].flatMap((test) => {
-        const { microjudge } = test.meta() as { microjudge?: CaseResult }
-        return microjudge ? [{ name: test.fullName, result: microjudge }] : []
+        const { pairwiseCase } = test.meta() as { pairwiseCase?: CaseResult }
+        return pairwiseCase
+          ? [{ name: test.fullName, result: pairwiseCase }]
+          : []
       }),
     )
     const table = cases.length
       ? renderCaseResults(cases)
       : 'No pairwise cases ran.\n'
     process.stdout.write(`\n${table}`)
-    const path = process.env.JUDGE_MICRO_REPORT
+    const path = process.env.JUDGE_PAIRWISE_REPORT
     if (path) writeFileSync(path, table, { mode: 0o600 })
   }
 }

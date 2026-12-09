@@ -15,11 +15,12 @@ const transcript = z.object({
 const briefing = z.object({ artifact: z.record(z.string(), z.json()) })
 const plan = z.object({ data: z.record(z.string(), z.json()) })
 
+if (process.env.CI) throw new Error('Private fixtures run locally only')
 const dir = process.env.JUDGE_FIXTURE_DIR
-if (dir) {
-  if (process.env.CI) throw new Error('Private fixtures run locally only')
-  if (!process.env.JUDGE_MODEL) throw new Error('Set JUDGE_MODEL')
-}
+if (!dir)
+  throw new Error('Set JUDGE_FIXTURE_DIR to the local fixture directory')
+if (!process.env.JUDGE_MODEL) throw new Error('Set JUDGE_MODEL')
+
 const variants = [
   ['same', 'No difference'],
   ['worse', 'Worse'],
@@ -32,12 +33,11 @@ for (const agent of [
   'campaign_assistant',
   'priority_flow',
 ]) {
-  describe.runIf(Boolean(dir))(agent, () => {
+  describe(agent, () => {
     for (const [variant, expected] of variants) {
       for (const candidateFirst of [false, true]) {
         const order = candidateFirst ? 'variant first' : 'original first'
         it(`${variant} (${order})`, async (test) => {
-          if (!dir) throw new Error('Set JUDGE_FIXTURE_DIR')
           const load = async (name: string) => {
             const json = JSON.parse(
               await readFile(join(dir, agent, `${name}.json`), 'utf8'),

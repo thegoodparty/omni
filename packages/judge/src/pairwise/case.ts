@@ -24,7 +24,7 @@ export const checkPair = async (
   },
 ) => {
   const record = (result: CaseResult) => {
-    Object.assign(task.meta, { microjudge: result })
+    Object.assign(task.meta, { pairwiseCase: result })
   }
   const read = async (side: string, load: () => Promise<string>) => {
     try {

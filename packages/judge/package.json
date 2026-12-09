@@ -11,6 +11,7 @@
   },
   "scripts": {
     "eval:consistency": "tsx src/caseConsistencyCli.ts",
+    "eval:pairwise": "vitest run --config vitest.pairwise.config.ts",
     "eval:stability": "tsx src/stability/stabilityCli.ts",
     "test": "vitest run"
   },
