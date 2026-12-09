@@ -230,11 +230,38 @@ describe('outreachSmsReview job', () => {
           channel: 'sms',
           stage: 'submitted',
           verdict: 'pass',
-          reason: undefined,
+          reason: null,
           shadow: true,
         },
         undefined,
         `outreach_review:${reviews[0]?.id}`,
+      )
+    })
+
+    it('reports the first non-pass rule as the reason, like the compose route', async () => {
+      jsonCompletion.mockResolvedValue({
+        object: {
+          ...passVerdicts,
+          jurisdiction_disclaimer: { verdict: 'unsure' },
+          voice_and_voting_claims: { verdict: 'fail' },
+        },
+        tokens: 30,
+        inputTokens: 20,
+        outputTokens: 10,
+        model: 'claude-sonnet-4-6',
+      })
+
+      await finalizeDraft()
+
+      expect(track).toHaveBeenCalledWith(
+        service.user.id,
+        EVENTS.Outreach.CampaignReviewCompleted,
+        expect.objectContaining({
+          verdict: 'fail',
+          reason: 'jurisdiction_disclaimer',
+        }),
+        undefined,
+        expect.any(String),
       )
     })
 

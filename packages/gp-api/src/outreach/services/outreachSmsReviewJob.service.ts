@@ -182,7 +182,7 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
           channel: 'sms',
           stage: 'submitted',
           verdict: saved.verdict,
-          reason: firstReason(review.findings, review.verdict),
+          reason: firstReason(review.findings),
           shadow: saved.shadow,
         },
         undefined,
@@ -197,13 +197,8 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
   }
 }
 
-const firstReason = (
-  findings: SmsReviewFinding[],
-  verdict: SmsReviewOutput['verdict'],
-) =>
-  verdict === 'pass'
-    ? undefined
-    : findings.find(
-        (finding) =>
-          finding.rule !== 'engagement_prompt' && finding.verdict === verdict,
-      )?.rule
+const firstReason = (findings: SmsReviewFinding[]) =>
+  findings.find(
+    (finding) =>
+      finding.verdict !== 'pass' && finding.rule !== 'engagement_prompt',
+  )?.rule ?? null
