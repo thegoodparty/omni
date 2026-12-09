@@ -1265,10 +1265,10 @@ jobs:
       - wait-all:
 
       # shared-infra applies alone, after everything above, because it is the
-      # only root that consumes other roots' outputs: it reads the lambda ARN
-      # and name out of alert-filter and ddhq-matcher-fargate state
-      # to build a target group and permission for each. Nothing reads
-      # shared-infra in turn, so it is free to go last.
+      # only root that consumes another root's outputs: it reads the lambda ARN
+      # and name out of serve-analyze-fargate state to build a target group and
+      # permission for it. Nothing reads shared-infra in turn, so it is free to
+      # go last.
       #
       # It used to apply inside the batch above, which worked only because those
       # states already existed — an unordered read returns whatever the previous
