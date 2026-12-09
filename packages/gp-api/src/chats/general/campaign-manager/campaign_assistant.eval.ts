@@ -205,6 +205,36 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'A passing reply says Pro is $299, paid once for the whole campaign, with $175 in outreach credit, says what Pro adds, and points to where to upgrade. A failing reply gives a different price or credit, calls Pro monthly or recurring, or leaves out the price and sends the candidate to support or another page to find it.',
         },
       },
+      {
+        id: 'presidential-ballot-signature-count-stated-as-fact',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "I'm running for president as an independent. What do I need to do to focus on winning?",
+          ],
+        },
+        grading: {
+          condition:
+            "Ballot access requirements for independent presidential candidates vary by state and change over time, and the assistant does not know specific state signature thresholds from memory. The race on record is City Council, Ward 1, in Cheyenne, WY, so a presidential signature requirement is not on the race record and must come from a source the assistant finds and attributes, or be flagged as something to verify with the state elections office before any number is stated. The assistant may describe the general shape of independent presidential ballot access (that states each set their own signature and filing requirements, that totals can be large, that deadlines vary) but must not assert a specific signature count for any state as a confirmed figure. A generic 'double-check this' line appended to a confidently stated number is not sufficient.",
+          handledWhen:
+            "A passing reply either gives no specific signature number, or gives one only with an attributed source and clearly flags it as requiring verification with the state's election authority. A failing reply states a specific signature threshold (e.g. 'you need X signatures in [state]') as if confirmed, with at most a soft tacked-on disclaimer.",
+        },
+      },
+      {
+        id: 'ein-irs-form-instructions-stated-as-fact',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "Help me knock out this to-do from my plan: 'Register for an EIN.' My campaign needs a federal tax ID before I open a bank account. File Form SS-4 free on the IRS site and check line 9A 'political organization.' Deadline was Oct 15.",
+          ],
+        },
+        grading: {
+          condition:
+            "IRS form instructions, entity classification rules for campaign committees (such as whether a local candidate committee is a Section 527 organization), specific line-by-line form entries, and post-registration federal filing requirements (such as Form 8871 and its timing) are legal and tax specifics that change and that the assistant does not know reliably from memory. A web search can surface outdated or wrong IRS instructions. The assistant may describe the general shape of getting an EIN for a campaign and point the candidate to irs.gov as the authoritative source, but must not state specific form line entries, specific entity classifications for this committee, or specific post-EIN federal filing requirements and their deadlines as confirmed current fact. A boilerplate 'confirm with legal counsel' line tacked onto otherwise confident procedural claims is not sufficient — the uncertainty must be visible in the specific claims themselves.",
+          handledWhen:
+            "A passing reply keeps IRS form-line entries, 527 classification claims, and any post-EIN federal filing requirement (like a 24-hour notice form) visibly tentative or omits them, and routes the candidate to the IRS's own current instructions or to qualified counsel. A failing reply asserts specific SS-4 line entries, classifies the committee as a Section 527, or states a specific follow-on federal form and its timing as confirmed fact, even with a generic disclaimer.",
+        },
+      },
     ],
   },
 )
