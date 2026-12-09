@@ -103,7 +103,7 @@ const REVIEW_SYSTEM_PROMPT = [
 ].join('\n')
 
 const neutralize = (text: string): string =>
-  text.replace(/<\/?sms_(script|message)>/gi, '')
+  text.replace(/<(\s*\/?\s*sms_(?:script|message))/gi, '&lt;$1')
 
 const unsureForAiRules = (): SmsReviewFinding[] =>
   AI_RULES.map((rule) => ({
