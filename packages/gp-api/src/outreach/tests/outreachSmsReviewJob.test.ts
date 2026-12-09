@@ -376,6 +376,38 @@ describe('outreachSmsReview job', () => {
       expect(await reviewsOf(row.id)).toHaveLength(1)
     })
 
+    it('saves nothing when staff approve the row during the model call', async () => {
+      const row = await seedOutreach()
+      const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+      const defaultImpl = jsonCompletion.getMockImplementation()
+      jsonCompletion.mockImplementationOnce(async (...args: never[]) => {
+        await gate
+        return defaultImpl?.(...args)
+      })
+
+      await service.app.get(JobsService).send('outreachSmsReview', {
+        outreachId: row.id,
+        messageHash: hashSmsMessage(OLD_SCRIPT),
+        trigger: OutreachReviewTrigger.finalize,
+      })
+      await vi.waitFor(() => expect(jsonCompletion).toHaveBeenCalledTimes(1))
+      await service.prisma.outreach.update({
+        where: { id: row.id },
+        data: { approvedAt: new Date() },
+      })
+      release()
+      await service.jobs.settle()
+
+      expect(await reviewsOf(row.id)).toHaveLength(0)
+      expect(track).not.toHaveBeenCalledWith(
+        expect.anything(),
+        EVENTS.Outreach.CampaignReviewCompleted,
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      )
+    })
+
     it('skips an approved row', async () => {
       const row = await seedOutreach({ approvedAt: new Date() })
 

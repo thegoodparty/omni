@@ -126,11 +126,19 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     // The model call takes up to 30s, long enough for another edit to land.
     const current = await this.model.findUnique({
       where: { id: outreachId },
-      select: { message: true, script: true, status: true },
+      select: {
+        message: true,
+        script: true,
+        status: true,
+        approvedAt: true,
+        deniedAt: true,
+      },
     })
     const currentMessage = current?.message ?? current?.script
     if (
       !currentMessage ||
+      current?.approvedAt ||
+      current?.deniedAt ||
       hashSmsMessage(currentMessage) !== messageHash ||
       !isReviewable(current?.status)
     ) {
