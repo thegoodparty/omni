@@ -272,21 +272,23 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     })
 
     try {
+      const message = reviewFlaggedEmailBody(
+        user,
+        formatScheduledSend({
+          date: outreach.date,
+          scheduledLocalDate: outreach.scheduledLocalDate,
+          scheduledLocalTime: outreach.scheduledLocalTime,
+          timeZone: resolveSendWindowTimeZone(
+            outreach.didState ?? campaign.details?.state,
+          ),
+        }),
+        findings,
+      )
       await this.emailService.sendEmail({
         to: user.email,
         subject: 'Your text needs a few changes',
-        message: reviewFlaggedEmailBody(
-          user,
-          formatScheduledSend({
-            date: outreach.date,
-            scheduledLocalDate: outreach.scheduledLocalDate,
-            scheduledLocalTime: outreach.scheduledLocalTime,
-            timeZone: resolveSendWindowTimeZone(
-              outreach.didState ?? campaign.details?.state,
-            ),
-          }),
-          findings,
-        ),
+        message,
+        html: message.replace(/\n/g, '<br />'),
       })
     } catch (err) {
       this.logger.error(

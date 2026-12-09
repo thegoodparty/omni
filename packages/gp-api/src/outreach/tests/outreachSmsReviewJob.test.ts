@@ -813,6 +813,7 @@ describe('outreachSmsReview job', () => {
       const email = sendEmail.mock.calls[0]?.[0]
       expect(email.to).toBe(service.user.email)
       expect(email.message).toContain('Some claims about voting')
+      expect(email.html).toContain('What to fix:<br />- ')
       expect(email.message).not.toContain('A question can help')
       expect(email.message).toContain('for ')
 
