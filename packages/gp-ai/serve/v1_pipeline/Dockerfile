@@ -55,7 +55,6 @@ ENV NUMBA_DISABLE_JIT=1
 RUN mkdir -p \
     /app/serve/input \
     /app/serve/data \
-    /app/serve/classify/output \
     /app/serve/v1_pipeline/output \
     /app/serve/hierarchical_discovery/output
 

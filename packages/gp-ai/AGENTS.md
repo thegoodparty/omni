@@ -62,21 +62,13 @@ packages/gp-ai/                  # uv workspace root
 ├── serve/v1_pipeline/           # WORKSPACE MEMBER — pipeline service (FastAPI / SQS-driven)
 ├── autopilot/                   # WORKSPACE MEMBER — conductor Lambda (lambda/) + stage-runner agent (agent/)
 │
-├── ai_generated_campaign_plan/  # not a member — older module
-├── api/                         # not a member — top-level entry points
-├── llm_deployment/              # not a member
-├── serve/hierarchical_discovery/ # not a member — sibling to serve/v1_pipeline/
-├── serve/analyze_texts/         # not a member — sibling to serve/v1_pipeline/
-├── serve/classify/              # not a member — sibling to serve/v1_pipeline/
-├── infrastructure/              # Terraform (modules + per-env configs) for the lambdas above
-├── stitch_golden_data/          # not a member — script-style
-├── silver-to-gold-migration/    # not a member — script-style
-└── bronze_data/                 # not a member — data drop / config
+├── serve/hierarchical_discovery/ # not a member — imported by v1_pipeline, ships in its image
+└── infrastructure/              # Terraform (modules + per-env configs) for the lambdas above
 ```
 
-The `case-scout` Terraform module is not a workspace member;
-`serve/analyze_texts` and the older script-style dirs sit beside the members and
-ship nothing of their own.
+`serve/hierarchical_discovery` is outside the workspace only because it is not a
+separate installable; `serve/v1_pipeline/Dockerfile` COPYs it and its adapters
+import it, so it deploys with the pipeline.
 
 ## Testing
 

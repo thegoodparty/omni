@@ -7,13 +7,11 @@ Complete serverless platform for analyzing civic engagement messages from politi
 The `serve` directory contains a sophisticated ecosystem of **4 major pipelines** that transform raw campaign messages into actionable insights through data consolidation, multi-stage analysis, clustering, classification, and event publishing:
 
 ```
-Raw CSV Messages → Consolidation → Clustering/Classification → Theme Extraction → Events/Reports
+Raw CSV Messages → Consolidation → Clustering → Theme Extraction → Events/Reports
 ```
 
-**Key Capabilities:**
+**Key Capability:**
 - ✅ **Semantic Clustering** - Bottom-up hierarchical agglomerative clustering with optimal k selection
-- ✅ **Message Classification** - Top-down hybrid LLM + rule-based classification
-- ✅ **Hybrid analyze texts** - Hybrid of classify and clustering
 
 ---
 
@@ -28,42 +26,22 @@ serve/
 │   ├── Consolidation → Clustering → Merging → Event Publishing
 │   └── Output: SQS events, DynamoDB CSV, cluster analysis
 │
-├── hierarchical_discovery/   # 🔬 Research: Bottom-Up Clustering
-│   ├── 10-stage pipeline with hierarchical agglomerative clustering
-│   ├── Optimal k selection (k=5-50) via separation metrics (B/W ratio)
-│   └── Output: Dendrograms, visualizations, multi-cluster analysis
-│
-├── classify/                 # 🔬 Research: Top-Down Classification
-│   ├── 5-pass hybrid LLM + rule-based classification
-│   ├── Hierarchical taxonomy with learned rules
-│   └── Output: Category assignments, insights reports
-│
-└── analyze_texts/            # 🔬 Research: Full Multi-Stage Analysis
-    ├── 6-stage pipeline: Load → Clean → Filter → Atomize → Classify → Synthesize
-    ├── Hybrid clustering/AI summarization (< 20 msgs: AI, ≥ 20 msgs: cluster)
-    └── Output: Atomized messages, category summaries, synthesis
+└── hierarchical_discovery/   # Clustering: Bottom-Up
+    ├── 10-stage pipeline with hierarchical agglomerative clustering
+    ├── Optimal k selection (k=5-50) via separation metrics (B/W ratio)
+    └── Output: Dendrograms, visualizations, multi-cluster analysis
 ```
 
-### Research vs Production Pattern
+### Production Pipeline
 
-**Research Pipelines** (standalone experimentation):
-- `hierarchical_discovery/` - Clustering algorithm research
-- `classify/` - Classification approach testing
-- `analyze_texts/` - Full pipeline prototyping
-
-**Production Pipeline** (`v1_pipeline/`):
+**`v1_pipeline/`** is the deployed service:
 - Cloud-deployable container (Docker + ECS Fargate)
-- Modular design using **Adapter Pattern**
-- Currently uses `hierarchical_discovery` via `ClusteringAdapter`
-- Swappable: Can easily switch to `classify` or `analyze_texts` approaches
+- Modular design using the **Adapter Pattern**
+- Uses `hierarchical_discovery` via `ClusteringAdapter`, and its Dockerfile
+  COPYs that directory into the image
 
 ```python
-# v1_pipeline uses adapters to swap research pipelines
-self.clusterer = ClusteringAdapter()  # Currently: hierarchical_discovery
-
-# Future: Swap to different approach
-# self.clusterer = ClassificationAdapter()  # Use classify pipeline
-# self.clusterer = AnalyzeTextsAdapter()    # Use analyze_texts pipeline
+self.clusterer = ClusteringAdapter()  # hierarchical_discovery
 ```
 
 ---
@@ -98,25 +76,6 @@ hierarchical:
     min_k: 5
     max_k: 50
 ```
-
-### HDBSCAN Lives On (Different Context)
-
-While HDBSCAN failed for main clustering, it's still used for **sub-clustering within categories** in `analyze_texts/`:
-
-```python
-# Only for categories with ≥20 messages
-if len(messages) >= 20:
-    import hdbscan
-    clusterer = hdbscan.HDBSCAN(min_cluster_size=5, metric='euclidean')
-```
-
-**Why it works here:**
-- Already inside a **classified category** (not raw messages)
-- Used for finding **sub-themes** within coherent groups
-- Density-based approach good for discovering natural sub-groupings
-- Unpredictability acceptable since it's a secondary analysis layer
-
-**Key Insight**: **Predictability matters most at the top level**. Once you've established stable main clusters, you can afford more exploratory methods for deeper analysis.
 
 ---
 
@@ -385,57 +344,6 @@ Stage 10: Visualization        → Dendrograms, charts, reports
 - Cost: ~$0.05 per run
 - Scalability: 1000 messages in ~10 minutes
 
-### Classify Pipeline (Research)
-
-**Location**: `classify/`
-
-**5-Pass Classification**:
-```
-Pass 1: Rule-based uncategorization (federal politics, wrong numbers)
-Pass 2: LLM issue identification with hierarchical taxonomy
-Pass 3: Apply learned classification rules (property taxes, trucks)
-Pass 4: Context refinement (root cause detection)
-Pass 5: Overall sentiment and quality assessment
-```
-
-**Hierarchical Taxonomy**:
-- `infrastructure_and_transportation` - Roads, transit, traffic
-- `public_safety` - Police, fire, emergency
-- `education` - Schools, programs, safety
-- `housing_and_development` - Zoning, housing, taxes
-- `health_and_human_services` - Health, mental health, seniors
-- `economic_development` - Jobs, business, industry
-- `quality_of_life` - Parks, utilities, environment
-- `government_operations` - Budget, transparency, engagement
-
-**Performance**:
-- 1200 concurrent LLM connections
-- ~10,000 messages/minute throughput
-- Cost: thinking_budget=0 ($0.075/1M tokens)
-
-### Analyze Texts (Research)
-
-**Location**: `analyze_texts/`
-
-**6-Stage Pipeline**:
-```
-Stage 0: Data Loading           → Load CSV with demographics
-Stage 1: Data Cleaning          → Normalize whitespace, fix encoding
-Stage 2: Data Filtering         → Remove STOP/unsubscribe messages
-Stage 3: Atomization            → Split compound messages, anonymize
-Stage 4: Classification         → Multi-category classification
-Stage 5: Synthesis              → Smart summarization (AI or clustering)
-Stage 6: Hierarchical Re-analysis → Optional additional layer
-```
-
-**Smart Synthesis**:
-- **Small categories (< 20 messages)**: Direct AI summarization
-- **Large categories (≥ 20 messages)**:
-  1. Generate embeddings
-  2. Cluster with HDBSCAN
-  3. Parallel cluster analysis
-  4. Aggregate cluster summaries
-
 ---
 
 ## Data Flow
@@ -505,8 +413,6 @@ phone_number,message_text
 | Pipeline | Configuration | Throughput | Notes |
 |----------|---------------|-----------|--------|
 | **Hierarchical Discovery** | 175 msgs | ~2 min total | Includes clustering, analysis |
-| **Classify** | 1200 workers | ~10,000 msgs/min | Peak throughput |
-| **Analyze Texts** | 1200 workers | ~10,000 msgs/min | Peak throughput |
 | **V1 Pipeline** | 300 msgs | ~120 sec total | End-to-end with clustering |
 
 ### Cost Estimates (Gemini Flash)
@@ -694,24 +600,6 @@ serve/
 │   ├── stages/                      # 10 processing stages
 │   └── README.md                    # Hierarchical discovery docs
 │
-├── classify/                        # Research: Top-down classification
-│   ├── config.yaml                  # Classification configuration
-│   ├── run_pipeline.py              # Main orchestrator
-│   ├── models.py                    # Pydantic data models
-│   ├── smart_classifier.py          # Multi-pass LLM classifier
-│   ├── classification_rules.py      # Rule-based logic
-│   ├── batch_processor.py           # High-throughput processor
-│   └── README.md                    # Classification docs
-│
-├── analyze_texts/                   # Research: Full multi-stage analysis
-│   ├── config.yaml                  # Pipeline configuration
-│   ├── orchestrator.py              # Main coordinator
-│   ├── models.py                    # Data models
-│   ├── scripts/
-│   │   └── run_pipeline.py          # CLI entry point
-│   ├── stages/                      # 6 processing stages
-│   └── README.md                    # Analyze texts docs
-│
 ├── data/                            # Test CSV data files
 ├── input/                           # Input data (campaign-specific)
 ├── output/                          # Analysis reports and results
@@ -728,11 +616,9 @@ serve/
 - [v1_pipeline/README.md](./v1_pipeline/README.md) - Production pipeline documentation
 - [v1_pipeline/BUILD_NOTES.md](./v1_pipeline/BUILD_NOTES.md) - ARM64/Graviton optimization
 
-### Research Pipelines
+### Clustering
 - [hierarchical_discovery/README.md](./hierarchical_discovery/README.md) - Clustering pipeline details
 - [hierarchical_discovery/OPTIMAL_K_APPROACH.md](./hierarchical_discovery/OPTIMAL_K_APPROACH.md) - Optimal K philosophy
-- [classify/README.md](./classify/README.md) - Classification pipeline details
-- [analyze_texts/README.md](./analyze_texts/README.md) - Multi-stage analysis details
 
 ### Infrastructure
 - [../infrastructure/modules/serve-analyze-fargate/](../infrastructure/modules/serve-analyze-fargate/) - Terraform module
@@ -748,14 +634,6 @@ serve/
 # Test hierarchical discovery
 cd serve/hierarchical_discovery
 uv run run_pipeline.py --data-source berkley
-
-# Test classification
-cd serve/classify
-uv run run_pipeline.py --data-source berkley
-
-# Test full analysis
-cd serve/analyze_texts
-uv run scripts/run_pipeline.py --campaign berkley
 ```
 
 ### 2. Test V1 Pipeline Locally

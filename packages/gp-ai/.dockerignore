@@ -32,31 +32,16 @@ ENV/
 *.faiss
 *.index
 
-# Large project directories (not needed for serve-analyze)
-playground/
-stitch_l2_BR_DDHQ/
-bronze_data/
-ai_generated_campaign_plan/
-
 # Serve data directories (exclude data/output files, keep code)
-serve/messages/
 serve/data/
 serve/input/
 serve/results/
 serve/logs/
 serve/cache/
-serve/classify/output*/
-serve/classify/data/
-serve/classify/logs/
-serve/analyze_texts/output*/
-serve/analyze_texts/data/
 serve/hierarchical_discovery/output*/
 serve/hierarchical_discovery/offline_data*/
 serve/v1_pipeline/output*/
 serve/*.log
-
-# Unused serve projects (not needed for v1_pipeline)
-serve/v1_tevyn_api/
 
 # IDE
 .vscode/
