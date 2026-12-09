@@ -95,17 +95,17 @@ module "autopilot_bot" {
 }
 
 # ALB wiring lives HERE, not in shared-infra, on purpose. shared-infra's own
-# target-group/listener-rule blocks for clickup-bot/ddhq-matcher/serve-analyze
-# read those Lambdas' state via terraform_remote_state, which only works
-# because those Lambdas' state already existed before shared-infra referenced
-# it. autopilot-bot is new: its state does not exist until this root's first
-# apply, so a shared-infra reference to it would hard-fail "Unable to find
-# remote state" on every plan until this root applies FIRST — a chicken-and-
-# egg shared-infra can't be the one to resolve. Looking the listener up live
-# (not through shared-infra's state) sidesteps the ordering problem entirely:
-# this root creates the Lambda AND its ALB attachment in one state, so the
-# target group attachment can reference module.autopilot_bot's OWN outputs
-# directly, with an ordinary in-graph dependency instead of a cross-state one.
+# target-group/listener-rule block for serve-analyze reads that Lambda's state
+# via terraform_remote_state, which only works because that Lambda's state
+# already existed before shared-infra referenced it. autopilot-bot is new: its
+# state does not exist until this root's first apply, so a shared-infra
+# reference to it would hard-fail "Unable to find remote state" on every plan
+# until this root applies FIRST — a chicken-and-egg shared-infra can't be the
+# one to resolve. Looking the listener up live (not through shared-infra's
+# state) sidesteps the ordering problem entirely: this root creates the Lambda
+# AND its ALB attachment in one state, so the target group attachment can
+# reference module.autopilot_bot's OWN outputs directly, with an ordinary
+# in-graph dependency instead of a cross-state one.
 data "aws_lb" "ai" {
   name = "ai-${local.environment}"
 }
@@ -140,7 +140,7 @@ resource "aws_lambda_permission" "autopilot_bot_alb_invoke" {
   source_arn    = aws_lb_target_group.autopilot_bot.arn
 }
 
-# No x-api-key condition (unlike serve_analyze/ddhq_matcher): auth is the
+# No x-api-key condition (unlike serve_analyze): auth is the
 # HMAC signature the Lambda itself verifies against the request body
 # (AUTOPILOT_CLICKUP_WEBHOOK_SECRET / AUTOPILOT_SLACK_SIGNING_SECRET), the
 # same posture as clickup_bot's single, unconditional listener rule. One rule
