@@ -2053,6 +2053,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
             committeeName: registration?.committeeName ?? null,
           })
         : null,
+      review: null,
       job: job
         ? {
             status: job.status,
