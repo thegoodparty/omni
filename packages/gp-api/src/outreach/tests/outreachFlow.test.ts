@@ -31,7 +31,10 @@ import { OutreachPurchaseHandlerService } from '../services/outreachPurchase.ser
 import { format, addDays, parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FeaturesService } from '@/features/services/features.service'
-import { WIN_SMS_AUTO_APPROVE_FLAG } from '@/shared/util/winSmsHold.util'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+} from '@/shared/util/winSmsHold.util'
 import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 
@@ -615,28 +618,59 @@ describe('Outreach submission flow — single API call contract', () => {
           date: hoursOut(hours),
           draft: true,
         })
-      const setAutoApprove = (on: boolean) =>
+      const setFlags = (
+        { review, approve }: { review: boolean; approve: boolean },
+        ownerId?: number,
+      ) =>
         vi
           .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
-          .mockImplementation(
-            async ({ feature }) => on && feature === WIN_SMS_AUTO_APPROVE_FLAG,
-          )
+          .mockImplementation(async ({ feature, user }) => {
+            if (ownerId !== undefined && user !== ownerId) return false
+            return (
+              (review && feature === WIN_SMS_AUTO_REVIEW_FLAG) ||
+              (approve && feature === WIN_SMS_AUTO_APPROVE_FLAG)
+            )
+          })
 
-      it('flag on: 23h out is a 400 and 25h out is created', async () => {
-        setAutoApprove(true)
+      it('both flags on: 23h out is a 400 and 25h out is created', async () => {
+        setFlags({ review: true, approve: true })
 
-        filesUploadFile.mockClear()
         expect((await submitAt(23)).status).toBe(400)
-        expect(filesUploadFile).not.toHaveBeenCalled()
         expect((await submitAt(25)).status).toBe(201)
-        expect(filesUploadFile).toHaveBeenCalledTimes(1)
       })
 
-      it('flag off: 30h out is a 400 and 49h out is created', async () => {
-        setAutoApprove(false)
+      it('both flags off: 30h out is a 400 and 49h out is created', async () => {
+        setFlags({ review: false, approve: false })
 
         expect((await submitAt(30)).status).toBe(400)
         expect((await submitAt(49)).status).toBe(201)
+      })
+
+      it.each([
+        { review: true, approve: false },
+        { review: false, approve: true },
+      ])('only one flag on (%o): 30h out is a 400', async (flags) => {
+        setFlags(flags)
+
+        expect((await submitAt(30)).status).toBe(400)
+      })
+
+      it('reads the flags for the campaign owner, not the requester', async () => {
+        const owner = await service.prisma.user.create({
+          data: { email: 'owner@example.com', clerkId: 'clerk-owner' },
+        })
+        await service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { userId: owner.id },
+        })
+        setFlags({ review: true, approve: true }, owner.id)
+        filesUploadFile.mockClear()
+
+        expect((await submitAt(25)).status).toBe(201)
+
+        setFlags({ review: true, approve: true }, service.user.id)
+        expect((await submitAt(25)).status).toBe(400)
+        expect(filesUploadFile).toHaveBeenCalledTimes(1)
       })
     })
 

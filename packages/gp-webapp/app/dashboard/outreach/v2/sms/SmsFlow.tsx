@@ -86,6 +86,7 @@ import {
   updateOutreachDraft,
 } from 'helpers/createOutreachDraft'
 import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
+import { useWinSmsAutoReviewFlag } from 'app/shared/experiments/winSmsAutoReviewFlag'
 import { useWinSmsHoldFlag } from 'app/shared/experiments/winSmsHoldFlag'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { CheckoutSessionProvider } from 'app/dashboard/purchase/components/CheckoutSessionProvider'
@@ -1131,8 +1132,12 @@ export const SmsFlow = ({
   const { enabled: autoApproveOn } = useWinSmsAutoApproveFlag(
     surface === WIN_SMS_SURFACE,
   )
+  const { enabled: autoReviewOn } = useWinSmsAutoReviewFlag(
+    surface === WIN_SMS_SURFACE,
+  )
+  // Auto-approval only happens to a text that was reviewed.
   const leadTimeHours = smsLeadTimeHours(
-    surface === WIN_SMS_SURFACE && autoApproveOn,
+    surface === WIN_SMS_SURFACE && autoApproveOn && autoReviewOn,
   )
   // Read by the open-time reset, which must not rerun when the flag resolves
   // and wipe what the candidate has typed.

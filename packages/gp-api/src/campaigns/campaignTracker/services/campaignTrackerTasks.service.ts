@@ -44,7 +44,10 @@ import {
   parseIsoDateAsUTC,
 } from 'src/shared/util/date.util'
 import { ModuleRef } from '@nestjs/core'
-import { WIN_SMS_AUTO_APPROVE_FLAG } from '@/shared/util/winSmsHold.util'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+} from '@/shared/util/winSmsHold.util'
 import { smsLeadTimeHours } from '@/outreach/util/smsLeadTime.util'
 import { isTestUser } from '@/users/util/users.util'
 import { SlackService } from '@/vendors/slack/services/slack.service'
@@ -1317,9 +1320,18 @@ export class CampaignTrackerTasksService extends createPrismaBase(
   private async isAutoApproveOn(userId: number) {
     const { FeaturesService } =
       await import('@/features/services/features.service.js')
-    return this.moduleRef
-      .get(FeaturesService, { strict: false })
-      .isFeatureEnabled({ user: userId, feature: WIN_SMS_AUTO_APPROVE_FLAG })
+    const features = this.moduleRef.get(FeaturesService, { strict: false })
+    const [reviewed, autoApprove] = await Promise.all([
+      features.isFeatureEnabled({
+        user: userId,
+        feature: WIN_SMS_AUTO_REVIEW_FLAG,
+      }),
+      features.isFeatureEnabled({
+        user: userId,
+        feature: WIN_SMS_AUTO_APPROVE_FLAG,
+      }),
+    ])
+    return reviewed && autoApprove
   }
 
   // The candidate picks the task's date. Like a put-off, the date is theirs

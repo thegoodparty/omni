@@ -101,7 +101,7 @@ export class OutreachController {
 
     // Before the upload, so a refused date leaves no S3 object behind.
     if (outreachType === OutreachType.p2p) {
-      await this.outreachService.assertP2pLeadTime(user, date)
+      await this.outreachService.assertP2pLeadTime(campaign.userId, date)
     }
 
     const imageUrl =

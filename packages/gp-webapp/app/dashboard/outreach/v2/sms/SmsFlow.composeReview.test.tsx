@@ -80,6 +80,13 @@ vi.mock('helpers/createOutreach', () => ({
 }))
 
 const autoApproveFlag = vi.hoisted(() => ({ enabled: false }))
+const autoReviewFlag = vi.hoisted(() => ({ enabled: true }))
+vi.mock('app/shared/experiments/winSmsAutoReviewFlag', () => ({
+  useWinSmsAutoReviewFlag: () => ({
+    ready: true,
+    enabled: autoReviewFlag.enabled,
+  }),
+}))
 vi.mock('app/shared/experiments/winSmsAutoApproveFlag', () => ({
   useWinSmsAutoApproveFlag: () => ({
     ready: true,
@@ -214,6 +221,7 @@ describe('SmsFlow compose-time review', () => {
     reviewCalls = []
     user = userEvent.setup({ skipHover: true })
     autoApproveFlag.enabled = true
+    autoReviewFlag.enabled = true
     vi.mocked(profilePhotoFile).mockResolvedValue(null)
     gateRef.set({
       enabled: false,
@@ -348,12 +356,15 @@ describe('SmsFlow compose-time review', () => {
   })
 
   it.each([
-    [true, 24],
-    [false, 48],
+    [true, true, 24],
+    [true, false, 48],
+    [false, true, 48],
+    [false, false, 48],
   ])(
-    'tells the Win candidate the lead-time floor when the flag is %s',
-    async (enabled, hours) => {
-      autoApproveFlag.enabled = enabled
+    'tells the Win candidate the lead-time floor (approve %s, review %s)',
+    async (approve, review, hours) => {
+      autoApproveFlag.enabled = approve
+      autoReviewFlag.enabled = review
       mockReview({ verdict: 'pass', findings: [] })
       await reachCompose()
 

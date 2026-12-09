@@ -30,6 +30,16 @@ vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [mockCampaign.current],
 }))
 
+const { mockFlags } = vi.hoisted(() => ({
+  mockFlags: { approve: false, review: false },
+}))
+vi.mock('app/shared/experiments/winSmsAutoApproveFlag', () => ({
+  useWinSmsAutoApproveFlag: () => ({ ready: true, enabled: mockFlags.approve }),
+}))
+vi.mock('app/shared/experiments/winSmsAutoReviewFlag', () => ({
+  useWinSmsAutoReviewFlag: () => ({ ready: true, enabled: mockFlags.review }),
+}))
+
 const task = {
   id: 't1',
   title: 'Knock on Doors',
@@ -57,6 +67,8 @@ const dayButton = (name: RegExp) =>
   within(screen.getByRole('dialog')).getByRole('button', { name })
 
 beforeEach(() => {
+  mockFlags.approve = false
+  mockFlags.review = false
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T12:00:00') })
   mockSmsCompliance.current = {
     smsCompliance: 'open',
@@ -131,6 +143,48 @@ describe('TaskDueDate', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Due Dec 10, change date' }),
     )
+
+    expect(dayButton(/December 2nd/)).toBeDisabled()
+    expect(dayButton(/December 3rd/)).toBeEnabled()
+  })
+
+  const openTextPicker = async (channel: 'text' | 'robocall' = 'text') => {
+    render(
+      <TaskDueDate
+        task={{ ...task, title: 'Introduction Text', channel }}
+        source="campaign_plan"
+      />,
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Due Dec 10, change date' }),
+    )
+  }
+
+  it('lets a text move to 24 hours out when review and approve are both on', async () => {
+    mockFlags.approve = true
+    mockFlags.review = true
+    await openTextPicker()
+
+    expect(dayButton(/December 1st/)).toBeDisabled()
+    expect(dayButton(/December 2nd/)).toBeEnabled()
+  })
+
+  it.each([
+    { approve: true, review: false },
+    { approve: false, review: true },
+  ])('keeps a text at 48 hours with only one flag on (%o)', async (flags) => {
+    mockFlags.approve = flags.approve
+    mockFlags.review = flags.review
+    await openTextPicker()
+
+    expect(dayButton(/December 2nd/)).toBeDisabled()
+    expect(dayButton(/December 3rd/)).toBeEnabled()
+  })
+
+  it('holds a robocall to 48 hours with both flags on', async () => {
+    mockFlags.approve = true
+    mockFlags.review = true
+    await openTextPicker('robocall')
 
     expect(dayButton(/December 2nd/)).toBeDisabled()
     expect(dayButton(/December 3rd/)).toBeEnabled()

@@ -26,6 +26,9 @@ import {
   formatSmsCutoffDate,
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { smsLeadTimeHours } from 'app/dashboard/outreach/v2/sms/smsSendDate.util'
+import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
+import { useWinSmsAutoReviewFlag } from 'app/shared/experiments/winSmsAutoReviewFlag'
 import type { CampaignStrategyTask } from './campaignStrategy.types'
 import { taskDueLabel } from './taskDueLabel'
 import { useRescheduleTrackerTask } from './useTrackerTasks'
@@ -39,11 +42,20 @@ const localDay = (date: string): Date =>
 
 const dayLabel = (day: Date): string => format(day, 'EEE, MMM d')
 
-// A text or robocall needs 48 hours' notice to go out (the send flow's
-// floor), so its plan date can't be any sooner. Anything else can be today.
-const earliestDay = (channel: CampaignStrategyTask['channel']): Date =>
+// A text or robocall needs notice to go out (the send flow's floor), so its
+// plan date can't be any sooner: 48 hours, or 24 for a text once automated
+// review approves it. Anything else can be today.
+const earliestDay = (
+  channel: CampaignStrategyTask['channel'],
+  textAutoApproved: boolean,
+): Date =>
   channel === 'text' || channel === 'robocall'
-    ? startOfDay(addHours(new Date(), 48))
+    ? startOfDay(
+        addHours(
+          new Date(),
+          channel === 'text' ? smsLeadTimeHours(textAutoApproved) : 48,
+        ),
+      )
     : startOfDay(new Date())
 
 interface TaskDueDateProps {
@@ -131,10 +143,12 @@ const ReschedulePicker = ({
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const [campaign] = useCampaign()
   const reschedule = useRescheduleTrackerTask()
+  const { enabled: autoApproveOn } = useWinSmsAutoApproveFlag(false)
+  const { enabled: autoReviewOn } = useWinSmsAutoReviewFlag(false)
   const [picked, setPicked] = useState(current)
   const [failed, setFailed] = useState(false)
 
-  const earliest = earliestDay(task.channel)
+  const earliest = earliestDay(task.channel, autoApproveOn && autoReviewOn)
   // The same election date the plan dates from and gp-api checks against:
   // the general, or the primary once the general is past or unset.
   const electionDate = timelineElectionDate(
