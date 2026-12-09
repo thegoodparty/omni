@@ -129,12 +129,20 @@ if [ -n "$guarded" ]; then
       still_full="$still_full $address(unknown-bucket)"
       continue
     fi
+    # length(...) WITH PARENTHESES. A bare `|length` is a field lookup named
+    # "length", which yields null on an array, and `// 0` then turns a bucket
+    # with 3,000 objects into "0 objects". The first version of this guard
+    # shipped exactly that and let every delete through.
     if ! listing=$(aws s3api list-object-versions --bucket "$bucket" --max-items 1 \
-        --query '{v:Versions|length,d:DeleteMarkers|length}' --output json 2>>"$log"); then
+        --query '{v:length(Versions),d:length(DeleteMarkers)}' --output json 2>>"$log"); then
       fail "could not count objects in s3://$bucket, so the force_destroy guard cannot tell whether deleting it is safe"
     fi
-    n=$(jq -r '(.v // 0) + (.d // 0)' <<<"$listing" 2>/dev/null)
-    [ "${n:-1}" -gt 0 ] && still_full="$still_full s3://$bucket"
+    # `// 0` is gone on purpose: a null here means the count could not be read,
+    # and reading that as "empty" is the same silent pass. jq -e exits non-zero
+    # when the result is null or false, which is what the || fail catches.
+    n=$(jq -er '(.v + .d)' <<<"$listing" 2>/dev/null) \
+      || fail "could not read a version/delete-marker count for s3://$bucket from: $listing"
+    [ "$n" -gt 0 ] && still_full="$still_full s3://$bucket"
   done <<<"$guarded"
 
   if [ -n "$still_full" ]; then
