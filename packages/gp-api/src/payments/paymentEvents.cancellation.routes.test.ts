@@ -1,4 +1,5 @@
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
+import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { EmailService } from '@/email/email.service'
 import { useTestService } from '@/test-service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
@@ -470,6 +471,41 @@ describe('POST /v1/payments/events — customer.subscription.deleted', () => {
     const updated = await readCampaign(campaign.id)
     expect(updated.isPro).toBe(true)
     expect(updated.details.subscriptionId).toBe(CANCELLATION_REQUESTED_SUB)
+  })
+
+  // ENG-11832, prod 2026-12-02T22:24:31Z: the account owner's DELETE
+  // /v1/users cascaded the campaign away 3.5s before this callback landed, but
+  // the callback's own reads ran before that commit, so it still held the row.
+  // The write blocked on the deletion's lock, found nothing, and the shared
+  // update path answered 500 — the alert this ticket came from. Reproduced by
+  // making the deletion land between the handler's lookup and its write, which
+  // is the interleaving Postgres produced and no amount of waiting reproduces.
+  it('acknowledges a cancellation whose campaign row was deleted before its write landed', async () => {
+    const campaign = await seedProCampaign(CANCELLATION_REQUESTED_SUB)
+    const slackMessage = spyOnSlack()
+    const campaignsService = service.app.get(CampaignsService)
+    vi.spyOn(campaignsService, 'findBySubscriptionId').mockImplementationOnce(
+      async () => {
+        await service.prisma.campaign.delete({ where: { id: campaign.id } })
+        return campaign
+      },
+    )
+
+    const res = await deliverStripeEvent(
+      subscriptionEvent({
+        type: WebhookEventType.CustomerSubscriptionDeleted,
+        subscriptionId: CANCELLATION_REQUESTED_SUB,
+        customerId: CANCELLATION_REQUESTED_CUSTOMER,
+        status: 'canceled',
+        cancellationReason: 'cancellation_requested',
+        canceledAt: nowInSeconds(),
+      }),
+    )
+
+    // Acknowledged, not retried: there is no account left to notify and no row
+    // left to un-Pro, so anything but 2xx makes Stripe redeliver for days.
+    expect(res.status).toBe(200)
+    expect(slackMessage).not.toHaveBeenCalled()
   })
 })
 
