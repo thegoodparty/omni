@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { Editor } from '@tiptap/core'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import type {
@@ -295,6 +296,34 @@ describe('SmsFlow compose-time review', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText(SCHEDULE_TITLE)).toBeVisible()
     expect(reviewCalls).toHaveLength(1)
+  })
+
+  it('clears a failed review when the text is edited and reviews the new text', async () => {
+    mockReview(FAIL_REVIEW)
+    await reachCompose()
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(
+      await screen.findByText('Fix this before you continue'),
+    ).toBeVisible()
+
+    const box = screen.getByRole('textbox', { name: 'Message body' })
+    const { editor } = box as HTMLElement & { editor: Editor }
+    act(() => {
+      editor.commands.insertContentAt(1, 'Edited. ')
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Fix this before you continue'),
+      ).not.toBeInTheDocument(),
+    )
+
+    mockReview({ verdict: 'pass', findings: [] })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(await screen.findByText(SCHEDULE_TITLE)).toBeVisible()
+    expect(reviewCalls).toHaveLength(2)
+    expect(reviewCalls[1]?.script).toContain('Edited.')
   })
 
   it('advances when the review call returns a 500', async () => {
