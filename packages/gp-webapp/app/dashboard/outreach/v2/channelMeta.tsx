@@ -86,20 +86,20 @@ export const CHANNEL_META: Record<OutreachType | 'email', ChannelMeta> = {
   robocall: {
     label: 'Robocall',
     icon: <PhoneIcon />,
-    iconTint: 'bg-brand-waxflower-200',
-    badgeTint: 'bg-brand-waxflower-200 text-foreground',
+    iconTint: 'bg-brand-bright-yellow-200',
+    badgeTint: 'bg-brand-bright-yellow-200 text-foreground',
   },
   phoneBanking: {
     label: 'Phone banking',
     icon: <HeadsetIcon />,
-    iconTint: 'bg-brand-red-200',
-    badgeTint: 'bg-brand-red-200 text-foreground',
+    iconTint: 'bg-brand-waxflower-200',
+    badgeTint: 'bg-brand-waxflower-200 text-foreground',
   },
   nativePhoneBanking: {
     label: 'Phone banking',
     icon: <HeadsetIcon />,
-    iconTint: 'bg-brand-red-200',
-    badgeTint: 'bg-brand-red-200 text-foreground',
+    iconTint: 'bg-brand-waxflower-200',
+    badgeTint: 'bg-brand-waxflower-200 text-foreground',
   },
   email: {
     label: 'Email',

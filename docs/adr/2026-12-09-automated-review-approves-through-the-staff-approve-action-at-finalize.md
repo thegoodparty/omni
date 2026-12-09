@@ -26,6 +26,12 @@ used only if the row still hashes the same. The browser-side compose review is
 advisory; the model is never in the payment path. Source: the Automated text
 review tech design (Server review and auto-approve).
 
+Approval needs a saved `pass` review for the exact current text, so every
+failure of the review itself falls back to staff: a model outage dead-letters
+the job, and a lost enqueue leaves no review, and in both cases the text waits
+for a human exactly as it does today. There is no recovery sweep for that
+reason, and a model outage's one `jobs-dead-letter` alert per text is accepted.
+
 ## Context
 
 Staff approval is a human step that has to fit inside Peerly's own 24-hour

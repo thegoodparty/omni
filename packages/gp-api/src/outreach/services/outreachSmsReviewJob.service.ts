@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto'
-import { Injectable } from '@nestjs/common'
-import type { SmsReviewFinding } from '@goodparty_org/contracts'
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common'
+import {
+  SmsReviewFindingSchema,
+  type SmsReviewFinding,
+} from '@goodparty_org/contracts'
+import { z } from 'zod'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EmailService } from '@/email/email.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -22,12 +30,15 @@ import {
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
 import { reviewFlaggedEmailBody } from '../util/reviewFlaggedEmail.util'
 import { formatScheduledSend } from '../util/scheduledSendLabel.util'
+import {
+  AUTOMATED_REVIEW_APPROVER,
+  SmsPaymentNotSettledException,
+  SmsSendWindowClosedException,
+} from '../util/smsApproveRefusal.util'
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachReviewService } from './outreachReview.service'
-import {
-  OutreachSmsReviewService,
-  type SmsReviewOutput,
-} from './outreachSmsReview.service'
+import type { OutreachSmsAdminService } from './outreachSmsAdmin.service'
+import { OutreachSmsReviewService } from './outreachSmsReview.service'
 
 // The outreachSmsReview job's payload, as its schema in jobs.registry.ts
 // parses it. Spelled out here because the registry imports this service.
@@ -101,7 +112,11 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     }
   }
 
-  async run(job: JobRun<OutreachSmsReviewJobData>): Promise<void> {
+  // approve is passed in because OutreachSmsAdminService injects this service.
+  async run(
+    job: JobRun<OutreachSmsReviewJobData>,
+    approve: OutreachSmsAdminService['approve'],
+  ): Promise<void> {
     const { outreachId, messageHash, trigger } = job.data
     const row = await this.model.findUnique({
       where: { id: outreachId },
@@ -119,7 +134,19 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     if (!message || hashSmsMessage(message) !== messageHash) return
 
     const latest = await this.reviews.latestFor(outreachId)
-    if (latest?.messageHash === messageHash) return
+    const autoApproveEnabled = await this.features.isFeatureEnabled({
+      user: row.campaign.userId,
+      feature: WIN_SMS_AUTO_APPROVE_FLAG,
+    })
+    if (latest?.messageHash === messageHash) {
+      // A retry after a failed approval: the verdict was saved live, but the
+      // booking did not land. A shadow or non-pass verdict is final.
+      if (latest.shadow || latest.autoApproved || latest.verdict !== 'pass') {
+        return
+      }
+      await this.handleVerdict(row.campaign.userId, latest, job, approve)
+      return
+    }
 
     const review = await this.smsReview.review({
       message,
@@ -152,10 +179,6 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       return
     }
 
-    const autoApproveEnabled = await this.features.isFeatureEnabled({
-      user: row.campaign.userId,
-      feature: WIN_SMS_AUTO_APPROVE_FLAG,
-    })
     const saved = await this.client.outreachReview.create({
       data: {
         outreachId,
@@ -172,15 +195,24 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       },
     })
 
-    await this.handleVerdict(row.campaign.userId, saved, review)
+    await this.handleVerdict(row.campaign.userId, saved, job, approve)
   }
 
-  // Auto-approve (task 07) and the flagged notices (task 08) hook in here.
   private async handleVerdict(
     userId: number,
     saved: OutreachReview,
-    review: SmsReviewOutput,
+    job: JobRun<OutreachSmsReviewJobData>,
+    approve: OutreachSmsAdminService['approve'],
   ): Promise<void> {
+    const autoApproveEnabled =
+      saved.verdict === 'pass' &&
+      (await this.features.isFeatureEnabled({
+        user: userId,
+        feature: WIN_SMS_AUTO_APPROVE_FLAG,
+      }))
+    const final = autoApproveEnabled
+      ? await this.autoApprove(saved, job, approve)
+      : saved
     try {
       await this.analytics.track(
         userId,
@@ -188,21 +220,21 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
         {
           channel: 'sms',
           stage: 'submitted',
-          verdict: saved.verdict,
-          reason: firstReason(review.findings),
-          shadow: saved.shadow,
+          verdict: final.verdict,
+          reason: firstReason(parseFindings(final.findings)),
+          shadow: final.shadow,
         },
         undefined,
-        `outreach_review:${saved.id}`,
+        `outreach_review:${final.id}`,
       )
     } catch (err) {
       this.logger.error(
-        { err, outreachId: saved.outreachId, reviewId: saved.id },
+        { err, outreachId: final.outreachId, reviewId: final.id },
         'SMS review completed event failed',
       )
     }
-    if (!saved.shadow && saved.verdict !== 'pass') {
-      await this.notifyFlagged(saved, review)
+    if (!final.shadow && final.verdict !== 'pass') {
+      await this.notifyFlagged(final)
     }
   }
 
@@ -216,10 +248,7 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
   // Runs once per live review row: the row is written once per text version
   // and a retry sees it and exits before reaching here. Each channel is
   // best-effort so one failing never costs the others.
-  private async notifyFlagged(
-    saved: OutreachReview,
-    review: SmsReviewOutput,
-  ): Promise<void> {
+  private async notifyFlagged(saved: OutreachReview): Promise<void> {
     let outreach: Awaited<ReturnType<typeof this.findForNotice>> = null
     try {
       outreach = await this.findForNotice(saved.outreachId)
@@ -233,16 +262,13 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
     const campaign = outreach?.campaign
     const user = campaign?.user
     if (!outreach || !campaign || !user) return
-    const reviewParams = {
-      verdict: review.verdict,
-      findings: review.findings,
-    }
+    const findings = parseFindings(saved.findings)
 
     await this.notifications.notifyFlagged({
       user,
       campaign,
       outreach,
-      review: reviewParams,
+      review: { verdict: saved.verdict, findings },
     })
 
     try {
@@ -259,7 +285,7 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
               outreach.didState ?? campaign.details?.state,
             ),
           }),
-          review.findings,
+          findings,
         ),
       })
     } catch (err) {
@@ -269,7 +295,99 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       )
     }
   }
+
+  /**
+   * Approves a passing review through the staff approve(): its claim only
+   * wins for a row nobody has approved or denied, so staff and the bot can
+   * never both book it. The hash is re-read here because the review can be
+   * minutes old on a retry, and the checked text is passed to approve() so its
+   * claim fails if an edit lands between this read and the claim.
+   */
+  private async autoApprove(
+    saved: OutreachReview,
+    job: JobRun<OutreachSmsReviewJobData>,
+    approve: OutreachSmsAdminService['approve'],
+  ): Promise<OutreachReview> {
+    const { outreachId } = saved
+    const current = await this.model.findUnique({
+      where: { id: outreachId },
+      select: {
+        message: true,
+        script: true,
+        status: true,
+        approvedAt: true,
+        deniedAt: true,
+      },
+    })
+    const currentMessage = current?.message ?? current?.script
+    if (
+      !currentMessage ||
+      current?.approvedAt ||
+      current?.deniedAt ||
+      !isReviewable(current?.status) ||
+      hashSmsMessage(currentMessage) !== saved.messageHash
+    ) {
+      return saved
+    }
+    try {
+      await approve(
+        outreachId,
+        { approvedBy: AUTOMATED_REVIEW_APPROVER },
+        currentMessage,
+      )
+    } catch (err) {
+      if (err instanceof ConflictException) {
+        this.logger.info(
+          { outreachId, reviewId: saved.id },
+          'SMS auto-approve lost the claim; the text was decided elsewhere',
+        )
+        return saved
+      }
+      if (err instanceof SmsSendWindowClosedException) {
+        return this.flagClosedWindow(saved)
+      }
+      if (err instanceof SmsPaymentNotSettledException) {
+        if (job.retryCount < job.retryLimit) throw err
+        this.logger.warn(
+          { outreachId, reviewId: saved.id },
+          'SMS auto-approve gave up waiting for the payment; staff approve it',
+        )
+        return saved
+      }
+      if (err instanceof BadRequestException) {
+        this.logger.warn(
+          { err, outreachId, reviewId: saved.id },
+          'SMS auto-approve refused; the text waits for staff',
+        )
+        return saved
+      }
+      throw err
+    }
+    return this.client.outreachReview.update({
+      where: { id: saved.id },
+      data: { autoApproved: true, shadow: false },
+    })
+  }
+
+  private flagClosedWindow(saved: OutreachReview): Promise<OutreachReview> {
+    const finding: SmsReviewFinding = {
+      rule: 'send_window',
+      source: 'code',
+      verdict: 'unsure',
+    }
+    return this.client.outreachReview.update({
+      where: { id: saved.id },
+      data: {
+        verdict: 'unsure',
+        findings: [...parseFindings(saved.findings), finding],
+      },
+    })
+  }
 }
+
+const parseFindings = (
+  findings: OutreachReview['findings'],
+): SmsReviewFinding[] => z.array(SmsReviewFindingSchema).parse(findings)
 
 const firstReason = (findings: SmsReviewFinding[]) =>
   findings.find(

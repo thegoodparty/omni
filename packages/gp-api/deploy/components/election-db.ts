@@ -9,7 +9,7 @@ import * as pulumi from '@pulumi/pulumi'
 //
 // The master password is not managed here. The cluster keeps the one it has,
 // and gp-api reads it from ELECTION_DATABASE_URL in its own secret.
-const physical = {
+export const electionDbPhysical = {
   dev: {
     cluster: 'election-api-db-develop',
     instance: 'tf-20250328152646832200000003',
@@ -35,7 +35,7 @@ const physical = {
 }
 
 export const createElectionDb = (environment: 'dev' | 'prod') => {
-  const p = physical[environment]
+  const p = electionDbPhysical[environment]
   const logGroupName = `/aws/events/rds/${p.cluster}`
 
   const cluster = new aws.rds.Cluster(

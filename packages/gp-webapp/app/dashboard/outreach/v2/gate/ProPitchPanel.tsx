@@ -69,10 +69,10 @@ const CHANNEL_TINT: Record<
     check: 'bg-brand-blue-200/55',
   },
   robocall: {
-    border: 'border-brand-waxflower-200',
-    header: 'bg-brand-waxflower-200/45',
-    circle: 'bg-brand-waxflower-200',
-    check: 'bg-brand-waxflower-200/55',
+    border: 'border-brand-bright-yellow-200',
+    header: 'bg-brand-bright-yellow-200/45',
+    circle: 'bg-brand-bright-yellow-200',
+    check: 'bg-brand-bright-yellow-200/55',
   },
   door: {
     border: 'border-brand-halo-green-200',
@@ -81,10 +81,10 @@ const CHANNEL_TINT: Record<
     check: 'bg-brand-halo-green-200/55',
   },
   'phone-bank': {
-    border: 'border-brand-red-200',
-    header: 'bg-brand-red-200/45',
-    circle: 'bg-brand-red-200',
-    check: 'bg-brand-red-200/55',
+    border: 'border-brand-waxflower-200',
+    header: 'bg-brand-waxflower-200/45',
+    circle: 'bg-brand-waxflower-200',
+    check: 'bg-brand-waxflower-200/55',
   },
   'voter-data': {
     border: 'border-brand-midnight-200',

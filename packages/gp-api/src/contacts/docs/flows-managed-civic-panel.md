@@ -230,7 +230,9 @@ one makes the wave and the other drops its list and returns it. Otherwise:
   nobody already invited, nobody reached in 30 days), leaving out by id
   everyone an earlier wave drew and everyone opted out of the office's
   texts (`drawListSample`'s server-only `excludePersonIds`). The draw is
-  frozen.
+  frozen. Those exclusions are by person, so the send drops by number too:
+  the delivery layer skips any number an earlier invite texted or that
+  opted out (outreach `docs/text-delivery.md`, "The phone scrub").
 - Lean: `panelSteering` over the members' census cells ("Steering by
   census"); `steeredToward` is `inviteLean`'s group. A failed census read
   leans nowhere.
