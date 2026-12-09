@@ -808,6 +808,7 @@ export class OutreachServeSmsPurchaseHandlerService
         status: true,
         textCount: true,
         reportBackForOutreachId: true,
+        sourceDraftOutreachId: true,
         roundTwo: { select: { status: true, textCount: true } },
       },
     })
@@ -844,6 +845,34 @@ export class OutreachServeSmsPurchaseHandlerService
       if (paid) {
         throw new BadRequestException(
           `A report back on outreach ${draft.reportBackForOutreachId} already went out`,
+        )
+      }
+    }
+
+    // Two sends built from one saved draft can both reach checkout (a
+    // reload, a second tab, a card reopened on its draft); only the first
+    // paid may go out.
+    if (draft.sourceDraftOutreachId) {
+      const paidSibling = await this.model.findFirst({
+        where: {
+          organizationSlug,
+          campaignId: null,
+          sourceDraftOutreachId: draft.sourceDraftOutreachId,
+          id: { not: draft.id },
+          status: {
+            notIn: [
+              OutreachStatus.pending_payment,
+              OutreachStatus.canceled,
+              OutreachStatus.denied,
+              OutreachStatus.failed,
+            ],
+          },
+        },
+        select: { id: true },
+      })
+      if (paidSibling) {
+        throw new BadRequestException(
+          `A send built from draft ${draft.sourceDraftOutreachId} already went out`,
         )
       }
     }

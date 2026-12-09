@@ -293,6 +293,20 @@ describe('Serve text drafts', () => {
     ).toBeNull()
   })
 
+  it('refuses checkout for a second send from a draft already paid for', async () => {
+    const draft = await postDraft(textForm())
+    const first = await createSend({ sourceDraftOutreachId: draft.data.id })
+    const second = await createSend({ sourceDraftOutreachId: draft.data.id })
+    await pay(first.data.outreachId)
+
+    await expect(
+      service.app.get(OutreachServeSmsPurchaseHandlerService).validatePurchase({
+        outreachId: String(second.data.outreachId),
+        organizationSlug: slug,
+      }),
+    ).rejects.toThrow('already went out')
+  })
+
   it('deletes the draft on a redelivered payment too', async () => {
     const draft = await postDraft(textForm())
     const send = await createSend({ sourceDraftOutreachId: draft.data.id })

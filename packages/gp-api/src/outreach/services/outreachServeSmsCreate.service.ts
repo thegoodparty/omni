@@ -611,8 +611,8 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
 
     // One payable report back per send: a new draft supersedes the unpaid
     // ones before it, so a stale draft left open in another tab can no
-    // longer reach checkout. The same card pressed twice already lands on
-    // one draft through its proposal key.
+    // longer reach checkout. Sends built from one saved draft are held to
+    // one at checkout instead (the purchase handler's sibling check).
     if (input.reportBackForOutreachId !== undefined) {
       await this.model.updateMany({
         where: {
