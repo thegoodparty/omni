@@ -82,6 +82,7 @@ const item = (
   jobReplaceReason: null,
   assignedPa: null,
   standards: { passed: true, failures: [] },
+  review: null,
   job: {
     status: 'active',
     deliverabilityCheckError: null,
