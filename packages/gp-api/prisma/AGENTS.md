@@ -77,6 +77,12 @@ and inaccessible to Databricks. Staff run lookups and 10DLC reports read the
 archive alongside native runs; product gates use bounded product evidence.
 Do not release pre-native images or rerun the old cutover deploy hooks.
 
+The hook-retirement migration retries its `NOWAIT` lock for about 25 seconds
+before aborting with `55P03`. If Prisma records a failed migration, have an
+authorized operator confirm the failure and transaction rollback in the
+affected environment, address the cause, and resolve that migration as rolled
+back before redeploying.
+
 ## Gotchas
 
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.
