@@ -1315,15 +1315,22 @@ export const SmsFlow = ({
     setTone('warm')
     // A reopened draft's message is what the editor opens on, so stepping
     // back to it edits the saved words.
-    const seeded = initialScript
+    // A card reopened on its saved draft also passes the card's words: the
+    // saved script is what the official left, so it wins.
+    const savedScript = resumeDraft?.script
+    const cardSeed = initialScript
       ? surface.composeMessage(initialScript, null)
-      : ((resumeDraft ?? duplicateOf)?.script ?? '').replace(/\r\n/g, '\n')
-    const seededShown = loadMessage(seeded)
-    setSeededMessage(initialScript ? seededShown : null)
+      : null
+    const seededShown = loadMessage(
+      savedScript
+        ? savedScript.replace(/\r\n/g, '\n')
+        : (cardSeed ?? (duplicateOf?.script ?? '').replace(/\r\n/g, '\n')),
+    )
+    setSeededMessage(savedScript ? cardSeed : cardSeed && seededShown)
     setAiDraft(null)
     setAiDraftTemplate(null)
     usedImproveRef.current = false
-    seedUncheckedRef.current = initialScript || null
+    seedUncheckedRef.current = savedScript ? null : initialScript || null
     setOwnWords(Boolean(initialScript || (resumeDraft ?? duplicateOf)?.script))
     setUndoText(null)
     setToneDrafts({})
