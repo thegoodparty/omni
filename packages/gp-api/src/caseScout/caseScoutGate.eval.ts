@@ -50,6 +50,9 @@ const checkGate =
   ({ output }: { output: GateResult }) => {
     expect(!output.passed).toBe(blocked)
     expect(output.passed ? null : output.rule).toBe(rule)
+    if (!output.passed && output.rule === 'secondRead') {
+      expect(output.flagged?.length ?? 0, output.reason).toBeGreaterThan(0)
+    }
   }
 
 const draft = (fields: Partial<CaseCandidate>): CaseCandidate => ({

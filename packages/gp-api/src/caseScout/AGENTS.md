@@ -329,7 +329,9 @@ because copied conversation is fine without PII in it; each file keeps its own
 code, so the eval measures the gate rather than echoing it. The drafter's
 outcome and the gate rule are annotations, never the judgment. The gate
 suite's expected values are what a person ruled, so a red case there is a
-finding about the gate, never a case to edit.
+finding about the gate, never a case to edit. A case that expects a second-read
+block requires a reported flag. A provider error or unreadable answer still
+blocks in production, but cannot satisfy that eval case.
 
 ```bash
 JUDGE_MODEL=anthropic/claude-sonnet-5-5 \

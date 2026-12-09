@@ -13,7 +13,7 @@
 
 ## Expected-result suites
 
-Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default. Each case supplies `id`, `input`, and `check`. The runner starts three attempts in parallel and fails the case if any attempt fails. Use `await ctx.annotate(message, type)` inside `run` to add evidence to the Vitest report.
+Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default. Each case supplies `id`, `input`, and `check`. Within a suite, cases run one at a time. Each starts three attempts in parallel and fails if any attempt fails. Use `await ctx.annotate(message, type)` inside `run` to add evidence labeled by attempt to the Vitest report.
 
 ```ts
 import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'

@@ -367,5 +367,5 @@ spends nothing and changes no verdict. See [Writing agent evals](../../docs/agen
 for the provider and the two arms; nothing here touches a network.
 
 `src/expectedResult.test.ts` drives the expected-result helper through fake
-Vitest globals and a fake model, so it covers the registration, the three
-attempts, the annotations and the `JUDGE_MODEL` failure without a provider.
+Vitest globals and a fake model to cover registration, parallel attempts,
+per-attempt evidence, and failures without a live provider.

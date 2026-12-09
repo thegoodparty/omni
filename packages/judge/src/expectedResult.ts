@@ -78,12 +78,14 @@ export const registerSuite = <Input, Output>(
 ): void => {
   vitest.describe(suite.name, () => {
     for (const theCase of suite.cases) {
-      vitest.it.concurrent(theCase.id, async (context) => {
-        const annotate = annotateWith(context)
+      vitest.it(theCase.id, async (context) => {
+        const annotateOutput = annotateWith(context)
         const attempts = await Promise.allSettled(
           Array.from({ length: ATTEMPTS_PER_CASE }, async (_, index) => {
+            const annotate: Annotate = (message, type) =>
+              annotateOutput(`attempt ${index + 1}: ${message}`, type)
             await annotate(
-              `${theCase.id}, attempt ${index + 1} of ${ATTEMPTS_PER_CASE}`,
+              `${theCase.id} (${index + 1} of ${ATTEMPTS_PER_CASE})`,
               'attempt',
             )
             const output = await suite.run(theCase.input, { annotate })
@@ -101,18 +103,22 @@ export const registerSuite = <Input, Output>(
               const { holds, reason } = await judgeStatement(statement, {
                 on: text,
               })
+              await annotate(excerpt(`${statement}\n${reason}`), 'judge-answer')
               if (!holds) throw new Error(`${statement}\n${reason}`)
             }
           }),
         )
         const failures = attempts.flatMap((attempt, index) => {
           if (attempt.status === 'fulfilled') return []
-          const error = attempt.reason
-          return [
-            `attempt ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
-          ]
+          const cause = attempt.reason
+          const reason = cause instanceof Error ? cause.message : String(cause)
+          return [new Error(`attempt ${index + 1}: ${reason}`, { cause })]
         })
-        if (failures.length) throw new Error(failures.join('\n'))
+        if (failures.length)
+          throw new AggregateError(
+            failures,
+            failures.map((failure) => failure.message).join('\n'),
+          )
       })
     }
   })

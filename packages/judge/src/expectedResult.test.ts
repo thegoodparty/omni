@@ -20,11 +20,9 @@ const fakeVitest = () => {
   const tests: { id: string; run: (context: TestContext) => Promise<void> }[] =
     []
   const suites: string[] = []
-  const it = {
-    concurrent: (id: string, run: (context: TestContext) => Promise<void>) => {
-      tests.push({ id, run })
-    },
-  } as unknown as VitestGlobals['it']
+  const it = ((id: string, run: (context: TestContext) => Promise<void>) => {
+    tests.push({ id, run })
+  }) as unknown as VitestGlobals['it']
   const describeFn = ((name: string, body: () => void) => {
     suites.push(name)
     body()
@@ -187,9 +185,14 @@ describe('registerSuite', () => {
       noModel,
     )
 
-    await expect(tests[0]!.run(context)).rejects.toThrow(
-      'attempt 2: briefing status',
-    )
+    await expect(tests[0]!.run(context)).rejects.toMatchObject({
+      errors: [
+        {
+          message: expect.stringContaining('attempt 2: briefing status'),
+          cause: { actual: 'waiting', expected: 'ready' },
+        },
+      ],
+    })
     expect(check).toHaveBeenCalledTimes(3)
   })
 
@@ -228,12 +231,14 @@ describe('registerSuite', () => {
     await tests[0]!.run(context)
     expect(annotations.filter(({ type }) => type === 'attempt')).toHaveLength(3)
     expect(annotations.map(({ message }) => message)).toEqual(
-      expect.arrayContaining([
-        'step for draft',
-        'run output: ran draft',
-        'judge prompt: Is this clean? ran draft',
-        'judge answer: {\n  "answer": "clean"\n}',
-      ]),
+      expect.arrayContaining(
+        [1, 2, 3].flatMap((attempt) => [
+          `attempt ${attempt}: step for draft`,
+          `attempt ${attempt}: run output: ran draft`,
+          `attempt ${attempt}: judge prompt: Is this clean? ran draft`,
+          `attempt ${attempt}: judge answer: {\n  "answer": "clean"\n}`,
+        ]),
+      ),
     )
   })
 })
