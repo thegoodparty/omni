@@ -1,15 +1,8 @@
 # Drawing a design with the real components
 
-This file is only about drawing. What good design is lives in the design system,
-and this skill keeps no copy of it:
-
-- `docs/product-design.md`: flows, pages vs overlays, asking for input, actions
-  and what happens next, reusing what exists.
-- `packages/styleguide/COMPONENTS.md`: every component and the job it is for.
-- `docs/product-copy.md`, `docs/product-vocabulary.md` and
-  `docs/design-memory/learned.md`: words and earned rules.
-
-When this file and those disagree, they win. Fix this file in the same PR.
+This file is only about drawing. What good design is lives in the design
+system docs listed in `../SKILL.md`, "The rules come from the repo". When this
+file and those disagree, they win. Fix this file in the same PR.
 
 ## The flow file
 
@@ -193,37 +186,23 @@ that in a flow:
    (the lint fails a gap that names the sidebar, title bar or page shell): they mount in the frame
    (the desktop gets the rail, a phone gets the sheet its trigger opens), and
    their `data-slot` is what `globals.css` keys its list and row resets on, so
-   a copied `<ul>` loses its default padding as it does in the product. Copy each element's classes from its
-   source and put `data-source="<path>:<line>"` on the outermost element you
-   copied, naming the line of that element. The lint reads the cited file:
-   the lines around the cite (3 up, 8 down) must hold that element's component
-   tag, one of its classes, or its text, so an import line or a nearby line
-   that only looks right fails. A cite can be a const or template
-   (``data-source={`${DIR}/Card.tsx:27`}``), read like `data-content-source`.
-   The cite covers what's inside it only as far as the cited file holds it:
-   an element below it with no cite of its own passes when the cited file has
-   all its classes (or its text, when it has none), so new markup inside a
-   copied shell still needs its own cite, a `data-gap` or `data-earned`. The
-   nearest cite wins: an element copied from another file (a card inside a
-   copied page) carries its own `data-source`, and everything below it is
-   read against that file. A `data-mutation="product <path>:<line>"` counts as
-   the cite for its subtree.
-   A shipped control keeps its words (`learned.md` rule 52): below a cite, the
-   label of a menu item, tab, button or link must be in the cited file, the
-   files it imports, or a file that renders it (a label passed as a prop).
-   When the label lives deeper, give the control its own `data-source`. A
-   label built from a value is read too: a const, an item of a `.map()` over
-   an array in the flow (`{task.action}`), or a prop a helper component is
-   given, and its words must sit in the product's template in the same
-   order (`Show in {3} days` matches `` `Show in ${n} days` ``); a number is
-   sample data. A label the product computes from data (a date, a name)
-   carries `data-label-source="<path>:<line>"` naming the line that builds
-   it; then only that line is checked. A label the lint can't read and that
-   has no such marker fails. When
-   the task asks to change it, mark `data-changed="<the task clause>"`, quoted
-   as `notes/coverage.md` or Decisions needed has it, and list the old and new
-   words in `#<x>-drops`; `check.py` fails on a `data-changed` that quotes
-   neither.
+   a copied `<ul>` loses its default padding as it does in the product. Copy
+   each element's classes from its source and mark where they came from. A
+   shipped control keeps its words (`learned.md` rule 52): the label of a menu
+   item, tab, button or link under a cite must be in the cited file, the files
+   it imports, or a file that renders it (a label passed as a prop). A label
+   built from a value (a const, an item of a `.map()` over an array in the
+   flow, a prop) keeps the product template's words in order (`Show in {3}
+days` matches `` `Show in ${n} days` ``); a number is sample data. The lint
+   reads these markers:
+
+   | Marker                              | Put it on                                                                                                                        | The lint holds it to                                                                                                                                                                                                                                                                                                                                                                                                                 |
+   | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `data-source="<path>:<line>"`       | the outermost element you copied, naming that element's line; a const or template works (``data-source={`${DIR}/Card.tsx:27`}``) | the lines around the cite (3 up, 8 down) hold its tag, a class or its text. An element below it with no cite of its own passes only when the cited file has its classes (or its text). The nearest cite wins: a card copied from another file carries its own, and new markup inside a copied shell needs its own cite, a `data-gap` or `data-earned`. A `data-mutation="product <path>:<line>"` counts as the cite for its subtree. |
+   | its own `data-source`               | a control whose label lives deeper than the cited file                                                                           | as above                                                                                                                                                                                                                                                                                                                                                                                                                             |
+   | `data-label-source="<path>:<line>"` | a label the product computes from data (a date, a name)                                                                          | only that line is checked. A label the lint can't read with no marker fails.                                                                                                                                                                                                                                                                                                                                                         |
+   | `data-changed="<the task clause>"`  | a shipped label the task asks to change                                                                                          | the clause quoted as `notes/coverage.md` or Decisions needed has it (`check.py` fails otherwise), and the old and new words listed in `#<x>-drops`                                                                                                                                                                                                                                                                                   |
+
    Classes copied as they are keep the visual order: the `OutreachFlowShell.tsx`
    footer is `flex-row-reverse` with the main action first in the DOM, so Back
    shows on the left. Secondary text the source ships (a muted caption, a price line) is earned by
@@ -247,11 +226,10 @@ that in a flow:
    - When the task is to document what already shipped, every gap the design
      finds goes under "Decisions needed", ranked: those gaps are the
      findings, not background.
-3. **Compare.** After building, render today's screen and the page's version side
-   by side and fix what differs. After each navigation, assert the URL is still
-   the route you asked for and wait for a label copied from the source before
-   you screenshot. If it redirected (sign-in, onboarding, another step), discard
-   the screenshot and say so on the page.
+
+3. **Compare.** After building, compare today's screen with the page's
+   version and fix what differs, as step 3 of `options-workflow.md` ("Pass the
+   source gate") says.
 4. **Show only real fields.** Flag any field the feature adds. Records (tasks,
    contacts, rows) appear in the order the product sorts them: read the sort
    in code, never type an order by hand. Before you call a
@@ -284,68 +262,32 @@ that in a flow:
 ## Mutations
 
 The rules are gp-webapp's `check:design-system` (`packages/gp-webapp/AGENTS.md`,
-"Styleguide"), and `scripts/flow/lint.mjs` applies them to the flow:
+"Styleguide"). `scripts/flow/lint.mjs` applies them to every flow file and
+prints each break with its line: run it and fix every line it prints. Know
+them before you draw:
 
-- **No raw controls.** No `<button>`, `<input>`, `<select>`, `<textarea>`,
-  `<svg>` or `<img>`, and a link is `Button asChild` around an `<a>`. Icons come
-  from `@styleguide/components/ui/icons`, never `lucide-react`.
-- **A restyled component is a mutation.** A styleguide component whose
-  `className` changes how it looks (color, border, radius, shadow, type, a
-  sized control's height and padding; layout is free) carries one of, in the
-  order of `docs/product-design.md` §7, "Pick in this order":
-  1. `data-mutation="product <path>:<line>"`: the product already restyles it
-     this way for this job. Copy it exactly; no new look-alike. The cite is
-     read like a `data-source` ("Existing screens" item 2).
-  2. `data-mutation="no-component <closest>; proposes <what>"`: no component
-     does the job. `<closest>` is the closest component; `<what>` is a
-     variant, a new component, or an audit C-xx id. Only after the step 2
-     prior art search (`options-workflow.md`) finds no product solution for the same
-     job; when it finds one, that is item 1. A proposal is not a decision:
-     `check.py` fails unless `<what>` is an audit C-xx id that exists in
-     `docs/product-design-gaps.md`, or the same words appear under Decisions
-     needed (`#questions`) as a question for the designer
-     (`docs/product-design.md` §7). The same holds for a `data-gap`'s proposal.
-- **A hand-drawn look is a gap.** A plain element (`div`, `span`, `p`) with a
-  visual class sits under a `data-source` (copied from the product) or carries
-  `data-gap="<what>; proposes <component or C-xx>"`: nothing in the product or
-  the styleguide draws it.
-- **Never hardcoded.** No hex or `rgb()` in a class, no raw palette color
-  (`bg-blue-600`, `bg-white`) and no literal type size, line height or radius
-  (`text-[13px]`, `leading-[inherit]`, `rounded-[10px]`) outside copied markup,
-  where a bracketed value is the product's only when the source holds it (the
-  cited lines on the element that carries the cite, the cited file below it), no `style={}`,
-  nothing shrunk below 0.75 (`scale-`, `zoom`), no odd px spacing
-  (`p-[13px]`). New markup switches layout at `lg:` only, never `sm:`, `md:`
-  or `max-*:` (`docs/product-design.md` §10); copied markup keeps its own. An
-  icon from `icons.tsx` takes its color and size classes as the product does.
-- **Rendered content.** The one exception is the rendered content of a
-  look-and-feel ticket, inside `data-content`: a plain element with
-  `data-content-source="<path>:<line>"` may use `style={}` and bracketed
-  classes, and every literal value in them must be on the lines it cites.
-  `style={}` anywhere else is allowed only in markup copied under
-  `data-source`, with its values in the 40 lines from the cite. A styleguide
-  component restyled through `style` is a mutation like one restyled through
-  `className`. A value the source computes (`` `${lineHeight}px` ``) goes in a
-  const in the flow with the cite beside it. A
-  look or spacing class without brackets (`px-6`, `text-sm`, `border-border`)
-  must be on those lines by name; when the source is an inline-styled template,
-  write its value as a bracket (`px-[24px]`) instead. Styleguide
-  components inside it (the editor's controls) follow every rule above.
-- **Seamless fields.** A `Textarea` or `TokenField` with
-  `variant="seamless"` sits in a card that takes `seamlessFieldHost`
-  (`@styleguide/components/ui/textarea`), or its focus never shows.
-- **Earned elements.** A muted paragraph (`<p>` with `text-muted-foreground`),
-  an `Alert`, and a new plain element that needs its own look (a helper line)
-  carry `data-earned="<why>"` unless they're copied under `data-source`. A
-  `data-gap` covers its subtree's look and bracketed layout values, but not
-  earned text: a muted paragraph under a gap still needs `data-earned`.
-- **Links.** A copied link or button you can't draw as a component (a raw
-  `<a>` is banned) is a plain element with `role="link"` or `role="button"`,
-  `tabIndex={0}` and `data-go`; the runtime answers Enter (and Space on a
-  button) as the product does.
-- **Component defaults.** A styleguide default that breaks the copy rules
-  shows on every screen: `SourceCitation`'s `internalFooter` has an em dash,
-  so pass your own.
+| Don't                                                                                                                                                                                                                                                   | Do instead                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<button>`, `<input>`, `<select>`, `<textarea>`, `<svg>`, `<img>`, a raw `<a>`, `lucide-react`                                                                                                                                                          | the styleguide component; a link is `Button asChild` around an `<a>`; icons from `@styleguide/components/ui/icons`, with the color and size classes the product gives them. A copied link or button you can't draw as a component is a plain element with `role="link"` or `role="button"`, `tabIndex={0}` and `data-go`.                                                                                                                                        |
+| restyle a styleguide component through `className` or `style` (color, border, radius, shadow, type, a sized control's height and padding; layout is free) with no marker                                                                                | mark it, in the order of `docs/product-design.md` §7, "Pick in this order": 1. `data-mutation="product <path>:<line>"` when the product already restyles it this way for this job: copy it exactly, and the cite is read like a `data-source`. 2. `data-mutation="no-component <closest>; proposes <what>"` only when the step 2 prior art search (`options-workflow.md`) finds no product solution; `<what>` is a variant, a new component or an audit C-xx id. |
+| a plain element (`div`, `span`, `p`) with a visual class of its own                                                                                                                                                                                     | put it under a `data-source`, or mark `data-gap="<what>; proposes <component or C-xx>"`. A gap covers its subtree's look and bracketed layout values, not earned text.                                                                                                                                                                                                                                                                                           |
+| leave a proposal as a decision                                                                                                                                                                                                                          | `check.py` fails a `no-component` or `data-gap` proposal unless `<what>` is a C-xx id in `docs/product-design-gaps.md` or the same words are a question for the designer under Decisions needed (`#questions`), per `docs/product-design.md` §7                                                                                                                                                                                                                  |
+| hex or `rgb()`, raw palette colors (`bg-blue-600`, `bg-white`), literal type size, line height or radius (`text-[13px]`, `leading-[inherit]`, `rounded-[10px]`), odd px spacing (`p-[13px]`), `style={}`, anything shrunk below 0.75 (`scale-`, `zoom`) | tokens and the scale. In copied markup a bracketed value or `style={}` is the product's only when the source holds it (the cited lines on the element that carries the cite, the cited file below it; `style={}` values within 40 lines of the cite).                                                                                                                                                                                                            |
+| switch layout at `sm:`, `md:` or `max-*:` in new markup                                                                                                                                                                                                 | `lg:` only (`docs/product-design.md` §10); copied markup keeps its own                                                                                                                                                                                                                                                                                                                                                                                           |
+| a muted paragraph (`<p>` with `text-muted-foreground`), an `Alert`, or a new plain element that needs its own look, unmarked                                                                                                                            | `data-earned="<why>"`, unless it is copied under `data-source`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `Textarea` or `TokenField` with `variant="seamless"` in a plain card                                                                                                                                                                                    | a card that takes `seamlessFieldHost` (`@styleguide/components/ui/textarea`), or its focus never shows                                                                                                                                                                                                                                                                                                                                                           |
+| take a component default that breaks the copy rules                                                                                                                                                                                                     | pass your own: `SourceCitation`'s `internalFooter` has an em dash                                                                                                                                                                                                                                                                                                                                                                                                |
+
+**Rendered content.** The one exception is the rendered content of a
+look-and-feel ticket, inside `data-content`: a plain element with
+`data-content-source="<path>:<line>"` may use `style={}` and bracketed
+classes, and every literal value in them must be on the lines it cites. A
+value the source computes (`` `${lineHeight}px` ``) goes in a const in the
+flow with the cite beside it. A look or spacing class without brackets
+(`px-6`, `text-sm`, `border-border`) must be on those lines by name; when the
+source is an inline-styled template, write its value as a bracket
+(`px-[24px]`) instead. Styleguide components inside it (the editor's
+controls) follow every rule above.
 
 Each `data-mutation` and `data-gap` marker gets a row in the option's Mutations
 list (`<details class="mutations" id="a-mutations">`): the element, the kind
@@ -377,6 +319,21 @@ A flow that mirrors an existing screen must measure the same as the real one.
 
 ## Every option must have
 
+This section and "Page rules" below own what the page holds; the workflow
+points here. Each option has, in page order:
+
+- A name (two or three words, for example "Review sheet") and one sentence on
+  what the user experiences.
+- A Sends line above the frame (`#a-sends`): every email, text or notification the
+  flow triggers, and when. "Nothing" if it triggers none.
+- One clickable flow (`<work>/flow/option-a.tsx`) in the 375 x 812 phone
+  frame, the same flow at the window's width behind Desktop preview ("The
+  frame"). The first screen is the entry point: the screen the user is on
+  before they start, with the thing they tap. Then every step to the landing
+  state. When the ticket reaches the feature from more than one place, start
+  on the most common entry point and name the others in the post-back; no
+  board per entry point. When the ticket names Win and Serve, it is still one
+  flow with a switch ("Win and Serve").
 - Working interactions: every button does something (`data-go`, or state the
   screen keeps with `useState`), no dead ends. Restart, drawn by `build.py`,
   returns to `entry`. `data-go` to the screen already showing starts it over.
@@ -392,17 +349,16 @@ A flow that mirrors an existing screen must measure the same as the real one.
   `mailto:` link). Never add one: "Invent nothing" in `docs/product-design.md`
   §7.
 - A landing state inside the flow. Never link to anything outside the page.
-- A Sends line above the frame (`#a-sends`): every email, text or notification the
-  flow triggers, and when. "Nothing" if it triggers none.
-- An Other states appendix below the frame (`#a-appendix`, see below).
-- A Built from list below the appendix (`<details class="sources" id="a-sources">`):
+- A collapsed Other states appendix below the frame (`#a-appendix`, below):
+  the flow file's `states`. The frame stays the happy path.
+- A collapsed Built from list below the appendix (`<details class="sources" id="a-sources">`):
   one row per element and its source, per "Every design shows what it's built
   from" in `docs/product-design.md` §7. A row with no source starts "Gap:".
   Label a screen "as shipped" (or "as today") only when its strings and
   controls are unchanged, in the same order and place; a control moved on
   the screen is a What changes from today row. Name any control left out of the frame in Built from, and any it
   drops in What changes from today.
-- A What changes from today list next to it
+- A collapsed What changes from today list next to it
   (`<details class="drops" id="a-drops">`), per "Say what a change drops" in
   `docs/product-design.md` §7: dropped behavior, removed controls, and changed
   strings with the old and new text. "None" when nothing changes. When shipped
@@ -412,8 +368,13 @@ A flow that mirrors an existing screen must measure the same as the real one.
   `check.py` doesn't scan `#a-drops`, `#questions` or `<code>` for banned
   words, so old strings can be quoted there and real prop names
   (`<code>variant="seamless"</code>`) can be quoted in Built from.
-- A Mutations list next to it (`<details class="mutations" id="a-mutations">`):
+- A collapsed Mutations list next to it (`<details class="mutations" id="a-mutations">`):
   one row per marker, per "Mutations" above.
+- A "How it's built" panel under the lists: one build shape for this option,
+  from the `build-shape` skill in UX mode (step 9 of `options-workflow.md`).
+  The page shows only the prototypes: "Show how it's built", next to Desktop
+  preview above the option's frame, opens its build shape alone in a new tab
+  (`?view=build`, with `&option=b` for B and C).
 - Controls a copied screen brings that the change doesn't touch, and controls
   inside a changed step whose behavior the ticket doesn't touch: draw them as
   they ship, with no dimming or other special style, and add one Built from
@@ -488,12 +449,30 @@ text in What changes from today ("Every option must have").
   option's letter (`a-office`) and never repeat within a screen.
 - No recommendation anywhere: no stars, "best", "recommended", ranking or order
   that implies one beyond A, B, C.
-- The design comes first, at the top of the page. How we read the task (`#brief`)
-  follows the options, with `#brief-user`, `#brief-problem`,
-  `#brief-solution`, `#brief-data`, `#brief-measure`, `#brief-entry`,
-  `#reach`, `#feedback-ask`, `#questions`, `#brief-sources` and
-  `#brief-not-solved`. One or two sentences each. "Unknown" is a
-  valid answer, and each one is also a line in `#questions`. `#questions` holds two
-  lists: "Decisions needed", open, and "Rulebook vs code (copied, no action)",
-  collapsed. The rest of How we read the task, `#reach`, Sources and Not solved
-  are collapsed too.
+- The design comes first, at the top of the page: three sections,
+  `#option-a`, `#option-b`, `#option-c` (one on a one-design page). How we
+  read the task (`#brief`) follows. Nothing else: no ways-in boards, no flow
+  diagrams, no questions page. How we read the task is short, one or two
+  sentences each, and answers the questions in `review-lens.md`. "Unknown" is
+  a valid answer, and each one is also a line in `#questions`. It holds:
+  1. The elevator summary: `#brief-user`, `#brief-problem`,
+     `#brief-solution`, `#brief-data` and `#brief-measure`. Measurement names
+     the metric, the primary call to action, the baseline if there is one,
+     and how soon we'd know.
+  2. `#brief-entry`: where users come from and what they expect when they
+     arrive.
+  3. `#reach`: the trace from `docs/product-design.md`, "Before you design",
+     one line per surface the feature touches, saying what changes or why
+     nothing does.
+  4. `#feedback-ask`: one to three specific asks.
+  5. `#questions`: every question for a person, from steps 1 to 4 and step 9
+     of `options-workflow.md`, in two lists: "Decisions needed", open, and
+     "Rulebook vs code (copied, no action)", collapsed. "None" when a list is
+     empty.
+  6. `#brief-sources`: what this reading rests on, the ticket, notes, docs and
+     code paths read.
+  7. `#brief-not-solved`: what the design leaves out of the task and why, or
+     "None".
+
+  "Decisions needed" stays open; the rest of How we read the task, `#reach`,
+  Sources and Not solved are collapsed.

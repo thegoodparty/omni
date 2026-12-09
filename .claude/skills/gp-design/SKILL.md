@@ -37,8 +37,9 @@ them. Why, and what not to bring back:
 
 ## The rules come from the repo
 
-Read these before designing, every time. Never restate a rule here; point to the
-doc, so a change there reaches the next design with no edit to this skill.
+This is the one list of them; the reference files point here. Read these
+before designing, every time. Never restate a rule here; point to the doc, so
+a change there reaches the next design with no edit to this skill.
 
 - `docs/product-design.md`: the rulebook. Flows, pages vs overlays, states,
   layout, type and color, mobile, and "Before you design: a feature reaches the
@@ -46,8 +47,12 @@ doc, so a change there reaches the next design with no edit to this skill.
 - `packages/styleguide/COMPONENTS.md`: which component for which job.
 - `docs/design-memory/learned.md`: rules earned from past corrections.
 - `docs/design-memory/fixtures.md`: the standard people, places and mock data.
-- `docs/product-copy.md` and `docs/product-vocabulary.md`: copy, and Win vs Serve
-  words.
+  Read every section except the other product's: for Win skip "Serve", for
+  Serve skip "Win"; for both, read it all.
+- `docs/product-copy.md`: copy.
+- `docs/product-vocabulary.md`: Win vs Serve words. Read it only when
+  `data-product` is `serve` or `both` (the answer to "Win, Serve or both?"
+  in §1).
 
 ## 0. Set up the machine
 
@@ -55,29 +60,15 @@ The build runs node scripts on the repo's own packages, so check before
 anything else, from the repo root, and fix what is missing without asking:
 
 - **First, before anything else:** where to publish. When the person said
-  where (publish as Claude artifacts, don't use Vercel, don't publish), do
-  that, whatever login this machine has: a cloud or headless session can
-  find an old `vercel login` that isn't theirs to use. Skip the Vercel check,
-  and say in the first lines of the hand-back where it published and that
-  the person asked for it. Otherwise, check that publishing works:
-  `VERCEL_TOKEN` is set,
-  or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
-  session has neither unless the person added `VERCEL_TOKEN` to the cloud
-  environment's variables. If neither works, ask the person right away, and
-  wait for the answer:
-  1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
-     `docs/development.md` "Cloud sessions" says, and start again.
-  2. Continue without Vercel: the prototype and the canvas are
-     published only as Claude artifacts, private at first; they share the
-     links from claude.ai, and reviewers comment there, not on Vercel.
-
-  With no one to ask, take 2. When the session has no Claude Artifact tool,
-  say so in the question; 2 then means nothing is published, and the
-  hand-back gives the local paths.
-
+  where (Claude artifacts, not Vercel, not at all), follow
+  `reference/publish-fallbacks.md`, "Where to publish", and skip the Vercel
+  check. Otherwise check that `VERCEL_TOKEN` is set, or
+  `npx -y vercel@latest whoami --scope good-party` prints a user. If neither
+  works, follow the same section before going on.
 - `node -v` is the major version in the root `package.json` `engines`. If not,
   switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
-  tell the user to install that node version.
+  tell the user to install that node version. A switch does not carry over to
+  the next shell call, so run `nvm use` in the same call as each node command.
 - `ls node_modules/esbuild node_modules/@tailwindcss/postcss node_modules/playwright node_modules/axe-core`
   finds all four in this checkout's own `node_modules`. `require.resolve` is
   not enough: in a worktree nested under the main checkout it finds the
@@ -158,61 +149,25 @@ props.
 
 ## 3. Check before showing
 
-These checks run inside steps 1 to 8 of `reference/options-workflow.md`, against the docs
-above, not your memory of them:
+The checks run inside steps 1 to 8 of `reference/options-workflow.md`,
+against the docs above, not your memory of them: ADRs in step 1, every
+ticket claim and task clause in steps 4 and 5 (`<work>/notes/coverage.md`),
+`check.py` and `shoot.mjs` in step 7. They run on every design and hold it to
+the system.
 
-- Step 1: list `docs/adr/`, active and superseded records. An active record
-  a person decided is a constraint: an option reverses it only when a quoted
-  task clause asks for that change.
-- Steps 4 and 5: every ticket claim checked against the code, and every
-  clause of the task (ticket, scope, meeting notes, the designer's
-  direction) in `<work>/notes/coverage.md`, either drawn on a named screen or
-  asked under Decisions needed. Nothing drawn beyond the task: extra scope is
-  a question under Decisions needed.
-- Step 7: `check.py` holds every line of `coverage.md` to a screen, a
-  block or a question, and the fixtures to `.example` emails and future
-  dates; `shoot.mjs` runs axe on every screen, walks every exported path
-  and crops each new control at rest, hover and focus; every accessibility
-  line on markup the design adds is fixed.
-- Where a rulebook vs code conflict goes: "Existing screens" item 2 in
-  `reference/wireframe-build.md`.
-- Step 8, **senior review, only on request.** The checks above run on every
-  design and hold it to the system: components, tokens, mutations, the shell,
-  states, accessibility. A senior review adds a senior designer's eye on what
-  scripts can't judge: the fit to the task, hierarchy, copy against
-  `product-copy.md`, the `learned.md` rules and the logic of the flow. Run it
-  when the person asks ("with a senior review", "review it") or wants a
-  second opinion before the design shape review, as
-  `reference/senior-review.md` says: two fresh subagents review the page
-  once, at the same time; fix their findings right away, without asking and
-  without a second full review (one check of the fixes follows, as that file
-  says), before step 9. Without a request, step 9 follows
-  step 7, and the hand-back says "Senior review: not requested".
+**Senior review, only on request:** when the person asks ("with a senior
+review", "review it") or wants a second opinion before the design shape
+review. Step 8 runs it as `reference/senior-review.md` says. Without a
+request, step 9 follows step 7, and the hand-back says "Senior review: not
+requested".
 
 ## 4. Hand it back
 
-After step 9 (and the senior review, when asked for), publish per step 10 of
-`reference/options-workflow.md` and give the
-links: the prototype, `?view=desktop`, `?view=build` and the canvas (every
-screen on one page, step 10); published as a Claude artifact, the one link
-to the prototype, which holds the rest. The prototype shows the flow in a
-phone frame, with a Desktop preview button that opens the same flow at the
-window's width, and Show how it's built, which opens the build shape: in a
-new tab on Vercel, in place in a Claude artifact. If the person asked not to
-publish, give the local path to `index.html` instead (for a prototype in gp-webapp, the branch and route). Add one line on
-what it is, the gaps and proposed components (or "None"), and every open
-question for a person. When a senior review ran, add what it found and
-fixed, anything left unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
-step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
-unless the person asked not to post.
-
-The page and the canvas are what the team comments on and decides from at
-the design shape review. Tell reviewers in the hand-back that they can
-comment on the card, the prototype or any frame of the canvas, and that you
-pick them all up ("Comments" in Revision rounds of
-`reference/options-workflow.md`). The review happens live in the weekly
-product sync, or async in `#design-review` when waiting would block
-(product-os `processes/pm-rituals.md`).
+After step 9 (and the senior review, when asked for), publish per step 10 and
+hand back per step 11 of `reference/options-workflow.md`, which says what the
+hand-back and the post-back to the ticket hold. The design shape review
+happens live in the weekly product sync, or async in `#design-review` when
+waiting would block (product-os `processes/pm-rituals.md`).
 
 ## 5. Write the approved design to the card
 

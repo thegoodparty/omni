@@ -7,6 +7,15 @@ build shapes, so they are built once on the final options. When it runs,
 nothing is published or shown before it. Its reviewers are fresh subagents that did
 not build the page, so they judge the result, not the intent.
 
+The scripts hold every design to the system (components, tokens, mutations,
+the shell, states, accessibility). This review adds a senior designer's eye
+on what they can't judge: the fit to the task, distinct options, an option
+that changes a system the ticket doesn't ask to change, hierarchy, copy
+against `product-copy.md`, the `learned.md` rules and the logic of the flow.
+Two reviewers run once, at the same time; their findings are fixed right
+away, without asking and without a second full review (one check of the
+fixes follows, below).
+
 ## Brief for the reviewer
 
 Run it as two fresh subagents at the same time, the task reviewer and the

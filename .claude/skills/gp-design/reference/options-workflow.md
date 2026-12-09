@@ -29,89 +29,15 @@ still cheap to change. Two rules make that review work:
 
 ## What the artifact holds (and nothing else)
 
-One page, `index.html`: the design first, at the top of the page, in
-three sections, `#option-a`, `#option-b`, `#option-c`; then How we read the task. No
-ways-in boards, no flow diagrams, no questions page.
-
-How we read the task (`#brief`) is short. "Decisions needed" stays open; the rest is
-collapsed:
-
-1. The elevator summary, one sentence each: user, problem, solution, data and
-   measurement. Measurement names the metric, the primary call to action, the
-   baseline if there is one, and how soon we'd know.
-2. Where users come from and what they expect when they arrive.
-3. Where it reaches (`#reach`): the trace from `docs/product-design.md`,
-   "Before you design", one line per surface the feature touches, saying what
-   changes or why nothing does.
-4. The feedback we want today (`#feedback-ask`): one to three specific asks.
-5. Open questions (`#questions`): every question for a person, from steps 1 to
-   4 and step 9, in two lists: "Decisions needed" and "Rulebook vs code
-   (copied, no action)". "None" when a list is empty.
-6. Sources (`#brief-sources`): what this reading rests on, the ticket, notes,
-   docs and code paths read.
-7. Not solved (`#brief-not-solved`): what the design leaves out of the task
-   and why, or "None".
-
-Each option has:
-
-1. A name (two or three words, for example "Review sheet") and one sentence on what
-   the user experiences.
-2. A "Sends" line: the emails, texts and notifications this option triggers, or
-   "Nothing".
-3. One clickable flow, drawn in `<work>/flow/option-a.tsx` with the real
-   styleguide components and shown in a 375 x 812 phone frame. The first
-   screen is the entry point: the screen the user is on before they start, with
-   the thing they tap. Then every step to the landing state. The same flow is
-   the desktop: "Desktop preview", beside Restart, opens it at the window's
-   width in a new tab (`?view=desktop`), and `lg:` and `useIsMobile` switch at
-   the frame's width. "The frame" in `reference/wireframe-build.md`.
-4. A collapsed Other states appendix under the frame, from the flow file's
-   `states`: the screens off the happy
-   path the user will really hit (an error, processing, failed, empty, undo), and
-   how they find out later when work happens in the background. The frame stays
-   the happy path.
-5. A collapsed Built from list under the appendix (`#a-sources`): each element
-   and its source, per "Every design shows what it's built from" in
-   `docs/product-design.md` §7. A screen is "as shipped" here only when its
-   strings and controls are unchanged; name any control left out of the frame
-   in Built from, and any it drops in What changes from today.
-6. A collapsed What changes from today list next to it (`#a-drops`), per "Say
-   what a change drops" in `docs/product-design.md` §7: dropped behavior,
-   removed controls, and changed strings with the old and new text, or "None".
-7. A collapsed Mutations list next to it (`#a-mutations`): every declared
-   restyle of a component and its source or proposal, or "None"
-   ("Mutations" in `reference/wireframe-build.md`).
-8. A "How it's built" panel under the list: one build shape for this option,
-   from the `build-shape` skill in UX mode. The page shows only the prototypes:
-   "Show how it's built", next to Desktop preview above the option's frame,
-   opens its build shape alone in a new tab (`?view=build`, with
-   `&option=b` for B and C).
-
-When the ticket names Win and Serve, each option is still one flow, with a
-Serve / Win switch that swaps the words and only the screens that really differ.
-
-That is all. If the ticket reaches the feature from more than one place, start on
-the most common entry point and name the others in the comment you post back.
-Don't build a board per entry point.
+One page, `index.html`: the three options first, then How we read the task.
+What each option and How we read the task hold, and their ids, is owned by
+`reference/wireframe-build.md`, "Every option must have" and "Page rules".
 
 ## The design system decides, this workflow draws
 
-This skill keeps no design rules of its own. It follows the design system and
-draws with the design system's own components:
-
-- **Design rules:** `docs/product-design.md` (flows, pages vs overlays, input,
-  actions, reusing what exists), `packages/styleguide/COMPONENTS.md` (which
-  component for which job), `docs/product-copy.md`, `docs/product-vocabulary.md`
-  and `docs/design-memory/learned.md`. Read them before you design.
-- **Prior art:** the product's recent features that did the same job (step 2).
-- **Drawing:** `reference/wireframe-build.md` turns those into a page: the flow
-  file and its real components, the frame, the appendix and the page rules.
-  Read it before you build.
-
-Structure, flow and copy are under review, so there's no imagery or
-decoration beyond what the components have. But every existing
-screen, including the navigation and the page around the feature, is copied
-from its source, never drawn as a gray block.
+The rules come from the docs in `../SKILL.md`, "The rules come from the repo";
+prior art from the product's recent features (step 2); the drawing from
+`reference/wireframe-build.md`, read before you build.
 
 ## People and data
 
@@ -177,9 +103,13 @@ copying them.
    ask in the post-back.
 3. **Pass the source gate.** List every existing screen the flow touches and the
    source file of each. Build today's version of each from that source, render it
-   next to the version on the page, and compare layout, labels and navigation.
-   Never invent a screen. How, in `reference/wireframe-build.md`, "Existing
-   screens". Screens behind sign-in (onboarding, the dashboard) can't be seen
+   next to the version on the page, and compare layout, labels and navigation;
+   fix what differs. Never invent a screen. How to copy them, in
+   `reference/wireframe-build.md`, "Existing screens". When you drive the app,
+   after each navigation assert the URL is still the route you asked for and
+   wait for a label copied from the source before you screenshot; if it
+   redirected (sign-in, onboarding, another step), discard the screenshot and
+   say so on the page. Screens behind sign-in (onboarding, the dashboard) can't be seen
    without a session the person gives you; with none, go straight to captures
    and code. To see today's screen, in this order: run the local app or dev
    with Playwright, if you can; else use screenshots from an existing capture;
@@ -267,69 +197,54 @@ copying them.
    `python3 scripts/build.py <work>/page/src.html <work>/page`. It renders the
    flows with the real components (node and the repo's `node_modules`: run
    `npm ci` in the checkout first) and writes `index.html`.
-7. **Check.** `python3 scripts/check.py --skip-build-shape <work>/page/index.html`
-   catches banned words, dead links, external requests and a missing How we read the task,
-   open questions list, entry screen, Sends line, appendix, Built from,
-   What changes from today or Mutations list, template sample text left on
-   the page and a page built from an old flow file. Its flow lint
-   (`scripts/flow/lint.mjs`) catches raw elements, imports outside the
-   styleguide, restyled components and hand-drawn looks with no marker,
-   hardcoded colors, `style={}`, shrunk text, off-scale spacing, unearned
-   muted text and banners, a seamless field with no host, a cite that holds
-   nothing of what it claims, and `data-go` to no screen. It also reads
-   `<work>/notes/coverage.md`: every clause line must name a screen or state
-   key of the page in backticks, a block of the page (`#brief-measure`), or
-   the question it became; a key the page doesn't have fails. And it checks
-   the fixtures: every email address on a `.example` domain, no written date
-   in the past. Then render
-   it with Playwright (channel `chromium`). Playwright lives in the
-   repo root `node_modules`, or the main checkout's when a worktree has none.
-   Render at the widths in `docs/product-design.md` §10: 375px and 1280px,
-   once at 1023px and 1024px for layouts that change at the breakpoint, and
-   320px. On the page, click through the phone frame; open Desktop preview and
-   click through it at 1280, 1024 and 1023.
-   `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
-   writes the canvas, `canvas.html` and its images in `canvas/` (below,
-   step 10), and screenshots the page and every screen, state and `affected`
-   screen alone (phone and 1280, and each screen at 320, 1024 and 1023 too),
-   at full height when the screen scrolls,
-   clicks every `data-go` on every screen at 375, runs axe-core inside the
-   frame on every phone and desktop shot, and reports page and console errors, blank
-   icons, sideways scroll, dead `data-go` (hidden ones too), a screen still
-   scrolling inside after the frame grows (cut off), an open overlay past the
-   full-height frame, screens of one option that come
-   out identical, states identical at both widths, and each serious or critical accessibility rule broken
-   (contrast, names and labels, ARIA, target size) with the shots it broke
-   on. It shoots several pages at once, so it takes under a minute. It also
-   walks every path the flow file exports (`paths`, see the template) from
-   entry at 375 and 1280, one screenshot per step in `screens/paths/`, and
-   crops each control the design adds (not `data-inert`, and not under
-   `data-source` unless it carries its own `data-mutation`, `data-gap` or
-   `data-changed`) at rest, on hover and on keyboard focus in
-   `screens/controls/`, reporting a step it can't take and a control with
-   no visible focus. It reports a screen no exported path reaches, and it
-   opens every menu, select and popover trigger on every screen, in the
-   review page's phone frame and at 1280, reporting any open menu, popover,
-   drawer or dialog the frame cuts off (`learned.md` rule 50). Run it once per batch of fixes, not after each fix: fix
-   everything a run reports, then run it again; after a fix to a few
-   screens, `--only a/editor,a/review` reshoots just those (it walks no paths,
-   so run it whole once more before review). Fix every
-   accessibility line on markup the design adds; one on a screen copied as
-   shipped goes under "Rulebook vs code" in `#questions`. Export a path for
-   every way through each option, and look at the path screenshots to see
-   that a choice made on one screen (a photo, a color) is still there on the
-   next. To open one screen yourself, `?view=phone` or `?view=desktop` with
-   `&step=<screen key>` or `&state=<state key>` (and `&option=b` on the
-   options page). Disable each control you changed that can be disabled and
-   screenshot it. Confirm no icon is blank. Fix anything clipped,
-   overlapping, dead or off-system. Controls marked `data-inert` (not part of
-   this change) are exempt from clicking.
-8. **Senior design review, only when the person asks for one**
-   (`../SKILL.md` §3). Otherwise go to step 9 and say "Senior review: not
-   requested" in the hand-back. Run it as `reference/senior-review.md` says,
-   once, and apply its fixes. It also covers the fit to the task: the
-   review lens, distinct options, and an option that changes an existing
-   system the ticket doesn't ask to change. Any copy a fix changes goes in
+7. **Check.** Run both scripts and fix every line they print.
+   - `python3 scripts/check.py --skip-build-shape <work>/page/index.html`
+     checks the page against "Every option must have" and "Page rules" in
+     `reference/wireframe-build.md` (banned words, dead links, external
+     requests, template sample text, a page built from an old flow file),
+     runs the flow lint (`scripts/flow/lint.mjs`, the rules in "Mutations"
+     and "Existing screens" there), holds every line of
+     `<work>/notes/coverage.md` to a screen or state key in backticks (`editor`,
+     or `a:editor` for one option's key; not the `a/editor` form `--only` takes), a block
+     of the page (`#brief-measure`) or the question it became, and checks the
+     fixtures (`.example` emails, no written date in the past).
+   - `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
+     writes the canvas (`canvas.html` and `canvas/`, step 10), shoots every
+     screen, state and `affected` screen alone at every width in
+     `docs/product-design.md` §10 (full height when it scrolls), clicks every
+     `data-go` at 375, walks every exported path from entry at 375 and 1280
+     (`screens/paths/`), crops each control the design adds at rest, hover and
+     focus (`screens/controls/`; not `data-inert`, and not under `data-source`
+     unless it carries its own `data-mutation`, `data-gap` or
+     `data-changed`), opens every menu, select and popover trigger, and runs
+     axe-core on every shot. It reports errors, blank icons, sideways scroll,
+     dead `data-go`, a step it can't take, a screen no path reaches, a screen
+     or overlay the frame cuts off (`learned.md` rule 50), screens or states
+     that come out identical, a control with no visible focus, and each
+     serious or critical accessibility rule broken, with the shots. It takes
+     under a minute. Run it once per batch of fixes, then again; after a fix
+     to a few screens, `--only a/editor,a/review` reshoots just those (it
+     walks no paths, so run it whole once more before review).
+
+   Then do what the scripts can't judge:
+   - Look by eye once at 375 (the phone frame) and once at 1280 (Desktop
+     preview). `shoot.mjs` already covers every other width and walks every
+     path, so no other render and no click-through by hand.
+   - Export a path for every way through each option, and look at the path
+     screenshots to see that a choice made on one screen (a photo, a color)
+     is still there on the next.
+   - Disable each control you changed that can be disabled and screenshot it;
+     no crop shows it. To open one screen, `?view=phone` or `?view=desktop`
+     with `&step=<screen key>` or `&state=<state key>` (and `&option=b` on
+     the options page).
+   - Fix every accessibility line on markup the design adds; one on a screen
+     copied as shipped goes under "Rulebook vs code" in `#questions`.
+   - Fix anything clipped, overlapping, dead or off-system. Controls marked
+     `data-inert` (not part of this change) are exempt from clicking.
+
+8. **Senior design review, only when the person asks for one.** Run it as
+   `reference/senior-review.md` says. Otherwise go to step 9 and say "Senior
+   review: not requested" in the hand-back. Any copy a fix changes goes in
    `#<x>-drops` when it differs from shipped, and copy the ticket specifies
    never changes without a row there. Keep backups and any tools you write
    outside `<work>/build/`, which holds only build-shape fragments.
@@ -340,19 +255,21 @@ copying them.
    `<work>/page/src.html` and the flow files. build-shape's
    own scripts (its `check.py` on the fragments) run as it says. It writes one fragment per option to `<work>/build/`,
    which is reserved for those fragments: backups and tools go elsewhere.
+   With more than one option and subagents available, run one subagent per
+   option at the same time; each writes only its own
+   `<work>/build/option-<x>.html` and returns its notes, which you merge.
    Its notes go to `<work>/build-shape-notes.md`. A risk it reports about an
    ADR goes under "Decisions needed"; one about feature loss goes in
    `#<x>-drops`. Editing `#<x>-drops` or the flow file changes the option's
    hash, so rerun this step after it.
-   Rerun `build.py`, which inlines each fragment at the end of its option. This
-   step is required. Skip it only when no option touches the system: copy,
-   layout, or a screen's own states only. Any change to an API, a contract, a
-   job, a stored field or a field the front end needs from the API touches it.
-   Then write one line on why to `<work>/no-build-shape.txt`.
+   Rerun `build.py`, which inlines each fragment at the end of its option.
+   Run this step whenever any option touches the system: a change to an API, a
+   contract, a job, a stored field or a field the front end needs from the
+   API. When none does (copy, layout, or a screen's own states only), skip it
+   and write one line on why to `<work>/no-build-shape.txt`.
    Then run `python3 scripts/check.py <work>/page/index.html` with no flag: it
    also fails when build shapes are missing (with no skip note), stale, or
-   showing by default. Render at the step 7 widths, confirm the build
-   shapes are hidden on the page, then open each `?view=build` tab and
+   showing by default. Then open each option's `?view=build` tab once and
    screenshot it. Any later edit to an option means rerunning this step.
 10. **Publish** the prototype and the canvas together. Copy step 7's
     `<work>/screens/canvas.html` and `<work>/screens/canvas/` into
@@ -371,43 +288,41 @@ copying them.
     `.claude/skills/artifacts/scripts/publish.sh <work>/page <feature>-options`, for
     example `import-contacts-options`. The canvas is at `canvas.html` on the
     same link.
-    When the person asks for a Claude Design canvas as well (one they move
-    and comment on in Claude), run `node scripts/flow/design-canvas.mjs
-<work>` and publish it as its own section says: it builds the same frames
-    from the same images. Only the session that made it can read its
-    comments, so it is never the only canvas.
     Pass `--update` when you republish. Publishing needs `npx vercel login`
     with a goodparty.org account that can assign `*.artifacts.goodparty.org`
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
-    that access, and hand back the local `index.html` meanwhile. When the
-    person asked not to use Vercel, or there is no `vercel login` and no
-    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish one
-    Claude artifact instead, or hand back the local `index.html` when the
-    session has no Artifact tool. A Claude artifact drops `?view=`, so the
-    prototype, the canvas and the views go in that one artifact: copy
-    `screens/canvas.html` and `screens/canvas/` into `<work>/page/`, set
-    `<main data-publish="artifact" data-canvas="canvas.html">` in
-    `src.html`, rerun `build.py`, and publish `index.html`, `canvas.html`
-    and `canvas/*.jpg` together with the Artifact tool's publish-from-files.
-    Desktop preview, Canvas and Show how it's built then open in place as
-    `#desktop`, `#canvas` and `#build`, each with Back to the design. Give
-    the one link.
+    that access, and hand back the local `index.html` meanwhile. No
+    `VERCEL_TOKEN`, no `vercel login`, or the person asked not to use Vercel:
+    follow `reference/publish-fallbacks.md` (step 0 of `../SKILL.md` already
+    settled which).
     Then open the published page and its desktop and build views at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page
     that passed locally can still break here.
-11. **Post back.** Comment on the ticket (with no ticket, reply in chat; and reply
-    in the Slack thread, if one asked) with the artifact link, the `?view=build` link for engineers,
-    one line per option, the feedback we want, the new
-    components, variants and mutations each option needs, numbered so each
-    can be answered by number (or "None"), the skip line from
-    `no-build-shape.txt` if there is one, every line under "Decisions needed"
-    as a question for a person, and the "Rulebook vs code" lines as FYI. Say
-    that comments on the card, the prototype or any frame of the canvas all
-    get picked up. Add any cheap
-    variants worth testing later. Say that viewing needs a Good Party Vercel
-    sign-in.
+11. **Hand back and post back.** The hand-back in chat gives the links: the
+    prototype, `?view=desktop`, `?view=build` and the canvas (with a
+    fallback, as `reference/publish-fallbacks.md` says). If the person asked
+    not to publish, give the local path to `index.html` instead (for a
+    prototype in gp-webapp, the branch and route). It holds:
+    - What it is: one line per option (one line on a one design).
+    - The feedback we want.
+    - The new components, variants and mutations each option needs, and the
+      gaps, numbered so each can be answered by number (or "None").
+    - The skip line from `no-build-shape.txt`, if there is one.
+    - Every line under "Decisions needed" as a question for a person, and the
+      "Rulebook vs code" lines as FYI.
+    - When a senior review ran: what it found and fixed, anything left
+      unfixed and why, and its "Skill feedback". Otherwise "Senior review:
+      not requested".
+    - That reviewers can comment on the card, the prototype or any frame of
+      the canvas, and that every comment gets picked up ("Comments" below).
+    - Any cheap variants worth testing later.
+    - That viewing needs a Good Party Vercel sign-in.
+
+    With a ticket, post the same as a comment on it, unless the person asked
+    not to post; reply in the Slack thread too, if one asked. With no ticket,
+    the chat reply is the post-back.
 
 ## One design
 
@@ -442,7 +357,9 @@ When people comment after the first publish:
 4. Rebuild the appendix to cover every state the build will need, and add the
    Win / Serve switch if the ticket names both products and it isn't there yet.
 5. Every republish runs steps 7 and 9 again, in order: check, then
-   `build-shape` in UX mode for each changed option and the final check.
+   `build-shape` in UX mode for each changed option and the final check. In
+   step 7, `check.py` runs every time; `shoot.mjs` reruns only when a flow
+   file (`option-<x>.tsx` or `shared.tsx`) changed.
    The senior review (step 8) runs once per run, not per republish.
    `check.py` fails on a stale build shape, so it can't be published. A
    revision that skips them drifts. Say in
@@ -461,42 +378,31 @@ the comments".
   `clickup_get_threaded_comments` for replies. Answer in the same thread.
 - **The prototype and the canvas.** On Vercel, read, reply and resolve with
   the `artifacts` skill's "Read and answer comments"; the canvas's comments
-  are on `canvas.html`, and the frame id says which screen. Published as
-  one Claude artifact (the fallback in step 10), a comment sent to Claude (Send
-  to Claude or @claude) reaches the session at once; plain ones are read with
-  `ArtifactComments`. Reply on and resolve the ones sent to Claude; report
-  the plain ones in chat, since only sent ones take a reply. A Claude Design
-  canvas, when one was made, works the same way.
+  are on `canvas.html`, and the frame id says which screen. Published as a
+  Claude artifact, or with a Claude Design canvas: `reference/publish-fallbacks.md`,
+  "Comments".
 
 When a comment on one surface changes what another shows, update both and
 say so in the reply. A comment on a screen names that screen. Apply its fix
-on the page, run Revision rounds step 5 (first-publish steps 7 and 9), then
-run `shoot.mjs` once more on the final `index.html`, so the canvas is made
-from the same build as the prototype. Republish both (step 10). If the card
+on the page, run Revision rounds step 5 (first-publish steps 7 and 9), then,
+when a flow file changed, run `shoot.mjs` once more on the final `index.html`,
+so the canvas is made from the same build as the prototype. Republish both (step 10). If the card
 already holds the design, redo §5 steps 3 and 4 of `../SKILL.md`: attach the
 new screens and `index.html`, and rewrite the Design section so it names only
 the new attachments.
 
 ## Staying in sync with the design system
 
-The prototype has to look like what will be built, so it follows the design
-system and never forks it.
-
-- **A lesson from a review goes to the design system, not this workflow.** When a
-  comment settles how something should work or look (a pattern, a container, a
-  word), fix the source: `docs/product-design.md`, the component's `@summary`
-  (which regenerates `COMPONENTS.md`), `docs/product-copy.md` or
-  `docs/design-memory/learned.md`. Open that PR, or say in the post-back which
-  doc needs it. Only drawing mechanics belong in `reference/wireframe-build.md`.
-- **Never restate a rule here.** Point to the doc that owns it, so a change there
-  reaches the next prototype with no edit to this workflow.
-- **The prototype renders the styleguide itself.** A flow imports the real
-  components and `build.py` compiles gp-webapp's own `globals.css`, so a
-  component change reaches the next prototype with no edit here. When a
-  component reads the window in a way the frame doesn't stand in for yet, fix
-  `scripts/flow/runtime/` ("The frame" in `reference/wireframe-build.md`).
+The prototype follows the design system and never forks it. A lesson from a
+review goes to the doc that owns it (`../SKILL.md`, "When someone corrects
+the design"), not to this workflow; only drawing mechanics belong in
+`reference/wireframe-build.md`. A component that reads the window in a way
+the frame doesn't stand in for yet is fixed in `scripts/flow/runtime/` ("The
+frame" there).
 
 ## Pitfalls
+
+Past failures that no script catches:
 
 - **Invented screens.** When a design shows something that exists in the product
   (a page, a panel, the navigation, a wizard), replicate it faithfully from its
@@ -504,57 +410,17 @@ system and never forks it.
   reviewer who can't recognize today's screen can't judge the change. Never add a
   navigation pattern the product doesn't have (a "Back to X" link in a page body, a
   tab strip, a side sheet where the product uses a full-height drawer).
-
-- **Unrequested scope.** A design that adds sections, steps or screens the
-  task didn't ask for hides the answer to the ask and makes reviewers cut it
-  back. Ask about them under "Decisions needed" instead (step 5).
-- **Changing a shared component quietly.** A component other screens use (the
-  flow shell, a card, a sheet, a styleguide component) changes everywhere it
-  is used. "Mutations" in `reference/wireframe-build.md` says how to list it.
-- **Unearned elements.** Helper text, banners and summary numbers break "Earn
-  every element" in `docs/product-design.md`. `check.py` flags them.
 - **Convergence.** Rounds of fixing pull options toward the same safe middle. Each
   option should become the best version of itself, not more like the others.
-- **Dead interactions.** Every button does something, Restart returns to the first
-  screen, and there's a way back on every step. Controls a copied screen
-  brings that the change doesn't touch are exempt (`reference/wireframe-build.md`, "Every option must
-  have").
-- **Starting mid-flow.** A wireframe that opens on the feature's first screen
-  leaves the reviewer asking how they got there. Open on the entry point.
-- **Gray blocks for real UI.** Navigation, sidebars and the page around the
-  feature are copied from source. A gray block hides the context the reviewer
-  needs to judge the change. Gray boxes are only for images, maps and charts.
 - **Touching systems the ticket didn't ask for.** Showing imports as list cards
   implied a change to how lists work. If an option changes an existing system,
   ask in the post-back before anyone builds it.
 - **Unbuildable claims.** Don't show a prefill or an entry the code can't support
   without saying what has to change, in the comment you post back.
-- **Iframes.** The Vercel comment toolbar can't see inside an iframe. Put the
-  wireframes directly in the page.
 - **Public repo.** This repo is public. Ticket text, meeting notes and the built
   page stay in the scratch folder and on Vercel, never committed here.
 
 ## Claude Design canvas (on request)
 
-Only when the person asks for one (step 10). It needs the Claude artifact tools
-and step 7's `shoot.mjs` run, whose `<work>/screens/canvas-frames.json` and
-`<work>/screens/canvas/*.jpg` it lays out: Summary and Questions on the left,
-then per option its steps at desktop with the phone under each, its states and
-its affected screens.
-
-1. Create the canvas from the Design type (`guide` with intent design gives
-   it), for its link.
-2. Run `node scripts/flow/design-canvas.mjs <work>` (add `--prototype <url>`
-   for the prototype's links on the Summary frame). Upload the files it lists
-   in `<work>/screens/design-canvas/upload.json` to the canvas with
-   `upload_asset` (10 a call), save the replies as they came back in one file
-   (`<work>/screens/design-canvas/uploads.json`, one after another), and run
-   `node scripts/flow/design-canvas.mjs <work> --urls <work>/screens/design-canvas/uploads.json`:
-   it matches each reply to its image by sha256.
-3. `publish_files` every file in `<work>/screens/design-canvas/project/` as
-   `project/<name>`, mode patch, with the paths in
-   `<work>/screens/design-canvas/remove.json` (frames gone since the last run)
-   as `remove`.
-
-After a revision, rerun step 7 and `design-canvas.mjs`: it lists only the
-images that changed for upload.
+Only when the person asks for one (step 10): follow
+`reference/publish-fallbacks.md`, "Claude Design canvas".
