@@ -110,8 +110,10 @@ describe('OutreachSmsReviewService send frequency', () => {
     expect(result.findings.map((f) => f.rule)).not.toContain('send_frequency')
   })
 
-  it('ignores canceled sends, other lists and sends outside the window', async () => {
+  it('ignores canceled, denied and unpaid sends, other lists and sends outside the window', async () => {
     await seed(-1, { status: OutreachStatus.canceled })
+    await seed(-1, { status: OutreachStatus.denied })
+    await seed(-1, { status: OutreachStatus.pending_payment })
     await seed(-2, { phoneListId: 78 })
     await seed(-9)
     await seed(-1)

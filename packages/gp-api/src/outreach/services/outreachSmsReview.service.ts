@@ -185,7 +185,19 @@ export class OutreachSmsReviewService extends createPrismaBase(
         campaignId,
         id: { not: outreach.id },
         outreachType: OutreachType.p2p,
-        OR: [{ status: null }, { status: { not: OutreachStatus.canceled } }],
+        OR: [
+          { status: null },
+          {
+            status: {
+              notIn: [
+                OutreachStatus.canceled,
+                OutreachStatus.denied,
+                OutreachStatus.pending_payment,
+                OutreachStatus.failed,
+              ],
+            },
+          },
+        ],
         AND: [
           { OR: audience },
           {
