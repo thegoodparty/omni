@@ -18,7 +18,8 @@ still cheap to change. Two rules make that review work:
 - **Real options, no recommendation.** AI drifts to the safest option even when it
   isn't good. So the page lays out three options and leaves the call to people.
   Never rank, score, star or pick a winner, anywhere on the page or in the comment
-  you post.
+  you post. The one place a recommendation goes is the proposal in chat before
+  drawing (step 5), where the person can overrule it before anything is built.
 - **Three different models.** Each option is a different way to solve the job, not a
   variation of the same screen. Make at least one stay close to today's product
   layout and at least one a different layout paradigm. Two options that differ only
@@ -161,7 +162,16 @@ copying them.
    one question at a time, conversation, human-led, calendar, checklist,
    invitation, agent workspace, search). Pick three that are each a different
    model. Write the one-sentence description and the Sends line for each before
-   you build. Then list what each option is built from, per "Every design
+   you build.
+
+   **Stop and propose before drawing.** Describe each option to the person in
+   a few lines (the model, the main screens, what it changes from today),
+   recommend one and say why, then wait. They may say "just do this" (draw
+   that one as one design, per "One design" below), cut an option, edit one,
+   or approve the list. Draw only what they approve. A run with no person to
+   ask (a ticket moved to Committed) draws all three without stopping.
+
+   Then list what each option is built from, per "Every design
    shows what it's built from" in `docs/product-design.md` §7: each element and
    its source (a component from `packages/styleguide/COMPONENTS.md`, or the
    file of the screen whose solution it copies). A part with no source is a
