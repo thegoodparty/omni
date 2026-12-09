@@ -86,9 +86,6 @@ export const EVENTS = {
     // admin console. Carries `channel` so SMS and robocall approvals share one
     // event.
     CampaignApproved: 'Voter Outreach - Campaign Approved',
-    // The automated SMS review finished a run. `stage` is compose or
-    // submitted, `shadow` is true while it only records verdicts.
-    CampaignReviewCompleted: 'Voter Outreach - Campaign Review Completed',
     // The candidate committed a campaign to send. One event across channels,
     // keyed by `channel` (sms | robocall | social) — the same shape as
     // CampaignApproved above, and the reason this is not three events.
@@ -115,8 +112,9 @@ export const EVENTS = {
     // classifies to the win_voter_outreach family downstream, so the Serve
     // social route deliberately does not emit it.
     CampaignScheduled: 'Voter Outreach - Campaign Scheduled',
-    // The compose-time text review (stateless, advisory). `stage` is
-    // 'compose'; `reason` is the rule id of the first non-passing finding.
+    // An automated SMS review finished. `stage` is 'compose' (stateless,
+    // advisory) or 'submitted' (the review job, which adds `shadow`);
+    // `reason` is the rule id of the first non-passing finding.
     CampaignReviewCompleted: 'Voter Outreach - Campaign Review Completed',
   },
   Polls: {

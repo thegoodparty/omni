@@ -1,4 +1,0 @@
-event: Voter Outreach - Campaign Review Completed
-intent: added
-reason: Record each automated SMS review run with its channel, stage (compose or submitted), verdict, first failing rule and whether it ran in shadow, so shadow verdicts can be compared with the staff outcome before auto-approve is switched on.
-date: '2026-12-09'
