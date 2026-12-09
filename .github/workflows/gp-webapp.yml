@@ -530,7 +530,9 @@ jobs:
       needs.deploy.outputs.url != ''
       && needs.e2e-wait.outputs.skip != 'true'
       && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.61's --with-deps installs font packages Ubuntu 26.04
+    # does not ship, so a shard that lands on the 26.04 ubuntu-latest image fails.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       # One failing shard must not cancel the others — we want the full result

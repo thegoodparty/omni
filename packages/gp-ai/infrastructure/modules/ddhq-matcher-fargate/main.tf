@@ -61,6 +61,13 @@ variable "task_memory" {
 resource "aws_s3_bucket" "matcher_output" {
   bucket = "ddhq-matcher-output-${var.environment}"
 
+  # The bucket holds parquet outputs from a service being retired, and the
+  # destroy plan cannot run until this is true in state: without it the
+  # teardown halts on BucketNotEmpty with the ECS cluster, Lambda and SNS
+  # topic already gone, leaving a half-destroyed root that still has to be
+  # finished by hand.
+  force_destroy = true
+
   tags = {
     Name        = "DDHQ Matcher Output"
     Environment = var.environment
