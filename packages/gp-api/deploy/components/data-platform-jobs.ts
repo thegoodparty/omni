@@ -1,4 +1,5 @@
 import * as aws from '@pulumi/aws'
+import { electionDbPhysical } from './election-db'
 
 const POSTGRES_PORT = 5432
 
@@ -9,15 +10,17 @@ const POSTGRES_PORT = 5432
 // gp-terraform-dataplatform's (vpc_ecs_jobs.tf), which builds this cluster's
 // ARN from the same name. Here: the cluster, the tasks' security group, and
 // the one door into the election database.
-const settings = {
-  dev: { electionDbSecurityGroupId: 'sg-0b834a3f7b64950d0' },
-  prod: { electionDbSecurityGroupId: 'sg-03783e4adbbee87dc' },
-}
+// The prod ingress waits on the launcher function (gp-terraform-dataplatform):
+// until Airflow cannot choose a task's security group, a dev identity could
+// launch with the prod jobs group, so the prod database admits nothing yet.
+const electionDbIngress = { dev: true, prod: false }
 
 export const dataPlatformJobsSettings = (environment: 'dev' | 'prod') => ({
   clusterName: `data-platform-jobs-${environment}`,
   securityGroupName: `data-platform-jobs-${environment}`,
-  electionDbSecurityGroupId: settings[environment].electionDbSecurityGroupId,
+  // The election cluster's own group, so the two cannot drift apart.
+  electionDbSecurityGroupId: electionDbPhysical[environment].securityGroup,
+  electionDbIngress: electionDbIngress[environment],
 })
 
 export const createDataPlatformJobs = (
@@ -55,15 +58,17 @@ export const createDataPlatformJobs = (
 
   // Standalone, because election-db.ts refers to its group by ID and manages
   // no rules on it.
-  new aws.vpc.SecurityGroupIngressRule('electionDbFromDataPlatformJobs', {
-    securityGroupId: s.electionDbSecurityGroupId,
-    description: 'gp-data-platform in-VPC Airflow jobs',
-    ipProtocol: 'tcp',
-    fromPort: POSTGRES_PORT,
-    toPort: POSTGRES_PORT,
-    referencedSecurityGroupId: securityGroup.id,
-    tags,
-  })
+  if (s.electionDbIngress) {
+    new aws.vpc.SecurityGroupIngressRule('electionDbFromDataPlatformJobs', {
+      securityGroupId: s.electionDbSecurityGroupId,
+      description: 'gp-data-platform in-VPC Airflow jobs',
+      ipProtocol: 'tcp',
+      fromPort: POSTGRES_PORT,
+      toPort: POSTGRES_PORT,
+      referencedSecurityGroupId: securityGroup.id,
+      tags,
+    })
+  }
 
   return { cluster, securityGroup }
 }
