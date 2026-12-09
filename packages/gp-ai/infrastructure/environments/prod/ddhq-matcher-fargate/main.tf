@@ -1,5 +1,4 @@
 terraform {
-  # >= 1.7 for the removed blocks that drop the old Slack subscription.
   required_version = ">= 1.7.0"
 
   required_providers {
@@ -28,80 +27,31 @@ provider "aws" {
   }
 }
 
-variable "vpc_id" {
-  description = "VPC ID for ECS deployment"
-  type        = string
-}
-
-variable "private_subnet_ids" {
-  description = "Private subnet IDs for ECS tasks"
-  type        = list(string)
-}
-
-# pinned in git because the gitignored tfvars pattern silently dropped alerting on clean-checkout applies
-variable "failure_notification_email" {
-  description = "Email for failure notifications (optional)"
-  type        = string
-  default     = "collin@goodparty.org"
-}
-
-# Looked up live rather than read from terraform state. The ECR repo is the one
-# resource here with no environment dimension, so it does not belong to any
-# env's deploy and is managed outside Terraform. A remote_state read would break
-# the moment that root is retired (the state file survives with no outputs), and
-# it coupled six roots to a state file nothing writes.
-variable "docker_image_tag" {
-  description = "Immutable, SHA-pinned image tag (e.g. ddhq-matcher-a1b2c3d4). CI passes this per deploy; there is no default so a missing value fails loudly instead of silently shipping a mutable tag."
-  type        = string
-}
-
-data "aws_ecr_repository" "ai_projects" {
-  name = "gp-ai-projects"
-}
-
-# Prod only: the swarm webhook URL and signing secret live in AI_SECRETS_PROD,
-# and dev is not meant to report pipeline failures to the swarm at all.
-module "swarm_alert_forwarder" {
-  source = "../../../modules/swarm-alert-forwarder"
-
-  environment = "prod"
-  consumer    = "ddhq-matcher"
-}
-
-module "ddhq_matcher_fargate" {
-  source = "../../../modules/ddhq-matcher-fargate"
-
-  environment                      = "prod"
-  vpc_id                           = var.vpc_id
-  private_subnet_ids               = var.private_subnet_ids
-  ecr_repository_url               = data.aws_ecr_repository.ai_projects.repository_url
-  docker_image_tag                 = var.docker_image_tag
-  swarm_alert_forwarder_lambda_arn = module.swarm_alert_forwarder.lambda_function_arn
-  enable_swarm_alert_forwarder     = true
-  failure_notification_email       = var.failure_notification_email
-}
-
-output "cluster_name" {
-  value       = module.ddhq_matcher_fargate.cluster_name
-  description = "ECS cluster name"
-}
-
-output "lambda_function_arn" {
-  value       = module.ddhq_matcher_fargate.lambda_function_arn
-  description = "Lambda trigger function ARN"
-}
-
-output "lambda_function_name" {
-  value       = module.ddhq_matcher_fargate.lambda_function_name
-  description = "Lambda trigger function name"
-}
-
-output "s3_bucket_name" {
-  value       = module.ddhq_matcher_fargate.s3_bucket_name
-  description = "S3 bucket for matcher output"
-}
-
-output "ecr_repository_url" {
-  value       = data.aws_ecr_repository.ai_projects.repository_url
-  description = "ECR repository URL for Docker images"
-}
+# THIS ROOT IS BEING RETIRED, and an empty configuration is how that happens.
+#
+# `terraform apply` against a config that declares nothing destroys every managed
+# object in this state. The state file is the only list of what goes, so there is
+# no second copy here to drift from it, and this file deliberately does not
+# re-list them: the S3 output bucket, its encryption/versioning/lifecycle/public
+# access settings, the log group, the two CloudWatch alarms, the three IAM roles
+# with their policies, the security group, the task definition, the ECS cluster,
+# the Lambda trigger and its role and policy, the failures SNS topic with its
+# policy and subscribers, and the EventBridge rule and target.
+#
+# THE backend BLOCK AND THE provider BLOCK STAY, and neither is cosmetic:
+#
+#   * without `backend "s3"` there is no state to diff, terraform plans nothing,
+#     and those resources are silently ORPHANED instead of destroyed — they keep
+#     running, invisible to terraform and to anyone reading the config;
+#   * without `provider "aws"` the destroy would run in whatever region the
+#     runner defaults to, against resources that live in us-west-2.
+#
+# The output bucket's `force_destroy` is already true in state as of the PR that
+# pulled the matcher off the ALB, because terraform reads that flag at destroy
+# time and setting it here in the same apply would be too late: the destroy
+# would halt on BucketNotEmpty with everything before it already gone.
+#
+# The next PR deletes this directory and the step names that deploy it. The
+# directory has to outlive the destroy by one release, because
+# ci-check-root-coverage.sh fails a root directory with no apply step and an
+# apply step whose directory is gone.
