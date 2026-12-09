@@ -234,10 +234,21 @@ E2E or QA test user is signed in.
 - **Report an error.** Faro catches uncaught errors and unhandled
   rejections on its own. The `error.tsx` boundaries (`app/error.tsx`,
   `app/dashboard/error.tsx`, `app/global-error.tsx`) report what they catch,
-  except when a route boundary can retry a script chunk load. The root route
-  and dashboard boundaries log the retry as a warning and reload once per
-  route per tab in a minute. If loading fails again within that window, or
-  the browser cannot store the retry marker, they report the exception.
+  except when they can retry a script chunk load. They log the retry as a
+  warning and reload once per route per tab in a minute. If loading fails
+  again within that window, or the browser cannot store the retry marker,
+  they report the exception. A chunk load that fails outside a boundary (an
+  `import()` nothing awaited, or one a call site catches) leaves the page up,
+  so it is not reloaded: `reportChunkLoadFailure`
+  (`app/shared/observability/reportChunkLoadFailure.ts`) logs the first one on
+  a route as a warning, along with any in the 5 seconds after it (one dropped
+  connection fails every chunk in flight), and reports one later in that
+  minute. For
+  uncaught ones, `instrumentation-client.ts` adds a capture-phase listener on
+  window that runs before Faro's own and stops the event, so Faro never sees
+  it as an exception. A call site that catches an `import()` rejection checks
+  `isChunkLoadError` and calls `reportChunkLoadFailure` rather than
+  `reportClientError`.
   Code that catches an error it still wants seen calls
   `reportClientError` (`app/shared/observability/reportClientError.tsx`),
   the one way to push an error to Faro. A failure the browser raises about

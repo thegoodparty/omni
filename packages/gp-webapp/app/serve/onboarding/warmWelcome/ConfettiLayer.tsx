@@ -7,6 +7,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { isChunkLoadError } from '@shared/observability/isChunkLoadError'
+import { reportChunkLoadFailure } from '@shared/observability/reportChunkLoadFailure'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { createConfetti, type Confetti } from './confetti'
 import { prefersReducedMotion } from './Reveal'
@@ -62,7 +64,9 @@ export const ConfettiLayer = ({
           return confettiRef.current
         })
         .catch((err: Error) => {
-          reportClientError(err, { context: 'serveWarmWelcome.confetti' })
+          const context = { context: 'serveWarmWelcome.confetti' }
+          if (isChunkLoadError(err)) reportChunkLoadFailure(err, context)
+          else reportClientError(err, context)
           return null
         })
       return loadingRef.current
