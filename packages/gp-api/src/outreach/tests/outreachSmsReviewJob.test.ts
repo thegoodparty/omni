@@ -1,0 +1,408 @@
+import { HttpStatus } from '@nestjs/common'
+import { addDays } from 'date-fns'
+import { formatInTimeZone } from 'date-fns-tz'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useTestService } from '@/test-service'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
+import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
+import { FeaturesService } from '@/features/services/features.service'
+import { JobsService } from '@/jobs/jobs.service'
+import { LlmService } from '@/llm/services/llm.service'
+import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
+import { SlackService } from '@/vendors/slack/services/slack.service'
+import { S3Service } from 'src/vendors/aws/services/s3.service'
+import { EASTERN_TIMEZONE } from 'src/shared/util/date.util'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+} from 'src/shared/util/winSmsHold.util'
+import { WIN_SMS_PREVIEW_EDIT_FLAG } from '@/shared/util/winSmsPreviewEditFlag.util'
+import { EVENTS } from '@/vendors/segment/segment.types'
+import {
+  OutreachReviewTrigger,
+  OutreachStatus,
+  OutreachType,
+  UserRole,
+} from '../../generated/prisma'
+import { OutreachService } from '../services/outreach.service'
+import { OutreachSmsReviewService } from '../services/outreachSmsReview.service'
+import { hashSmsMessage } from '../services/outreachSmsReviewJob.service'
+
+const service = useTestService({ jobs: true })
+
+const SEND_AT = addDays(new Date(), 5)
+const OLD_SCRIPT =
+  'Hello {first_name}, this is Jane, candidate for City Council.\n\n' +
+  'Paid for by Friends of Jane.\nReply STOP to opt out.'
+const CLEAN_SCRIPT = [
+  'Hi {first_name}, this is Jane Doe, candidate for City Council.',
+  'Early voting starts Monday. Can I count on your vote?',
+  'Reply STOP to opt out.',
+  'Paid for by Friends of Jane Doe.',
+].join('\n')
+const NEW_SCRIPT =
+  'Hi {first_name}, Jane here. I would love your vote on Nov 3.\n\n' +
+  'Paid for by Friends of Jane.\nReply STOP to opt out.'
+const NEWER_SCRIPT =
+  'Hi {first_name}, Jane here. Early voting starts Monday.\n\n' +
+  'Paid for by Friends of Jane.\nReply STOP to opt out.'
+
+const passVerdicts = {
+  jurisdiction_disclaimer: { verdict: 'pass' },
+  prohibited_content_context: { verdict: 'pass' },
+  voice_and_voting_claims: { verdict: 'pass' },
+  engagement_prompt: { verdict: 'pass' },
+}
+
+const enabledFlags = new Set<string>()
+const track = vi.fn()
+let jsonCompletion: ReturnType<typeof vi.spyOn>
+
+let campaignId: number
+let orgSlug: string
+
+beforeEach(async () => {
+  enabledFlags.clear()
+  enabledFlags.add(WIN_SMS_AUTO_REVIEW_FLAG)
+  enabledFlags.add(WIN_SMS_PREVIEW_EDIT_FLAG)
+  vi.spyOn(
+    service.app.get(FeaturesService),
+    'isFeatureEnabled',
+  ).mockImplementation(async ({ feature }) => enabledFlags.has(feature))
+  track.mockReset().mockResolvedValue(undefined)
+  vi.spyOn(service.app.get(AnalyticsService), 'track').mockImplementation(track)
+  jsonCompletion = vi
+    .spyOn(service.app.get(LlmService), 'jsonCompletion')
+    .mockResolvedValue({
+      object: passVerdicts,
+      tokens: 30,
+      inputTokens: 20,
+      outputTokens: 10,
+      model: 'claude-sonnet-4-6',
+    })
+
+  const peerly = service.app.get(PeerlyP2pJobService)
+  vi.spyOn(peerly, 'updatePeerlyP2pJob').mockResolvedValue(undefined)
+  vi.spyOn(peerly, 'createPeerlyP2pJob').mockResolvedValue('peerly-job-new')
+  vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue('ok')
+  vi.spyOn(
+    service.app.get(CrmCampaignsService),
+    'scheduleCampaignTrack',
+  ).mockResolvedValue(undefined)
+  vi.spyOn(
+    service.app.get(CampaignTcrComplianceService),
+    'findFirstOrThrow',
+  ).mockResolvedValue({
+    id: 'tcr-1',
+    campaignId: 995,
+    peerlyIdentityId: 'identity-1',
+    status: 'approved',
+  } as never)
+  vi.spyOn(
+    service.app.get(S3Service),
+    'getFileBytesWithContentType',
+  ).mockResolvedValue({ bytes: Buffer.from('img'), contentType: 'image/png' })
+
+  await service.prisma.user.update({
+    where: { id: service.user.id },
+    data: { roles: [UserRole.admin], firstName: 'Jane', lastName: 'Doe' },
+  })
+  campaignId = 995
+  orgSlug = `campaign-${campaignId}`
+  await service.prisma.organization.create({
+    data: { slug: orgSlug, ownerId: service.user.id, positionId: 'pos-1' },
+  })
+  await service.prisma.campaign.create({
+    data: {
+      id: campaignId,
+      organizationSlug: orgSlug,
+      userId: service.user.id,
+      slug: 'jane-doe-review-job',
+      isPro: true,
+      details: { state: 'TX', zip: '78634' },
+      data: {},
+    },
+  })
+  await service.prisma.peerlyPhoneList.create({
+    data: {
+      organizationSlug: orgSlug,
+      campaignId,
+      token: 'phone-list-token',
+      peerlyListId: 3180213,
+    },
+  })
+})
+
+const seedOutreach = (
+  overrides: Partial<{
+    status: OutreachStatus
+    projectId: string | null
+    approvedAt: Date | null
+    script: string
+    message: string
+  }> = {},
+) =>
+  service.prisma.outreach.create({
+    data: {
+      campaignId,
+      organizationSlug: orgSlug,
+      outreachType: OutreachType.p2p,
+      name: 'Likely voters — SMS',
+      status: OutreachStatus.pending,
+      projectId: 'peerly-job-1',
+      identityId: 'identity-1',
+      imageUrl: 'https://assets.goodparty.org/scheduled-campaign/j/p2p/i.png',
+      script: OLD_SCRIPT,
+      message: OLD_SCRIPT,
+      date: SEND_AT,
+      scheduledLocalDate: formatInTimeZone(
+        SEND_AT,
+        EASTERN_TIMEZONE,
+        'yyyy-MM-dd',
+      ),
+      phoneListId: 3180213,
+      textCount: 1200,
+      billableTextCount: 1200,
+      stripeCheckoutSessionId: 'cs_test_123',
+      ...overrides,
+    },
+  })
+
+const reviewsOf = (outreachId: number) =>
+  service.prisma.outreachReview.findMany({
+    where: { outreachId },
+    orderBy: { id: 'asc' },
+  })
+
+const candidateEdit = (id: number, script: string) =>
+  service.client.patch(
+    `/v1/outreach/${id}/sms/script`,
+    { script },
+    { headers: { 'x-organization-slug': orgSlug } },
+  )
+
+const staffEdit = (id: number, script: string) =>
+  service.client.patch(`/v1/outreach/admin/sms/${id}`, {
+    script,
+    editedBy: 'cas@goodparty.org',
+  })
+
+describe('outreachSmsReview job', () => {
+  describe('finalize', () => {
+    const finalizeDraft = async () => {
+      const draft = await seedOutreach({
+        status: OutreachStatus.pending_payment,
+        projectId: null,
+        script: CLEAN_SCRIPT,
+        message: CLEAN_SCRIPT,
+      })
+      await service.app
+        .get(OutreachService)
+        .finalizeOutreachPurchase(draft.id, campaignId)
+      await service.jobs.settle()
+      return draft
+    }
+
+    it('records one shadow review once the projectId is stamped', async () => {
+      const draft = await finalizeDraft()
+
+      const row = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: draft.id },
+      })
+      expect(row.projectId).toBe('peerly-job-new')
+      const reviews = await reviewsOf(draft.id)
+      expect(reviews).toHaveLength(1)
+      expect(reviews[0]).toMatchObject({
+        trigger: OutreachReviewTrigger.finalize,
+        verdict: 'pass',
+        shadow: true,
+        autoApproved: false,
+        messageHash: hashSmsMessage(CLEAN_SCRIPT),
+        model: 'claude-sonnet-4-6',
+        inputTokens: 20,
+        outputTokens: 10,
+      })
+      expect(row.approvedAt).toBeNull()
+      expect(track).toHaveBeenCalledWith(
+        service.user.id,
+        EVENTS.Outreach.CampaignReviewCompleted,
+        {
+          channel: 'sms',
+          stage: 'submitted',
+          verdict: 'pass',
+          reason: undefined,
+          shadow: true,
+        },
+        undefined,
+        `outreach_review:${reviews[0]?.id}`,
+      )
+    })
+
+    it('does not enqueue a review with the flag off', async () => {
+      enabledFlags.clear()
+
+      const draft = await finalizeDraft()
+
+      expect(await reviewsOf(draft.id)).toHaveLength(0)
+      expect(jsonCompletion).not.toHaveBeenCalled()
+    })
+
+    it('marks the review live once auto-approve is on, and still never approves', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+
+      const draft = await finalizeDraft()
+
+      const [review] = await reviewsOf(draft.id)
+      expect(review).toMatchObject({ shadow: false, autoApproved: false })
+      expect(
+        (
+          await service.prisma.outreach.findUniqueOrThrow({
+            where: { id: draft.id },
+          })
+        ).approvedAt,
+      ).toBeNull()
+    })
+
+    it('reviews nothing when a refused duplicate never gets a projectId', async () => {
+      await seedOutreach()
+      const duplicate = await seedOutreach({
+        status: OutreachStatus.pending_payment,
+        projectId: null,
+      })
+      vi.spyOn(
+        service.app.get(OutreachService),
+        'cancelOutreach',
+      ).mockResolvedValue(undefined as never)
+
+      await service.app
+        .get(OutreachService)
+        .finalizeOutreachPurchase(duplicate.id, campaignId)
+      await service.jobs.settle()
+
+      expect(await reviewsOf(duplicate.id)).toHaveLength(0)
+    })
+  })
+
+  describe('edits', () => {
+    it('reviews a candidate edit with the candidate_edit trigger', async () => {
+      const row = await seedOutreach()
+
+      const res = await candidateEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(res.status).toBe(HttpStatus.OK)
+      const reviews = await reviewsOf(row.id)
+      expect(reviews).toHaveLength(1)
+      expect(reviews[0]).toMatchObject({
+        trigger: OutreachReviewTrigger.candidate_edit,
+        messageHash: hashSmsMessage(NEW_SCRIPT),
+      })
+    })
+
+    it('reviews a staff edit of an unapproved row with the staff_edit trigger', async () => {
+      const row = await seedOutreach()
+
+      const res = await staffEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(res.status).toBe(HttpStatus.OK)
+      const reviews = await reviewsOf(row.id)
+      expect(reviews).toHaveLength(1)
+      expect(reviews[0]).toMatchObject({
+        trigger: OutreachReviewTrigger.staff_edit,
+        messageHash: hashSmsMessage(NEW_SCRIPT),
+      })
+    })
+
+    it('does not re-review a staff edit of an approved row', async () => {
+      const row = await seedOutreach({ approvedAt: new Date() })
+
+      const res = await staffEdit(row.id, NEW_SCRIPT)
+      await service.jobs.settle()
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(await reviewsOf(row.id)).toHaveLength(0)
+    })
+
+    it('reviews only the newest text after two quick edits', async () => {
+      const row = await seedOutreach()
+
+      const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+      const defaultImpl = jsonCompletion.getMockImplementation()
+      jsonCompletion.mockImplementationOnce(async (...args: never[]) => {
+        await gate
+        return defaultImpl?.(...args)
+      })
+
+      await candidateEdit(row.id, NEW_SCRIPT)
+      await vi.waitFor(() => expect(jsonCompletion).toHaveBeenCalledTimes(1))
+      await candidateEdit(row.id, NEWER_SCRIPT)
+      release()
+      await service.jobs.settle()
+
+      const reviews = await reviewsOf(row.id)
+      expect(reviews.map((review) => review.messageHash)).toEqual([
+        hashSmsMessage(NEWER_SCRIPT),
+      ])
+    })
+  })
+
+  describe('the worker', () => {
+    const sendJob = (
+      outreachId: number,
+      messageHash: string,
+      trigger: OutreachReviewTrigger = OutreachReviewTrigger.finalize,
+    ) =>
+      service.app
+        .get(JobsService)
+        .send('outreachSmsReview', { outreachId, messageHash, trigger })
+        .then(() => service.jobs.settle())
+
+    it('exits without writing when the text changed since the job was sent', async () => {
+      const row = await seedOutreach()
+
+      await sendJob(row.id, hashSmsMessage(NEW_SCRIPT))
+
+      expect(await reviewsOf(row.id)).toHaveLength(0)
+      expect(jsonCompletion).not.toHaveBeenCalled()
+    })
+
+    it('writes no second row when the same text is queued again', async () => {
+      const row = await seedOutreach()
+
+      await sendJob(row.id, hashSmsMessage(OLD_SCRIPT))
+      await sendJob(row.id, hashSmsMessage(OLD_SCRIPT))
+
+      expect(await reviewsOf(row.id)).toHaveLength(1)
+    })
+
+    it('skips an approved row', async () => {
+      const row = await seedOutreach({ approvedAt: new Date() })
+
+      await sendJob(row.id, hashSmsMessage(OLD_SCRIPT))
+
+      expect(await reviewsOf(row.id)).toHaveLength(0)
+    })
+
+    it('dead-letters when the review cannot be saved, instead of dropping it', async () => {
+      const row = await seedOutreach()
+      vi.spyOn(
+        service.app.get(OutreachSmsReviewService),
+        'review',
+      ).mockRejectedValue(new Error('db down'))
+
+      const result = await service.app
+        .get(JobsService)
+        .send('outreachSmsReview', {
+          outreachId: row.id,
+          messageHash: hashSmsMessage(OLD_SCRIPT),
+          trigger: OutreachReviewTrigger.finalize,
+        })
+        .then(() => service.jobs.settle({ allowDeadLetters: true }))
+
+      expect(result.deadLetters).toHaveLength(1)
+      expect(result.deadLetters[0]?.name).toBe('outreachSmsReview')
+    })
+  })
+})

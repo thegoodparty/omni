@@ -86,6 +86,9 @@ export const EVENTS = {
     // admin console. Carries `channel` so SMS and robocall approvals share one
     // event.
     CampaignApproved: 'Voter Outreach - Campaign Approved',
+    // The automated SMS review finished a run. `stage` is compose or
+    // submitted, `shadow` is true while it only records verdicts.
+    CampaignReviewCompleted: 'Voter Outreach - Campaign Review Completed',
     // The candidate committed a campaign to send. One event across channels,
     // keyed by `channel` (sms | robocall | social) — the same shape as
     // CampaignApproved above, and the reason this is not three events.
