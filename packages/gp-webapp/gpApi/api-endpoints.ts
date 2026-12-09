@@ -157,6 +157,8 @@ import type {
   PeoplePrecinctsResponse,
   SmsDraftRequest,
   SmsDraftResponse,
+  SmsReviewRequest,
+  SmsReviewResult,
   AcceptInviteResponse,
   MyPendingInviteResponse,
   RecommendedListChannel,
@@ -581,6 +583,11 @@ export type APIEndpoints = {
   'POST /v1/outreach/sms/draft': {
     Request: SmsDraftRequest
     Response: SmsDraftResponse
+  }
+
+  'POST /v1/outreach/sms/review': {
+    Request: SmsReviewRequest
+    Response: SmsReviewResult
   }
 
   // Serve sibling of the SMS draft endpoint above: same shape with the

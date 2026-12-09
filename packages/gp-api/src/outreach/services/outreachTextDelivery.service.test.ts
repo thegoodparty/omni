@@ -407,6 +407,156 @@ describe('OutreachTextDeliveryService', () => {
     ])
   })
 
+  describe('the phone scrub', () => {
+    // An earlier send of the org's that texted `phone` as `personId`.
+    const seedEarlierSend = async (
+      slug: string,
+      recipient: { personId: string; phone: string; optedOut?: boolean },
+      asksToJoinCivicPanel = false,
+    ) => {
+      const earlier = await service.prisma.outreach.create({
+        data: {
+          outreachType: OutreachType.text,
+          organizationSlug: slug,
+          status: OutreachStatus.completed,
+          asksToJoinCivicPanel,
+        },
+      })
+      await service.prisma.outreachTextRecipient.create({
+        data: {
+          outreachId: earlier.id,
+          organizationSlug: slug,
+          personId: recipient.personId,
+          phone: recipient.phone,
+        },
+      })
+      await service.prisma.contactInteractionText.create({
+        data: {
+          organizationSlug: slug,
+          personId: recipient.personId,
+          outreachId: earlier.id,
+          occurredAt: new Date(),
+          optedOutAt: recipient.optedOut ? new Date() : null,
+        },
+      })
+    }
+
+    const asInvite = (outreachId: number) =>
+      service.prisma.outreach.update({
+        where: { id: outreachId },
+        data: { asksToJoinCivicPanel: true },
+      })
+
+    it('drops another voter on a number that opted out', async () => {
+      const { outreach, filter, slug } = await seedSend()
+      await seedEarlierSend(slug, {
+        personId: 'p-stopped',
+        phone: '+15551230009',
+        optedOut: true,
+      })
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([
+          person('p-1', '5551230001'),
+          person('p-same-number', '5551230009'),
+        ]),
+      )
+
+      const result = await delivery.requestSend(
+        input(outreach.id, {
+          audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+        }),
+      )
+
+      expect(result).toMatchObject({
+        recipientCount: 1,
+        excludedOptedOutCount: 1,
+      })
+      expect((await recipientRows(outreach.id)).map((r) => r.personId)).toEqual(
+        ['p-1'],
+      )
+    })
+
+    it('drops a number an earlier invite texted from an invite', async () => {
+      const { outreach, filter, slug } = await seedSend()
+      await asInvite(outreach.id)
+      await seedEarlierSend(
+        slug,
+        { personId: 'p-invited', phone: '+15551230009' },
+        true,
+      )
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([
+          person('p-1', '5551230001'),
+          person('p-same-number', '5551230009'),
+        ]),
+      )
+
+      const result = await delivery.requestSend(
+        input(outreach.id, {
+          audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+        }),
+      )
+
+      expect(result).toMatchObject({
+        recipientCount: 1,
+        excludedDuplicateCount: 1,
+        excludedOptedOutCount: 0,
+      })
+      expect((await recipientRows(outreach.id)).map((r) => r.personId)).toEqual(
+        ['p-1'],
+      )
+    })
+
+    it('still texts an invited number from a send that is not an invite', async () => {
+      const { outreach, filter, slug } = await seedSend()
+      await seedEarlierSend(
+        slug,
+        { personId: 'p-invited', phone: '+15551230009' },
+        true,
+      )
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([person('p-same-number', '5551230009')]),
+      )
+
+      const result = await delivery.requestSend(
+        input(outreach.id, {
+          audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+        }),
+      )
+
+      expect(result).toMatchObject({
+        recipientCount: 1,
+        excludedDuplicateCount: 0,
+      })
+    })
+
+    it('leaves another organization’s opt-outs alone', async () => {
+      const { outreach, filter } = await seedSend()
+      await service.prisma.organization.create({
+        data: { slug: 'eo-other-office', ownerId: service.user.id },
+      })
+      await seedEarlierSend('eo-other-office', {
+        personId: 'p-stopped',
+        phone: '+15551230009',
+        optedOut: true,
+      })
+      vi.spyOn(contacts, 'findContactsForFilter').mockResolvedValue(
+        peoplePage([person('p-same-number', '5551230009')]),
+      )
+
+      const result = await delivery.requestSend(
+        input(outreach.id, {
+          audience: { kind: 'savedFilter', voterFileFilterId: filter.id },
+        }),
+      )
+
+      expect(result).toMatchObject({
+        recipientCount: 1,
+        excludedOptedOutCount: 0,
+      })
+    })
+  })
+
   const stubPoolSize = (total: number) =>
     vi.spyOn(contacts, 'getDistrictStats').mockResolvedValue({
       totalConstituentsWithCellPhone: total,

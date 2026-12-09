@@ -14,6 +14,8 @@ import {
   type EditSmsOutreachDateRequest,
   type EditSmsOutreachRequest,
   SMS_JOB_REPLACE_REASON_LABELS,
+  SmsReviewFindingSchema,
+  type AdminSmsQueueReview,
   type LinkSmsOutreachJobRequest,
   type ReplaceSmsOutreachJobRequest,
   type SmsAdminDetailResponse,
@@ -67,6 +69,7 @@ import {
   SmsPaymentNotSettledException,
   SmsSendWindowClosedException,
 } from '../util/smsApproveRefusal.util'
+import { OutreachReviewService } from './outreachReview.service'
 import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { CrmCampaignsService } from 'src/campaigns/services/crmCampaigns.service'
@@ -233,6 +236,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     private readonly p2pSmsCancel: OutreachP2pSmsCancelService,
     private readonly notifications: OutreachNotificationService,
     private readonly smsReviewJob: OutreachSmsReviewJobService,
+    private readonly reviews: OutreachReviewService,
   ) {
     super()
   }
@@ -347,12 +351,14 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     const registrations = await this.registrationsByCampaign(rows)
     const owners = await this.ownersByCampaign(rows)
     const jobsByProjectId = await this.liveJobsFor(rows)
+    const reviews = await this.latestReviewsFor(rows.map((row) => row.id))
     return rows.map((row) =>
       this.toQueueItem(
         row,
         registrations.get(row.campaignId ?? -1),
         row.projectId ? (jobsByProjectId.get(row.projectId) ?? null) : null,
         owners.get(row.campaignId ?? -1) ?? null,
+        reviews.get(row.id) ?? null,
       ),
     )
   }
@@ -373,7 +379,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     // reads can only fail, so skip them and render from our own record.
     if (row.status === OutreachStatus.canceled) {
       return {
-        item: this.toQueueItem(
+        item: await this.queueItem(
           row,
           registrations.get(row.campaignId ?? -1),
           null,
@@ -411,7 +417,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     ])
 
     return {
-      item: this.toQueueItem(
+      item: await this.queueItem(
         row,
         registrations.get(row.campaignId ?? -1),
         job,
@@ -449,7 +455,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -694,7 +700,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         },
       )
     }
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -750,7 +756,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -854,7 +860,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -950,7 +956,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -1348,7 +1354,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -1703,7 +1709,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       include: queueInclude,
     })
     const registrations = await this.registrationsByCampaign([updated])
-    return this.toQueueItem(
+    return this.queueItem(
       updated,
       registrations.get(updated.campaignId ?? -1),
       null,
@@ -2020,11 +2026,45 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     ])
   }
 
-  private toQueueItem(
+  private async latestReviewsFor(
+    outreachIds: number[],
+  ): Promise<Map<number, AdminSmsQueueReview>> {
+    const reviews = await this.reviews.latestForMany(outreachIds)
+    return new Map(
+      reviews.map((review) => [
+        review.outreachId,
+        {
+          verdict: review.verdict,
+          findings: SmsReviewFindingSchema.array().parse(review.findings),
+          shadow: review.shadow,
+          createdAt: review.createdAt,
+        },
+      ]),
+    )
+  }
+
+  private async queueItem(
     row: QueueRow,
     registration: RegistrationNames | undefined,
     job: PeerlyJob | null,
     assignedPa: string | null = null,
+  ): Promise<SmsApprovalQueueItem> {
+    const reviews = await this.latestReviewsFor([row.id])
+    return this.toQueueItem(
+      row,
+      registration,
+      job,
+      assignedPa,
+      reviews.get(row.id) ?? null,
+    )
+  }
+
+  private toQueueItem(
+    row: QueueRow,
+    registration: RegistrationNames | undefined,
+    job: PeerlyJob | null,
+    assignedPa: string | null,
+    review: AdminSmsQueueReview,
   ): SmsApprovalQueueItem {
     const user = row.campaign?.user ?? null
     const candidateName = user
@@ -2074,7 +2114,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
             committeeName: registration?.committeeName ?? null,
           })
         : null,
-      review: null,
+      review,
       job: job
         ? {
             status: job.status,
