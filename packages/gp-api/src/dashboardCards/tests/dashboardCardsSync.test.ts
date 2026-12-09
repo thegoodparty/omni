@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus, MeetingBriefing } from '../../generated/prisma'
+import { MeetingBriefing } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { DashboardCardsService } from '../services/dashboardCards.service'
 import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
@@ -41,20 +41,13 @@ const seedBriefing = async (
   meetingDate: string,
   artifact: PrismaJson.MeetingBriefingArtifact,
 ): Promise<MeetingBriefing> => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   return service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eoId,
       meetingDate: new Date(meetingDate + 'T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: 'briefing-bucket',
       artifactKey: `${meetingDate}.json`,
       artifact,

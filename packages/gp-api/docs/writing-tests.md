@@ -18,7 +18,7 @@ Do not test a controller by building it with mocks. Test its logic, such as a ro
 
 ## Pattern 1: `useTestService()`
 
-Spins up a real Postgres in Docker, runs migrations, bootstraps the full Nest app, and exposes an authed Axios client plus a Prisma client. Each test file gets its own database; every table is emptied between tests. Default authenticated user id is `123`.
+Spins up a real Postgres in Docker, runs migrations, bootstraps the full Nest app, and exposes an authed Axios client plus a Prisma client. Each test file gets its own database; test tables are emptied between tests. The retained reporting table `experiment_run` is untouched. Default authenticated user id is `123`.
 
 The default is a route test through the HTTP client. It covers validation, guards, interceptors and the response shape along with the service behind them:
 

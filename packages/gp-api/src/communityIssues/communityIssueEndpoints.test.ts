@@ -925,22 +925,13 @@ describe('POST /v1/community-issues/seed', () => {
     artifactBucket: string,
     artifactKey: string,
   ) => {
-    const run = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: eoOrgSlug,
-        experimentType: 'meeting_briefing',
-        status: 'COMPLETED',
-        artifactBucket,
-        artifactKey,
-      },
-    })
     return service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eoId,
         meetingDate: new Date('2026-07-01'),
         meetingTime: '18:00',
         meetingTimezone: 'America/New_York',
-        experimentRunId: run.runId,
+        experimentRunId: `historical-briefing-${eoOrgSlug}`,
         artifactBucket,
         artifactKey,
         artifact: { executive_summary: { items: [] } },

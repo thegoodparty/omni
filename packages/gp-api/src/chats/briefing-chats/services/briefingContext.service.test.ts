@@ -2,7 +2,6 @@ import { BadRequestException, NotFoundException } from '@nestjs/common'
 import {
   AnnotationKind,
   AnnotationResourceType,
-  ExperimentRunStatus,
   Prisma,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,15 +40,6 @@ const createOrgAndElectedOffice = async (
   })
   return { org, electedOffice }
 }
-
-const createExperimentRun = async (organizationSlug: string) =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
 
 const createBriefing = async (params: {
   electedOfficeId: string
@@ -121,10 +111,9 @@ describe('BriefingContextService', () => {
         },
       })
       const { electedOffice } = await createOrgAndElectedOffice(other.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
@@ -145,10 +134,9 @@ describe('BriefingContextService', () => {
   describe('kind/resource validation', () => {
     it('throws BadRequestException when annotation.kind is note', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
@@ -165,10 +153,9 @@ describe('BriefingContextService', () => {
 
     it('throws BadRequestException when annotation.kind is bug_report', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
@@ -187,10 +174,9 @@ describe('BriefingContextService', () => {
     // check stands between this annotation and a fully loaded context.
     it('throws BadRequestException when resourceType is not briefing', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
@@ -210,10 +196,9 @@ describe('BriefingContextService', () => {
 
     it('throws NotFoundException when annotation.chatConversationId is null', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'bucket-a',
         artifactKey: 'key-a',
       })
@@ -257,10 +242,9 @@ describe('BriefingContextService', () => {
       const { electedOffice: otherOffice } = await createOrgAndElectedOffice(
         other.id,
       )
-      const otherRun = await createExperimentRun(otherOffice.organizationSlug)
       const otherBriefing = await createBriefing({
         electedOfficeId: otherOffice.id,
-        experimentRunId: otherRun.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: 'leaked.md',
       })
@@ -286,10 +270,9 @@ describe('BriefingContextService', () => {
     'rejects a stored artifact that is %s even with S3 pointers',
     async (_, artifact) => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
         artifact: null,
@@ -375,10 +358,9 @@ describe('BriefingContextService', () => {
   describe('happy path', () => {
     it('serializes the stored artifact without reading legacy pointers', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
       })
@@ -410,10 +392,9 @@ describe('BriefingContextService', () => {
   describe('loadContextByConversation', () => {
     const seedOwnedChat = async (userId: number) => {
       const { electedOffice } = await createOrgAndElectedOffice(userId)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
       })
@@ -479,10 +460,9 @@ describe('BriefingContextService', () => {
   describe('user + office extension', () => {
     it('returns user firstName + lastName for the authenticated user', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
       })
@@ -506,10 +486,9 @@ describe('BriefingContextService', () => {
         service.user.id,
         { customPositionName: 'City Council Member' },
       )
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
       })
@@ -529,10 +508,9 @@ describe('BriefingContextService', () => {
 
     it('returns office with null title when no customPositionName is set', async () => {
       const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
-      const run = await createExperimentRun(electedOffice.organizationSlug)
       const briefing = await createBriefing({
         electedOfficeId: electedOffice.id,
-        experimentRunId: run.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: BRIEFINGS_BUCKET,
         artifactKey: HAPPY_PATH_KEY,
       })

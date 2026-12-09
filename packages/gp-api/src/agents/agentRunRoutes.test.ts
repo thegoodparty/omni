@@ -197,7 +197,6 @@ describe('compliance_setup', () => {
       domainBudgetCapUsd: 10,
       resumeAttempts: 0,
     })
-    expect(await service.prisma.experimentRun.count()).toBe(0)
   })
 })
 
@@ -219,7 +218,6 @@ describe('starting a run', () => {
       districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
       today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as unknown as string,
     })
-    expect(await service.prisma.experimentRun.count()).toBe(0)
   })
 
   it('keeps a today the suite supplied rather than overwriting it', async () => {

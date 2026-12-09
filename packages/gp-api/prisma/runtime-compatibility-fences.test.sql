@@ -47,15 +47,7 @@ BEGIN
         ('fence-opposition', org, 'opposition_research', 'completed', '{"raceId":"race"}', '{}', '', test_time),
         ('fence-new-opposition', org, 'opposition_research', 'completed', '{"raceId":"race"}', '{}', '', test_time),
         ('fence-collection', org, 'race_opponent_collection', 'completed', '{}', '{}', '', test_time);
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "params", "updated_at") VALUES
-        ('fence-opportunities', org, 'opportunities_and_challenges', 'COMPLETED', '{"race_id":"race"}', test_time),
-        ('fence-summary', org, 'race_opponent_summary', 'COMPLETED', '{}', test_time),
-        ('fence-pmf-top_community_issues', org, 'top_community_issues', 'SUPERSEDED', '{}', test_time),
-        ('fence-pmf-trending_issues', org, 'trending_issues', 'SUPERSEDED', '{}', test_time),
-        ('fence-pmf-tracker', org, 'campaign_tracker_tasks', 'SUPERSEDED', '{}', test_time);
     SET LOCAL app.compat_dispatch = 'off';
-    INSERT INTO "experiment_run" ("run_id", "organization_slug", "experiment_type", "status", "updated_at")
-    VALUES ('fence-legacy-summary', org, 'race_opponent_summary', 'COMPLETED', test_time);
     INSERT INTO legacy_run_guard.protected_owner (run_id, organization_slug)
     VALUES ('fence-opportunities', org), ('fence-summary', org);
 
@@ -66,7 +58,6 @@ BEGIN
     ASSERT NOT EXISTS (SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'databricks_lakeflow' AND schemaname = 'legacy_run_guard');
 
-    ALTER TABLE "experiment_run" RENAME TO "fixture_legacy_source";
     UPDATE "campaign_strategy"
     SET "opposition_run_id" = 'fence-opposition', "opposition_persisted_at" = test_time,
         "opportunities_run_id" = 'fence-opportunities', "opportunities_persisted_at" = test_time

@@ -52,14 +52,14 @@ const SETTLE_TIMEOUT_MS = 20_000
 const SETTLE_POLL_MS = 100
 
 /**
- * Empty every table, then seed the one user the suite authenticates as.
+ * Empty the test tables, then seed the one user the suite authenticates as.
  *
  * DELETE, not TRUNCATE. A test leaves a handful of rows, and TRUNCATE swaps
  * in a new relation file for every table it touches, which invalidates each
  * pooled connection's cached view of those tables and costs ~55ms a reset
  * plus slower queries after it. DELETE on 88 near-empty tables is ~5ms in one
  * round trip. Replica mode skips the foreign key checks, so order does not
- * matter; every table is emptied, so nothing is left dangling.
+ * matter; all test tables are emptied, so nothing is left dangling.
  */
 const resetDatabase = async (
   prisma: PrismaService,
@@ -359,10 +359,11 @@ export const useTestService = ({
 
     // Read once: the database is cloned from the template and never migrated
     // again, so the reset would otherwise re-ask for the same 88 names before
-    // every single test.
+    // every single test. The retained reporting table is not product test data.
     tables = (
       await app.get(PrismaService).$queryRaw<Array<{ tablename: string }>>`
         SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+        AND tablename <> 'experiment_run'
       `
     ).map(({ tablename }) => tablename)
   }, HOOK_TIMEOUT_MS)

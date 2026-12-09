@@ -2,7 +2,7 @@ import { AgentsService } from '@/agents/agents.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { firstOrThrow } from '@/shared/test-utils/arrays.util'
 import { HttpStatus } from '@nestjs/common'
-import { AgentRunStatus, ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus } from '../../generated/prisma'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { addDays, getDay, parseISO, subDays } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -35,31 +35,21 @@ const seedScheduleRow = async (
     where: { organizationSlug },
     select: { id: true },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey: 'schedule-key.json',
-      ...(options?.createdAt ? { createdAt: options.createdAt } : {}),
-    },
-  })
+  const sourceRunCreatedAt = options?.createdAt ?? new Date()
   await service.prisma.meetingSchedule.upsert({
     where: { electedOfficeId: office.id },
     create: {
       electedOfficeId: office.id,
       artifact,
-      sourceRunId: run.runId,
-      sourceRunCreatedAt: run.createdAt,
+      sourceRunId: 'historical-schedule',
+      sourceRunCreatedAt,
     },
     update: {
       artifact,
-      sourceRunId: run.runId,
-      sourceRunCreatedAt: run.createdAt,
+      sourceRunId: 'historical-schedule',
+      sourceRunCreatedAt,
     },
   })
-  return run
 }
 
 const seedScheduleRun = async (
@@ -95,8 +85,8 @@ const mockS3 = (responses: Record<string, string | undefined>) => {
 }
 
 // Seed everything a briefing dispatch needs to resolve: org + position +
-// elected office + a COMPLETED meeting_schedule artifact in S3 whose RRULE
-// the caller controls (to land a meeting inside or outside the 3-day gate).
+// elected office + a saved schedule whose RRULE the caller controls (to land
+// a meeting inside or outside the 3-day gate).
 const seedBriefingTarget = async (orgSlug: string, rrule: string) => {
   await service.prisma.organization.create({
     data: { slug: orgSlug, ownerId: service.user.id, positionId: 'br-pos-g' },
@@ -124,15 +114,6 @@ const seedBriefingTarget = async (orgSlug: string, rrule: string) => {
     isServeIcp: true,
   })
   const artifactKey = `schedule-${orgSlug}.json`
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey,
-    },
-  })
   const scheduleArtifact = {
     status: 'found',
     rrule,
@@ -150,8 +131,8 @@ const seedBriefingTarget = async (orgSlug: string, rrule: string) => {
     data: {
       electedOfficeId: eo.id,
       artifact: scheduleArtifact,
-      sourceRunId: run.runId,
-      sourceRunCreatedAt: run.createdAt,
+      sourceRunId: 'historical-schedule',
+      sourceRunCreatedAt: new Date(),
     },
   })
   mockS3({ [artifactKey]: JSON.stringify(scheduleArtifact) })
@@ -793,20 +774,13 @@ const seedBriefing = async (
     artifact?: PrismaJson.MeetingBriefingArtifact
   },
 ) => {
-  const briefingRun = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   return service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eoId,
       meetingDate: new Date(options.meetingDate + 'T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: briefingRun.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: options.artifactBucket,
       artifactKey: options.artifactKey,
       ...(options.artifact ? { artifact: options.artifact } : {}),

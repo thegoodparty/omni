@@ -19,5 +19,5 @@ replication. `AgentRun` owns new work; the archive does not own execution.
 
 Keep the historical artifact objects: staff and product rows still point to
 S3. New agenda packets use the separate run-input store. See the
-[Prisma notes](../../prisma/AGENTS.md#legacy-run-preservation) for preservation
-and the separate source-table retirement gates.
+[Prisma notes](../../prisma/AGENTS.md#legacy-run-preservation) for the
+staff archive and reporting history boundaries.

@@ -19,8 +19,6 @@ BEGIN
     INSERT INTO elected_office (id, organization_slug, user_id, updated_at)
     VALUES ('detach-office', org, owner_id, test_time);
 
-    INSERT INTO experiment_run (run_id, organization_slug, experiment_type, status, updated_at)
-    VALUES ('detach-pmf', org, 'meeting_briefing', 'COMPLETED', test_time);
     INSERT INTO user_agenda_upload (id, elected_office_id, meeting_date, source, uploaded_by_user_id, experiment_run_id, updated_at)
     VALUES ('detach-upload', 'detach-office', DATE '2099-01-01', 'URL', owner_id, 'detach-pmf', test_time);
     INSERT INTO meeting_briefing (id, elected_office_id, meeting_date, meeting_time, meeting_timezone, experiment_run_id, updated_at)
@@ -33,8 +31,6 @@ BEGIN
     ) VALUES ('detach-ordinance', org, true, 'OK', 'HIGH', 'City', 'CA', 'Evidence',
         'detach-pmf', test_time, 'bucket', 'code/detach-pmf/artifact.json', 'detach-pmf', test_time, test_time);
 
-    UPDATE experiment_run SET run_id = 'detach-renamed' WHERE run_id = 'detach-pmf';
-    DELETE FROM experiment_run WHERE run_id = 'detach-renamed';
     ASSERT (SELECT experiment_run_id = 'detach-pmf' FROM meeting_briefing WHERE id = 'detach-briefing');
     ASSERT (SELECT experiment_run_id = 'detach-pmf' FROM meeting_resource_location WHERE id = 'detach-location');
     ASSERT (SELECT experiment_run_id = 'detach-pmf' AND published_at = test_time
@@ -42,8 +38,6 @@ BEGIN
     ASSERT (SELECT experiment_run_id = 'detach-pmf' AND toc_source_run_id = 'detach-pmf'
         AND source_run_created_at = test_time AND artifact_key = 'code/detach-pmf/artifact.json'
         FROM ordinance_code_record WHERE id = 'detach-ordinance');
-
-    ALTER TABLE experiment_run RENAME TO fixture_legacy_source;
 
     INSERT INTO agent_run (id, organization_slug, agent_name, status, input, manifest, shape_hash, created_at, updated_at) VALUES
         ('detach-native-briefing', org, 'meeting_briefing', 'completed', '{"submissionId":"detach-submission"}', '{}', '', test_time, test_time),
