@@ -4,9 +4,10 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 
 ## AWS provider
 
-The gp-api stacks use Pulumi AWS Classic v7. Dev and prod run
-`pulumi up --refresh --run-program` so the deployed provider refreshes the
-existing stack with the v7 schema before applying changes. Infrastructure
+The gp-api stacks use Pulumi AWS Classic v7. All deploys run
+`pulumi up --refresh --run-program` to reconcile saved state with the v7
+schema before applying changes. PR deployments still skip the planning pass,
+but they refresh before updating existing SQS queues. Infrastructure
 previews refresh dev to surface migration differences without applying them.
 CI previews prod against its saved state: the PR role cannot refresh several
 prod resources. The trusted prod deploy still refreshes before applying.
