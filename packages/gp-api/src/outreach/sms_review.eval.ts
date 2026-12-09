@@ -1,4 +1,9 @@
-import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
+import type { SmsReviewFinding } from '@goodparty_org/contracts'
+import {
+  defineExpectedResultEvalSuite,
+  type ExpectedResultRunContext,
+} from '@goodparty_org/judge'
+import { expect } from 'vitest'
 import { LlmService } from '@/llm/services/llm.service'
 import { campaignFactory } from '@/shared/test-utils/factories'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
@@ -7,7 +12,6 @@ import {
   AI_BLOCKING_RULES,
   SMS_REVIEW_CASES,
   type SmsReviewCaseInput,
-  type SmsReviewJudgment,
 } from './sms_review.cases'
 
 // The model half of the automated SMS review: the prompt, schema and settings
@@ -29,7 +33,10 @@ import {
 // with `npm run eval -w packages/gp-api -- sms_review`.
 
 export default defineExpectedResultEvalSuite('sms_review', {
-  run: async ({ script, state, committeeName }: SmsReviewCaseInput, ctx) => {
+  run: async (
+    { script, state, committeeName }: SmsReviewCaseInput,
+    ctx: ExpectedResultRunContext,
+  ) => {
     const service = Object.assign(
       new OutreachSmsReviewService(new LlmService(createMockLogger())),
       { logger: createMockLogger() },
@@ -54,14 +61,14 @@ export default defineExpectedResultEvalSuite('sms_review', {
     )
     return findings
   },
-  judge: async (findings): Promise<SmsReviewJudgment> => {
-    const verdictFor = (rule: (typeof AI_BLOCKING_RULES)[number]) =>
-      findings.find((finding) => finding.rule === rule)?.verdict ?? 'unsure'
-    return {
-      jurisdiction_disclaimer: verdictFor('jurisdiction_disclaimer'),
-      prohibited_content_context: verdictFor('prohibited_content_context'),
-      voice_and_voting_claims: verdictFor('voice_and_voting_claims'),
-    }
-  },
-  cases: SMS_REVIEW_CASES,
+  cases: SMS_REVIEW_CASES.map(({ id, input, expected }) => ({
+    id,
+    input,
+    check: ({ output }: { output: SmsReviewFinding[] }) => {
+      for (const rule of AI_BLOCKING_RULES) {
+        const verdict = output.find((finding) => finding.rule === rule)?.verdict
+        expect(verdict ?? 'unsure', rule).toBe(expected[rule])
+      }
+    },
+  })),
 })

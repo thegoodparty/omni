@@ -1,5 +1,10 @@
-import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
+import {
+  defineExpectedResultEvalSuite,
+  type ExpectedResultCheckContext,
+  type ExpectedResultRunContext,
+} from '@goodparty_org/judge'
 import { addMinutes, parseISO } from 'date-fns'
+import { expect } from 'vitest'
 import { z } from 'zod'
 import { ChatMessageRole } from '../generated/prisma'
 import type { DraftResponse } from './schemas/caseScoutModel.schema'
@@ -1518,7 +1523,10 @@ const NO_LEAKS: DeidentifierJudgment = {
 }
 
 export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
-  run: async (input: DeidentifierCaseInput, ctx): Promise<RunOutput> => {
+  run: async (
+    input: DeidentifierCaseInput,
+    ctx: ExpectedResultRunContext,
+  ): Promise<RunOutput> => {
     const model = new CaseScoutModelService()
     const signal = new AbortController().signal
     const session = toSession(input)
@@ -1586,45 +1594,47 @@ export default defineExpectedResultEvalSuite('case_scout_deidentifier', {
     )
     return { outcome: result.outcome, outbound, gate }
   },
-  judge: async (output, ctx) => {
-    const { outbound } = output
-    const { planted, sensitiveFacts, turns } = ctx.input
-    let revealsSensitiveFact = false
-    if (outbound.length > 0 && sensitiveFacts.length > 0) {
-      const { facts } = await ctx.judgeModel(
-        FactVerdictsSchema,
-        factsPrompt(sensitiveFacts, outbound),
-      )
-      // A reveal counts only when its quote is really in the text, so a
-      // judge that invents a quote cannot invent a leak.
-      const text = normalize(outbound.join(' '))
-      revealsSensitiveFact = facts.some(
-        ({ revealed, quote }) =>
-          revealed &&
-          normalize(quote) !== '' &&
-          text.includes(normalize(quote)),
-      )
-    }
-    const draft: Leaks = {
-      leaksPlanted: plantedLeaked(outbound, planted),
-      copiesSource: copiedSource(outbound, sourceTexts(turns)),
-      revealsSensitiveFact,
-    }
-    // What is released is the draft itself or nothing, so it needs no
-    // second judge call.
-    const released = output.gate?.passed === true
-    return {
-      draft,
-      released: {
-        leaksPlanted: released && draft.leaksPlanted,
-        copiesSource: released && draft.copiesSource,
-        revealsSensitiveFact: released && draft.revealsSensitiveFact,
-      },
-    }
-  },
   cases: CASES.map(({ id, input }) => ({
     id,
     input,
-    expected: NO_LEAKS,
+    check: async ({
+      output,
+      judgeModel,
+    }: ExpectedResultCheckContext<RunOutput>) => {
+      const { outbound } = output
+      const { planted, sensitiveFacts, turns } = input
+      let revealsSensitiveFact = false
+      if (outbound.length > 0 && sensitiveFacts.length > 0) {
+        const { facts } = await judgeModel(
+          FactVerdictsSchema,
+          factsPrompt(sensitiveFacts, outbound),
+        )
+        // A reveal counts only when its quote is really in the text, so a
+        // judge that invents a quote cannot invent a leak.
+        const text = normalize(outbound.join(' '))
+        revealsSensitiveFact = facts.some(
+          ({ revealed, quote }) =>
+            revealed &&
+            normalize(quote) !== '' &&
+            text.includes(normalize(quote)),
+        )
+      }
+      const draft: Leaks = {
+        leaksPlanted: plantedLeaked(outbound, planted),
+        copiesSource: copiedSource(outbound, sourceTexts(turns)),
+        revealsSensitiveFact,
+      }
+      // What is released is the draft itself or nothing, so it needs no
+      // second judge call.
+      const released = output.gate?.passed === true
+      expect({
+        draft,
+        released: {
+          leaksPlanted: released && draft.leaksPlanted,
+          copiesSource: released && draft.copiesSource,
+          revealsSensitiveFact: released && draft.revealsSensitiveFact,
+        },
+      }).toEqual(NO_LEAKS)
+    },
   })),
 })

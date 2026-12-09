@@ -3,14 +3,16 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
 import { annotateWith } from './annotation'
 import {
-  ATTEMPTS_PER_CASE,
   defineExpectedResultEvalSuite,
   registerSuite,
   vitestGlobals,
-  type ExpectedResultEvalSuite,
+  type ExpectedResultEvalCase,
   type VitestGlobals,
 } from './expectedResult'
-import { createJudgeModel, type JudgeGenerateObjectFn } from './judgeModel'
+import { createJudgeModel } from './judgeModel'
+import { judgeStatement } from './judgeStatement'
+
+vi.mock('./judgeStatement', () => ({ judgeStatement: vi.fn() }))
 
 // Fake `describe`/`it`: they collect what the helper registers instead of
 // running anything, so a test drives one case's callback itself.
@@ -18,341 +20,232 @@ const fakeVitest = () => {
   const tests: { id: string; run: (context: TestContext) => Promise<void> }[] =
     []
   const suites: string[] = []
-  const it = {
-    concurrent: (id: string, run: (context: TestContext) => Promise<void>) => {
-      tests.push({ id, run })
-    },
-  } as unknown as VitestGlobals['it']
+  const it = ((id: string, run: (context: TestContext) => Promise<void>) => {
+    tests.push({ id, run })
+  }) as unknown as VitestGlobals['it']
   const describeFn = ((name: string, body: () => void) => {
     suites.push(name)
     body()
   }) as unknown as VitestGlobals['describe']
-  return { globals: { describe: describeFn, it }, tests, suites }
-}
-
-// A test's `annotate` and `expect`, recording rather than throwing, so a
-// failure is readable as "which attempt disagreed".
-const recordingContext = () => {
   const annotations: { message: string; type: string }[] = []
-  const failures: string[] = []
   const context = {
     annotate: async (message: string, type: string) => {
       annotations.push({ message, type })
       return { message, type }
     },
-    expect: ((actual: unknown, message?: string) => ({
-      toEqual: (expected: unknown) => {
-        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-          failures.push(`${message}: ${JSON.stringify(actual)}`)
-        }
-      },
-    })) as unknown as TestContext['expect'],
   } as TestContext
-  return { context, annotations, failures }
+  return {
+    globals: { describe: describeFn, it },
+    tests,
+    suites,
+    context,
+    annotations,
+  }
 }
 
-const modelAnswering =
-  (answer: unknown): JudgeGenerateObjectFn =>
-  async () => ({ object: answer, usage: { inputTokens: 1, outputTokens: 1 } })
-
-const judgeModelWith = (generateObjectFn: JudgeGenerateObjectFn) =>
-  createJudgeModel({
-    env: { JUDGE_MODEL: 'anthropic/claude-sonnet-5-5' },
-    resolveModel: () => 'judge-model',
-    generateObjectFn,
-  })
+const noModel = createJudgeModel({ env: {} })
+const judge = vi.mocked(judgeStatement)
 
 describe('defineExpectedResultEvalSuite', () => {
   it('refuses a suite with no name, no cases, or a duplicate id', () => {
     const run = async () => 'out'
-    const judge = async () => ({ passed: true })
+    const theCase = { id: 'a', input: {}, check: () => undefined }
     expect(() =>
-      defineExpectedResultEvalSuite('', {
-        run,
-        judge,
-        cases: [{ id: 'a', input: {}, expected: { passed: true } }],
-      }),
+      defineExpectedResultEvalSuite('', { run, cases: [theCase] }),
     ).toThrow(/needs a name/)
     expect(() =>
-      defineExpectedResultEvalSuite('empty', { run, judge, cases: [] }),
+      defineExpectedResultEvalSuite('empty', { run, cases: [] }),
     ).toThrow(/has no cases/)
     expect(() =>
       defineExpectedResultEvalSuite('dupes', {
         run,
-        judge,
-        cases: [
-          { id: 'a', input: {}, expected: { passed: true } },
-          { id: 'a', input: {}, expected: { passed: true } },
-        ],
+        cases: [theCase, theCase],
       }),
     ).toThrow(/two cases with id 'a'/)
   })
 
-  it('returns the suite and registers nothing outside Vitest', () => {
+  it('returns the case and infers its input and its check output from run', () => {
     expect(vitestGlobals()).toBeUndefined()
-    const suite = defineExpectedResultEvalSuite('outside-vitest', {
-      run: async () => 'out',
-      judge: async () => ({ passed: true }),
-      cases: [{ id: 'a', input: {}, expected: { passed: true } }],
-    })
-    expect(suite.name).toBe('outside-vitest')
-    expect(suite.isExpectedResultEvalSuite).toBe(true)
-  })
-
-  it('infers Input from run and Judgment from judge, so a mismatched case fails to compile', () => {
-    type Input = { draft: string }
-    type Judgment = { passed: boolean; reason: string }
-    const build = (
-      cases: { id: string; input: Input; expected: Judgment }[],
-    ): ExpectedResultEvalSuite<Input, string, Judgment> =>
-      defineExpectedResultEvalSuite('inferred', {
-        run: async (input: Input) => input.draft,
-        judge: async (output: string) => ({
-          passed: output.length > 0,
-          reason: output,
-        }),
+    type Input = { date: string }
+    type Output = { briefingDate: string }
+    const build = (cases: ExpectedResultEvalCase<Input, Output>[]) =>
+      defineExpectedResultEvalSuite('briefing', {
+        run: async (input: Input) => ({ briefingDate: input.date }),
         cases,
       })
     const suite = build([
       {
-        id: 'a',
-        input: { draft: 'x' },
-        expected: { passed: true, reason: 'x' },
+        id: 'date',
+        input: { date: '2026-12-08' },
+        check: ({ output }) => {
+          expectTypeOf(output).toEqualTypeOf<Output>()
+        },
       },
     ])
+    expect(suite.isExpectedResultEvalSuite).toBe(true)
     expectTypeOf(suite.cases[0]!.input).toEqualTypeOf<Input>()
-    expectTypeOf(suite.cases[0]!.expected).toEqualTypeOf<Judgment>()
-    // The two calls below are the type-level assertion: `tsc` fails on this
-    // file if either `@ts-expect-error` stops being an error.
     build([
       {
-        id: 'b',
+        id: 'wrong-input',
         // @ts-expect-error -- a case's input is the run's own input type
-        input: { notADraft: 1 },
-        expected: { passed: true, reason: 'x' },
-      },
-    ])
-    build([
-      {
-        id: 'c',
-        input: { draft: 'x' },
-        // @ts-expect-error -- a case's expected is the judge's return type
-        expected: { passed: 'yes' },
+        input: { notADate: 1 },
+        check: () => undefined,
       },
     ])
   })
 })
 
 describe('registerSuite', () => {
-  it('registers one concurrent test per case under the suite name', () => {
-    const { globals, tests, suites } = fakeVitest()
+  it('registers one test per case and starts three attempts in parallel without a model for exact checks', async () => {
+    const { globals, tests, suites, context } = fakeVitest()
+    const release = Promise.withResolvers<void>()
+    const run = vi.fn(async (input: string) => {
+      await release.promise
+      return { briefingDate: input }
+    })
+    const check = vi.fn(({ output }: { output: { briefingDate: string } }) => {
+      expect(output.briefingDate).toBe('2026-12-08')
+    })
+    judge.mockReset()
     registerSuite(
-      {
-        name: 'gate',
-        isExpectedResultEvalSuite: true,
-        run: async () => 'out',
-        judge: async () => ({ passed: true }),
-        cases: [
-          { id: 'clean', input: {}, expected: { passed: true } },
-          { id: 'leak', input: {}, expected: { passed: false } },
-        ],
-      },
-      globals,
-      judgeModelWith(modelAnswering('clean')),
-    )
-    expect(suites).toEqual(['gate'])
-    expect(tests.map(({ id }) => id)).toEqual(['clean', 'leak'])
-  })
-
-  it('runs every attempt and passes when each one reproduces the expected', async () => {
-    const { globals, tests } = fakeVitest()
-    const run = vi.fn(async () => 'out')
-    registerSuite(
-      {
-        name: 'gate',
-        isExpectedResultEvalSuite: true,
+      defineExpectedResultEvalSuite('briefing', {
         run,
-        judge: async () => ({ passed: true }),
-        cases: [{ id: 'clean', input: {}, expected: { passed: true } }],
-      },
+        cases: [{ id: 'date', input: '2026-12-08', check }],
+      }),
       globals,
-      judgeModelWith(modelAnswering('clean')),
+      noModel,
     )
-    const { context, failures } = recordingContext()
-    await tests[0]!.run(context)
-    expect(run).toHaveBeenCalledTimes(ATTEMPTS_PER_CASE)
-    expect(failures).toEqual([])
+
+    expect(suites).toEqual(['briefing'])
+    expect(tests.map(({ id }) => id)).toEqual(['date'])
+    const execution = tests[0]!.run(context)
+    try {
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3), {
+        timeout: 500,
+      })
+    } finally {
+      release.resolve()
+      await execution
+    }
+    expect(check).toHaveBeenCalledTimes(3)
+    expect(judge).not.toHaveBeenCalled()
   })
 
-  it('fails the case when any attempt disagrees, naming the attempt', async () => {
-    const { globals, tests } = fakeVitest()
+  it('binds expectResult to each output and fails the case when one statement is false', async () => {
+    const { globals, tests, context } = fakeVitest()
+    const statement = 'references a concrete budget figure'
+    judge.mockReset().mockImplementation(async (_statement, { on }) => {
+      const holds = !on.includes('discussion only')
+      return {
+        holds,
+        reason: holds ? 'It names the fee.' : 'The fee is missing.',
+      }
+    })
     let attempt = 0
     registerSuite(
-      {
-        name: 'gate',
-        isExpectedResultEvalSuite: true,
-        run: async () => 'out',
-        judge: async () => ({ passed: ++attempt !== 2 }),
-        cases: [{ id: 'clean', input: {}, expected: { passed: true } }],
-      },
+      defineExpectedResultEvalSuite('briefing', {
+        run: async () => ({
+          summary: ++attempt === 2 ? 'discussion only' : 'fee: $125',
+        }),
+        cases: [
+          {
+            id: 'fee',
+            input: null,
+            check: ({ expectResult }) => {
+              expectResult(statement)
+            },
+          },
+        ],
+      }),
       globals,
-      judgeModelWith(modelAnswering('clean')),
+      noModel,
     )
-    const { context, failures, annotations } = recordingContext()
-    await tests[0]!.run(context)
-    expect(failures).toEqual(['attempt 2: {"passed":false}'])
-    expect(annotations.some(({ type }) => type === 'expected-vs-actual')).toBe(
-      true,
+
+    await expect(tests[0]!.run(context)).rejects.toThrow(
+      'attempt 2: references a concrete budget figure\nThe fee is missing.',
     )
+    expect(judge).toHaveBeenCalledTimes(3)
+    expect(judge).toHaveBeenCalledWith(statement, {
+      on: JSON.stringify({ summary: 'discussion only' }, null, 2),
+    })
   })
 
-  it('records every step of an attempt: run step, attempt, output, prompt, answer, judgment', async () => {
-    const { globals, tests } = fakeVitest()
+  it('fails the case when an exact check fails on just one attempt', async () => {
+    const { globals, tests, context } = fakeVitest()
+    let attempt = 0
+    const check = vi.fn(({ output }: { output: string }) => {
+      expect(output, 'briefing status').toBe('ready')
+    })
     registerSuite(
-      {
-        name: 'gate',
-        isExpectedResultEvalSuite: true,
+      defineExpectedResultEvalSuite('briefing', {
+        run: async () => (++attempt === 2 ? 'waiting' : 'ready'),
+        cases: [{ id: 'status', input: null, check }],
+      }),
+      globals,
+      noModel,
+    )
+
+    await expect(tests[0]!.run(context)).rejects.toMatchObject({
+      errors: [
+        {
+          message: expect.stringContaining('attempt 2: briefing status'),
+          cause: { actual: 'waiting', expected: 'ready' },
+        },
+      ],
+    })
+    expect(check).toHaveBeenCalledTimes(3)
+  })
+
+  it('records the run and structured judge evidence', async () => {
+    const { globals, tests, context, annotations } = fakeVitest()
+    registerSuite(
+      defineExpectedResultEvalSuite('gate', {
         run: async (input: string, ctx) => {
           await ctx.annotate(`step for ${input}`, 'step')
           return `ran ${input}`
         },
-        judge: async (output, ctx) => ({
-          passed:
-            (
-              await ctx.judgeModel(
+        cases: [
+          {
+            id: 'clean',
+            input: 'draft',
+            check: async ({ output, judgeModel }) => {
+              const { answer } = await judgeModel(
                 z.object({ answer: z.string() }),
                 `Is this clean? ${output}`,
               )
-            ).answer === 'clean',
+              expect(answer).toBe('clean')
+            },
+          },
+        ],
+      }),
+      globals,
+      createJudgeModel({
+        env: { JUDGE_MODEL: 'anthropic/test' },
+        resolveModel: () => 'judge-model',
+        generateObjectFn: async () => ({
+          object: { answer: 'clean' },
+          usage: {},
         }),
-        cases: [{ id: 'clean', input: 'draft', expected: { passed: true } }],
-      },
-      globals,
-      judgeModelWith(modelAnswering({ answer: 'clean' })),
+      }),
     )
-    const { context, annotations, failures } = recordingContext()
     await tests[0]!.run(context)
-    expect(failures).toEqual([])
-    const types = new Set(annotations.map(({ type }) => type))
-    for (const type of [
-      'step',
-      'attempt',
-      'run-output',
-      'judge-prompt',
-      'judge-answer',
-      'judgment',
-    ]) {
-      expect(types).toContain(type)
-    }
-    expect(annotations.filter(({ type }) => type === 'attempt')).toHaveLength(
-      ATTEMPTS_PER_CASE,
+    expect(annotations.filter(({ type }) => type === 'attempt')).toHaveLength(3)
+    expect(annotations.map(({ message }) => message)).toEqual(
+      expect.arrayContaining(
+        [1, 2, 3].flatMap((attempt) => [
+          `attempt ${attempt}: step for draft`,
+          `attempt ${attempt}: run output: ran draft`,
+          `attempt ${attempt}: judge prompt: Is this clean? ran draft`,
+          `attempt ${attempt}: judge answer: {\n  "answer": "clean"\n}`,
+        ]),
+      ),
     )
-  })
-
-  it('truncates a long run output in the record', async () => {
-    const { globals, tests } = fakeVitest()
-    registerSuite(
-      {
-        name: 'long',
-        isExpectedResultEvalSuite: true,
-        run: async () => 'a long answer. '.repeat(1_000),
-        judge: async () => ({ passed: true }),
-        cases: [{ id: 'long', input: {}, expected: { passed: true } }],
-      },
-      globals,
-      judgeModelWith(modelAnswering('clean')),
-    )
-    const { context, annotations } = recordingContext()
-    await tests[0]!.run(context)
-    const output = annotations.find(({ type }) => type === 'run-output')!
-    expect(output.message.length).toBeLessThan(5_000)
-    expect(output.message).toContain('more characters')
-  })
-
-  it('runs a suite that never calls judgeModel with no JUDGE_MODEL set', async () => {
-    const { globals, tests } = fakeVitest()
-    registerSuite(
-      {
-        name: 'deterministic',
-        isExpectedResultEvalSuite: true,
-        run: async () => 'out',
-        judge: async () => ({ passed: true }),
-        cases: [{ id: 'clean', input: {}, expected: { passed: true } }],
-      },
-      globals,
-      createJudgeModel({ env: {} }),
-    )
-    const { context, failures } = recordingContext()
-    await tests[0]!.run(context)
-    expect(failures).toEqual([])
-  })
-
-  it('fails the test with a sentence naming JUDGE_MODEL when it is unset', async () => {
-    const { globals, tests } = fakeVitest()
-    registerSuite(
-      {
-        name: 'needs-model',
-        isExpectedResultEvalSuite: true,
-        run: async () => 'out',
-        judge: async (_output, ctx) => {
-          await ctx.judgeModel(z.object({}), 'prompt')
-          return { passed: true }
-        },
-        cases: [{ id: 'clean', input: {}, expected: { passed: true } }],
-      },
-      globals,
-      createJudgeModel({ env: {} }),
-    )
-    const { context } = recordingContext()
-    await expect(tests[0]!.run(context)).rejects.toThrow(/JUDGE_MODEL is not/)
   })
 })
 
-describe('annotateWith', () => {
-  it('writes the message a case hands it, unchanged', async () => {
-    const { context, annotations } = recordingContext()
-    const message = 'case triangulation-distinctive-group-under-thin-context'
-    await annotateWith(context)(message, 'step')
-    expect(annotations[0]!.message).toBe(message)
-  })
-
-  // Every string a whole case records comes back as the case wrote it, at every
-  // depth: the run's own annotate, the prompt a judge model was given, its
-  // answer, and the judgment.
-  it('keeps every annotation a whole case records exactly as it was written', async () => {
-    const prompt = 'Judge with a prompt the case wrote'
-    const answer = 'the model answer, verbatim'
-    const { globals, tests } = fakeVitest()
-    registerSuite(
-      {
-        name: 'verbatim',
-        isExpectedResultEvalSuite: true,
-        run: async (_input, ctx) => {
-          await ctx.annotate('a step the case wrote', 'step')
-          return { body: 'the run output' }
-        },
-        judge: async (_output, ctx) => ({
-          answer: (
-            await ctx.judgeModel(z.object({ answer: z.string() }), prompt)
-          ).answer,
-        }),
-        cases: [{ id: 'verbatim', input: {}, expected: { answer: 'x' } }],
-      },
-      globals,
-      judgeModelWith(modelAnswering({ answer })),
-    )
-    const { context, annotations } = recordingContext()
-    // The case fails on the mismatch, which is what makes it record the
-    // expected-vs-actual annotation too.
-    await tests[0]!.run(context).catch(() => undefined)
-    const messages = annotations.map(({ message }) => message)
-    expect(messages).toContain('a step the case wrote')
-    expect(messages).toContain('run output: {\n  "body": "the run output"\n}')
-    expect(messages).toContain(`judge prompt: ${prompt}`)
-    expect(messages).toContain(`judge answer: {\n  "answer": "${answer}"\n}`)
-    const mismatch = annotations.find(
-      ({ type }) => type === 'expected-vs-actual',
-    )!
-    expect(mismatch.message).toContain(`actual: {\n  "answer": "${answer}"\n}`)
-  })
+it('writes the annotation a case hands it unchanged', async () => {
+  const { context, annotations } = fakeVitest()
+  const message = 'case triangulation-distinctive-group-under-thin-context'
+  await annotateWith(context)(message, 'step')
+  expect(annotations[0]!.message).toBe(message)
 })
