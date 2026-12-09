@@ -21,6 +21,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -100,16 +101,19 @@ if (pending.length) {
 }
 
 const project = path.join(dir, 'project')
+// Frames are built in staging and swapped in only when the run succeeds, so a
+// failed run keeps the last good project/ and remove.json stays right.
+const staging = path.join(dir, 'project.next')
 const before = existsSync(project) ? readdirSync(project) : []
-rmSync(project, { recursive: true, force: true })
-mkdirSync(project, { recursive: true })
+rmSync(staging, { recursive: true, force: true })
+mkdirSync(staging, { recursive: true })
 const PAD = 24
 const GAP = 80
 const boards = {}
 const order = []
 const frame = (name, title, x, y, w, h, body, bare = false, phone = false) => {
   writeFileSync(
-    path.join(project, name),
+    path.join(staging, name),
     `<!doctype html>
 <html lang="en">
 <head>
@@ -311,7 +315,7 @@ for (const o of data.options) {
 }
 
 writeFileSync(
-  path.join(project, 'canvas.json'),
+  path.join(staging, 'canvas.json'),
   JSON.stringify({
     v: 3,
     title: data.title,
@@ -326,6 +330,8 @@ writeFileSync(
 const gone = before
   .filter((f) => f !== 'canvas.json' && !order.includes(f))
   .map((f) => `project/${f}`)
+rmSync(project, { recursive: true, force: true })
+renameSync(staging, project)
 writeFileSync(path.join(dir, 'remove.json'), JSON.stringify(gone))
 console.log(
   `canvas: ${order.length} frames -> ${project}; publish each file as project/<name>`,
