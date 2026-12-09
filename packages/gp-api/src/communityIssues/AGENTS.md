@@ -156,9 +156,7 @@ ones included). Without it the freshness gate would find no completion for those
 orgs and re-dispatch every one of them, and the read path would report `running`
 with `lastCompletedAt: null`, which the webapp banner polls forever. This
 freshness fallback has no evidence when there are no issue rows. Once an
-`AgentRun` exists it wins and the rows stop mattering. The
-fallback measures what the user actually sees, so it is deleted with the
-`experiment_run` drop.
+`AgentRun` exists it wins and the rows stop mattering.
 
 - `trendingIssues.prompt.ts` requires a `fetchPage` for every cited source,
   takes `article_date` only from the page's published date, and limits each

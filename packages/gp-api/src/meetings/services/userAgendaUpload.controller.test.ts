@@ -6,7 +6,6 @@ import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   Prisma,
   UserAgendaSource,
 } from '../../generated/prisma'
@@ -61,15 +60,6 @@ const mockS3 = (opts?: {
 }
 
 const seedScheduleRow = async (orgSlug: string, electedOfficeId: string) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_schedule',
-      status: ExperimentRunStatus.COMPLETED,
-      artifactBucket: 'schedule-bucket',
-      artifactKey: 'schedule.json',
-    },
-  })
   await service.prisma.meetingSchedule.create({
     data: {
       electedOfficeId,
@@ -86,8 +76,8 @@ const seedScheduleRow = async (orgSlug: string, electedOfficeId: string) => {
         human: 'Daily',
         discovered_schedule_location: null,
       },
-      sourceRunId: run.runId,
-      sourceRunCreatedAt: run.createdAt,
+      sourceRunId: `historical-schedule-${orgSlug}`,
+      sourceRunCreatedAt: new Date(),
     },
   })
 }
@@ -623,20 +613,8 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
       'yyyy-MM-dd',
     )
     const meetingDate = parseIsoDateAsUTC(selectedDate)
-    const oldRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
-    const replacement = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
+    const oldRunId = 'historical-briefing'
+    const replacementId = 'replacement-briefing'
     const briefing = hasBriefing
       ? await service.prisma.meetingBriefing.create({
           data: {
@@ -644,7 +622,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
             meetingDate: published ? addDays(meetingDate, 1) : meetingDate,
             meetingTime: '19:00',
             meetingTimezone: 'America/Chicago',
-            experimentRunId: published ? replacement.runId : oldRun.runId,
+            experimentRunId: published ? replacementId : oldRunId,
           },
         })
       : null
@@ -656,7 +634,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
         source: UserAgendaSource.URL,
         sourceUrl: 'https://example.gov/agendas/replacement.pdf',
         uploadedByUserId: service.user.id,
-        experimentRunId: replacement.runId,
+        experimentRunId: replacementId,
         publishedAt: publication?.updatedAt ?? null,
         publishedMeetingDate: publication?.meetingDate ?? null,
         refusalReason,
@@ -665,7 +643,7 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     await service.prisma.userAgendaUploadLegacyBriefingRun.create({
       data: {
         uploadId: upload.id,
-        runId: staleEvidence ? oldRun.runId : replacement.runId,
+        runId: staleEvidence ? oldRunId : replacementId,
         failed: failedEvidence,
       },
     })

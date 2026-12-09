@@ -103,9 +103,8 @@ Manual entry can still start a collection and add names while Campaign Plan
 opposition research is claimed. It does not stamp `oppositionPersistedAt` while
 the plan has that claim, since the dispatcher still needs to bind its run.
 
-The SQL guards that read `experiment_run` are final-drop dependencies. The
-retired outcome snapshot is product data; the runtime reader does not need
-the archive.
+The retired outcome snapshot is product data; runtime readers do not need
+either historical run store.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the

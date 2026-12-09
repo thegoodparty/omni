@@ -3,7 +3,6 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   ChatScope,
-  ExperimentRunStatus,
   User,
 } from '../../../generated/prisma'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -27,17 +26,10 @@ const createBriefingForUser = async (
   const electedOffice = await service.prisma.electedOffice.create({
     data: { organizationSlug: slug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: slug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   const briefing = await service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: electedOffice.id,
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${slug}`,
       artifactBucket: BRIEFING_BUCKET,
       artifactKey: BRIEFING_KEY,
       meetingDate: new Date(`${meetingDate}T00:00:00Z`),

@@ -150,14 +150,14 @@ jobs:
 
       # These fixtures reuse the migrated cdc_guard database and roll back
       # before checking for leaked rows.
-      - name: Check runtime compatibility guards and legacy run preservation
+      - name: Check native run guards and private archive constraints
         working-directory: ${{ env.WORKSPACE }}
         run: |
           export PGPASSWORD=prisma
           psql -h localhost -U prisma -d cdc_guard -X -v ON_ERROR_STOP=1 \
             -f prisma/runtime-compatibility-guards.test.sql \
             -f prisma/runtime-compatibility-fences.test.sql \
-            -f prisma/legacy-run-preservation.test.sql
+            -f prisma/legacy-run-archive.test.sql
           leftover=$(psql -h localhost -U prisma -d cdc_guard -tAc \
             "SELECT count(*) FROM organization WHERE slug LIKE 'runtime-compat-%'")
           if [ "$leftover" != "0" ]; then

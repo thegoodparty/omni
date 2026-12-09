@@ -1,6 +1,5 @@
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   MeetingResourceLocationType,
 } from '../../generated/prisma'
 import { addMinutes, subDays } from 'date-fns'
@@ -77,9 +76,7 @@ const mockResolveServeContext = (
 }
 
 /**
- * Seed an office's schedule: the product row the readers serve from, plus a
- * completed meeting_schedule ExperimentRun whose S3 artifact the PMF
- * completion path ingests.
+ * Seed the office’s product schedule.
  *
  * Defaults: FREQ=DAILY with time 23:59 in America/Chicago — guarantees
  * the schedule projects a meeting inside any reasonable test window so
@@ -1007,15 +1004,6 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
         userId: service.user.id,
       },
     })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-      },
-    })
     const briefingRun = await seedBriefingCompletion(orgSlug)
     const artifact: PrismaJson.MeetingBriefingArtifact = {
       briefing_status: 'awaiting_agenda',
@@ -1124,15 +1112,6 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
         userId: service.user.id,
       },
     })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-      },
-    })
     const briefingRun = await seedBriefingCompletion(orgSlug)
     const artifact: PrismaJson.MeetingBriefingArtifact = {
       briefing_status: 'awaiting_agenda',
@@ -1163,15 +1142,6 @@ describe('MeetingBriefingsService.onBriefingArtifact', () => {
         onboardingCompletedAt: new Date(),
         organizationSlug: orgSlug,
         userId: service.user.id,
-      },
-    })
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
       },
     })
     const briefingRun = await seedBriefingCompletion(orgSlug)
@@ -1546,20 +1516,13 @@ describe('the meetingBriefingsDaily schedule', () => {
     await seedScheduleForOrg(orgSlugA)
     await seedScheduleForOrg(orgSlugB)
 
-    const existingBriefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlugA,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
     await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eoA.id,
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: existingBriefingRun.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
@@ -2047,53 +2010,37 @@ describe('the meetingBriefingsDaily schedule', () => {
         discovered_schedule_location: null,
       })
 
-    // A + C + D have completed schedule runs (so they survive the pre-filter's
+    // A + C + D have schedule rows (so they survive the pre-filter's
     // schedule predicate); B has none (excluded). C additionally has a future
     // briefing (excluded by the coverage predicate). D's schedule resolves to
     // not_found, so it survives the pre-filter but the per-office guard skips.
     const keyA = `sched-a-${suffix}.json`
     const keyC = `sched-c-${suffix}.json`
     const keyD = `sched-d-${suffix}.json`
-    for (const [slug, key, office, status] of [
-      [orgA, keyA, eoA, 'found'],
-      [orgC, keyC, eoC, 'found'],
-      [orgD, keyD, eoD, 'not_found'],
+    for (const [slug, office, status] of [
+      [orgA, eoA, 'found'],
+      [orgC, eoC, 'found'],
+      [orgD, eoD, 'not_found'],
     ] as const) {
-      const run = await service.prisma.experimentRun.create({
-        data: {
-          organizationSlug: slug,
-          experimentType: 'meeting_schedule',
-          status: ExperimentRunStatus.COMPLETED,
-          artifactBucket: 'schedule-bucket',
-          artifactKey: key,
-        },
-      })
       // The product row is what the cron's pre-filter reads, so the run alone
       // would leave all three offices looking scheduleless.
       await service.prisma.meetingSchedule.create({
         data: {
           electedOfficeId: office.id,
           artifact: JSON.parse(scheduleBody(status)),
-          sourceRunId: run.runId,
-          sourceRunCreatedAt: run.createdAt,
+          sourceRunId: `seed-schedule-${slug}`,
+          sourceRunCreatedAt: new Date(),
         },
       })
     }
 
-    const cBriefingRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgC,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
     await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eoC.id,
         meetingDate: new Date('2099-12-31'),
         meetingTime: '19:00',
         meetingTimezone: 'America/Denver',
-        experimentRunId: cBriefingRun.runId,
+        experimentRunId: 'historical-briefing',
         artifactBucket: 'b',
         artifactKey: 'existing.json',
       },
