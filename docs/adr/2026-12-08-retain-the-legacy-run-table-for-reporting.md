@@ -3,7 +3,7 @@ title: Keep the legacy run table for historical reporting
 status: active
 decided_by: [swain]
 date: 2026-12-08
-code: []
+code: ['#4380']
 scope:
   - packages/gp-api/prisma/schema/experimentRun.prisma
   - packages/gp-api/prisma/schema/migrations/20261208210000_retire_experiment_run_hooks/**
