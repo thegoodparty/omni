@@ -1039,7 +1039,7 @@ if (!only) {
   )
   const frame = (item, view) => {
     const shot = item[view]
-    return `<div class="cell"><p class="t">${esc(item.title)}, ${view}</p><div class="frame ${view}" id="${view}-${item.id}"><img src="${shot.file}" width="${shot.w}" height="${shot.h}" alt="${esc(item.title)}, ${view}"></div></div>`
+    return `<div class="cell"><p class="t">${esc(item.title)}, ${view}</p><div class="frame ${view}" id="${view}-${item.id}"><img src="${esc(shot.file.split('/').map(encodeURIComponent).join('/'))}" width="${shot.w}" height="${shot.h}" alt="${esc(item.title)}, ${view}"></div></div>`
   }
   // Steps stay on one row, in flow order; states and affected screens wrap every
   // eight, so thirty states don't make a page 40,000px wide.
