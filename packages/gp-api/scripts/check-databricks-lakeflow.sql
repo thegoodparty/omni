@@ -125,6 +125,8 @@ BEGIN
       ('agent_message', 'cache_write_tokens', 'LLM token count'),
       ('agent_message', 'input_tokens', 'LLM token count'),
       ('agent_message', 'output_tokens', 'LLM token count'),
+      ('outreach_review', 'input_tokens', 'LLM token count'),
+      ('outreach_review', 'output_tokens', 'LLM token count'),
       ('ordinance', 'flow_input_tokens', 'LLM token count'),
       ('ordinance', 'flow_output_tokens', 'LLM token count'),
       ('ordinance', 'loop_input_tokens', 'LLM token count'),
