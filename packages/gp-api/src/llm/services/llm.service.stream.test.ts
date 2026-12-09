@@ -132,6 +132,51 @@ describe('LlmService.streamChatCompletion', () => {
     })
   })
 
+  it('rejects private people tools before calling Fireworks', async () => {
+    const { service, streamTextFn } = buildStreamService()
+
+    await expect(
+      service.streamChatCompletion({
+        messages: [USER_MSG],
+        models: ['fireworks.deepseek-v4p1-flash-1017'],
+        tools: {
+          query_people_data: {
+            description: 'Read synthetic people data',
+            inputSchema: z.object({}),
+            execute: async () => ({}),
+          },
+        },
+      }),
+    ).rejects.toThrow('Private people tools require a Claude model')
+    expect(streamTextFn).not.toHaveBeenCalled()
+  })
+
+  it('passes private people tools to Claude', async () => {
+    const { service, streamTextFn } = buildStreamService()
+    streamTextFn.mockReturnValueOnce(fakeStreamResult())
+
+    const result = await service.streamChatCompletion({
+      messages: [USER_MSG],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
+      tools: {
+        query_people_data: {
+          description: 'Read synthetic people data',
+          inputSchema: z.object({}),
+          execute: async () => ({}),
+        },
+      },
+    })
+
+    expect(await result.finalText).toBe('ok')
+    expect(streamTextFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: expect.objectContaining({
+          query_people_data: expect.any(Object),
+        }),
+      }),
+    )
+  })
+
   // Anthropic caches nothing unless the request asks, and without it every
   // tool step resends the whole prompt at the full input price.
   it('asks Anthropic to cache the prompt and reports the cache split', async () => {
