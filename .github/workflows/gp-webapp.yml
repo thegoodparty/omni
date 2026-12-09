@@ -474,7 +474,7 @@ jobs:
           echo "::error::gp-api deploy succeeded but $API_BASE not serving $EXPECTED_SHA"
           exit 1
 
-      # gp-ai's services (serve-analyze, ddhq-matcher and the autopilot agents)
+      # gp-ai's services (serve-analyze and the autopilot agents)
       # sit behind the same dev stack this suite exercises. If E2E starts while
       # they are still on the previous images, a green run does not mean "this
       # commit works on dev" — which is exactly what the release train gates

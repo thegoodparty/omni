@@ -16,16 +16,11 @@ fails with `CannotPullContainerError`. It is not a rollback budget.
 | --- | --- | --- |
 | `autopilot-agent-` | 400 | ~200 base + ~200 Playwright, ~10 days of main pushes |
 | `serve-analyze-` | 300 | ~18 days |
-| `ddhq-matcher-` | 300 | ~18 days |
-| `pmf-engine-`, `broker-`, `engineer-agent-`, `case-scout-` | 5 | rollback copy for a torn-down service |
+| `pmf-engine-`, `broker-`, `engineer-agent-`, `case-scout-`, `ddhq-matcher-` | 5 | rollback copy for a torn-down service |
 
 `autopilot-agent-` covers both variants with one rule because it is a prefix of
 `autopilot-agent-playwright-`, and ECR rejects duplicate prefixes in one storage
 class.
-
-`ddhq-matcher` has not run since 2026-04, but `gp-ai.yml` still pushes it on
-every main commit and a prod task definition pins the newest, so its depth is the
-same stall budget rather than a measure of use.
 
 ## Descriptions are capped at 255 characters
 

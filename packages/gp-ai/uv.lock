@@ -12,7 +12,6 @@ resolution-markers = [
 members = [
     "gp-ai-projects",
     "gp-autopilot",
-    "gp-ddhq-matcher",
     "gp-shared",
     "gp-v1-pipeline",
 ]
@@ -1336,25 +1335,6 @@ requires-dist = [
     { name = "gp-shared", editable = "shared" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
-]
-
-[[package]]
-name = "gp-ddhq-matcher"
-version = "0.1.0"
-source = { virtual = "hubspot_ddhq_match" }
-dependencies = [
-    { name = "boto3" },
-    { name = "faiss-cpu" },
-    { name = "gp-shared" },
-    { name = "pyarrow" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "boto3", specifier = ">=1.40.50" },
-    { name = "faiss-cpu", specifier = ">=1.12.0" },
-    { name = "gp-shared", editable = "shared" },
-    { name = "pyarrow", specifier = ">=21.0.0" },
 ]
 
 [[package]]

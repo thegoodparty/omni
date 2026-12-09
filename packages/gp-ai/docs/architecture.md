@@ -25,9 +25,8 @@ A **`uv` workspace** for GoodParty's Python AI / data services. Members are most
 
 | Member                | Type                  | What it does                                                                                                                                                     |
 | --------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `braintrust`, `clickup_client`, `databricks_client`, `google_sheets_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
+| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `braintrust`, `clickup_client`, `databricks_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
 | `serve/v1_pipeline/`  | FastAPI / SQS service | Main pipeline service — strict mypy                                                                                                                              |
-| `hubspot_ddhq_match/` | Lambda                | Match HubSpot contacts to DDHQ records                                                                                                                           |
 | `autopilot/`          | Lambda + agent        | Conductor Lambda and the stage-runner agent (plus its Playwright image variant)                                                                                   |
 
 Members are listed under `[tool.uv.workspace] members` in the root `pyproject.toml`.
@@ -87,7 +86,7 @@ Lambda handler (e.g. autopilot/lambda/handler.py)
    │
    ├─ shared.* (clients to AWS, Databricks, Braintrust, LLM providers)
    │
-   ├─ member-specific logic (autopilot/, serve/, hubspot_ddhq_match/, ...)
+   ├─ member-specific logic (autopilot/, serve/, ...)
    │
    ├─ LLM calls (anthropic / openai / google-genai)
    │

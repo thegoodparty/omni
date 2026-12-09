@@ -25,7 +25,6 @@ dependencies = [
 py-modules = [
     "llm_gemini",
     "databricks_client",
-    "google_sheets_client",
     "tavily_client",
     "slack_client",
     "clickup_client",

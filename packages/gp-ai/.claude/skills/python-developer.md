@@ -9,7 +9,7 @@ You are writing Python in `gp-ai`. Read this before you `uv add` anything or run
 
 - This is a **`uv` workspace**, not a collection of independent projects.
 - One root `pyproject.toml`, one `uv.lock`, one `.venv/` at the repo root.
-- Workspace members are listed under `[tool.uv.workspace] members` in the root `pyproject.toml`. Today: `shared`, `serve/v1_pipeline`, `hubspot_ddhq_match`, `autopilot`.
+- Workspace members are listed under `[tool.uv.workspace] members` in the root `pyproject.toml`. Today: `shared`, `serve/v1_pipeline`, `autopilot`.
 - Other directories (e.g. `ai_generated_campaign_plan/`, `infrastructure/`, `api/`) are part of the repo but **not** workspace members. Their deps come from the root project's `dependencies`.
 - Runtime Python is **3.13** (`.python-version`). Code-floor is 3.11 (ruff `target-version`, mypy `python_version`). Don't use 3.12+-only syntax until the targets are bumped.
 
