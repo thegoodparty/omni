@@ -85,6 +85,7 @@ import {
   createOutreachDraft,
   updateOutreachDraft,
 } from 'helpers/createOutreachDraft'
+import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
 import { useWinSmsHoldFlag } from 'app/shared/experiments/winSmsHoldFlag'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { CheckoutSessionProvider } from 'app/dashboard/purchase/components/CheckoutSessionProvider'
@@ -190,6 +191,7 @@ import {
   useServeSmsSend,
   type ServeSmsCreateFn,
 } from './useServeSmsSend'
+import { useSmsComposeReview } from './useSmsComposeReview'
 
 // The managed civic panel's earliest start day: tomorrow, or the Monday
 // after when tomorrow is a weekend day.
@@ -1093,8 +1095,7 @@ export const SmsFlow = ({
       cancelled = true
     }
   }, [open, duplicateImageUrl])
-  // The draft is first written once the message is written: leaving compose
-  // (or its preview) saves it.
+  // Leaving compose (or its preview) saves the message again.
   // Null between opens, so a reopened draft's landing step is never read as
   // a step the candidate just left.
   const previousStepRef = useRef<StepId | null>(null)
@@ -1553,6 +1554,43 @@ export const SmsFlow = ({
     ? message.trim() !== ''
     : message.replace(/\s+/g, '') !== '' &&
       message.replace(/\s+/g, '') !== emptyMessage.replace(/\s+/g, '')
+  // The draft is first saved as soon as compose has a message and an image
+  // (gp-api refuses a texting draft without one), so a candidate who leaves
+  // from compose still has it. Once per open: a failed save is retried on
+  // leaving compose.
+  const composeSaveTriedRef = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      composeSaveTriedRef.current = false
+      return
+    }
+    if (
+      stepId !== 'compose' ||
+      !autosavesDraft ||
+      composeSaveTriedRef.current ||
+      autosave.draftId !== null ||
+      autosave.saving ||
+      draftMutation.isPending ||
+      !hasWrittenBody ||
+      image === null ||
+      !audience.selectedListId
+    ) {
+      return
+    }
+    composeSaveTriedRef.current = true
+    void saveAutosave()
+  }, [
+    open,
+    stepId,
+    autosavesDraft,
+    autosave.draftId,
+    autosave.saving,
+    draftMutation.isPending,
+    hasWrittenBody,
+    image,
+    audience.selectedListId,
+    saveAutosave,
+  ])
   const rawStandards = checkSmsStandards(composedMessage, {
     candidateNames: identificationNames,
     committeeName,
@@ -1573,6 +1611,12 @@ export const SmsFlow = ({
     passed: standardsFailures.length === 0,
     failures: standardsFailures,
   }
+  // Win only: SmsFlow is shared with Serve, which has no automated review.
+  const { enabled: autoReviewFlagOn } = useWinSmsAutoApproveFlag(isWinSms)
+  const composeReview = useSmsComposeReview(
+    isWinSms && !managed && autoReviewFlagOn,
+    composedMessage,
+  )
   const bracketsToFill = unfilledBrackets(message)
   // gp-api refuses a JOIN line on any Serve text but the managed invite, so
   // a pasted one is caught here, in the same words, before the create.
@@ -2723,19 +2767,20 @@ export const SmsFlow = ({
                       label: 'Continue',
                       // Stays pressable while something is missing: a press
                       // shows what (design rule 4) instead of a dead button.
-                      onClick: () => {
+                      onClick: async () => {
                         if (!composeReady) {
                           setComposeContinueAttempts((n) => n + 1)
                           return
                         }
-                        if (showCropper) {
-                          if (!croppedImage) return
-                          setImage(croppedImage)
-                        }
+                        if (showCropper && !croppedImage) return
+                        if (!(await composeReview.check())) return
+                        if (showCropper && croppedImage) setImage(croppedImage)
                         setStepId(showPreviewStep ? 'preview' : 'schedule')
                       },
+                      loading: composeReview.pending,
                       disabled:
                         draftMutation.isPending ||
+                        composeReview.pending ||
                         (showCropper && croppedImage === null),
                     }
                   : stepId === 'preview'
@@ -3361,6 +3406,7 @@ export const SmsFlow = ({
             imageError={imageError}
             onImageError={setImageError}
             continueAttempts={composeContinueAttempts}
+            review={composeReview.notice}
             {...(managed && {
               onDictated: () => {
                 managedUsedDictationRef.current = true
