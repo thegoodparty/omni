@@ -144,7 +144,7 @@ On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example
 
 `JUDGE_MICRO=1` runs an existing pairwise suite without changing its definition.
 One case runs once on each arm. The judge receives the two full outputs in a
-blind order and can use Brave search to check public facts. It does not read the
+blind order and can use Amazon Bedrock AgentCore Web Search to check public facts. It does not read the
 case's `grading` fields. There is no second round or suite-level vote.
 
 Each case is one Vitest test. **Worse** fails; **Better** and **No difference**
@@ -156,8 +156,10 @@ same Markdown for use as a PR comment. The required guard is unchanged.
 | --- | --- | --- | --- |
 | meeting briefing / fee schedule | Fail | Worse | The candidate gives the wrong re-roof permit fee. |
 
-Set both judge URLs and the usual Clerk and model credentials, plus
-`BRAVE_API_KEY`. Use only synthetic or cleared outputs. Do not run cases that
+Set both judge URLs and the usual Clerk and model credentials. Search uses
+the caller’s AWS credentials: set `AWS_PROFILE=gp-engineer` locally, or use
+the CI role. Set `AWS_REGION` to override the `us-west-2` default.
+Use only synthetic or cleared outputs. Do not run cases that
 can return private data, or post fixture runs or their reports to public PRs.
 
 ```sh

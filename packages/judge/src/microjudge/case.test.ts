@@ -129,7 +129,7 @@ it('runs the existing suite contract without grading a missing artifact', async 
   vi.stubEnv('JUDGE_MICRO', '1')
   vi.stubEnv('JUDGE_BASE_URL', 'https://base.invalid')
   vi.stubEnv('JUDGE_CANDIDATE_URL', 'https://candidate.invalid')
-  for (const key of ['CLERK_SECRET_KEY', 'JUDGE_MODEL', 'BRAVE_API_KEY'])
+  for (const key of ['CLERK_SECRET_KEY', 'JUDGE_MODEL'])
     vi.stubEnv(key, 'unused')
   vi.stubGlobal('describe', (_name: string, register: () => void) => register())
   const registered =

@@ -11,7 +11,7 @@ export const registerMicroSuite = <Input>(
   const candidate = process.env.JUDGE_CANDIDATE_URL
   if (!base || !candidate)
     throw new Error('Set JUDGE_BASE_URL and JUDGE_CANDIDATE_URL')
-  for (const key of ['CLERK_SECRET_KEY', 'JUDGE_MODEL', 'BRAVE_API_KEY']) {
+  for (const key of ['CLERK_SECRET_KEY', 'JUDGE_MODEL']) {
     if (!process.env[key]) throw new Error(`Set ${key}`)
   }
 

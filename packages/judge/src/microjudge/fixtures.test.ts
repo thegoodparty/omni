@@ -18,9 +18,7 @@ const plan = z.object({ data: z.record(z.string(), z.json()) })
 const dir = process.env.JUDGE_FIXTURE_DIR
 if (dir) {
   if (process.env.CI) throw new Error('Private fixtures run locally only')
-  for (const key of ['JUDGE_MODEL', 'BRAVE_API_KEY']) {
-    if (!process.env[key]) throw new Error(`Set ${key}`)
-  }
+  if (!process.env.JUDGE_MODEL) throw new Error('Set JUDGE_MODEL')
 }
 const variants = [
   ['same', 'No difference'],

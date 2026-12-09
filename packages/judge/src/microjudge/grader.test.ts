@@ -1,9 +1,20 @@
+import { InvokeWebSearchCommand } from '@aws-sdk/client-bedrock-agentcore'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { resolveJudgeModel } from '../model'
 import { compareOutputs, judgeStatement } from './grader'
 
 vi.mock('../model', () => ({ resolveJudgeModel: vi.fn() }))
+
+const { send } = vi.hoisted(() => ({ send: vi.fn() }))
+vi.mock('@aws-sdk/client-bedrock-agentcore', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('@aws-sdk/client-bedrock-agentcore')
+  >()),
+  BedrockAgentCoreClient: class {
+    send = send
+  },
+}))
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
@@ -40,31 +51,25 @@ const usesSearch = (query: string) => {
 }
 
 beforeEach(() => {
+  send.mockReset()
   vi.stubEnv('JUDGE_MODEL', 'anthropic/test')
-  vi.stubEnv('BRAVE_API_KEY', 'test-key')
 })
 
 afterEach(() => {
   vi.unstubAllEnvs()
-  vi.unstubAllGlobals()
 })
 
-it('searches Brave and uses the result to complete the same grading loop', async () => {
+it('searches AgentCore and uses the result to complete the same grading loop', async () => {
   const model = usesSearch('published permit fee')
-  const fetch = vi.fn(async (_url: URL, _init: RequestInit) =>
-    Response.json({
-      web: {
-        results: [
-          {
-            title: 'Fee schedule',
-            url: 'https://example.org/fees',
-            description: 'The fee is $125.',
-          },
-        ],
+  send.mockResolvedValue({
+    results: [
+      {
+        title: 'Fee schedule',
+        url: 'https://example.org/fees',
+        text: 'The fee is $125.',
       },
-    }),
-  )
-  vi.stubGlobal('fetch', fetch)
+    ],
+  })
 
   const a = 'The fee is $150.'
   const b = 'The fee is $125.'
@@ -72,12 +77,18 @@ it('searches Brave and uses the result to complete the same grading loop', async
     preference: 'B',
     reason: 'Only B gives the correct fee.',
   })
-  expect(fetch).toHaveBeenCalledOnce()
-  expect(fetch.mock.calls[0]?.[0].searchParams.get('q')).toBe(
-    'published permit fee',
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.any(InvokeWebSearchCommand),
+    {
+      abortSignal: expect.any(AbortSignal),
+    },
   )
-  expect(fetch.mock.calls[0]?.[1].headers).toMatchObject({
-    'X-Subscription-Token': 'test-key',
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    input: {
+      webSearchId: 'web-search.v1',
+      searchQuery: 'published permit fee',
+      maxResults: 4,
+    },
   })
   expect(model.doGenerateCalls).toHaveLength(2)
   expect(model.doGenerateCalls[0]?.prompt).toContainEqual({
@@ -91,12 +102,19 @@ it('searches Brave and uses the result to complete the same grading loop', async
 
 it('does not search for an email or turn a refused search into a verdict', async () => {
   usesSearch('private@example.org')
-  const fetch = vi.fn()
-  vi.stubGlobal('fetch', fetch)
   await expect(compareOutputs('first', 'second')).rejects.toThrow(
     'Grader could not complete its web search',
   )
-  expect(fetch).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('does not return a verdict if AgentCore denies the search', async () => {
+  usesSearch('published permit fee')
+  send.mockRejectedValueOnce(new Error('Access denied'))
+  await expect(compareOutputs('first', 'second')).rejects.toThrow(
+    'Grader could not complete its web search',
+  )
+  expect(send).toHaveBeenCalledOnce()
 })
 
 it('returns a native boolean with a reason for a statement', async () => {
