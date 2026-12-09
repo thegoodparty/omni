@@ -286,8 +286,9 @@ export const takePicture = async (
 }
 
 // What was on screen at one moment after Done: how see-through each part
-// is, the welcome's background coming up over the whole frame (`wash`),
-// whether any other cover is drawn, and the frame's two bars.
+// is, the stage's gradient coming up over the whole frame (`wash`; the
+// gradient only, the stage's drifting tints are not part of it), whether
+// any other cover is drawn, and the frame's two bars.
 interface DoneSample {
   ms: number
   ending: boolean
@@ -297,7 +298,7 @@ interface DoneSample {
   confetti: number
   wash: number
   washFillsTheScreen: boolean
-  washIsTheStageBackground: boolean
+  washIsTheStageGradient: boolean
   covers: number
   stageKeepsItsBackground: boolean
   headerHeight: number
@@ -432,7 +433,7 @@ export const doneToHome = async (
             washBox.right >= window.innerWidth &&
             washBox.bottom >= window.innerHeight
           : false,
-        washIsTheStageBackground:
+        washIsTheStageGradient:
           wash && stage
             ? getComputedStyle(wash).backgroundImage ===
               getComputedStyle(stage).backgroundImage
@@ -521,15 +522,15 @@ export const doneToHome = async (
   ).toEqual([])
   expect(
     after.filter(
-      (each) => !each.washFillsTheScreen || !each.washIsTheStageBackground,
+      (each) => !each.washFillsTheScreen || !each.washIsTheStageGradient,
     ),
-    'the background that comes up is the stage’s own, from edge to edge',
+    'the gradient that comes up is the stage’s, from edge to edge',
   ).toEqual([])
   expect(
     after.filter(
       (each, at) => each.wash < (after[at - 1] ?? atPress).wash - 0.01,
     ),
-    'the background only comes up',
+    'the gradient only comes up',
   ).toEqual([])
   expect(
     after.filter(

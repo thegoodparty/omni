@@ -400,8 +400,9 @@
   transition: opacity var(--s-end) ease;
 }
 /* The header and footer are white bands around the stage. As the screen
-   fades, the stage's own background comes up over the whole frame, so what
-   is left until home paints is that background from edge to edge. */
+   fades, the stage's gradient comes up over the whole frame, so what is left
+   until home paints is that gradient from edge to edge. It is the gradient
+   alone, as in the design: the stage's two drifting tints end under it. */
 .ww .wash {
   position: absolute;
   inset: 0;

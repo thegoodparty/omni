@@ -1392,7 +1392,7 @@ describe('the warm welcome', () => {
     expect(eventProps('Serve Onboarding - Net New Completed')).toEqual([])
   })
 
-  it('fades everything out in place on Done, under the welcome’s own background', async () => {
+  it('fades everything out in place on Done, under the stage’s gradient', async () => {
     const user = userEvent.setup()
     const calls = mockLoad({
       office: buildOffice({ onboardingStep: 'warm-recap' }),
