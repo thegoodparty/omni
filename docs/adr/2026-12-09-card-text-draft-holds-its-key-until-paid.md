@@ -3,7 +3,7 @@ title: A chat card's text draft holds the card's key until the send built from i
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-09
-code: ['claude/sweet-babbage-7j6bzr']
+code: ['#4409']
 scope:
   - packages/gp-api/src/outreach/services/outreachDraft.service.ts
   - packages/gp-api/src/outreach/services/outreachServeSmsPurchase.service.ts
