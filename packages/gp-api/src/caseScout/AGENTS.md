@@ -308,8 +308,8 @@ staff and test accounts and labels its handoff `prod`
 ## Eval suites
 
 Two expected-result suites (`defineExpectedResultEvalSuite` in
-`@goodparty_org/judge`; that package's `AGENTS.md` has the shape). Each case
-runs three attempts, and every attempt must deep-equal `expected`.
+`@goodparty_org/judge`; see [Writing agent evals](../../../../docs/agent-evals.md#expected-result-suites)). Each case
+runs three attempts in parallel. Every attempt must pass the case's `check`.
 
 | Suite                                                       | In                                       | Judgment                                                                                               |
 | ----------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
