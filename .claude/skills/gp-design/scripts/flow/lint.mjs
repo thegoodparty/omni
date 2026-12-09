@@ -102,7 +102,8 @@ const PALETTE_RE =
 // New code switches layout at lg: only (docs/product-design.md section 10).
 const BREAKPOINT_RE = /(?:^|:)(?:sm|md|xl|2xl|max-[a-z0-9]+|min-\[[^\]]*\]):/
 // A literal type size or radius is off the type scale or the radius tokens.
-const LITERAL_RE = /^(?:text-\[|leading-\[|tracking-\[|rounded(?:-[a-z]+)?-\[)/
+const LITERAL_RE =
+  /^(?:text-\[(?:\d|length:)|leading-\[|tracking-\[|rounded(?:-[a-z]+)?-\[)/
 // Anywhere inside the brackets: shadow-[0_0_0_#fff] and [color:#fff] too.
 const HEX_RE =
   /\[[^\]]*(?:#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|(?:rgb|rgba|hsl|hsla)\()/
