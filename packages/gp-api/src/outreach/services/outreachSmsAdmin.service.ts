@@ -470,6 +470,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   async approve(
     outreachId: number,
     input: ApproveSmsOutreachRequest,
+    reviewedText?: string,
   ): Promise<SmsApprovalQueueItem> {
     const row = await this.model.findFirst({
       where: { id: outreachId },
@@ -587,9 +588,27 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         status: { in: REVIEWABLE_STATUSES },
         approvedAt: null,
         deniedAt: null,
-        OR: [
-          { candidateEditClaimedAt: null },
-          { candidateEditClaimedAt: { lt: this.candidateEditStaleCutoff() } },
+        AND: [
+          {
+            OR: [
+              { candidateEditClaimedAt: null },
+              {
+                candidateEditClaimedAt: { lt: this.candidateEditStaleCutoff() },
+              },
+            ],
+          },
+          // The automated review approves only the text it reviewed: an edit
+          // that lands between its hash check and this claim loses the claim.
+          ...(reviewedText === undefined
+            ? []
+            : [
+                {
+                  OR: [
+                    { message: reviewedText },
+                    { message: null, script: reviewedText },
+                  ],
+                },
+              ]),
         ],
       },
       data: { approvedAt: new Date(), approvedBy: input.approvedBy },

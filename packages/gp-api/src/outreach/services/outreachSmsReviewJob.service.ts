@@ -233,7 +233,8 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
    * Approves a passing review through the staff approve(): its claim only
    * wins for a row nobody has approved or denied, so staff and the bot can
    * never both book it. The hash is re-read here because the review can be
-   * minutes old on a retry; approve() itself does not look at the text.
+   * minutes old on a retry, and the checked text is passed to approve() so its
+   * claim fails if an edit lands between this read and the claim.
    */
   private async autoApprove(
     saved: OutreachReview,
@@ -262,7 +263,11 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       return saved
     }
     try {
-      await approve(outreachId, { approvedBy: AUTOMATED_REVIEW_APPROVER })
+      await approve(
+        outreachId,
+        { approvedBy: AUTOMATED_REVIEW_APPROVER },
+        currentMessage,
+      )
     } catch (err) {
       if (err instanceof ConflictException) {
         this.logger.info(

@@ -512,6 +512,34 @@ describe('outreachSmsReview job', () => {
       })
     })
 
+    it('does not approve text that was edited after the reviewed hash was checked', async () => {
+      const row = await seedClean()
+      const editedText = `${CLEAN_SCRIPT} Edited after the check.`
+      const satellite = service.prisma.outreachP2pSms
+      const original = satellite.findUnique.bind(satellite)
+      vi.spyOn(satellite, 'findUnique').mockImplementationOnce((async (
+        ...args: Parameters<typeof original>
+      ) => {
+        const result = await original(...args)
+        await service.prisma.outreach.update({
+          where: { id: row.id },
+          data: { script: editedText, message: editedText },
+        })
+        return result
+      }) as never)
+
+      const result = await queueReview(row.id)
+
+      expect(result.deadLetters).toHaveLength(0)
+      const after = await outreachOf(row.id)
+      expect(after.approvedAt).toBeNull()
+      expect(after.approvedBy).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect((await reviewsOf(row.id))[0]).toMatchObject({
+        autoApproved: false,
+      })
+    })
+
     it('does not approve a text staff denied during the model call', async () => {
       const row = await seedClean()
       const { promise: gate, resolve: release } = Promise.withResolvers<void>()

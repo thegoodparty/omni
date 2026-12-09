@@ -786,8 +786,8 @@ export const JOBS = {
       trigger: z.enum(['finalize', 'candidate_edit', 'staff_edit']),
     }),
     worker: (job, { get }) =>
-      get(OutreachSmsReviewJobService).run(job, (id, input) =>
-        get(OutreachSmsAdminService).approve(id, input),
+      get(OutreachSmsReviewJobService).run(job, (id, input, reviewedText) =>
+        get(OutreachSmsAdminService).approve(id, input, reviewedText),
       ),
     // Staff and the candidate wait on the verdict once approval depends on it.
     alertAfterWaitingMinutes: 15,
