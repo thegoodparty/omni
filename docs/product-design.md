@@ -620,8 +620,8 @@ change in the styleguide reaches every screen at once.
   - `success`: a check that just passed, like a validated field.
   - `info`: an offer or a neutral notice (`learned.md` #47).
 - **Red means something failed or will be lost.** Never a deadline, a tag or
-  emphasis (`learned.md` #30, #47). GoodParty brand red is for the logo and
-  phone banking's channel tint, nothing else.
+  emphasis (`learned.md` #30, #47). GoodParty brand red is for the logo,
+  nothing else.
 - **Colored text you set yourself uses the `-dark` step.** Base `success` and
   `warning` are too light to read on white. A message panel is `Alert` with
   the tone's variant; don't tint a panel yourself.
