@@ -21,6 +21,7 @@ import { WIN_SMS_PREVIEW_EDIT_FLAG } from '@/shared/util/winSmsPreviewEditFlag.u
 import { EVENTS } from '@/vendors/segment/segment.types'
 import {
   OutreachReviewTrigger,
+  P2pSmsSettleState,
   OutreachStatus,
   OutreachType,
   UserRole,
@@ -56,6 +57,7 @@ const passVerdicts = {
 
 const enabledFlags = new Set<string>()
 const track = vi.fn()
+const requestCanvassers = vi.fn()
 let jsonCompletion: ReturnType<typeof vi.spyOn>
 
 let campaignId: number
@@ -84,6 +86,9 @@ beforeEach(async () => {
   const peerly = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerly, 'updatePeerlyP2pJob').mockResolvedValue(undefined)
   vi.spyOn(peerly, 'createPeerlyP2pJob').mockResolvedValue('peerly-job-new')
+  requestCanvassers.mockReset().mockResolvedValue(undefined)
+  vi.spyOn(peerly, 'requestCanvassers').mockImplementation(requestCanvassers)
+  vi.spyOn(peerly, 'activateJob').mockResolvedValue(undefined)
   vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue('ok')
   vi.spyOn(
     service.app.get(CrmCampaignsService),
@@ -140,6 +145,7 @@ const seedOutreach = (
     approvedAt: Date | null
     script: string
     message: string
+    scheduledLocalDate: string
   }> = {},
 ) =>
   service.prisma.outreach.create({
@@ -274,22 +280,6 @@ describe('outreachSmsReview job', () => {
       expect(jsonCompletion).not.toHaveBeenCalled()
     })
 
-    it('marks the review live once auto-approve is on, and still never approves', async () => {
-      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
-
-      const draft = await finalizeDraft()
-
-      const [review] = await reviewsOf(draft.id)
-      expect(review).toMatchObject({ shadow: false, autoApproved: false })
-      expect(
-        (
-          await service.prisma.outreach.findUniqueOrThrow({
-            where: { id: draft.id },
-          })
-        ).approvedAt,
-      ).toBeNull()
-    })
-
     it('reviews nothing when a refused duplicate never gets a projectId', async () => {
       await seedOutreach()
       const duplicate = await seedOutreach({
@@ -307,6 +297,270 @@ describe('outreachSmsReview job', () => {
       await service.jobs.settle()
 
       expect(await reviewsOf(duplicate.id)).toHaveLength(0)
+    })
+  })
+
+  describe('auto-approve', () => {
+    const queueReview = (outreachId: number) =>
+      service.app
+        .get(JobsService)
+        .send('outreachSmsReview', {
+          outreachId,
+          messageHash: hashSmsMessage(CLEAN_SCRIPT),
+          trigger: OutreachReviewTrigger.finalize,
+        })
+        .then(() => service.jobs.settle({ allowDeadLetters: true }))
+
+    const seedClean = (overrides: Parameters<typeof seedOutreach>[0] = {}) =>
+      seedOutreach({
+        script: CLEAN_SCRIPT,
+        message: CLEAN_SCRIPT,
+        ...overrides,
+      })
+
+    const outreachOf = (id: number) =>
+      service.prisma.outreach.findUniqueOrThrow({ where: { id } })
+
+    beforeEach(() => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+    })
+
+    it('approves a passing paid text through the staff approve', async () => {
+      const draft = await seedClean({
+        status: OutreachStatus.pending_payment,
+        projectId: null,
+      })
+      await service.app
+        .get(OutreachService)
+        .finalizeOutreachPurchase(draft.id, campaignId)
+      await service.jobs.settle()
+
+      const row = await outreachOf(draft.id)
+      expect(row.approvedBy).toBe('automated-review')
+      expect(row.approvedAt).not.toBeNull()
+      expect(row.canvassRequestedAt).not.toBeNull()
+      expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      expect(requestCanvassers).toHaveBeenCalledWith(
+        'peerly-job-new',
+        expect.objectContaining({ date: row.scheduledLocalDate }),
+      )
+      const [review] = await reviewsOf(draft.id)
+      expect(review).toMatchObject({
+        verdict: 'pass',
+        shadow: false,
+        autoApproved: true,
+      })
+      expect(track).toHaveBeenCalledWith(
+        service.user.id,
+        EVENTS.Outreach.CampaignApproved,
+        { channel: 'sms', medium: 'text', approved_by: 'bot' },
+      )
+    })
+
+    it('approves nothing with auto-approve off, and still records the shadow review', async () => {
+      enabledFlags.delete(WIN_SMS_AUTO_APPROVE_FLAG)
+      const row = await seedClean()
+
+      await queueReview(row.id)
+
+      expect((await outreachOf(row.id)).approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      const [review] = await reviewsOf(row.id)
+      expect(review).toMatchObject({ shadow: true, autoApproved: false })
+    })
+
+    it('approves nothing on a fail verdict', async () => {
+      jsonCompletion.mockResolvedValue({
+        object: {
+          ...passVerdicts,
+          voice_and_voting_claims: { verdict: 'fail' },
+        },
+        tokens: 30,
+        inputTokens: 20,
+        outputTokens: 10,
+        model: 'claude-sonnet-4-6',
+      })
+      const row = await seedClean()
+
+      await queueReview(row.id)
+
+      expect((await outreachOf(row.id)).approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect((await reviewsOf(row.id))[0]).toMatchObject({
+        verdict: 'fail',
+        autoApproved: false,
+      })
+    })
+
+    it('rolls back and retries when Peerly fails, then approves once', async () => {
+      requestCanvassers.mockRejectedValueOnce(new Error('peerly 502'))
+      const row = await seedClean()
+
+      await queueReview(row.id)
+
+      const after = await outreachOf(row.id)
+      expect(after.approvedBy).toBe('automated-review')
+      expect(requestCanvassers).toHaveBeenCalledTimes(2)
+      const reviews = await reviewsOf(row.id)
+      expect(reviews).toHaveLength(1)
+      expect(reviews[0]).toMatchObject({ autoApproved: true })
+      expect(jsonCompletion).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries while the payment is capturing and approves once it lands', async () => {
+      const row = await seedClean()
+      await service.prisma.outreachP2pSms.create({
+        data: { outreachId: row.id, settleState: P2pSmsSettleState.capturing },
+      })
+      const satellite = service.prisma.outreachP2pSms
+      const original = satellite.findUnique.bind(satellite)
+      vi.spyOn(satellite, 'findUnique').mockImplementationOnce((async (
+        ...args: Parameters<typeof original>
+      ) => {
+        const result = await original(...args)
+        await satellite.update({
+          where: { outreachId: row.id },
+          data: { settleState: P2pSmsSettleState.captured },
+        })
+        return result
+      }) as never)
+
+      await queueReview(row.id)
+
+      expect((await outreachOf(row.id)).approvedBy).toBe('automated-review')
+      expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      expect(await reviewsOf(row.id)).toHaveLength(1)
+    })
+
+    it('leaves the text for staff when the payment never lands', async () => {
+      const row = await seedClean()
+      await service.prisma.outreachP2pSms.create({
+        data: { outreachId: row.id, settleState: P2pSmsSettleState.capturing },
+      })
+
+      const result = await queueReview(row.id)
+
+      expect(result.deadLetters).toHaveLength(0)
+      expect((await outreachOf(row.id)).approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect((await reviewsOf(row.id))[0]).toMatchObject({
+        verdict: 'pass',
+        autoApproved: false,
+      })
+    })
+
+    it('books once when the same job is delivered twice', async () => {
+      const row = await seedClean()
+
+      await queueReview(row.id)
+      await queueReview(row.id)
+
+      expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      expect(await reviewsOf(row.id)).toHaveLength(1)
+    })
+
+    it('flags a closed send window as unsure and does not approve', async () => {
+      const row = await seedClean({
+        scheduledLocalDate: formatInTimeZone(
+          addDays(new Date(), -2),
+          EASTERN_TIMEZONE,
+          'yyyy-MM-dd',
+        ),
+      })
+
+      const result = await queueReview(row.id)
+
+      expect(result.deadLetters).toHaveLength(0)
+      expect((await outreachOf(row.id)).approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      const [review] = await reviewsOf(row.id)
+      expect(review).toMatchObject({ verdict: 'unsure', autoApproved: false })
+      expect(review?.findings).toContainEqual(
+        expect.objectContaining({ rule: 'send_window', verdict: 'unsure' }),
+      )
+      expect(track).toHaveBeenCalledWith(
+        service.user.id,
+        EVENTS.Outreach.CampaignReviewCompleted,
+        expect.objectContaining({ verdict: 'unsure', reason: 'send_window' }),
+        undefined,
+        `outreach_review:${review?.id}`,
+      )
+    })
+
+    it('does not overwrite a staff approval that lands just before the bot claims', async () => {
+      const row = await seedClean()
+      const satellite = service.prisma.outreachP2pSms
+      const original = satellite.findUnique.bind(satellite)
+      vi.spyOn(satellite, 'findUnique').mockImplementationOnce((async (
+        ...args: Parameters<typeof original>
+      ) => {
+        const result = await original(...args)
+        await service.prisma.outreach.update({
+          where: { id: row.id },
+          data: { approvedAt: new Date(), approvedBy: 'cas@goodparty.org' },
+        })
+        return result
+      }) as never)
+
+      const result = await queueReview(row.id)
+
+      expect(result.deadLetters).toHaveLength(0)
+      expect((await outreachOf(row.id)).approvedBy).toBe('cas@goodparty.org')
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect((await reviewsOf(row.id))[0]).toMatchObject({
+        autoApproved: false,
+      })
+    })
+
+    it('does not approve text that was edited after the reviewed hash was checked', async () => {
+      const row = await seedClean()
+      const editedText = `${CLEAN_SCRIPT} Edited after the check.`
+      const satellite = service.prisma.outreachP2pSms
+      const original = satellite.findUnique.bind(satellite)
+      vi.spyOn(satellite, 'findUnique').mockImplementationOnce((async (
+        ...args: Parameters<typeof original>
+      ) => {
+        const result = await original(...args)
+        await service.prisma.outreach.update({
+          where: { id: row.id },
+          data: { script: editedText, message: editedText },
+        })
+        return result
+      }) as never)
+
+      const result = await queueReview(row.id)
+
+      expect(result.deadLetters).toHaveLength(0)
+      const after = await outreachOf(row.id)
+      expect(after.approvedAt).toBeNull()
+      expect(after.approvedBy).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect((await reviewsOf(row.id))[0]).toMatchObject({
+        autoApproved: false,
+      })
+    })
+
+    it('does not approve a text staff denied during the model call', async () => {
+      const row = await seedClean()
+      const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+      const defaultImpl = jsonCompletion.getMockImplementation()
+      jsonCompletion.mockImplementationOnce(async (...args: never[]) => {
+        await gate
+        return defaultImpl?.(...args)
+      })
+
+      const queued = queueReview(row.id)
+      await vi.waitFor(() => expect(jsonCompletion).toHaveBeenCalledTimes(1))
+      await service.prisma.outreach.update({
+        where: { id: row.id },
+        data: { deniedAt: new Date() },
+      })
+      release()
+      await queued
+
+      expect((await outreachOf(row.id)).approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect(await reviewsOf(row.id)).toHaveLength(0)
     })
   })
 

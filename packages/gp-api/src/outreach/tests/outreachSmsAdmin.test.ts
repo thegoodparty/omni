@@ -828,7 +828,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(track).toHaveBeenCalledWith(
         service.user.id,
         'Voter Outreach - Campaign Approved',
-        { channel: 'sms', medium: 'text' },
+        { channel: 'sms', medium: 'text', approved_by: 'human' },
       )
     })
 
