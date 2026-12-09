@@ -203,6 +203,30 @@ describe('public-person-profiles-error-ratio', () => {
     expect(alert!.message).toContain('null')
     expect(alert!.message).toContain('responseTimeMs')
   })
+
+  // ENG-11850. This controller is behind the election read cap, and a
+  // gp-marketing crawl's refusals paged this rule on three routes on
+  // 2026-12-08: every 5xx in the window was a refusal. The exclusion is
+  // spelled the way the generated rules spell it, so a rename on that side
+  // cannot leave this rule counting the shed again with every test green.
+  it('ignores a refusal that told the caller when to come back', () => {
+    const [generated] = routeErrorAlerts()
+    const retryLater = '| response_retryAfter = ""'
+    expect(generated!.expr).toContain(retryLater.slice(2))
+
+    // Out of the denominator as well: a refused read was never tried, and
+    // left in it would dilute the real errors that arrive with a wave.
+    const [failures, traffic] = alert!.expr.split(' / ')
+    expect(failures).toContain(retryLater)
+    expect(traffic).toContain(retryLater)
+  })
+
+  // The exclusion is the hint, never the status: a 503 that carries no
+  // `Retry-After` is a real failure and still counts.
+  it('still counts a 503 that carried no retry hint', () => {
+    expect(alert!.expr).not.toContain('response_statusCode != 503')
+    expect(alert!.expr).not.toContain('response_statusCode = 503')
+  })
 })
 
 describe('machine-read-shed', () => {
