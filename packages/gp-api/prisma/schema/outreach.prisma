@@ -258,6 +258,7 @@ model Outreach {
   contactInteractionRobocalls       ContactInteractionRobocall[]
   voterFileFilterActivityConditions VoterFileFilterActivityCondition[]
   assignments                       OutreachAssignment[]
+  reviews                           OutreachReview[]
   constituentFeedback               ConstituentFeedback[]
   feedbackSynthesisRuns             FeedbackSynthesisRun[]
   contactInteractionDoorKnocks      ContactInteractionDoorKnock[]
@@ -346,4 +347,39 @@ model OutreachTextHandoff {
   @@index([status, sendAt])
   @@index([handler, apiStep])
   @@map("outreach_text_handoff")
+}
+
+enum OutreachReviewVerdict {
+  pass
+  unsure
+  fail
+}
+
+enum OutreachReviewTrigger {
+  finalize
+  candidate_edit
+  staff_edit
+}
+
+model OutreachReview {
+  id           Int                   @id @default(autoincrement())
+  createdAt    DateTime              @default(now()) @map("created_at")
+  outreachId   Int                   @map("outreach_id")
+  outreach     Outreach              @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  trigger      OutreachReviewTrigger
+  verdict      OutreachReviewVerdict
+  // [{ rule, source: 'code' | 'ai', verdict, note? }]
+  findings     Json
+  // sha256 of the exact message reviewed; approve only if the row still matches
+  messageHash  String                @map("message_hash")
+  shadow       Boolean
+  // set when this run called approve()
+  autoApproved Boolean               @default(false) @map("auto_approved")
+  model        String?
+  inputTokens  Int?                  @map("input_tokens")
+  outputTokens Int?                  @map("output_tokens")
+  durationMs   Int                   @map("duration_ms")
+
+  @@index([outreachId, createdAt])
+  @@map("outreach_review")
 }
