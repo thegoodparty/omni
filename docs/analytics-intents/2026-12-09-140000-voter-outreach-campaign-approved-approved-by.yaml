@@ -1,0 +1,4 @@
+event: Voter Outreach - Campaign Approved
+intent: changed
+reason: Add approved_by (bot or human) so approvals made by the automated text review can be told apart from staff approvals when measuring how many texts need no human step.
+date: '2026-12-09'

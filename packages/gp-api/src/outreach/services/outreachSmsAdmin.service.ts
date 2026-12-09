@@ -62,6 +62,11 @@ import {
 import { resolveSendWindowTimeZone } from 'src/shared/util/sendWindowTimeZone.util'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
+import {
+  AUTOMATED_REVIEW_APPROVER,
+  SmsPaymentNotSettledException,
+  SmsSendWindowClosedException,
+} from '../util/smsApproveRefusal.util'
 import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { CrmCampaignsService } from 'src/campaigns/services/crmCampaigns.service'
@@ -90,6 +95,13 @@ const vendorReadTimeoutMs = () =>
   Number(process.env.VENDOR_READ_TIMEOUT_MS ?? 10_000)
 
 const DATE_FMT = 'yyyy-MM-dd'
+
+// Money that will never land, so an approve retry cannot succeed.
+const TERMINAL_HOLD_STATES: P2pSmsSettleState[] = [
+  P2pSmsSettleState.voided,
+  P2pSmsSettleState.hold_failed,
+  P2pSmsSettleState.refunded,
+]
 
 // Send-date floor for the console: everything scheduled before the CAS
 // team's chosen cutoff predates the console and was resolved (or
@@ -491,7 +503,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         parseISO(formatInTimeZone(new Date(), EASTERN_TIMEZONE, DATE_FMT)),
       )
     ) {
-      throw new BadRequestException(
+      throw new SmsSendWindowClosedException(
         `The send date (${sendDay}) has already passed — set a new date ` +
           'before approving',
       )
@@ -508,7 +520,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         sendWindowZone,
       )
       if (!isBefore(new Date(), windowEnd)) {
-        throw new BadRequestException(
+        throw new SmsSendWindowClosedException(
           `The send window for ${sendDay} closed at ${SEND_WINDOW_END} ` +
             `${sendWindowZone}. Set a new date before approving.`,
         )
@@ -552,9 +564,10 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     })
     if (holdSms) {
       if (holdSms.settleState !== P2pSmsSettleState.captured) {
-        throw new BadRequestException(
-          this.holdBlockMessage(holdSms.settleState),
-        )
+        const message = this.holdBlockMessage(holdSms.settleState)
+        throw TERMINAL_HOLD_STATES.includes(holdSms.settleState)
+          ? new BadRequestException(message)
+          : new SmsPaymentNotSettledException(message)
       }
     } else if (!row.stripeCheckoutSessionId && !row.freePurchaseSessionId) {
       throw new BadRequestException(
@@ -673,7 +686,12 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       await this.tryTrack(
         updated.campaign.user.id,
         EVENTS.Outreach.CampaignApproved,
-        { channel: 'sms', medium: 'text' },
+        {
+          channel: 'sms',
+          medium: 'text',
+          approved_by:
+            input.approvedBy === AUTOMATED_REVIEW_APPROVER ? 'bot' : 'human',
+        },
       )
     }
     return this.toQueueItem(

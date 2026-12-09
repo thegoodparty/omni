@@ -78,6 +78,7 @@ import { OutreachP2pSmsCaptureService } from '@/outreach/services/outreachP2pSms
 import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pSmsReconcile.service'
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
 import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
+import { OutreachSmsAdminService } from '@/outreach/services/outreachSmsAdmin.service'
 import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
@@ -784,7 +785,10 @@ export const JOBS = {
       messageHash: z.string().min(1),
       trigger: z.enum(['finalize', 'candidate_edit', 'staff_edit']),
     }),
-    worker: (job, { get }) => get(OutreachSmsReviewJobService).run(job),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewJobService).run(job, (id, input) =>
+        get(OutreachSmsAdminService).approve(id, input),
+      ),
     // Staff and the candidate wait on the verdict once approval depends on it.
     alertAfterWaitingMinutes: 15,
     concurrency: 4,
