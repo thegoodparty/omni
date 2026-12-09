@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { APICallError, LoadAPIKeyError } from 'ai'
 import type { TestContext } from 'vitest'
 import { compareOutputs } from './grader'
 
@@ -46,7 +47,16 @@ export const checkPair = async (
     const { preference, reason } = await compareOutputs(
       candidateFirst ? after : before,
       candidateFirst ? before : after,
-    ).catch(() => {
+    ).catch((error) => {
+      if (LoadAPIKeyError.isInstance(error))
+        throw new Error('Grader model credentials are missing')
+      if (
+        APICallError.isInstance(error) &&
+        (error.statusCode === 401 || error.statusCode === 403)
+      )
+        throw new Error(
+          `Grader model refused authentication (HTTP ${error.statusCode})`,
+        )
       throw new Error('Grader did not return a judgment')
     })
     const verdict =

@@ -1,3 +1,4 @@
+import { APICallError } from 'ai'
 import {
   afterEach,
   beforeEach,
@@ -100,6 +101,27 @@ describe('pairwise cases', () => {
     expect(compare).not.toHaveBeenCalled()
     expect(test.task.meta).toMatchObject({
       pairwiseCase: { pass: false, verdict: null },
+    })
+  })
+
+  it('names an authentication failure without printing the provider error', async (test) => {
+    compare.mockRejectedValue(
+      new APICallError({
+        message: 'Private provider detail',
+        url: 'https://model.example.invalid',
+        requestBodyValues: {},
+        statusCode: 401,
+      }),
+    )
+    await expect(checkPair(test, pair)).rejects.toThrow(
+      'Grader model refused authentication (HTTP 401)',
+    )
+    expect(test.task.meta).toMatchObject({
+      pairwiseCase: {
+        pass: false,
+        verdict: null,
+        reason: 'Grader model refused authentication (HTTP 401)',
+      },
     })
   })
 
