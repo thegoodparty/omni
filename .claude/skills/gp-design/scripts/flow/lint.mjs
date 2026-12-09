@@ -107,7 +107,7 @@ const LITERAL_RE =
   /^(?:text-\[(?:\d|length:)|leading-\[|tracking-\[|rounded(?:-[a-z]+)?-\[)/
 // Anywhere inside the brackets: shadow-[0_0_0_#fff] and [color:#fff] too.
 const HEX_RE =
-  /\[[^\]]*(?:#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|(?:rgb|rgba|hsl|hsla)\()/
+  /\[[^\]]*(?:#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z-])|(?:rgb|rgba|hsl|hsla)\()/
 const BRACKET_SPACING_RE =
   /^-?(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y)-\[\d+(?:\.\d+)?px\]$/
 // The page's shell is drawn whole, never left as a gap (wireframe-build.md, "Existing screens").
