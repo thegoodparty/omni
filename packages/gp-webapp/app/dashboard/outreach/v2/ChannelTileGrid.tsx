@@ -27,8 +27,11 @@ import { SmsCutoffNoticeDialog } from 'app/dashboard/shared/smsCutoff/SmsCutoffN
 import { FREE_OFFER_BADGE } from 'app/dashboard/shared/robocallFreeOffer/freeOfferCopy'
 import { useRobocallFreeOffer } from 'app/dashboard/shared/robocallFreeOffer/useRobocallFreeOffer'
 import { CHANNEL_META } from './channelMeta'
-import { TILE_PRICES, WIN_PRICING_TILE_PRICES } from './channelPrices'
+import { TILE_PRICES, CENTS_TILE_PRICES } from './channelPrices'
 import { OutreachCreditBalance } from './OutreachCreditBalance'
+import { useCampaign } from '@shared/hooks/useCampaign'
+import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
+import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import type { AudiencePreselect } from './audiencePreselect'
 
@@ -64,13 +67,23 @@ const preselectKey = (
   recommendedVariant: RecommendedListVariant | undefined,
 ): string => `${listId ?? ''}|${recommendedVariant ?? ''}`
 
-const tilePrice = (type: OutreachType, planPricing: boolean): string => {
-  const prices = planPricing ? WIN_PRICING_TILE_PRICES : TILE_PRICES
-  return type === OUTREACH_TYPES.text
-    ? prices.text
-    : type === OUTREACH_TYPES.robocall
-      ? prices.robocall
-      : TILE_PRICES.free
+const tilePrice = (
+  type: OutreachType,
+  planPricing: boolean,
+  freePlan: boolean,
+): string => {
+  const prices = planPricing ? CENTS_TILE_PRICES : TILE_PRICES
+  if (type === OUTREACH_TYPES.text) return prices.text
+  if (type === OUTREACH_TYPES.robocall) return prices.robocall
+  // Phone banking and door knocking cost nothing once a campaign has Pro, but
+  // a free campaign cannot use them, so with per-campaign pricing "Free" is
+  // kept for social, the one channel every plan can send.
+  if (planPricing && type !== OUTREACH_TYPES.socialMedia) {
+    return freePlan
+      ? CENTS_TILE_PRICES.includedWithPro
+      : CENTS_TILE_PRICES.included
+  }
+  return TILE_PRICES.free
 }
 
 const SMS_TILE_CLOSED_COPY = 'Not available for this campaign'
@@ -78,12 +91,15 @@ const SMS_TILE_CLOSED_COPY = 'Not available for this campaign'
 // Hub tile order: social first (unlocked for everyone), then the Pro-locked
 // channels. Pricing sub-copy comes from OUTREACH_OPTIONS until phase 2 moves
 // pricing server-side.
-const TILE_ORDER: OutreachType[] = [
-  OUTREACH_TYPES.socialMedia,
+const PRO_TILE_ORDER: OutreachType[] = [
   OUTREACH_TYPES.text,
   OUTREACH_TYPES.robocall,
   OUTREACH_TYPES.phoneBanking,
   OUTREACH_TYPES.doorKnocking,
+]
+const TILE_ORDER: OutreachType[] = [
+  OUTREACH_TYPES.socialMedia,
+  ...PRO_TILE_ORDER,
 ]
 
 export const ChannelTileGrid = ({
@@ -104,6 +120,11 @@ export const ChannelTileGrid = ({
   const [showSmsCutoffNotice, setShowSmsCutoffNotice] = useState(false)
   const { offer: freeOffer } = useRobocallFreeOffer()
   const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
+  const [campaign] = useCampaign()
+  const { plan } = usePlan()
+  // Held until the campaign loads, so a Pro campaign never flashes the locks.
+  const freePlan = !!campaign && plan === 'free'
+  const groupByPlan = planPricing && freePlan
   // The Pro/compliance gate lives inside the text, robocall and phone-banking
   // flows, so the tiles never refuse a click.
 
@@ -211,6 +232,71 @@ export const ChannelTileGrid = ({
     }
   }
 
+  const renderTile = (type: OutreachType) => {
+    const meta = CHANNEL_META[type]
+    const isText = type === OUTREACH_TYPES.text
+    const textClosed = isText && smsClosed
+    const smsCountdown =
+      isText && smsCompliance === 'closing' && smsCutoffDate
+        ? SMS_CUTOFF_COPY.countdownTag(formatSmsCutoffDate(smsCutoffDate))
+        : null
+    const hasFreeOffer = type === OUTREACH_TYPES.robocall && !!freeOffer
+    // One tag per tile.
+    const tag = smsCountdown ? (
+      <>
+        <CalendarIcon />
+        {smsCountdown}
+      </>
+    ) : hasFreeOffer ? (
+      <>
+        <GiftIcon />
+        {FREE_OFFER_BADGE}
+      </>
+    ) : undefined
+    const card = (
+      <ChannelCard
+        key={type}
+        icon={textClosed ? <MessageSquareOff /> : meta.icon}
+        iconClassName={textClosed ? 'bg-grayscale-200' : meta.iconTint}
+        label={meta.label}
+        tag={tag}
+        tagTone={hasFreeOffer && !smsCountdown ? 'info' : 'muted'}
+        subCopy={
+          textClosed
+            ? SMS_TILE_CLOSED_COPY
+            : tilePrice(type, planPricing, freePlan)
+        }
+        className={cn(textClosed && 'bg-muted opacity-70 hover:border-border')}
+        onClick={() => handleTileClick(type)}
+      />
+    )
+    return textClosed ? (
+      <Tooltip key={type}>
+        <TooltipTrigger asChild>{card}</TooltipTrigger>
+        <TooltipContent>
+          {SMS_CUTOFF_COPY.closedReason(
+            smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
+          )}
+        </TooltipContent>
+      </Tooltip>
+    ) : (
+      card
+    )
+  }
+
+  const emailTile = onCreateEmail && (
+    <ChannelCard
+      icon={CHANNEL_META.email.icon}
+      iconClassName={CHANNEL_META.email.iconTint}
+      label={CHANNEL_META.email.label}
+      subCopy={planPricing ? CENTS_TILE_PRICES.email : TILE_PRICES.email}
+      onClick={() => {
+        trackEvent(EVENTS.Outreach.ClickCreate, { type: 'email' })
+        onCreateEmail()
+      }}
+    />
+  )
+
   return (
     <section className="space-y-3">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -224,78 +310,50 @@ export const ChannelTileGrid = ({
         </div>
         <OutreachCreditBalance />
       </div>
-      <div
-        className={cn(
-          'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
-          onCreateEmail && 'xl:grid-cols-6',
-        )}
-      >
-        {TILE_ORDER.map((type) => {
-          const meta = CHANNEL_META[type]
-          const isText = type === OUTREACH_TYPES.text
-          const textClosed = isText && smsClosed
-          const smsCountdown =
-            isText && smsCompliance === 'closing' && smsCutoffDate
-              ? SMS_CUTOFF_COPY.countdownTag(formatSmsCutoffDate(smsCutoffDate))
-              : null
-          const hasFreeOffer = type === OUTREACH_TYPES.robocall && !!freeOffer
-          // One tag per tile.
-          const tag = smsCountdown ? (
-            <>
-              <CalendarIcon />
-              {smsCountdown}
-            </>
-          ) : hasFreeOffer ? (
-            <>
-              <GiftIcon />
-              {FREE_OFFER_BADGE}
-            </>
-          ) : undefined
-          const card = (
-            <ChannelCard
-              key={type}
-              icon={textClosed ? <MessageSquareOff /> : meta.icon}
-              iconClassName={textClosed ? 'bg-grayscale-200' : meta.iconTint}
-              label={meta.label}
-              tag={tag}
-              tagTone={hasFreeOffer && !smsCountdown ? 'info' : 'muted'}
-              subCopy={
-                textClosed ? SMS_TILE_CLOSED_COPY : tilePrice(type, planPricing)
-              }
+      {groupByPlan ? (
+        <div
+          className={cn(
+            'flex flex-col gap-4 lg:grid lg:grid-cols-5 lg:gap-3',
+            onCreateEmail && 'lg:grid-cols-6',
+          )}
+        >
+          <div className="flex flex-col gap-2">
+            <p className="flex h-6 items-center text-sm font-medium text-muted-foreground">
+              Free
+            </p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-1">
+              {renderTile(OUTREACH_TYPES.socialMedia)}
+            </div>
+          </div>
+          <div
+            className={cn(
+              'flex flex-col gap-2 lg:col-span-4',
+              onCreateEmail && 'lg:col-span-5',
+            )}
+          >
+            <ProLockedLockup />
+            <div
               className={cn(
-                textClosed && 'bg-muted opacity-70 hover:border-border',
+                'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4',
+                onCreateEmail && 'lg:grid-cols-5',
               )}
-              onClick={() => handleTileClick(type)}
-            />
-          )
-          return textClosed ? (
-            <Tooltip key={type}>
-              <TooltipTrigger asChild>{card}</TooltipTrigger>
-              <TooltipContent>
-                {SMS_CUTOFF_COPY.closedReason(
-                  smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
-                )}
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            card
-          )
-        })}
-        {onCreateEmail && (
-          <ChannelCard
-            icon={CHANNEL_META.email.icon}
-            iconClassName={CHANNEL_META.email.iconTint}
-            label={CHANNEL_META.email.label}
-            subCopy={
-              planPricing ? WIN_PRICING_TILE_PRICES.email : TILE_PRICES.email
-            }
-            onClick={() => {
-              trackEvent(EVENTS.Outreach.ClickCreate, { type: 'email' })
-              onCreateEmail()
-            }}
-          />
-        )}
-      </div>
+            >
+              {PRO_TILE_ORDER.map(renderTile)}
+              {emailTile}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
+            onCreateEmail && 'xl:grid-cols-6',
+          )}
+        >
+          {TILE_ORDER.map(renderTile)}
+          {emailTile}
+        </div>
+      )}
       {showSmsCutoffNotice && (
         <SmsCutoffNoticeDialog
           open

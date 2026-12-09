@@ -60,6 +60,7 @@ vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
 }))
 vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
   usePlan: () => ({
+    plan: mockCampaign.isPro ? 'pro' : 'free',
     creditCents: pricing.creditCents,
     onSubscription: pricing.onSubscription,
   }),
@@ -668,5 +669,41 @@ describe('ChannelTileGrid — header with per-campaign pricing', () => {
     expect(screen.getByText('Email').closest('button')?.textContent).toContain(
       '$0.01/email',
     )
+  })
+})
+
+describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
+  beforeEach(() => {
+    pricing.on = true
+  })
+  afterEach(() => {
+    pricing.on = false
+    mockCampaign = { id: 9, isPro: true }
+  })
+
+  const subCopy = (label: string) =>
+    screen.getByText(label).closest('button')?.textContent
+
+  it('sets social apart as Free and marks the rest as Pro for a free campaign', () => {
+    mockCampaign = { id: 9, isPro: false }
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    expect(screen.getAllByText('Free')).toHaveLength(2)
+    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(subCopy('Social media')).toContain('Free')
+    expect(subCopy('SMS')).toContain('3.5¢/text')
+    expect(subCopy('Robocall')).toContain('4.5¢/call')
+    expect(subCopy('Phone banking')).toContain('Included with Pro')
+    expect(subCopy('Door knocking')).toContain('Included with Pro')
+    expect(subCopy('Email')).toContain('1¢ each, 50¢ minimum')
+  })
+
+  it('shows one grid with no lock for a Pro campaign', () => {
+    mockCampaign = { id: 9, isPro: true }
+    renderGrid()
+
+    expect(screen.queryByLabelText('Locked')).not.toBeInTheDocument()
+    expect(subCopy('Phone banking')).toContain('Included')
+    expect(subCopy('Phone banking')).not.toContain('with Pro')
   })
 })

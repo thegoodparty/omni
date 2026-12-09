@@ -103,7 +103,7 @@ describe('ServeChannelCards', () => {
     const labels = screen.getAllByRole('button').map((b) => b.textContent)
     expect(labels).toEqual([
       'Social mediaFree',
-      'SMS$0.035/text',
+      'SMS3.5¢/text',
       'Phone bankingFree',
       'Door knockingFree',
     ])
@@ -178,9 +178,9 @@ describe('ServeChannelCards prices', () => {
       screen.getByText(label).closest('button')?.textContent
 
     expect(card('Social media')).toContain('Free')
-    expect(card('SMS')).toContain('$0.035/text')
-    expect(card('Poll / Survey')).toContain('$0.035/text')
-    expect(card('Email')).toContain('$0.01/email')
+    expect(card('SMS')).toContain('3.5¢/text')
+    expect(card('Poll / Survey')).toContain('3.5¢/text')
+    expect(card('Email')).toContain('1¢ each, 50¢ minimum')
     expect(card('Phone banking')).toContain('Free')
     expect(card('Door knocking')).toContain('Free')
   })

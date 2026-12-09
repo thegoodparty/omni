@@ -633,8 +633,9 @@ change in the styleguide reaches every screen at once.
   history badges, chat cards and flows all take it from there. Never pick a
   new one per screen, and never use it for status. These tints are brand
   palette colors on purpose; that file is the one place they're allowed.
-  Each channel has its own hue at the 200 step, so no two channels share a
-  color; phone banking is red because every other hue is taken.
+  Each channel has its own hue at the 200 step, and no two channels on the
+  same page share one. Robocall (Win only) and Poll (Serve only) share bright
+  yellow for that reason. No channel uses red: it reads as an error.
 - **Don't use the `secondary` variant** of `Button` or `Badge` (lavender)
   in the product. A quieter button is `outline` or `ghost`; a quiet action in
   blue or red (Regenerate, Remove) is `ghostPrimary` or `ghostDestructive`;
