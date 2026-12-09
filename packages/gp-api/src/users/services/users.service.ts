@@ -699,6 +699,11 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   // so concurrent checkout creations and expiry webhooks can't clobber each
   // other's session tracking. Raw SQL because a conditional single-key JSON
   // update can't be expressed as a Prisma merge.
+  //
+  // It bumps updated_at because that is the version patchUserMetaData and
+  // updateUser lock on. Without the bump, a whole-object metadata write that
+  // read the row before this swap still commits after it and puts the old id
+  // back.
   async compareAndSwapCheckoutSessionId(
     userId: number,
     expectedSessionId: string | null,
@@ -706,11 +711,13 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   ): Promise<boolean> {
     const updatedCount = await this.client.$executeRaw`
       UPDATE "user"
-      SET meta_data = jsonb_set(
-        COALESCE(meta_data, '{}'::jsonb),
-        '{checkoutSessionId}',
-        COALESCE(to_jsonb(${nextSessionId}::text), 'null'::jsonb)
-      )
+      SET
+        meta_data = jsonb_set(
+          COALESCE(meta_data, '{}'::jsonb),
+          '{checkoutSessionId}',
+          COALESCE(to_jsonb(${nextSessionId}::text), 'null'::jsonb)
+        ),
+        updated_at = NOW()
       WHERE id = ${userId}
         AND meta_data->>'checkoutSessionId'
           IS NOT DISTINCT FROM ${expectedSessionId}::text
