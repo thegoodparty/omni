@@ -11,21 +11,14 @@ Production message analysis system deployed on AWS ECS Fargate with Step Functio
 - **`hierarchical_discovery/`** - Multi-cluster analysis with Gemini AI, verbatim quote extraction, action items
 - **`classify/`** - High-throughput civic message classification
 
-### 2. HubSpot-DDHQ Matcher (`hubspot_ddhq_match/`)
-High-performance semantic matching system linking HubSpot candidates to DDHQ election races.
-
-- City-contextualized embeddings with FAISS indices
-- LLM-based federal/state/local race classification
-- 10K+ matches/minute with 1500 concurrent workers
-
-### 3. AI Campaign Plan Generator (`ai_generated_campaign_plan/`)
+### 2. AI Campaign Plan Generator (`ai_generated_campaign_plan/`)
 Generates comprehensive political campaign plans using Gemini LLM.
 
 - 6-section campaign plan orchestration
 - Web search integration via Tavily API
 - Parallel processing with cost tracking
 
-### 4. Autopilot (`autopilot/`)
+### 3. Autopilot (`autopilot/`)
 The conductor Lambda plus its stage-runner agent: scheduled sweeps that drive
 work across ClickUp and the product, and the Playwright-installed agent image
 variant that does the browser work.
@@ -72,17 +65,6 @@ uv run serve/v1_pipeline/scripts/run_pipeline.py --campaign berkley --test
 ENVIRONMENT=development uv run serve/v1_pipeline/scripts/run_pipeline.py --campaign berkley --test
 ```
 
-### HubSpot-DDHQ Matching
-```bash
-cd hubspot_ddhq_match/google_sheets_matcher
-
-# Generate embeddings
-ENVIRONMENT=production BATCH_SIZE=150 MAX_WORKERS=400 uv run generate_embeddings.py
-
-# Run matching
-ENVIRONMENT=production BATCH_SIZE=1000 MAX_WORKERS=1500 uv run parallel_production_matcher.py
-```
-
 ### Campaign Plan Generation
 ```bash
 # Test individual sections
@@ -101,16 +83,13 @@ packages/gp-ai/
 ├── pyproject.toml                 # Root: ALL deps for local development
 ├── shared/
 │   └── pyproject.toml             # gp-shared: core utilities
-├── serve/v1_pipeline/
-│   └── pyproject.toml             # gp-v1-pipeline: pipeline-specific deps
-└── hubspot_ddhq_match/
-    └── pyproject.toml             # gp-ddhq-matcher: matcher-specific deps
+└── serve/v1_pipeline/
+    └── pyproject.toml             # gp-v1-pipeline: pipeline-specific deps
 ```
 
 **Adding dependencies:**
 - Shared utilities (llm, logger, braintrust) → `shared/pyproject.toml`
 - Pipeline-specific (matplotlib, scipy) → `serve/v1_pipeline/pyproject.toml`
-- Matcher-specific (faiss, pyarrow) → `hubspot_ddhq_match/pyproject.toml`
 
 Docker builds use `uv sync --package <name>` to install only required dependencies.
 
@@ -123,8 +102,6 @@ packages/gp-ai/
 │   ├── hierarchical_discovery/   # Multi-cluster analysis
 │   ├── classify/                 # Message classification
 │   └── input/                    # Input data files
-├── hubspot_ddhq_match/           # Race matching system
-│   └── google_sheets_matcher/    # Production matcher
 ├── ai_generated_campaign_plan/   # Campaign planning
 │   ├── orchestrator.py           # Main orchestrator
 │   ├── sections/                 # Plan section generators

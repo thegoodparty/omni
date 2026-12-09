@@ -33,7 +33,6 @@ ENV/
 *.index
 
 # Large project directories (not needed for serve-analyze)
-# hubspot_ddhq_match/ - commented out because we now build ddhq-matcher images
 playground/
 stitch_l2_BR_DDHQ/
 bronze_data/

@@ -515,9 +515,6 @@ jobs:
       - name: apply dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: apply dev/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/ddhq-matcher-fargate
       # Placed after the other dev gp-ai members' steps (ENG-11588: "placed
       # after the existing dev gp-ai steps so a failure in the scout's apply
       # can't stop another member's dev deploy") — background: true already
@@ -548,9 +545,6 @@ jobs:
       - name: reverify dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify dev/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/ddhq-matcher-fargate
       - name: reverify dev/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout
@@ -1179,7 +1173,7 @@ jobs:
           set -euo pipefail
           found=0; missing=0; absent=""
           # KEEP IN SYNC with the "Build service matrix" step in gp-ai.yml.
-          for s in serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright; do
+          for s in serve-analyze autopilot-agent autopilot-agent-playwright; do
             if aws ecr describe-images --repository-name gp-ai-projects \
                  --image-ids "imageTag=$s-$SHA" --region "$AWS_REGION" >/dev/null 2>&1; then
               found=$((found+1))
@@ -1189,10 +1183,10 @@ jobs:
           done
           if [ "$missing" -eq 0 ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
-            echo "All 4 gp-ai images present for $SHA; promoting gp-ai."
+            echo "All 3 gp-ai images present for $SHA; promoting gp-ai."
           elif [ "$found" -eq 0 ]; then
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all four on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
+            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all three on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
           else
             echo "::error::Partial gp-ai image set for $SHA ($found present,$absent missing). A build failed; refusing to promote a mixed set."
             exit 1
@@ -1237,10 +1231,9 @@ jobs:
       - name: Build serve-analyze lambda trigger
         run: bash packages/gp-ai/infrastructure/modules/serve-analyze-fargate/lambda-trigger/build.sh
 
-      # The only roots that consume this zip: prod's serve-analyze and
-      # ddhq-matcher instantiate the forwarder, dev does not (its secrets are
-      # prod-only). Terraform hashes the zip, so it must exist before the prod
-      # plan runs.
+      # The only root that consumes this zip is prod's serve-analyze; dev does
+      # not instantiate the forwarder (its secrets are prod-only). Terraform
+      # hashes the zip, so it must exist before the prod plan runs.
       - name: Build and test swarm alert forwarder lambda
         run: bash packages/gp-ai/infrastructure/modules/swarm-alert-forwarder/lambda/build.sh
 
@@ -1256,9 +1249,6 @@ jobs:
       - name: apply prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/ddhq-matcher-fargate
       - name: apply prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/case-scout
@@ -1297,9 +1287,6 @@ jobs:
       - name: reverify prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/ddhq-matcher-fargate
       - name: reverify prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/case-scout

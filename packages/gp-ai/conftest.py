@@ -1,12 +1,11 @@
 """Project-root pytest config.
 
 The autouse fixture below blocks every test in the repo from emitting
-real Braintrust telemetry. Several test suites (hubspot_ddhq_match,
-serve) call into application code
-that in turn calls `init_braintrust(...)` / `BraintrustClient.init(...)`
-without mocking. With `BRAINTRUST_API_KEY` present in the local `.env`,
-those tests would otherwise authenticate to Braintrust and pollute
-whichever project ended up first to grab the singleton.
+real Braintrust telemetry. Several test suites (autopilot, serve) call into
+application code that in turn calls `init_braintrust(...)` /
+`BraintrustClient.init(...)` without mocking. With `BRAINTRUST_API_KEY` present
+in the local `.env`, those tests would otherwise authenticate to Braintrust and
+pollute whichever project ended up first to grab the singleton.
 
 Clearing the API key keeps `BraintrustClient` in its disabled state for
 the duration of each test — `traced_span`, `traced_call`, and

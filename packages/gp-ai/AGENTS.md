@@ -34,7 +34,7 @@ CI lives in omni at `.github/workflows/gp-ai.yml`. It always runs and gates inte
 | First-time setup              | `docs/getting-started.md`                                                                                                |
 | Working on a specific member  | that member's `README.md` (e.g. `autopilot/README.md`, `serve/v1_pipeline/README.md`)                                     |
 | Cross-member shared code      | `shared/` (note: this is a workspace member, not just a directory — has its own `pyproject.toml`)                        |
-| Failure alarms to the swarm   | `infrastructure/modules/swarm-alert-forwarder/README.md` (prod serve-analyze + ddhq-matcher; CI-applied)                 |
+| Failure alarms to the swarm   | `infrastructure/modules/swarm-alert-forwarder/README.md` (prod serve-analyze; CI-applied)                 |
 | The case scout                | All of it runs in gp-api (`packages/gp-api/src/caseScout/AGENTS.md`); its bucket is `infrastructure/modules/case-scout/` |
 
 ## Code style
@@ -60,7 +60,6 @@ packages/gp-ai/                  # uv workspace root
 │
 ├── shared/                      # WORKSPACE MEMBER — cross-cutting clients & utilities
 ├── serve/v1_pipeline/           # WORKSPACE MEMBER — pipeline service (FastAPI / SQS-driven)
-├── hubspot_ddhq_match/          # WORKSPACE MEMBER — Lambda
 ├── autopilot/                   # WORKSPACE MEMBER — conductor Lambda (lambda/) + stage-runner agent (agent/)
 │
 ├── ai_generated_campaign_plan/  # not a member — older module
