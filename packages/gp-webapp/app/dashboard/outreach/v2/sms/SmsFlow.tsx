@@ -1570,7 +1570,8 @@ export const SmsFlow = ({
       autosave.saving ||
       draftMutation.isPending ||
       !hasWrittenBody ||
-      image === null
+      image === null ||
+      !audience.selectedListId
     ) {
       return
     }
@@ -1585,6 +1586,7 @@ export const SmsFlow = ({
     draftMutation.isPending,
     hasWrittenBody,
     image,
+    audience.selectedListId,
     saveAutosave,
   ])
   const rawStandards = checkSmsStandards(composedMessage, {
