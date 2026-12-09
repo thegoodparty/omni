@@ -36,7 +36,7 @@ describe('LikelyVotersMeter', () => {
     mockUnresolvable = true
   })
 
-  it('shows 1 likely voter for every 5 contacts, out of the win number', async () => {
+  it('shows 1 potential vote for every 5 contacts, out of the win number', async () => {
     mockMetrics = DANA_METRICS
     mockContacts(2153)
 
@@ -47,7 +47,7 @@ describe('LikelyVotersMeter', () => {
       screen.getByText('/ 1,873 votes needed to win', { exact: false }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('progressbar', { name: 'Likely votes' }),
+      screen.getByRole('progressbar', { name: 'Potential votes' }),
     ).toBeInTheDocument()
   })
 
@@ -83,7 +83,7 @@ describe('LikelyVotersMeter', () => {
     )
 
     expect(
-      await screen.findByRole('heading', { name: 'Votes needed to win' }),
+      await screen.findByRole('heading', { name: 'Potential votes' }),
     ).toBeInTheDocument()
     expect(
       screen.getByText('voter contacts you make.', { exact: false }),
@@ -100,7 +100,7 @@ describe('LikelyVotersMeter', () => {
       name: 'How we calculate this number',
     })
     await user.click(help)
-    await screen.findByRole('heading', { name: 'Votes needed to win' })
+    await screen.findByRole('heading', { name: 'Potential votes' })
     await user.keyboard('{Escape}')
 
     await waitFor(() => expect(help).toHaveFocus())
@@ -119,7 +119,7 @@ describe('LikelyVotersMeter', () => {
     const { container } = render(<LikelyVotersMeter />)
 
     expect(
-      await screen.findByLabelText('Loading likely votes'),
+      await screen.findByLabelText('Loading potential votes'),
     ).toBeInTheDocument()
     // A block placeholder inside a <p> fails hydration on the server render.
     expect(container.querySelector('p div')).toBeNull()

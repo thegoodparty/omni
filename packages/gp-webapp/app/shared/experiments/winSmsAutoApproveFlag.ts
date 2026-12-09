@@ -1,8 +1,9 @@
 import { useFlagOn } from './FeatureFlagsProvider'
 
-// Automated review approves Win texts, which takes the send floor from 48
-// hours to Peerly's own 24. gp-api reads the same key for its create check, so
-// the schedule step only offers what the API will accept.
+// Gates the automated text review: the compose-time check on a Win SMS
+// before the candidate pays. gp-api runs the server review and auto-approval
+// on the same key, so the two roll out together. It also takes the send floor
+// from 48 hours to Peerly's own 24, which gp-api enforces on create.
 export const WIN_SMS_AUTO_APPROVE_FLAG_KEY = 'win-sms-auto-approve'
 
 interface UseWinSmsAutoApproveFlagResult {
