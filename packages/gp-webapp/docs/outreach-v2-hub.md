@@ -80,7 +80,8 @@ day a paid draft is planned for, ahead of `date` and `createdAt`.
 
 **A paid campaign's text and robocall save as they are built**
 (`v2/gate/useDraftAutosave.ts`, the email flow's pattern): `SmsFlow` writes the
-draft when it leaves compose (or its preview) and saves again before review
+draft as soon as compose has a message and an image (gp-api refuses a texting
+draft without one), again when it leaves compose (or its preview), and before review
 with the planned day; `RobocallFlow` writes it on compose's Continue, once the
 recording is in. Every later save is `PUT /v1/outreach/drafts/:id`, a full
 replace; a text sends its image only when it changed. Exit with a draft saved

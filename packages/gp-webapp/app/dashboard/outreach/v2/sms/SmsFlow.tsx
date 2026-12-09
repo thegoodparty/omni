@@ -1093,8 +1093,7 @@ export const SmsFlow = ({
       cancelled = true
     }
   }, [open, duplicateImageUrl])
-  // The draft is first written once the message is written: leaving compose
-  // (or its preview) saves it.
+  // Leaving compose (or its preview) saves the message again.
   // Null between opens, so a reopened draft's landing step is never read as
   // a step the candidate just left.
   const previousStepRef = useRef<StepId | null>(null)
@@ -1553,6 +1552,41 @@ export const SmsFlow = ({
     ? message.trim() !== ''
     : message.replace(/\s+/g, '') !== '' &&
       message.replace(/\s+/g, '') !== emptyMessage.replace(/\s+/g, '')
+  // The draft is first saved as soon as compose has a message and an image
+  // (gp-api refuses a texting draft without one), so a candidate who leaves
+  // from compose still has it. Once per open: a failed save is retried on
+  // leaving compose.
+  const composeSaveTriedRef = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      composeSaveTriedRef.current = false
+      return
+    }
+    if (
+      stepId !== 'compose' ||
+      !autosavesDraft ||
+      composeSaveTriedRef.current ||
+      autosave.draftId !== null ||
+      autosave.saving ||
+      draftMutation.isPending ||
+      !hasWrittenBody ||
+      image === null
+    ) {
+      return
+    }
+    composeSaveTriedRef.current = true
+    void saveAutosave()
+  }, [
+    open,
+    stepId,
+    autosavesDraft,
+    autosave.draftId,
+    autosave.saving,
+    draftMutation.isPending,
+    hasWrittenBody,
+    image,
+    saveAutosave,
+  ])
   const rawStandards = checkSmsStandards(composedMessage, {
     candidateNames: identificationNames,
     committeeName,
