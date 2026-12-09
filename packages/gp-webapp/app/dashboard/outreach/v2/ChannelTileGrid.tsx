@@ -30,7 +30,7 @@ import { CHANNEL_META } from './channelMeta'
 import { TILE_PRICES, CENTS_TILE_PRICES } from './channelPrices'
 import { OutreachCreditBalance } from './OutreachCreditBalance'
 import { useCampaign } from '@shared/hooks/useCampaign'
-import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
+import { useBadgePlan } from 'app/dashboard/shared/plan/useBadgePlan'
 import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import type { AudiencePreselect } from './audiencePreselect'
@@ -121,7 +121,7 @@ export const ChannelTileGrid = ({
   const { offer: freeOffer } = useRobocallFreeOffer()
   const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
   const [campaign] = useCampaign()
-  const { plan } = usePlan()
+  const plan = useBadgePlan()
   // Held until the campaign loads, so a Pro campaign never flashes the locks.
   const freePlan = !!campaign && plan === 'free'
   const groupByPlan = planPricing && freePlan

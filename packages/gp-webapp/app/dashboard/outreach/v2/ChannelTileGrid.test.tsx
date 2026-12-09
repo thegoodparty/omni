@@ -38,6 +38,8 @@ let mockCampaign: {
   smsCompliance?: string
   smsCutoffDate?: string
   generalElectionDate?: string
+  plan?: string
+  planEndedAt?: string
 } = { id: 9, isPro: true }
 vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [mockCampaign, vi.fn()],
@@ -60,7 +62,7 @@ vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
 }))
 vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
   usePlan: () => ({
-    plan: mockCampaign.isPro ? 'pro' : 'free',
+    plan: mockCampaign.plan ?? (mockCampaign.isPro ? 'pro' : 'free'),
     creditCents: pricing.creditCents,
     onSubscription: pricing.onSubscription,
   }),
@@ -705,5 +707,18 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     expect(screen.queryByLabelText('Locked')).not.toBeInTheDocument()
     expect(subCopy('Phone banking')).toContain('Included')
     expect(subCopy('Phone banking')).not.toContain('with Pro')
+  })
+
+  it('locks the Pro channels again once a one-time plan has ended', () => {
+    mockCampaign = {
+      id: 9,
+      isPro: false,
+      plan: 'pro',
+      planEndedAt: '2026-11-04T00:00:00.000Z',
+    }
+    renderGrid()
+
+    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(subCopy('Phone banking')).toContain('Included with Pro')
   })
 })
