@@ -34,6 +34,9 @@ export const createBedrockModelAgreements = async (region: string) => {
             throw new Error(`Bedrock model ${modelId} is not ready to invoke`)
           }
           // AWS cannot return the required offer token for an existing agreement.
+          // Keep the same Pulumi name and AWS ID as the managed resource below.
+          // The engine relinquishes a same-ID resource with a read, not a
+          // replacement or deletion, even if the managed entry was protected.
           return bedrockfoundation.ModelAgreement.get(name, modelId, {
             modelId,
             region,
