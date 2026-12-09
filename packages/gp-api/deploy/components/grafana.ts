@@ -7,8 +7,6 @@ import { GLOBAL_ALERTS } from './alerts'
 import {
   buildAlertDescription,
   buildAlertSummary,
-  buildKnownCausesAnnotation,
-  KNOWN_CAUSES_ANNOTATION,
 } from './alerting/alert-notification'
 import {
   ROUTE_EVALUATION_SECONDS,
@@ -473,8 +471,6 @@ export const createGrafanaResources = async ({
   const alertToRule = (
     alert: Alert,
   ): grafana.types.input.alerting.RuleGroupRule => {
-    const knownCauses = buildKnownCausesAnnotation(alert, environment)
-
     return {
       name: alert.name,
       condition: 'C',
@@ -508,7 +504,6 @@ export const createGrafanaResources = async ({
       annotations: {
         summary: buildAlertSummary(alert, environment),
         description: buildAlertDescription(alert, environment),
-        ...(knownCauses ? { [KNOWN_CAUSES_ANNOTATION]: knownCauses } : {}),
       },
       labels: {
         environment,

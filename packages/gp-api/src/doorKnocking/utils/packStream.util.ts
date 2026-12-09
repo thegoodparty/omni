@@ -58,10 +58,8 @@ type StreamPackOptions = {
    * identical: a district whose scan ran into the 25s people-db statement
    * timeout, and a build that fell over on its first statement. The alert on
    * this event cannot tell those apart — it counts the event — so the reader
-   * has always had to open Grafana to find out which one they were looking at.
-   * The `known_causes` registry entry for
-   * `door-knocking-pack-build-failed` is written against this field and the
-   * error code together, so that work can be done before anyone is notified.
+   * has to open Grafana to find out which one they were looking at. This field
+   * and the error code together are what distinguish them.
    *
    * A near-zero `elapsedMs` therefore means the people-db call itself failed at
    * once, not that the request was never eligible — that case cannot reach here.

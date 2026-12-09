@@ -30,8 +30,8 @@ The conductor Lambda plus its stage-runner agent: scheduled sweeps that drive
 work across ClickUp and the product, and the Playwright-installed agent image
 variant that does the browser work.
 
-### 5. Alert filter (`alert_filter/`) and case scout (`case-scout` module)
-The prod alert triage Lambda, and the bucket the in-gp-api case scout writes to.
+### 5. Case scout (`case-scout` module)
+The bucket the in-gp-api case scout writes to, in `infrastructure/modules/`.
 
 ### 6. Infrastructure (`infrastructure/`)
 Terraform modules for AWS deployment (ECS Fargate, Step Functions, Lambda triggers, Secrets Manager).
