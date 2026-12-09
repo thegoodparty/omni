@@ -483,6 +483,12 @@ outreach proposal can carry the same details as `event` (contracts
   every test that builds `OutreachModule`,** not just the ones that touch it
   — around 190 files. Run the WHOLE suite after a module change; a green
   `src/outreach` proves very little.
+- **`POST /outreach/sms/review` is stateless and advisory.** It runs
+  `OutreachSmsReviewService.review` in compose mode (code rules, then one
+  model call capped at 8s, no frequency rule), writes nothing, and answers
+  `{ verdict, findings }`. A DB error inside `review` surfaces as a 500, so
+  the webapp must treat any failure as "no advice", never as a block. There is
+  no throttle on it or on `sms/draft`; not an `@McpTool`.
 - **SMS Improve rewrites the whole message and never sees its locked
   parts.** With `currentDraft`, `POST /outreach/sms/draft` and
   `POST /outreach/serve/sms/draft` receive the full message as sent
