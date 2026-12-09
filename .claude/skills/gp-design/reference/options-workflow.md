@@ -342,9 +342,9 @@ copying them.
     Whether a design goes out for review is the person's call: post nothing
     on your own, not on the ticket and not in Slack. Post the same as a
     comment on the ticket, or in a thread, only when the person asks. A run
-    with no person (a ticket moved to Committed) posts it on the ticket,
-    since that is the only way it reaches anyone. Otherwise the chat reply is
-    the post-back.
+    with no person (a ticket moved to Committed) posts nothing either; its
+    hand-back is its own run output. Otherwise the chat reply is the
+    post-back.
 
 ## One design
 
