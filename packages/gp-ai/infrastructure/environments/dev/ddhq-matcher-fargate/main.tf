@@ -48,20 +48,24 @@ provider "aws" {
 #
 # PRECONDITION, and it cannot be checked from this file: terraform reads a
 # bucket's `force_destroy` from STATE at destroy time, not from any configuration
-# in the apply that destroys it. So the flag has to already be true in this
-# root's state before this configuration is applied. It is set on
-# modules/ddhq-matcher-fargate by the PR that pulled the matcher off the ALB, and
-# that PR's release-train apply is what writes it here.
+# in the apply that destroys it. The flag should therefore already be true in
+# this root's state, written by the release-train apply of the PR that pulled the
+# matcher off the ALB.
 #
-# If that apply has NOT run, the destroy gets as far as the output bucket and
-# halts on BucketNotEmpty with the ECS cluster, Lambda and SNS topic already
-# gone, leaving a half-destroyed root to finish by hand. Check first:
+# If that apply has not run, ci-apply-root.sh refuses this destroy rather than
+# letting it halt on BucketNotEmpty with the cluster, Lambda and SNS topic already
+# gone. That guard has two exits, and only one of them survives the PR that
+# deletes this directory:
+#
+#   1. apply a release that still instantiates the module, which writes the flag;
+#   2. empty the bucket, all versions AND delete markers, after which the guard
+#      lets the delete through. This is the durable one.
+#
+# Check the flag directly before merging:
 #
 #   terraform -chdir=<this root> state pull \
 #     | jq -r '.resources[] | select(.type=="aws_s3_bucket")
 #              | .instances[].attributes.force_destroy'
-#
-# Anything but `true` means stop and apply the earlier PR's release first.
 #
 # The next PR deletes this directory and the step names that deploy it. The
 # directory has to outlive the destroy by one release, because

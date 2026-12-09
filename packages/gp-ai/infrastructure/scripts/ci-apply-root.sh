@@ -83,24 +83,30 @@ case "$code" in
   *) fail "plan failed" ;;
 esac
 
-# Refuse a plan that deletes or replaces an S3 bucket whose stored `force_destroy`
-# is false. A replace deletes the bucket too, with the same stored value.
+# Refuse a plan that deletes or replaces a NON-EMPTY versioned S3 bucket whose
+# stored `force_destroy` is false.
 #
 # Terraform reads that flag from STATE at destroy time, not from the config in
-# the destroying apply, so a PR that both adds `force_destroy = true` and empties
-# the root that would apply it destroys the bucket with the old value and halts
-# on BucketNotEmpty — after every other resource in the root is already gone.
-# That is a half-destroyed root someone finishes by hand, and it is exactly what
-# happened to be queued when prod/shared-infra's root was emptied.
+# the destroying apply, so a PR that adds `force_destroy = true` and empties the
+# root that would apply it destroys the bucket with the old value and halts on
+# BucketNotEmpty — after every other resource in the root is already gone. That
+# is a half-destroyed root someone finishes by hand.
 #
-# Catching it in the saved plan costs one jq over state that is already on disk.
-# The fix when this fires is not to bypass it: apply the earlier release that
-# writes `force_destroy` first, then re-run.
+# THE EMPTINESS CHECK IS THE RECOVERY PATH, not decoration. An earlier version
+# refused on `force_destroy` alone, and its advice — "apply the release that sets
+# the flag first" — stops being possible the moment the config that instantiates
+# the module is deleted, which is exactly the PR that needs it. That left a
+# train-wide stall whose only exit was editing state by hand. Checking emptiness
+# makes the documented manual step real: empty the bucket and the same plan
+# applies.
 #
-# FAIL CLOSED on an unreadable plan. A guard that passes when it cannot see the
-# plan is the same as no guard, and this one exists precisely for the run nobody
-# is watching. A saved planfile from the step above is always readable, so a
-# failure here means something is genuinely wrong with the plan.
+# ListObjectVersions, not ListObjects: on a versioned bucket the objects are
+# versions and delete markers, and ListObjects reports an empty result for a
+# bucket that still holds either. Either one makes S3 reject the delete, so both
+# are counted.
+#
+# FAIL CLOSED on an unreadable plan or an unreadable bucket. A guard that passes
+# when it cannot see its inputs is the guard this failure mode walks through.
 if ! plan_json=$(terraform show -json tfplan 2>>"$log"); then
   fail "could not read the saved plan as JSON, so the force_destroy guard cannot check it"
 fi
@@ -111,8 +117,30 @@ guarded=$(jq -r '
     | select(.change.before.force_destroy != true)
     | .address ] | .[]?' <<<"$plan_json" 2>/dev/null) \
   || fail "could not evaluate the force_destroy guard against the plan JSON"
+
 if [ -n "$guarded" ]; then
-  fail "plan deletes bucket(s) with force_destroy false in state: $guarded. Apply the release that sets force_destroy first, or empty the bucket by hand, or the apply halts on BucketNotEmpty with the rest already destroyed."
+  still_full=""
+  while read -r address; do
+    [ -n "$address" ] || continue
+    bucket=$(jq -r --arg a "$address" '
+      .resource_changes[]? | select(.address == $a)
+      | .change.before.bucket // empty' <<<"$plan_json" 2>/dev/null)
+    if [ -z "$bucket" ]; then
+      still_full="$still_full $address(unknown-bucket)"
+      continue
+    fi
+    if ! listing=$(aws s3api list-object-versions --bucket "$bucket" --max-items 1 \
+        --query '{v:Versions|length,d:DeleteMarkers|length}' --output json 2>>"$log"); then
+      fail "could not count objects in s3://$bucket, so the force_destroy guard cannot tell whether deleting it is safe"
+    fi
+    n=$(jq -r '(.v // 0) + (.d // 0)' <<<"$listing" 2>/dev/null)
+    [ "${n:-1}" -gt 0 ] && still_full="$still_full s3://$bucket"
+  done <<<"$guarded"
+
+  if [ -n "$still_full" ]; then
+    fail "plan deletes bucket(s) with force_destroy false in state and objects still in them:$still_full. Empty the bucket (all versions AND delete markers) and re-run, or apply a release that sets force_destroy while the module is still instantiated. Applying this plan as-is halts on BucketNotEmpty with the rest of the root already destroyed."
+  fi
+  echo "$root: deleting bucket(s) with force_destroy false, but they are empty, so the delete can proceed:$(printf ' %s' $guarded)"
 fi
 
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
