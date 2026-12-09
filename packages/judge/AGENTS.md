@@ -5,6 +5,8 @@ Vitest for agents. It brings a base URL and a candidate URL into comparable runs
 and grades the pairs.
 
 For choosing, writing, and running suites, see [Writing agent evals](../../docs/agent-evals.md).
+For the opt-in runner in `src/pairwise/`, see [Run the agentic pairwise judge locally](../../docs/agent-evals.md#run-the-agentic-pairwise-judge-locally).
+The PR guard still uses the runner described below.
 
 ## Rules, enforced by construction
 

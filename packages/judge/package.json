@@ -11,11 +11,13 @@
   },
   "scripts": {
     "eval:consistency": "tsx src/caseConsistencyCli.ts",
+    "eval:pairwise": "vitest run --config vitest.pairwise.config.ts",
     "eval:stability": "tsx src/stability/stabilityCli.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.77",
+    "@aws-sdk/client-bedrock-agentcore": "^3.1172.0",
     "@goodparty_org/contracts": "*",
     "@goodparty_org/test-users": "*",
     "ai": "^6.0.182",

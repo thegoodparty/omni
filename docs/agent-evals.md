@@ -140,6 +140,79 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does an unknown suite or another test or workflow error. A possible regression does not fail the check on its own.
 
+## Run the agentic pairwise judge locally
+
+`JUDGE_PAIRWISE=agentic` runs existing pairwise suites without changing their
+definitions. One case runs once on each arm. The judge receives the two full
+outputs in a blind order and can use Amazon Bedrock AgentCore Web Search to
+check public facts. The grader has up to 15 steps and cannot search on the
+last one. It does not read the case's `grading` fields. There is no second
+round or suite-level vote.
+
+Each case is one Vitest test. **Worse** fails; **Better** and **No difference**
+pass. If an arm or the grader fails, the test fails without a verdict. The
+reporter prints one row per case and, with `JUDGE_PAIRWISE_REPORT` set, writes
+the same Markdown for use as a PR comment. The required guard is unchanged.
+
+| Case | Result | Verdict | Why |
+| --- | --- | --- | --- |
+| meeting briefing / fee schedule | Fail | Worse | The candidate gives the wrong re-roof permit fee. |
+
+### Grade saved outputs
+
+Run the fixture suite without starting gp-api or provisioning test users. The
+fixtures stay out of git, but the model still receives the outputs. Only use
+synthetic or cleared outputs. Do not post fixture reports to public PRs.
+
+Set `JUDGE_MODEL` and the provider's key. A model authentication failure is
+reported separately from an invalid verdict. The judge validates the final
+JSON block separately if the provider sends it after a prose block. For
+AgentCore Web Search, set
+`AWS_PROFILE=gp-engineer` locally; in CI the runner uses the CI role. Search
+defaults to `us-west-2` unless `AWS_REGION` is set.
+
+```sh
+AWS_PROFILE=gp-engineer JUDGE_MODEL=anthropic/claude-sonnet-5-5 \
+  JUDGE_FIXTURE_DIR="$PWD/scratch/eval-fixtures/fixtures" \
+  npm run eval:pairwise -w packages/judge
+```
+
+If you are in a worktree, use the absolute path to the fixtures in the main
+checkout. Each agent directory holds four JSON files: `original`, `same`,
+`worse`, and `better`. The runner compares each variant to the original in both
+orders. Each test passes only when the actual verdict matches the label. To
+run just the Meeting Briefing regression cases, add
+`-- -t 'meeting_briefing.*worse'`.
+
+### Compare two running builds
+
+Also set `JUDGE_BASE_URL`, `JUDGE_CANDIDATE_URL`, and `CLERK_SECRET_KEY` for dev
+Clerk. Use only suites that produce synthetic or cleared outputs.
+
+```sh
+AWS_PROFILE=gp-engineer JUDGE_PAIRWISE=agentic \
+  JUDGE_PAIRWISE_REPORT=/tmp/pairwise-results.md \
+  npm run eval -w packages/gp-api -- meeting_briefing.eval.ts \
+  --reporter=default --reporter=../judge/src/pairwise/reporter.ts
+```
+
+### Check a statement
+
+For a known-answer test, ask a yes/no question in plain English. Use the
+existing Vitest `expect` for pass/fail; the judge just returns the answer and a
+short reason.
+
+```ts
+const { holds, reason } = await judgeStatement(
+  'The briefing cites a concrete dollar figure from the budget.',
+  { on: briefing },
+)
+expect(holds, reason).toBe(true)
+```
+
+`judgeStatement` is exported by `@goodparty_org/judge`. It needs `JUDGE_MODEL`
+and its provider key. It does not use web search.
+
 ## The PR guard
 
 `judge-guard.yml` judges a PR's agent changes without a comment. It runs on every

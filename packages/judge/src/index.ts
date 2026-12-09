@@ -10,6 +10,7 @@ export {
   type ExpectedResultRunContext,
 } from './expectedResult'
 export { type JudgeModel } from './judgeModel'
+export { judgeStatement } from './pairwise/grader'
 export {
   isPairwiseAgentEvalSuite,
   type AgentRunResult,
