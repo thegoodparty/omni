@@ -129,12 +129,20 @@ if [ -n "$guarded" ]; then
       still_full="$still_full $address(unknown-bucket)"
       continue
     fi
-    # length(...) WITH PARENTHESES. A bare `|length` is a field lookup named
-    # "length", which yields null on an array, and `// 0` then turns a bucket
-    # with 3,000 objects into "0 objects". The first version of this guard
-    # shipped exactly that and let every delete through.
+    # TWO WAYS THIS QUERY HAS BEEN WRONG, both caught in review rather than by me.
+    #
+    # A bare `|length` is a field lookup named "length", not the length function:
+    # on an array it yields null, and `(.v // 0)` then turned a bucket with
+    # 3,000 objects into "0 objects", so the guard admitted every delete.
+    #
+    # Then length(Versions) alone ERRORS when the listing has no Versions key.
+    # S3 omits those keys entirely when the bucket is empty, so the one case the
+    # guard must allow — a truly empty bucket — failed instead. That inverted the
+    # guard into refusing only the safe case. The JMESPath fallback below
+    # supplies an empty array for a missing key, so absent and empty both count
+    # as zero and neither is an error.
     if ! listing=$(aws s3api list-object-versions --bucket "$bucket" --max-items 1 \
-        --query '{v:length(Versions),d:length(DeleteMarkers)}' --output json 2>>"$log"); then
+        --query '{v:length(Versions || `[]`),d:length(DeleteMarkers || `[]`)}' --output json 2>>"$log"); then
       fail "could not count objects in s3://$bucket, so the force_destroy guard cannot tell whether deleting it is safe"
     fi
     # `// 0` is gone on purpose: a null here means the count could not be read,
