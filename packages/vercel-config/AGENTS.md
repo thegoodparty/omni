@@ -120,8 +120,9 @@ gp-ui has no usage monitor (ENG-11874): its usage series is 92.6% preview
 traffic from the end-to-end suite that runs against every PR preview, and the
 usage trigger's only filter is the meter name, so no floor can separate that
 suite from visitors. Do not add one back without a way to filter preview
-traffic; `index.ts` carries the numbers. `ar_default` still emails team owners
-at high severity and up.
+traffic; `index.ts` carries the numbers, and
+`docs/adr/2026-12-09-gp-ui-usage-anomalies-are-not-monitored.md` records the
+decision. `ar_default` still emails team owners at high severity and up.
 
 Vercel's own default monitor, `ar_default`, covers every project at high
 severity and up and emails team owners. It is left alone: the API lets only
