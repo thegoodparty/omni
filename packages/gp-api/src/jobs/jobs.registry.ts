@@ -383,7 +383,7 @@ export const JOBS = {
     concurrency: 2,
     maxConcurrent: 10,
   }),
-  // Serve onboarding's own start, off the request path: a Gemini search for
+  // Serve onboarding's own start, off the request path: a Brave search for
   // starter issues plus both dispatches took 25 to 55 seconds, longer than a
   // mobile browser holds a fetch open (ENG-11702).
   communityIssueOnboarding: defineJob({

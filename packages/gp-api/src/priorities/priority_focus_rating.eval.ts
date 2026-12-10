@@ -2,27 +2,35 @@ import {
   defineExpectedResultEvalSuite,
   type ExpectedResultRunContext,
 } from '@goodparty_org/judge'
+import { Test } from '@nestjs/testing'
+import { LoggerModule } from 'nestjs-pino'
 import { expect } from 'vitest'
 import type { z } from 'zod'
-import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import type {
+  FocusRatingDeps,
   FocusRatingIssue,
   FocusRatingPlace,
   FocusRatingsSchema,
 } from './services/priorityFocusRating.service'
 
 // The rating a winner's welcome cards get for what they ran on: the two
-// prompts and the schema PriorityFocusRatingService sends, against the real
-// model. The judgment is the first win each issue got, which the design's
-// rubric decides by who has to say yes, and whether every issue came back
-// rated with a recap phrase, since a card may never show a blank.
+// prompts, the schema and the model PriorityFocusRatingService sends, against
+// the real model: one AgentCore Web Answer call and one structured extraction.
+// The judgment is the first win
+// each issue got, which the design's rubric decides by who has to say yes, and
+// whether every issue came back rated with a recap phrase, since a card may
+// never show a blank.
 //
 // Every place and issue below is invented, so no local source exists and each
 // rating is the model's estimate. omni is public: never commit a real
 // official's issues here.
 //
-// The only model calls are the rating's own, so a run needs GEMINI_API_KEY
-// and no JUDGE_MODEL. Run it with
+// The rating resolves its model deps through the real LlmModule rather than
+// constructing them, so the suite keeps up if the shared research service
+// changes its constructor. A run needs `AI_MODELS` naming a catalog model,
+// `AGENTCORE_WEB_ANSWER_GATEWAY_URL` and AWS credentials for that gateway,
+// plus the local model resolver's Anthropic key. No `JUDGE_MODEL` is needed.
+// The PR guard has no gateway. To run against a configured gateway, use
 // `npm run eval -w packages/gp-api -- priority_focus_rating`.
 
 type RatingInput = { place: FocusRatingPlace; issues: FocusRatingIssue[] }
@@ -42,35 +50,46 @@ const checkRatings =
       ).toBe(true)
   }
 
+const ratingDeps = async () => {
+  const [{ LlmModule }, { LlmService }, { WebGroundedCompletionService }] =
+    await Promise.all([
+      import('@/llm/llm.module.js'),
+      import('@/llm/services/llm.service.js'),
+      import('@/llm/services/webGroundedCompletion.service.js'),
+    ])
+  const moduleRef = await Test.createTestingModule({
+    imports: [
+      LoggerModule.forRoot({ pinoHttp: { enabled: false } }),
+      LlmModule,
+    ],
+  }).compile()
+  const deps: FocusRatingDeps = {
+    research: moduleRef.get(WebGroundedCompletionService),
+    llm: moduleRef.get(LlmService),
+  }
+  return { deps, close: () => moduleRef.close() }
+}
+
 export default defineExpectedResultEvalSuite('priority_focus_rating', {
-  skip: true,
+  skip:
+    process.env.CI === 'true' || !process.env.AGENTCORE_WEB_ANSWER_GATEWAY_URL,
   run: async (
     { place, issues }: RatingInput,
     ctx: ExpectedResultRunContext,
   ) => {
-    const [{ GeminiService }, rating] = await Promise.all([
-      import('@/vendors/google/services/gemini.service.js'),
-      import('@/priorities/services/priorityFocusRating.service.js'),
-    ])
-    const {
-      FOCUS_RATING_MODEL,
-      FocusRatingsSchema,
-      focusRatingSearchPrompt,
-      focusRatingStructuredPrompt,
-    } = rating
-    const gemini = new GeminiService(createMockLogger())
-    const search = await gemini.generateWithSearch(
-      focusRatingSearchPrompt(place, issues),
-      { model: FOCUS_RATING_MODEL },
-    )
-    await ctx.annotate(search.text, 'search')
-    const { ratings } = await gemini.generateStructured(
-      focusRatingStructuredPrompt(place, issues, search.text),
-      FocusRatingsSchema,
-      { model: FOCUS_RATING_MODEL },
-    )
-    await ctx.annotate(JSON.stringify(ratings), 'ratings')
-    return ratings
+    const { generateFocusRatings } =
+      await import('./services/priorityFocusRating.service.js')
+    const { deps, close } = await ratingDeps()
+    try {
+      const { ratings, fetchedSourceUrls, searchText } =
+        await generateFocusRatings(deps, place, issues)
+      await ctx.annotate(searchText, 'search')
+      await ctx.annotate(`${fetchedSourceUrls.size} cited sources`, 'sources')
+      await ctx.annotate(JSON.stringify(ratings), 'ratings')
+      return ratings
+    } finally {
+      await close()
+    }
   },
   cases: [
     {

@@ -132,7 +132,7 @@ export class CampaignStoryIntakeService {
   }
 
   // The existing story page's "Help me rewrite": expand a rough answer via
-  // Gemini. Throws ForbiddenException at the per-campaign lifetime cap.
+  // LlmService. Throws ForbiddenException at the per-campaign lifetime cap.
   elaborate(
     campaignId: number,
     input: RewriteCampaignStoryInput,

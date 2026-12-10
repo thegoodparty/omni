@@ -100,7 +100,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   },
 
   GOOGLE_API_KEY: { tier: 'degradable', feature: 'google-services' },
-  GEMINI_API_KEY: { tier: 'degradable', feature: 'google-services' },
 
   SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },

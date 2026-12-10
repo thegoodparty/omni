@@ -4,7 +4,7 @@ The shared resolver in `services/inferenceModels.ts` supplies the same Claude
 models to background agents, the five chat scopes, one-offs and Case Scout.
 Deployed gp-api (preview, dev and prod) calls Bedrock; local runs and direct
 local evals still use Anthropic. No deployed call falls back to another
-provider. Gemini and Python keep their own clients.
+provider. Python keeps its own client.
 
 - **Non-streaming** (`chatCompletion`, `jsonCompletion`, `toolCompletion`) use
   `generateText` / `generateObject` from the `ai` SDK.
@@ -12,6 +12,29 @@ provider. Gemini and Python keep their own clients.
   private people tools, either the supplied abort signal or an HTTP disconnect
   cancels the stream and its people reads. Cancellation is not a tool error;
   real private tool failures still surface only as a generic error.
+
+## Web-grounded research
+
+`services/webGroundedCompletion.service.ts` is the one research call that is
+web-grounded without provider-side browsing. `research(prompt)` runs
+`streamChatCompletion` on the pinned `WEB_RESEARCH_MODEL`
+(`bedrock.anthropic.claude-sonnet-5-5`) with exactly two tools, both the shared
+executors the background agents already use: `agents/tools/webSearch.ts`
+(`searchWeb`) and `agents/tools/fetchPage.ts` (`readPage`, over the
+SSRF-checked `AgentWebService`). No second Brave client, no agent run, no
+change to the tools' contracts.
+
+It is public-only and bounded: the prompt steers the model to short standalone
+public queries, forbids private data in a query, and requires snippets,
+results and page text to be treated as data. Six steps, a 45-second budget per
+tool call and a three-minute total deadline, all cut by one abort signal. It
+fails (502) rather than answering from nothing on a missing
+`BRAVE_API_KEY`, a failed search, no successful search at all, a model or
+stream error, or a blank answer. A search that genuinely returned zero results
+is a success, so a caller can tell "found nothing" from "could not look".
+
+`sourceUrls` holds only pages that were actually fetched, both the requested
+and the final URL after redirects. A snippet's URL is never a source.
 
 ## Inference transports
 

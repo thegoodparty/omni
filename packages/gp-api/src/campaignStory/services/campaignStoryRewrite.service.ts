@@ -1,6 +1,11 @@
-import { ForbiddenException, Injectable } from '@nestjs/common'
-import { GEMINI_MODEL } from '@/vendors/google/gemini.types'
-import { GeminiService } from '@/vendors/google/services/gemini.service'
+import {
+  BadGatewayException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common'
+import type { InferenceModelId } from '@/llm/modelCatalog'
+import { LlmService } from '@/llm/services/llm.service'
+import type { LlmMessage } from '@/llm/types/llmMessages.types'
 import {
   CampaignStoryRewrite,
   CampaignStoryRewriteSchema,
@@ -8,9 +13,7 @@ import {
 import { RewriteCampaignStoryInput } from '../schemas/rewriteCampaignStory.schema'
 import { CampaignStoryService } from './campaignStory.service'
 
-// Pinned to stable Flash 3.5 (not the GeminiService default 3-flash-preview)
-// so the rewrite voice doesn't drift with the preview channel.
-const REWRITE_MODEL = GEMINI_MODEL.FLASH_3_5
+const REWRITE_MODEL: InferenceModelId = 'bedrock.anthropic.claude-sonnet-5-5'
 
 const FIELD_GUIDANCE: Record<RewriteCampaignStoryInput['field'], string> = {
   why: 'why they are running — the moment, people, or breaking point that pushed them to put their name on the ballot. This is their stump-speech opener.',
@@ -40,7 +43,7 @@ const SYSTEM_INSTRUCTION = [
 @Injectable()
 export class CampaignStoryRewriteService {
   constructor(
-    private readonly gemini: GeminiService,
+    private readonly llm: LlmService,
     private readonly campaignStory: CampaignStoryService,
   ) {}
 
@@ -54,34 +57,46 @@ export class CampaignStoryRewriteService {
         'You have reached your AI rewrite limit for this campaign.',
       )
     }
-    // Refund the admitted attempt if the Gemini call fails so an infra error
+    // Refund the admitted attempt if the model call fails so an infra error
     // doesn't permanently consume a lifetime slot.
     try {
-      return await this.gemini.generateStructured(
-        this.buildPrompt(input, candidateName),
-        CampaignStoryRewriteSchema,
-        { model: REWRITE_MODEL, systemInstruction: SYSTEM_INSTRUCTION },
-      )
+      const { object } = await this.llm.jsonCompletion({
+        messages: this.buildMessages(input, candidateName),
+        schema: CampaignStoryRewriteSchema,
+        models: [REWRITE_MODEL],
+        // High enough that a re-run produces a different rewrite.
+        temperature: 0.7,
+        // The route answers synchronously; a retry chain would only lengthen
+        // the request for a provider failure it cannot fix.
+        retries: 0,
+      })
+      return object
     } catch (error) {
       await this.campaignStory.rollbackRewriteAttempt(campaignId)
-      throw error
+      throw new BadGatewayException('LLM provider error', { cause: error })
     }
   }
 
-  private buildPrompt(
+  private buildMessages(
     input: RewriteCampaignStoryInput,
     candidateName: string,
-  ): string {
+  ): LlmMessage[] {
     return [
-      `Candidate name: ${candidateName || 'The candidate'}.`,
-      `This passage is about ${FIELD_GUIDANCE[input.field]}`,
-      ...(input.title ? [`This policy is titled: "${input.title}".`] : []),
-      'Here is what the candidate wrote (it may be rough, short, or',
-      'unpolished):',
-      '"""',
-      input.text,
-      '"""',
-      'Rewrite it following your instructions.',
-    ].join('\n')
+      { role: 'system', content: SYSTEM_INSTRUCTION },
+      {
+        role: 'user',
+        content: [
+          `Candidate name: ${candidateName || 'The candidate'}.`,
+          `This passage is about ${FIELD_GUIDANCE[input.field]}`,
+          ...(input.title ? [`This policy is titled: "${input.title}".`] : []),
+          'Here is what the candidate wrote (it may be rough, short, or',
+          'unpolished):',
+          '"""',
+          input.text,
+          '"""',
+          'Rewrite it following your instructions.',
+        ].join('\n'),
+      },
+    ]
   }
 }

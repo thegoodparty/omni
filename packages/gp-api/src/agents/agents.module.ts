@@ -5,6 +5,6 @@ import { AgentWebService } from './tools/agentWeb.service'
 
 @Module({
   providers: [AgentsService, AgentWebService, AgentBrowserService],
-  exports: [AgentsService],
+  exports: [AgentsService, AgentWebService],
 })
 export class AgentsModule {}

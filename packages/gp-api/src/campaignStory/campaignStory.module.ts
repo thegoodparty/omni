@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common'
+import { LlmModule } from '@/llm/llm.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { WebsitesModule } from '@/websites/websites.module'
 import { CampaignStoryController } from './campaignStory.controller'
@@ -7,7 +8,7 @@ import { CampaignStoryRewriteService } from './services/campaignStoryRewrite.ser
 import { CampaignStoryStateService } from './services/campaignStoryState.service'
 
 @Module({
-  imports: [ClerkModule, WebsitesModule],
+  imports: [LlmModule, ClerkModule, WebsitesModule],
   controllers: [CampaignStoryController],
   providers: [
     CampaignStoryService,

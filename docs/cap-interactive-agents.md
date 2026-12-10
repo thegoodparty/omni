@@ -74,13 +74,12 @@ then retry; 4xx errors `bail()` immediately.
 | **Chief of Staff chat** (elected officials) | `src/chats/general/controllers/general-chats.controller.ts` — `POST /v1/chats`, `…/:conversationId/messages` (SSE)             | `streamChatCompletion` via `ChatStreamService`                | `CHIEF_OF_STAFF_MODELS`: Sonnet 4.6, then Opus 4.7 | `crud_priorities`, `list_briefings`, `get_briefing`, `web_search`, `query_constituent_data`, `describe_constituent_data`, `read_community_issues` |
 | **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 30) | `ORDINANCE_FLOW_MODELS`: Sonnet 4.6, then Opus 4.7 | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
 
-Other non-chat **generation** surfaces (not interactive chat) live elsewhere and
-split across two providers. Some go through `LlmService` (Claude) non-streaming
-methods — `src/polls/` (poll bias analysis), `src/topIssues/`, and the
-`src/elections/` race-location extraction. Others go through a separate
-`GeminiService` (`src/vendors/google/`) for Google-Search-grounded generation —
-`src/campaignStory/` (rewrite candidate story), `src/campaignStrategy/`
-(community events), and `src/onboarding/localNews.service.ts`.
+Other non-chat **generation** surfaces (not interactive chat) live elsewhere in
+gp-api. All of them go through `LlmService`'s non-streaming methods (Claude,
+Bedrock in deployed environments) — `src/polls/` (poll bias analysis),
+`src/topIssues/`, the `src/elections/` race-location extraction, and
+`src/campaignStory/` (rewrite candidate story). gp-api has no Gemini client of
+its own; the Python services in gp-ai-projects keep theirs.
 
 ### Streaming mechanics (the `src/chats/` path)
 

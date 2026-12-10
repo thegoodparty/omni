@@ -13,7 +13,8 @@ import {
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { useTestService } from '@/test-service'
-import { GeminiService } from '@/vendors/google/services/gemini.service'
+import { LlmService } from '@/llm/services/llm.service'
+import { WebGroundedCompletionService } from '@/llm/services/webGroundedCompletion.service'
 import { FocusRatingsSchema } from './services/priorityFocusRating.service'
 
 const service = useTestService({ jobs: true })
@@ -26,13 +27,15 @@ let eoOrgSlug: string
 
 const eoHeaders = () => ({ headers: { 'x-organization-slug': eoOrgSlug } })
 
-const searchSpy = () => service.app.get(GeminiService).generateWithSearch
-const structuredSpy = () => service.app.get(GeminiService).generateStructured
+const searchSpy = () => service.app.get(WebGroundedCompletionService).research
+const jsonCompletion = vi.fn()
 const dispatchSpy = () =>
   service.app.get(CommunityIssueDispatchService).onElectedOfficeCreated
 
 const getFocus = async () =>
   (await service.client.get<OnboardingFocus>(FOCUS_PATH, eoHeaders())).data
+
+const DAY_AVENUE_URL = 'https://news.example.com/day-avenue-petition'
 
 const RATINGS = {
   ratings: [
@@ -42,7 +45,7 @@ const RATINGS = {
       resident_interest_basis: 'local_sources',
       first_win: 'weeks',
       first_win_basis: 'local_sources',
-      source_urls: ['https://news.example.com/day-avenue-petition'],
+      source_urls: [DAY_AVENUE_URL],
       recap_line: 'slowing the traffic on Day Avenue.',
     },
     {
@@ -57,6 +60,14 @@ const RATINGS = {
     },
   ],
 }
+
+const researched = (sourceUrls: string[]) => ({
+  text: 'search results',
+  sourceUrls: new Set(sourceUrls),
+})
+
+const ratedWith = (ratings: unknown[]) =>
+  jsonCompletion.mockResolvedValue({ object: { ratings } })
 
 const NO_STARTER_ISSUES = { issues: [] }
 
@@ -104,7 +115,7 @@ const RAN_ON = [
 ]
 
 // A top list that already carries a first win, so the starter search is
-// skipped and every Gemini call in the test is the rating's.
+// skipped and every research call in the test is the rating's.
 const createRatedIssue = () =>
   service.prisma.communityIssue.create({
     data: {
@@ -149,18 +160,19 @@ beforeEach(() => {
     { label: 'Traffic safety', score: 71, priority: 'high' },
     { label: 'Housing costs', score: 64, priority: 'high' },
   ])
-  const gemini = service.app.get(GeminiService)
-  vi.spyOn(gemini, 'generateWithSearch').mockResolvedValue({
-    text: 'search results',
-    searchQueries: [],
-    sources: [],
-  })
-  vi.spyOn(gemini, 'generateStructured').mockImplementation((_prompt, schema) =>
-    Promise.resolve(
-      schema.parse(
-        Object.is(schema, FocusRatingsSchema) ? RATINGS : NO_STARTER_ISSUES,
-      ),
-    ),
+  jsonCompletion.mockReset().mockImplementation((call) =>
+    Promise.resolve({
+      object: Object.is(call.schema, FocusRatingsSchema)
+        ? RATINGS
+        : NO_STARTER_ISSUES,
+    }),
+  )
+  vi.spyOn(
+    service.app.get(WebGroundedCompletionService),
+    'research',
+  ).mockResolvedValue(researched([DAY_AVENUE_URL]))
+  vi.spyOn(service.app.get(LlmService), 'jsonCompletion').mockImplementation(
+    jsonCompletion,
   )
   vi.spyOn(
     service.app.get(CommunityIssueDispatchService),
@@ -243,7 +255,7 @@ describe('rating what a winner ran on', () => {
     })
     vi.mocked(searchSpy()).mockImplementation(async () => {
       await searchHeld
-      return { text: 'search results', searchQueries: [], sources: [] }
+      return researched([DAY_AVENUE_URL])
     })
 
     await service.client.post(START_PATH, {}, eoHeaders())
@@ -273,7 +285,7 @@ describe('rating what a winner ran on', () => {
   it('leaves a card unrated when the search fails and rates on the next attempt', async () => {
     await createOffice(RAN_ON)
     await createRatedIssue()
-    vi.mocked(searchSpy()).mockRejectedValueOnce(new Error('Gemini down'))
+    vi.mocked(searchSpy()).mockRejectedValueOnce(new Error('search down'))
     // A failed dispatch is what makes the job run again. It runs after the
     // failed search, so what it reads is what an official would be shown.
     let afterFailedSearch: OnboardingFocus | null = null
@@ -324,19 +336,19 @@ describe('rating what a winner ran on', () => {
         lastRefreshedRunId: 'run-1',
       },
     })
-    vi.mocked(structuredSpy()).mockResolvedValue({
-      ratings: [
-        {
-          id: 'c1',
-          resident_interest: 'high',
-          resident_interest_basis: 'estimate',
-          first_win: 'months',
-          first_win_basis: 'local_sources',
-          source_urls: ['https://news.example.com/nicotine-hearing'],
-          recap_line: 'the nicotine policy',
-        },
-      ],
-    })
+    const nicotineUrl = 'https://news.example.com/nicotine-hearing'
+    vi.mocked(searchSpy()).mockResolvedValue(researched([nicotineUrl]))
+    ratedWith([
+      {
+        id: 'c1',
+        resident_interest: 'high',
+        resident_interest_basis: 'estimate',
+        first_win: 'months',
+        first_win_basis: 'local_sources',
+        source_urls: [nicotineUrl],
+        recap_line: 'the nicotine policy',
+      },
+    ])
 
     await service.client.post(START_PATH, {}, eoHeaders())
     await service.jobs.settle()
@@ -382,19 +394,17 @@ describe('rating what a winner ran on', () => {
       })
     const dismissed = await unratedIssue('Not mine', new Date())
     const live = await unratedIssue('The nicotine policy', null)
-    vi.mocked(structuredSpy()).mockResolvedValue({
-      ratings: [
-        {
-          id: 'c1',
-          resident_interest: 'high',
-          resident_interest_basis: 'estimate',
-          first_win: 'months',
-          first_win_basis: 'estimate',
-          source_urls: [],
-          recap_line: 'the nicotine policy',
-        },
-      ],
-    })
+    ratedWith([
+      {
+        id: 'c1',
+        resident_interest: 'high',
+        resident_interest_basis: 'estimate',
+        first_win: 'months',
+        first_win_basis: 'estimate',
+        source_urls: [],
+        recap_line: 'the nicotine policy',
+      },
+    ])
 
     await service.client.post(START_PATH, {}, eoHeaders())
     await service.jobs.settle()
@@ -407,6 +417,35 @@ describe('rating what a winner ran on', () => {
       ).firstWin
     expect(await firstWinOf(live.id)).toBe('months')
     expect(await firstWinOf(dismissed.id)).toBeNull()
+  })
+
+  it('records a claimed source the research never fetched as an estimate', async () => {
+    await createOffice(RAN_ON)
+    await createRatedIssue()
+    vi.mocked(searchSpy()).mockResolvedValue(
+      researched(['https://news.example.com/one-page-it-did-read']),
+    )
+    ratedWith([
+      {
+        id: 'p1',
+        resident_interest: 'high',
+        resident_interest_basis: 'local_sources',
+        first_win: 'weeks',
+        first_win_basis: 'local_sources',
+        source_urls: ['https://news.example.com/never-fetched'],
+        recap_line: 'slowing the traffic on Day Avenue',
+      },
+    ])
+
+    await service.client.post(START_PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    expect((await ranOnRows())[0]).toMatchObject({
+      residentInterest: 'high',
+      residentInterestSource: 'estimate',
+      firstWin: 'weeks',
+      firstWinSource: 'estimate',
+    })
   })
 
   it('searches once: a second start finds nothing left to rate', async () => {
