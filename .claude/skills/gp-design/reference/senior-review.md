@@ -19,8 +19,8 @@ fixes follows, below).
 ## Brief for the reviewer
 
 Run it as two fresh subagents at the same time, the task reviewer and the
-rules reviewer. Give each this brief with the paths filled in, and only its
-own block of questions. Then merge their lists, keeping one copy of a
+rules reviewer. Give each this brief with the paths filled in and the name of
+its section (Task reviewer or Rules reviewer). Then merge their lists, keeping one copy of a
 finding both raise.
 
 When the session can't start subagents (some cloud sessions can't), run
@@ -41,7 +41,8 @@ command a person can run to start it.
 > `packages/styleguide/COMPONENTS.md`, `docs/design-memory/learned.md`,
 > `docs/design-memory/fixtures.md`, `docs/product-copy.md`,
 > `docs/product-vocabulary.md`, and `docs/adr/`. Read the skill that built it:
-> `.claude/skills/gp-design/`. Read the
+> `.claude/skills/gp-design/`. The builder checked its own work against
+> the same questions you are about to ask; you are here for what it missed. Read the
 > task: `<ticket text, the designer's direction, and any notes>`. Read the
 > output: `<work>/page/index.html` and the screenshots in `<work>/screens/`:
 > every screen and state at each width, each exported path step by step in
@@ -56,40 +57,9 @@ command a person can run to start it.
 > against the reference screens in `docs/product-design.md` §13 for the same
 > kind of screen.
 >
-> Review it the way a senior designer would, through the questions in your
-> block.
->
-> **Task reviewer.** Does it solve the task and follow every clause of the
-> designer's direction? Answer every question in `reference/review-lens.md`
-> against the page. On an options page, are the three options really
-> different approaches, not one design three ways? Does any option change an
-> existing system (lists, filters, outreach) the ticket doesn't ask to
-> change? Read `<work>/notes/coverage.md`: is every clause of the ticket and
-> the direction on it, and is each one really drawn on the screen it names
-> or asked in #questions? Does any option reverse or drop an active ADR a
-> person decided without a quoted task clause asking for it? That is a Do.
-> Does it hold up on a phone and on desktop? Are the hierarchy, copy and
-> every state (empty, loading, AI working, error, filled) right? Does every
-> loading or AI working state take the same space as the content that
-> replaces it, so nothing jumps when it arrives? Is nothing invented, and is
-> nothing drawn that the task didn't ask for? Are the open questions and the
-> list of what changes honest, complete and ranked?
->
-> **Rules reviewer.** Does it follow the rulebook and the design system,
-> built only from existing components through their documented props, with
-> no undeclared restyles and no hardcoded colors, sizes or spacing? Check
-> every declared mutation (the Mutations list): is there an existing product
-> solution it duplicates, and is there really no component? Any undeclared
-> visual override or hardcoded value is a Do. Does any "Not drawn" row
-> cover page chrome (the sidebar, the title bar, the chat dock) rather than a
-> closed dialog, a flag branch or a staff-only part? That is a Do. Is every copied screen
-> faithful to today's product? Does every rule in `learned.md` hold, and
-> does the copy pass the copy docs? Read the accessibility lines from
-> `scripts/flow/shoot.mjs`: one on markup the design adds is a Do; one on a
-> screen copied as shipped goes under "Rulebook vs code". Check the hover
-> and focus crops in `controls/`; disable each control that can be disabled
-> and screenshot it, which no crop shows. Does it change a component other
-> screens use without asking under Decisions needed?
+> Review it the way a senior designer would: answer every question in your section of "The senior designer's
+> questions" in `reference/review-lens.md`, against the page. The task
+> reviewer also answers every other question in that file.
 >
 > Return two lists, each item tagged Do, Consider or Nit:
 >

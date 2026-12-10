@@ -177,6 +177,11 @@ copying them.
    model. Write the one-sentence description and the Sends line for each before
    you build.
 
+   Before you propose, read "The senior designer's questions" in
+   `reference/review-lens.md`: every option is drawn to pass them, so the
+   first draft is the one a senior designer would sign off on, not one that
+   needs their review to get there.
+
    **Stop and propose before drawing.** Describe each option to the person in
    a few lines (the model, the main screens, what it changes from today),
    recommend one and say why, then wait. They may say "just do this" (draw
@@ -219,8 +224,9 @@ copying them.
    each flow. With three options, draw them at the same time: first put the
    screens every option shares in `<work>/flow/shared.tsx` ("Shared screens"
    in `reference/wireframe-build.md`), then start three subagents at once,
-   one per option. Give each its option from step 5, the task, `coverage.md`
-   and the rules this workflow names, and have it draw only
+   one per option. Give each its option from step 5, the task, `coverage.md`,
+   the rules this workflow names and "The senior designer's questions" in
+   `reference/review-lens.md`, and have it draw only
    `flow/option-<x>.tsx` (importing from `./shared`, never editing it or
    `src.html`), run `scripts/flow/lint.mjs` on it until clean, and write its
    Sends line, states, Built from, What changes from today and Mutations rows
@@ -274,6 +280,11 @@ copying them.
      copied as shipped goes under "Rulebook vs code" in `#questions`.
    - Fix anything clipped, overlapping, dead or off-system. Controls marked
      `data-inert` (not part of this change) are exempt from clicking.
+   - Answer every question in "The senior designer's questions" in
+     `reference/review-lens.md` against the page and the screenshots, one
+     line each in `design.md`, and fix every one that fails. A failure that
+     needs a person's call goes under "Decisions needed". This is a
+     self-check, not the senior review: never call it one in the hand-back.
 
 8. **Senior design review, only when the person asks for one.** Run it as
    `reference/senior-review.md` says. Otherwise go to step 9 and say "Senior

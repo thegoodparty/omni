@@ -11,7 +11,8 @@ against the docs that own the rules.
 
 Every run goes in this order: prototype (read the task, rules, code and prior
 art, write how we read the task), design (build the clickable phone and desktop flows
-from the design system and pass the checks), present (publish the prototype
+from the design system, held to the senior designer's questions in
+`reference/review-lens.md` from the start, and pass the checks), present (publish the prototype
 and the canvas, hand it back per §4). A senior design review runs only when
 the person asks for one (§3). Quick pattern research on the web runs only on
 three-option runs, and only when the person says yes to it (§1).
@@ -158,7 +159,9 @@ The checks run inside steps 1 to 8 of `reference/options-workflow.md`,
 against the docs above, not your memory of them: ADRs in step 1, every
 ticket claim and task clause in steps 4 and 5 (`<work>/notes/coverage.md`),
 `check.py` and `shoot.mjs` in step 7. They run on every design and hold it to
-the system.
+the system. Step 7 also answers the senior designer's questions in
+`reference/review-lens.md`, so the first draft is held to the bar the review
+would set, without the cost of running one.
 
 **Senior review, only on request:** when the person asks ("with a senior
 review", "review it") or wants a second opinion before the design shape
