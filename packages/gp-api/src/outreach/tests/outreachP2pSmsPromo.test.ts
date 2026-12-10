@@ -24,6 +24,7 @@ import {
   P2pSmsSettleState,
   PhoneListBuildStatus,
 } from '../../generated/prisma'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 // A Win p2p hold checkout with a Stripe promotion code, driven through the
 // real completion route and post-purchase handler. Stripe is stubbed at the
@@ -152,6 +153,11 @@ beforeEach(async () => {
     service.app.get(PeerlyP2pJobService),
     'createPeerlyP2pJob',
   ).mockResolvedValue('peerly-job-promo')
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
   vi.spyOn(service.app.get(PeerlyP2pJobService), 'deleteJob').mockResolvedValue(
     undefined,
   )

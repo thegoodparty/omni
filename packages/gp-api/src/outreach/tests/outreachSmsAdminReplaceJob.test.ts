@@ -12,6 +12,7 @@ import {
   P2pSmsSettleState,
   UserRole,
 } from '../../generated/prisma'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 const service = useTestService()
 
@@ -79,6 +80,11 @@ beforeEach(async () => {
 
   const peerly = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerly, 'createPeerlyP2pJob').mockImplementation(createPeerlyP2pJob)
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
   vi.spyOn(peerly, 'deleteJob').mockImplementation(deleteJob)
   vi.spyOn(peerly, 'findJob').mockImplementation(findJob)
   vi.spyOn(
