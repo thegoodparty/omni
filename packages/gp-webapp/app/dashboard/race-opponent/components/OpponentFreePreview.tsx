@@ -105,8 +105,8 @@ const FieldList = ({
       {candidates.map((candidate, index) => (
         // The whole row opens the gate: the button's after: overlay covers
         // the row, so it stays one real button for keyboards and readers.
-        // On a phone that button is just a lock, so the name and descriptor
-        // keep the width; only one of the two is ever displayed.
+        // It shows only ProLockedLockup's round lock, so the row reads as
+        // locked without a sales button on every name.
         <li
           key={`${candidate.name}-${index}`}
           className="relative flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 transition-all hover:border-foreground/30 md:px-4 md:py-3"
@@ -120,21 +120,17 @@ const FieldList = ({
           <IconButton
             variant="ghostMuted"
             size="small"
-            className="after:absolute after:inset-0 md:hidden"
+            className="after:absolute after:inset-0"
             aria-label={`Join Pro to read ${candidate.name}'s brief`}
             onClick={onRead}
           >
-            <LockIcon className="size-4" aria-hidden />
+            <span
+              aria-hidden
+              className="inline-flex size-6 items-center justify-center rounded-full bg-primary-light text-muted-foreground"
+            >
+              <LockIcon className="size-3.5" />
+            </span>
           </IconButton>
-          <Button
-            variant="outline"
-            size="small"
-            className="hidden after:absolute after:inset-0 md:inline-flex"
-            aria-label={`Join Pro to read ${candidate.name}'s brief`}
-            onClick={onRead}
-          >
-            Join Pro to read
-          </Button>
         </li>
       ))}
     </ul>

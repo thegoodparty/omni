@@ -51,10 +51,10 @@ party and incumbency only, never research. Its states:
 - **Loading**: Skeleton rows in the list's layout.
 - **Candidates**: "N candidates filed for this seat" / "Join Pro to read a brief
   on each of them." (singular: "on them."), a row per candidate
-  (`OpponentOverviewCard`, no threat tier) with an outline small "Join Pro to
-  read" button from `md` up, and on a phone a `ghostMuted` lock `IconButton`
-  in its place so the name keeps the width. The displayed one's `after:`
-  overlay makes the whole row its hit area, then
+  (`OpponentOverviewCard`, no threat tier) ending in a `ghostMuted`
+  `IconButton` that shows `ProLockedLockup`'s round lock at every width,
+  labelled "Join Pro to read {name}'s brief". Its `after:` overlay makes the
+  whole row its hit area, then
   Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
   dashed card, "Upgrade"). No Export brief.
 - **Empty** (nobody else filed, no filing data, or no race match): the
