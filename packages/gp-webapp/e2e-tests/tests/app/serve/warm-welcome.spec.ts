@@ -202,17 +202,24 @@ const yesToEverything = async (
   await expect(
     heading(page, 'When should the first invites go out?'),
   ).toBeVisible()
-  await pressWhenIn(
-    page
-      .getByRole('radiogroup', { name: 'Start day' })
-      .getByRole('radio')
-      .first(),
-  )
+  // "Another day" is one date with two arrows, and a day is showing as soon
+  // as it is picked.
+  const days = page.getByRole('radiogroup', { name: 'Start day' })
+  const anotherDay = days.getByRole('radio', { name: /Another day/ })
+  await pressWhenIn(anotherDay)
+  await expect(dockButton(page, 'Set it up')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Earlier day' })).toBeVisible()
+  await page.getByRole('button', { name: 'Later day' }).click()
+  await expect(anotherDay).not.toContainText('Any weekday')
+  await expect(page.locator('.ww input[type="date"]')).toHaveCount(0)
+  await onScreen('invite-another-day')
+  await pressWhenIn(days.getByRole('radio').first())
+  await expect(anotherDay).toContainText('Any weekday at 11 am')
   await expect(dockButton(page, 'Set it up')).toBeVisible()
   await onScreen('invite-day')
   await pressDock(page, 'Set it up')
 
-  await expect(heading(page, /All set! We’ll start texting on/)).toBeVisible({
+  await expect(heading(page, /All set\. We’ll start texting on/)).toBeVisible({
     timeout: 30_000,
   })
   await onScreen('civic-panel-set')
@@ -365,7 +372,12 @@ test.describe('the warm welcome, yes to everything', () => {
     await expect(wonHeading(page)).toBeHidden()
 
     rating.stop()
-    recordTiming(testInfo, 'yes-desktop', { ...arrival, ...rating.reading })
+    recordTiming(testInfo, 'yes-desktop', {
+      ...arrival,
+      ...rating.reading,
+      handoff: winner.handoff,
+      comingBack: winner.comingBack,
+    })
     expect(pageErrors.errors).toEqual([])
   })
 
@@ -411,9 +423,9 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
-  const { client, meetingDay, openedAt } = await setupWelcomeWinner(page, {
-    staff: true,
-  })
+  // This winner answered in the campaign manager chat, not on the page.
+  const { client, meetingDay, openedAt, handoff, comingBack } =
+    await setupWelcomeWinner(page, { staff: true, from: 'chat' })
   const rating = watchRating(client, openedAt, RATING_WATCH_MS)
   const corrected = addDays(meetingDay, -1)
   const savedDate = { meetingDate: isoDay(corrected), meetingTime: '18:00' }
@@ -518,7 +530,12 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   recordTiming(testInfo, 'done-to-home', { ...done })
 
   rating.stop()
-  recordTiming(testInfo, 'other-answers', { ...arrival, ...rating.reading })
+  recordTiming(testInfo, 'other-answers', {
+    ...arrival,
+    ...rating.reading,
+    handoff,
+    comingBack,
+  })
   expect(pageErrors.errors).toEqual([])
 })
 

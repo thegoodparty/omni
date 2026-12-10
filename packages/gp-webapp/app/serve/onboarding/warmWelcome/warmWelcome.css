@@ -115,6 +115,11 @@
     filter: hue-rotate(var(--bg-hue));
   }
 }
+@keyframes ww-tintin {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes ww-zin {
   0% {
     opacity: 0;
@@ -481,6 +486,14 @@
   --bg-hue: 15deg;
   --bg-op: 0.95;
 }
+/* The wait before the welcome is up: the stage's gradient over the whole
+   screen and nothing on it. The stage opens on the same gradient, and its
+   two drifting tints fade in from there, so nothing swaps when it arrives. */
+.ww .wait {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
+}
 .ww .stage::before,
 .ww .stage::after {
   content: '';
@@ -498,7 +511,8 @@
   );
   animation:
     ww-bgA var(--bg-speed) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite;
+    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite,
+    ww-tintin 0.9s ease both;
 }
 .ww .stage::after {
   background: radial-gradient(
@@ -508,7 +522,8 @@
   );
   animation:
     ww-bgB calc(var(--bg-speed) * 1.35) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse;
+    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse,
+    ww-tintin 0.9s ease both;
 }
 @media (prefers-reduced-motion: reduce) {
   .ww .stage::before,
@@ -560,6 +575,7 @@
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ww .plabel {
   font-family: var(--outfit);
@@ -691,13 +707,15 @@
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }
+/* The secondary button, the one beside the primary: always a white pill
+   with a dark border, at every width. Back is the only ghost. */
 .ww .btn.ol {
-  background: transparent;
+  background: #fff;
   color: var(--tertiary-dark);
   border-color: var(--tertiary-dark);
 }
 .ww .btn.ol:hover {
-  background: rgba(15, 23, 42, 0.05);
+  background: #f1f3f6;
 }
 .ww .btn.ghost {
   background: transparent;
@@ -2166,6 +2184,40 @@
     transition: none;
   }
 }
+/* Long titles (Olly Farshi, Dec 9: titles in full, with the rule and the
+   two facts lined up). Three across, the cards share two rows, so the title
+   row is as tall as the longest title and nothing is cut or shrunk. The gap
+   above the facts is the fold's own padding here, so a row of cards with no
+   facts adds no height. On phones the cards stack and a long title only
+   makes its own card taller. */
+@media (min-width: 960px) {
+  .ww .picks {
+    grid-template-rows: auto auto;
+    row-gap: 0;
+  }
+  .ww .picks .pk {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pk .factsfold {
+    padding-top: 12px;
+    transition:
+      grid-template-rows 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      padding-top 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 0.45s ease 0.12s;
+  }
+  .ww .picks .pk .factsfold.off {
+    padding-top: 0;
+    margin-top: 0;
+  }
+}
+@media (min-width: 960px) and (prefers-reduced-motion: reduce) {
+  .ww .picks .pk .factsfold {
+    transition: none;
+  }
+}
 .ww .pk .row {
   display: grid;
   gap: 4px;
@@ -2390,7 +2442,7 @@
 .ww .verdict {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   width: min(470px, 100%);
   background: var(--surface);
   border-radius: var(--r-md);
@@ -2415,6 +2467,30 @@
   font-size: var(--t-body);
   line-height: var(--lh-body);
   text-wrap: pretty;
+}
+/* The box keeps one height: every verdict is laid out in the same cell, and
+   only the one picked is shown. The others are drawn from attributes, so
+   they hold the room without being text on the page. */
+.ww .verdict .vtext {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: center;
+}
+.ww .verdict .vtext > p {
+  grid-area: 1 / 1;
+}
+.ww .verdict .vsize {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ww .verdict .vsize::before {
+  content: attr(data-title);
+  font-family: var(--outfit);
+  font-weight: 600;
+}
+.ww .verdict .vsize::after {
+  content: ' ' attr(data-text);
 }
 .ww .verdict b {
   font-family: var(--outfit);
@@ -2635,12 +2711,7 @@
     display: none;
   }
   .ww .foot .facts .btn.ol {
-    background: transparent;
-    border-color: transparent;
-    color: var(--tertiary-dark);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    padding: 0 6px;
+    padding: 0 12px;
   }
   .ww .menu,
   .ww .menu.up {
@@ -2729,11 +2800,13 @@
   }
   .ww .foot .facts .btn {
     font-size: var(--t-small);
-    padding: 0 12px;
+    padding: 0 10px;
   }
-  .ww .foot .facts .btn.link,
-  .ww .foot .facts .btn.ol {
+  .ww .foot .facts .btn.link {
     padding: 0 4px;
+  }
+  .ww .foot .facts .btn.ol {
+    padding: 0 8px;
   }
   .ww .foot .facts .acts .btn.iv-send.out {
     margin-left: -6px;
@@ -2817,22 +2890,101 @@
   opacity: 1;
 }
 
-.ww .dlab {
+/* Another day (Olly Farshi, Dec 9): one date with an earlier and a later
+   arrow. The arrows are white circles with the dark border, like every
+   secondary control. The date is keyed by its day, so a new one fades and
+   rises in. */
+.ww .stepr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  padding: 6px;
+  width: min(400px, 100%);
+}
+.ww .stepr button {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--tertiary-dark);
+  background: #fff;
+  color: var(--tertiary-dark);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background 0.18s,
+    opacity 0.18s;
+}
+.ww .stepr button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ww .stepr button:hover {
+  background: #f1f3f6;
+}
+.ww .stepr button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ww .stepr button:disabled:hover {
+  background: #fff;
+}
+.ww .stepr button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.ww .stepr .sd {
+  flex: 1;
+  min-width: 0;
+}
+.ww .stepr .sdin {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  line-height: 1.25;
+  animation: ww-stepday 0.24s ease both;
+}
+.ww .stepr .sdin b {
+  font-family: var(--outfit);
+  font-weight: 600;
+  font-size: var(--t-body);
+  white-space: nowrap;
+}
+.ww .stepr .sdin span {
   font-size: var(--t-small);
+  line-height: var(--lh-small);
   color: var(--subtle);
 }
-.ww .dlab input {
-  font: inherit;
-  font-size: var(--t-control);
-  padding: 8px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--fg);
+@keyframes ww-stepday {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .stepr .sdin {
+    animation: none;
+  }
+}
+@media (max-width: 379px) {
+  .ww .stepr .sdin b {
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* The day menu shares the word "days" with the row of day chips, whose

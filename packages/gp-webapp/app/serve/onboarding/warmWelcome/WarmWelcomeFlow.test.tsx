@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { addDays, format, isWeekend, startOfDay } from 'date-fns'
+import { MANAGED_PANEL_FIRST_SEND_MAX_DAYS } from '@goodparty_org/contracts'
 import type {
   CivicPanelSummary,
   ManagedCivicPanel,
@@ -20,6 +21,14 @@ import { SnackbarProvider } from '@shared/utils/Snackbar'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { longDay, monthDayTogether } from './firstMeeting'
+import {
+  anotherDayStart,
+  canSendOn,
+  earliestSend,
+  stepWeekday,
+} from './panelDays'
+import { FOCUS_VERDICTS } from './warmWelcomeConfig'
+import { hideWelcomeBackdrop, showWelcomeBackdrop } from './welcomeBackdrop'
 
 vi.mock('helpers/analyticsHelper', async (importActual) => {
   const actual = await importActual<typeof import('helpers/analyticsHelper')>()
@@ -102,6 +111,8 @@ const EO_ID = 'eo-uuid-1'
 const TODAY = startOfDay(new Date())
 const FIRST_MEETING = addDays(TODAY, 12)
 const iso = (day: Date): string => format(day, 'yyyy-MM-dd')
+// As the flow counts it: gp-api's limit less a day.
+const PANEL_MAX_DAYS_OUT = MANAGED_PANEL_FIRST_SEND_MAX_DAYS - 1
 
 // A winner's office as gp-api leaves it: the campaign linked, the stepper's
 // own checkpoint, no term dates and nothing finished.
@@ -531,6 +542,9 @@ describe('the warm welcome', () => {
       ),
     ).toBeInTheDocument()
 
+    expect(
+      await screen.findByRole('button', { name: 'Skip for now' }),
+    ).toHaveClass('btn', 'ol')
     await press(user, 'Yes')
     expect(await heading('Here’s the text we’ll send.')).toBeInTheDocument()
     const editable = screen.getByRole('textbox', {
@@ -553,10 +567,20 @@ describe('the warm welcome', () => {
     expect(
       screen.queryByRole('button', { name: 'Set it up' }),
     ).not.toBeInTheDocument()
+    // The footer's Back is the way back to the text.
+    expect(
+      screen.queryByRole('button', { name: 'Back to the text' }),
+    ).not.toBeInTheDocument()
+    await press(user, 'Back')
+    expect(await heading('Here’s the text we’ll send.')).toBeInTheDocument()
+    await press(user, 'Pick a day')
+    expect(
+      await heading('When should the first invites go out?'),
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /After I’m sworn in/ }))
     await press(user, 'Set it up')
     expect(
-      await heading(`All set! We’ll start texting on ${longDay(swornDay())}.`),
+      await heading(`All set. We’ll start texting on ${longDay(swornDay())}.`),
     ).toBeInTheDocument()
     expect(calls.panel).toHaveLength(1)
     expect(calls.panel[0]?.firstSendDate).toBe(iso(swornDay()))
@@ -605,6 +629,17 @@ describe('the warm welcome', () => {
 
     await user.click(cards[0]!)
     expect(await screen.findByText('Great choice.')).toBeInTheDocument()
+    // The box holds every verdict, unseen, so it is as tall as the longest
+    // and a different pick does not move the page.
+    const sizers = [...document.querySelectorAll('.verdict .vsize')]
+    expect(sizers).toHaveLength(FOCUS_VERDICTS.length)
+    expect(sizers.map((sizer) => sizer.getAttribute('data-text'))).toEqual(
+      FOCUS_VERDICTS.map((verdict) => verdict.text),
+    )
+    for (const sizer of sizers) {
+      expect(sizer).toHaveAttribute('aria-hidden', 'true')
+      expect(sizer).toBeEmptyDOMElement()
+    }
     await press(user, 'Start with this')
     expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
     expect(calls.focus).toEqual([
@@ -752,7 +787,7 @@ describe('the warm welcome', () => {
 
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
     expect(screen.getByText('People you now serve')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: '29,571' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '29,571' }).style.fontSize).toBe('')
     expect(
       screen.queryByText('People who voted for you'),
     ).not.toBeInTheDocument()
@@ -763,6 +798,39 @@ describe('the warm welcome', () => {
         { electedOfficeId: EO_ID, hasPopulation: true, hasVotes: false },
       ]),
     )
+  })
+
+  it('shrinks a number too wide for its card to 78% of the room inside it', async () => {
+    reduceMotion()
+    const sheet = document.createElement('style')
+    sheet.textContent =
+      '.pcard{padding-left:20px;padding-right:20px}.bignum{font-size:100px}'
+    document.head.appendChild(sheet)
+    const cardWidth = vi
+      .spyOn(Element.prototype, 'clientWidth', 'get')
+      .mockReturnValue(520)
+    const numberWidth = vi
+      .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+      .mockReturnValue(600)
+    mockLoad({
+      office: buildOffice({ votesReceived: null }),
+      population: 2_345_678,
+    })
+    renderFlow()
+
+    // 480 of room inside the card, 78% of it for a number 600 wide at 100px.
+    try {
+      const number = await screen.findByRole(
+        'img',
+        { name: '2,345,678' },
+        { timeout: 4000 },
+      )
+      await waitFor(() => expect(number.style.fontSize).toBe('62px'))
+    } finally {
+      cardWidth.mockRestore()
+      numberWidth.mockRestore()
+      sheet.remove()
+    }
   })
 
   it('leaves the card out when there is no number at all', async () => {
@@ -852,6 +920,9 @@ describe('the warm welcome', () => {
     renderFlow()
 
     await press(user, 'That’s not right')
+    expect(
+      await screen.findByRole('button', { name: 'I don’t know yet' }),
+    ).toHaveClass('btn', 'ol')
     await press(user, 'I don’t know yet')
     expect(
       await heading('That’s okay. We’ll find it and let you know.'),
@@ -985,7 +1056,7 @@ describe('the warm welcome', () => {
 
     await press(user, 'Next')
     expect(
-      await heading(`All set! We’ll start texting on ${longDay(firstSend)}.`),
+      await heading(`All set. We’ll start texting on ${longDay(firstSend)}.`),
     ).toBeInTheDocument()
     expect(calls.panel).toEqual([])
   })
@@ -1016,6 +1087,107 @@ describe('the warm welcome', () => {
     )
     expect(calls.panel[0]?.inviteMessage).toContain(
       'please reply with JOIN. Thank you!\n\nThis is a nonpartisan panel.',
+    )
+  })
+
+  it('opens one date with earlier and later arrows for "Another day"', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+    const today = startOfDay(new Date())
+    const opensOn = anotherDayStart(today, PANEL_MAX_DAYS_OUT)
+    const short = (day: Date): string => `${format(day, 'EEE, MMM d')} at 11 am`
+
+    await press(user, 'Yes')
+    await press(user, 'Pick a day')
+    const card = await screen.findByRole('radio', { name: /Another day/ })
+    expect(card).toHaveTextContent('Any weekday at 11 am')
+    expect(document.querySelector('input[type="date"]')).toBeNull()
+    const fold = document.querySelector('.ww .stepr')?.closest('.fold')
+    expect(fold).toHaveClass('off')
+    expect(fold).toHaveAttribute('inert')
+
+    await user.click(card)
+    expect(fold).not.toHaveClass('off')
+    expect(fold).not.toHaveAttribute('inert')
+    const shown = (): HTMLElement =>
+      document.querySelector('.ww .stepr .sd') as HTMLElement
+    expect(shown()).toHaveAttribute('aria-live', 'polite')
+    expect(shown()).toHaveTextContent(`${longDay(opensOn)}at 11 am`)
+    expect(card).toHaveTextContent(short(opensOn))
+    // A day is always showing, so there is nothing more to choose first.
+    expect(
+      await screen.findByRole('button', { name: 'Set it up' }),
+    ).toBeEnabled()
+
+    const later = stepWeekday(opensOn, 1)
+    await user.click(screen.getByRole('button', { name: 'Later day' }))
+    expect(shown()).toHaveTextContent(longDay(later))
+    expect(card).toHaveTextContent(short(later))
+    expect(isWeekend(later)).toBe(false)
+
+    // Earlier stops at the first day the invites can start on.
+    const earlier = screen.getByRole('button', { name: 'Earlier day' })
+    for (
+      let presses = 0;
+      presses < 12 && !earlier.hasAttribute('disabled');
+      presses += 1
+    ) {
+      await user.click(earlier)
+    }
+    expect(earlier).toBeDisabled()
+    expect(shown()).toHaveTextContent(longDay(earliestSend(today)))
+
+    // Another card takes the day; the fourth goes back to its own line.
+    const [first] = screen.getAllByRole('radio')
+    await user.click(first!)
+    expect(card).toHaveTextContent('Any weekday at 11 am')
+    expect(fold).toHaveClass('off')
+
+    // Coming back opens where they left it.
+    await user.click(card)
+    await user.click(screen.getByRole('button', { name: 'Later day' }))
+    const chosen = stepWeekday(earliestSend(today), 1)
+    expect(card).toHaveTextContent(short(chosen))
+    await press(user, 'Set it up')
+    await waitFor(() => expect(calls.panel).toHaveLength(1))
+    expect(calls.panel[0]?.firstSendDate).toBe(iso(chosen))
+  })
+
+  it('stops the later arrow at the last day the invites can start on', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+    const today = startOfDay(new Date())
+
+    await press(user, 'Yes')
+    await press(user, 'Pick a day')
+    await user.click(await screen.findByRole('radio', { name: /Another day/ }))
+    const later = screen.getByRole('button', { name: 'Later day' })
+    let last = anotherDayStart(today, PANEL_MAX_DAYS_OUT)
+    for (
+      let presses = 0;
+      presses < 40 && !later.hasAttribute('disabled');
+      presses += 1
+    ) {
+      await user.click(later)
+      last = stepWeekday(last, 1)
+    }
+    expect(later).toBeDisabled()
+    expect(canSendOn(last, today, PANEL_MAX_DAYS_OUT)).toBe(true)
+    expect(canSendOn(stepWeekday(last, 1), today, PANEL_MAX_DAYS_OUT)).toBe(
+      false,
+    )
+    expect(document.querySelector('.ww .stepr .sd')).toHaveTextContent(
+      longDay(last),
     )
   })
 
@@ -1098,7 +1270,7 @@ describe('the warm welcome', () => {
     let sworn = farMeeting
     while (isWeekend(sworn)) sworn = addDays(sworn, 1)
     expect(
-      await heading(`All set! We’ll start texting on ${longDay(sworn)}.`),
+      await heading(`All set. We’ll start texting on ${longDay(sworn)}.`),
     ).toBeInTheDocument()
     expect(calls.panel).toEqual([])
     expect(calls.plan).toHaveLength(1)
@@ -1135,7 +1307,7 @@ describe('the warm welcome', () => {
 
     await press(user, 'Next')
     expect(
-      await heading(`All set! We’ll start texting on ${longDay(planDay)}.`),
+      await heading(`All set. We’ll start texting on ${longDay(planDay)}.`),
     ).toBeInTheDocument()
     expect(calls.plan).toEqual([])
     expect(calls.panel).toEqual([])
@@ -1539,5 +1711,55 @@ describe('who gets the warm welcome', () => {
     renderFlow()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+  })
+
+  it('waits on its own background, with no spinner, where the welcome is about to open', () => {
+    reduceMotion()
+    welcomeFlag.ready = false
+    mockLoad()
+    const { container } = render(
+      <SnackbarProvider>
+        <ServeOnboardingFlow opensWelcome />
+      </SnackbarProvider>,
+    )
+    expect(screen.getByTestId('welcome-wait')).toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('keeps the spinner for everyone the welcome does not open for', () => {
+    reduceMotion()
+    welcomeFlag.ready = false
+    mockLoad()
+    const { container } = renderFlow()
+    expect(screen.queryByTestId('welcome-wait')).not.toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).not.toBeNull()
+  })
+
+  describe('the background "I won" put up', () => {
+    const backdrop = (): HTMLElement | null =>
+      document.getElementById('gp-welcome-backdrop')
+
+    afterEach(() => {
+      hideWelcomeBackdrop()
+    })
+
+    it('comes down when the welcome opens', async () => {
+      reduceMotion()
+      mockLoad()
+      showWelcomeBackdrop()
+      expect(backdrop()).not.toBeNull()
+      renderFlow()
+      expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+      expect(backdrop()).toBeNull()
+    })
+
+    it('comes down when the stepper opens instead', async () => {
+      reduceMotion()
+      mockLoad({ office: buildOffice({ party: 'democratic' }) })
+      showWelcomeBackdrop()
+      renderFlow()
+      await stepperLoads()
+      await waitFor(() => expect(backdrop()).toBeNull())
+    })
   })
 })

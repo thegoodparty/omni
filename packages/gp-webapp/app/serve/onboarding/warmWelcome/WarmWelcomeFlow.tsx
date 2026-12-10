@@ -66,6 +66,8 @@ import {
   type PanelSetup,
 } from './ResidentsStep'
 import { WarmWelcomeShell } from './WarmWelcomeShell'
+import { WelcomeWait } from './WelcomeWait'
+import { hideWelcomeBackdrop } from './welcomeBackdrop'
 import { WonStep } from './WonStep'
 import {
   inviteChunk,
@@ -568,7 +570,7 @@ const WarmWelcomeFlow = ({
     }
   }
 
-  if (!start || !step) return <Loading />
+  if (!start || !step) return <WelcomeWait />
 
   const notice: ReactNode = isImpersonating ? (
     <Alert variant="info" icon={<InfoIcon />}>
@@ -749,19 +751,33 @@ const WarmWelcomeFlow = ({
 // onboarding (`fallback`) for every other office. With serve-warm-welcome
 // off it is the stepper for everyone, and the office is not even read here,
 // so the flag is settled before either shows.
+//
+// `opensWelcome` is the page's own read of the same rule, made on the server
+// before anything is sent. It only picks what the wait looks like: the
+// welcome's background for a winner, so no spinner comes before the welcome,
+// and the spinner for everyone the stepper is for.
 export const WarmWelcomeGate = ({
   fallback,
+  opensWelcome = false,
 }: {
   fallback: ReactNode
+  opensWelcome?: boolean
 }): React.JSX.Element => {
   const flag = useServeWarmWelcomeFlag()
   const { data, isPending } = useQuery({
     ...warmWelcomeOfficeQueryOptions,
     enabled: flag.enabled,
   })
-  if (!flag.ready) return <Loading />
+  const stepper = flag.ready && (!flag.enabled || (!isPending && !data))
+  useEffect(() => {
+    // An "I won" that ends on the stepper after all still has the welcome's
+    // background over the screen.
+    if (stepper) hideWelcomeBackdrop()
+  }, [stepper])
+  const wait = opensWelcome ? <WelcomeWait /> : <Loading />
+  if (!flag.ready) return wait
   if (!flag.enabled) return <>{fallback}</>
-  if (isPending) return <Loading />
+  if (isPending) return wait
   if (!data) return <>{fallback}</>
   return <WarmWelcomeFlow data={data} />
 }

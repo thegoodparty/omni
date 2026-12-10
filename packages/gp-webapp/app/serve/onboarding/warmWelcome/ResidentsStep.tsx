@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { startOfDay } from 'date-fns'
 import { MANAGED_INVITE_LOCKED_LINES } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
-import { parseDay, toDayString } from './firstMeeting'
 import { VoicesMap, type MapVoice } from './maps'
 import { Ocean } from './Ocean'
 import {
+  anotherDayStart,
   canSendOn,
-  earliestSend,
-  latestSend,
   sendDayLong,
+  sendDayShort,
   sendHourLabel,
   sendOptions,
+  stepWeekday,
   type SendChoice,
 } from './panelDays'
 import { cx, Tap, vars } from './parts'
@@ -242,6 +242,11 @@ export const ResidentsStep = ({
         })
       : [],
   )
+  // The day "Another day" is showing. It keeps its place while another card
+  // is picked, so coming back to it opens where they left it.
+  const [otherDay, setOtherDay] = useState(() =>
+    offer ? anotherDayStart(today, offer.maxDaysOut) : today,
+  )
   const sentDay = panelDay ?? day
 
   const go = (next: ResidentsView): void => {
@@ -284,7 +289,7 @@ export const ResidentsStep = ({
       {
         key: 'skip',
         label: copy.skip,
-        kind: 'link',
+        kind: 'outline',
         onClick: () => onNext(outcome('skipped')),
       },
       {
@@ -327,12 +332,6 @@ export const ResidentsStep = ({
     when: day
       ? [
           {
-            key: 'back',
-            label: copy.backToText,
-            kind: 'link',
-            onClick: () => go('invite'),
-          },
-          {
             key: 'go',
             label: copy.setUp,
             kind: 'primary',
@@ -356,6 +355,8 @@ export const ResidentsStep = ({
       : `residents-${shown}`,
     offset + DOCK_DELAY_MS[shown],
     actions[shown],
+    // From choosing the day, the footer's Back returns to the text.
+    shown === 'when' ? () => go('invite') : undefined,
   )
 
   const mapTitle = copy.mapTitle(place)
@@ -435,33 +436,33 @@ export const ResidentsStep = ({
             <DayChips
               options={options}
               choice={choice}
+              pickedSub={
+                choice === 'pick'
+                  ? sendDayShort(otherDay, offer.sendHour)
+                  : null
+              }
               onPick={(option) => {
                 setChoice(option.key)
-                setDay(option.date)
+                setDay(option.date ?? otherDay)
               }}
             />
-            <Tip />
-            <div className={cx('fold', choice !== 'pick' && 'off')}>
+            <div
+              className={cx('fold', choice !== 'pick' && 'off')}
+              inert={choice !== 'pick'}
+            >
               <div>
-                <label className="dlab">
-                  {copy.startDate}
-                  <input
-                    type="date"
-                    min={toDayString(earliestSend(today))}
-                    max={toDayString(latestSend(today, offer.maxDaysOut))}
-                    value={choice === 'pick' && day ? toDayString(day) : ''}
-                    onChange={(event) => {
-                      const picked = parseDay(event.target.value)
-                      setDay(
-                        picked && canSendOn(picked, today, offer.maxDaysOut)
-                          ? picked
-                          : null,
-                      )
-                    }}
-                  />
-                </label>
+                <AnotherDay
+                  day={otherDay}
+                  hour={sendHourLabel(offer.sendHour)}
+                  canSend={(next) => canSendOn(next, today, offer.maxDaysOut)}
+                  onChange={(next) => {
+                    setOtherDay(next)
+                    setDay(next)
+                  }}
+                />
               </div>
             </div>
+            <Tip />
           </div>
         )}
         {shown === 'done' && (
@@ -504,15 +505,66 @@ const Tip = (): React.JSX.Element => {
   )
 }
 
-// The start day as a row of chips, a few sensible days and then any day.
-// Nothing is preselected.
+// One date with an earlier and a later arrow (Olly Farshi, Dec 9: the
+// browser's date field was "needlessly complex. And sort of ugly."). It
+// moves a weekday at a time and each arrow stops at the last day the
+// invites can start on, so a weekend or a past day cannot be chosen.
+const AnotherDay = ({
+  day,
+  hour,
+  canSend,
+  onChange,
+}: {
+  day: Date
+  hour: string
+  canSend: (day: Date) => boolean
+  onChange: (day: Date) => void
+}): React.JSX.Element => {
+  const copy = WARM_WELCOME_COPY.residents
+  const earlier = stepWeekday(day, -1)
+  const later = stepWeekday(day, 1)
+  return (
+    <div className="stepr">
+      <Tap
+        aria-label={copy.earlierDay}
+        disabled={!canSend(earlier)}
+        onClick={() => onChange(earlier)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M10 3 5 8l5 5" />
+        </svg>
+      </Tap>
+      <div className="sd" aria-live="polite" aria-atomic="true">
+        <div className="sdin" key={day.getTime()}>
+          <b>{sendDayLong(day)}</b>
+          <span>{copy.atHour(hour)}</span>
+        </div>
+      </div>
+      <Tap
+        aria-label={copy.laterDay}
+        disabled={!canSend(later)}
+        onClick={() => onChange(later)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m6 3 5 5-5 5" />
+        </svg>
+      </Tap>
+    </div>
+  )
+}
+
+// The start day as a row of chips, a few sensible days and then another
+// day of their own. Nothing is preselected. While "Another day" is picked
+// its second line is the day it is showing (`pickedSub`).
 const DayChips = ({
   options,
   choice,
+  pickedSub,
   onPick,
 }: {
   options: ReturnType<typeof sendOptions>
   choice: SendChoice | null
+  pickedSub: string | null
   onPick: (option: ReturnType<typeof sendOptions>[number]) => void
 }): React.JSX.Element => {
   const offset = useEntranceOffset()
@@ -533,7 +585,9 @@ const DayChips = ({
           onClick={() => onPick(option)}
         >
           <span className="d1">{option.label}</span>
-          <span className="d2">{option.sub}</span>
+          <span className="d2">
+            {option.key === 'pick' && pickedSub ? pickedSub : option.sub}
+          </span>
         </Tap>
       ))}
     </div>

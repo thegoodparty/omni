@@ -217,6 +217,13 @@ export const focusVerdict = (
   return { title, text }
 }
 
+// Every verdict a pick can bring up. The box they appear in is sized for
+// the longest, so picking a different card never moves the page.
+export const FOCUS_VERDICTS: { title: string; text: string }[] = [
+  ...Object.values(VERDICTS).map(([title, text]) => ({ title, text })),
+  UNRATED_VERDICT,
+]
+
 // The part of the invite the official can change, as the design words it.
 // Texts sent before the swearing-in say "-elect".
 export const inviteChunk = ({
@@ -360,16 +367,17 @@ export const WARM_WELCOME_COPY = {
     tomorrow: 'Tomorrow',
     monday: 'Monday',
     sworn: 'After I’m sworn in',
-    pick: 'Pick a day',
-    anyDay: 'Any day',
+    pick: 'Another day',
+    anyDay: (hour: string): string => `Any weekday at ${hour}`,
+    atHour: (hour: string): string => `at ${hour}`,
+    earlierDay: 'Earlier day',
+    laterDay: 'Later day',
     tipLabel: 'Tip',
     tip: 'Tuesdays and Thursdays tend to get the most replies.',
-    startDate: 'Start date',
-    backToText: 'Back to the text',
     setUp: 'Set it up',
     setUpFailed: 'We couldn’t set up your Civic Panel. Please try again.',
     doneTitle: (day: string): string =>
-      `All set! We’ll start texting on ${day}.`,
+      `All set. We’ll start texting on ${day}.`,
     doneLede: 'We’ll keep you posted as residents join.',
     doneNext: 'Let’s keep going',
   },

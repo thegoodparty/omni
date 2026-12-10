@@ -46,7 +46,7 @@ const BASELINES = {
   // of its date sentence is display type with a dotted underline; Button
   // draws neither, and restyling one would hide the same gap in the other
   // count. Both are listed in the PR as component proposals.
-  rawElements: 135,
+  rawElements: 134,
   hexClasses: 24,
   lucideImporters: 61,
   // 2026-11-11: initial baseline, measured on main.
