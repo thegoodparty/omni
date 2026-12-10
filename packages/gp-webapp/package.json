@@ -110,7 +110,7 @@
     "jszip": "^3.10.1",
     "libphonenumber-js": "^1.10.14",
     "lucide-react": "^0.542.0",
-    "maplibre-gl": "^4.7.1",
+    "maplibre-gl": "^6.22.0",
     "marked": "^14.1.2",
     "match-sorter": "^6.3.1",
     "matter-js": "0.20.0",
@@ -157,7 +157,7 @@
     "uuidv7": "^1.1.0",
     "validator": "^13.15.22",
     "vaul": "^1.1.2",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@apidevtools/json-schema-ref-parser": "^15.3.5",
