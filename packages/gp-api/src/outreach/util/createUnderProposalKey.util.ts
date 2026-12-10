@@ -96,7 +96,7 @@ export const createUnderProposalKey = async <T>(
         } else {
           await tx.outreach.update({
             where: { id: holder.id },
-            data: { proposalKey: null },
+            data: { proposalKey: null, cardProposalKey: proposalKey },
           })
         }
       }
