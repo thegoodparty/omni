@@ -1,9 +1,12 @@
 import { BadGatewayException } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { LoggerModule } from 'nestjs-pino'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCallOptions } from 'ai'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { fetchPage, type PageOutcome } from '@/agents/tools/fetchPage'
+import { LlmModule } from '../llm.module'
 import {
   type WebSearchHit,
   type WebSearchOutcome,
@@ -108,6 +111,22 @@ describe('WebGroundedCompletionService', () => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('provides web research without loading the agent runner', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        LoggerModule.forRoot({ pinoHttp: { enabled: false } }),
+        LlmModule,
+      ],
+    }).compile()
+    try {
+      expect(moduleRef.get(WebGroundedCompletionService)).toBeInstanceOf(
+        WebGroundedCompletionService,
+      )
+    } finally {
+      await moduleRef.close()
+    }
   })
 
   it('hands the model the shared tools on the pinned model', async () => {
