@@ -22,7 +22,7 @@ superseded_by:
 ## Decision
 
 Every TypeScript package, CI job, Vercel project, the gp-api container and
-the gp-ai Lambdas (`nodejs24.x`) run Node 24. `.nvmrc` holds the exact patch (`24.22.2`), and the gp-api
+the gp-ai Lambdas (`nodejs24.x`) run Node 24. `.nvmrc` holds the exact patch (`24.24.0`), and the gp-api
 Dockerfile uses the same tag. Every `engines.node` says `24` or `24.x`, and
 `@types/node` is `^24`. The packages move together because the contracts
 guard (`packages/contracts/scripts/assert-node-version.ts`) fails any test run
