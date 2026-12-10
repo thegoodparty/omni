@@ -601,13 +601,6 @@ export class P2pPhoneListUploadService {
     ])
   }
 
-  // Resolves a persisted voterFileFilterId into the full saved-segment
-  // criteria, inline fields overriding — mirroring how getListDetail resolves
-  // a persisted filter. Without this the id would be captured while the list
-  // silently ran against the whole district. Returns null (never throws) so
-  // each caller decides how to surface "not found": a synchronous 400 before
-  // any row exists on the sync path, a `failed` build after the row exists
-  // on the async path.
   // The text's audience as buildPhoneList would load it, counted in the
   // warehouse rather than resolved: cell forced on, the opt-out scrub
   // excluded, and one per geo-targetable cell number. Peerly's own
@@ -647,6 +640,13 @@ export class P2pPhoneListUploadService {
     return pagination.totalResults
   }
 
+  // Resolves a persisted voterFileFilterId into the full saved-segment
+  // criteria, inline fields overriding — mirroring how getListDetail resolves
+  // a persisted filter. Without this the id would be captured while the list
+  // silently ran against the whole district. Returns null (never throws) so
+  // each caller decides how to surface "not found": a synchronous 400 before
+  // any row exists on the sync path, a `failed` build after the row exists
+  // on the async path.
   private async resolveFilterInput(
     filterInput: P2pPhoneListFilterInput,
     organizationSlug: string,

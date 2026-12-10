@@ -884,8 +884,23 @@ export const SmsFlow = ({
   // The build-status poll's handle — set from the same POST response as
   // `phoneListToken`, but the poll keys off this rather than the token
   // (gp-api resolves it before Peerly necessarily has anything to report).
-  const [phoneListBuildId, setPhoneListBuildId] = useState<string | null>(null)
+  const [phoneListBuildId, setPhoneListBuildIdState] = useState<string | null>(
+    null,
+  )
   const [phoneListCreating, setPhoneListCreating] = useState(false)
+  // Every reset bumps the generation, so a build or poll result that lands
+  // after it (an opt-out added mid-build) is dropped rather than restoring a
+  // list built without that person.
+  const phoneListGenerationRef = useRef(0)
+  const liveBuildIdRef = useRef<string | null>(null)
+  const setPhoneListBuildId = (buildId: string | null) => {
+    liveBuildIdRef.current = buildId
+    if (buildId === null) {
+      phoneListGenerationRef.current += 1
+      setPhoneListCreating(false)
+    }
+    setPhoneListBuildIdState(buildId)
+  }
   const [phoneListError, setPhoneListError] = useState(false)
   const [stopPolling, setStopPolling] = useState(false)
   // A priority text's follow-up, as the create settled it.
@@ -2125,7 +2140,9 @@ export const SmsFlow = ({
       setStopPolling(false)
       setPhoneListBuildFailed(false)
       setPhoneListCreating(true)
+      const generation = ++phoneListGenerationRef.current
       const result = await createP2pPhoneList(created, created.id)
+      if (generation !== phoneListGenerationRef.current) return
       setPhoneListCreating(false)
       if (!phoneListResultUsable(result)) {
         setPhoneListError(true)
@@ -2169,7 +2186,9 @@ export const SmsFlow = ({
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
     setPhoneListCreating(true)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(created, created.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2207,10 +2226,14 @@ export const SmsFlow = ({
       setStepId('compose')
       return
     }
+    setPhoneList(null)
+    setStopPolling(false)
     setPhoneListCreating(true)
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2239,7 +2262,9 @@ export const SmsFlow = ({
       setPhoneListCreating(true)
       setPhoneListError(false)
       setPhoneListBuildFailed(false)
+      const generation = ++phoneListGenerationRef.current
       const result = await createP2pPhoneList(selectedList, selectedList.id)
+      if (generation !== phoneListGenerationRef.current) return
       setPhoneListCreating(false)
       if (!phoneListResultUsable(result)) {
         setPhoneListError(true)
@@ -2348,10 +2373,14 @@ export const SmsFlow = ({
       return
     }
     if (!selectedList || phoneListCreating) return
+    setPhoneList(null)
+    setStopPolling(false)
     setPhoneListCreating(true)
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2373,7 +2402,9 @@ export const SmsFlow = ({
     setPhoneList(null)
     setStopPolling(false)
     setPhoneListCreating(true)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListBuildFailed(true)
@@ -3166,6 +3197,8 @@ export const SmsFlow = ({
             getP2pPhoneListBuildStatus(phoneListBuildId)
           }
           onSuccess={(result) => {
+            // A poll that resolves after its build was reset stops here.
+            if (liveBuildIdRef.current !== phoneListBuildId) return true
             // `getP2pPhoneListBuildStatus` always resolves to a value — this
             // guard is only here because LongPoll's signature allows `void`.
             if (!result) return false
@@ -3197,6 +3230,7 @@ export const SmsFlow = ({
           }}
           limit={PHONE_LIST_BUILD_POLL_LIMIT}
           onLimitReached={() => {
+            if (liveBuildIdRef.current !== phoneListBuildId) return
             setPhoneListBuildFailed(true)
             setStopPolling(true)
           }}

@@ -340,6 +340,18 @@ describe('ContactTypeahead — selection and dismissal', () => {
 // Event-name strings are asserted as literals on purpose: the CRM brief specs
 // them exactly, so a rename in the EVENTS map must fail here.
 describe('ContactTypeahead — Contact Searched analytics (ENG-10688)', () => {
+  it('fires nothing for a caller outside the CRM', async () => {
+    mockContacts([makePerson()])
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<ContactTypeahead trackSearch={false} />)
+
+    await user.type(screen.getByRole('combobox'), 'Jan')
+    await screen.findByText('Jane Doe')
+    await debounceSettle()
+
+    expect(mockedTrackEvent).not.toHaveBeenCalled()
+  })
+
   it('fires exactly one Voter Data event with resultCount for a resolved Win search', async () => {
     mockContacts([makePerson()])
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })

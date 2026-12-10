@@ -43,6 +43,9 @@ type ContactTypeaheadProps = {
   // Each new set of results, so a caller can look up what disabledReason
   // needs to know about them.
   onResults?: (people: Person[]) => void
+  // False for a caller outside the CRM, whose searches are not Contact
+  // Searched.
+  trackSearch?: boolean
 }
 
 export const ContactTypeahead = ({
@@ -50,6 +53,7 @@ export const ContactTypeahead = ({
   onSelect,
   disabledReason,
   onResults,
+  trackSearch = true,
 }: ContactTypeaheadProps = {}) => {
   const showProUpgradeModal = useShowContactProModal()
   const table = useOptionalContactsTable()
@@ -60,8 +64,10 @@ export const ContactTypeahead = ({
   const [query, setQuery] = useState('')
   // Escape or selecting a result closes the dropdown until the next keystroke.
   const [dismissed, setDismissed] = useState(false)
-  const { results, isLoading, isEmpty, isError } =
-    useContactTypeaheadSearch(query)
+  const { results, isLoading, isEmpty, isError } = useContactTypeaheadSearch(
+    query,
+    trackSearch,
+  )
 
   useEffect(() => {
     onResults?.(results)

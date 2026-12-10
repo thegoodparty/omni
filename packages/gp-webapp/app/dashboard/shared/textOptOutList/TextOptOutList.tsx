@@ -183,6 +183,7 @@ export const TextOptOutList = ({
           onSelect={setPicked}
           disabledReason={disabledReason}
           onResults={handleResults}
+          trackSearch={false}
         />
       </div>
 

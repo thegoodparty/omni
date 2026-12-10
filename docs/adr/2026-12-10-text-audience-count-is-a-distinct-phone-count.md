@@ -17,11 +17,13 @@ superseded_by:
 
 The Win text flow's audience step and review show the count from
 `POST /v1/p2p/phone-list/count`: one Databricks count over the saved list,
-cell phone forced, the opt-out scrub excluded, counting distinct cell
-numbers of people with a state, city and zip. It mirrors what
-`buildPhoneList` loads (the cell filter, `resolveOptOutScrub`,
-`hasGeoTargetableAddress`, the duplicate-phone dedupe) without resolving
-the list.
+cell phone forced, opted-out people and opted-out numbers excluded, counting
+distinct cell numbers of people with a state, city and zip. It mirrors what
+`buildPhoneList` loads (the cell filter, `resolveOptOutScrub`, the
+opted-out phone set from `findOptedOutPhones`, `hasGeoTargetableAddress`,
+the duplicate-phone dedupe) without resolving the list. If the count
+request fails, the step says so and offers a retry; it never falls back to
+the per-person reach.
 
 ## Context
 
@@ -39,5 +41,7 @@ has to be right before Continue, which is when the phone list is built.
 
 ## Revisit if
 
-`buildPhoneList` changes who it keeps (a new eligibility check, dedupe by a
-normalized number, a phone-level opt-out scrub): change the count with it.
+`buildPhoneList` changes who it keeps (a new eligibility check, a
+different phone normalization, another opt-out source): change the count
+with it. Or the opted-out phone set grows large enough that inlining it in
+the count SQL is a problem: pass it some other way.

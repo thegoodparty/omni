@@ -18,6 +18,7 @@ import type { Person } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import {
   createP2pPhoneList,
   getP2pPhoneListBuildStatus,
+  type PhoneListBuildStatusResult,
 } from 'helpers/createP2pPhoneList'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { SmsFlow, SuccessScreen } from './SmsFlow'
@@ -2679,6 +2680,97 @@ describe('SmsFlow', () => {
     await clickContinueWhenReady()
     await screen.findByRole('textbox', { name: 'Message body' })
     expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a build that resolves after someone is added to the opt-out list', async () => {
+    mockDraft()
+    api.mock('GET /v1/contacts/opt-outs', {
+      status: 200,
+      data: { people: [], total: 0 },
+    })
+    api.mock('POST /v1/contacts/:personId/interactions', {
+      status: 200,
+      data: {
+        id: 'i_1',
+        personId: 'p_9',
+        occurredAt: new Date('2026-12-10T00:00:00Z'),
+        note: null,
+        manual: true,
+        channel: 'text',
+        outcome: 'opted_out',
+      },
+    })
+    vi.mocked(createP2pPhoneList)
+      .mockClear()
+      .mockResolvedValueOnce({ ok: true, token: 'tok-1', buildId: 'build-1' })
+      .mockResolvedValueOnce({ ok: true, token: 'tok-2', buildId: 'build-2' })
+    // The first build's status request is still in flight when the add lands.
+    let releaseOldBuild: (value: PhoneListBuildStatusResult) => void = () =>
+      undefined
+    const ready = (phoneListId: number, leadsLoaded: number) => ({
+      buildStatus: 'ready' as const,
+      phoneListId,
+      leadsLoaded,
+      excludedOptedOutCount: 3,
+      excludedDuplicatePhoneCount: 1,
+    })
+    vi.mocked(getP2pPhoneListBuildStatus)
+      .mockClear()
+      .mockImplementation((buildId) =>
+        buildId === 'build-1'
+          ? new Promise((resolve) => {
+              releaseOldBuild = resolve
+            })
+          : Promise.resolve(ready(88, 1150)),
+      )
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+    await clickContinueWhenReady()
+    await screen.findByRole('textbox', { name: 'Message body' })
+    await waitFor(() =>
+      expect(getP2pPhoneListBuildStatus).toHaveBeenCalledWith('build-1'),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Texting opt-out list' }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Pick Sam Lee' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Add to list' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Back to your text' }),
+    )
+    await clickContinueWhenReady()
+    await screen.findByRole('textbox', { name: 'Message body' })
+    expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(2)
+    await waitFor(() =>
+      expect(getP2pPhoneListBuildStatus).toHaveBeenCalledWith('build-2'),
+    )
+    await act(async () => {
+      releaseOldBuild(ready(66, 1300))
+    })
+
+    await attachImage()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(await screen.findByText('Pick a date'))
+    await user.click(await screen.findByRole('button', { name: dayName(4) }))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(
+      await screen.findByRole('heading', { level: 3, name: 'Review and send' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText('1,150')).toBeInTheDocument()
+    expect(screen.queryByText('1,300')).toBeNull()
+
+    vi.mocked(getP2pPhoneListBuildStatus).mockImplementation(async () =>
+      ready(77, 1200),
+    )
   })
 
   it('keeps Continue disabled on the audience step until a list is picked', async () => {

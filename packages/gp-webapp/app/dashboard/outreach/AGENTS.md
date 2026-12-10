@@ -365,7 +365,7 @@ list `/dashboard/account/opt-out-list` shows (reached from the account
 settings card): search with `ContactTypeahead`, confirm, and the person is
 logged as a manual text interaction with `opted_out`. The list is add-only.
 An add resets the flow's derived phone list, so the next Continue builds it
-again without that person. Escape closes the list through the flow shell's
+again without that person. A reset bumps a build generation, so a build or status poll still in flight when it lands is dropped rather than restoring the old list. Escape closes the list through the flow shell's
 `onEscapeKeyDown`, since the drawer hears Escape before the list does. An
 add fires `Outreach - Opt Out List User Added` with `surface`
 (`sms_audience` or `account_settings`).
