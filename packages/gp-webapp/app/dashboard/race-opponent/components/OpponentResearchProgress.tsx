@@ -72,7 +72,7 @@ const OpponentResearchProgress = ({
   const progressValue = (completed / STEPS.length) * 100
 
   return (
-    <div className="mx-auto w-full max-w-[608px]">
+    <div className="mx-auto w-full max-w-152">
       <header className="text-center">
         <h2 className="text-lg font-semibold text-foreground sm:text-2xl">
           {ready

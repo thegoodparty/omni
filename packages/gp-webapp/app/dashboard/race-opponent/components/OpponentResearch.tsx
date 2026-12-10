@@ -224,125 +224,130 @@ const OpponentResearch = ({
   const showConfirm = status === null || status === 'not_started'
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-28 pt-6">
-      <header className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-semibold text-foreground">
-          Know your opponent
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Confirm your opponent, then see a sourced profile of what we found and
-          stay on top of anything new.
-        </p>
-      </header>
-
-      {showConfirm && (
-        <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
-          <div className="flex flex-col gap-1">
-            <h2 className="text-base font-semibold text-foreground">
-              Confirm your opponent
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              We defaulted this from your race&apos;s candidate roster. Confirm
-              the right match before we research them — we won&apos;t start on a
-              name you haven&apos;t confirmed.
-            </p>
-          </div>
-
-          {opponentNames.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              We couldn&apos;t find opponents on your race&apos;s roster yet.
-              Check back once your campaign details are complete.
-            </p>
-          ) : (
-            <RadioGroup
-              name="opponent"
-              value={selectedName}
-              onValueChange={setSelectedName}
-            >
-              {opponentNames.map((name) => (
-                <RadioCardItem
-                  key={name}
-                  id={`opponent-${name}`}
-                  value={name}
-                  title={name}
-                />
-              ))}
-            </RadioGroup>
-          )}
-
-          <Button
-            onClick={() => void confirm()}
-            disabled={selectedName.trim().length === 0}
-            loading={starting}
-            loadingText="Starting…"
-          >
-            Confirm and research
-          </Button>
-        </div>
-      )}
-
-      {!showConfirm && isGenerating && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
-          <LoaderCircleIcon className="size-8 animate-spin text-primary" />
-          <p className="text-base font-medium text-foreground">
-            {confirmedName
-              ? `Researching ${confirmedName}`
-              : 'Researching your opponent'}
-          </p>
+    <div className="px-4 pt-6 pb-32 lg:px-6">
+      <div className="mx-auto flex w-full max-w-152 flex-col gap-6">
+        <header className="flex flex-col gap-0.5">
+          <h1 className="text-xl font-semibold text-foreground">
+            Know your opponent
+          </h1>
           <p className="text-sm text-muted-foreground">
-            This can take a few minutes. You can leave this page and come back —
-            we&apos;ll pick up where it left off.
+            Confirm your opponent, then see a sourced profile of what we found
+            and stay on top of anything new.
           </p>
-        </div>
-      )}
+        </header>
 
-      {!showConfirm && status === 'failed' && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
-          <TriangleAlertIcon className="size-8 text-destructive" />
-          <p className="text-base font-medium text-foreground">
-            Opponent research didn&apos;t complete
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Something went wrong while researching{' '}
-            {confirmedName ?? 'your opponent'}.{' '}
-            {confirmedName
-              ? 'Try again.'
-              : 'Pick your opponent again to retry.'}
-          </p>
-          <Button onClick={retry} loading={starting} loadingText="Starting…">
-            {confirmedName ? 'Try again' : 'Choose opponent'}
-          </Button>
-        </div>
-      )}
-
-      {!showConfirm && status === 'completed' && findings !== null && (
-        <div className="flex flex-col gap-10">
-          <OpponentHandbook opponentName={confirmedName} findings={findings} />
-          <section className="flex flex-col gap-3">
-            <header className="flex flex-col gap-0.5">
-              <h2 className="text-lg font-semibold text-foreground">
-                What&apos;s new
+        {showConfirm && (
+          <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-base font-semibold text-foreground">
+                Confirm your opponent
               </h2>
               <p className="text-sm text-muted-foreground">
-                New sourced findings since you last checked, as we keep
-                monitoring.
+                We defaulted this from your race&apos;s candidate roster.
+                Confirm the right match before we research them — we won&apos;t
+                start on a name you haven&apos;t confirmed.
               </p>
-            </header>
-            {activity ? (
-              <OpponentActivityFeed activity={activity} />
-            ) : activityLoaded ? (
+            </div>
+
+            {opponentNames.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                Nothing new yet. As we monitor your opponent, new sourced
-                findings will appear here.
+                We couldn&apos;t find opponents on your race&apos;s roster yet.
+                Check back once your campaign details are complete.
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                Loading what&apos;s new&hellip;
-              </p>
+              <RadioGroup
+                name="opponent"
+                value={selectedName}
+                onValueChange={setSelectedName}
+              >
+                {opponentNames.map((name) => (
+                  <RadioCardItem
+                    key={name}
+                    id={`opponent-${name}`}
+                    value={name}
+                    title={name}
+                  />
+                ))}
+              </RadioGroup>
             )}
-          </section>
-        </div>
-      )}
+
+            <Button
+              onClick={() => void confirm()}
+              disabled={selectedName.trim().length === 0}
+              loading={starting}
+              loadingText="Starting…"
+            >
+              Confirm and research
+            </Button>
+          </div>
+        )}
+
+        {!showConfirm && isGenerating && (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
+            <LoaderCircleIcon className="size-8 animate-spin text-primary" />
+            <p className="text-base font-medium text-foreground">
+              {confirmedName
+                ? `Researching ${confirmedName}`
+                : 'Researching your opponent'}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              This can take a few minutes. You can leave this page and come back
+              — we&apos;ll pick up where it left off.
+            </p>
+          </div>
+        )}
+
+        {!showConfirm && status === 'failed' && (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
+            <TriangleAlertIcon className="size-8 text-destructive" />
+            <p className="text-base font-medium text-foreground">
+              Opponent research didn&apos;t complete
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Something went wrong while researching{' '}
+              {confirmedName ?? 'your opponent'}.{' '}
+              {confirmedName
+                ? 'Try again.'
+                : 'Pick your opponent again to retry.'}
+            </p>
+            <Button onClick={retry} loading={starting} loadingText="Starting…">
+              {confirmedName ? 'Try again' : 'Choose opponent'}
+            </Button>
+          </div>
+        )}
+
+        {!showConfirm && status === 'completed' && findings !== null && (
+          <div className="flex flex-col gap-10">
+            <OpponentHandbook
+              opponentName={confirmedName}
+              findings={findings}
+            />
+            <section className="flex flex-col gap-3">
+              <header className="flex flex-col gap-0.5">
+                <h2 className="text-lg font-semibold text-foreground">
+                  What&apos;s new
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  New sourced findings since you last checked, as we keep
+                  monitoring.
+                </p>
+              </header>
+              {activity ? (
+                <OpponentActivityFeed activity={activity} />
+              ) : activityLoaded ? (
+                <p className="text-sm text-muted-foreground">
+                  Nothing new yet. As we monitor your opponent, new sourced
+                  findings will appear here.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Loading what&apos;s new&hellip;
+                </p>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

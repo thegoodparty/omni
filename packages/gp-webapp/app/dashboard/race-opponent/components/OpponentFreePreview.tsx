@@ -286,7 +286,7 @@ const OpponentFreePreview = (): React.JSX.Element => {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[608px] flex-col gap-8">
+    <div className="mx-auto flex w-full max-w-152 flex-col gap-8">
       {query.isPending ? (
         <FieldLoading />
       ) : query.isError ? (
