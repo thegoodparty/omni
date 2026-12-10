@@ -83,6 +83,12 @@ const SWEEP_DEPLOY_ENVIRONMENTS = new Set(['dev', 'prod'])
 
 const SIGN_IN_LINK_TTL_SECONDS = 3600
 
+// An impersonation token governs only how long the link stays redeemable; the
+// session it creates is capped separately and Clerk defaults that cap to 30
+// minutes, which staff calls outlast. Two hours keeps a call inside one login.
+const IMPERSONATION_LINK_TTL_SECONDS = 3600
+const IMPERSONATION_SESSION_MAX_DURATION_SECONDS = 7200
+
 const DELETE_USER_TX_TIMEOUT_MS = 180_000
 
 // Refusal shown to sales when an EO magic link targets an email that already
@@ -953,7 +959,8 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       const { token } = await this.clerkClient.actorTokens.create({
         userId: user.clerkId,
         actor: { sub: actorClerkId },
-        expiresInSeconds: 3600,
+        expiresInSeconds: IMPERSONATION_LINK_TTL_SECONDS,
+        sessionMaxDurationInSeconds: IMPERSONATION_SESSION_MAX_DURATION_SECONDS,
       })
       if (!token) {
         throw new BadGatewayException('Clerk did not return an actor token')
