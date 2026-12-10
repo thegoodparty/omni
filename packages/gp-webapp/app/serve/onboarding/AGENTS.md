@@ -159,14 +159,18 @@ without when the save carries `warm-recap`.
 **How Done leaves** (Olly Farshi, Dec 8: "We don't fade to black. It's not
 a movie."). On the press everything on screen fades out where it is in
 240ms (`--s-end`): the step, what is in the header and footer, and the
-confetti. Nothing slides, the frame keeps its size, and no color covers the
-screen. The save runs under the fade; if it fails, the screen fades back
-with the error. Then the page changes straight to
+confetti. In the same 240ms the stage's gradient comes up over the whole
+frame (`.wash`, the last thing in the shell), so the white header and
+footer bands go too and what is left is that gradient from edge to edge
+(Olly Farshi, Dec 9: "get rid of the white bars"). It is the gradient
+alone, as in the design: the stage's two drifting tints end under it.
+Nothing slides and the frame keeps its size. The save runs under the fade; if it fails, the screen
+fades back with the error. Then the page changes straight to
 `/dashboard/chief-of-staff`, a full page load with the office's organization
 selected by the welcome itself, so the spinner page at
 `/post-auth-redirect` never shows. The browser keeps the welcome's empty
 frame on screen until home paints, so a slow home is the welcome's own
-background and nothing else. Reduced motion skips the fade. The confetti
+gradient and nothing else. Reduced motion skips the fade. The confetti
 script sets the canvas's own opacity, which is why its fade
 (`ConfettiLayer`'s `leaving`) is `!important`. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add

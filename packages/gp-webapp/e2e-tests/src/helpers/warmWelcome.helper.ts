@@ -286,7 +286,9 @@ export const takePicture = async (
 }
 
 // What was on screen at one moment after Done: how see-through each part
-// is, whether anything is drawn over the stage, and the frame's two bars.
+// is, the stage's gradient coming up over the whole frame (`wash`; the
+// gradient only, the stage's drifting tints are not part of it), whether
+// any other cover is drawn, and the frame's two bars.
 interface DoneSample {
   ms: number
   ending: boolean
@@ -294,6 +296,9 @@ interface DoneSample {
   header: number
   footer: number
   confetti: number
+  wash: number
+  washFillsTheScreen: boolean
+  washIsTheStageGradient: boolean
   covers: number
   stageKeepsItsBackground: boolean
   headerHeight: number
@@ -308,7 +313,7 @@ interface DoneRecord {
 }
 
 const DONE_RECORD_KEY = 'e2e-welcome-done'
-const FADED = { step: 0, header: 0, footer: 0, confetti: 0 }
+const FADED = { step: 0, header: 0, footer: 0, confetti: 0, wash: 1 }
 
 export interface DoneTiming {
   // From the press on Done, in ms.
@@ -410,6 +415,8 @@ export const doneToHome = async (
       document.querySelector(selector)?.getBoundingClientRect().height ?? -1
     const sample = (): void => {
       const stage = document.querySelector('.ww .stage')
+      const wash = document.querySelector('.ww .wash')
+      const washBox = wash?.getBoundingClientRect()
       record.samples.push({
         ms: Date.now() - record.pressed,
         ending:
@@ -419,6 +426,18 @@ export const doneToHome = async (
         header: opacity('.ww .topbar > *'),
         footer: opacity('.ww .foot > div'),
         confetti: opacity('.ww .confetti'),
+        wash: opacity('.ww .wash'),
+        washFillsTheScreen: washBox
+          ? washBox.left <= 0 &&
+            washBox.top <= 0 &&
+            washBox.right >= window.innerWidth &&
+            washBox.bottom >= window.innerHeight
+          : false,
+        washIsTheStageGradient:
+          wash && stage
+            ? getComputedStyle(wash).backgroundImage ===
+              getComputedStyle(stage).backgroundImage
+            : false,
         covers: document.querySelectorAll('.ww .exit').length,
         stageKeepsItsBackground: stage
           ? getComputedStyle(stage).backgroundImage.includes('gradient')
@@ -499,7 +518,19 @@ export const doneToHome = async (
   ).toEqual([])
   expect(
     after.filter((each) => each.covers > 0 || !each.stageKeepsItsBackground),
-    'nothing covers the stage, and it keeps its own background',
+    'no other cover is drawn, and the stage keeps its own background',
+  ).toEqual([])
+  expect(
+    after.filter(
+      (each) => !each.washFillsTheScreen || !each.washIsTheStageGradient,
+    ),
+    'the gradient that comes up is the stage’s, from edge to edge',
+  ).toEqual([])
+  expect(
+    after.filter(
+      (each, at) => each.wash < (after[at - 1] ?? atPress).wash - 0.01,
+    ),
+    'the gradient only comes up',
   ).toEqual([])
   expect(
     after.filter(
@@ -528,7 +559,9 @@ export const doneToHome = async (
 
   return {
     fadedMs:
-      after.find((each) => parts.every((part) => each[part] === 0))?.ms ?? -1,
+      after.find(
+        (each) => each.wash === 1 && parts.every((part) => each[part] === 0),
+      )?.ms ?? -1,
     welcomeLeftMs,
     saveHeldMs: saveSentAt - saveHeldAt,
     saveMs: savedAt - saveSentAt,

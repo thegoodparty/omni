@@ -1392,7 +1392,7 @@ describe('the warm welcome', () => {
     expect(eventProps('Serve Onboarding - Net New Completed')).toEqual([])
   })
 
-  it('fades everything out in place on Done, with nothing over the screen', async () => {
+  it('fades everything out in place on Done, under the stage’s gradient', async () => {
     const user = userEvent.setup()
     const calls = mockLoad({
       office: buildOffice({ onboardingStep: 'warm-recap' }),
@@ -1409,6 +1409,7 @@ describe('the warm welcome', () => {
     )
     expect(container.querySelector('.ww .foot')).not.toHaveClass('off')
     expect(container.querySelector('.ww .exit')).toBeNull()
+    expect(container.querySelector('.ww .shell.ending > .wash')).not.toBeNull()
     await waitFor(() =>
       expect(calls.saves.at(-1)).toMatchObject({
         onboardingStep: 'warm-recap',
