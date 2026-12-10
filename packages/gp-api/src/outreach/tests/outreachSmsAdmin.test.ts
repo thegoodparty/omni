@@ -2202,9 +2202,9 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         date: subDays(new Date(), 2),
         projectId: 'peerly-job-detail-live',
       })
-      getJobDetailedStats.mockReset().mockImplementation(
-        () => new Promise<never>(() => undefined),
-      )
+      getJobDetailedStats
+        .mockReset()
+        .mockImplementation(() => new Promise<never>(() => undefined))
 
       const startedAt = Date.now()
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
