@@ -292,7 +292,9 @@ The stages:
    verifies by reading the statuses back, and it looks the record up once more
    after the retries before judging it. It fails only on a positive finding (the
    read worked and the record is still missing or unmarked); a reply it cannot read
-   is a lost diagnostic, so it warns and the run stays green.
+   is a lost diagnostic, so it warns and the run stays green. The latest read
+   decides: a later readable answer overrides an earlier unreadable one, so one
+   bad attempt cannot turn a proven absence into a warning.
 
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state

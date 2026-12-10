@@ -117,6 +117,9 @@ missing=0      # the lookup worked and said there is no record
 unreadable=0   # some lookup could not be read, so absence is unproven
 for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   if id=$(find_deployment); then
+    # This read is the latest evidence, so it decides whether absence is proven.
+    # An earlier unreadable attempt must not outvote it.
+    unreadable=0
     if [ -n "$id" ]; then
       dep_id=$id
       echo "Found this run's production deployment $dep_id for $SHA"
@@ -145,6 +148,7 @@ if [ -z "$dep_id" ]; then
   # before judging: a record the read-back finds proves the create worked, and
   # only a readable list with no record is a positive finding.
   if id=$(find_deployment); then
+    unreadable=0
     if [ -n "$id" ]; then
       dep_id=$id
       echo "Read back the production deployment $dep_id for $SHA created by the last attempt"

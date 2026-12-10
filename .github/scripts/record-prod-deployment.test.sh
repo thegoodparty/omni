@@ -200,6 +200,23 @@ check 'the read-back finds the record the failed reply created' "$code:$creates"
 check_out 'the read-back names the record it found' 1 'Read back the production deployment 8448107000'
 check_out 'the found record is verified successful' 1 'Verified: production deployment 8448107000'
 
+# 9. One unreadable lookup must not outvote the readable ones after it: attempts
+#    2 and 3 and the read-back all read fine and find nothing, so the absence is
+#    proven and the run fails. While `unreadable` only ever rose, a single bad
+#    first read downgraded a proven absence to a warning.
+new_case unreadable-then-proven-missing
+reply 1 1 '{"message":"Server Error"}'
+reply 2 0 '[]'
+reply 3 0 ''
+reply 4 0 '[]'
+reply 5 0 ''
+reply 6 0 '[]'
+run
+check 'a proven absence after one unreadable attempt fails' "$code" 1
+check 'a proven absence after one unreadable attempt looks up 6 times' "$calls" 6
+check_out 'a proven absence is not downgraded to a warning' 0 '::warning::Could not confirm'
+check_out 'a proven absence names the missing record' 1 '::error::No production deployment exists'
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1
