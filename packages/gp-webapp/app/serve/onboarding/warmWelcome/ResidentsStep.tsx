@@ -461,6 +461,12 @@ export const ResidentsStep = ({
     return () => clearTimeout(timer)
   }, [view, first, stepOffset])
 
+  // The ask keeps the focus it opened with: a pick or a phrase that is read
+  // while they are on it must not add a sentence under their eyes.
+  const [opened, setOpened] = useState<{ focus: string | null } | null>(null)
+  if (shown === 'ask' && !opened) setOpened({ focus })
+  const named = opened ? opened.focus : focus
+
   const actions: Record<ResidentsView, DockAction[]> = {
     tease: [],
     see: [
@@ -535,7 +541,7 @@ export const ResidentsStep = ({
       ? `residents-when-${day ? 'set' : 'open'}`
       : `residents-${shown}`,
     offset +
-      (shown === 'ask' && focus
+      (shown === 'ask' && named
         ? ASK_WITH_FOCUS_DOCK_MS
         : DOCK_DELAY_MS[shown]),
     actions[shown],
@@ -544,7 +550,7 @@ export const ResidentsStep = ({
   )
 
   const mapTitle = copy.mapTitle(place)
-  const askLede = offer ? copy.askLede(offer.goal, place, focus) : ''
+  const askLede = offer ? copy.askLede(offer.goal, place, named) : ''
   const doneTitle = sentDay ? copy.doneTitle(sendDayLong(sentDay)) : ''
 
   return (

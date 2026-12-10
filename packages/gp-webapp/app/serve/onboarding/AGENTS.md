@@ -161,10 +161,12 @@ residence"), which is how the Civic Panel ask can name their focus.
   the one that completes "We'll help you make progress on ___.", never its
   title, which does not read after "about". gp-api answers the title where a
   card has no phrase (one the search has not rated), so a `recapLine` equal
-  to the title is no phrase (`focusPhrase` in `WarmWelcomeFlow.tsx`) and the
-  sentence is left out, as it is with no saved pick. The phrase is the one
-  the save answered with, so a rating that lands while they read changes
-  nothing on screen. With the sentence the buttons arrive 600ms later, so
+  to the saved title or to the picked card's title is no phrase
+  (`focusPhrase` in `WarmWelcomeFlow.tsx`; a priority reused for the pick
+  can carry an older title than its card) and the sentence is left out, as
+  it is with no saved pick. The phrase is the one the save answered with,
+  and the ask keeps the focus it opened with, so a rating or a saved pick
+  that is read while they are on it changes nothing on screen. With the sentence the buttons arrive 600ms later, so
   they still come last. The invite is the Civic Panel page's
   own text (Olly Farshi, Dec 10: "let's go with Brian's invite text"):
   `inviteChunk` calls `managedInviteDraft` and the flow saves it through

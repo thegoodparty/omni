@@ -171,15 +171,12 @@ const PANEL_CONSENT_VERSION = 'warm-welcome-set-it-up-2026-11-25'
 const composeInvite = (chunk: string): string =>
   composeManagedInvite(`${MANAGED_INVITE_GREETING}${chunk.trim()}`)
 
-// The phrase that names a focus mid-sentence. gp-api answers the title where
-// a card has no phrase of its own, and a title does not read there.
-const focusPhrase = ({
-  title,
-  recapLine,
-}: {
-  title: string
-  recapLine: string
-}): string | null => (recapLine !== title ? recapLine : null)
+// The phrase that names a focus mid-sentence. gp-api answers a title where
+// a card has no phrase of its own, and a title does not read there. A
+// priority reused for the pick can carry an older title than its card, so
+// the phrase is checked against both.
+const focusPhrase = (recapLine: string, titles: string[]): string | null =>
+  titles.includes(recapLine) ? null : recapLine
 
 const WarmWelcomeFlow = ({
   data,
@@ -530,7 +527,10 @@ const WarmWelcomeFlow = ({
           focusKey: card.key,
         },
       )
-      setSavedNow({ line: saved.recapLine, phrase: focusPhrase(saved) })
+      setSavedNow({
+        line: saved.recapLine,
+        phrase: focusPhrase(saved.recapLine, [saved.title, card.title]),
+      })
       advance('warm-priorities', {
         shown: cards.length,
         kind: focus?.kind ?? null,
@@ -620,7 +620,10 @@ const WarmWelcomeFlow = ({
     : savedNow
       ? savedNow.phrase
       : focus?.saved
-        ? focusPhrase(focus.saved)
+        ? focusPhrase(focus.saved.recapLine, [
+            focus.saved.title,
+            pickedCard.title,
+          ])
         : null
   const recapRows: RecapRow[] = [
     meeting

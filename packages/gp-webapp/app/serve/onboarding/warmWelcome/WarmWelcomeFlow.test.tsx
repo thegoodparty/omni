@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { addDays, format, isWeekend, startOfDay } from 'date-fns'
 import { MANAGED_PANEL_FIRST_SEND_MAX_DAYS } from '@goodparty_org/contracts'
@@ -1683,6 +1683,68 @@ describe('the warm welcome', () => {
         await heading('Most officials only hear from the loudest voices.'),
       ).toBeInTheDocument()
       expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+    })
+
+    it('never names a title, even where the saved priority carries another one', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const untitled = card({ recapLine: 'The flyering rule downtown' })
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        voices: { voices: [], syntheticCount: 0 },
+        focus: { kind: 'community', options: [untitled, ...CARDS.slice(1)] },
+      })
+      // A priority made on an earlier pick, reused, with the title it had then.
+      api.mock('PUT /v1/priorities/onboarding/focus', {
+        status: 200,
+        data: {
+          priorityId: 'priority-1',
+          title: 'Flyering downtown',
+          recapLine: 'The flyering rule downtown',
+        },
+      })
+      renderFlow()
+
+      await user.click(
+        await screen.findByRole(
+          'radio',
+          { name: /The flyering rule downtown/ },
+          { timeout: 4000 },
+        ),
+      )
+      await press(user, 'Start with this')
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+    })
+
+    it('keeps the ask as it opened when the phrase is read while they are on it', async () => {
+      reduceMotion()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      const unrated = card({ recapLine: 'The flyering rule downtown' })
+      calls.focusNow = savedPick(unrated)
+      renderFlow()
+
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+
+      calls.focusNow = savedPick(CARDS[0]!)
+      const focusKey = { queryKey: ['serve-warm-welcome-focus'] }
+      await act(() => testQueryClient.refetchQueries(focusKey))
+      expect(testQueryClient.getQueriesData(focusKey)[0]?.[1]).toEqual(
+        calls.focusNow,
+      )
+
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Your first one could be about/),
+      ).not.toBeInTheDocument()
     })
 
     it('leaves the sentence out when no focus was picked', async () => {
