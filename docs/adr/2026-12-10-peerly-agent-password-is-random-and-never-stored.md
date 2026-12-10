@@ -3,7 +3,7 @@ title: A candidate's Peerly agent password is random and never stored
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-10
-code: ['#PR']
+code: ['#4427']
 scope:
   - packages/gp-api/src/vendors/peerly/services/peerlyAgent.service.ts
   - packages/gp-api/src/outreach/services/outreachPeerlyAgent.service.ts
