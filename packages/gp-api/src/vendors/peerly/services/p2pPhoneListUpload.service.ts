@@ -28,6 +28,7 @@ import {
   resolveFilterAudience,
 } from '@/contacts/utils/audienceResolution.util'
 import { csvEscape } from '@/shared/util/csv.util'
+import { phoneDigitsKey } from '@/shared/util/strings.util'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import { OrganizationsService } from '../../../organizations/services/organizations.service'
@@ -628,10 +629,18 @@ export class P2pPhoneListUploadService {
     if (!organization) {
       throw new BadRequestException('Organization not found for campaign')
     }
-    const excludePersonIds = await this.resolveOptOutScrub(organization.slug)
+    const [excludePersonIds, optedOutPhoneKeys] = await Promise.all([
+      this.resolveOptOutScrub(organization.slug),
+      this.resolveOptedOutPhoneKeys(organization.slug),
+    ])
     const { pagination } = await this.contactsService.findContactsForFilter(
       { ...resolvedFilterInput, hasCellPhone: true },
-      { resultsPerPage: 1, page: 1, distinctGeoTargetableCellPhone: true },
+      {
+        resultsPerPage: 1,
+        page: 1,
+        distinctGeoTargetableCellPhone: true,
+        excludeCellPhoneKeys: [...optedOutPhoneKeys],
+      },
       organization,
       excludePersonIds,
     )
@@ -861,6 +870,9 @@ export class P2pPhoneListUploadService {
   }> {
     const recipients: PhoneListRecipient[] = []
     const rows = [CSV_HEADER_ROW]
+    const optedOutPhoneKeys = await this.resolveOptedOutPhoneKeys(
+      organization.slug,
+    )
 
     const audience = resolveFilterAudience(this.contactsService, {
       filterInput,
@@ -915,6 +927,11 @@ export class P2pPhoneListUploadService {
       if (sendCap !== null && recipients.length >= sendCap) break
       signal?.throwIfAborted()
       const person = next.value
+      const phoneKey = phoneDigitsKey(person.cellPhone)
+      if (phoneKey !== null && optedOutPhoneKeys.has(phoneKey)) {
+        next = await audience.next()
+        continue
+      }
       recipients.push({ personId: person.id, phone: person.cellPhone })
       if (recipients.length % BUILD_HEARTBEAT_RECIPIENTS === 0) {
         await this.peerlyPhoneListCapture.touchBuilding(buildId)
@@ -944,6 +961,18 @@ export class P2pPhoneListUploadService {
         ? next.value.excludedDuplicatePhoneCount
         : 0,
     }
+  }
+
+  // A STOP applies to the number, so another voter record on an opted-out
+  // number is left off the list too.
+  private async resolveOptedOutPhoneKeys(
+    organizationSlug: string,
+  ): Promise<Set<string>> {
+    const phones =
+      await this.contactInteractionTextService.findOptedOutPhones(
+        organizationSlug,
+      )
+    return new Set(phones.flatMap((phone) => phoneDigitsKey(phone) ?? []))
   }
 
   // ENG-10800: a person who opted out of a past text/p2p send in this org

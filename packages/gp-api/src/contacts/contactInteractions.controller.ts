@@ -121,7 +121,7 @@ export class ContactInteractionsController {
     // or unknown personId 404s. The write path must match — otherwise a
     // caller could write an interaction row for a personId outside the org's
     // district scope, since nothing else here validates it.
-    await this.contactsService.findPerson(personId, organization)
+    const person = await this.contactsService.findPerson(personId, organization)
 
     const { slug: organizationSlug } = organization
     const occurredAt = body.occurredAt ?? new Date()
@@ -152,6 +152,7 @@ export class ContactInteractionsController {
         outreachId: null,
         sourceEventId: null,
         manual: true,
+        phone: body.outcome === 'opted_out' ? person.cellPhone : null,
       })
       return toTextApi(row)
     }

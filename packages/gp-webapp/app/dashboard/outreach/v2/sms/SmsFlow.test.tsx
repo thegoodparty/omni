@@ -12,6 +12,9 @@ import {
   updateOutreachDraft,
 } from 'helpers/createOutreachDraft'
 import { Toaster } from '@styleguide'
+import { Button } from '@styleguide/components/ui/button'
+import { makePerson } from 'app/dashboard/contacts/crm/shared/test-fixtures'
+import type { Person } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import {
   createP2pPhoneList,
   getP2pPhoneListBuildStatus,
@@ -134,6 +137,20 @@ vi.mock('helpers/createP2pPhoneList', () => ({
     excludedOptedOutCount: 3,
     excludedDuplicatePhoneCount: 1,
   })),
+}))
+
+const OPT_OUT_PICK = makePerson({
+  id: 'p_9',
+  firstName: 'Sam',
+  lastName: 'Lee',
+})
+
+// The opt-out list's search is ContactTypeahead's own (tested beside it).
+// This stands in for it: one result, picked with a button.
+vi.mock('app/dashboard/contacts/crm/ContactTypeahead', () => ({
+  ContactTypeahead: ({ onSelect }: { onSelect: (person: Person) => void }) => (
+    <Button onClick={() => onSelect(OPT_OUT_PICK)}>Pick Sam Lee</Button>
+  ),
 }))
 
 vi.mock('helpers/createOutreach', () => ({
@@ -2548,6 +2565,120 @@ describe('SmsFlow', () => {
     )
     expect(screen.getByText(/Message 1,200 voters/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled()
+  })
+
+  it('prices the text off the numbers it reaches, not the people the list matches', async () => {
+    mockDraft()
+    mockTextAudienceCount(950)
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+
+    expect(await screen.findByText(/Message 950 voters/)).toBeInTheDocument()
+    expect(screen.queryByText(/Message 1,200 voters/)).toBeNull()
+  })
+
+  it('holds Continue and offers a retry when the text count fails', async () => {
+    mockDraft()
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 500,
+      data: { message: 'count failed' },
+    })
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+
+    expect(
+      await screen.findByText(
+        "We couldn't count who this text reaches. Try again.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Message 1,200 voters/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Continue$/ })).toBeNull()
+
+    mockTextAudienceCount(950)
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/Message 950 voters/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled(),
+    )
+  })
+
+  it('closes the texting opt-out list on Escape', async () => {
+    mockDraft()
+    api.mock('GET /v1/contacts/opt-outs', {
+      status: 200,
+      data: { people: [], total: 0 },
+    })
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+    await user.click(
+      await screen.findByRole('button', { name: 'Texting opt-out list' }),
+    )
+    expect(
+      await screen.findByText('No one on your list yet'),
+    ).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(
+        screen.queryByText('No one on your list yet'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText(/Message 1,200 voters/)).toBeInTheDocument()
+  })
+
+  it('rebuilds the phone list after someone is added to the opt-out list', async () => {
+    mockDraft()
+    api.mock('GET /v1/contacts/opt-outs', {
+      status: 200,
+      data: { people: [], total: 0 },
+    })
+    api.mock('POST /v1/contacts/:personId/interactions', {
+      status: 200,
+      data: {
+        id: 'i_1',
+        personId: 'p_9',
+        occurredAt: new Date('2026-12-10T00:00:00Z'),
+        note: null,
+        manual: true,
+        channel: 'text',
+        outcome: 'opted_out',
+      },
+    })
+    vi.mocked(createP2pPhoneList).mockClear()
+    vi.mocked(trackEvent).mockClear()
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+    await clickContinueWhenReady()
+    await screen.findByRole('textbox', { name: 'Message body' })
+    expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Texting opt-out list' }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Pick Sam Lee' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Add to list' }))
+    await waitFor(() =>
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.OptOutListUserAdded,
+        { surface: 'sms_audience', product: 'win' },
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Back to your text' }))
+
+    await clickContinueWhenReady()
+    await screen.findByRole('textbox', { name: 'Message body' })
+    expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(2)
   })
 
   it('keeps Continue disabled on the audience step until a list is picked', async () => {

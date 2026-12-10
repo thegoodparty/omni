@@ -365,12 +365,17 @@ list `/dashboard/account/opt-out-list` shows (reached from the account
 settings card): search with `ContactTypeahead`, confirm, and the person is
 logged as a manual text interaction with `opted_out`. The list is add-only.
 An add resets the flow's derived phone list, so the next Continue builds it
-again without that person.
+again without that person. Escape closes the list through the flow shell's
+`onEscapeKeyDown`, since the drawer hears Escape before the list does. An
+add fires `Outreach - Opt Out List User Added` with `surface`
+(`sms_audience` or `account_settings`).
 
 The step's count is `POST /v1/p2p/phone-list/count`: distinct, geo-targetable
 cell phones with opt-outs scrubbed, the same people the phone list build
 uploads. So a Win text's Continue reads plain "Continue" (Serve keeps
 "Continue (N)") and the step never names how many people are opted out.
+A failed count never falls back to the list-detail reach: the step says so
+and Continue becomes Try again, which refetches it.
 `recipientCount` analytics and the draft's planned count still read the
 list-detail reach count.
 

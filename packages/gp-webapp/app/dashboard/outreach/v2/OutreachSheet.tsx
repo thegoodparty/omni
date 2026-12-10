@@ -75,6 +75,8 @@ interface OutreachSheetProps {
   // A 1120px column for content wider than a flow step (the plan comparison
   // table) instead of the flows' 608px.
   wide?: boolean
+  // Runs before Escape dismisses the sheet; preventDefault keeps it open.
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
 }
 
 // The outreach flow sheet: FULL SCREEN (prototype `drawerShell` full mode —
@@ -93,6 +95,7 @@ export const OutreachSheet = ({
   bodyRef,
   instant = false,
   wide = false,
+  onEscapeKeyDown,
 }: OutreachSheetProps) => {
   const column = wide ? 'max-w-[1120px]' : 'max-w-[608px]'
   const {
@@ -161,6 +164,7 @@ export const OutreachSheet = ({
           // could never close it). Close/Escape still dismiss through
           // onOpenChange, where the flow shell runs its dirty-close confirm.
           onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={onEscapeKeyDown}
         >
           <DrawerHeader
             // The flow shell renders its own Exit button inside the header

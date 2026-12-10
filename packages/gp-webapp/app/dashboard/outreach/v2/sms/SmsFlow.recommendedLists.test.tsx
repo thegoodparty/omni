@@ -90,6 +90,11 @@ beforeEach(() => {
     data: { message: 'No elected office' },
   })
   api.mock('GET /v1/outreach', { status: 200, data: [] })
+  // A saved list's text count, read before its Continue enables.
+  api.mock('POST /v1/p2p/phone-list/count', {
+    status: 200,
+    data: { count: 15000 },
+  })
 })
 
 const acceptedCalls = () =>

@@ -1226,6 +1226,14 @@ export const SmsFlow = ({
   // here, the opt-out list sits over this step.
   const optOutListOffered = isWinSms && !managed && Boolean(campaign?.isPro)
   const [optOutListOpen, setOptOutListOpen] = useState(false)
+  const optOutListRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (optOutListOpen) optOutListRef.current?.focus()
+  }, [optOutListOpen])
+  const textAudienceCounted =
+    optOutListOffered &&
+    audience.selectedListId !== null &&
+    !audience.selectedRecommendation
   const textAudienceCountQuery = useQuery({
     queryKey: [
       TEXT_OPT_OUTS_QUERY_KEY,
@@ -1236,14 +1244,18 @@ export const SmsFlow = ({
       clientRequest('POST /v1/p2p/phone-list/count', {
         voterFileFilterId: audience.selectedListId!,
       }).then((res) => res.data.count),
-    enabled:
-      optOutListOffered &&
-      audience.selectedListId !== null &&
-      !audience.selectedRecommendation,
+    enabled: textAudienceCounted,
   })
-  const reachableCount = textAudienceCountQuery.data ?? audience.reachableCount
+  // A failed count never falls back to the per-person reach: that number
+  // includes the opt-outs and shared numbers the send leaves out.
+  const textAudienceCountFailed =
+    textAudienceCounted && textAudienceCountQuery.isError
+  const reachableCount = textAudienceCounted
+    ? (textAudienceCountQuery.data ?? null)
+    : audience.reachableCount
   const reachableLoading =
-    audience.reachableLoading || textAudienceCountQuery.isLoading
+    audience.reachableLoading ||
+    (textAudienceCounted && textAudienceCountQuery.isLoading)
   const reachableOverCap =
     reachableCount !== null && reachableCount > SMS_MAX_RECIPIENTS
   const builderOverCap =
@@ -2778,12 +2790,17 @@ export const SmsFlow = ({
           : stepId === 'audience'
             ? {
                 // A Win text names its count once, on the list it reaches.
-                label: phoneListError
-                  ? 'Try again'
-                  : surface.isServe && reachableCount !== null
-                    ? `Continue (${reachableCount.toLocaleString()})`
-                    : 'Continue',
+                label:
+                  phoneListError || textAudienceCountFailed
+                    ? 'Try again'
+                    : surface.isServe && reachableCount !== null
+                      ? `Continue (${reachableCount.toLocaleString()})`
+                      : 'Continue',
                 onClick: () => {
+                  if (textAudienceCountFailed) {
+                    void textAudienceCountQuery.refetch()
+                    return
+                  }
                   if (audience.selectedRecommendation) {
                     void handleSelectedRecommendationContinue()
                     return
@@ -2791,11 +2808,12 @@ export const SmsFlow = ({
                   void handleAudienceContinue()
                 },
                 disabled:
-                  (!selectedList && !audience.selectedRecommendation) ||
-                  reachableLoading ||
-                  reachableCount === null ||
-                  reachableCount === 0 ||
-                  reachableOverCap,
+                  !textAudienceCountFailed &&
+                  ((!selectedList && !audience.selectedRecommendation) ||
+                    reachableLoading ||
+                    reachableCount === null ||
+                    reachableCount === 0 ||
+                    reachableOverCap),
                 // A list the naming drawer just created lands here with its
                 // reachability fetch still in flight, so "Try again" would sit
                 // disabled with no explanation until the count resolves.
@@ -3010,6 +3028,15 @@ export const SmsFlow = ({
     <OutreachFlowShell
       open={open}
       onClose={closeFlow}
+      // The drawer hears Escape first, so the opt-out list closes from here.
+      onEscapeKeyDown={
+        optOutListOpen
+          ? (e) => {
+              e.preventDefault()
+              setOptOutListOpen(false)
+            }
+          : undefined
+      }
       title={
         managed
           ? stepId === 'schedule'
@@ -3338,14 +3365,12 @@ export const SmsFlow = ({
             // Over the flow rather than a new route, so Back lands on this
             // step with every choice as it was.
             <div
-              className="fixed inset-0 z-50 overflow-y-auto bg-muted"
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape' || e.defaultPrevented) return
-                e.stopPropagation()
-                setOptOutListOpen(false)
-              }}
+              ref={optOutListRef}
+              tabIndex={-1}
+              className="fixed inset-0 z-50 overflow-y-auto bg-muted outline-none"
             >
               <TextOptOutList
+                surface="sms_audience"
                 backLabel={TEXT_OPT_OUT_LIST_COPY.backToText}
                 onBack={() => setOptOutListOpen(false)}
                 onAdded={() => {
@@ -3363,6 +3388,11 @@ export const SmsFlow = ({
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
               {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}
+            </p>
+          )}
+          {textAudienceCountFailed && (
+            <p className="mt-4 text-sm text-destructive">
+              We couldn&apos;t count who this text reaches. Try again.
             </p>
           )}
           {audience.createListError && (

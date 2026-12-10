@@ -258,6 +258,10 @@ describe('SmsFlow compose-time review', () => {
         outreachHistory: [],
       },
     })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 1200 },
+    })
     api.mock('GET /v1/elected-office/current', {
       status: 404,
       data: { message: 'No elected office' },

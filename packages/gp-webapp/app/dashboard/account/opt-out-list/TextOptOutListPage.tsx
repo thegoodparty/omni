@@ -22,6 +22,7 @@ export const TextOptOutListPage = (): React.JSX.Element => {
   return (
     <DashboardLayout pathname={TEXT_OPT_OUT_LIST_HREF} hideMenu hideChatDock>
       <TextOptOutList
+        surface="account_settings"
         backLabel={TEXT_OPT_OUT_LIST_COPY.backToAccount}
         onBack={() => router.push('/dashboard/account')}
       />

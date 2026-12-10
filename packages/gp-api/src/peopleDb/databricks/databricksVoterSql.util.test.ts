@@ -1190,6 +1190,29 @@ describe('distinct geo-targetable cell phone count', () => {
       "THEN nullif(v.`VoterTelephones_CellPhoneFormatted`, '') END",
     )
   })
+
+  it('leaves out opted-out numbers by their last ten digits', () => {
+    const { sql } = buildCountSql({
+      ...scope,
+      distinctGeoTargetableCellPhone: true,
+      excludeCellPhoneKeys: ['5550002222', '5550003333'],
+    })
+
+    expect(sql).toContain(
+      'AND right(regexp_replace(v.`VoterTelephones_CellPhoneFormatted`, ' +
+        "'[^0-9]', ''), 10) NOT IN ('5550002222', '5550003333')",
+    )
+  })
+
+  it('refuses to inline anything but a ten-digit number', () => {
+    expect(() =>
+      buildCountSql({
+        ...scope,
+        distinctGeoTargetableCellPhone: true,
+        excludeCellPhoneKeys: ["555' OR 1=1 --"],
+      }),
+    ).toThrow('Refusing to inline a non-phone key')
+  })
 })
 
 describe('household grouping', () => {

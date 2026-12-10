@@ -789,14 +789,16 @@ describe('POST /v1/p2p/phone-list (ENG-10800 opt-out scrub)', () => {
 describe('a person added to the texting opt-out list', () => {
   const ADDED = '00000000-0000-0000-0000-0000000000ab'
   const KEPT = '00000000-0000-0000-0000-0000000000ac'
+  const SAME_CELL = '00000000-0000-0000-0000-0000000000ad'
 
   beforeEach(() => {
     stubDistrict()
   })
 
-  const addToOptOutList = async (personId: string) => {
+  const addToOptOutList = async (personId: string, cellPhone: string) => {
     vi.spyOn(service.app.get(ContactsService), 'findPerson').mockResolvedValue({
       id: personId,
+      cellPhone,
     } as PersonOutput)
     const result = await service.client.post(
       `/v1/contacts/${personId}/interactions`,
@@ -806,12 +808,13 @@ describe('a person added to the texting opt-out list', () => {
     expect(result.status).toBe(201)
   }
 
-  it('is left off the CSV uploaded to Peerly', async () => {
+  it('is left off the CSV uploaded to Peerly, with their number', async () => {
     await seedWinCampaign()
-    await addToOptOutList(ADDED)
+    await addToOptOutList(ADDED, '5550002222')
     stubPeopleApiHonoringIdFilter([
       personPayload({ id: KEPT, cellPhone: '5550001111' }),
       personPayload({ id: ADDED, cellPhone: '5550002222' }),
+      personPayload({ id: SAME_CELL, cellPhone: '(555) 000-2222' }),
     ])
     const upload = stubPeerlyUpload()
 
@@ -826,11 +829,23 @@ describe('a person added to the texting opt-out list', () => {
     const csv = uploadArgs.csvBuffer.toString('utf-8')
     expect(csv).toContain('5550001111')
     expect(csv).not.toContain('5550002222')
+    expect(csv).not.toContain('(555) 000-2222')
   })
 
-  it('is left out of the audience count', async () => {
+  it('opts their number out for every send', async () => {
     await seedWinCampaign()
-    await addToOptOutList(ADDED)
+    await addToOptOutList(ADDED, '5550002222')
+
+    const phones = await service.app
+      .get(ContactInteractionTextService)
+      .findOptedOutPhones(WIN_SLUG)
+
+    expect(phones).toEqual(['5550002222'])
+  })
+
+  it('is left out of the audience count, with their number', async () => {
+    await seedWinCampaign()
+    await addToOptOutList(ADDED, '(555) 000-2222')
     const savedFilter = await service.prisma.voterFileFilter.create({
       data: { organizationSlug: WIN_SLUG, name: 'Everyone texted' },
     })
@@ -850,6 +865,7 @@ describe('a person added to the texting opt-out list', () => {
     const dto = findPeople.mock.calls[0]?.[0]
     expect(dto).toMatchObject({
       distinctGeoTargetableCellPhone: true,
+      excludeCellPhoneKeys: ['5550002222'],
       resultsPerPage: 1,
     })
     expect(dto?.filters?.filterOperators).toMatchObject({

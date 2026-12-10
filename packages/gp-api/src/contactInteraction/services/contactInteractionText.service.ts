@@ -102,16 +102,23 @@ export class ContactInteractionTextService extends createPrismaBase(
   }
 
   // A STOP revokes texts to a number, not to a voter record: anyone else
-  // the voter file puts on that number is opted out too.
+  // the voter file puts on that number is opted out too. A send's opt-out
+  // reads its number off the recipient row; a hand-added one carries it.
   async findOptedOutPhones(organizationSlug: string): Promise<string[]> {
     const rows = await this.client.$queryRaw<{ phone: string }[]>(Prisma.sql`
-      SELECT DISTINCT recipient.phone
+      SELECT recipient.phone
       FROM outreach_text_recipient recipient
       JOIN contact_interaction_text text
         ON text.outreach_id = recipient.outreach_id
         AND text.person_id = recipient.person_id
       WHERE recipient.organization_slug = ${organizationSlug}
       AND text.opted_out_at IS NOT NULL
+      UNION
+      SELECT phone
+      FROM contact_interaction_text
+      WHERE organization_slug = ${organizationSlug}
+      AND opted_out_at IS NOT NULL
+      AND phone IS NOT NULL
     `)
     return rows.map((row) => row.phone)
   }

@@ -28,6 +28,7 @@ import {
 } from '@styleguide'
 import { ArrowLeftIcon, CircleAlertIcon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useOrganization } from '@shared/organization-picker'
 import { ContactTypeahead } from '../../contacts/crm/ContactTypeahead'
 import { formatPersonName } from '../../contacts/crm/person/PersonOverlay'
@@ -70,7 +71,10 @@ const ListSkeleton = () => (
   </Card>
 )
 
+export type TextOptOutListSurface = 'sms_audience' | 'account_settings'
+
 interface TextOptOutListProps {
+  surface: TextOptOutListSurface
   backLabel: string
   onBack: () => void
   // Called after someone is added, so a host can drop anything it built
@@ -79,6 +83,7 @@ interface TextOptOutListProps {
 }
 
 export const TextOptOutList = ({
+  surface,
   backLabel,
   onBack,
   onAdded,
@@ -131,6 +136,10 @@ export const TextOptOutList = ({
         note: undefined,
       }),
     onSuccess: async () => {
+      trackEvent(EVENTS.Outreach.OptOutListUserAdded, {
+        surface,
+        product: 'win',
+      })
       setPicked(null)
       setFailedAdd(null)
       setPage(1)

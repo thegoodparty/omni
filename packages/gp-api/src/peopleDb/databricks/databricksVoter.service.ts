@@ -588,6 +588,7 @@ export class DatabricksVoterService {
               distinctLandline: dto.distinctLandline,
               distinctGeoTargetableCellPhone:
                 dto.distinctGeoTargetableCellPhone,
+              excludeCellPhoneKeys: dto.excludeCellPhoneKeys,
             }),
           ),
       this.run(

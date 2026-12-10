@@ -5,6 +5,7 @@ import { Button } from '@styleguide/components/ui/button'
 import type { TextOptOutPerson } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { makePerson } from '../../contacts/crm/shared/test-fixtures'
 import type { Person } from '../../contacts/crm/shared/contacts-types'
 import { TextOptOutList } from './TextOptOutList'
@@ -31,6 +32,10 @@ vi.mock('../../contacts/crm/ContactTypeahead', () => ({
       </Button>
     )
   },
+}))
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent: vi.fn(),
 }))
 vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
@@ -68,6 +73,7 @@ const mockList = (people: TextOptOutPerson[], listedIds: string[] = []) =>
 const renderList = (onBack = vi.fn(), onAdded = vi.fn()) =>
   render(
     <TextOptOutList
+      surface="account_settings"
       backLabel="Back to your text"
       onBack={onBack}
       onAdded={onAdded}
@@ -77,6 +83,7 @@ const renderList = (onBack = vi.fn(), onAdded = vi.fn()) =>
 describe('TextOptOutList', () => {
   beforeEach(() => {
     api.reset()
+    vi.mocked(trackEvent).mockClear()
   })
 
   it('lists people with their phone, and a fallback for a missing name or phone', async () => {
@@ -155,12 +162,17 @@ describe('TextOptOutList', () => {
       await screen.findByText('Add Sam Lee to your opt-out list?'),
     ).toBeInTheDocument()
     expect(bodies).toHaveLength(0)
+    expect(trackEvent).not.toHaveBeenCalled()
 
     mockList([{ ...person(9), firstName: 'Sam', lastName: 'Lee' }], ['p_9'])
     await userEvent.click(screen.getByRole('button', { name: 'Add to list' }))
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1))
     expect(bodies).toEqual([{ channel: 'text', outcome: 'opted_out' }])
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Outreach.OptOutListUserAdded,
+      { surface: 'account_settings', product: 'win' },
+    )
     expect(await screen.findByText('Sam Lee')).toBeInTheDocument()
     expect(
       await screen.findByRole('button', {
