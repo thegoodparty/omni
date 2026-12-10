@@ -401,6 +401,19 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       maxNudges: MAX_NUDGES_PER_ATTEMPT,
       stopRequested: control.stopRequested,
       abortSignal: control.abortSignal,
+      // The only record of why a private-tools model call failed: the loop
+      // stores a generic message, and the provider's own error would carry the
+      // prompt. ENG-11846.
+      onModelCallError: (failure) =>
+        this.logger.error(
+          {
+            ...failure,
+            runId: run.id,
+            agent: run.agentName,
+            model: agentModel.modelId,
+          },
+          'agent model call failed',
+        ),
       saveRows: async (newRows) => {
         // Read from the table, not counted in memory: rows a killed attempt
         // wrote are here, and a resume starts after them.

@@ -1,4 +1,5 @@
 import {
+  APICallError,
   dynamicTool,
   jsonSchema,
   type JSONSchema7,
@@ -38,6 +39,89 @@ const MAX_OUTPUT_TOKENS = 64_000
 const LENGTH_NUDGE = `Your last reply hit the output limit before \`${SUBMIT_TOOL}\` finished, so nothing was submitted. Call \`${SUBMIT_TOOL}\` with no text before it, and keep every field as short as the instruction allows.`
 
 const FINISH_NUDGE = `You ended your turn without calling \`${SUBMIT_TOOL}\`. Carry on with the work, or if it is done, call \`${SUBMIT_TOOL}\` now with your structured output.`
+
+// A provider failure the loop replaced, reduced to the fields that name it.
+// The AI SDK's APICallError keeps the request body (the whole prompt) and the
+// response body as own properties, and a run carrying private people tools may
+// have put private rows in either, so the loop hands over these fields and
+// never the error itself.
+export type ModelCallFailure = {
+  name: string
+  status?: number
+  // Provider text, only for the refusals below: see `modelCallFailure`.
+  message?: string
+  cause?: string
+}
+
+const MAX_FAILURE_TEXT = 500
+
+// The refusals that name a fix and do not carry prompt content: Bedrock answers
+// an unentitled or wrong-region model with a 403 whose text is the whole
+// diagnosis. Everything else — a validation error quoting the bad value, a
+// parse error quoting the stream, a retry wrapper — is logged as its type and
+// status only, matching the chat path in llm.service.ts.
+const REPORTED_REFUSALS = [401, 403, 404]
+
+const errorName = (value: unknown): string =>
+  value instanceof Error ? value.name : 'UnknownError'
+
+const errorMessage = (value: unknown): string =>
+  value instanceof Error
+    ? value.message
+    : typeof value === 'string'
+      ? value
+      : String(value)
+
+// An HTTP status the provider or the SDK put on the error, from either field
+// they use for it.
+const httpStatus = (value: unknown): number | undefined => {
+  if (!isRecord(value)) return undefined
+  return [value.status, value.statusCode].find(
+    (candidate): candidate is number =>
+      typeof candidate === 'number' &&
+      Number.isInteger(candidate) &&
+      candidate >= 100 &&
+      candidate < 600,
+  )
+}
+
+// The provider call itself, under the SDK's retry wrapper when there is one:
+// the refused call carries the status and the text, the wrapper only repeats
+// them.
+const providerCall = (error: unknown): unknown => {
+  if (APICallError.isInstance(error)) return error
+  if (isRecord(error) && APICallError.isInstance(error.lastError)) {
+    return error.lastError
+  }
+  return undefined
+}
+
+export const modelCallFailure = (error: unknown): ModelCallFailure => {
+  const call = providerCall(error)
+  const status = httpStatus(call) ?? httpStatus(error)
+  const named = {
+    name: call === undefined ? errorName(error) : errorName(call),
+    ...(status !== undefined && { status }),
+  }
+  if (
+    call === undefined ||
+    status === undefined ||
+    !REPORTED_REFUSALS.includes(status)
+  ) {
+    return named
+  }
+  const cause = isRecord(call) ? call.cause : undefined
+  return {
+    ...named,
+    message: errorMessage(call).slice(0, MAX_FAILURE_TEXT),
+    ...(cause !== undefined && {
+      cause: `${errorName(cause)}: ${errorMessage(cause)}`.slice(
+        0,
+        MAX_FAILURE_TEXT,
+      ),
+    }),
+  }
+}
 
 export class RunStoppedError extends Error {
   constructor() {
@@ -224,6 +308,10 @@ export type AgentLoopArgs = {
   maxNudges: number
   stopRequested: () => boolean
   abortSignal: AbortSignal
+  // The provider's own failure, called only when the loop replaces it with a
+  // message the run can store: without it a run with private people tools
+  // records nothing about why the model call failed.
+  onModelCallError?: (failure: ModelCallFailure) => void
   saveRows: (rows: AgentMessageRow[]) => Promise<void>
 }
 
@@ -385,10 +473,12 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         ({ steps }) => steps.at(-1)?.finishReason === 'length',
       ],
       onError: ({ error }) => {
-        streamError =
-          hasPrivatePeopleTools && !(error instanceof RunStoppedError)
-            ? new Error('Model generation failed')
-            : error
+        if (hasPrivatePeopleTools && !(error instanceof RunStoppedError)) {
+          streamError = new Error('Model generation failed')
+          args.onModelCallError?.(modelCallFailure(error))
+          return
+        }
+        streamError = error
       },
       onStepFinish: async (step) => {
         // The SDK drops finish-step on abort. One already delivered can
