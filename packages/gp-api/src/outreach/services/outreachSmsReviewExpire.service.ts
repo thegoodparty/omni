@@ -2,9 +2,16 @@ import { Injectable } from '@nestjs/common'
 import { addDays } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import { EmailService } from '@/email/email.service'
+import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
+import { JobsService } from '@/jobs/jobs.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
-import { OutreachStatus, OutreachType, Prisma } from '../../generated/prisma'
+import {
+  OutreachStatus,
+  OutreachType,
+  P2pSmsSettleState,
+  Prisma,
+} from '../../generated/prisma'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { reviewExpiredEmailBody } from '../util/reviewExpiredEmail.util'
@@ -18,14 +25,23 @@ import { OutreachSmsAdminService } from './outreachSmsAdmin.service'
 const DAY_FMT = 'yyyy-MM-dd'
 
 type ExpiredRow = Prisma.OutreachGetPayload<{
-  include: { campaign: { include: { user: true } } }
+  include: {
+    campaign: { include: { user: true } }
+    p2pSms: { select: { settleState: true } }
+  }
 }>
+
+const RELEASED_STATES: P2pSmsSettleState[] = [
+  P2pSmsSettleState.voided,
+  P2pSmsSettleState.refunded,
+]
 
 @Injectable()
 export class OutreachSmsReviewExpireService extends createPrismaBase(
   MODELS.Outreach,
 ) {
   constructor(
+    private readonly jobs: JobsService,
     private readonly admin: OutreachSmsAdminService,
     private readonly reviews: OutreachReviewService,
     private readonly emailService: EmailService,
@@ -34,109 +50,116 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
     super()
   }
 
-  /**
-   * The outreachSmsReviewExpire schedule's worker. Cancels each unapproved
-   * text a live review flagged once its send window has closed, through the
-   * staff cancel (vendor delete, hold release or refund, promo restore), then
-   * emails the candidate once. Safe to run twice: cancel is idempotent, and
-   * the email is claimed on the review row. A bot-canceled row whose email
-   * was never claimed stays in scope, so a run that died between the two
-   * steps finishes on the next one.
-   */
-  async expireFlagged(): Promise<void> {
-    const now = new Date()
+  private candidateWhere(now: Date): Prisma.OutreachWhereInput {
     // Windows close at 21:00 local on the send day, so any day up to tomorrow
-    // UTC may have closed somewhere; the exact check is per row below.
+    // UTC may have closed somewhere; the exact check is per row.
     const latestDay = formatInTimeZone(addDays(now, 1), 'UTC', DAY_FMT)
-    const rows = await this.model.findMany({
-      where: {
-        outreachType: OutreachType.p2p,
-        approvedAt: null,
-        deniedAt: null,
-        canvassRequestedAt: null,
-        scheduledLocalDate: { not: null, lte: latestDay },
-        OR: [
-          { status: { in: REVIEWABLE_STATUSES } },
-          {
-            status: OutreachStatus.canceled,
-            canceledBy: AUTOMATED_REVIEW_APPROVER,
-            reviews: { none: { expiredAt: { not: null } } },
-          },
-        ],
-        reviews: {
-          some: { shadow: false, verdict: { in: ['unsure', 'fail'] } },
+    return {
+      outreachType: OutreachType.p2p,
+      approvedAt: null,
+      deniedAt: null,
+      canvassRequestedAt: null,
+      scheduledLocalDate: { not: null, lte: latestDay },
+      OR: [
+        { status: { in: REVIEWABLE_STATUSES } },
+        {
+          status: OutreachStatus.canceled,
+          canceledBy: AUTOMATED_REVIEW_APPROVER,
+          reviews: { none: { expiredAt: { not: null } } },
         },
+      ],
+      reviews: {
+        some: { shadow: false, verdict: { in: ['unsure', 'fail'] } },
       },
-      include: { campaign: { include: { user: true } } },
-    })
-    if (!rows.length) return
-
-    const latestByOutreach = new Map(
-      (await this.reviews.latestForMany(rows.map((row) => row.id))).map(
-        (review) => [review.outreachId, review],
-      ),
-    )
-
-    let failed = 0
-    for (const row of rows) {
-      const latest = latestByOutreach.get(row.id)
-      if (
-        !latest ||
-        latest.shadow ||
-        latest.verdict === 'pass' ||
-        !row.scheduledLocalDate ||
-        !row.campaignId ||
-        !row.campaign?.user
-      ) {
-        continue
-      }
-      const { closesAt } = sendWindowClose(row.scheduledLocalDate, row.didState)
-      if (now < closesAt) continue
-
-      try {
-        if (row.status !== OutreachStatus.canceled) {
-          if (await this.isBookedInPeerly(row.projectId)) {
-            this.logger.warn(
-              { outreachId: row.id },
-              'Flagged text is booked in Peerly by hand; left for staff',
-            )
-            continue
-          }
-          await this.admin.cancel(row.id, {
-            canceledBy: AUTOMATED_REVIEW_APPROVER,
-          })
-        }
-        const claimed = await this.client.outreachReview.updateMany({
-          where: { id: latest.id, expiredAt: null },
-          data: { expiredAt: new Date() },
-        })
-        if (claimed.count === 1) {
-          await this.notifyCandidate(row)
-        }
-      } catch (err) {
-        failed += 1
-        this.logger.error(
-          { err, outreachId: row.id },
-          'Flagged text deadline cancel failed; the next run retries it',
-        )
-      }
     }
-    if (failed > 0) {
-      throw new Error(
-        `Flagged text deadline sweep failed for ${failed} text(s)`,
+  }
+
+  /**
+   * The outreachSmsReviewExpire schedule's worker: one outreachSmsReviewExpireRow
+   * job per candidate, so a row that keeps failing retries and alerts on its
+   * own instead of failing the sweep for every other text.
+   */
+  async fanOut(job: JobRun<ScheduleData>): Promise<void> {
+    const rows = await this.model.findMany({
+      where: this.candidateWhere(new Date()),
+      select: { id: true },
+    })
+    await this.jobs.sendMany(
+      'outreachSmsReviewExpireRow',
+      rows.map(({ id }) => ({
+        data: { outreachId: id },
+        key: `${id}:${job.id}`,
+      })),
+    )
+  }
+
+  /**
+   * Cancels one flagged text whose send window has closed, through the staff
+   * cancel (vendor delete, hold release or refund, promo restore), then
+   * emails the candidate once. Everything is read again here: staff may have
+   * moved the date, approved or denied it, or a newer review may have landed
+   * since the schedule found it. Safe to run twice: cancel is idempotent and
+   * the email is claimed on the review row. A bot-canceled row whose email
+   * was never claimed is still picked up, so a run that died between the two
+   * steps finishes on the next sweep.
+   */
+  async expireRow(job: JobRun<{ outreachId: number }>): Promise<void> {
+    const { outreachId } = job.data
+    const now = new Date()
+    const row = await this.model.findFirst({
+      where: { id: outreachId, ...this.candidateWhere(now) },
+      include: {
+        campaign: { include: { user: true } },
+        p2pSms: { select: { settleState: true } },
+      },
+    })
+    if (!row?.scheduledLocalDate || !row.campaignId || !row.campaign?.user) {
+      return
+    }
+    const latest = await this.reviews.latestFor(outreachId)
+    if (!latest || latest.shadow || latest.verdict === 'pass') return
+    const { closesAt } = sendWindowClose(row.scheduledLocalDate, row.didState)
+    if (now < closesAt) return
+
+    if (row.status !== OutreachStatus.canceled) {
+      if (await this.isBookedInPeerly(row.projectId)) {
+        this.logger.warn(
+          { outreachId },
+          'Flagged text is booked in Peerly by hand; left for staff',
+        )
+        return
+      }
+      await this.admin.cancel(outreachId, {
+        canceledBy: AUTOMATED_REVIEW_APPROVER,
+      })
+    } else if (
+      row.p2pSms &&
+      !RELEASED_STATES.includes(row.p2pSms.settleState)
+    ) {
+      this.logger.error(
+        { outreachId },
+        'Flagged text is canceled but its hold was not released; no email sent',
       )
+      return
+    }
+    const claimed = await this.client.outreachReview.updateMany({
+      where: { id: latest.id, expiredAt: null },
+      data: { expiredAt: new Date() },
+    })
+    if (claimed.count === 1) {
+      await this.notifyCandidate(row)
     }
   }
 
   // Staff can book canvassers by hand in Peerly, which stamps nothing on our
   // row, and the staff cancel skips the vendor read the candidate's cancel
   // makes. A booked job past its window may have sent, so it is never
-  // deleted or refunded here. A failed read throws and the next run retries.
+  // deleted or refunded here. A job Peerly no longer has is not booked; a failed read throws and the
+  // job retries.
   private async isBookedInPeerly(projectId: string | null): Promise<boolean> {
     if (!projectId) return false
-    return hasPeerlyCanvassersBooked(
-      await this.peerlyP2pJobService.getJob(projectId),
-    )
+    const job = await this.peerlyP2pJobService.findJob(projectId)
+    return job !== null && hasPeerlyCanvassersBooked(job)
   }
 
   // Best-effort: the cancel and refund are done and the email is claimed, so
@@ -147,6 +170,7 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
     try {
       const message = reviewExpiredEmailBody(
         campaign.user,
+        Boolean(row.stripeCheckoutSessionId || row.p2pSms),
         formatScheduledSend({
           date: row.date,
           scheduledLocalDate: row.scheduledLocalDate,

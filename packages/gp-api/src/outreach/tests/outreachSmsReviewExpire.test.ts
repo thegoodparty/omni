@@ -24,7 +24,7 @@ const CLOSED_DAY = formatInTimeZone(subDays(new Date(), 3), ZONE, DAY_FMT)
 const OPEN_DAY = formatInTimeZone(addDays(new Date(), 3), ZONE, DAY_FMT)
 
 const deleteJob = vi.fn()
-const getJob = vi.fn()
+const findJob = vi.fn()
 const retrievePaymentIntent = vi.fn()
 const voidHold = vi.fn()
 const retrieveCheckoutSession = vi.fn()
@@ -37,7 +37,7 @@ let nextJob = 1
 beforeEach(async () => {
   nextJob = 1
   deleteJob.mockReset().mockResolvedValue(undefined)
-  getJob.mockReset().mockResolvedValue({
+  findJob.mockReset().mockResolvedValue({
     status: 'paused',
     has_canvassers_scheduled: false,
     canvassers_schedule: null,
@@ -56,7 +56,7 @@ beforeEach(async () => {
 
   const peerly = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerly, 'deleteJob').mockImplementation(deleteJob)
-  vi.spyOn(peerly, 'getJob').mockImplementation(getJob)
+  vi.spyOn(peerly, 'findJob').mockImplementation(findJob)
   vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue(
     undefined,
   )
@@ -93,7 +93,7 @@ beforeEach(async () => {
 })
 
 type SeedOptions = {
-  funding?: 'hold' | 'checkout'
+  funding?: 'hold' | 'checkout' | 'free'
   day?: string
   verdict?: OutreachReviewVerdict
   shadow?: boolean
@@ -278,7 +278,7 @@ describe('outreachSmsReviewExpire schedule', () => {
 
   it('leaves a text staff booked by hand in Peerly: no delete, no refund, no email', async () => {
     const { id } = await seed()
-    getJob.mockResolvedValue({
+    findJob.mockResolvedValue({
       status: 'active',
       has_canvassers_scheduled: true,
       canvassers_schedule: { start: '2026-12-06T15:00:00Z' },
@@ -289,6 +289,39 @@ describe('outreachSmsReviewExpire schedule', () => {
     expect((await readRow(id)).status).toBe(OutreachStatus.pending)
     expect(deleteJob).not.toHaveBeenCalled()
     expect(refundPaymentIntent).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('cancels a text whose Peerly job staff already deleted', async () => {
+    const { id } = await seed()
+    findJob.mockResolvedValue(null)
+
+    await runSweep()
+
+    expect((await readRow(id)).status).toBe(OutreachStatus.canceled)
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not say a payment was returned for a text that was never paid', async () => {
+    await seed({ funding: 'free' })
+
+    await runSweep()
+
+    expect(refundPaymentIntent).not.toHaveBeenCalled()
+    const message = sendEmail.mock.calls.at(0)?.at(0)?.message
+    expect(message).toContain('We canceled it.')
+    expect(message).not.toContain('returned your payment')
+  })
+
+  it('sends no email for a bot-canceled hold that was never released', async () => {
+    await seed({
+      funding: 'hold',
+      status: OutreachStatus.canceled,
+      canceledBy: AUTOMATED_REVIEW_APPROVER,
+    })
+
+    await runSweep()
+
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
@@ -330,6 +363,7 @@ describe('outreachSmsReviewExpire schedule', () => {
     )
 
     expect(deadLetters).toHaveLength(1)
+    expect(deadLetters[0].name).toBe('outreachSmsReviewExpireRow')
     expect((await readRow(failing.id)).status).toBe(OutreachStatus.pending)
     expect((await readRow(healthy.id)).status).toBe(OutreachStatus.canceled)
     expect(sendEmail).toHaveBeenCalledTimes(1)
