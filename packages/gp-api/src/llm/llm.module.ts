@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common'
 import { generateObject, generateText, streamText } from 'ai'
-import { AgentsModule } from '@/agents/agents.module'
+import { AgentWebModule } from '@/agents/tools/agentWeb.module'
 import {
   GENERATE_OBJECT_TOKEN,
   GENERATE_TEXT_TOKEN,
@@ -10,7 +10,7 @@ import {
 import { WebGroundedCompletionService } from './services/webGroundedCompletion.service'
 
 @Module({
-  imports: [AgentsModule],
+  imports: [AgentWebModule],
   providers: [
     LlmService,
     WebGroundedCompletionService,
