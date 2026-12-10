@@ -18,7 +18,9 @@ built from the current flow file. scripts/flow/lint.mjs checks each flow file:
 imports, raw elements, restyled components (data-mutation), hand-drawn looks
 (data-source or data-gap), hardcoded colors, style={}, shrinking, odd spacing,
 unearned muted text and banners, data-go targets, an entry screen and at least
-one state. Each data-mutation and data-gap marker needs a row in the option's
+one state. The Other states appendix (#<x>-appendix) holds only its mount, and
+the page's state snapshots are exactly the states the flow exports. Each
+data-mutation and data-gap marker needs a row in the option's
 #<x>-mutations block quoting the marker's text after its kind.
 
 Copy is read from the page and from build.py's snapshot of every screen and
@@ -39,7 +41,9 @@ outside the template's scaffold, which must match a template's byte for byte
 (whitespace aside). It lays out the page around the design and never reaches
 into a frame. Every var(--x) with no fallback it uses must be defined.
 
-<main> carries data-product="win", "serve" or "both". Every data-inert="<name>"
+<main> carries data-product="win", "serve" or "both". data-canvas, set at
+publish, is canvas.html next to index.html (with its canvas/ folder) or an
+https link. Every data-inert="<name>"
 (a control the change doesn't touch) is named in a #<x>-sources row that says
 "Not part of this change". data-earned="shipped <path>:<line>" must point at a
 real line.
@@ -401,14 +405,19 @@ def page_problems(oid, section, html):
     return problems
 
 
+LINTED = {}
+
+
 def lint(flow):
-    """scripts/flow/lint.mjs on one flow file: (problems, markers)."""
+    """scripts/flow/lint.mjs on one flow file: (problems, markers). The full output
+    (screens, states, affected) stays in LINTED[flow]."""
     if not shutil.which('node'):
         return [f'{flow.name}: node not found, so the flow was not checked'], []
     run = subprocess.run(['node', str(Path(__file__).resolve().parent / 'flow/lint.mjs'), str(flow)], capture_output=True, text=True)
     if run.returncode:
         return [f'{flow.name}: lint.mjs failed: {run.stderr.strip()[:300]}'], []
     out = json.loads(run.stdout)
+    LINTED[flow] = out
     return [f'flow/{flow.name}:{p["line"]}: {p["message"]}' for p in out['problems']], out['markers']
 
 
@@ -438,7 +447,7 @@ def coverage_problems(index, html):
     path = index.resolve().parent.parent / 'notes' / 'coverage.md'
     if not path.exists():
         return [f'no {path}: list every clause of the task and where it lands (options-workflow.md step 5)']
-    keys = {m.group(1) for m in re.finditer(r'data-gp-snapshot="option-[abc] (?:screen|state) ([^"]+)"', html)}
+    keys = {m.group(1) for m in re.finditer(r'data-gp-snapshot="option-[abc] (?:screen|state|affected) ([^"]+)"', html)}
     problems = []
     clauses = 0
     for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
@@ -587,7 +596,8 @@ def main():
             problems.append(f'bare loading line "{line}" (docs/product-design.md sections 6 and 11)')
 
     for bid in ('brief', 'brief-user', 'brief-problem', 'brief-solution', 'brief-data',
-                'brief-measure', 'brief-entry', 'reach', 'feedback-ask', 'questions'):
+                'brief-measure', 'brief-entry', 'reach', 'feedback-ask', 'questions',
+                'brief-sources', 'brief-not-solved', 'settled'):
         if f'id="{bid}"' not in html:
             problems.append(f'missing How we read the task block id="{bid}"')
     if re.search(r'\bopen questions?\b', text, flags=re.I):
@@ -607,6 +617,20 @@ def main():
     if not product or product.group(1) not in ('win', 'serve', 'both'):
         problems.append('<main> needs data-product="win", "serve" or "both" (gp-design section 1; '
                         'reference/wireframe-build.md, "Win and Serve")')
+    # data-canvas (set at publish, options-workflow.md step 10) gives the frame head its
+    # Canvas button: canvas.html next to index.html, or the canvas's Claude artifact link.
+    canvas = re.search(r'\bdata-canvas="([^"]*)"', main_tag.group(0)) if main_tag else None
+    if canvas:
+        target = canvas.group(1).strip()
+        if not target:
+            problems.append('<main data-canvas> is empty: set it to canvas.html or the canvas\'s link, or remove it')
+        elif not re.match(r'https://', target):
+            page_dir = index.resolve().parent
+            if not (page_dir / target).is_file():
+                problems.append(f'<main data-canvas="{target}"> but {page_dir / target} is missing: copy '
+                                'screens/canvas.html and screens/canvas/ into the page folder')
+            elif not (page_dir / 'canvas').is_dir():
+                problems.append(f'{page_dir / "canvas"} is missing: the canvas\'s images go next to it')
     picked = re.search(r'<main\b[^>]*\bdata-picked="([abc])"', html)
     if one_design:
         oids = ['option-a']
@@ -654,6 +678,24 @@ def main():
             if shared_markers and re.search(r"from\s+['\"]\./shared['\"]", flow.read_text()):
                 markers = markers + shared_markers
             problems += [f'{oid}: {p}' for p in flow_problems]
+            # The Other states appendix shows exactly the states the flow exports: the
+            # page's snapshots of them, and nothing drawn into it by hand.
+            exported = LINTED.get(flow, {}).get('states') or []
+            shown = re.findall(rf'data-gp-snapshot="{oid} state ([^"]+)"', section)
+            shown = [htmllib.unescape(k) for k in shown]
+            if exported:
+                for k in sorted(set(exported) - set(shown)):
+                    problems.append(f'{oid}: the state `{k}` in {flow.name} is not in the Other states appendix: rerun build.py')
+                for k in sorted(set(shown) - set(exported)):
+                    problems.append(f'{oid}: the Other states appendix shows `{k}`, which {flow.name} does not export: rerun build.py')
+            for k, lbl in re.findall(rf'data-gp-snapshot="{oid} state ([^"]+)" data-gp-label="([^"]*)"', section):
+                if not lbl.strip():
+                    problems.append(f'{oid}: state `{htmllib.unescape(k)}` has no label for the Other states appendix')
+            appendix = element_html(section, f'{x}-appendix') or ''
+            if appendix and re.sub(r'<summary\b.*?</summary>|<div\b[^>]*\bdata-gp-states="[^"]*"[^>]*>\s*</div>|<[^>]+>|\s+', '',
+                                   appendix, flags=re.S):
+                problems.append(f'{oid}: #{x}-appendix holds more than Other states and its mount; every state comes '
+                                f'from {flow.name} states')
             # Every mutation and gap marker is quoted in the Mutations list.
             listed = ' '.join(visible_text(element_html(section, f'{x}-mutations') or '').split()).lower()
             for m in markers:

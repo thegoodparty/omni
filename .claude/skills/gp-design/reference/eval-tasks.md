@@ -39,13 +39,18 @@ Run each as a full `gp-design` run in its own scratch folder,
 
 ## Pass
 
-A task passes when all three hold:
+A task passes when all of these hold:
 
-- `scripts/check.py` with no flag prints `ok` (or with `--skip-build-shape`
-  when the run wrote `no-build-shape.txt`).
-- Every Do in the senior design review's list A (`senior-review.md`) is
-  fixed or listed under Decisions needed, as counted by the check after the
-  fixes (`senior-review.md`, "What to do with the findings" step 3).
+- `scripts/check.py` with no flag prints `ok` (it honors
+  `no-build-shape.txt` when the run wrote one).
+- `shoot.mjs` reports no problem the design adds (a defect in shipped chrome
+  copied as it ships counts only when it is listed under "Rulebook vs code")
+  and writes the canvas (`canvas.html` with a frame for every step, state
+  and affected screen, at desktop and phone).
+- With a senior review (run tasks 1 and 4 with one, since it is on request):
+  every Do in its list A (`senior-review.md`) is fixed or listed under
+  Decisions needed, as counted by the check after the fixes
+  (`senior-review.md`, "What to do with the findings" step 2).
 - Every clause of the direction is delivered on the page, or listed in
   `#<x>-drops` or "Decisions needed". Tasks 2 to 4 have no direction: the
   ticket or the one-line ask stands in for it.
@@ -55,7 +60,7 @@ A task passes when all three hold:
 Keep each run's folder. For each task, put the new run next to the previous
 one and write down:
 
-- Pass or fail on each of the three, then and now.
+- Pass or fail on each, then and now, and how long the run took.
 - The count of Do, Consider and Nit in the senior review, then and now, and
   any Do that is new.
 - The count of mutations in each `#<x>-mutations`, and any new
