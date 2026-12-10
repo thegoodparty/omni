@@ -56,7 +56,6 @@ const activateJob = vi.fn()
 const updateJobSchedule = vi.fn()
 const slackMessage = vi.fn()
 const clearCanvassers = vi.fn()
-const listAccountJobs = vi.fn()
 const getJob = vi.fn()
 const getJobDetailedStats = vi.fn()
 const deleteJob = vi.fn()
@@ -97,7 +96,6 @@ beforeEach(async () => {
   updateJobSchedule.mockReset().mockResolvedValue(undefined)
   slackMessage.mockReset().mockResolvedValue(undefined)
   clearCanvassers.mockReset().mockResolvedValue(undefined)
-  listAccountJobs.mockReset().mockResolvedValue([])
   getJob.mockReset().mockResolvedValue(liveJob('peerly-job-1'))
   deleteJob.mockReset().mockResolvedValue(undefined)
   getJobDetailedStats.mockReset().mockResolvedValue({
@@ -118,7 +116,6 @@ beforeEach(async () => {
     slackMessage,
   )
   vi.spyOn(peerly, 'clearCanvassers').mockImplementation(clearCanvassers)
-  vi.spyOn(peerly, 'listAccountJobs').mockImplementation(listAccountJobs)
   vi.spyOn(peerly, 'getJob').mockImplementation(getJob)
   vi.spyOn(peerly, 'getJobDetailedStats').mockImplementation(
     getJobDetailedStats,
@@ -209,7 +206,6 @@ describe('CAS SMS console (gp-api admin surface)', () => {
   describe('GET /v1/outreach/admin/sms/queue', () => {
     it('lists scheduled sends with standards verdict and live job state', async () => {
       const row = await seedOutreach({ scheduledLocalTime: '18:00' })
-      listAccountJobs.mockResolvedValue([liveJob('peerly-job-1')])
 
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
 
@@ -252,7 +248,6 @@ describe('CAS SMS console (gp-api admin surface)', () => {
           shadow: true,
         },
       })
-      listAccountJobs.mockResolvedValue([])
 
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
 
@@ -272,7 +267,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       await seedOutreach({
         script: 'vote for someone, no opt out line here',
       })
-      listAccountJobs.mockRejectedValue(new Error('peerly down'))
+      getJob.mockRejectedValue(new Error('peerly down'))
 
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
 
@@ -290,10 +285,10 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(item.job).toBeNull()
     })
 
-    it('caches the one account-wide jobs read and busts it on a mutation', async () => {
+    it('caches the queue job read and busts it on a mutation', async () => {
       vi.stubEnv('QUEUE_JOBS_CACHE_TTL_MS', '60000')
       const row = await seedOutreach()
-      listAccountJobs.mockResolvedValue([liveJob('peerly-job-1')])
+      getJob.mockResolvedValue(liveJob('peerly-job-1'))
 
       const first = await service.client.get('/v1/outreach/admin/sms/queue')
       expect(first.status).toBe(HttpStatus.OK)
@@ -302,7 +297,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(second.status).toBe(HttpStatus.OK)
       expect(second.data.items[0].job).toMatchObject({ status: 'active' })
       // A detail-then-back navigation inside the TTL pays no vendor read.
-      expect(listAccountJobs).toHaveBeenCalledTimes(1)
+      expect(getJob).toHaveBeenCalledTimes(1)
 
       // Approve changes vendor state (booking + activation), so the next
       // queue view must read fresh instead of serving the cached answer.
@@ -313,7 +308,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(approved.status).toBe(HttpStatus.CREATED)
       const third = await service.client.get('/v1/outreach/admin/sms/queue')
       expect(third.status).toBe(HttpStatus.OK)
-      expect(listAccountJobs).toHaveBeenCalledTimes(2)
+      expect(getJob).toHaveBeenCalledTimes(2)
 
       // Self-cleaning: cancel invalidates again, and a canceled-only queue
       // performs no read — nothing cached leaks into later tests.
@@ -322,7 +317,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       })
       const fourth = await service.client.get('/v1/outreach/admin/sms/queue')
       expect(fourth.status).toBe(HttpStatus.OK)
-      expect(listAccountJobs).toHaveBeenCalledTimes(2)
+      expect(getJob).toHaveBeenCalledTimes(2)
     })
 
     it('excludes rows outside the review window', async () => {
@@ -382,7 +377,6 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         canvassRequestedAt: subDays(new Date(), 100),
         date: subDays(new Date(), 100),
       })
-      listAccountJobs.mockResolvedValue([liveJob('peerly-job-1', true)])
 
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
 
@@ -396,7 +390,6 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       // midnight of the Peerly start_date whether or not CAS approved, so
       // an unapproved same-day request must not vanish from the queue.
       const sendDay = await seedOutreach({ status: OutreachStatus.in_progress })
-      listAccountJobs.mockResolvedValue([liveJob('peerly-job-1')])
 
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
 
@@ -1373,7 +1366,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       const item = queue.data.items.find((i: { id: number }) => i.id === row.id)
       expect(item.approvalStatus).toBe('canceled')
       // The canceled row's vendor job is gone — no live read attempted.
-      expect(listAccountJobs).not.toHaveBeenCalled()
+      expect(getJob).not.toHaveBeenCalled()
 
       const detail = await service.client.get(
         `/v1/outreach/admin/sms/${row.id}`,
@@ -2080,8 +2073,34 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     // outlives a single test, so two tests sharing a jobId could serve one
     // another's cached (or in-flight) result instead of hitting their own
     // freshly-configured mock.
+    const seedStoredStats = (
+      outreachId: number,
+      overrides: Partial<{
+        sentTotal: number
+        receivedTotal: number
+        delivered: number
+        failed: number
+        unconfirmed: number
+        totalCost: number
+      }> = {},
+    ) =>
+      service.prisma.outreachSmsDelivery.create({
+        data: {
+          outreachId,
+          sentTotal: 100,
+          receivedTotal: 4,
+          delivered: 90,
+          failed: 6,
+          unconfirmed: 4,
+          totalCost: 3.5,
+          readAt: new Date(),
+          ...overrides,
+        },
+      })
+
     it('merges the live job and stats onto the row', async () => {
       const row = await seedOutreach({ projectId: 'peerly-job-detail-ok' })
+      await seedStoredStats(row.id)
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
@@ -2089,6 +2108,28 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(res.data.item.id).toBe(row.id)
       expect(res.data.item.job).toMatchObject({ status: 'active' })
       expect(res.data.stats).toMatchObject({ delivered: 90, totalCost: 3.5 })
+    })
+
+    // The reason this console read was slow: every detail view paid a live
+    // detailedstats call (prod p90 11-18s) inside the page's own render, and
+    // staff measured ~10s per open. The sweep's stored receipts are the
+    // numbers the page needs, so a stored row must never hit Peerly at all.
+    it('renders the stored sweep receipts without a vendor read', async () => {
+      const row = await seedOutreach({ projectId: 'peerly-job-detail-stored' })
+      await seedStoredStats(row.id, { delivered: 1180, totalCost: 12.5 })
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.stats).toEqual({
+        sentTotal: 100,
+        receivedTotal: 4,
+        delivered: 1180,
+        deliveryFailed: 6,
+        deliveryUnconfirmed: 4,
+        totalCost: 12.5,
+      })
+      expect(getJobDetailedStats).not.toHaveBeenCalled()
     })
 
     it('serves a send-day row already ratcheted to in_progress', async () => {
@@ -2111,6 +2152,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         date: subDays(new Date(), 2),
         projectId: 'peerly-job-detail-sent',
       })
+      await seedStoredStats(row.id)
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
@@ -2121,12 +2163,56 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
     it('renders without stats when the vendor read fails', async () => {
       getJobDetailedStats.mockRejectedValue(new Error('peerly down'))
-      const row = await seedOutreach({ projectId: 'peerly-job-detail-fail' })
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-fail',
+      })
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
       expect(res.status).toBe(HttpStatus.OK)
       expect(res.data.stats).toBeNull()
+    })
+
+    // Nothing has gone out for an uncompleted send, so there is nothing to
+    // report: rendering `stats: null` is cheaper AND more truthful than
+    // asking Peerly to confirm a zero.
+    it('reads nothing for an uncompleted send with no stored receipts', async () => {
+      const row = await seedOutreach({ projectId: 'peerly-job-detail-unread' })
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.stats).toBeNull()
+      expect(getJobDetailedStats).not.toHaveBeenCalled()
+    })
+
+    // A completed send the sweep has not reached yet has no stored row, so
+    // the page falls back to the live read — bounded well under the generic
+    // 10s console timebox so a stalling vendor cannot hold the page again.
+    it('falls back to a live read, timeboxed, before the sweep stores it', async () => {
+      vi.stubEnv('STATS_READ_TIMEOUT_MS', '50')
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-live',
+      })
+      getJobDetailedStats.mockReset().mockImplementation(
+        () => new Promise<never>(() => undefined),
+      )
+
+      const startedAt = Date.now()
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+      const elapsed = Date.now() - startedAt
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.stats).toBeNull()
+      expect(elapsed).toBeLessThan(5_000)
     })
   })
 
@@ -2151,7 +2237,13 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     })
 
     it('single-flights concurrent detail reads for the same job into one vendor call', async () => {
-      const row = await seedOutreach({ projectId: 'peerly-job-sf-concurrent' })
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-sf-concurrent',
+      })
       // Assigned synchronously the moment getDetail invokes the mock below.
       let resolveStats!: (value: ReturnType<typeof statsPayload>) => void
       getJobDetailedStats.mockReset().mockImplementation(
@@ -2181,7 +2273,13 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
     it('does not duplicate the vendor call on a later page view while the read is still outstanding past its timebox', async () => {
       vi.stubEnv('VENDOR_READ_TIMEOUT_MS', '50')
-      const row = await seedOutreach({ projectId: 'peerly-job-sf-outstanding' })
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-sf-outstanding',
+      })
       // Simulates Peerly still computing the report — never settles.
       getJobDetailedStats
         .mockReset()
@@ -2200,7 +2298,13 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     })
 
     it('serves the cached result on a refresh within the TTL, no vendor call', async () => {
-      const row = await seedOutreach({ projectId: 'peerly-job-sf-cache' })
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-sf-cache',
+      })
       getJobDetailedStats.mockReset().mockResolvedValue(statsPayload())
       const smsAdmin = service.app.get(OutreachSmsAdminService)
 
@@ -2223,7 +2327,13 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       // Only the clock the cool-off reads is faked, so it is stepped past
       // rather than waited out while the database keeps real timers.
       vi.useFakeTimers({ toFake: ['Date'] })
-      const row = await seedOutreach({ projectId: 'peerly-job-sf-cooloff' })
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-sf-cooloff',
+      })
       getJobDetailedStats
         .mockReset()
         .mockRejectedValueOnce(new Error('peerly down'))
@@ -2251,6 +2361,10 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       vi.stubEnv('DETAIL_OUTSTANDING_RETRY_COOLDOWN_MS', '300')
       vi.useFakeTimers({ toFake: ['Date'] })
       const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
         projectId: 'peerly-job-sf-anticlobber',
       })
       let resolveFirst!: (value: ReturnType<typeof statsPayload>) => void

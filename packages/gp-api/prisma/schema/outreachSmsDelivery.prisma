@@ -3,13 +3,21 @@
 // while the send is in its window. Kept off the outreach row for the same
 // reason as OutreachOptOutReconcile: a write there bumps outreach.updatedAt,
 // which would hold the send inside the sweep's window forever.
+//
+// This IS the console's detail stats: the admin page reads the row here rather
+// than paying a 10s+ Peerly detailedstats call on every open. sentTotal,
+// receivedTotal and totalCost are stored alongside the receipt counters the
+// sweep needed so the page renders the same six numbers the live read used to.
 model OutreachSmsDelivery {
-  outreachId  Int      @id @map("outreach_id")
-  outreach    Outreach @relation(fields: [outreachId], references: [id], onDelete: Cascade)
-  delivered   Int
-  failed      Int
-  unconfirmed Int
-  readAt      DateTime @map("read_at")
+  outreachId    Int      @id @map("outreach_id")
+  outreach      Outreach @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  sentTotal     Int      @map("sent_total")
+  receivedTotal Int      @map("received_total")
+  delivered     Int
+  failed        Int
+  unconfirmed   Int
+  totalCost     Float    @map("total_cost")
+  readAt        DateTime @map("read_at")
 
   @@map("outreach_sms_delivery")
 }

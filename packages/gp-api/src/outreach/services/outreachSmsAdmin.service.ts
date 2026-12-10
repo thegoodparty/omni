@@ -134,7 +134,16 @@ const DETAIL_CACHE_TTL_MS = 2 * 60 * 1000
 // tolerate a much longer TTL than the job read (QA flagged 4-6s
 // detailed_stats reads on most detail views under the 2-minute TTL).
 const STATS_CACHE_TTL_MS = 10 * 60 * 1000
-// The queue's one account-wide jobs read: short enough that readiness is
+// The detail page's stats read is the one console read that is BOTH cold on
+// every page view (staff open a send they have never opened) and the most
+// expensive call Peerly serves: prod p90 was 11-18s and Peerly flags the
+// endpoint as 45s-4min on a busy account, so the generic 10s console timebox
+// was being hit and the page waited out the whole thing before painting. The
+// stored receipts below are the real fix; this bound keeps the fallback from
+// ever dominating a page view again.
+const statsReadTimeoutMs = () =>
+  Number(process.env.STATS_READ_TIMEOUT_MS ?? 3_000)
+// The queue's per-job readiness reads: short enough that readiness is
 // near-live, long enough that a detail-then-back navigation is instant.
 // Approval state itself derives from our own DB stamps, so a stale entry
 // here is cosmetic; mutations also invalidate it outright. Env-overridable
@@ -166,7 +175,7 @@ const jobReplaceClaimStaleMs = () =>
 const candidateEditClaimStaleMs = () =>
   Number(process.env.CANDIDATE_EDIT_CLAIM_STALE_MS ?? 10 * 60 * 1000)
 
-// The whole account's job list is one cache entry; so is its balance.
+// The whole account's balance is one cache entry.
 const ACCOUNT_JOBS_KEY = 'account'
 
 // HubSpot owner reads distinguish "unassigned" (ok) from "read failed"
@@ -202,13 +211,15 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     string,
     DetailInFlightEntry<SmsAdminJobStats | null>
   >()
-  private readonly accountJobsCache = new Map<
+  // Keyed by Peerly jobId, like jobCache: the queue reads a few jobs
+  // directly instead of the whole account list.
+  private readonly queueJobCache = new Map<
     string,
-    DetailCacheEntry<PeerlyJob[] | null>
+    DetailCacheEntry<PeerlyJob | null>
   >()
-  private readonly accountJobsInFlight = new Map<
+  private readonly queueJobInFlight = new Map<
     string,
-    DetailInFlightEntry<PeerlyJob[] | null>
+    DetailInFlightEntry<PeerlyJob | null>
   >()
   private readonly balanceCache = new Map<
     string,
@@ -239,6 +250,45 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     private readonly reviews: OutreachReviewService,
   ) {
     super()
+  }
+
+  // What the console's detail view shows, and the reason opening a send was
+  // slow: the page paid a live Peerly detailedstats call inside its own render
+  // on every view, and that endpoint is expensive on this account (prod p90
+  // 11-18s, max 18s; Peerly flags 45s-4min on a busy account). Staff measured
+  // ~10s to open a row. Three cases, cheapest first:
+  //
+  //  - The sweep already recorded receipts for this send: serve them. It
+  //    refreshes every DELIVERY_STATS_INTERVAL_HOURS, so they are hours-fresh
+  //    at worst — the same six numbers, without the page waiting on Peerly.
+  //  - Nothing recorded and the send has not completed: there is nothing to
+  //    report yet, because no text has gone out. Render nothing instead of
+  //    asking the vendor to confirm it.
+  //  - Nothing recorded on a completed send: the sweep has not caught up yet,
+  //    so read live once. Bounded well under the generic 10s timebox, and the
+  //    shared read still lands in the cache for the next open.
+  private async readConsoleStats(row: {
+    id: number
+    projectId: string | null
+    date: Date | null
+    createdAt: Date
+    status: OutreachStatus | null
+  }): Promise<SmsAdminJobStats | null> {
+    const stored = await this.client.outreachSmsDelivery.findUnique({
+      where: { outreachId: row.id },
+    })
+    if (stored) {
+      return {
+        sentTotal: stored.sentTotal,
+        receivedTotal: stored.receivedTotal,
+        delivered: stored.delivered,
+        deliveryFailed: stored.failed,
+        deliveryUnconfirmed: stored.unconfirmed,
+        totalCost: stored.totalCost,
+      }
+    }
+    if (row.status !== OutreachStatus.completed) return null
+    return this.readDeliveryStats(row)
   }
 
   // A send's Peerly stats, the console's one read of them: single-flighted
@@ -282,6 +332,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
           ),
         STATS_CACHE_TTL_MS,
       ),
+      statsReadTimeoutMs(),
     )
   }
 
@@ -413,7 +464,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
             ),
         ),
       ),
-      this.readDeliveryStats(row),
+      this.readConsoleStats(row),
     ])
 
     return {
@@ -1872,37 +1923,53 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     return byCampaign
   }
 
-  // One vendor list-read per identity, never per row; a failed identity
-  // renders its rows with job: null rather than failing the queue.
+  // The job state the queue's readiness column renders, for the rows that
+  // actually show it. A sent row and a canceled row both render the same
+  // "—", so neither needs a vendor read; only a reviewable row's readiness
+  // ("Ready" / "Needs activation" / "Deliverability error") depends on the
+  // job. A failed read leaves job: null and the column degrades on its own.
   private async liveJobsFor(rows: QueueRow[]): Promise<Map<string, PeerlyJob>> {
-    // A canceled row's vendor job was deleted with the cancel — a read
-    // for it can only fail, and a queue of only canceled rows needs none.
-    // Any non-canceled reviewable row (pending or in_progress — the sweep
-    // ratchet, see REVIEWABLE_STATUSES) still has a live job to read.
-    const wantsJobs = rows.some((row) => row.status !== OutreachStatus.canceled)
     const byProjectId = new Map<string, PeerlyJob>()
-    if (!wantsJobs) return byProjectId
-    // One account-wide read replaces the old per-identity fan-out
-    // (identity_id is only an optional filter on GET /1to1/jobs): the
-    // queue's Peerly cost is a single sub-second call, single-flighted +
-    // cached so a detail-then-back navigation inside the TTL pays nothing.
-    const jobs = await this.boundedRead(
-      this.singleFlightCached(
-        this.accountJobsCache,
-        this.accountJobsInFlight,
-        ACCOUNT_JOBS_KEY,
-        (value) => value === null,
-        () =>
-          this.loggedVendorRead(
-            'account_jobs',
-            {},
-            this.peerlyP2pJobService.listAccountJobs(),
+    const jobIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.status !== OutreachStatus.canceled)
+          .filter((row) => row.status !== OutreachStatus.completed)
+          .map((row) => row.projectId)
+          .filter((id): id is string => id !== null),
+      ),
+    ]
+    if (jobIds.length === 0) return byProjectId
+    // One account-wide list read cost 12s at prod p90 and returned 1,477
+    // jobs to answer for a handful of open rows: Peerly's list endpoint is
+    // not paged or filterable down to the ids the queue needs, so its size
+    // grew with every send the account has ever made. Read exactly the jobs
+    // the visible rows point at instead, in parallel, each single-flighted +
+    // cached per job (so a detail-then-back view inside the TTL is free) and
+    // bounded (so one stalling job cannot hold the queue). This account has
+    // at most a few dozen open rows, and the reads are the same
+    // GET /1to1/jobs/{id} the detail page already makes per open.
+    const jobs = await Promise.all(
+      jobIds.map((jobId) =>
+        this.boundedRead(
+          this.singleFlightCached(
+            this.queueJobCache,
+            this.queueJobInFlight,
+            jobId,
+            (value) => value === null,
+            () =>
+              this.loggedVendorRead(
+                'queue_job',
+                { jobId },
+                this.peerlyP2pJobService.getJob(jobId),
+              ),
+            queueJobsCacheTtlMs(),
           ),
-        queueJobsCacheTtlMs(),
+        ),
       ),
     )
-    for (const job of jobs ?? []) {
-      byProjectId.set(job.id, job)
+    for (const job of jobs) {
+      if (job) byProjectId.set(job.id, job)
     }
     return byProjectId
   }
@@ -2031,14 +2098,17 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   private invalidateVendorReads(jobId: string): void {
     this.jobCache.delete(jobId)
     this.statsCache.delete(jobId)
-    this.accountJobsCache.delete(ACCOUNT_JOBS_KEY)
+    this.queueJobCache.delete(jobId)
   }
 
-  private boundedRead<T>(read: Promise<T | null>): Promise<T | null> {
+  private boundedRead<T>(
+    read: Promise<T | null>,
+    timeoutMs: number = vendorReadTimeoutMs(),
+  ): Promise<T | null> {
     return Promise.race([
       read,
       new Promise<null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), vendorReadTimeoutMs())
+        const timer = setTimeout(() => resolve(null), timeoutMs)
         timer.unref?.()
       }),
     ])

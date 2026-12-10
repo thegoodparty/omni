@@ -676,9 +676,12 @@ export class OutreachInboundSweepService extends createPrismaBase(
       return
     }
     const data = {
+      sentTotal: stats.sentTotal,
+      receivedTotal: stats.receivedTotal,
       delivered: stats.delivered,
       failed: stats.deliveryFailed,
       unconfirmed: stats.deliveryUnconfirmed,
+      totalCost: stats.totalCost,
       readAt: now,
     }
     await this.client.outreachSmsDelivery.upsert({

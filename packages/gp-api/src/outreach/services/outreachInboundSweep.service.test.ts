@@ -341,9 +341,12 @@ describe('outreachInboundSweep', () => {
         where: { outreachId: outreach.id },
       })
     expect(await findDelivery()).toMatchObject({
+      sentTotal: 3,
+      receivedTotal: 1,
       delivered: 2,
       failed: 1,
       unconfirmed: 0,
+      totalCost: 0.1,
     })
 
     await pointAt('peerly-job-receipts-2')
@@ -367,9 +370,14 @@ describe('outreachInboundSweep', () => {
 
     expect(getJobDetailedStats).toHaveBeenCalledTimes(2)
     expect(await findDelivery()).toMatchObject({
+      // The console renders these six numbers, so the sweep stores all of
+      // them and not just the receipt counters it needed itself.
+      sentTotal: 3,
+      receivedTotal: 1,
       delivered: 5,
       failed: 4,
       unconfirmed: 1,
+      totalCost: 0.1,
     })
   })
 

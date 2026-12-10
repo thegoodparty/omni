@@ -137,9 +137,12 @@ describe('GET /v1/outreach/:id/results', () => {
     await service.prisma.outreachSmsDelivery.create({
       data: {
         outreachId: row.id,
+        sentTotal: 1250,
+        receivedTotal: 0,
         delivered: 1190,
         failed: 50,
         unconfirmed: 10,
+        totalCost: 0,
         readAt: new Date(),
       },
     })
@@ -175,9 +178,12 @@ describe('GET /v1/outreach/:id/results', () => {
     await service.prisma.outreachSmsDelivery.create({
       data: {
         outreachId: row.id,
+        sentTotal: 4,
+        receivedTotal: 0,
         delivered: 1,
         failed: 3,
         unconfirmed: 0,
+        totalCost: 0,
         readAt: new Date(),
       },
     })
