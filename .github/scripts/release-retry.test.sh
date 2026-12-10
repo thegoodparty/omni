@@ -96,6 +96,33 @@ check_out "$out" 'the disagreement is an error' 1 '::error::Run 48593744015 atte
 check_out "$(cat "$dir/summary.md")" 'the summary names the disagreement' 1 "GitHub's state disagrees with itself"
 check_out "$(cat "$dir/summary.md")" 'the summary is not left as an error before deciding' 0 'errored before deciding'
 
+# 3. GitHub superseded the run while it waited in the release-train concurrency
+#    group: it concluded cancelled without starting a job, so the empty list is
+#    the whole truth. That is a no-retry, not a disagreement.
+new_case superseded-while-queued
+reply 1 0 ''
+reply 2 0 ''
+reply 3 0 ''
+reply 4 0 'cancelled'
+reply 5 0 '0'
+run
+check 'a run superseded before any job started is a no-retry' "$code" 0
+check 'it reads the run and the jobs once more, then stops' "$calls" 5
+check_out "$out" 'the decision says nothing ran' 1 'no job left unfinished'
+check_out "$(cat "$dir/summary.md")" 'the summary is not left as an error before deciding' 0 'errored before deciding'
+
+# 4. A cancelled run whose list still shows a job running is a lagging list, so
+#    the disagreement still fails.
+new_case cancelled-list-not-settled
+reply 1 0 ''
+reply 2 0 ''
+reply 3 0 ''
+reply 4 0 'cancelled'
+reply 5 0 '1'
+run
+check 'a cancelled run whose job list is still unsettled is never green' "$code" 1
+check_out "$out" 'the disagreement is an error' 1 "::error::Run 48593744015 attempt 1 concluded 'cancelled'"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1

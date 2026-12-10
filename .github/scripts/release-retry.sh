@@ -31,6 +31,11 @@
 # in_progress, so a read 12 s after the run ended found no failed job and this
 # script finished green. The list is therefore read again with backoff, and a
 # red run with no red job is reported as a disagreement, never as a green.
+# One state is not a disagreement: a run GitHub superseded while it waited in
+# the release-train concurrency group concludes `cancelled` without ever
+# starting a job, so its list is complete at zero, not lagging. Nothing ran,
+# so there is nothing to retry, and calling it a disagreement would put this
+# safety net red on every merge burst.
 #
 # Env: REPO, RUN_ID, ATTEMPT, GH_TOKEN. DRY_RUN=1 prints the decision only.
 # READ_BACKOFF_SECONDS tunes the re-read waits (default 5).
@@ -98,8 +103,15 @@ for read_try in $(seq 1 "$JOB_READS"); do
 done
 if [ -z "$failed" ]; then
   # The workflow only calls this script when the run concluded failure or
-  # cancelled, so this is the run and its job list disagreeing, not a green.
+  # cancelled. A failure with no red job is the run and its list disagreeing.
+  # A cancelled run is only that when a job of it has not settled yet; with no
+  # job left unfinished it was superseded while queued, so nothing ran.
   conclusion=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT" --jq '.conclusion // "unknown"')
+  if [ "$conclusion" != failure ]; then
+    unfinished=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+      --jq '[.jobs[] | select(.status != "completed")] | length')
+    [ "${unfinished:-0}" -gt 0 ] || skip "run concluded '$conclusion' with no job left unfinished, so it never started one; nothing ran, nothing to retry"
+  fi
   decision="no retry: run concluded '$conclusion' but attempt $ATTEMPT lists no failed or cancelled job after $JOB_READS reads; GitHub's state disagrees with itself, so this is not a green"
   echo "::error::Run $RUN_ID attempt $ATTEMPT concluded '$conclusion' but lists no failed or cancelled job after $JOB_READS reads. Not treating a state disagreement as nothing to retry; check the run and re-run its failed jobs by hand."
   exit 1

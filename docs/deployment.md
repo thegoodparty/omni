@@ -250,6 +250,9 @@ the lock, then "Re-run failed jobs". The rules are in
 `.github/scripts/release-retry.sh`. GitHub's job list can lag a run's own
 conclusion, so the script reads it again with backoff and, when a red run still
 lists no red job, fails instead of reporting "nothing to retry" (ENG-11879).
+The one exception is a run GitHub superseded while it was still queued: it
+concludes `cancelled` without starting a job, so nothing ran and there is
+nothing to retry.
 
 The stages:
 
