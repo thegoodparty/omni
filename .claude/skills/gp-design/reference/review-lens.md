@@ -43,8 +43,6 @@ the page and put the question in the comment you post back. Never invent a numbe
 - What metric are we trying to move?
 - What is the primary call to action, and which secondary actions also count as
   success?
-- Is there a current version, and what are its baseline numbers (bounce, scroll
-  depth, completion)? If scroll depth is low, content far down the page barely counts.
 
 ## 4. When will we know?
 
