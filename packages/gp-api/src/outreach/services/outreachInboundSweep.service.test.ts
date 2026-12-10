@@ -387,10 +387,11 @@ describe('outreachInboundSweep', () => {
   // The console's page-render fallback is bounded to 3s, but the sweep is a
   // background job: whatever it reads is what the console shows for the next
   // six hours, so it must ride out a slow read rather than drop it. Peerly
-  // documents this endpoint at 45s-4min on a busy account.
-  it('rides out a slow stats read instead of inheriting the console timeout', async () => {
+  // documents this endpoint at 45s-4min on a busy account. Only the PAGE's
+  // short bound is stubbed here; the sweep keeps the console's default vendor
+  // bound, which is what must not shrink to the page's.
+  it('rides out a slow stats read instead of inheriting the page fallback', async () => {
     vi.stubEnv('STATS_READ_TIMEOUT_MS', '10')
-    vi.stubEnv('VENDOR_READ_TIMEOUT_MS', '10')
     const outreach = await createSweepableOutreach()
     await service.prisma.outreach.update({
       where: { id: outreach.id },

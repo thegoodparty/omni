@@ -320,6 +320,62 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(getJob).toHaveBeenCalledTimes(2)
     })
 
+    // The queue used to make ONE account-wide list call that returned 1,477
+    // jobs to answer for a handful of open rows (12.3s prod p90). These pin the
+    // read it makes instead: one per distinct job the open rows point at, no
+    // read for a row that renders no readiness, and each row gets its own job.
+    it('reads each open row its own job, deduplicated by job id', async () => {
+      const first = await seedOutreach({ projectId: 'peerly-job-a' })
+      const second = await seedOutreach({ projectId: 'peerly-job-b' })
+      // Same vendor job as `first`: one read answers both rows.
+      const shared = await seedOutreach({ projectId: 'peerly-job-a' })
+      getJob.mockImplementation((id: string) =>
+        Promise.resolve(liveJob(id, id === 'peerly-job-b')),
+      )
+
+      const res = await service.client.get('/v1/outreach/admin/sms/queue')
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(getJob.mock.calls.map(([id]) => id).sort()).toEqual([
+        'peerly-job-a',
+        'peerly-job-b',
+      ])
+      const byId = new Map(
+        res.data.items.map((i: { id: number; job: unknown }) => [i.id, i]),
+      )
+      // Each row got ITS job, not another row's.
+      expect(byId.get(first.id)).toMatchObject({
+        job: { status: 'active', hasCanvassersScheduled: false },
+      })
+      expect(byId.get(second.id)).toMatchObject({
+        job: { status: 'active', hasCanvassersScheduled: true },
+      })
+      expect(byId.get(shared.id)).toMatchObject({
+        job: { status: 'active', hasCanvassersScheduled: false },
+      })
+    })
+
+    it('costs no job read for a sent or canceled row', async () => {
+      const sent = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-sent-row',
+      })
+      const open = await seedOutreach({ projectId: 'peerly-job-open-row' })
+
+      const res = await service.client.get('/v1/outreach/admin/sms/queue')
+
+      expect(res.status).toBe(HttpStatus.OK)
+      // Both rows render; only the open one's readiness needs the vendor.
+      expect(res.data.items.map((i: { id: number }) => i.id).sort()).toEqual(
+        [sent.id, open.id].sort(),
+      )
+      expect(getJob).toHaveBeenCalledTimes(1)
+      expect(getJob).toHaveBeenCalledWith('peerly-job-open-row')
+    })
+
     it('excludes rows outside the review window', async () => {
       await seedOutreach({ status: OutreachStatus.completed })
       await seedOutreach({ projectId: null })
