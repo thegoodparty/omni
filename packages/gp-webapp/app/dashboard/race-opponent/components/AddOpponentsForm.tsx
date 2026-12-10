@@ -175,12 +175,11 @@ const AddOpponentsForm = ({
                 {rows.length > 1 && (
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="ghostDestructive"
                     size="small"
                     onClick={() => removeRow(index)}
-                    className="flex items-center gap-1.5 text-muted-foreground"
+                    icon={<Trash2Icon aria-hidden />}
                   >
-                    <Trash2Icon className="size-4" aria-hidden />
                     Remove
                   </Button>
                 )}
@@ -262,10 +261,10 @@ const AddOpponentsForm = ({
         <div className="flex justify-center">
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={addRow}
             disabled={!canAddRow}
-            icon={<PlusIcon className="size-4" aria-hidden />}
+            icon={<PlusIcon aria-hidden />}
           >
             Add another opponent
           </Button>
@@ -277,7 +276,7 @@ const AddOpponentsForm = ({
           loading={submitting}
           loadingText="Starting…"
           className="w-full"
-          icon={<ChartColumnIcon className="size-4" aria-hidden />}
+          icon={<ChartColumnIcon aria-hidden />}
         >
           Run the analysis
         </Button>
