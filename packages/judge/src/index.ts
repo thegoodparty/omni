@@ -6,7 +6,7 @@ export {
   type Annotate,
   type ExpectedResultEvalCase,
   type ExpectedResultEvalSuite,
-  type ExpectedResultJudgeContext,
+  type ExpectedResultCheckContext,
   type ExpectedResultRunContext,
 } from './expectedResult'
 export { type JudgeModel } from './judgeModel'

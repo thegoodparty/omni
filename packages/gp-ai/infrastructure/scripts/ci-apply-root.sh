@@ -28,6 +28,7 @@ log="$log_dir/$slug.txt"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dir="$here/environments/$root"
+. "$here/scripts/ci-tf-init.sh"
 
 fail() {
   echo "::error::$root: $1"
@@ -59,7 +60,10 @@ args=(-input=false -no-color -lock-timeout=10m)
 [ -n "$image_tag" ] && args+=(-var "docker_image_tag=$image_tag")
 [ -n "$image_tag_playwright" ] && args+=(-var "docker_image_tag_playwright=$image_tag_playwright")
 
-terraform init -input=false -no-color >"$log" 2>&1 || fail "init failed"
+# Cold every run: nothing commits a `.terraform` directory and there is no
+# provider cache, so this downloads each root's providers from scratch. The CDN
+# download gets one attempt from terraform, hence the bounded retry.
+tf_init_with_retry "$log" || fail "init failed"
 
 # shared-infra's ALB rules match x-api-key against SERVE_API_KEY (see that
 # root's variables.tf). The apply reads it here, under the deploy role, rather
@@ -82,6 +86,82 @@ case "$code" in
   2) ;;                                    # changes to apply
   *) fail "plan failed" ;;
 esac
+
+# Refuse a plan that deletes or replaces a NON-EMPTY versioned S3 bucket whose
+# stored `force_destroy` is false.
+#
+# Terraform reads that flag from STATE at destroy time, not from the config in
+# the destroying apply, so a PR that adds `force_destroy = true` and empties the
+# root that would apply it destroys the bucket with the old value and halts on
+# BucketNotEmpty — after every other resource in the root is already gone. That
+# is a half-destroyed root someone finishes by hand.
+#
+# THE EMPTINESS CHECK IS THE RECOVERY PATH, not decoration. An earlier version
+# refused on `force_destroy` alone, and its advice — "apply the release that sets
+# the flag first" — stops being possible the moment the config that instantiates
+# the module is deleted, which is exactly the PR that needs it. That left a
+# train-wide stall whose only exit was editing state by hand. Checking emptiness
+# makes the documented manual step real: empty the bucket and the same plan
+# applies.
+#
+# ListObjectVersions, not ListObjects: on a versioned bucket the objects are
+# versions and delete markers, and ListObjects reports an empty result for a
+# bucket that still holds either. Either one makes S3 reject the delete, so both
+# are counted.
+#
+# FAIL CLOSED on an unreadable plan or an unreadable bucket. A guard that passes
+# when it cannot see its inputs is the guard this failure mode walks through.
+if ! plan_json=$(terraform show -json tfplan 2>>"$log"); then
+  fail "could not read the saved plan as JSON, so the force_destroy guard cannot check it"
+fi
+guarded=$(jq -r '
+  [ .resource_changes[]?
+    | select(.type == "aws_s3_bucket")
+    | select(.change.actions | index("delete"))
+    | select(.change.before.force_destroy != true)
+    | .address ] | .[]?' <<<"$plan_json" 2>/dev/null) \
+  || fail "could not evaluate the force_destroy guard against the plan JSON"
+
+if [ -n "$guarded" ]; then
+  still_full=""
+  while read -r address; do
+    [ -n "$address" ] || continue
+    bucket=$(jq -r --arg a "$address" '
+      .resource_changes[]? | select(.address == $a)
+      | .change.before.bucket // empty' <<<"$plan_json" 2>/dev/null)
+    if [ -z "$bucket" ]; then
+      still_full="$still_full $address(unknown-bucket)"
+      continue
+    fi
+    # TWO WAYS THIS QUERY HAS BEEN WRONG, both caught in review rather than by me.
+    #
+    # A bare `|length` is a field lookup named "length", not the length function:
+    # on an array it yields null, and `(.v // 0)` then turned a bucket with
+    # 3,000 objects into "0 objects", so the guard admitted every delete.
+    #
+    # Then length(Versions) alone ERRORS when the listing has no Versions key.
+    # S3 omits those keys entirely when the bucket is empty, so the one case the
+    # guard must allow — a truly empty bucket — failed instead. That inverted the
+    # guard into refusing only the safe case. The JMESPath fallback below
+    # supplies an empty array for a missing key, so absent and empty both count
+    # as zero and neither is an error.
+    if ! listing=$(aws s3api list-object-versions --bucket "$bucket" --max-items 1 \
+        --query '{v:length(Versions || `[]`),d:length(DeleteMarkers || `[]`)}' --output json 2>>"$log"); then
+      fail "could not count objects in s3://$bucket, so the force_destroy guard cannot tell whether deleting it is safe"
+    fi
+    # `// 0` is gone on purpose: a null here means the count could not be read,
+    # and reading that as "empty" is the same silent pass. jq -e exits non-zero
+    # when the result is null or false, which is what the || fail catches.
+    n=$(jq -er '(.v + .d)' <<<"$listing" 2>/dev/null) \
+      || fail "could not read a version/delete-marker count for s3://$bucket from: $listing"
+    [ "$n" -gt 0 ] && still_full="$still_full s3://$bucket"
+  done <<<"$guarded"
+
+  if [ -n "$still_full" ]; then
+    fail "plan deletes bucket(s) with force_destroy false in state and objects still in them:$still_full. Empty the bucket (all versions AND delete markers) and re-run, or apply a release that sets force_destroy while the module is still instantiated. Applying this plan as-is halts on BucketNotEmpty with the rest of the root already destroyed."
+  fi
+  echo "$root: deleting bucket(s) with force_destroy false, but they are empty, so the delete can proceed:$(printf ' %s' $guarded)"
+fi
 
 terraform apply -input=false -no-color -lock-timeout=10m tfplan >>"$log" 2>&1 || fail "apply failed"
 echo "$root: applied"

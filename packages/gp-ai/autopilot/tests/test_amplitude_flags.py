@@ -1,8 +1,7 @@
 """Tests for autopilot's Amplitude Experiment management API client.
 
-httpx is mocked at the module-level function (httpx.get/post/patch), the same
-pattern the ddhq matcher's own client tests use — this tree has no respx
-dependency.
+httpx is mocked at the module-level function (httpx.get/post/patch) — this tree
+has no respx dependency.
 """
 
 from unittest.mock import MagicMock, patch

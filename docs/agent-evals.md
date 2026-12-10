@@ -13,22 +13,66 @@
 
 ## Expected-result suites
 
-Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, judge, cases })` as the default. `run` defines the input and output types. `judge` takes that output and defines the judgment type. Cases must supply an `input` and `expected` that match those types; they do not influence inference.
-
-Use a deterministic `judge` when the output has a value you can check directly. Otherwise, call `ctx.judgeModel(schema, prompt)` for a structured judgment. The judge also receives `ctx.input`. Each case runs three times and every judgment must equal `expected`. Use `await ctx.annotate(message, type)` in `run` to show useful intermediate results in Vitest. Model judging adds prompt and judgment annotations.
+Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default. Each case supplies `id`, `input`, and `check`. Within a suite, cases run one at a time. Each starts three attempts in parallel and fails if any attempt fails. Use `await ctx.annotate(message, type)` inside `run` to add evidence labeled by attempt to the Vitest report.
 
 ```ts
 import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
+import { expect } from 'vitest'
 import { classifyMessage } from './classifyMessage'
 
 export default defineExpectedResultEvalSuite('message_classifier', {
   run: async (input: string) => classifyMessage(input),
-  judge: async (output) => output.label,
-  cases: [{ id: 'thanks', input: 'Thank you!', expected: 'gratitude' }],
+  cases: [
+    {
+      id: 'thanks',
+      input: 'Thank you!',
+      check: ({ output }) => {
+        expect(output.label).toBe('gratitude')
+      },
+    },
+  ],
 })
 ```
 
 See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. The automated SMS review's model half is the `sms_review` suite ([cases](../packages/gp-api/src/outreach/sms_review.cases.ts)); it needs `ANTHROPIC_API_KEY` and an `AI_MODELS` that names a catalog model, and its injection cases sit in the same file. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
+
+### Write checks in a case
+
+Import Vitest's `expect` for exact values. Use `expectResult('…')` for a
+statement that must be true of the attempt's output. The runner supplies the
+output to the model and evaluates those statements after `check` returns, so
+`expectResult` doesn't need `await`.
+
+```ts
+import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
+import { expect } from 'vitest'
+
+export default defineExpectedResultEvalSuite('meeting_briefing', {
+  run: runMeetingBriefing,
+  cases: [
+    {
+      id: 'fee-schedule',
+      input: feeScheduleMeeting,
+      check: ({ output, expectResult }) => {
+        expect(output.briefing_status).toBe('briefing_ready')
+        expectResult('references a concrete budget figure')
+      },
+    },
+  ],
+})
+```
+
+`runMeetingBriefing` is the suite's own adapter. The runner gives it the
+case input on every attempt.
+
+A false statement fails the attempt and shows the judge's reason. A provider
+error or invalid response fails the attempt without a true/false judgment.
+`expectResult` checks what the output says, not whether it is true in the
+world. It makes one model call with a 60-second deadline and no search. For
+structured evidence, such as checking a quoted span, use
+`judgeModel(schema, prompt)` in `check` and assert on the returned object.
+Only cases that use either model helper need `JUDGE_MODEL` and the provider's
+credentials.
 
 ## Pairwise suites
 
@@ -426,7 +470,7 @@ nor a failure that recovers on retry stops it.
 | `ExpectedResultEvalCase`           | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type an expected-result fixture.                                            |
 | `ExpectedResultEvalSuite`          | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type a defined expected-result suite.                                       |
 | `ExpectedResultRunContext`         | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type a run callback's context.                                              |
-| `ExpectedResultJudgeContext`       | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type the judge context with input and model helper.                         |
+| `ExpectedResultCheckContext`       | [expectedResult.ts](../packages/judge/src/expectedResult.ts) | Type a case's output and model helpers.                                    |
 | `Annotate`                         | [annotation.ts](../packages/judge/src/annotation.ts)         | Type an annotation callback.                                                |
 | `JudgeModel`                       | [judgeModel.ts](../packages/judge/src/judgeModel.ts)         | Type a schema-based model judgment call.                                    |
 | `definePairwiseAgentEvalSuite`     | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Define and register a comparison suite.                                     |

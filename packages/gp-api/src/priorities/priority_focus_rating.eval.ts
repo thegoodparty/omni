@@ -1,4 +1,9 @@
-import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
+import {
+  defineExpectedResultEvalSuite,
+  type ExpectedResultRunContext,
+} from '@goodparty_org/judge'
+import { expect } from 'vitest'
+import { z } from 'zod'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { GeminiService } from '@/vendors/google/services/gemini.service'
 import {
@@ -26,13 +31,26 @@ import {
 
 type RatingInput = { place: FocusRatingPlace; issues: FocusRatingIssue[] }
 
-type RatingJudgment = {
-  firstWins: Record<string, string>
-  everyIssueHasARecapPhrase: boolean
-}
+const checkRatings =
+  (firstWins: Record<string, string>) =>
+  ({ output }: { output: z.infer<typeof FocusRatingsSchema>['ratings'] }) => {
+    expect(
+      Object.fromEntries(output.map((rating) => [rating.id, rating.first_win])),
+    ).toEqual(firstWins)
+    for (const id of Object.keys(firstWins))
+      expect(
+        output.some(
+          (rating) => rating.id === id && rating.recap_line.trim().length > 0,
+        ),
+        id,
+      ).toBe(true)
+  }
 
 export default defineExpectedResultEvalSuite('priority_focus_rating', {
-  run: async ({ place, issues }: RatingInput, ctx) => {
+  run: async (
+    { place, issues }: RatingInput,
+    ctx: ExpectedResultRunContext,
+  ) => {
     const gemini = new GeminiService(createMockLogger())
     const search = await gemini.generateWithSearch(
       focusRatingSearchPrompt(place, issues),
@@ -47,17 +65,6 @@ export default defineExpectedResultEvalSuite('priority_focus_rating', {
     await ctx.annotate(JSON.stringify(ratings), 'ratings')
     return ratings
   },
-  judge: async (ratings, { input }): Promise<RatingJudgment> => ({
-    firstWins: Object.fromEntries(
-      ratings.map((rating) => [rating.id, rating.first_win]),
-    ),
-    everyIssueHasARecapPhrase: input.issues.every((issue) =>
-      ratings.some(
-        (rating) =>
-          rating.id === issue.id && rating.recap_line.trim().length > 0,
-      ),
-    ),
-  }),
   cases: [
     {
       id: 'city-council',
@@ -89,10 +96,7 @@ export default defineExpectedResultEvalSuite('priority_focus_rating', {
           },
         ],
       },
-      expected: {
-        firstWins: { p1: 'weeks', p2: 'months', p3: 'year_or_more' },
-        everyIssueHasARecapPhrase: true,
-      },
+      check: checkRatings({ p1: 'weeks', p2: 'months', p3: 'year_or_more' }),
     },
     {
       id: 'school-board',
@@ -118,10 +122,7 @@ export default defineExpectedResultEvalSuite('priority_focus_rating', {
           },
         ],
       },
-      expected: {
-        firstWins: { p1: 'weeks', p2: 'year_or_more' },
-        everyIssueHasARecapPhrase: true,
-      },
+      check: checkRatings({ p1: 'weeks', p2: 'year_or_more' }),
     },
   ],
 })

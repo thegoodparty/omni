@@ -8,7 +8,7 @@ Invoked by ci-simulate-apply-perms.sh, once per CI run, against every
 
 Stdlib-only, shelling out to the `aws` CLI (already present on GitHub-hosted
 runners) instead of boto3. `uv run` would sync the whole gp-ai root project
-— pandas, spacy, faiss-cpu, umap-learn, and the rest of the scientific stack
+— pandas, spacy, umap-learn, and the rest of the scientific stack
 this script never imports — into a CI job that currently installs none of
 it, just to make one paginated API call. Plain `python3` avoids that entirely
 and keeps this guard fast and dependency-free.

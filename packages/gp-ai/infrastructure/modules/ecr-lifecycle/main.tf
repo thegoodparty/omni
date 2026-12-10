@@ -35,10 +35,9 @@
 # its Playwright sibling interleaved (about 200 each, about 10 days of main
 # pushes); one rule covers both because `autopilot-agent-` is a prefix of
 # `autopilot-agent-playwright-` and ECR rejects duplicate prefixes in one
-# storage class. 300 serve-analyze and 300 ddhq-matcher are each about 18 days.
-# ddhq-matcher has not run since 2026-04 but gp-ai.yml still pushes it per main
-# commit and a prod task definition pins the newest, so its depth is the same
-# stall budget rather than a measure of use.
+# storage class. 300 serve-analyze is about 18 days. Every prefix whose service
+# has been torn down keeps five images as a rollback copy instead, ddhq-matcher
+# among them as of 2026-12.
 #
 # `ci-check-ecr-retention.sh` enforces the 255 limit now, so this cannot silently
 # regress.
