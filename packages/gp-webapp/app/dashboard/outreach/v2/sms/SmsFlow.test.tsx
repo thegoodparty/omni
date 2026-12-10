@@ -239,8 +239,13 @@ const mockLists = () =>
     ],
   })
 
-const mockListDetail = () =>
-  api.mock('GET /v1/contacts/list-detail', {
+// A Pro text's audience step reads its count from the phone-list count.
+const mockTextAudienceCount = (count = 1200) =>
+  api.mock('POST /v1/p2p/phone-list/count', { status: 200, data: { count } })
+
+const mockListDetail = () => {
+  mockTextAudienceCount()
+  return api.mock('GET /v1/contacts/list-detail', {
     status: 200,
     data: {
       demographics: { people: 1500, avgAge: null, avgIncome: null },
@@ -255,6 +260,7 @@ const mockListDetail = () =>
       outreachHistory: [],
     },
   })
+}
 
 const mockDraft = () => {
   const calls: SmsDraftRequest[] = []
@@ -311,7 +317,17 @@ const FROZEN_NOW = new Date('2026-09-01T12:00:00Z')
 let user: ReturnType<typeof userEvent.setup>
 beforeEach(() => {
   user = userEvent.setup({ skipHover: true })
+  mockTextAudienceCount()
 })
+
+// The audience step's Continue reads the same before and after the text
+// count loads, so wait for it to enable rather than for its label.
+const clickContinueWhenReady = async () => {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled(),
+  )
+  await user.click(screen.getByRole('button', { name: /^Continue$/ }))
+}
 
 // The picked day, addressed the way react-day-picker names its buttons
 // ("Saturday, September 5th, 2026"). (?!\d) stops a single-digit day from
@@ -435,9 +451,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(screen.getByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByText(/AI body \(warm\) for introduce_myself/)
       await attachImage(type)
     }
@@ -541,7 +555,7 @@ describe('SmsFlow', () => {
     expect(
       await screen.findByText(/Message 1,200 voters for \$42\.00/),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /Continue \(1,200\)/ }))
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
     // Compose: initial AI draft fires; body arrives with the intro region.
     expect(
@@ -668,9 +682,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
     await screen.findByRole('textbox', { name: 'Message body' })
     await attachImage()
     await waitFor(() =>
@@ -705,6 +717,7 @@ describe('SmsFlow', () => {
   })
 
   it('stops a list over the 200,000 send cap at the audience step', async () => {
+    mockTextAudienceCount(204874)
     api.mock('GET /v1/contacts/list-detail', {
       status: 200,
       data: {
@@ -727,9 +740,7 @@ describe('SmsFlow', () => {
     expect(
       await screen.findByText(/reaches over 200,000 people/),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: /Continue \(204,874\)/ }),
-    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeDisabled()
   })
 
   it('walks purpose → audience → compose → schedule → review and back the same way', async () => {
@@ -744,9 +755,7 @@ describe('SmsFlow', () => {
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
     expect(vi.mocked(createP2pPhoneList)).not.toHaveBeenCalled()
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
 
     // The phone list build starts on the audience advance, before compose.
     await screen.findByRole('textbox', { name: 'Message body' })
@@ -807,9 +816,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
     await screen.findByText(/AI body \(warm\) for introduce_myself/)
     await attachImage()
     await waitFor(() =>
@@ -898,9 +905,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByText(/AI body \(warm\) for introduce_myself/)
       await attachImage()
       await waitFor(() =>
@@ -947,9 +952,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
 
       expect(
         await screen.findByRole('textbox', { name: 'Message body' }),
@@ -1011,9 +1014,7 @@ describe('SmsFlow', () => {
 
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
 
       expect(
         await screen.findByText(/📍 Georgetown Public Library/),
@@ -1096,9 +1097,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
     await waitFor(() =>
       expect(
         screen.getByRole('textbox', { name: 'Message body' }),
@@ -1139,7 +1138,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(screen.getByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(screen.getByRole('button', { name: /Continue \(1,200\)/ }))
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
     await waitFor(() =>
       expect(
@@ -1166,7 +1165,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(screen.getByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(screen.getByRole('button', { name: /Continue \(1,200\)/ }))
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
     await waitFor(() =>
       expect(
@@ -1206,9 +1205,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(screen.getByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        screen.getByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await user.click(screen.getByRole('button', { name: /^Continue$/ }))
       const box = await screen.findByRole('textbox', { name: 'Message body' })
       await waitFor(() => expect(box).toHaveTextContent(/AI body \(warm\)/))
       const editor = (box as HTMLElement & { editor: Editor }).editor
@@ -1593,9 +1590,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(screen.getByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        screen.getByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
       expect(
         await screen.findByText(/We couldn.t draft your message just now/),
@@ -1621,9 +1616,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(screen.getByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        screen.getByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
       expect(
         await screen.findByText(/We couldn.t draft your message just now/),
@@ -1944,7 +1937,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(screen.getByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(screen.getByRole('button', { name: /Continue \(1,200\)/ }))
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
     await waitFor(() =>
       expect(
@@ -2042,9 +2035,7 @@ describe('SmsFlow', () => {
       // Back to the list, picked, and forward again reuses the build.
       await user.click(screen.getByRole('button', { name: 'Back' }))
       expect(await screen.findByText(/Likely voters/)).toBeInTheDocument()
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(1)
 
@@ -2126,9 +2117,7 @@ describe('SmsFlow', () => {
         preselectedListId: 41,
         proposalLink: { proposalKey },
       })
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage()
       await waitFor(() =>
@@ -2168,9 +2157,7 @@ describe('SmsFlow', () => {
         proposalLink: { proposalKey: '6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7' },
         onProposalCreateFailed,
       })
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage()
       await waitFor(() =>
@@ -2198,9 +2185,7 @@ describe('SmsFlow', () => {
         initialScript: 'Hello {first_name}, vote Tuesday.',
         preselectedListId: 41,
       })
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage()
       await waitFor(() =>
@@ -2251,9 +2236,7 @@ describe('SmsFlow', () => {
 
       const reachCompose = async (initialScript: string) => {
         openSeeded({ initialScript, preselectedListId: 41 })
-        await user.click(
-          await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-        )
+        await clickContinueWhenReady()
         return screen.findByRole('textbox', { name: 'Message body' })
       }
 
@@ -2262,12 +2245,10 @@ describe('SmsFlow', () => {
       // them.
       it('keeps a seeded message when its purpose is picked again', async () => {
         openSeeded({ initialScript: 'Vote Tuesday.', preselectedListId: 41 })
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ })
+        await screen.findByRole('button', { name: /^Continue$/ })
         await user.click(screen.getByRole('button', { name: 'Back' }))
         await user.click(await screen.findByText('Write my own message'))
-        await user.click(
-          await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-        )
+        await clickContinueWhenReady()
         const box = await screen.findByRole('textbox', { name: 'Message body' })
 
         await waitFor(() => expect(bodyOf(box)).toBe(`${INTRO} Vote Tuesday.`))
@@ -2340,9 +2321,7 @@ describe('SmsFlow', () => {
         await user.click(screen.getByText('Introduce myself to voters'))
         await user.click(await screen.findByText('Choose a voter list'))
         await user.click(await screen.findByText('Likely voters'))
-        await user.click(
-          await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-        )
+        await clickContinueWhenReady()
         const box = await screen.findByRole('textbox', {
           name: 'Message body',
         })
@@ -2408,9 +2387,7 @@ describe('SmsFlow', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
 
     expect(
       await screen.findByText(/AI body \(warm\) for introduce_myself/),
@@ -2536,6 +2513,41 @@ describe('SmsFlow', () => {
         { timeout: 3000 },
       ),
     ).toBeInTheDocument()
+  })
+
+  it('opens the texting opt-out list from the audience step and comes back', async () => {
+    mockDraft()
+    api.mock('GET /v1/contacts/opt-outs', {
+      status: 200,
+      data: { people: [], total: 0 },
+    })
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+    expect(await screen.findByText(/Message 1,200 voters/)).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Texting opt-out list' }),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Texting opt-out list',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('No one on your list yet'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Back to your text' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByText('No one on your list yet'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText(/Message 1,200 voters/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled()
   })
 
   it('keeps Continue disabled on the audience step until a list is picked', async () => {
@@ -2678,9 +2690,7 @@ describe('SmsFlow', () => {
     const buildToName = async () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Persuadable independents'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(900\)/ }),
-      )
+      await clickContinueWhenReady()
       expect(
         await screen.findByText(/AI body \(warm\) for introduce_myself/),
       ).toBeInTheDocument()
@@ -3907,9 +3917,7 @@ describe('SmsFlow', () => {
 
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Persuadable independents'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(900\)/ }),
-      )
+      await clickContinueWhenReady()
       expect(
         await screen.findByText(/AI body \(warm\) for introduce_myself/),
       ).toBeInTheDocument()
@@ -4179,9 +4187,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
 
       expect(
         await screen.findByRole('textbox', { name: 'Message body' }),
@@ -4217,12 +4223,10 @@ describe('SmsFlow', () => {
       await user.click(await screen.findByText('Likely voters'))
       await waitFor(() =>
         expect(
-          screen.getByRole('button', { name: /Continue \(1,200\)/ }),
+          screen.getByRole('button', { name: /^Continue$/ }),
         ).toBeEnabled(),
       )
-      await user.click(
-        screen.getByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await user.click(screen.getByRole('button', { name: /^Continue$/ }))
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage()
       await waitFor(() =>
@@ -4378,9 +4382,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage()
       await waitFor(() =>
@@ -4437,9 +4439,7 @@ describe('SmsFlow', () => {
       await user.click(screen.getByText('Introduce myself to voters'))
       await user.click(await screen.findByText('Choose a voter list'))
       await user.click(await screen.findByText('Likely voters'))
-      await user.click(
-        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-      )
+      await clickContinueWhenReady()
       await screen.findByRole('textbox', { name: 'Message body' })
       await attachImage('image/gif')
       await waitFor(() =>

@@ -10,6 +10,7 @@ import { PersonalInformationCard } from './PersonalInformationCard'
 import { AccountInformationCard } from './AccountInformationCard'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import DeleteAccountPage from './DeleteAccountPage'
+import { TextingOptOutListCard } from './TextingOptOutListCard'
 
 interface AccountProfilePageProps {
   user: User
@@ -67,6 +68,8 @@ const AccountProfilePage = ({
           )}
 
           {!!campaign && isPro && <ProUpgrade3Compliance />}
+
+          {!!campaign && isPro && !isElectedOffice && <TextingOptOutListCard />}
 
           <DeleteAccountPage />
         </div>

@@ -156,6 +156,11 @@ import type { CropBox } from './smsCrop.util'
 import { SmsPreviewStep } from './SmsPreviewStep'
 import { SmsTestSendForm } from './SmsTestSendForm'
 import { SmsComposeStep, type SmsRequiredPart } from './SmsComposeStep'
+import {
+  TEXT_OPT_OUTS_QUERY_KEY,
+  TextOptOutList,
+} from 'app/dashboard/shared/textOptOutList/TextOptOutList'
+import { TEXT_OPT_OUT_LIST_COPY } from 'app/dashboard/shared/textOptOutList/textOptOutListCopy'
 import { SmsReviewStep } from './SmsReviewStep'
 import { duplicateName } from '../duplicateOutreach'
 import { PHONE_LIST_BUILD_POLL_LIMIT } from './smsPhoneListPollLimit'
@@ -1216,7 +1221,29 @@ export const SmsFlow = ({
   })
   const { reset: resetAudience } = audience
   const selectedList = audience.selectedList
-  const reachableCount = audience.reachableCount
+  // A Pro candidate's text shows who it will actually reach: one per cell
+  // number, opt-outs scrubbed, the way the phone list is built. Opened from
+  // here, the opt-out list sits over this step.
+  const optOutListOffered = isWinSms && !managed && Boolean(campaign?.isPro)
+  const [optOutListOpen, setOptOutListOpen] = useState(false)
+  const textAudienceCountQuery = useQuery({
+    queryKey: [
+      TEXT_OPT_OUTS_QUERY_KEY,
+      'audience-count',
+      audience.selectedListId,
+    ],
+    queryFn: () =>
+      clientRequest('POST /v1/p2p/phone-list/count', {
+        voterFileFilterId: audience.selectedListId!,
+      }).then((res) => res.data.count),
+    enabled:
+      optOutListOffered &&
+      audience.selectedListId !== null &&
+      !audience.selectedRecommendation,
+  })
+  const reachableCount = textAudienceCountQuery.data ?? audience.reachableCount
+  const reachableLoading =
+    audience.reachableLoading || textAudienceCountQuery.isLoading
   const reachableOverCap =
     reachableCount !== null && reachableCount > SMS_MAX_RECIPIENTS
   const builderOverCap =
@@ -2750,9 +2777,10 @@ export const SmsFlow = ({
             }
           : stepId === 'audience'
             ? {
+                // A Win text names its count once, on the list it reaches.
                 label: phoneListError
                   ? 'Try again'
-                  : reachableCount !== null
+                  : surface.isServe && reachableCount !== null
                     ? `Continue (${reachableCount.toLocaleString()})`
                     : 'Continue',
                 onClick: () => {
@@ -2764,7 +2792,7 @@ export const SmsFlow = ({
                 },
                 disabled:
                   (!selectedList && !audience.selectedRecommendation) ||
-                  audience.reachableLoading ||
+                  reachableLoading ||
                   reachableCount === null ||
                   reachableCount === 0 ||
                   reachableOverCap,
@@ -2774,7 +2802,7 @@ export const SmsFlow = ({
                 loading:
                   audience.createRecommendedListPending ||
                   phoneListCreating ||
-                  (phoneListError && audience.reachableLoading),
+                  (phoneListError && reachableLoading),
               }
             : // Build mode's name step is where the draft is written: a
               // free tier goes to the Pro gate from here, and a Pro candidate
@@ -3272,7 +3300,7 @@ export const SmsFlow = ({
             }
             reachableCount={reachableCount}
             reachableNewContactsCount={audience.reachableNewContactsCount}
-            reachableLoading={audience.reachableLoading}
+            reachableLoading={reachableLoading}
             pricePerContact={PRICE_PER_MESSAGE}
             builderFilters={audience.builderFilters}
             onBuilderFiltersChange={audience.setBuilderFilters}
@@ -3294,7 +3322,44 @@ export const SmsFlow = ({
             builderCounting={audience.builderCounting}
             builderCapError={audience.builderCapError}
             builderCountErrorMessage={audience.builderCountErrorMessage}
+            belowPrice={
+              optOutListOffered && audience.mode === 'picker' ? (
+                <Button
+                  variant="outline"
+                  size="small"
+                  onClick={() => setOptOutListOpen(true)}
+                >
+                  {TEXT_OPT_OUT_LIST_COPY.title}
+                </Button>
+              ) : undefined
+            }
           />
+          {optOutListOpen && (
+            // Over the flow rather than a new route, so Back lands on this
+            // step with every choice as it was.
+            <div
+              className="fixed inset-0 z-50 overflow-y-auto bg-muted"
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || e.defaultPrevented) return
+                e.stopPropagation()
+                setOptOutListOpen(false)
+              }}
+            >
+              <TextOptOutList
+                backLabel={TEXT_OPT_OUT_LIST_COPY.backToText}
+                onBack={() => setOptOutListOpen(false)}
+                onAdded={() => {
+                  // The phone list and its count were built without them.
+                  setPhoneListToken(null)
+                  setPhoneListBuildId(null)
+                  setPhoneList(null)
+                  setStopPolling(false)
+                  setPhoneListError(false)
+                  setPhoneListBuildFailed(false)
+                }}
+              />
+            </div>
+          )}
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
               {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}

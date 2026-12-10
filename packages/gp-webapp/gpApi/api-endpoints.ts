@@ -1,5 +1,9 @@
 import type {
   AcceptSuggestedMatchesResponse,
+  ListTextOptOutsQuery,
+  ListTextOptOutsResponse,
+  TextAudienceCountRequest,
+  TextAudienceCountResponse,
   RaceFieldResponse,
   ContactSourcesResponse,
   ContactUpload,
@@ -2277,6 +2281,16 @@ export type APIEndpoints = {
   'POST /v1/contacts/:personId/interactions': {
     Request: LogContactInteractionInput
     Response: LogContactInteractionResponse
+  }
+
+  'GET /v1/contacts/opt-outs': {
+    Request: ListTextOptOutsQuery
+    Response: ListTextOptOutsResponse
+  }
+
+  'POST /v1/p2p/phone-list/count': {
+    Request: TextAudienceCountRequest
+    Response: TextAudienceCountResponse
   }
 
   'GET /v1/contact-engagement/:id/issues': {

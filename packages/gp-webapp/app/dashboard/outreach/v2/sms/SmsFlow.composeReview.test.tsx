@@ -174,6 +174,12 @@ const SCHEDULE_TITLE = 'When do you want to send it?'
 describe('SmsFlow compose-time review', () => {
   let reviewCalls: SmsReviewRequest[]
   let user: ReturnType<typeof userEvent.setup>
+  const clickContinueWhenReady = async () => {
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
+  }
 
   const mockReview = (result: SmsReviewResult) =>
     api.mock('POST /v1/outreach/sms/review', ({ body }) => {
@@ -200,9 +206,7 @@ describe('SmsFlow compose-time review', () => {
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
-    )
+    await clickContinueWhenReady()
     await screen.findByText(/AI body/)
     const file = new File(['x'.repeat(100)], 'headshot.png', {
       type: 'image/png',

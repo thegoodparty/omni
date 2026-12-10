@@ -74,7 +74,7 @@ export default function ProUpgrade3PinEntry({
         className="relative z-10 flex max-w-[422px] flex-col gap-3"
       >
         <div className="flex flex-col gap-1">
-          <p className="text-lg font-semibold text-card-foreground">
+          <p className="text-sm font-semibold text-card-foreground">
             Enter your PIN
           </p>
           <p className="text-sm text-base-muted-foreground">

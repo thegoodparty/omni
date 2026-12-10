@@ -186,7 +186,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     )
 
     const continueButton = await screen.findByRole('button', {
-      name: 'Continue (19,000)',
+      name: 'Continue',
     })
     expect(continueButton).toBeEnabled()
     await userEvent.click(continueButton)
@@ -263,6 +263,10 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
         outreachHistory: [],
       },
     })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 17000 },
+    })
     const filterCalls: Record<string, unknown>[] = []
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       filterCalls.push(body)
@@ -280,16 +284,14 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
 
     // The saved list is what gets selected — never the stale card — and the
     // fresh card naming that list reads as picked.
-    expect(
-      await screen.findByRole('button', { name: 'Continue (17,000)' }),
-    ).toBeEnabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+    )
     expect(screen.getByTestId('recommended-list-card')).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Continue (17,000)' }),
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() =>
       expect(createP2pPhoneList).toHaveBeenCalledWith(
         expect.objectContaining({ id: 501 }),
@@ -319,7 +321,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Continue (19,000)' }),
+      await screen.findByRole('button', { name: 'Continue' }),
     )
 
     expect(

@@ -355,6 +355,25 @@ modal. The predicate is `ChannelTileGrid`'s own `canUseProFeatures`
 
 Moved to [`../../../docs/outreach-v2-hub.md`](../../../docs/outreach-v2-hub.md) (~199 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
+## Texting opt-out list
+
+A Pro Win text's audience step (picker mode, not a managed invite) shows an
+outline Texting opt-out list button under the cost line
+(`OutreachAudienceStep`'s `belowPrice`). It opens
+`dashboard/shared/textOptOutList/TextOptOutList` over the flow, the same
+list `/dashboard/account/opt-out-list` shows (reached from the account
+settings card): search with `ContactTypeahead`, confirm, and the person is
+logged as a manual text interaction with `opted_out`. The list is add-only.
+An add resets the flow's derived phone list, so the next Continue builds it
+again without that person.
+
+The step's count is `POST /v1/p2p/phone-list/count`: distinct, geo-targetable
+cell phones with opt-outs scrubbed, the same people the phone list build
+uploads. So a Win text's Continue reads plain "Continue" (Serve keeps
+"Continue (N)") and the step never names how many people are opted out.
+`recipientCount` analytics and the draft's planned count still read the
+list-detail reach count.
+
 ## SMS compliance cutoff
 
 gp-api decides when texting is too late for a race and returns

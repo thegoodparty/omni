@@ -4,13 +4,16 @@ import { render } from 'helpers/test-utils/render'
 import { Campaign, User } from 'helpers/types'
 import AccountProfilePage from './AccountProfilePage'
 
-const { mockFlag } = vi.hoisted(() => ({ mockFlag: vi.fn() }))
+const { mockFlag, mockOrganization } = vi.hoisted(() => ({
+  mockFlag: vi.fn(),
+  mockOrganization: vi.fn(),
+}))
 
 vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
   useWinPerCampaignPricingFlag: () => mockFlag(),
 }))
 vi.mock('@shared/organization-picker', () => ({
-  useOrganization: () => ({ electedOfficeId: null }),
+  useOrganization: () => mockOrganization(),
 }))
 vi.mock('app/dashboard/shared/DashboardLayout', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -39,6 +42,7 @@ const campaign = { id: 1 } as unknown as Campaign
 describe('AccountProfilePage headings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockOrganization.mockReturnValue({ electedOfficeId: null })
   })
 
   it('uses sentence case with the pricing flag on', () => {
@@ -53,5 +57,33 @@ describe('AccountProfilePage headings', () => {
     render(<AccountProfilePage user={user} campaign={campaign} />)
     expect(screen.getByText('Account Settings')).toBeInTheDocument()
     expect(screen.getByText('Candidate Information')).toBeInTheDocument()
+  })
+})
+
+describe('AccountProfilePage texting opt-out list card', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockFlag.mockReturnValue({ enabled: true })
+    mockOrganization.mockReturnValue({ electedOfficeId: null })
+  })
+
+  it('opens the list from View list on Pro', () => {
+    render(<AccountProfilePage user={user} campaign={campaign} isPro />)
+    expect(screen.getByText('Texting opt-out list')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View list' })).toHaveAttribute(
+      'href',
+      '/dashboard/account/opt-out-list',
+    )
+  })
+
+  it('is not offered without Pro', () => {
+    render(<AccountProfilePage user={user} campaign={campaign} />)
+    expect(screen.queryByText('Texting opt-out list')).not.toBeInTheDocument()
+  })
+
+  it('is not offered to an elected official', () => {
+    mockOrganization.mockReturnValue({ electedOfficeId: 'eo-1' })
+    render(<AccountProfilePage user={user} campaign={campaign} isPro />)
+    expect(screen.queryByText('Texting opt-out list')).not.toBeInTheDocument()
   })
 })

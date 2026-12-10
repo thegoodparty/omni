@@ -240,6 +240,9 @@ interface OutreachAudienceStepProps {
   builderCounting: boolean
   builderCapError: boolean
   builderCountErrorMessage: string | undefined
+  // A secondary action under the price, on its own row (the Win text's
+  // opt-out list).
+  belowPrice?: ReactNode
 }
 
 const money = (n: number): string =>
@@ -307,6 +310,7 @@ export const OutreachAudienceStep = ({
   builderCounting,
   builderCapError,
   builderCountErrorMessage,
+  belowPrice,
 }: OutreachAudienceStepProps) => {
   const [open, setOpen] = useState(false)
   const { enabled: citizenPanelsEnabled } =
@@ -965,10 +969,21 @@ export const OutreachAudienceStep = ({
           </PopoverContent>
         </Popover>
       </div>
-      {pricePerContact > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
-        </p>
+      {belowPrice ? (
+        <div className="flex flex-col items-start gap-3">
+          {pricePerContact > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
+            </p>
+          )}
+          {belowPrice}
+        </div>
+      ) : (
+        pricePerContact > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
+          </p>
+        )
       )}
       <RecommendedListNameDrawer
         open={pendingRecommendation !== null}

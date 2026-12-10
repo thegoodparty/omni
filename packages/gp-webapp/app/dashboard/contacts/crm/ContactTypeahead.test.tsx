@@ -11,9 +11,10 @@ import { trackEvent } from 'helpers/analyticsHelper'
 import { makePerson } from './shared/test-fixtures'
 import type { ListContactsResponse, Person } from './shared/contacts-types'
 
-vi.mock('./ContactsTableProvider', () => ({
-  useContactsTable: vi.fn(),
-}))
+vi.mock('./ContactsTableProvider', () => {
+  const useContactsTable = vi.fn()
+  return { useContactsTable, useOptionalContactsTable: useContactsTable }
+})
 vi.mock('./ContactProModal', () => ({
   useShowContactProModal: vi.fn(),
 }))
@@ -553,5 +554,42 @@ describe('ContactTypeahead — new contacts', () => {
 
     await screen.findByText('Jane Doe')
     expect(screen.queryByText('Not in your voter file')).not.toBeInTheDocument()
+  })
+})
+
+describe('ContactTypeahead — a caller outside Contacts', () => {
+  it('hands a pick to onSelect instead of opening the record', async () => {
+    mockedUseContactsTable.mockReturnValue(null as unknown as ContextValue)
+    const person = makePerson()
+    mockContacts([person])
+    const onSelect = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<ContactTypeahead onSelect={onSelect} />)
+
+    await user.type(screen.getByRole('combobox'), 'Jane')
+    await user.click(await screen.findByText('Jane Doe'))
+
+    expect(onSelect).toHaveBeenCalledWith(person)
+    expect(selectPerson).not.toHaveBeenCalled()
+    expect(showProModal).not.toHaveBeenCalled()
+  })
+
+  it('shows a disabled reason and does not pick that result', async () => {
+    mockContacts([makePerson()])
+    const onSelect = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(
+      <ContactTypeahead
+        onSelect={onSelect}
+        disabledReason={() => 'On your opt-out list'}
+      />,
+    )
+
+    await user.type(screen.getByRole('combobox'), 'Jane')
+    expect(await screen.findByText('On your opt-out list')).toBeInTheDocument()
+    expect(screen.queryByText(/Age 42/)).not.toBeInTheDocument()
+    await user.click(screen.getByText('Jane Doe'))
+
+    expect(onSelect).not.toHaveBeenCalled()
   })
 })
