@@ -261,6 +261,12 @@ shell — see `docs/mcp.md` for the list and what each server is for. Claude Cod
 plugins that ship their own tools (currently Slack) are enabled repo-wide in
 `.claude/settings.json` under `enabledPlugins`, also documented in `docs/mcp.md`.
 
+**ClickUp and Amplitude are reachable even when the session says otherwise.** A
+warning that `clickup` or `amplitude` needs authentication is about the
+`.mcp.json` copies only. The org's claude.ai connectors (`mcp__ClickUp__*`,
+`mcp__Amplitude__*`) are connected: load them with ToolSearch and use them. Never
+tell the user ClickUp or Amplitude is unavailable without trying those first.
+
 ## Output rules
 
 - Output only the modified code block; no full file rewrites, no setup guides, no

@@ -37,6 +37,11 @@ writes a Viewer-role token to the gitignored `.env.mcp.local` at the repo root
   silently. Don't override it to headed.
 - `clickup` and `amplitude` are remote HTTP servers and use OAuth, so they
   need no token in env — authorize them on first use via `/mcp`.
+- In cloud and claude.ai sessions the org's ClickUp and Amplitude connectors
+  are always connected, as `mcp__ClickUp__*` and `mcp__Amplitude__*` (capital
+  letters). The session may still warn that `clickup` or `amplitude` needs
+  authentication: that is the `.mcp.json` copy, not the connector. Use the
+  connector tools; they are deferred, so load them with ToolSearch first.
 
 ## Amplitude: prefer the `amp` CLI
 
