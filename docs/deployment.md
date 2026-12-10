@@ -247,7 +247,9 @@ changes, and re-running the old one could promote an older SHA over it), and
 never a Pulumi or Terraform job that lost its runner mid-run, because that can
 leave a state lock and a half-applied stack. Those still need a person: check
 the lock, then "Re-run failed jobs". The rules are in
-`.github/scripts/release-retry.sh`.
+`.github/scripts/release-retry.sh`. GitHub's job list can lag a run's own
+conclusion, so the script reads it again with backoff and, when a red run still
+lists no red job, fails instead of reporting "nothing to retry" (ENG-11879).
 
 The stages:
 
@@ -278,7 +280,12 @@ The stages:
 5. **`finalize`.** Records a GitHub **Deployment** (environment `production`) at
    the promoted SHA, once every prod deploy succeeded. That deployment history is
    the source of truth for "what is in prod" and is what the daily release summary
-   (`post_release_summary.py`) reads.
+   (`post_release_summary.py`) reads. `.github/scripts/record-prod-deployment.sh`
+   looks the record up by SHA before writing one, so a re-run marks the existing
+   record instead of creating a second deployment for the same commit, and it
+   verifies by reading the statuses back. It fails only on a positive finding (the
+   read worked and the record is still missing or unmarked); a reply it cannot read
+   is a lost diagnostic, so it warns and the run stays green.
 
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state

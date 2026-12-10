@@ -26,12 +26,21 @@
 #     the newer run waiting in the release-train concurrency group. The newer
 #     run ships everything this one would have.
 #
+# The jobs list can lag the run's own conclusion (ENG-11879): on run 48593744015
+# the run had concluded failure while the list still showed the failed job as
+# in_progress, so a read 12 s after the run ended found no failed job and this
+# script finished green. The list is therefore read again with backoff, and a
+# red run with no red job is reported as a disagreement, never as a green.
+#
 # Env: REPO, RUN_ID, ATTEMPT, GH_TOKEN. DRY_RUN=1 prints the decision only.
+# READ_BACKOFF_SECONDS tunes the re-read waits (default 5).
 # Writes a summary (run, each failed job's timing and verdict, the decision)
 # to $GITHUB_STEP_SUMMARY, or to stdout when that is unset.
 set -euo pipefail
 
 MAX_ATTEMPT=2
+READ_BACKOFF_SECONDS=${READ_BACKOFF_SECONDS:-5}
+JOB_READS=3
 LOST='The hosted runner lost communication with the server'
 TIMEOUT='has exceeded the maximum execution time'
 ENVFETCH="Unable to fetch the information for the environment"
@@ -71,15 +80,30 @@ skip() {
 
 # id, conclusion, steps that ran (excluding GitHub's own "Set up job" and
 # "Complete job"), started, ended, duration in seconds, name
-failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
-  --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+failed=""
+for read_try in $(seq 1 "$JOB_READS"); do
+  failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+    --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
     | [.id, .conclusion,
        ([.steps[] | select(.name != "Set up job" and .name != "Complete job")] | length),
        (.started_at // "-"), (.completed_at // "-"),
        (if .started_at and .completed_at
         then ((.completed_at | fromdate) - (.started_at | fromdate)) else -1 end),
        .name] | @tsv')
-[ -n "$failed" ] || skip "no failed or cancelled jobs in this attempt"
+  [ -z "$failed" ] || break
+  if [ "$read_try" -lt "$JOB_READS" ]; then
+    echo "No failed or cancelled job listed yet (read $read_try/$JOB_READS); reading again"
+    sleep $((READ_BACKOFF_SECONDS * read_try))
+  fi
+done
+if [ -z "$failed" ]; then
+  # The workflow only calls this script when the run concluded failure or
+  # cancelled, so this is the run and its job list disagreeing, not a green.
+  conclusion=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT" --jq '.conclusion // "unknown"')
+  decision="no retry: run concluded '$conclusion' but attempt $ATTEMPT lists no failed or cancelled job after $JOB_READS reads; GitHub's state disagrees with itself, so this is not a green"
+  echo "::error::Run $RUN_ID attempt $ATTEMPT concluded '$conclusion' but lists no failed or cancelled job after $JOB_READS reads. Not treating a state disagreement as nothing to retry; check the run and re-run its failed jobs by hand."
+  exit 1
+fi
 
 # Judge every failed job, not just the first, so the summary names them all.
 blocker=""
