@@ -45,7 +45,6 @@ import { RobocallFreeOfferModule } from '../src/robocallFreeOffer/robocallFreeOf
 import { RobocallFreeOfferService } from '../src/robocallFreeOffer/services/robocallFreeOffer.service'
 import { SharedModule } from '../src/shared/shared.module'
 import { UsersModule } from '../src/users/users.module'
-import { GeminiModule } from '../src/vendors/google/gemini.module'
 
 // AppModule is deliberately not used: it registers every @Cron job and the
 // SQS consumer, which would start draining the real queue onto whichever
@@ -61,7 +60,6 @@ import { GeminiModule } from '../src/vendors/google/gemini.module'
     CampaignsModule,
     ElectionDbModule,
     FeaturesModule,
-    GeminiModule,
     RobocallFreeOfferModule,
   ],
 })

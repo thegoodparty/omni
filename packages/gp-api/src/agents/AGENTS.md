@@ -17,8 +17,8 @@ conversation with no stages. For chat, see the [chat architecture](../../../../d
 | `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                 |
 | `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                           |
 | `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                           |
-| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets                                         |
-| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date      |
+| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets (`searchWeb`)                           |
+| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date (`readPage`) |
 | `tools/checkLink.ts`            | HEAD status and final URL                                                                             |
 | `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run      |
 | `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging |

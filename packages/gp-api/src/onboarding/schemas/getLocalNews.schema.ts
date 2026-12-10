@@ -20,7 +20,7 @@ export const localNewsOutletSchema = z.object({
   address: z.string().nullable().optional(),
 })
 
-// `.min(1)` enforces an outlet floor at validation time. If Gemini returns
+// `.min(1)` enforces an outlet floor at validation time. If the model returns
 // zero outlets for an obscure jurisdiction the structured stage throws, the
 // catch in `runFetch` calls `expirePending`, and the next request retries
 // instead of permanently caching `{ status: 'ready', outlets: [] }`.

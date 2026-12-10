@@ -65,13 +65,17 @@ and
   `communityIssueOnboarding`). Only for an
   office with a `campaignId`, and only while something is unrated: its live
   ran-on priorities, and any top community issue with no first win (a full
-  run's rows). One Gemini search over local sources of the last year, then
-  one structured call. The model rates every issue; where it found nothing it
+  run's rows). One grounded web research pass
+  (`WebGroundedCompletionService`) over local sources of the last year, then
+  one structured `LlmService.jsonCompletion` call on `WEB_RESEARCH_MODEL`.
+  The model rates every issue; where it found nothing it
   estimates from the kind of issue, the place and the district issue labels
   (`ElectionsService.getVoterIssues`, labels only, since the scores are leans
   and not counts). `residentInterestSource` and `firstWinSource` record
   `local_sources` or `estimate`, and a value is `local_sources` only when the
-  model named a source URL. **No route returns the two source columns.** A
+  model named a URL the research actually fetched, so an invented or unread
+  URL falls back to an estimate rather than marking the fact sourced.
+  **No route returns the two source columns.** A
   failed search is logged at error and leaves the cards unrated; the next
   onboarding start tries again.
 - **Saving** (`PUT /v1/priorities/onboarding/focus`,
