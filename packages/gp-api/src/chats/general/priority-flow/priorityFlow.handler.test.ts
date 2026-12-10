@@ -265,6 +265,7 @@ describe('PriorityFlowHandler', () => {
       'present_outreach_proposal',
       'present_outside_contact',
       'present_past_outreach',
+      'read_card_drafts',
       'read_past_outreach',
       'size_outreach_sample',
       'update_priority_status',

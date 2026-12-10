@@ -56,3 +56,24 @@ export const cardContactQueryOptions = (
         (res) => res.data,
       ),
   })
+
+// The text the card saved, unsent. Read fresh on each open, since the flow
+// saves it as the official edits.
+export const proposalDraftQueryOptions = (proposalKey: string) =>
+  queryOptions({
+    queryKey: ['chat-card-proposal-draft', proposalKey] as const,
+    retry: false,
+    staleTime: 0,
+    queryFn: async () => {
+      try {
+        const res = await clientRequest(
+          'GET /v1/outreach/by-proposal-key/:proposalKey/draft',
+          { proposalKey },
+        )
+        return res.data
+      } catch (error) {
+        if (error instanceof FetchError && error.status === 404) return null
+        throw error
+      }
+    },
+  })

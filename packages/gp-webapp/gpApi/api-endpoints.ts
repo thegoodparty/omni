@@ -1686,6 +1686,13 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // The text a chat card saved and has not paid for yet. A 404 is the normal
+  // "nothing saved" answer.
+  'GET /v1/outreach/by-proposal-key/:proposalKey/draft': {
+    Request: {}
+    Response: OutreachDetail
+  }
+
   'GET /v1/ordinances/:slug': {
     Request: {}
     Response: Ordinance

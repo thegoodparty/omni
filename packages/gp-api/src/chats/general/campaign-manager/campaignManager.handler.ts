@@ -74,6 +74,7 @@ import {
   type PublicProfileGate,
 } from '@/personProfiles/services/public-profile-address.service'
 import { buildCampaignManagerReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildCampaignManagerReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildCampaignManagerReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import { FeaturesService } from '@/features/services/features.service'
 import {
@@ -678,6 +679,11 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
 
     if (this.pastOutreach && ctx.campaignId !== null) {
       tools.read_past_outreach = buildCampaignManagerReadPastOutreachTool({
+        outreach: this.pastOutreach,
+        campaignId: ctx.campaignId,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      })
+      tools.read_card_drafts = buildCampaignManagerReadCardDraftsTool({
         outreach: this.pastOutreach,
         campaignId: ctx.campaignId,
         timeZone: resolveSendWindowTimeZone(ctx.state),

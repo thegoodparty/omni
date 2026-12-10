@@ -817,7 +817,7 @@ describe('Outreach submission flow — single API call contract', () => {
         ).not.toBeNull()
       })
 
-      it("never links a draft that isn't this campaign's", async () => {
+      it("refuses a draft that isn't this campaign's", async () => {
         const slug = `other-${campaign.id}`
         await service.prisma.organization.create({
           data: { slug, ownerId: service.user.id },
@@ -827,9 +827,21 @@ describe('Outreach submission flow — single API call contract', () => {
         })
         const foreign = await saveDraft(other.id)
 
-        const send = await sendFrom(foreign.id)
+        const res = await submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          draft: true,
+          sourceDraftOutreachId: foreign.id,
+        })
 
-        expect(send.sourceDraftOutreachId).toBeNull()
+        expect(res.status).toBe(409)
+        expect(
+          await service.prisma.outreach.findUnique({
+            where: { id: foreign.id },
+          }),
+        ).not.toBeNull()
       })
 
       it('refuses the link on a resume', async () => {

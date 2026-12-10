@@ -96,8 +96,9 @@ door knocking draft with many turfs). A text
 carries its planned day only once the schedule step was reached, and a text
 reopened with no planned day opens on its preview (with the preview flag on)
 rather than the schedule. It runs only while the candidate can
-send (no gate requirement, so never in build mode), never on Serve, a chat
-card's keyed text or a payment-failed robocall resend. A text's send is its
+send (no gate requirement, so never in build mode), never on Serve or a
+payment-failed robocall resend. A chat card's text saves under the card's
+key, in its own slot (`shared/agent-chat/AGENTS.md`, "Cards"). A text's send is its
 own row naming the draft (`sourceDraftOutreachId`), so the draft stays in
 history until the send is paid for, and gp-api deletes it at finalize. A text
 draft reopened from history loads its saved image as a file and opens the
@@ -144,13 +145,16 @@ Dec 2"), the day taken from the draft's `createdAt` once it is reopened.
 **An elected official's text saves the same way a paid Win text does**
 (`SmsFlow` autosaves on Serve too, as `outreachType: 'text'`, multipart to
 `/v1/outreach/serve/drafts`): from the message on and on Exit, except the
-managed civic panel invite and any text opened from a card (a proposal link,
-a report back, a priority's two rounds). Its pill reads Draft, its drawer CTA
+managed civic panel invite and a report back. A text opened from a card
+saves under the card's key, its priority link, round 2 size and purpose in
+`draftState`, and history's Resume restores them (`smsCardContext`). Its pill reads Draft, its drawer CTA
 "Schedule text", it deletes through the Serve drafts route, and
 `ConstituentOutreachPage` reopens it into the Serve `SmsFlow` on the schedule
 step. The send (`useServeSmsSend`) waits for the draft's last save and a
 reopened draft's image, always uploads the image again, and names the draft
-as `sourceDraftOutreachId`; gp-api deletes it once the send is paid.
+as `sourceDraftOutreachId` (a card's send then carries no key or priority:
+gp-api copies the link off the draft, and moves the key to the send once
+paid); gp-api deletes it once the send is paid.
 
 **An elected official's poll saves the same way** (`PollFlow`'s
 `savesDrafts`, always on from `ConstituentOutreachPage`): `outreachType:
