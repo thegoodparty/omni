@@ -1226,12 +1226,19 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
 
   /**
    * Staff reschedule: move the send to a new day and/or a new wall-clock
-   * start, without touching the message. Vendor first, then DB — a Peerly
-   * failure leaves the row untouched (the editScript convention). Approval
-   * stamps are KEPT (the editor is the approver, same product decision as
-   * the script edit); a booked row is rebooked on the new day/time (clear
+   * start, without touching the message. Vendor first, then DB — a failure on
+   * the schedule write leaves both untouched (the editScript convention).
+   * Approval stamps are KEPT (the editor is the approver, same product decision
+   * as the script edit); a booked row is rebooked on the new day/time (clear
    * then re-request, since Peerly allows one open canvasser request per job)
    * and its canvassRequestedAt re-stamped.
+   *
+   * A failure during that rebook is the one case that is NOT atomic: the window
+   * has already moved at Peerly (and, for a failure after clearCanvassers, the
+   * booking is gone) while the row still reads what it did before. Both are
+   * logged as retry-me and retrying the edit is safe — clearCanvassers no-ops
+   * when there is nothing to clear and the schedule write is idempotent — so
+   * the row is left alone rather than half-written.
    *
    * The send time is what a candidate picks in the product and what Peerly
    * opens its window at in each contact's local zone. Until now only the
@@ -1278,17 +1285,24 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     if (!isAfter(input.sendAt, new Date())) {
       throw new BadRequestException('The new send time must be in the future')
     }
-    // The fields must name the same ET calendar day: the DB stores the
-    // instant while Peerly's window is set from scheduledLocalDate, so an
-    // incoherent pair (possible from a raw M2M caller — the console picker
-    // derives all of them from one input) would permanently split them.
-    // Checked here, not in contracts: the timezone authority is server-side.
-    if (
-      formatInTimeZone(input.sendAt, EASTERN_TIMEZONE, DATE_FMT) !==
-      input.scheduledLocalDate
-    ) {
+    // Every field must name the same Eastern wall-clock send: the DB stores
+    // the instant, while Peerly's window and the canvasser booking are set
+    // from scheduledLocalDate + scheduledLocalTime, so an incoherent set
+    // (possible from a raw M2M caller — the console derives all of them from
+    // one picker) would permanently split the row from the send. `date` is
+    // not just an audit field either: the queue cutoff, the stats read's
+    // window anchor and the review frequency windows all read it. Checked
+    // here, not in contracts: the timezone authority is server-side.
+    const sendAtEt = formatInTimeZone(
+      input.sendAt,
+      EASTERN_TIMEZONE,
+      'yyyy-MM-dd HH:mm',
+    )
+    const requestedEt = `${input.scheduledLocalDate} ${input.scheduledLocalTime ?? sendAtEt.slice(-5)}`
+    if (sendAtEt !== requestedEt) {
       throw new BadRequestException(
-        'scheduledLocalDate must match the Eastern calendar day of sendAt',
+        'sendAt, scheduledLocalDate and scheduledLocalTime must name the ' +
+          'same Eastern send time',
       )
     }
     // The time staff picked, or the row's own when the request carries none
@@ -1439,15 +1453,6 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     if (!isAfter(input.sendAt, new Date())) {
       throw new BadRequestException('The new send time must be in the future')
     }
-    if (
-      formatInTimeZone(input.sendAt, EASTERN_TIMEZONE, DATE_FMT) !==
-      input.scheduledLocalDate
-    ) {
-      throw new BadRequestException(
-        'scheduledLocalDate must match the Eastern calendar day of sendAt',
-      )
-    }
-
     const claimedAt = await this.claimForReplacement(outreachId, oldJobId)
     const releaseClaim = () =>
       this.model.updateMany({

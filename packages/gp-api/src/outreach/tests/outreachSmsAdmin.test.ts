@@ -1727,6 +1727,18 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       editedBy: 'cas@goodparty.org',
     })
 
+    it('400s a time that disagrees with the instant', async () => {
+      const row = await seedOutreach()
+
+      const res = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        { ...payload(), scheduledLocalTime: '18:00' },
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(updateJobSchedule).not.toHaveBeenCalled()
+    })
+
     it('400s a pair whose ET calendar day disagrees', async () => {
       const row = await seedOutreach()
 
@@ -2077,9 +2089,16 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     // move a send to 9 a.m. had to schedule canvassers by hand in Peerly and
     // leave GoodParty showing something else (2026-12-10, 22:10).
     describe('moving the wall-clock send time', () => {
+      // Both fields come from one picker in the console, so they must agree:
+      // the instant is the picked ET day at the picked ET time.
       const withTime = (time: string) => ({
-        ...payload(),
+        sendAt: fromZonedTime(
+          `${NEW_LOCAL_DATE}T${time}:00`,
+          EASTERN_TIMEZONE,
+        ).toISOString(),
+        scheduledLocalDate: NEW_LOCAL_DATE,
         scheduledLocalTime: time,
+        editedBy: 'cas@goodparty.org',
       })
 
       it('opens the vendor window at the new time and rebooks it', async () => {
