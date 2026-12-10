@@ -41,9 +41,7 @@ const OpponentOverviewCard = ({
   return (
     <div className="flex w-full min-w-0 items-center gap-3">
       <Avatar size="large" className="shrink-0">
-        <AvatarFallback className="bg-primary font-semibold text-primary-foreground">
-          {initials}
-        </AvatarFallback>
+        <AvatarFallback>{initials}</AvatarFallback>
       </Avatar>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate text-base font-semibold text-foreground">
