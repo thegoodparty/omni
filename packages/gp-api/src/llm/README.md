@@ -34,7 +34,10 @@ stream error, or a blank answer. A search that genuinely returned zero results
 is a success, so a caller can tell "found nothing" from "could not look".
 
 `sourceUrls` holds only pages that were actually fetched, both the requested
-and the final URL after redirects. A snippet's URL is never a source.
+and the final URL after redirects. A snippet's URL is never a source. `pages`
+takes the same URLs to the chunks `readPage` returned for each, so a caller can
+check a claim against the page it cites rather than only against the URL. It
+costs no extra request and is never persisted.
 
 ## Inference transports
 
