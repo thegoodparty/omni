@@ -54,29 +54,30 @@ party and incumbency only, never research. Its states:
   (`OpponentOverviewCard`, no threat tier) ending in a `ghostMuted`
   `IconButton` that shows `ProLockedLockup`'s round lock at every width,
   labelled "Join Pro to read {name}'s brief". Its `after:` overlay makes the
-  whole row its hit area, then
-  Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
-  dashed card, "Upgrade"). No Export brief.
+  whole row its hit area, then the locked research card (below). No Export
+  brief.
 - **Empty** (nobody else filed, no filing data, or no race match): the
   candidates state's structure with nobody in it. The same section header
   ("No one else has filed for this seat yet" / "Your opponents will show up
   here when they file."), two dashed placeholder rows (`aria-hidden`, muted
-  circle and bars), then one locked card in the Ways to stand out pattern
-  (dashed, `ProLockedLockup`): "Research everyone running against you", the
-  three Pro benefit lines and "Unlock with Pro". No Ways to stand out card: it
-  compares you to opponents, and there are none yet.
+  circle and bars), then the locked research card.
+- **The locked research card** (`ResearchLockedCard`, the one component both
+  states render): dashed, `ProLockedLockup`, "Research everyone running
+  against you", the three Pro benefit lines and "Unlock with Pro". It is the
+  free page's only locked card; Voter Data's inline locked card is its
+  pattern.
 - **Failed**: a destructive `Alert`, "We couldn't load who filed for this seat",
   with Try again.
 
 Every button opens `ProPitchDialog` with `channel="opponent"`, which with
 `win_per_campaign_pricing` on is the outreach gate (`ProGateDialog` +
 `ProPitchPanel`) on the `opponent` pitch channel. The title names the button
-(`opponentGateTitle` in `gateCopy.ts`): "Join Pro to read their brief", "Join
-Pro to see ways to stand out", "Join Pro to research your race". The pitch card
-is `OPPONENT_PRO_COPY` for all three, and it borrows voter data's tint.
+(`opponentGateTitle` in `gateCopy.ts`): a row opens "Join Pro to read their
+brief", Unlock with Pro opens "Join Pro to research your race". The pitch card
+is `OPPONENT_PRO_COPY` for both, and it borrows voter data's tint.
 
-**The gate copy is tied to the report.** `OPPONENT_PRO_COPY` and the empty
-state's locked card benefit lines (`PRO_BENEFITS`) claim only what the Pro report renders
+**The gate copy is tied to the report.** `OPPONENT_PRO_COPY` and the locked
+research card's benefit lines (`PRO_BENEFITS`) claim only what the Pro report renders
 (`docs/design-memory/learned.md` rule 53). Any change to what the report
 renders, a section added or dropped, updates both in the same change, or the
 pitch sells a section the report no longer has.

@@ -137,30 +137,37 @@ const FieldList = ({
   </section>
 )
 
-const StandoutLocked = ({
-  onUpgrade,
+// The one locked card on the free page, under the candidates or under the
+// empty field: what Pro adds, and the button that opens the gate.
+const ResearchLockedCard = ({
+  onResearch,
 }: {
-  onUpgrade: () => void
+  onResearch: () => void
 }): React.JSX.Element => (
-  <section className="flex flex-col gap-4">
-    <div className="flex flex-col gap-0.5">
-      <h2 className="text-lg font-semibold text-foreground">
-        Ways to stand out
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        These actions will help you show voters where you stand out against the
-        opposition.
-      </p>
-    </div>
-    <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-6">
-      <ProLockedLockup />
-      <p className="text-sm text-muted-foreground">
-        Upgrade to see the moves that set you apart from your opponents.
-      </p>
-      <Button size="small" onClick={onUpgrade}>
-        Upgrade
-      </Button>
-    </div>
+  <section
+    aria-label="Research everyone running against you"
+    className="flex flex-col items-start gap-4 rounded-2xl border border-dashed border-border bg-card p-6"
+  >
+    <ProLockedLockup />
+    <h3 className="text-base font-semibold text-foreground">
+      Research everyone running against you
+    </h3>
+    <ul className="flex list-none flex-col gap-4 pl-0">
+      {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
+        <li key={label} className="flex items-start gap-3">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground">
+            <Icon className="size-4" aria-hidden />
+          </span>
+          <span className="flex min-w-0 flex-col gap-0.5 text-sm">
+            <span className="font-semibold text-foreground">{label}</span>
+            <span className="text-muted-foreground">{description}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+    <Button size="small" onClick={onResearch}>
+      Unlock with Pro
+    </Button>
   </section>
 )
 
@@ -203,31 +210,7 @@ const FieldEmpty = ({
         ))}
       </div>
     </section>
-    <section
-      aria-label="Research everyone running against you"
-      className="flex flex-col items-start gap-4 rounded-2xl border border-dashed border-border bg-card p-6"
-    >
-      <ProLockedLockup />
-      <h3 className="text-base font-semibold text-foreground">
-        Research everyone running against you
-      </h3>
-      <ul className="flex list-none flex-col gap-4 pl-0">
-        {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
-          <li key={label} className="flex items-start gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground">
-              <Icon className="size-4" aria-hidden />
-            </span>
-            <span className="flex min-w-0 flex-col gap-0.5 text-sm">
-              <span className="font-semibold text-foreground">{label}</span>
-              <span className="text-muted-foreground">{description}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <Button size="small" onClick={onResearch}>
-        Unlock with Pro
-      </Button>
-    </section>
+    <ResearchLockedCard onResearch={onResearch} />
   </>
 )
 
@@ -302,7 +285,7 @@ const OpponentFreePreview = (): React.JSX.Element => {
       ) : candidates.length > 0 ? (
         <>
           <FieldList candidates={candidates} onRead={() => openGate('brief')} />
-          <StandoutLocked onUpgrade={() => openGate('standout')} />
+          <ResearchLockedCard onResearch={() => openGate('research')} />
         </>
       ) : (
         <FieldEmpty onResearch={() => openGate('research')} />

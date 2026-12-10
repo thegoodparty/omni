@@ -267,9 +267,9 @@ const WIN_AREAS: ProductArea[] = [
     modes: ['win'],
     does: 'Opposition research on the other candidates in the race, starting with a pass on the candidate’s own public record.',
     inside: [
-      'Without Pro the tab lists the other candidates who filed for the seat, with party and whether they are the incumbent, each with Join Pro to read, then Ways to stand out as a locked card. When no one else has filed, or the race has no filing data yet, it says so and lists what Pro adds: a brief on every opponent, even before they file, a threat level for each and ways to stand out',
+      'Without Pro the tab lists the other candidates who filed for the seat, with party and whether they are the incumbent, each with a lock that opens the Pro upgrade. When no one else has filed, or the race has no filing data yet, it says so. Either way a locked card below lists what Pro adds: a brief on every opponent, even before they file, a threat level for each and ways to stand out, with Unlock with Pro',
     ],
-    gate: 'The research is Pro only. Without Pro the tab shows who filed for the seat, and each brief, Ways to stand out and Unlock with Pro open the Pro upgrade.',
+    gate: 'The research is Pro only. Without Pro the tab shows who filed for the seat, and each candidate’s lock and Unlock with Pro open the Pro upgrade.',
   },
   {
     navId: 'public-profile-campaign',

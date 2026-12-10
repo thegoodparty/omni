@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 
 describe('<OpponentFreePreview>', () => {
-  it('lists who filed, each with Join Pro to read, then the locked Ways to stand out', async () => {
+  it('lists who filed, each with a lock, then the locked research card', async () => {
     mockField(THREE)
     render(<OpponentFreePreview />)
 
@@ -69,15 +69,22 @@ describe('<OpponentFreePreview>', () => {
       screen.getAllByRole('button', { name: /^Join Pro to read .*'s brief$/ }),
     ).toHaveLength(3)
 
+    // The same locked card the empty state shows, in place of Ways to stand
+    // out, which the field page no longer has.
+    const card = screen.getByRole('region', {
+      name: 'Research everyone running against you',
+    })
+    expect(within(card).getByLabelText('Locked')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Ways to stand out' }),
+      within(card).getByText('A brief on every opponent'),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Upgrade to see the moves that set you apart from your opponents.',
-      ),
+      within(card).getByRole('button', { name: 'Unlock with Pro' }),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Ways to stand out' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Upgrade' })).toBeNull()
     expect(
       screen.queryByText('No one else has filed for this seat yet'),
     ).toBeNull()
@@ -168,7 +175,7 @@ describe('<OpponentFreePreview>', () => {
       'Join Pro to read their brief',
       THREE,
     ],
-    ['Upgrade', 'Join Pro to see ways to stand out', THREE],
+    ['Unlock with Pro', 'Join Pro to research your race', THREE],
     ['Unlock with Pro', 'Join Pro to research your race', { candidates: [] }],
   ])(
     'opens the opponent gate from %s, titled %s',
