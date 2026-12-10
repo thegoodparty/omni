@@ -45,8 +45,11 @@ export class OutreachPeerlyAgentService extends createPrismaBase(MODELS.User) {
       await this.notifyCas(
         campaignId,
         `Couldn't create or find the Peerly agent for campaign ` +
-          `${campaignId}. Its text job was created without one: add ` +
-          `the candidate as an agent in Peerly and assign them.`,
+          `${campaignId}. Its text job was created without one. If ` +
+          `Peerly already has an agent for the candidate's email, put its ` +
+          `ID in the HubSpot company's peerly_agent_id and the next text ` +
+          `uses it; otherwise add them as an agent in Peerly. Either way, ` +
+          `assign them to this job and send their Peerly login steps.`,
       )
       return []
     }

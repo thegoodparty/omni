@@ -36,13 +36,20 @@ export class PeerlyAgentService extends PeerlyBaseConfig {
     email: string
   }): Promise<string> {
     try {
-      const response = await this.peerlyHttpService.post('/1to1/agents', {
-        first_name: firstName,
-        last_name: lastName,
-        email,
-        account_id: this.accountNumber,
-        password: randomBytes(AGENT_PASSWORD_BYTES).toString('base64url'),
-      })
+      // Not retried: a create whose response was lost still made the agent,
+      // and Peerly refuses a second one for the same email.
+      const response = await this.peerlyHttpService.post(
+        '/1to1/agents',
+        {
+          first_name: firstName,
+          last_name: lastName,
+          email,
+          account_id: this.accountNumber,
+          password: randomBytes(AGENT_PASSWORD_BYTES).toString('base64url'),
+        },
+        undefined,
+        { retry: false },
+      )
       const validated = this.peerlyHttpService.validateResponse(
         response.data,
         CreateAgentResponseDto,

@@ -51,7 +51,12 @@ describe('PeerlyAgentService.createAgent', () => {
 
   it('creates the agent on our account and returns its id', async () => {
     expect(await agents.createAgent(agent)).toBe('agent-1@acct')
-    expect(post).toHaveBeenCalledWith('/1to1/agents', expect.anything())
+    expect(post).toHaveBeenCalledWith(
+      '/1to1/agents',
+      expect.anything(),
+      undefined,
+      { retry: false },
+    )
     expect(sentBody()).toMatchObject({
       first_name: 'Jane',
       last_name: 'Doe',

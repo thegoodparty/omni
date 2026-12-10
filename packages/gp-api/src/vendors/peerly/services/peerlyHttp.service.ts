@@ -87,8 +87,9 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
     path: string,
     data?: unknown,
     config?: AxiosRequestConfig,
+    options?: PeerlyRequestOptions,
   ): Promise<AxiosResponse<T>> {
-    return this.request<T>(Methods.POST, path, data, config)
+    return this.request<T>(Methods.POST, path, data, config, options)
   }
 
   async put<T>(
