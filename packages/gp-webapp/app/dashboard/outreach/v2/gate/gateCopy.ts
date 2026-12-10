@@ -93,8 +93,8 @@ export const OPPONENT_PRO_COPY: {
 }
 
 // What opened the opponent gate. The title repeats the button, as the
-// outreach explainer titles do; the pitch card is the same for all three.
-export type OpponentGateTrigger = 'brief' | 'standout' | 'research'
+// outreach explainer titles do; the pitch card is the same for both.
+export type OpponentGateTrigger = 'brief' | 'research'
 
 export const opponentGateTitle = (
   trigger: OpponentGateTrigger,
@@ -102,9 +102,7 @@ export const opponentGateTitle = (
 ): string =>
   trigger === 'brief'
     ? `Join ${planName} to read their brief`
-    : trigger === 'standout'
-      ? `Join ${planName} to see ways to stand out`
-      : `Join ${planName} to research your race`
+    : `Join ${planName} to research your race`
 
 // The session-count auto-popup (ProUpgradePrompt) stands in front of no
 // feature, so it sells Pro as a whole: voter data and every channel.

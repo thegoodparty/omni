@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 
 describe('<OpponentFreePreview>', () => {
-  it('lists who filed, each with Join Pro to read, then the locked Ways to stand out', async () => {
+  it('lists who filed, each with a lock, then the locked research card', async () => {
     mockField(THREE)
     render(<OpponentFreePreview />)
 
@@ -60,25 +60,31 @@ describe('<OpponentFreePreview>', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Nonpartisan · Incumbent')).toBeInTheDocument()
     expect(screen.getByText('Nonpartisan · Challenger')).toBeInTheDocument()
-    // Two buttons per row, one per screen size, and CSS shows only one: a
-    // lock on a phone, the worded button from tablet width up.
-    const rayButtons = screen.getAllByRole('button', {
+    // One lock button per row, labelled for readers, with no visible words.
+    const rayButton = screen.getByRole('button', {
       name: "Join Pro to read Ray Delgado's brief",
     })
-    expect(rayButtons).toHaveLength(2)
-    expect(rayButtons[0]).toHaveClass('md:hidden')
-    expect(rayButtons[1]).toHaveTextContent('Join Pro to read')
-    expect(rayButtons[1]).toHaveClass('hidden', 'md:inline-flex')
+    expect(rayButton).toHaveTextContent('')
+    expect(
+      screen.getAllByRole('button', { name: /^Join Pro to read .*'s brief$/ }),
+    ).toHaveLength(3)
 
+    // The same locked card the empty state shows, in place of Ways to stand
+    // out, which the field page no longer has.
+    const card = screen.getByRole('region', {
+      name: 'Research everyone running against you',
+    })
+    expect(within(card).getByLabelText('Locked')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Ways to stand out' }),
+      within(card).getByText('A brief on every opponent'),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Upgrade to see the moves that set you apart from your opponents.',
-      ),
+      within(card).getByRole('button', { name: 'Unlock with Pro' }),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Ways to stand out' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Upgrade' })).toBeNull()
     expect(
       screen.queryByText('No one else has filed for this seat yet'),
     ).toBeNull()
@@ -169,7 +175,7 @@ describe('<OpponentFreePreview>', () => {
       'Join Pro to read their brief',
       THREE,
     ],
-    ['Upgrade', 'Join Pro to see ways to stand out', THREE],
+    ['Unlock with Pro', 'Join Pro to research your race', THREE],
     ['Unlock with Pro', 'Join Pro to research your race', { candidates: [] }],
   ])(
     'opens the opponent gate from %s, titled %s',
@@ -177,8 +183,8 @@ describe('<OpponentFreePreview>', () => {
       mockField(data)
       render(<OpponentFreePreview />)
 
-      const [trigger] = await screen.findAllByRole('button', { name: button })
-      await userEvent.click(trigger!)
+      const trigger = await screen.findByRole('button', { name: button })
+      await userEvent.click(trigger)
 
       const dialog = await screen.findByRole('dialog', { name: title })
       expect(
