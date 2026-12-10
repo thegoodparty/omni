@@ -61,9 +61,9 @@ import {
   resolveSendWindowStart,
   SEND_WINDOW_END,
 } from 'src/vendors/peerly/utils/sendWindowStart.util'
-import { resolveSendWindowTimeZone } from 'src/shared/util/sendWindowTimeZone.util'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
+import { sendWindowClose } from '../util/sendWindowClose.util'
 import {
   AUTOMATED_REVIEW_APPROVER,
   SmsPaymentNotSettledException,
@@ -521,10 +521,9 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     // it locks the row the same way a passed day does. The close is read in
     // the zone approve hands to request_canvassers (the row's didState).
     if (sendDay) {
-      const sendWindowZone = resolveSendWindowTimeZone(row.didState)
-      const windowEnd = fromZonedTime(
-        `${sendDay}T${SEND_WINDOW_END}:00`,
-        sendWindowZone,
+      const { zone: sendWindowZone, closesAt: windowEnd } = sendWindowClose(
+        sendDay,
+        row.didState,
       )
       if (!isBefore(new Date(), windowEnd)) {
         throw new SmsSendWindowClosedException(

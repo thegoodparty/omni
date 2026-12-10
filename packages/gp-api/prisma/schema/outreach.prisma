@@ -375,6 +375,8 @@ model OutreachReview {
   shadow       Boolean
   // set when this run called approve()
   autoApproved Boolean               @default(false) @map("auto_approved")
+  // claims the one candidate email when the deadline sweep cancels this text
+  expiredAt    DateTime?             @map("expired_at")
   model        String?
   inputTokens  Int?                  @map("input_tokens")
   outputTokens Int?                  @map("output_tokens")

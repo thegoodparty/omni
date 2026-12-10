@@ -79,6 +79,7 @@ import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pS
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
 import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
 import { OutreachSmsAdminService } from '@/outreach/services/outreachSmsAdmin.service'
+import { OutreachSmsReviewExpireService } from '@/outreach/services/outreachSmsReviewExpire.service'
 import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
@@ -1166,6 +1167,14 @@ export const SCHEDULES = {
   outreachDraftExpiry: defineSchedule({
     cron: '37 9 * * *',
     worker: (job, { get }) => get(OutreachDraftExpiryService).fanOut(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // :49 past every hour. Cancels each unapproved Win text a live review
+  // flagged once its send window has closed, and emails the candidate.
+  outreachSmsReviewExpire: defineSchedule({
+    cron: '49 * * * *',
+    worker: (_job, { get }) =>
+      get(OutreachSmsReviewExpireService).expireFlagged(),
     alertAfterWaitingMinutes: 30,
   }),
   // :33 past every hour. Logs each poll past its review SLA for the
