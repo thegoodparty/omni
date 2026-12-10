@@ -17,6 +17,7 @@ import {
   OutreachStatus,
   OutreachType,
 } from '../../generated/prisma'
+import { SmsReviewModelUnavailableError } from '../util/smsApproveRefusal.util'
 import { SMS_CONTENT_SAFETY_RULE } from './outreachSmsGeneration.service'
 
 export type SmsReviewMode = 'compose' | 'job'
@@ -299,7 +300,7 @@ export class OutreachSmsReviewService extends createPrismaBase(
         'SMS review model call failed; marking AI rules unsure',
       )
       // A saved unsure row would stop the job's retries for this text.
-      if (mode === 'job') throw err
+      if (mode === 'job') throw new SmsReviewModelUnavailableError(err)
       return { findings: unsureForAiRules() }
     } finally {
       clearTimeout(timer)

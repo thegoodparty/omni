@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { LlmService } from '@/llm/services/llm.service'
 import { Campaign } from '../../generated/prisma'
+import { SmsReviewModelUnavailableError } from '../util/smsApproveRefusal.util'
 import { OutreachSmsReviewService } from './outreachSmsReview.service'
 
 const service = useTestService()
@@ -213,7 +214,11 @@ describe('OutreachSmsReviewService.review', () => {
   it('rethrows a model failure in job mode so the job can retry', async () => {
     jsonCompletion.mockRejectedValue(new Error('bedrock 503'))
 
-    await expect(review(CLEAN_MESSAGE, 'job')).rejects.toThrow('bedrock 503')
+    const error = await review(CLEAN_MESSAGE, 'job').catch(
+      (err: unknown) => err,
+    )
+    expect(error).toBeInstanceOf(SmsReviewModelUnavailableError)
+    expect(error).toMatchObject({ cause: new Error('bedrock 503') })
   })
 
   it('gives the job a longer budget than compose', async () => {
