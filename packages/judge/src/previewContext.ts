@@ -20,9 +20,8 @@ export type PreviewContextOptions = {
 }
 
 // A new test user, and so a new org, on the PR preview for every call. Call it
-// inside `run`, so each attempt signs in as its own user. Nothing is deleted
-// afterwards, as in a pairwise run: gp-api's `sweepTestUsers` cron removes
-// stale test users.
+// inside `run`, so each attempt signs in as its own user. What removes the
+// users afterwards: packages/judge/AGENTS.md, "Signing in".
 export const createPreviewContext = async (
   options: PreviewContextOptions,
 ): Promise<EvalContext> => {

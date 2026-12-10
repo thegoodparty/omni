@@ -265,9 +265,12 @@ preview it calls `createPreviewContext({ mode, annotate, profile })`, which
 wraps `createArmContext` on `JUDGE_CANDIDATE_URL` and returns a signed-in
 `EvalContext` for `chatTurns` or `ctx.runAgent`. Call it inside `run`, so each
 attempt gets its own user. It throws, naming the variable and never its value,
-when `JUDGE_CANDIDATE_URL` or `CLERK_SECRET_KEY` is missing. Nothing is deleted
-afterwards, as in a pairwise run: gp-api's `sweepTestUsers` cron removes stale
-test users.
+when `JUDGE_CANDIDATE_URL` or `CLERK_SECRET_KEY` is missing.
+
+Neither runner deletes its test users. A preview's own `sweepTestUsers` never
+runs, because the sweep is gated to the dev and prod deploys. Dev's hourly sweep
+deletes them from the shared dev Clerk instance after 3 hours, and the preview's
+database rows go when its database is dropped at PR close.
 
 ## Chat agents
 

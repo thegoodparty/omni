@@ -56,8 +56,8 @@ run: async (input: string, { annotate }) => {
 
 Each call makes a new user, so every attempt starts clean. It needs
 `JUDGE_CANDIDATE_URL` and `CLERK_SECRET_KEY`, which the PR guard sets, and
-fails the attempt naming whichever is missing. Test users are not deleted;
-gp-api's `sweepTestUsers` cron removes them.
+fails the attempt naming whichever is missing. For what removes the test users
+afterwards, see [Signing in](../packages/judge/AGENTS.md#signing-in).
 
 ### Write checks in a case
 
@@ -218,8 +218,8 @@ Only the `main` ruleset decides whether it blocks a merge.
 2. **Wait for the preview.** When any suite is selected, the guard waits until
    the preview serves the PR head or merge commit. It gives evals the preview
    URL in `JUDGE_CANDIDATE_URL`. A suite that exercises a deployed agent signs
-   in to it with `createPreviewContext` in its `run` adapter. In-process suites use the PR checkout.
-   The guard does not compare against dev.
+   in to it with `createPreviewContext` in its `run` adapter. In-process suites
+   use the PR checkout. The guard does not compare against dev.
 3. **Run Vitest.** The suite definitions control skips. The guard runs one
    suite file at a time with up to five cases in flight. Each expected-result
    case still needs three passing attempts. A failing eval, missing preview,
