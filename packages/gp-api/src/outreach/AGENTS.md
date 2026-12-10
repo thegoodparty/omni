@@ -93,6 +93,24 @@ latest review is live `unsure`/`fail` and hashes to the current text; otherwise
 from the drawer depends on `win-sms-preview-edit-results` being on for the same
 users.
 
+**Deadline.** The hourly `outreachSmsReviewExpire` schedule
+(`outreachSmsReviewExpire.service.ts`, minute 49) fans out one
+`outreachSmsReviewExpireRow` job per candidate, each of which re-reads the row
+and cancels an unapproved,
+undenied, unbooked p2p row whose latest review is live `unsure`/`fail` once its
+send window has closed (`sendWindowClose`, the rule `approve()` refuses on, in
+the row's `didState` zone). It calls the staff `cancel()` with
+`canceledBy: 'automated-review'`, so the vendor delete, hold release or refund
+and promo restore are the ones staff and the candidate already use. The
+candidate email (`reviewExpiredEmailBody`) is claimed on the review row
+(`OutreachReview.expiredAt`, `updateMany WHERE expiredAt IS NULL`), so a rerun
+or overlapping run sends one. A text booked by hand in Peerly (`findJob`; a job Peerly no longer has is not
+booked) is left for staff, since the staff cancel skips that read. The email
+says the payment was returned only for a paid send, and a bot-canceled hold
+that was never released gets none. A row the bot canceled whose email was never
+claimed stays in scope; staff-canceled, approved, denied and shadow-only rows
+never are. The cancel's Slack notice reads "by staff" for the bot too.
+
 ## Saved drafts (`status: draft`)
 
 Distinct from the `pending_payment` purchase draft above: that one is a paid

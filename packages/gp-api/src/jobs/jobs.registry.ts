@@ -79,6 +79,7 @@ import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pS
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
 import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
 import { OutreachSmsAdminService } from '@/outreach/services/outreachSmsAdmin.service'
+import { OutreachSmsReviewExpireService } from '@/outreach/services/outreachSmsReviewExpire.service'
 import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
@@ -793,6 +794,14 @@ export const JOBS = {
     alertAfterWaitingMinutes: 15,
     concurrency: 4,
   }),
+  // One flagged Win text past its send window, fanned out by the
+  // outreachSmsReviewExpire schedule. The worker reads the row again.
+  outreachSmsReviewExpireRow: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewExpireService).expireRow(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   // A Win P2P phone list built and uploaded to Peerly; the candidate waits
   // on the review step. Sent keyed on (build, attempt), grouped per build.
   p2pPhoneListBuild: defineJob({
@@ -1166,6 +1175,14 @@ export const SCHEDULES = {
   outreachDraftExpiry: defineSchedule({
     cron: '37 9 * * *',
     worker: (job, { get }) => get(OutreachDraftExpiryService).fanOut(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // :49 past every hour. Cancels each unapproved Win text a live review
+  // flagged once its send window has closed, and emails the candidate. One
+  // outreachSmsReviewExpireRow job per candidate text.
+  outreachSmsReviewExpire: defineSchedule({
+    cron: '49 * * * *',
+    worker: (job, { get }) => get(OutreachSmsReviewExpireService).fanOut(job),
     alertAfterWaitingMinutes: 30,
   }),
   // :33 past every hour. Logs each poll past its review SLA for the
