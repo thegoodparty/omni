@@ -206,8 +206,9 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     tab. A button that opens a page inside the product, with Back, carries
     no icon. (earned)
 73. A new card on an existing page matches its sibling cards there: the
-    same title component, size and weight, even where section 8's default
-    card title differs. The page's own pattern wins over the default. (earned)
+    same title component and layout. Titles stay on the section 8 scale and
+    never exceed the page title (rule 20). If the siblings are off the scale,
+    use section 8's default and list the gap. (earned)
 
 ## Review
 
