@@ -994,17 +994,26 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // serialized per card, else per draft, and a send claimed after a
     // sibling is refused as a duplicate.
     const lineageWhere = sameLineage(lineage)
-    const lockKey =
-      lineage.cardProposalKey !== null
-        ? `card:${lineage.cardProposalKey}`
-        : `source_draft:${lineage.sourceDraftOutreachId}`
+    // Both locks, in a fixed order: a send from before cardProposalKey
+    // existed locks only its draft, and must still serialize against a
+    // newer send of the same draft that also carries the card.
+    const lockKeys = [
+      ...(lineage.sourceDraftOutreachId !== null
+        ? [`source_draft:${lineage.sourceDraftOutreachId}`]
+        : []),
+      ...(lineage.cardProposalKey !== null
+        ? [`card:${lineage.cardProposalKey}`]
+        : []),
+    ]
     const claim = () =>
       lineageWhere.length === 0
         ? this.model
             .updateMany({ where, data })
             .then(({ count }) => ({ count, bookedSiblingId: null }))
         : this.client.$transaction(async (tx) => {
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+            for (const lockKey of lockKeys) {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+            }
             const sibling = await tx.outreach.findFirst({
               where: {
                 campaignId,

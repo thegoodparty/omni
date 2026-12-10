@@ -743,10 +743,17 @@ export class OutreachServeSmsPurchaseHandlerService
     sessionId: string,
   ): Promise<{ count: number }> {
     const outcome = await this.client.$transaction(async (tx) => {
-      const lockKey = lineage.cardProposalKey
-        ? `card:${lineage.cardProposalKey}`
-        : `source_draft:${lineage.sourceDraftOutreachId}`
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      // Both locks, in a fixed order, so a send that predates
+      // cardProposalKey still serializes against a keyed send of its draft.
+      const lockKeys = [
+        ...(lineage.sourceDraftOutreachId !== null
+          ? [`source_draft:${lineage.sourceDraftOutreachId}`]
+          : []),
+        ...(lineage.cardProposalKey ? [`card:${lineage.cardProposalKey}`] : []),
+      ]
+      for (const lockKey of lockKeys) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      }
       const sibling = await tx.outreach.findFirst({
         where: {
           organizationSlug,
