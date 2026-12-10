@@ -494,22 +494,27 @@ export const ProposalFlowsProvider = ({
       }
       if (proposal.channel === 'text') {
         // A text the card already saved opens as it was left. A failed read
-        // opens the card fresh, which saves under the same key.
+        // leaves the card closed: opened fresh, its first save would replace
+        // the saved draft under the same key. Pressing it again retries.
         void queryClient
           .fetchQuery(proposalDraftQueryOptions(proposal.proposalKey))
-          .catch(() => null)
-          .then((draft) => {
-            if (draft) {
-              setOpened({ proposal, ...link, draft })
-              return
-            }
-            void openReady(proposal, link, priorityId)
-          })
+          .then(
+            (draft) => {
+              if (draft) {
+                setOpened({ proposal, ...link, draft })
+                return
+              }
+              void openReady(proposal, link, priorityId)
+            },
+            () => {
+              errorSnackbar("We couldn't open this text. Try again.")
+            },
+          )
         return
       }
       void openReady(proposal, link, priorityId)
     },
-    [openDoorKnocking, mode, openReady, queryClient],
+    [openDoorKnocking, mode, openReady, queryClient, errorSnackbar],
   )
 
   const value = useMemo(
