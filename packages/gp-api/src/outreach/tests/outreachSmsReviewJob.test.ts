@@ -29,6 +29,7 @@ import {
 } from '../../generated/prisma'
 import { OutreachService } from '../services/outreach.service'
 import { hashSmsMessage } from '../services/outreachSmsReviewJob.service'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 const service = useTestService({ jobs: true })
 
@@ -89,6 +90,11 @@ beforeEach(async () => {
   const peerly = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerly, 'updatePeerlyP2pJob').mockResolvedValue(undefined)
   vi.spyOn(peerly, 'createPeerlyP2pJob').mockResolvedValue('peerly-job-new')
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
   slackMessage.mockReset().mockResolvedValue('ok')
   sendEmail.mockReset().mockResolvedValue(undefined)
   vi.spyOn(service.app.get(SlackService), 'message').mockImplementation(

@@ -87,8 +87,9 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
     path: string,
     data?: unknown,
     config?: AxiosRequestConfig,
+    options?: PeerlyRequestOptions,
   ): Promise<AxiosResponse<T>> {
-    return this.request<T>(Methods.POST, path, data, config)
+    return this.request<T>(Methods.POST, path, data, config, options)
   }
 
   async put<T>(
@@ -312,12 +313,17 @@ export class PeerlyHttpService extends PeerlyBaseConfig {
     const { headers, ...safeConfig } = config
     const safeHeaders: Record<string, unknown> = { ...headers }
     delete safeHeaders.Authorization
+    // Agent creation sends a password in the body.
+    const safeData =
+      data && typeof data === 'object' && 'password' in data
+        ? { ...data, password: '[redacted]' }
+        : data
     this.logger.debug(
       {
         data: {
           url,
           method,
-          data,
+          data: safeData,
           config: { ...safeConfig, headers: safeHeaders },
         },
       },

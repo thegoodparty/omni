@@ -27,6 +27,7 @@ const baseUser: User = {
   passwordResetToken: null,
   clerkId: 'user_subject_123',
   personId: null,
+  peerlyAgentId: null,
 }
 
 const adminUser: User = {

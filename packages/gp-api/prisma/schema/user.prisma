@@ -24,6 +24,9 @@ model User {
   // data team's entity resolution mints a Person and reverse-ETL sets it here;
   // required before this user can own a public PersonProfile.
   personId                    String?                          @unique @map("person_id")
+  // The Peerly agent this user answers their text replies as, on our main
+  // Peerly account. Set the first time they send a text, never cleared.
+  peerlyAgentId               String?                          @map("peerly_agent_id")
   phone                       String?
   zip                         String?
   roles                       UserRole[]                       @default([])

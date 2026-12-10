@@ -12,6 +12,7 @@ import { GooglePlacesService } from '@/vendors/google/services/google-places.ser
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { Campaign, OutreachStatus, OutreachType } from '../../generated/prisma'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 const service = useTestService()
 
@@ -35,6 +36,11 @@ describe('a Win text carrying a proposal key', () => {
       service.app.get(PeerlyP2pJobService),
       'createPeerlyP2pJob',
     ).mockResolvedValue('peerly-job-abc-123')
+    // Agent resolution is OutreachPeerlyAgentService's own test.
+    vi.spyOn(
+      service.app.get(OutreachPeerlyAgentService),
+      'agentIdsForCampaign',
+    ).mockResolvedValue([])
     vi.spyOn(
       service.app.get(CampaignTcrComplianceService),
       'findFirstOrThrow',

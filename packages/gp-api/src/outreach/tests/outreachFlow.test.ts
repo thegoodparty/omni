@@ -37,6 +37,7 @@ import {
 } from '@/shared/util/winSmsHold.util'
 import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 // Mirror the production env gate. Tests don't set OTEL_SERVICE_ENVIRONMENT so
 // this resolves to botDev; only the prod deploy resolves to botPolitics.
@@ -73,6 +74,11 @@ beforeEach(async () => {
   vi.spyOn(peerlySvc, 'createPeerlyP2pJob').mockImplementation(
     peerlyCreatePeerlyP2pJob,
   )
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
 
   const tcrSvc = service.app.get(CampaignTcrComplianceService)
   vi.spyOn(tcrSvc, 'findFirstOrThrow').mockImplementation(tcrFindFirstOrThrow)
