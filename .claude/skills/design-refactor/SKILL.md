@@ -70,7 +70,7 @@ group (number, job, places, proposal), and mark the ones whose decision needs a
 look at the canvas; the rest can be decided from the line. A comment sent to
 Claude (Send to Claude or @claude) reaches the session at once; plain ones are
 read when the person says to look at the comments (`ArtifactComments`). Act on
-each and update the canvas. Reply on and resolve the ones sent to Claude;
+each and update the canvas. Reply on the ones sent to Claude and leave resolving to the person;
 report the plain ones in chat, since only sent ones take a reply.
 `inventory.md` keeps the same groups as text for agents and the next run.
 Groups waiting on a decision get the full visuals; the rest get their row and

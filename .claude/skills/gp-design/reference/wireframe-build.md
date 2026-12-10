@@ -264,6 +264,15 @@ days` matches `` `Show in ${n} days` ``); a number is sample data. The lint
    The same goes for a new menu: copying the voter lists' row menu, which
    is a dropdown at every width, a new row menu is still a Drawer under
    1024px, because §3 sets the container by width, not by the sibling.
+6. **A screen outside omni is rendered, not drawn.** When the story reaches a
+   page that ships from another repo (the goodparty.org/people profile in
+   `thegoodparty/gp-marketing`), clone that repo read-only, render its
+   component with the fixture data (its Storybook story with the fixture
+   view, or the page itself), and put the screenshot on the page as its own
+   numbered section in story order. It is not part of the clickable flow and
+   gets no `data-gap`: the flow draws omni only. A live URL that blocks
+   automated loads is no reason to redraw it from memory. Leave the other
+   repo as you found it.
 
 ## Mutations
 
