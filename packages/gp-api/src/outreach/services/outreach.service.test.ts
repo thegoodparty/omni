@@ -95,6 +95,7 @@ describe('OutreachService', () => {
   const p2pCreateDto: CreateOutreachSchema = {
     ...baseCreateDto,
     outreachType: OutreachType.p2p,
+    date: new Date(Date.now() + 30 * 86400_000).toISOString(),
     // p2p create enforces the CAS compliance list on the resolved script, so
     // a p2p DTO here has to carry a message that actually passes it.
     script:

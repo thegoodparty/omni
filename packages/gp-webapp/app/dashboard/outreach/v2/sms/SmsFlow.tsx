@@ -86,6 +86,7 @@ import {
   updateOutreachDraft,
 } from 'helpers/createOutreachDraft'
 import { useWinSmsAutoApproveFlag } from 'app/shared/experiments/winSmsAutoApproveFlag'
+import { useWinSmsAutoReviewFlag } from 'app/shared/experiments/winSmsAutoReviewFlag'
 import { useWinSmsHoldFlag } from 'app/shared/experiments/winSmsHoldFlag'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { CheckoutSessionProvider } from 'app/dashboard/purchase/components/CheckoutSessionProvider'
@@ -144,7 +145,7 @@ import {
   SmsScheduleStep,
   TIME_OPTIONS,
 } from './SmsScheduleStep'
-import { seedSendDate } from './smsSendDate.util'
+import { seedSendDate, smsLeadTimeHours } from './smsSendDate.util'
 import {
   ServeSmsScheduleStep,
   serveSmsScheduledAt,
@@ -296,7 +297,7 @@ const SERVE_SMS_AUDIENCE_COPY: OutreachAudienceCopy = {
 // carries a name suggestion.
 const WIN_SMS_NAME_FALLBACK = 'Text message'
 
-// Win picks a date AND an hourly slot inside a 48-hour floor and a 9am-8pm
+// Win picks a date AND an hourly slot inside a lead-time floor and a 9am-8pm
 // window, because Peerly enforces exactly that. Serve picks a date only and
 // sends at a fixed 11am local: a human works a CSV, so an hour is a promise
 // the product cannot keep. See docs/features/serve-sms.md, "Send timing".
@@ -1128,6 +1129,20 @@ export const SmsFlow = ({
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
   )
+  const { enabled: autoApproveOn } = useWinSmsAutoApproveFlag(
+    surface === WIN_SMS_SURFACE,
+  )
+  const { enabled: autoReviewOn } = useWinSmsAutoReviewFlag(
+    surface === WIN_SMS_SURFACE,
+  )
+  // Auto-approval only happens to a text that was reviewed.
+  const leadTimeHours = smsLeadTimeHours(
+    surface === WIN_SMS_SURFACE && autoApproveOn && autoReviewOn,
+  )
+  // Read by the open-time reset, which must not rerun when the flag resolves
+  // and wipe what the candidate has typed.
+  const leadTimeHoursRef = useRef(leadTimeHours)
+  leadTimeHoursRef.current = leadTimeHours
   const showPreviewStep =
     surface === WIN_SMS_SURFACE && previewFlagOn && !managed
   const cropSource = uploadedImage ?? image
@@ -1353,6 +1368,8 @@ export const SmsFlow = ({
         planned
           ? formatInTimeZone(planned, timeZone, 'yyyy-MM-dd')
           : initialSendDate,
+        Date.now(),
+        leadTimeHoursRef.current,
       ),
     )
     setTimeSlot(plannedTime ? (plannedSlot?.id ?? 'custom') : '10')
@@ -1624,12 +1641,13 @@ export const SmsFlow = ({
     surface.isServe && !managed && findCivicPanelJoinLine(message) !== null
 
   // Only fully verified campaigns can reach this flow (the 2026-08-28 full
-  // gate), so the send floor is the hard 48-hour scheduling window.
+  // gate), so the send floor is the hard lead-time window: 24 hours once
+  // automated review approves texts, 48 while staff do.
   const earliestSend = useMemo(
-    () => Date.now() + 48 * 60 * 60 * 1000,
+    () => Date.now() + leadTimeHours * 60 * 60 * 1000,
 
     // each open, like the fresh-state reset
-    [open],
+    [open, leadTimeHours],
   )
 
   // Serve has no slot to resolve: its step stamps the fixed 11am send hour
@@ -1654,7 +1672,7 @@ export const SmsFlow = ({
   // Both windows are Peerly's, so both are Win-only. Serve's calendar
   // disables every date it will not accept (2 business days out, 30-day
   // ceiling, weekends), which leaves no invalid selection to explain.
-  const violates48h =
+  const violatesLeadTime =
     !fixedMorningSchedule && scheduledAt
       ? scheduledAt.getTime() < earliestSend
       : false
@@ -2754,7 +2772,7 @@ export const SmsFlow = ({
                     disabled:
                       name.trim().length === 0 ||
                       scheduledAt === null ||
-                      violates48h ||
+                      violatesLeadTime ||
                       outsideWindow ||
                       // The resume sends to this list: nothing to press until
                       // it resolves, and nothing at all if it has been deleted
@@ -3306,7 +3324,8 @@ export const SmsFlow = ({
               timeZone={timeZone}
               earliestSend={earliestSend}
               calendarFloor={earliestSend}
-              violates48h={violates48h}
+              violatesLeadTime={violatesLeadTime}
+              leadTimeHours={leadTimeHours}
               outsideWindow={outsideWindow}
             />
             {/* Resume derives the phone list here, so its failure reads here

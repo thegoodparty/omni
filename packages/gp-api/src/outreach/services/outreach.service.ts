@@ -26,7 +26,7 @@ import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import { AreaCodeFromZipService } from 'src/ai/util/areaCodeFromZip.util'
 import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
-import { isBefore, parseISO } from 'date-fns'
+import { addHours, isBefore, parseISO } from 'date-fns'
 import {
   checkSmsStandards,
   findSmsRestrictedWords,
@@ -39,7 +39,12 @@ import { EVENTS } from '@/vendors/segment/segment.types'
 import { EmailService } from 'src/email/email.service'
 import { ASSET_DOMAIN, WEBAPP_ROOT } from 'src/shared/util/appEnvironment.util'
 import { DateFormats, formatDate } from 'src/shared/util/date.util'
-import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+  WIN_SMS_HOLD_BILLING_FLAG,
+} from 'src/shared/util/winSmsHold.util'
+import { smsLeadTimeHours } from '../util/smsLeadTime.util'
 import { FeaturesService } from '@/features/services/features.service'
 import { GooglePlacesService } from 'src/vendors/google/services/google-places.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
@@ -408,6 +413,31 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     })
   }
 
+  // The payload's date is an offset-annotated instant, so it compares to
+  // now directly; the floor is Peerly's review window plus, unless the text is
+  // reviewed and auto-approved, the staff step. Both flags are read for the
+  // campaign owner, as the review job reads them, not for the requester: a
+  // campaign admin can create for a campaign they do not own.
+  async assertP2pLeadTime(ownerId: number, date: string | undefined) {
+    if (!date) return
+    const [reviewed, autoApprove] = await Promise.all([
+      this.features.isFeatureEnabled({
+        user: ownerId,
+        feature: WIN_SMS_AUTO_REVIEW_FLAG,
+      }),
+      this.features.isFeatureEnabled({
+        user: ownerId,
+        feature: WIN_SMS_AUTO_APPROVE_FLAG,
+      }),
+    ])
+    const hours = smsLeadTimeHours(reviewed && autoApprove)
+    if (isBefore(parseISO(date), addHours(new Date(), hours))) {
+      throw new BadRequestException(
+        `A text needs at least ${hours} hours' notice to be scheduled`,
+      )
+    }
+  }
+
   /**
    * Single entry point for creating outreach (text or P2P).
    * On success, fires the CAS Slack notification inline (awaited, with
@@ -449,6 +479,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     }
 
     const isP2p = createOutreachDto.outreachType === OutreachType.p2p
+
+    if (isP2p) {
+      await this.assertP2pLeadTime(campaign.userId, createOutreachDto.date)
+    }
 
     // A resume carries no image and no Peerly job of its own: the draft row
     // already holds the image, and the job is created at finalize like any

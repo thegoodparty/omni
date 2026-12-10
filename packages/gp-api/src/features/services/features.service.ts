@@ -7,6 +7,10 @@ import type { ExperimentVariants } from '@goodparty_org/contracts'
 import { resolveEnvVar } from '../../shared/env/env'
 import { ISSUE_CAPTURE_FLAG } from '../../constituentFeedback/util/issueCaptureFlag.util'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+} from '../../shared/util/winSmsHold.util'
 
 // Flags that roll out by organization, not by person: anyone acting in an
 // org reads what its owner reads. Amplitude buckets by user id, so a
@@ -16,6 +20,8 @@ import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 export const ORGANIZATION_FLAGS: ReadonlySet<string> = new Set([
   ISSUE_CAPTURE_FLAG,
   SERVE_IMPORT_CONTACTS_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+  WIN_SMS_AUTO_APPROVE_FLAG,
 ])
 
 // User attributes sent to Amplitude for segment targeting. Mirrors the fields
