@@ -647,7 +647,7 @@ const RaceOpponentList = ({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[608px] flex-col gap-8">
+    <div className="mx-auto flex w-full max-w-152 flex-col gap-8">
       {status === 'failed' && (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-6 py-12 text-center">
           <span className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">

@@ -105,11 +105,11 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   `MobileMenuTrigger`'s top bar via this route's `MOBILE_PAGE_TITLES` entry in
   `DashboardLayout` — keep that entry, or mobile loses its title. Everything
   below the bar (free preview or `RaceOpponentList`) sits in a
-  `flex-1 px-4 pt-8 pb-32 lg:px-8` body on the layout's `bg-muted` surface; each
-  state centers itself in that body
-  with its own `mx-auto max-w-*` (608px for the free preview and the
-  report/processing screen, 560px for the manual-entry form) rather than the
-  shell dictating one width for all of them.
+  `flex-1 px-4 pt-8 pb-32 lg:px-6` body on the layout's `bg-muted` surface; each
+  state centers itself in that body in a `mx-auto max-w-152` (608px) column,
+  and the manual-entry form fills it. The two deep-link subroutes
+  (`self-research`, `opponents`) use the same 608px column and `px-4 lg:px-6`
+  edges with `pb-32` end space (`docs/product-design.md` §8).
 - **List + state machine**: `RaceOpponentList.tsx` (the orchestrator — owns the poll,
   status, and the precedence ladder above). Owns the "N candidates filed for
   this seat" field-header row (heading + subtitle) and the icon-only round

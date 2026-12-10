@@ -112,70 +112,72 @@ const SelfResearch = ({
   const isGenerating = status === 'queued' || status === 'running'
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-28 pt-6">
-      <header className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-semibold text-foreground">
-          Research yourself first
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Before you research your opponents, see what they can find on you.
-          This private report lists sourced vulnerabilities in your public
-          footprint, each with a drafted response.
-        </p>
-      </header>
-
-      {status === 'not_started' && (
-        <SelfResearchIntakeForm
-          initialValues={intakeDefaults}
-          submitting={submitting}
-          onSubmit={() => void start()}
-        />
-      )}
-
-      {isGenerating && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
-          <LoaderCircleIcon className="size-8 animate-spin text-primary" />
-          <p className="text-base font-medium text-foreground">
-            Running your self-research pass
-          </p>
+    <div className="px-4 pt-6 pb-32 lg:px-6">
+      <div className="mx-auto flex w-full max-w-152 flex-col gap-6">
+        <header className="flex flex-col gap-0.5">
+          <h1 className="text-xl font-semibold text-foreground">
+            Research yourself first
+          </h1>
           <p className="text-sm text-muted-foreground">
-            This can take a few minutes. You can leave this page and come back —
-            we&apos;ll pick up where it left off.
+            Before you research your opponents, see what they can find on you.
+            This private report lists sourced vulnerabilities in your public
+            footprint, each with a drafted response.
           </p>
-        </div>
-      )}
+        </header>
 
-      {status === 'failed' && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
-          <TriangleAlertIcon className="size-8 text-destructive" />
-          <p className="text-base font-medium text-foreground">
-            Your self-research pass didn&apos;t complete
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Something went wrong while researching your footprint. Try running
-            it again.
-          </p>
-          <Button
-            onClick={() => void start()}
-            loading={submitting}
-            loadingText="Starting…"
-          >
-            Try again
-          </Button>
-        </div>
-      )}
+        {status === 'not_started' && (
+          <SelfResearchIntakeForm
+            initialValues={intakeDefaults}
+            submitting={submitting}
+            onSubmit={() => void start()}
+          />
+        )}
 
-      {status === 'completed' &&
-        (findings === null ? (
+        {isGenerating && (
           <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
             <LoaderCircleIcon className="size-8 animate-spin text-primary" />
+            <p className="text-base font-medium text-foreground">
+              Running your self-research pass
+            </p>
             <p className="text-sm text-muted-foreground">
-              Loading your report&hellip;
+              This can take a few minutes. You can leave this page and come back
+              — we&apos;ll pick up where it left off.
             </p>
           </div>
-        ) : (
-          <SelfResearchReport findings={findings} />
-        ))}
+        )}
+
+        {status === 'failed' && (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive bg-destructive/5 p-8 text-center">
+            <TriangleAlertIcon className="size-8 text-destructive" />
+            <p className="text-base font-medium text-foreground">
+              Your self-research pass didn&apos;t complete
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Something went wrong while researching your footprint. Try running
+              it again.
+            </p>
+            <Button
+              onClick={() => void start()}
+              loading={submitting}
+              loadingText="Starting…"
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+
+        {status === 'completed' &&
+          (findings === null ? (
+            <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
+              <LoaderCircleIcon className="size-8 animate-spin text-primary" />
+              <p className="text-sm text-muted-foreground">
+                Loading your report&hellip;
+              </p>
+            </div>
+          ) : (
+            <SelfResearchReport findings={findings} />
+          ))}
+      </div>
     </div>
   )
 }
