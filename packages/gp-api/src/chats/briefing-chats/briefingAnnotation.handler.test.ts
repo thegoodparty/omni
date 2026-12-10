@@ -107,8 +107,6 @@ describe('BriefingAnnotationHandler', () => {
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...BRIEFING_CHAT_MODELS])
     expect(handler.models.every(isBedrockModelId)).toBe(true)
-    // Braintrust filters key on this; the registry default would rename it.
-    expect(handler.traceName).toBe('briefing-chat-stream')
     // A briefing chat is named by its annotation, and never was titled from
     // the first user message.
     expect(handler.setsTitle).toBe(false)

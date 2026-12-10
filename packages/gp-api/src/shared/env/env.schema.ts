@@ -285,7 +285,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   FIREWORKS_API_KEY: { tier: 'optional' },
   // Still injected by existing stacks; the inference resolver does not use it.
   TOGETHER_AI_KEY: { tier: 'optional' },
-  BRAINTRUST_API_KEY: { tier: 'optional' },
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },
