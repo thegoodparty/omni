@@ -3,7 +3,7 @@ title: gp-api one-off generation uses the AI SDK and Brave for public web resear
 status: active
 decided_by: [swain]
 date: 2026-12-09
-code: []
+code: ['#4419']
 scope:
   - packages/gp-api/src/llm/**
   - packages/gp-api/src/campaignStory/**
