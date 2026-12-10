@@ -1721,10 +1721,33 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       'America/New_York',
       'yyyy-MM-dd',
     )
-    const payload = () => ({
-      sendAt: NEW_SEND_AT.toISOString(),
+    // `sendAt`'s Eastern time of day is what a day-only request is checked
+    // against: editDate refuses an instant that disagrees with the time Peerly
+    // will actually send at (the request's, else the row's stored one).
+    const payload = (etTime?: string) => ({
+      sendAt: etTime
+        ? fromZonedTime(
+            `${NEW_LOCAL_DATE}T${etTime}:00`,
+            EASTERN_TIMEZONE,
+          ).toISOString()
+        : NEW_SEND_AT.toISOString(),
       scheduledLocalDate: NEW_LOCAL_DATE,
       editedBy: 'cas@goodparty.org',
+    })
+
+    // A day-only request still has to name the send's real time: Peerly opens
+    // at the row's stored scheduledLocalTime, and date drives the queue
+    // cutoff, the stats window and the review windows.
+    it('400s a day-only request whose instant disagrees with the stored time', async () => {
+      const row = await seedOutreach({ scheduledLocalTime: '18:00' })
+
+      const res = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        payload('09:00'),
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(updateJobSchedule).not.toHaveBeenCalled()
     })
 
     it('400s a time that disagrees with the instant', async () => {
@@ -1791,7 +1814,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
       const res = await service.client.patch(
         `/v1/outreach/admin/sms/${row.id}/date`,
-        payload(),
+        payload('18:00'),
       )
 
       expect(res.status).toBe(HttpStatus.OK)
@@ -2145,7 +2168,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
         const res = await service.client.patch(
           `/v1/outreach/admin/sms/${row.id}/date`,
-          payload(),
+          payload('18:00'),
         )
 
         expect(res.status).toBe(HttpStatus.OK)
@@ -2157,6 +2180,36 @@ describe('CAS SMS console (gp-api admin surface)', () => {
           where: { id: row.id },
         })
         expect(updated.scheduledLocalTime).toBe('18:00')
+      })
+
+      // `date` is the ET reading of the send time, consistently for every
+      // zone: a Central send's picker value is what Peerly opens at, and the
+      // stored instant is its ET reading. Asking for the send's own ET
+      // representation is what keeps a day-only edit round-tripping to the
+      // same instant.
+      it('accepts a non-Eastern send when the instant is its ET reading', async () => {
+        const row = await seedOutreach({
+          scheduledLocalTime: '09:00',
+          didState: 'TX',
+        })
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(updateJobSchedule).toHaveBeenCalledWith({
+          jobId: 'peerly-job-1',
+          campaignId,
+          date: NEW_LOCAL_DATE,
+          startTime: '09:00',
+          state: 'TX',
+        })
+        const updated = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(updated.scheduledLocalTime).toBe('09:00')
       })
 
       it('400s a time after the compliance window closes', async () => {
