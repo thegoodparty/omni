@@ -80,7 +80,7 @@ export const registerSuite = <Input, Output>(
   const describe = suite.skip ? vitest.describe.skip : vitest.describe
   describe(suite.name, () => {
     for (const theCase of suite.cases) {
-      vitest.it(theCase.id, async (context) => {
+      vitest.it.concurrent(theCase.id, async (context) => {
         const annotateOutput = annotateWith(context)
         const attempts = await Promise.allSettled(
           Array.from({ length: ATTEMPTS_PER_CASE }, async (_, index) => {

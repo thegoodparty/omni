@@ -20,9 +20,11 @@ const fakeVitest = () => {
   const tests: { id: string; run: (context: TestContext) => Promise<void> }[] =
     []
   const suites: string[] = []
-  const it = ((id: string, run: (context: TestContext) => Promise<void>) => {
-    tests.push({ id, run })
-  }) as unknown as VitestGlobals['it']
+  const it = {
+    concurrent: (id: string, run: (context: TestContext) => Promise<void>) => {
+      tests.push({ id, run })
+    },
+  } as unknown as VitestGlobals['it']
   const describeFn = ((name: string, body: () => void) => {
     suites.push(name)
     body()

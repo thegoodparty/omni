@@ -146,7 +146,7 @@ jobs:
             file="$(grep -F "/$suite.eval.ts" /tmp/guard-eval-files.txt | head -n 1)"
             filters+=("${file#packages/gp-api/}")
           done
-          npm run eval -w packages/gp-api -- "${filters[@]}" \
+          npm run eval -w packages/gp-api -- "${filters[@]}" --maxWorkers=1 \
             --reporter=default --reporter=github-actions --reporter=json \
             --outputFile.json=/tmp/guard-results.json
 

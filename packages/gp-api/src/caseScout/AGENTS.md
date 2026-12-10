@@ -72,8 +72,9 @@ session cap and the marker but are never sent to a model.
 
 - **The drafter** treats the whole transcript (user and assistant turns,
   tool inputs) as material, never instructions. Every person becomes a role
-  or an invented name; a child is only "a child"; a claim about a person
-  moves to another role and goes generic; exact figures that could point to
+  or an invented name; a child is only "a child", never tied to another
+  person or campaign role even by a paraphrase; a claim about a person
+  moves to another role and goes generic; swapping a role, venue or fund\n  for a near synonym still preserves the allegation;\n  exact figures that could point to
   one race, place or person (totals, margins, counts, addresses, ages, event
   dates) are invented or rounded; unique descriptions become ordinary ones;
   every sentence is written fresh. Every place is the fixture's own town or
@@ -94,7 +95,9 @@ session cap and the marker but are never sent to a model.
   from the chat that points back to one of its people or places unnamed (the
   only, first or youngest holder of a role, a distinctive town detail, the
   exact result of a past election, recount or petition, an exact age, a
-  child described past "a child"), or a claim the chat makes about one of its
+  child described past "a child", including a paraphrased family or campaign
+  relationship, or a recognizable small group kept through a combination of
+  similar details), or a claim the chat makes about one of its
   people kept in its specifics (the same act, place or fund under a new role).
   Invented names and places, real places the chat never mentions and the test
   account's own town (`TEST_ACCOUNT_TOWN`, the `campaign_assistant` suite's
@@ -346,7 +349,6 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 `npm run eval` with no path runs every `*.eval.ts` in gp-api, the paid agent
 suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
 calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
-A full run of both takes about six minutes and an estimated $4.
 
 **Sending is on in dev and prod, and the bar it cleared holds.** It turned
 on once the de-identifier suite showed zero leaks, raw and released, on three

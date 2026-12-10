@@ -13,7 +13,7 @@
 
 ## Expected-result suites
 
-Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default. Each case supplies `id`, `input`, and `check`. Within a suite, cases run one at a time. Each starts three attempts in parallel and fails if any attempt fails. Use `await ctx.annotate(message, type)` inside `run` to add evidence labeled by attempt to the Vitest report.
+Put the suite in a `*.eval.ts` file. Export `defineExpectedResultEvalSuite(name, { run, cases })` as the default. Each case supplies `id`, `input`, and `check`. Up to five cases run concurrently in a suite. Each starts three attempts in parallel and fails if any attempt fails. Use `await ctx.annotate(message, type)` inside `run` to add evidence labeled by attempt to the Vitest report.
 
 ```ts
 import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
@@ -197,7 +197,8 @@ Only the `main` ruleset decides whether it blocks a merge.
    URL in `JUDGE_CANDIDATE_URL`. A suite that exercises a deployed agent can
    use that URL in its `run` adapter. In-process suites use the PR checkout.
    The guard does not compare against dev.
-3. **Run Vitest.** The suite definitions control skips. Each expected-result
+3. **Run Vitest.** The suite definitions control skips. The guard runs one
+   suite file at a time with up to five cases in flight. Each expected-result
    case still needs three passing attempts. A failing eval, missing preview,
    or preview that changes during the run fails the check. A run that reaches
    no suite or only intentionally skipped suites does not fail.
