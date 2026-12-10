@@ -9,13 +9,14 @@
 // receivedTotal and totalCost are stored alongside the receipt counters the
 // sweep needed so the page renders the same numbers the live read used to.
 //
-// The three console totals are NULLABLE on purpose. Rows written before the
-// console read from here could not know them, and a fabricated 0 would show
-// staff "$0.00" and "0 replies" on a send that really had both; NULL means
-// "unknown", and the page reads live instead. The sweep always writes all
-// three, so a row it has refreshed is never NULL. The columns also carry a
-// DB default of 0 so a task on the PREVIOUS release, which upserts without
-// them, cannot fail a not-null violation during a rollout.
+// The three console totals are NULLABLE and default to 0. The default is what
+// makes the migration safe to deploy: it runs as a new task boots while the
+// previous release's tasks keep serving, and that release's upsert omits these
+// columns, so without a default every insert would fail a not-null violation.
+// The sweep always writes real values, so a row it has refreshed is never the
+// default. What keeps an unknown figure off screen is not NULL here but the
+// console's `projectId` check below: a row written before this carries a NULL
+// project_id, is never served as the current job's, and the page reads live.
 //
 // Nothing scopes this row to a Peerly job on purpose beyond projectId below:
 // a replaced job's receipts belong to the job the row pointed at then, so the

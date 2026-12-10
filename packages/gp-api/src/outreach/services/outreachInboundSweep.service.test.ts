@@ -341,6 +341,9 @@ describe('outreachInboundSweep', () => {
         where: { outreachId: outreach.id },
       })
     expect(await findDelivery()).toMatchObject({
+      // The console serves these only when they belong to the row's CURRENT
+      // job, so which job they came from is part of the stored answer.
+      projectId: 'peerly-job-receipts-1',
       sentTotal: 3,
       receivedTotal: 1,
       delivered: 2,

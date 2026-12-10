@@ -22,8 +22,12 @@ ALTER TABLE "outreach_sms_delivery"
   ADD COLUMN "received_total" INTEGER DEFAULT 0,
   ADD COLUMN "total_cost" DOUBLE PRECISION DEFAULT 0;
 
--- Reconstruct the one total the old counters imply. received_total and
--- total_cost stay NULL: the old row never held replies or cost, and the
--- console must not read a made-up zero as a real figure.
+-- Reconstruct the one total the old counters imply. `ADD COLUMN ... DEFAULT 0`
+-- has already filled every existing row with 0 for all three, and that is fine
+-- for received_total and total_cost: the old row never held replies or cost, so
+-- any value here would be a guess, and what keeps it off screen is the console's
+-- own rule that only a row whose project_id matches the live job is served --
+-- and every existing row has a NULL project_id. This UPDATE only makes
+-- sent_total truthful for the rows that do have real receipt counters.
 UPDATE "outreach_sms_delivery"
 SET "sent_total" = "delivered" + "failed" + "unconfirmed";
