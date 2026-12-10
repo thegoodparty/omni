@@ -79,7 +79,7 @@ const StandoutActionsSection = ({
         {standoutActions.map((action, index) => (
           <div
             key={`${action.title}-${index}`}
-            className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 md:p-6"
+            className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 lg:p-6"
           >
             <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
               <SendIcon className="h-4 w-4" aria-hidden />

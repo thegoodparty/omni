@@ -74,7 +74,7 @@ const OpponentResearchProgress = ({
   return (
     <div className="mx-auto w-full max-w-[608px]">
       <header className="text-center">
-        <h2 className="text-lg font-semibold text-foreground sm:text-2xl">
+        <h2 className="text-lg font-semibold text-foreground lg:text-2xl">
           {ready
             ? 'Your opponent report is ready'
             : 'Researching your opponents'}
