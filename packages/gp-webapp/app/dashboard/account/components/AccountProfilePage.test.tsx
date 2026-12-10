@@ -81,6 +81,17 @@ describe('AccountProfilePage texting opt-out list card', () => {
     expect(screen.queryByText('Texting opt-out list')).not.toBeInTheDocument()
   })
 
+  it('is not offered before the organization is known', () => {
+    mockOrganization.mockReturnValue(undefined)
+    render(<AccountProfilePage user={user} campaign={campaign} isPro />)
+    expect(screen.queryByText('Texting opt-out list')).not.toBeInTheDocument()
+  })
+
+  it('is not offered without a campaign', () => {
+    render(<AccountProfilePage user={user} campaign={null} isPro />)
+    expect(screen.queryByText('Texting opt-out list')).not.toBeInTheDocument()
+  })
+
   it('is not offered to an elected official', () => {
     mockOrganization.mockReturnValue({ electedOfficeId: 'eo-1' })
     render(<AccountProfilePage user={user} campaign={campaign} isPro />)

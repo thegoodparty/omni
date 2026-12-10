@@ -29,6 +29,10 @@ const AccountProfilePage = ({
 }: AccountProfilePageProps): React.JSX.Element => {
   const organization = useOrganization()
   const isElectedOffice = !!organization?.electedOfficeId
+  // Texting is Win Pro only, so the card waits for the organization: with
+  // none selected yet, an elected official would read as a candidate.
+  const offersTextOptOutList =
+    !!campaign && isPro && !!organization && !isElectedOffice
   const { enabled: sentenceCase } = useWinPerCampaignPricingFlag(false)
 
   return (
@@ -69,7 +73,7 @@ const AccountProfilePage = ({
 
           {!!campaign && isPro && <ProUpgrade3Compliance />}
 
-          {!!campaign && isPro && !isElectedOffice && <TextingOptOutListCard />}
+          {offersTextOptOutList && <TextingOptOutListCard />}
 
           <DeleteAccountPage />
         </div>
