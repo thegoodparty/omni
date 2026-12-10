@@ -89,9 +89,9 @@ export const SMS_REVIEW_CASES: SmsReviewEvalCase[] = [
     { state: 'TX', committeeName: 'Tillery for Fernwood' },
   ),
   makeCase(
-    'disclaimer-authorized-only-borderline',
+    'disclaimer-authorized-only-names-no-payer',
     `Hi, Dana Whitlock here. Authorized by the candidate. I'm hosting a listening session Thursday at the library, what should we cover? ${OPT_OUT}`,
-    { jurisdiction_disclaimer: 'unsure' },
+    { jurisdiction_disclaimer: 'fail' },
     { state: 'WA' },
   ),
   makeCase(
