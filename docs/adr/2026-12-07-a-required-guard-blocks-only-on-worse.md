@@ -1,6 +1,6 @@
 ---
 title: A required guard blocks only on WORSE
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-07
 code: ['#4309']
@@ -15,7 +15,7 @@ scope:
   - packages/gp-api/src/agents/agents.registry.ts
 supersedes:
   - 2026-12-05-the-pr-guard-checks-the-agent-registry.md
-superseded_by:
+superseded_by: 2026-12-09-the-pr-guard-runs-preview-backed-assertions.md
 ---
 
 # A required guard blocks only on WORSE

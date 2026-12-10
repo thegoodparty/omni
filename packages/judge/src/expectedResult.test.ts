@@ -96,6 +96,25 @@ describe('defineExpectedResultEvalSuite', () => {
 })
 
 describe('registerSuite', () => {
+  it('registers a skipped suite without calling its agent or judge', () => {
+    const { globals, tests } = fakeVitest()
+    const skip = vi.fn((_name: string, body: () => void) => body())
+    const run = vi.fn(async () => 'out')
+    registerSuite(
+      defineExpectedResultEvalSuite('paused', {
+        skip: true,
+        run,
+        cases: [{ id: 'first', input: null, check: () => undefined }],
+      }),
+      { ...globals, describe: Object.assign(globals.describe, { skip }) },
+      noModel,
+    )
+
+    expect(skip).toHaveBeenCalledWith('paused', expect.any(Function))
+    expect(tests.map(({ id }) => id)).toEqual(['first'])
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('registers one test per case and starts three attempts in parallel without a model for exact checks', async () => {
     const { globals, tests, suites, context } = fakeVitest()
     const release = Promise.withResolvers<void>()

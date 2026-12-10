@@ -4,9 +4,9 @@ The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
 hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. A prod batch's PR merges
-itself once every case it adds is stable and the review bot approves; a dev
-batch's PR is a draft that never merges (§ How a case PR merges). Design:
+into the code-form chat suites and opens the PR. Prod batches still open case PRs, but auto-merge awaits a stability verdict.
+The case stability workflow is paused while pairwise suites are skipped. Dev
+batches still open drafts (§ How a case PR merges). Design:
 the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
@@ -238,6 +238,10 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
   retries and finally dead-letters, which pages. A retry reposts the note.
 
 ## How a case PR merges
+
+Pairwise case stability is paused. A production proposal cannot clear the
+stability gate for auto-merge. Do not enable that workflow until pairwise
+suites resume.
 
 - Delegate opens a prod batch's PR ready for review, and a dev batch's as a
   draft with `[dev]` in the title that never merges. The stability check skips

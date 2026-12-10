@@ -42,4 +42,3 @@ jobs:
         run: |
           set -euo pipefail
           bash .github/scripts/judge-path-floor.self-test.sh
-          bash .github/scripts/judge-cases-only.self-test.sh

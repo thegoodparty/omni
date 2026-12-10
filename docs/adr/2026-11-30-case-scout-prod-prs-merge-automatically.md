@@ -1,6 +1,6 @@
 ---
 title: The case scout's prod PRs merge automatically once every new case is stable and the review bot approves; dev PRs stay drafts
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-11-30
 code: ['#4118']
@@ -11,7 +11,7 @@ scope:
   - packages/gp-api/deploy/index.ts
   - packages/gp-api/deploy/gp-api-secret-keys.ts
 supersedes: [2026-11-25-case-scout-sends-to-delegate-in-prod.md]
-superseded_by:
+superseded_by: 2026-12-09-the-pr-guard-runs-preview-backed-assertions.md
 ---
 
 # The case scout's prod PRs merge automatically once every new case is stable and the review bot approves; dev PRs stay drafts

@@ -44,9 +44,8 @@ import {
 //                                               dropped suite named with why
 //   More than MAX_PICKER_ADDITIONS          -> the first ones run, the rest
 //                                               are named as not run
-//   No path match, and the picker failed    -> passes with no sweep,
-//                                               "Couldn't check shared code.
-//                                               Comment /judge-eval for a run."
+//   No path match, and the picker failed    -> no sweep, with a note that
+//                                               shared code could not be checked
 //   A file did not fit the diff budget      -> files not shown add nothing,
 //                                               and are named
 //
@@ -110,8 +109,7 @@ export interface RunPickerResult {
 const PICKER_UNAVAILABLE_NOTE =
   'Picker unavailable, ran path-matched agents only'
 
-const NO_SWEEP_NOTE =
-  "Couldn't check shared code. Comment `/judge-eval` for a run."
+const NO_SWEEP_NOTE = "Couldn't check shared code."
 
 const NOT_ASKED_NOTE =
   'No changed file can reach a suite beyond the floor, so the picker was not asked.'
@@ -179,7 +177,7 @@ const overCapNote = (overCap: readonly Addition[]): string =>
     ? ''
     : ` Not run, over the cap of ${MAX_PICKER_ADDITIONS} additions: ${overCap
         .map((a) => `\`${a.suite}\``)
-        .join(', ')}. Comment \`/judge-eval <suite>\` to run one.`
+        .join(', ')}.`
 
 const droppedNote = (dropped: readonly DroppedAddition[]): string =>
   dropped.length === 0
