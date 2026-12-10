@@ -13,6 +13,7 @@ import {
   P2P_ERROR_MESSAGES,
   P2P_JOB_DEFAULTS,
   P2P_JOB_READ_TIMEOUT_MS,
+  P2P_REPLY_SCHEDULE_ID,
   P2P_REPLY_WINDOW_DAYS,
 } from '../constants/p2pJob.constants'
 import { PeerlyBaseConfig } from '../config/peerlyBaseConfig'
@@ -473,6 +474,45 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         schedule_id: scheduleId,
         start_date: date,
         end_date: replyWindowEndDate(date),
+      })
+    } catch (error) {
+      await this.peerlyErrorHandling.handleApiError({
+        error,
+        logger: this.logger,
+        context: {
+          customMessage: P2P_ERROR_MESSAGES.JOB_UPDATE_FAILED,
+        },
+      })
+    }
+  }
+
+  // After the send, moves the job off its send-window schedule (which closes
+  // at the 9pm cutoff every day) onto an all-hours one, so the candidate can
+  // answer replies at any hour for the rest of the reply window. Only after
+  // the send: canvassers and CAS read the send-window schedule as the hours
+  // to send in. Echoes status and templates like updateJobSchedule, since
+  // the PUT replaces them.
+  async openReplySchedule(job: PeerlyJob): Promise<void> {
+    try {
+      await this.peerlyHttpService.put(`/1to1/jobs/${job.id}`, {
+        account_id: this.accountNumber,
+        status: job.status,
+        can_use_mms: job.can_use_mms,
+        templates: job.templates.map((template) => ({
+          is_default: template.is_default,
+          title: template.title,
+          text: template.text,
+          ...(template.media && {
+            media: {
+              media_type: template.media.media_type,
+              media_id: template.media.media_id,
+              title: template.media.title,
+            },
+          }),
+        })),
+        schedule_id: P2P_REPLY_SCHEDULE_ID,
+        start_date: job.start_date,
+        end_date: replyWindowEndDate(job.start_date),
       })
     } catch (error) {
       await this.peerlyErrorHandling.handleApiError({

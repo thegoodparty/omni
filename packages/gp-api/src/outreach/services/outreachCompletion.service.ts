@@ -208,6 +208,15 @@ export class OutreachCompletionService extends createPrismaBase(
       return
     }
 
+    // Before the status write, so a failed switch is retried next sweep
+    // rather than lost behind a row that is already completed.
+    if (
+      nextStatus === OutreachStatus.completed &&
+      outreach.outreachType === OutreachType.p2p
+    ) {
+      await this.peerlyP2pJobService.openReplySchedule(job)
+    }
+
     // CAS on the status the decision was based on: cancel can claim the
     // row (pending → canceled) between this sweep's fetch and its write,
     // and an unguarded update would resurrect a canceled row — whose
