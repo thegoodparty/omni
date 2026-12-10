@@ -32,10 +32,8 @@ export const PROPOSAL_OUTREACH_TYPE: Record<ProposalChannel, OutreachType> = {
   doorKnocking: 'nativeDoorKnocking',
 }
 
-// A text is reviewed before anything is paid or sent, and "Start" read to
-// officials as agreeing to send it unseen.
 export const SERVE_PROPOSAL_CTA: Record<ProposalChannel, string> = {
-  text: 'Review the text',
+  text: 'Start the text',
   phoneBanking: 'Start the calls',
   social: 'Start the post',
   doorKnocking: 'Start the walk',

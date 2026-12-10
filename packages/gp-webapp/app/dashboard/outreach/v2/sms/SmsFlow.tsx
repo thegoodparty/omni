@@ -902,6 +902,9 @@ export const SmsFlow = ({
   // a name off a date picked in an earlier session.
   const lastAutoName = useRef('')
   const lastDatePart = useRef('')
+  // The auto-name effect runs in the same commit as the open reset, on the
+  // name from before it, and would write the default over a saved name.
+  const nameSeededRef = useRef(false)
   const [nameEdited, setNameEdited] = useState(false)
   const [date, setDate] = useState<Date | undefined>(undefined)
   const [timeSlot, setTimeSlot] = useState('10')
@@ -1344,8 +1347,10 @@ export const SmsFlow = ({
     setPhoneList(null)
     setPhoneListBuildFailed(false)
     const copiedName = duplicateOf ? duplicateName(duplicateOf.name) : null
-    setName(resumeDraft?.name ?? copiedName ?? '')
-    setNameEdited(Boolean(resumeDraft?.name ?? copiedName))
+    const seededName = resumeDraft?.name ?? copiedName ?? ''
+    setName(seededName)
+    setNameEdited(Boolean(seededName))
+    nameSeededRef.current = Boolean(seededName)
     lastAutoName.current = ''
     lastDatePart.current = ''
     // A paid draft reopens on the day and time it was planned for.
@@ -1725,6 +1730,11 @@ export const SmsFlow = ({
     const datePart = date
       ? `, ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
       : ''
+    if (nameSeededRef.current) {
+      nameSeededRef.current = false
+      lastDatePart.current = datePart
+      return
+    }
     const previousDatePart = lastDatePart.current
     lastDatePart.current = datePart
     if (nameEdited) {

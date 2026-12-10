@@ -3636,6 +3636,24 @@ describe('SmsFlow', () => {
       expect(image).toBe(savedImage)
     })
 
+    it('reopens a draft on its saved name', async () => {
+      gateRef.set(CLEARED_GATE)
+      render(
+        <SmsFlow
+          source="campaign_manager"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          initialScript="The assistant's original words."
+          resumeDraft={draftDetail({ name: 'My saved name' })}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+
+      expect(screen.getByLabelText('Name')).toHaveValue('My saved name')
+    })
+
     it("keeps a card's saved words over the card's own when it reopens", async () => {
       gateRef.set(CLEARED_GATE)
       vi.mocked(updateOutreachDraft).mockClear()
