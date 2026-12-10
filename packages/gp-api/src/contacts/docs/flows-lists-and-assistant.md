@@ -67,6 +67,16 @@ which was ambiguous whenever two people shared a captured phone. The skipped
 count is persisted on `PeerlyPhoneList.excludedDuplicatePhoneCount`, alongside
 `excludedOptedOutCount`, for the same ENG-10808 UI to surface.
 
+**The audience count matches the build.** `POST /v1/p2p/phone-list/count`
+(`P2pPhoneListUploadService.countPhoneList`, body `{ voterFileFilterId }`) is
+the number the text flow's audience step and review show. It does not resolve
+the list: it is one warehouse count over the same filter, `hasCellPhone`
+forced, the same opt-out scrub excluded, counting distinct cell numbers of
+people with a state, city and zip (`distinctGeoTargetableCellPhone` on
+`buildCountSql`, mirroring `hasGeoTargetableAddress` and the dedupe above).
+Change one side and change the other.
+`docs/adr/2026-12-10-text-audience-count-is-a-distinct-phone-count.md`.
+
 **The audience cap is checked BEFORE the resolution, not during it.**
 `resolveFilterAudience` asks for the matched count on page 1 only (`skipCount:
 page > 1`) and refuses a filter whose count already exceeds `maxRecipients`.

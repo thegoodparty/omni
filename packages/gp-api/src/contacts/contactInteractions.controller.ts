@@ -1,12 +1,18 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   Post,
+  Query,
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
 import {
+  type ListTextOptOutsParams,
+  ListTextOptOutsQuerySchema,
+  type ListTextOptOutsResponse,
+  ListTextOptOutsResponseSchema,
   type LogContactInteractionInput,
   LogContactInteractionInputSchema,
   type LogContactInteractionResponse,
@@ -30,6 +36,7 @@ import {
 } from '../generated/prisma'
 import { LogContactInteractionParamsDTO } from './schemas/logInteraction.schema'
 import { ContactsService } from './services/contacts.service'
+import { TextOptOutListService } from './services/textOptOutList.service'
 
 const toDoorKnockApi = (
   row: ContactInteractionDoorKnock,
@@ -85,7 +92,19 @@ export class ContactInteractionsController {
     private readonly doorKnockService: ContactInteractionDoorKnockService,
     private readonly textService: ContactInteractionTextService,
     private readonly robocallService: ContactInteractionRobocallService,
+    private readonly textOptOutList: TextOptOutListService,
   ) {}
+
+  @Get('opt-outs')
+  @ResponseSchema(ListTextOptOutsResponseSchema)
+  async listTextOptOuts(
+    @Query(new ZodValidationPipe(ListTextOptOutsQuerySchema))
+    query: ListTextOptOutsParams,
+    @ReqOrganization() organization: Organization,
+  ): Promise<ListTextOptOutsResponse> {
+    await this.contactsService.assertProAccess(organization)
+    return this.textOptOutList.list(organization, query)
+  }
 
   @Post(':personId/interactions')
   @ResponseSchema(LogContactInteractionResponseSchema)

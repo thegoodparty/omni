@@ -2014,6 +2014,7 @@ export class ContactsService {
       skipCount?: boolean
       afterId?: string
       distinctLandline?: boolean
+      distinctGeoTargetableCellPhone?: boolean
     },
     organization: Organization,
     excludePersonIds?: Set<string>,
@@ -2061,6 +2062,8 @@ export class ContactsService {
           groupByHousehold: false,
           skipCount: pagination.skipCount ?? false,
           distinctLandline: pagination.distinctLandline ?? false,
+          distinctGeoTargetableCellPhone:
+            pagination.distinctGeoTargetableCellPhone ?? false,
           afterId: pagination.afterId,
         }),
         districtParams.dataset,

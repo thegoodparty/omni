@@ -109,6 +109,20 @@ const normalizedLandline = (): string => {
   )
 }
 
+// The cell numbers a text's phone list loads: one per distinct number, and
+// only for a person with the state, city and zip Peerly geo-targets on
+// (P2pPhoneListUploadService's hasGeoTargetableAddress), which the build
+// checks before it dedupes.
+const geoTargetableCellPhone = (): string => {
+  const present = (column: string) => `nullif(${col(column)}, '') IS NOT NULL`
+  return (
+    `CASE WHEN ${present('Residence_Addresses_State')}` +
+    ` AND ${present('Residence_Addresses_City')}` +
+    ` AND ${present('Residence_Addresses_Zip')}` +
+    ` THEN nullif(${col('VoterTelephones_CellPhoneFormatted')}, '') END`
+  )
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // The one value-shaped exception to binding: an id set can carry up to
@@ -1099,6 +1113,7 @@ export const buildCountSql = (
     groupByHousehold?: boolean
     countNewContacts?: boolean
     distinctLandline?: boolean
+    distinctGeoTargetableCellPhone?: boolean
   },
 ): DbxStatement => {
   const bag = createBag()
@@ -1106,13 +1121,16 @@ export const buildCountSql = (
   // matching the deduped page below.
   const countExpr = args.distinctLandline
     ? `COUNT(DISTINCT ${normalizedLandline()})`
-    : args.groupByHousehold
-      ? `COUNT(DISTINCT ${householdKey()})`
-      : 'COUNT(*)'
+    : args.distinctGeoTargetableCellPhone
+      ? `COUNT(DISTINCT ${geoTargetableCellPhone()})`
+      : args.groupByHousehold
+        ? `COUNT(DISTINCT ${householdKey()})`
+        : 'COUNT(*)'
   const newCount =
     args.countNewContacts === true &&
     !args.groupByHousehold &&
     !args.distinctLandline &&
+    !args.distinctGeoTargetableCellPhone &&
     args.district.dataset.overlayOrgSlug !== undefined
       ? `, COUNT_IF(${newContactSql()}) AS new_count`
       : ''

@@ -607,6 +607,37 @@ export class P2pPhoneListUploadService {
   // each caller decides how to surface "not found": a synchronous 400 before
   // any row exists on the sync path, a `failed` build after the row exists
   // on the async path.
+  // The text's audience as buildPhoneList would load it, counted in the
+  // warehouse rather than resolved: cell forced on, the opt-out scrub
+  // excluded, and one per geo-targetable cell number. Peerly's own
+  // suppression can still trim the uploaded list below this.
+  async countPhoneList(
+    campaign: Campaign,
+    voterFileFilterId: number,
+  ): Promise<number> {
+    const resolvedFilterInput = await this.resolveFilterInput(
+      { voterFileFilterId },
+      campaign.organizationSlug,
+    )
+    if (resolvedFilterInput === null) {
+      throw new BadRequestException('Voter file filter not found')
+    }
+    const organization = await this.organizationsService.findFirst({
+      where: { slug: campaign.organizationSlug },
+    })
+    if (!organization) {
+      throw new BadRequestException('Organization not found for campaign')
+    }
+    const excludePersonIds = await this.resolveOptOutScrub(organization.slug)
+    const { pagination } = await this.contactsService.findContactsForFilter(
+      { ...resolvedFilterInput, hasCellPhone: true },
+      { resultsPerPage: 1, page: 1, distinctGeoTargetableCellPhone: true },
+      organization,
+      excludePersonIds,
+    )
+    return pagination.totalResults
+  }
+
   private async resolveFilterInput(
     filterInput: P2pPhoneListFilterInput,
     organizationSlug: string,

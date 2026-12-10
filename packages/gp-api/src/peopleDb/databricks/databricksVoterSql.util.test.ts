@@ -1169,6 +1169,29 @@ describe('distinct landline count', () => {
   })
 })
 
+describe('distinct geo-targetable cell phone count', () => {
+  const scope = { district: CONGRESSIONAL, filters: noFilters() }
+
+  it('counts distinct cells of people with a state, city and zip', () => {
+    const { sql } = buildCountSql({
+      ...scope,
+      distinctGeoTargetableCellPhone: true,
+    })
+
+    expect(sql).toContain('COUNT(DISTINCT CASE WHEN nullif(')
+    for (const column of [
+      'Residence_Addresses_State',
+      'Residence_Addresses_City',
+      'Residence_Addresses_Zip',
+    ]) {
+      expect(sql).toContain(`nullif(v.\`${column}\`, '') IS NOT NULL`)
+    }
+    expect(sql).toContain(
+      "THEN nullif(v.`VoterTelephones_CellPhoneFormatted`, '') END",
+    )
+  })
+})
+
 describe('household grouping', () => {
   const scope = { district: CONGRESSIONAL, filters: noFilters() }
 
