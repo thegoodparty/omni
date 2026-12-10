@@ -664,7 +664,7 @@ const RaceOpponentList = ({
           <Button
             onClick={collect}
             disabled={collecting || isBusy}
-            icon={<RefreshIcon className="size-4" aria-hidden />}
+            icon={<RefreshIcon aria-hidden />}
           >
             Try again
           </Button>
