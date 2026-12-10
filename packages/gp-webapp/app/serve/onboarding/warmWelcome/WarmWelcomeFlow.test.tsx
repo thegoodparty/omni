@@ -1170,15 +1170,26 @@ describe('the warm welcome', () => {
     )
     const shown = (): string | null | undefined =>
       pill.querySelector('.n.on')?.textContent
+    const head = pill.closest('.imsg')?.querySelector('.ihead')
     const contact = (): string | null | undefined =>
-      pill.closest('.imsg')?.querySelector('.ihead span:last-child')
-        ?.textContent
+      head?.querySelector('.who')?.textContent
+    const letter = (): string | null | undefined =>
+      head?.querySelector('.av .on')?.textContent
     expect(pill).not.toHaveClass('still')
     expect(shown()).toBe('David')
     expect(contact()).toBe('David')
+    expect(letter()).toBe('D')
 
+    // One slot machine move: the next name comes down as the last one
+    // drops away, in the pill and in the contact's circle alike.
     await waitFor(() => expect(shown()).toBe('Maria'), { timeout: 4000 })
+    expect(pill.querySelector('.n.out')).toHaveTextContent('David')
+    expect(letter()).toBe('M')
+    expect(head?.querySelector('.av .out')).toHaveTextContent('D')
     await waitFor(() => expect(contact()).toBe('Maria'), { timeout: 1000 })
+    await waitFor(() => expect(pill.querySelector('.n.out')).toBeNull(), {
+      timeout: 1500,
+    })
 
     await user.click(pill)
     expect(pill).toHaveAttribute('aria-expanded', 'true')

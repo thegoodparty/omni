@@ -1823,17 +1823,37 @@
     background 0.3s,
     border-color 0.35s;
 }
-.ww .fn .n,
-.ww .fn .gen {
+/* One move of a slot machine: the name on show fades as it drops out of the
+   bottom while the next fades in from the top. A name waits above, unseen
+   (no transition back up); .on brings it down to rest; .out carries it on
+   down and away. */
+.ww .roll {
+  display: grid;
+  clip-path: inset(0);
+}
+.ww .roll > span {
   grid-area: 1 / 1;
 }
-.ww .fn .n {
+.ww .roll > .n,
+.ww .av.roll > span {
   opacity: 0;
-  transition: opacity 0.2s;
+  transform: translateY(-85%);
 }
-.ww .fn .n.on {
+.ww .roll > .n.on,
+.ww .av.roll > span.on {
   opacity: 1;
-  transition: opacity 0.28s 0.2s;
+  transform: none;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.4s ease 0.08s;
+}
+.ww .roll > .n.out,
+.ww .av.roll > span.out {
+  opacity: 0;
+  transform: translateY(85%);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s ease;
 }
 .ww .fn .gen {
   display: none;
@@ -1906,20 +1926,28 @@
   opacity: 1;
   transform: none;
 }
-.ww .ihead .av,
-.ww .ihead span {
+/* The gray circle stays; its letter makes the same move as the pill's name,
+   and the name under it fades. */
+.ww .ihead .av.roll {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.ww .ihead .av.roll > span {
+  font-size: inherit;
+  color: inherit;
+}
+.ww .ihead .who {
   transition: opacity 0.2s;
 }
-.ww .ihead.swap .av,
-.ww .ihead.swap span {
+.ww .ihead.swap .who {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ww .fn .n,
+  .ww .roll > span,
   .ww .fntip,
-  .ww .ihead .av,
-  .ww .ihead span {
-    transition: none;
+  .ww .ihead .who {
+    transition: none !important;
   }
 }
 .ww .bubble::after {

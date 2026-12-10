@@ -124,7 +124,11 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   names (`SAMPLE_FIRST_NAMES`) change in place every 2.2 seconds, stacked
   in one grid cell so the pill is as wide as the widest and the sentence
   never moves, and the contact at the top of the Messages card changes with
-  them. A tap opens "Each resident sees their own first name." and holds the
+  them. Each change is one move of a slot machine (Olly Farshi, Dec 10:
+  "just like one move of a slot machine"): the name on show fades as it
+  drops while the next fades in from above, clipped to the pill (`.roll`).
+  The contact's gray circle stays and its letter makes the same move; the
+  name under it fades out and in. A tap opens "Each resident sees their own first name." and holds the
   name; a tap elsewhere or Escape closes it. The tap never starts editing,
   and while editing the greeting dims by color, not opacity, so the
   explanation inside it stays full strength. Reduced motion shows "First
