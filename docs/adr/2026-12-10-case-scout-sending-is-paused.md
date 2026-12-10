@@ -3,7 +3,7 @@ title: The case scout holds each night's handoff in the bucket and sends nothing
 status: active
 decided_by: [dealvz]
 date: 2026-12-10
-code: ['#PR']
+code: ['#4447']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/deploy/index.ts
