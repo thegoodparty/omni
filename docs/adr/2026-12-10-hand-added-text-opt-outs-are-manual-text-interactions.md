@@ -3,7 +3,7 @@ title: Hand-added text opt-outs are manual opted-out text interactions
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-10
-code: ['#PR']
+code: ['#4454']
 scope:
   - packages/gp-api/src/contacts/contactInteractions.controller.ts
   - packages/gp-api/src/contacts/services/textOptOutList.service.ts
