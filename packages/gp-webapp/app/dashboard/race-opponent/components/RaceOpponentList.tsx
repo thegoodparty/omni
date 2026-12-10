@@ -696,7 +696,7 @@ const RaceOpponentList = ({
                   disabled={!hasExportableBrief || exporting}
                   aria-label="Export brief"
                 >
-                  <DownloadIcon aria-hidden />
+                  <DownloadIcon className="size-4" aria-hidden />
                 </IconButton>
               </TooltipTrigger>
               <TooltipContent>Export brief</TooltipContent>
