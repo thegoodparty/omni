@@ -3,7 +3,7 @@ title: The PR guard runs preview-backed assertions
 status: active
 decided_by: [swain]
 date: 2026-12-09
-code: []
+code: ['#4417']
 scope:
   - .github/workflows/judge-guard.yml
   - .github/workflows/judge-case-stability.yml
