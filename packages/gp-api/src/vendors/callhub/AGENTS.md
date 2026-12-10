@@ -106,6 +106,15 @@ HTTP routes of its own.
   force-failed by the sweep's deadlock backstop (it VOIDs the hold) so it can't
   block the serial queue — that lives in `outreachRobocallSend.service.ts` too.
 
+- **The rental retries only refusals, never a POST that may have executed.**
+  `rentNumber` retries once without the prefix when CallHub has no inventory
+  for the area code, then once more after a 500 ms backoff when the rejection
+  is recoverable (`isRecoverableCallhubError`: a 4xx CallHub refused before
+  processing, including the nested generic "please try again" 400 at
+  `data.data.error`). A 5xx or network failure is never retried there: the
+  rental may have gone through, and a retry could rent and bill a second
+  number.
+
 ## Config
 
 `CALLHUB_API_KEY` (required in live mode, asserted lazily; mock mode uses a constant mock key), `CALLHUB_API_BASE_URL`

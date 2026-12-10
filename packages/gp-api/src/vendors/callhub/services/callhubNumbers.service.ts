@@ -1,18 +1,27 @@
 import { Injectable } from '@nestjs/common'
 import { isAxiosError } from 'axios'
 import { PinoLogger } from 'nestjs-pino'
+import { sleep } from '@/shared/util/sleep.util'
 import {
   CALLHUB_VB_CAMPAIGN_TYPE,
   CallhubRentedNumber,
   CallhubRentedNumberSchema,
   RentedNumbersPageSchema,
 } from '../schemas/callhubNumber.schema'
-import { CallhubErrorHandlingService } from './callhubErrorHandling.service'
+import {
+  CallhubErrorHandlingService,
+  isRecoverableCallhubError,
+} from './callhubErrorHandling.service'
 import { CallhubHttpService } from './callhubHttp.service'
 
 const RENT_PATH = '/v1/numbers/rent/'
 const RENTED_LIST_PATH = '/v1/numbers/rented_calling_numbers/'
 const RENTED_LIST_PAGE_SIZE = 1000
+
+// A rental is a recurring charge, so the one retry is only for a request
+// CallHub refused before processing it (isRecoverableCallhubError). 500 ms
+// absorbs a vendor blip without holding the request long.
+const RENT_RETRY_BACKOFF_MS = 500
 
 // CallHub returns HTTP 400 { data: { error: "We are currently unable to offer
 // your requested numbers" } } when it has no number for the requested area-code
@@ -53,12 +62,7 @@ export class CallhubNumbersService {
 
   async rentNumber(params: RentNumberParams): Promise<CallhubRentedNumber> {
     try {
-      const data = await this.http.post(RENT_PATH, {
-        country_iso: params.countryIso,
-        phone_number_prefix: params.areaCodePrefix,
-        campaign_type: CALLHUB_VB_CAMPAIGN_TYPE,
-      })
-      return CallhubRentedNumberSchema.parse(data)
+      return await this.rentWithOneRetry(params)
     } catch (error) {
       // No inventory for the requested area code: retry once without the prefix
       // for a national number. The recursion terminates because the retry has
@@ -76,6 +80,37 @@ export class CallhubNumbersService {
         customMessage: 'CallHub number rental failed',
       })
     }
+  }
+
+  // CallHub's generic "please try again" 400 refused the rental before it
+  // rented anything, so one retry turns a vendor blip into the callback number
+  // the candidate needs instead of a 502 (ENG-11880, 2026-12-10). 5xx and
+  // network failures are not retried here: the rental may have executed.
+  private async rentWithOneRetry(
+    params: RentNumberParams,
+  ): Promise<CallhubRentedNumber> {
+    try {
+      return await this.postRent(params)
+    } catch (error) {
+      if (!isRecoverableCallhubError(error)) throw error
+      this.logger.warn(
+        { areaCodePrefix: params.areaCodePrefix },
+        'CallHub rejected the number rental with a retryable error; retrying once',
+      )
+      await sleep(RENT_RETRY_BACKOFF_MS)
+      return this.postRent(params)
+    }
+  }
+
+  private async postRent(
+    params: RentNumberParams,
+  ): Promise<CallhubRentedNumber> {
+    const data = await this.http.post(RENT_PATH, {
+      country_iso: params.countryIso,
+      phone_number_prefix: params.areaCodePrefix,
+      campaign_type: CALLHUB_VB_CAMPAIGN_TYPE,
+    })
+    return CallhubRentedNumberSchema.parse(data)
   }
 
   async listRentedNumbers(): Promise<CallhubRentedNumber[]> {

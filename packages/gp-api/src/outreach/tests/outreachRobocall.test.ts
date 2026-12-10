@@ -1,8 +1,10 @@
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
+import { AxiosError, AxiosHeaders, AxiosResponse } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { LlmService } from '@/llm/services/llm.service'
 import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
+import { CallhubHttpService } from '@/vendors/callhub/services/callhubHttp.service'
 import { CallhubNumbersService } from '@/vendors/callhub/services/callhubNumbers.service'
 import { RobocallComplianceService } from '@/outreach/services/robocallCompliance.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -74,6 +76,24 @@ const postDraft = (body: object) =>
 
 const postNumber = () =>
   service.client.post('/v1/outreach/robocall/number', {}, orgHeaders())
+
+const callhubAxiosError = (status: number, data: unknown): AxiosError => {
+  const config = { url: '/x', headers: new AxiosHeaders() }
+  const response = {
+    data,
+    status,
+    statusText: 'err',
+    headers: {},
+    config: config as AxiosResponse['config'],
+  } as AxiosResponse
+  return new AxiosError(
+    'failed',
+    'ERR',
+    config as AxiosError['config'],
+    {},
+    response,
+  )
+}
 
 const postCompliance = (body: object) =>
   service.client.post('/v1/outreach/robocall/compliance', body, orgHeaders())
@@ -565,6 +585,35 @@ describe('POST /v1/outreach/robocall/number', () => {
     const res = await postNumber()
 
     expect(res.status).toBe(HttpStatus.BAD_GATEWAY)
+  })
+
+  // 2026-12-10, ENG-11880: CallHub answered the first rental with its generic
+  // "please try again" 400. The vendor service retries once, so the candidate
+  // still gets a callback number instead of a 502 on the compose step.
+  it('returns the number when CallHub recovers on the retried rental', async () => {
+    getAreaCodeFromZip.mockResolvedValue(['512'])
+    // Run the real CallhubNumbersService so its retry and the shared
+    // classification both execute; only the HTTP call is stubbed.
+    vi.mocked(service.app.get(CallhubNumbersService).rentNumber).mockRestore()
+    vi.spyOn(service.app.get(CallhubHttpService), 'post')
+      .mockRejectedValueOnce(
+        callhubAxiosError(400, {
+          data: {
+            error:
+              'Something went wrong, please try again. If problem persists, please contact support',
+          },
+        }),
+      )
+      .mockResolvedValueOnce({
+        phone_number: '+15125550143',
+        region: 'TX',
+        is_active: true,
+      })
+
+    const res = await postNumber()
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data).toEqual({ phoneNumber: '+15125550143', region: 'TX' })
   })
 })
 

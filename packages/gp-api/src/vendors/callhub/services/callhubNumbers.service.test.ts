@@ -152,6 +152,66 @@ describe('CallhubNumbersService', () => {
       expect(http.post).toHaveBeenCalledTimes(1)
     })
 
+    // 2026-12-10, ENG-11880: CallHub answered the rental with its generic
+    // "please try again" 400 (nested at data.data.error). It refused before
+    // processing, so one retry is safe and returns the number the candidate
+    // needs instead of a 502.
+    it('retries once when CallHub rejects the rental as retryable', async () => {
+      http.post
+        .mockRejectedValueOnce(
+          createAxiosError(
+            {
+              data: {
+                error:
+                  'Something went wrong, please try again. If problem persists, please contact support',
+              },
+            },
+            400,
+          ),
+        )
+        .mockResolvedValueOnce({
+          phone_number: '+15125550143',
+          region: 'TX',
+          is_active: true,
+        })
+
+      const result = await service.rentNumber({
+        countryIso: 'US',
+        areaCodePrefix: '512',
+      })
+
+      expect(http.post).toHaveBeenCalledTimes(2)
+      expect(http.post).toHaveBeenNthCalledWith(2, '/v1/numbers/rent/', {
+        country_iso: 'US',
+        phone_number_prefix: '512',
+        campaign_type: 'VOICE_BROADCAST',
+      })
+      expect(result.phone_number).toBe('+15125550143')
+    })
+
+    it('surfaces a 502 when the retryable rejection repeats, retrying only once', async () => {
+      http.post.mockRejectedValue(
+        createAxiosError(
+          { data: { error: 'Something went wrong, please try again.' } },
+          400,
+        ),
+      )
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not retry a 5xx on the rental POST, which may have rented a number', async () => {
+      http.post.mockRejectedValue(createAxiosError({ detail: 'boom' }, 500))
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
     it('surfaces a national (no-prefix) rental failure without retrying', async () => {
       http.post.mockRejectedValue(
         createAxiosError(
