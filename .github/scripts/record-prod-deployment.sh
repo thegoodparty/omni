@@ -17,7 +17,9 @@
 #      that commit as live.
 #   2. Create the record only when the lookup says there is none, retrying with
 #      backoff. A reply that cannot be read means "unknown, look again", never a
-#      fatal error.
+#      fatal error: after the retries the record is looked up once more before
+#      the step judges it, so an unreadable create reply whose deployment does
+#      exist is found rather than reported missing.
 #   3. Send the success status only when the record carries none, retrying the
 #      same way. An existing success status means done.
 #   4. Verify by reading the statuses back, and fail only on a positive finding:
@@ -137,6 +139,20 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   fi
   pause "$attempt"
 done
+
+if [ -z "$dep_id" ]; then
+  # The loop can end on a create whose reply was unreadable, so look once more
+  # before judging: a record the read-back finds proves the create worked, and
+  # only a readable list with no record is a positive finding.
+  if id=$(find_deployment); then
+    if [ -n "$id" ]; then
+      dep_id=$id
+      echo "Read back the production deployment $dep_id for $SHA created by the last attempt"
+    fi
+  else
+    unreadable=1
+  fi
+fi
 
 if [ -z "$dep_id" ]; then
   if [ "$missing" -eq 1 ] && [ "$unreadable" -eq 0 ]; then

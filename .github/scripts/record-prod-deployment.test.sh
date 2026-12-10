@@ -106,7 +106,7 @@ reply 2 0 ''
 reply 3 0 ''
 run
 check 'a persistent empty reply passes' "$code" 0
-check 'a persistent empty reply is retried three times' "$calls" 3
+check 'a persistent empty reply is retried, then read once more to judge' "$calls" 4
 check_out 'a persistent empty reply warns' 1 '::warning::Could not confirm'
 
 # 3. The list reads and still has no record after the retries: a positive
@@ -118,8 +118,10 @@ reply 3 0 '[]'
 reply 4 1 '{"message":"Server Error"}'
 reply 5 0 '[]'
 reply 6 1 '{"message":"Server Error"}'
+reply 7 0 '[]'
 run
 check 'a record confirmed missing after the retries fails' "$code" 1
+check 'the missing record is judged on a readable final read' "$calls" 7
 check_out 'the failure names the missing record' 1 '::error::No production deployment exists'
 
 # 4. Re-run with the record already successful: no second deployment and no
@@ -178,6 +180,25 @@ check 'a rollback marks the new deployment successful' "$code:$creates" '0:1'
 check_out 'the new deployment is the one verified' 1 'Verified: production deployment 8448105999'
 check 'the created record carries this run id' \
   "$(jq -r '.description' "$dir/create-input.json" 2>/dev/null)" "$description"
+
+# 8. A create whose reply cannot be read but which really created the record:
+#    the final read-back finds it, so the step passes instead of reporting a
+#    release that shipped as unrecorded. The record is marked successful.
+new_case create-reply-unreadable
+reply 1 0 '[]'
+reply 2 1 '{"message":"Server Error"}'
+reply 3 0 '[]'
+reply 4 0 'not json'
+reply 5 0 '[]'
+reply 6 1 ''
+reply 7 0 '[{"id":8448107000,"description":"Automated promotion (run 987654321)"}]'
+reply 8 0 '[{"state":"success"}]'
+run
+check 'an unreadable create reply is read back before judging' "$code" 0
+check 'the read-back happens after the retries' "$calls" 8
+check 'the read-back finds the record the failed reply created' "$code:$creates" '0:3'
+check_out 'the read-back names the record it found' 1 'Read back the production deployment 8448107000'
+check_out 'the found record is verified successful' 1 'Verified: production deployment 8448107000'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"

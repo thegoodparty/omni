@@ -289,7 +289,8 @@ The stages:
    deployment, while a later promotion of the same SHA (a rollback) still writes
    a fresh one: keying on the SHA alone would leave the commit prod rolled back
    from as the newest record, and the summary would report it as live. It
-   verifies by reading the statuses back. It fails only on a positive finding (the
+   verifies by reading the statuses back, and it looks the record up once more
+   after the retries before judging it. It fails only on a positive finding (the
    read worked and the record is still missing or unmarked); a reply it cannot read
    is a lost diagnostic, so it warns and the run stays green.
 
