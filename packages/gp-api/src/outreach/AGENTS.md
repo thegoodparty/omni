@@ -102,7 +102,8 @@ the row's `didState` zone). It calls the staff `cancel()` with
 and promo restore are the ones staff and the candidate already use. The
 candidate email (`reviewExpiredEmailBody`) is claimed on the review row
 (`OutreachReview.expiredAt`, `updateMany WHERE expiredAt IS NULL`), so a rerun
-or overlapping run sends one. A row the bot canceled whose email was never
+or overlapping run sends one. A text booked by hand in Peerly (live job
+read) is left for staff, since the staff cancel skips that read. A row the bot canceled whose email was never
 claimed stays in scope; staff-canceled, approved, denied and shadow-only rows
 never are. The cancel's Slack notice reads "by staff" for the bot too.
 

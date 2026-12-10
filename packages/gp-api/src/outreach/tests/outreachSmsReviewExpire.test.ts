@@ -24,6 +24,7 @@ const CLOSED_DAY = formatInTimeZone(subDays(new Date(), 3), ZONE, DAY_FMT)
 const OPEN_DAY = formatInTimeZone(addDays(new Date(), 3), ZONE, DAY_FMT)
 
 const deleteJob = vi.fn()
+const getJob = vi.fn()
 const retrievePaymentIntent = vi.fn()
 const voidHold = vi.fn()
 const retrieveCheckoutSession = vi.fn()
@@ -36,6 +37,11 @@ let nextJob = 1
 beforeEach(async () => {
   nextJob = 1
   deleteJob.mockReset().mockResolvedValue(undefined)
+  getJob.mockReset().mockResolvedValue({
+    status: 'paused',
+    has_canvassers_scheduled: false,
+    canvassers_schedule: null,
+  })
   retrievePaymentIntent.mockReset().mockResolvedValue({
     id: 'pi_hold',
     status: 'requires_capture',
@@ -48,10 +54,9 @@ beforeEach(async () => {
   refundPaymentIntent.mockReset().mockResolvedValue({ id: 're_1' })
   sendEmail.mockReset().mockResolvedValue(undefined)
 
-  vi.spyOn(
-    service.app.get(PeerlyP2pJobService),
-    'deleteJob',
-  ).mockImplementation(deleteJob)
+  const peerly = service.app.get(PeerlyP2pJobService)
+  vi.spyOn(peerly, 'deleteJob').mockImplementation(deleteJob)
+  vi.spyOn(peerly, 'getJob').mockImplementation(getJob)
   vi.spyOn(service.app.get(SlackService), 'message').mockResolvedValue(
     undefined,
   )
@@ -256,6 +261,32 @@ describe('outreachSmsReviewExpire schedule', () => {
     expect((await readRow(staffCanceled.id)).canceledBy).toBe(
       'staff@goodparty.org',
     )
+    expect(deleteJob).not.toHaveBeenCalled()
+    expect(refundPaymentIntent).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('cancels an in-progress text the same way', async () => {
+    const { id } = await seed({ status: OutreachStatus.in_progress })
+
+    await runSweep()
+
+    expect((await readRow(id)).status).toBe(OutreachStatus.canceled)
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1)
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a text staff booked by hand in Peerly: no delete, no refund, no email', async () => {
+    const { id } = await seed()
+    getJob.mockResolvedValue({
+      status: 'active',
+      has_canvassers_scheduled: true,
+      canvassers_schedule: { start: '2026-12-06T15:00:00Z' },
+    })
+
+    await runSweep()
+
+    expect((await readRow(id)).status).toBe(OutreachStatus.pending)
     expect(deleteJob).not.toHaveBeenCalled()
     expect(refundPaymentIntent).not.toHaveBeenCalled()
     expect(sendEmail).not.toHaveBeenCalled()

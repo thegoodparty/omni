@@ -5,6 +5,8 @@ import { EmailService } from '@/email/email.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 import { OutreachStatus, OutreachType, Prisma } from '../../generated/prisma'
+import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
+import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { reviewExpiredEmailBody } from '../util/reviewExpiredEmail.util'
 import { REVIEWABLE_STATUSES } from '../util/reviewableStatuses.util'
 import { formatScheduledSend } from '../util/scheduledSendLabel.util'
@@ -27,6 +29,7 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
     private readonly admin: OutreachSmsAdminService,
     private readonly reviews: OutreachReviewService,
     private readonly emailService: EmailService,
+    private readonly peerlyP2pJobService: PeerlyP2pJobService,
   ) {
     super()
   }
@@ -57,6 +60,7 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
           {
             status: OutreachStatus.canceled,
             canceledBy: AUTOMATED_REVIEW_APPROVER,
+            reviews: { none: { expiredAt: { not: null } } },
           },
         ],
         reviews: {
@@ -91,6 +95,13 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
 
       try {
         if (row.status !== OutreachStatus.canceled) {
+          if (await this.isBookedInPeerly(row.projectId)) {
+            this.logger.warn(
+              { outreachId: row.id },
+              'Flagged text is booked in Peerly by hand; left for staff',
+            )
+            continue
+          }
           await this.admin.cancel(row.id, {
             canceledBy: AUTOMATED_REVIEW_APPROVER,
           })
@@ -115,6 +126,17 @@ export class OutreachSmsReviewExpireService extends createPrismaBase(
         `Flagged text deadline sweep failed for ${failed} text(s)`,
       )
     }
+  }
+
+  // Staff can book canvassers by hand in Peerly, which stamps nothing on our
+  // row, and the staff cancel skips the vendor read the candidate's cancel
+  // makes. A booked job past its window may have sent, so it is never
+  // deleted or refunded here. A failed read throws and the next run retries.
+  private async isBookedInPeerly(projectId: string | null): Promise<boolean> {
+    if (!projectId) return false
+    return hasPeerlyCanvassersBooked(
+      await this.peerlyP2pJobService.getJob(projectId),
+    )
   }
 
   // Best-effort: the cancel and refund are done and the email is claimed, so
