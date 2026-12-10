@@ -71,7 +71,7 @@ const STARTER_ISSUES = {
 const researched = (text: string, sourceUrls: string[]) => ({
   text,
   sourceUrls: new Set(sourceUrls),
-  citations: sourceUrls.map((url) => ({ url, label: new URL(url).hostname })),
+  pages: new Map<string, string[]>(),
 })
 
 const completed = (object: unknown) => ({ object })

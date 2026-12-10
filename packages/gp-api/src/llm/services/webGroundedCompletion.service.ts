@@ -41,6 +41,10 @@ find instead of guessing, and never invent a URL, a date or a quote.`
 export type WebResearchResult = {
   text: string
   sourceUrls: ReadonlySet<string>
+  // Each fetched URL (requested and final) to the chunks `readPage` returned
+  // for it, so a caller can check a claim against the page it cites. In memory
+  // for the one call: no extra request, and never persisted.
+  pages: ReadonlyMap<string, readonly string[]>
 }
 
 // Web-grounded research with no provider-side browsing: the model calls the
@@ -59,6 +63,7 @@ export class WebGroundedCompletionService {
   async research(prompt: string): Promise<WebResearchResult> {
     const deadline = AbortSignal.timeout(TOTAL_BUDGET_MS)
     const sourceUrls = new Set<string>()
+    const pages = new Map<string, string[]>()
     let searched = 0
     let keyMissing = false
     let searchFailed = false
@@ -105,8 +110,10 @@ export class WebGroundedCompletionService {
             bounded(options?.abortSignal),
           )
           if (page.ok) {
-            sourceUrls.add(page.url)
-            sourceUrls.add(page.finalUrl)
+            for (const url of new Set([page.url, page.finalUrl])) {
+              sourceUrls.add(url)
+              pages.set(url, [...(pages.get(url) ?? []), page.content])
+            }
           }
           return page
         },
@@ -165,6 +172,6 @@ export class WebGroundedCompletionService {
       throw new BadGatewayException('Web research returned no answer')
     }
 
-    return { text: answer, sourceUrls }
+    return { text: answer, sourceUrls, pages }
   }
 }

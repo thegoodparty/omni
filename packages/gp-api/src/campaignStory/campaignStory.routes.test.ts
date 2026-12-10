@@ -160,6 +160,41 @@ describe('CampaignStory routes', () => {
       expect(prompt).toContain(REWRITE_TEXT)
     })
 
+    it('passes the policy title and draft to the model', async () => {
+      const llm = mockRewrite()
+      const title = 'Infrastructure'
+
+      const result = await service.client.post(
+        REWRITE_URL,
+        { field: 'issue', text: REWRITE_TEXT, title },
+        { headers },
+      )
+
+      expect(result.status).toBe(201)
+      const [options] = firstOrThrow(llm.mock.calls)
+      const prompt = JSON.stringify(options.messages)
+      expect(prompt).toContain(title)
+      expect(prompt).toContain(REWRITE_TEXT)
+    })
+
+    it('sends different guidance for different story fields', async () => {
+      const llm = mockRewrite()
+
+      for (const field of ['why', 'background'] as const) {
+        const result = await service.client.post(
+          REWRITE_URL,
+          { field, text: REWRITE_TEXT },
+          { headers },
+        )
+        expect(result.status).toBe(201)
+      }
+
+      const first = llm.mock.calls[0]?.[0].messages
+      const second = llm.mock.calls[1]?.[0].messages
+      expect(llm).toHaveBeenCalledTimes(2)
+      expect(first).not.toEqual(second)
+    })
+
     // The story is the OWNER's voice — a Campaign Manager's "Improve with
     // AI" must not re-voice it as the manager (ENG-11139).
     it('voices the rewrite as the campaign owner for a manager requester', async () => {
@@ -203,6 +238,7 @@ describe('CampaignStory routes', () => {
     })
 
     it('returns 403 once the lifetime rewrite limit is reached', async () => {
+      const llm = mockRewrite()
       await service.prisma.campaignStory.create({
         data: { campaignId: campaign.id, rewriteCount: 200 },
       })
@@ -214,6 +250,7 @@ describe('CampaignStory routes', () => {
       )
 
       expect(result.status).toBe(403)
+      expect(llm).not.toHaveBeenCalled()
     })
 
     it('returns 502 and refunds the attempt when the model call fails', async () => {

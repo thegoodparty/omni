@@ -210,6 +210,39 @@ describe('WebGroundedCompletionService', () => {
     expect(result.text).toBe('an answer')
   })
 
+  // A caller checking a claim against the page it cites needs the text, not
+  // just the URL. Reading on with `offset` returns a later chunk of the same
+  // page, and both chunks belong to it.
+  it('keeps every chunk it read per fetched URL', async () => {
+    vi.stubEnv('BRAVE_API_KEY', 'test-brave-key')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => braveReply([])),
+    )
+
+    const { service, web } = buildService(async (args) => {
+      await runTool(args, 'webSearch', { query: 'code' })
+      await runTool(args, 'fetchPage', { url: 'https://a.gov/start' })
+      await runTool(args, 'fetchPage', {
+        url: 'https://a.gov/start',
+        offset: 9,
+      })
+      return fakeStreamResult('an answer')
+    })
+    vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'text/plain; charset=utf-8',
+      body: Buffer.from('The code. The number. The address.'),
+    })
+
+    const result = await service.research('code')
+
+    expect(result.pages.get('https://a.gov/start')).toEqual([
+      'The code. The number. The address.',
+      ' The number. The address.',
+    ])
+  })
+
   it('leaves out a page the SSRF guard refused', async () => {
     vi.stubEnv('BRAVE_API_KEY', 'test-brave-key')
     vi.stubGlobal(

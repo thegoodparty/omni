@@ -64,6 +64,7 @@ const RATINGS = {
 const researched = (sourceUrls: string[]) => ({
   text: 'search results',
   sourceUrls: new Set(sourceUrls),
+  pages: new Map<string, string[]>(),
 })
 
 const ratedWith = (ratings: unknown[]) =>
