@@ -206,10 +206,12 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     tab. A button that opens a page inside the product, with Back, carries
     no icon. (earned)
 73. A new card on an existing page matches its sibling cards there: the
-    same title component, size and weight. If the siblings are off the
-    section 8 scale, bring them onto it in the same change, so every card
-    sits on the scale and none exceeds the page title (rule 20). Never copy
-    an off-scale size. (earned)
+    same title component, size and weight. If the siblings' titles are
+    headings the page sizes itself and they are off the section 8 scale,
+    bring them onto it in the same change, so every card sits on the scale
+    and none exceeds the page title (rule 20). Never copy an off-scale size.
+    A styleguide component's own text size still ships as is (section 8).
+    (earned)
 
 ## Review
 
