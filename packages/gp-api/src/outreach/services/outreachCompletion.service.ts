@@ -10,6 +10,7 @@ import { Outreach, OutreachStatus, OutreachType } from '../../generated/prisma'
 import { PeerlyJob, PeerlyJobStatus } from '../../vendors/peerly/peerly.types'
 import { PeerlyP2pJobService } from '../../vendors/peerly/services/peerlyP2pJob.service'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
+import { sendWindowClose } from '../util/sendWindowClose.util'
 
 // A row whose send day is this far behind is not going to change on its own:
 // the ones that reach this age are the ones whose Peerly read has failed
@@ -214,6 +215,14 @@ export class OutreachCompletionService extends createPrismaBase(
       nextStatus === OutreachStatus.completed &&
       outreach.outreachType === OutreachType.p2p
     ) {
+      // `completed` turns true at UTC midnight, still inside the 9pm local
+      // send window across most of the US. The all-hours schedule would lift
+      // that cutoff for texts still queued, so the row waits in_progress until
+      // the window has closed in the send's zone.
+      const { closesAt } = sendWindowClose(job.start_date, outreach.didState)
+      if (isBefore(now, closesAt)) {
+        return
+      }
       await this.peerlyP2pJobService.openReplySchedule(job)
     }
 

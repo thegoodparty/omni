@@ -153,6 +153,23 @@ describe('outreachCompletionSweep', () => {
     expect(updated.status).toBe(OutreachStatus.in_progress)
   })
 
+  it('holds the reply schedule until the send window has closed in the send zone', async () => {
+    // 01:00 UTC on the 15th is 6pm in California, three hours before the
+    // 9pm cutoff for a send on the 14th.
+    vi.setSystemTime(new Date('2026-06-15T01:00:00Z'))
+    const outreach = await createOutreach({
+      status: OutreachStatus.in_progress,
+      didState: 'CA',
+    })
+    getJob.mockResolvedValue(buildJob({ start_date: PAST_START_DATE }))
+
+    await service.jobs.runSchedule('outreachCompletionSweep')
+
+    expect(openReplySchedule).not.toHaveBeenCalled()
+    const updated = await findOutreach(outreach.id)
+    expect(updated.status).toBe(OutreachStatus.in_progress)
+  })
+
   it('does not touch the schedule of a job that has not sent yet', async () => {
     await createOutreach({ status: OutreachStatus.pending })
     getJob.mockResolvedValue(buildJob({ status: PeerlyJobStatus.ACTIVE }))
