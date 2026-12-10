@@ -14,7 +14,9 @@ import type {
 import type { RaceOpponentResearchStatus } from '@goodparty_org/contracts'
 import RadioGroup, { RadioCardItem } from '@shared/inputs/RadioGroup'
 import OpponentHandbook from './OpponentHandbook'
-import OpponentActivityFeed from './OpponentActivityFeed'
+import OpponentActivityFeed, {
+  Loading as ActivityFeedLoading,
+} from './OpponentActivityFeed'
 
 // How often to poll the opponent profile while a research pass is in flight.
 const POLL_INTERVAL_MS = 5000
@@ -336,9 +338,7 @@ const OpponentResearch = ({
                 findings will appear here.
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                Loading what&apos;s new&hellip;
-              </p>
+              <ActivityFeedLoading />
             )}
           </section>
         </div>
