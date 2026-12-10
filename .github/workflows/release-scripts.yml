@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - '.github/scripts/release-*'
+      - '.github/scripts/record-prod-deployment*'
       - '.github/workflows/release*.yml'
 
 permissions:
