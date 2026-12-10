@@ -25,10 +25,10 @@ export const OUTREACH_COMPLETION_MAX_AGE_DAYS = 30
 // its first sweep, while a fully-worked job can sit above 0 forever.
 //
 // `end_date` was the next predicate and is wrong too (ENG-11157): Peerly's
-// end_date is a REPLY window, not a send window. An automated Peerly process
-// moves it to `start_date + 15 days` at ~08:01 UTC the morning after the send
-// so replies keep flowing to the candidate, and a job whose window was
-// pre-extended sat in_progress for two weeks after its texts went out.
+// end_date is a REPLY window, not a send window. Every job write sets it to
+// `start_date + 13 days` (P2P_REPLY_WINDOW_DAYS) so replies keep flowing to
+// the candidate, and a job whose window was extended would sit in_progress
+// for two weeks after its texts went out.
 //
 // A Peerly job sends on its `start_date` day, so once that UTC calendar day is
 // strictly in the past the send is over. Still a time-based proxy, not a read

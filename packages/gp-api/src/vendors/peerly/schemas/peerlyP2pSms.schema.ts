@@ -30,8 +30,8 @@ const getJobResponseSchema = z.object({
   id: z.string(),
   status: z.nativeEnum(PeerlyJobStatus),
   leads_remaining: z.number(),
-  // Peerly's end_date is the reply window (moved to start + 15 days the
-  // morning after a send), not the send window; nothing keys a status off
+  // Peerly's end_date is the reply window (set to start + 13 days, a 14-day
+  // window, on every write), not the send window; nothing keys a status off
   // it any more. Still parsed narrowly so a malformed vendor payload 502s.
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   // Both the not-started guard and the completion predicate read start_date

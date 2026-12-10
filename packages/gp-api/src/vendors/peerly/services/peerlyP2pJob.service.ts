@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common'
 import { isAxiosError } from 'axios'
-import { formatISO } from 'date-fns'
+import { addDays, format, formatISO, parseISO } from 'date-fns'
 import { Headers } from 'http-constants-ts'
 import { Readable } from 'stream'
 import { PinoLogger } from 'nestjs-pino'
@@ -13,6 +13,7 @@ import {
   P2P_ERROR_MESSAGES,
   P2P_JOB_DEFAULTS,
   P2P_JOB_READ_TIMEOUT_MS,
+  P2P_REPLY_WINDOW_DAYS,
 } from '../constants/p2pJob.constants'
 import { PeerlyBaseConfig } from '../config/peerlyBaseConfig'
 import { peerlyTestSendRejectionMessage } from '../utils/peerlyTestSendRejection.util'
@@ -31,6 +32,7 @@ import {
   SEND_WINDOW_END,
   resolveSendWindowStart,
 } from '../utils/sendWindowStart.util'
+import { DateFormats } from '@/shared/util/date.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 
 // The schedule name is the only place Peerly echoes a job's window back to
@@ -53,6 +55,17 @@ const buildScheduleName = (
   const marker = scheduleWindowMarker(date, startTime, timeZone)
   return `GP P2P - Campaign ${campaignId}${marker}${formatISO(new Date())}`
 }
+
+// Peerly's end_date is the reply window, not the send window: the candidate
+// can read and answer replies until it passes. Peerly keeps it independent of
+// the canvasser schedule, so a long window does not change the send day.
+// Parsed and formatted in the same local zone, so the result is a calendar
+// day whatever the server's zone or DST.
+const replyWindowEndDate = (sendDate: string): string =>
+  format(
+    addDays(parseISO(sendDate), P2P_REPLY_WINDOW_DAYS - 1),
+    DateFormats.isoDate,
+  )
 
 export interface JobSendWindow {
   campaignId: number
@@ -264,11 +277,12 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
           },
         ],
         can_use_mms: true,
-        ...(scheduleId && {
-          schedule_id: scheduleId,
-          start_date: rescheduleDate,
-          end_date: rescheduleDate,
-        }),
+        ...(scheduleId &&
+          rescheduleDate && {
+            schedule_id: scheduleId,
+            start_date: rescheduleDate,
+            end_date: replyWindowEndDate(rescheduleDate),
+          }),
       }
 
       this.logger.debug({ body }, `Updating Peerly job ${jobId} with body:`)
@@ -359,7 +373,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         ...(realigned && {
           schedule_id: realigned,
           start_date: window?.date,
-          end_date: window?.date,
+          end_date: window && replyWindowEndDate(window.date),
         }),
         can_use_mms: job.can_use_mms,
         templates: job.templates.map((template) => ({
@@ -454,7 +468,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         })),
         schedule_id: scheduleId,
         start_date: date,
-        end_date: date,
+        end_date: replyWindowEndDate(date),
       })
     } catch (error) {
       await this.peerlyErrorHandling.handleApiError({
@@ -747,7 +761,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
       ...(identityId && { identity_id: identityId }),
       ...(scheduledDate && {
         start_date: scheduledDate,
-        end_date: scheduledDate,
+        end_date: replyWindowEndDate(scheduledDate),
       }),
     }
 
