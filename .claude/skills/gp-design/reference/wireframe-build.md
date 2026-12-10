@@ -264,6 +264,19 @@ days` matches `` `Show in ${n} days` ``); a number is sample data. The lint
    The same goes for a new menu: copying the voter lists' row menu, which
    is a dropdown at every width, a new row menu is still a Drawer under
    1024px, because §3 sets the container by width, not by the sibling.
+6. **A screen outside omni is rendered, not drawn.** When the story reaches a
+   page that ships from another repo (the goodparty.org/people profile in
+   `thegoodparty/gp-marketing`), clone that repo read-only, render its
+   component with the fixture data (its Storybook story with the fixture
+   view, or the page itself). Write its section by hand in `src.html`: a
+   `<section class="step">` with its own id, placed after the step it
+   follows, its `<h2>` carrying the next story number, and each screenshot in
+   a `<figure>` with a `<figcaption>`. Renumber the `<h2>`s of the sections
+   after it to match. It is not in `steps`, so it is not in the clickable
+   flow, Other states or the canvas, and it gets no `data-gap`: the flow
+   draws omni only. A live URL that blocks
+   automated loads is no reason to redraw it from memory. Leave the other
+   repo as you found it.
 
 ## Mutations
 
@@ -467,7 +480,8 @@ text in What changes from today ("Every option must have").
   user only sees later goes later on the page, even when it is built first.
   The canvas follows the same order. The numbering comes from `steps`: the
   clickable flow, the Other states captions and the canvas headings all read
-  it, so `src.html` needs nothing extra for it. No ways-in boards, no flow diagrams, no
+  it, so `src.html` needs nothing extra for it, except a screen outside
+  omni ("Existing screens" item 6). No ways-in boards, no flow diagrams, no
   questions page. How we read the task is short, one or two
   sentences each, and answers the questions in `review-lens.md`. "Unknown" is
   a valid answer, and each one is also a line in `#questions`. It holds:

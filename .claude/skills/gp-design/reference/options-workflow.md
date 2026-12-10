@@ -419,7 +419,7 @@ say so in the reply. A comment on a screen names that screen. Apply its fix
 on the page, run Revision rounds step 5 (first-publish steps 7 and 9), then,
 when a flow file changed, run `shoot.mjs` once more on the final `index.html`,
 so the canvas is made from the same build as the prototype. Republish both (step 10). If the card
-already holds the design, redo §5 steps 3 and 4 of `../SKILL.md`: attach the
+already holds the design, redo §5 steps 4 and 5 of `../SKILL.md`: attach the
 new screens and `index.html`, and rewrite the Design section so it names only
 the new attachments.
 
