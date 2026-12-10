@@ -183,8 +183,8 @@ report when selected, but make no model calls.
 
 ## The PR guard
 
-[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **Universal
-judge** check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
+[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **AI Evals**
+check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
 Only the `main` ruleset decides whether it blocks a merge.
 
 1. **Select suites.** A change to an eval file or any path in its directory
