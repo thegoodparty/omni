@@ -198,9 +198,11 @@ person's call.
    #design-system-changes (`.github/workflows/design-system-proposal.yml`),
    which is how the team hears about it. This is the one post a run makes
    without being asked. Once the PR is approved and green, it merges into the
-   styleguide like any other PR. Exceptions and turned-down pieces only go in
-   Part 4 and post nothing. Put the PR's link in the card's New pieces, or
-   in the hand-back when there is no card.
+   styleguide like any other PR. When nothing is approved, the Part 4
+   entries for exceptions and turned-down pieces still go in one omni PR
+   through `ship-pr`; it changes no styleguide file, so it posts nothing.
+   Put the PR's link in the card's New pieces, or in the hand-back when
+   there is no card.
 3. **Pick up the last comments.** Read every open comment on the card, the
    prototype and the canvas, as "Comments" in Revision rounds of
    `reference/options-workflow.md` says, and settle each before writing.

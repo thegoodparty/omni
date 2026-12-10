@@ -191,7 +191,9 @@ the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
     appears and say so, or ask. Never take the narrowest reading. (earned)
 45. Once a direction is picked, drop the other options. Reply on every open
     thread and leave resolving to the person who left it. Say what is today's
-    and what is new. Post nothing for review unless the person asks. (earned)
+    and what is new. Post nothing for review unless the person asks; the one
+    exception is the styleguide PR for approved new pieces (gp-design §5
+    step 2). (earned)
 46. Nothing on a screen is invented: `product-design.md` §7. (earned)
 49. Draw an existing page whole, as it ships, around the change: read the page's
     composition in code (which components it mounts, in what order) before drawing
