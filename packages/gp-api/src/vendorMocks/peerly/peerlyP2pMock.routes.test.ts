@@ -64,6 +64,15 @@ describe('P2P job CRUD', () => {
     expect(res.data.status).toBe('pending')
   })
 
+  it('answers a create that assigned agents with a map of objects', async () => {
+    const res = await service.client.post(`${BASE}/1to1/jobs`, {
+      name: 'agent-job',
+      agent_ids: ['agent-1@11537225'],
+    })
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data.agents).toEqual({ 'agent-1@11537225': {} })
+  })
+
   it('reads the job by id', async () => {
     const create = await service.client.post(`${BASE}/1to1/jobs`, {
       name: 'read-test',

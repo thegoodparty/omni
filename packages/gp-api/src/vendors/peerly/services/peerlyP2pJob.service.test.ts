@@ -11,9 +11,11 @@ import {
   P2P_REPLY_SCHEDULE_ID,
 } from '../constants/p2pJob.constants'
 import {
+  CreateJobResponseDto,
   GetJobResponseDto,
   JobDetailedStatsResponseDto,
 } from '../schemas/peerlyP2pSms.schema'
+import { CREATE_JOB_RESPONSE_WITH_POPULATED_AGENTS } from '../schemas/fixtures/createJobResponseWithAgents.fixture'
 import { PeerlyJob, PeerlyJobStatus } from '../peerly.types'
 import { PeerlyMediaService } from './peerlyMedia.service'
 import { PeerlyP2pJobService } from './peerlyP2pJob.service'
@@ -162,6 +164,26 @@ describe('PeerlyP2pJobService', () => {
       expect(jobPostCall![1]).toEqual(
         expect.objectContaining({ agent_ids: ['agent-1@11537225'] }),
       )
+    })
+
+    it('returns the job id from a reply whose assigned agents are objects', async () => {
+      mockHttpService.validateResponse.mockImplementation((data: unknown) =>
+        CreateJobResponseDto.create(data),
+      )
+      mockHttpService.post.mockImplementation((path: string) =>
+        Promise.resolve(
+          path === '/1to1/jobs'
+            ? { data: CREATE_JOB_RESPONSE_WITH_POPULATED_AGENTS, headers: {} }
+            : { data: {} },
+        ),
+      )
+
+      await expect(
+        service.createPeerlyP2pJob({
+          ...baseJobParams,
+          agentIds: ['7nY5T2voUcPm0v8bAi8ORV06XPT2@11537225'],
+        }),
+      ).resolves.toBe(CREATE_JOB_RESPONSE_WITH_POPULATED_AGENTS.id)
     })
 
     it('sends no agent_ids when there is no agent', async () => {

@@ -4,8 +4,12 @@ import { PeerlyJobStatus } from '../peerly.types'
 
 const createJobResponseSchema = z.object({
   id: z.string(),
+  // Nothing reads this: the assigned agents come back as a map from agent id
+  // to an object (ENG-11883), which used to reject the whole reply — and with
+  // it a job Peerly had already accepted. Only the job id is needed, so pin
+  // the value as unknown rather than guess its fields.
   agents: z
-    .union([z.array(z.string()), z.record(z.string(), z.string())])
+    .union([z.array(z.string()), z.record(z.string(), z.unknown())])
     .optional(),
   name: z.string(),
   status: z.string(),

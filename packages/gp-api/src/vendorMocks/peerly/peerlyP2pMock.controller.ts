@@ -121,8 +121,17 @@ export class PeerlyP2pMockController {
       body,
     )
     res.header('Location', `/1to1/jobs/${externalId}`)
+    // A create that assigned agents answers with them the way prod does: a map
+    // from agent id to an object, not to a string (ENG-11883), so route tests
+    // exercise that branch of the response parse.
+    const agentIds = Array.isArray(body['agent_ids']) ? body['agent_ids'] : []
     return {
       id: externalId,
+      ...(agentIds.length > 0 && {
+        agents: Object.fromEntries(
+          agentIds.map((agentId) => [String(agentId), {}] as const),
+        ),
+      }),
       name: state['name'],
       status: state['status'],
       templates: [],
