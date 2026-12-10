@@ -284,8 +284,11 @@ The stages:
    the promoted SHA, once every prod deploy succeeded. That deployment history is
    the source of truth for "what is in prod" and is what the daily release summary
    (`post_release_summary.py`) reads. `.github/scripts/record-prod-deployment.sh`
-   looks the record up by SHA before writing one, so a re-run marks the existing
-   record instead of creating a second deployment for the same commit, and it
+   looks the record up by SHA and this run's id before writing one, so a re-run
+   of the same run marks its existing record instead of creating a second
+   deployment, while a later promotion of the same SHA (a rollback) still writes
+   a fresh one: keying on the SHA alone would leave the commit prod rolled back
+   from as the newest record, and the summary would report it as live. It
    verifies by reading the statuses back. It fails only on a positive finding (the
    read worked and the record is still missing or unmarked); a reply it cannot read
    is a lost diagnostic, so it warns and the run stays green.

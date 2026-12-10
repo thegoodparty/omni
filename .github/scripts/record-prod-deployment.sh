@@ -8,9 +8,13 @@
 # release that shipped fine but recorded nothing.
 #
 # The rules, in order:
-#   1. Look the record up by the promoted SHA before writing one, so a re-run of
-#      this job adds a missing status to the existing record instead of creating
-#      a second deployment for the same commit.
+#   1. Look the record up by the promoted SHA *and* this run id before writing
+#      one, so a re-run of this job adds a missing status to its own record
+#      instead of creating a second deployment, while a later promotion of the
+#      same commit (a rollback) still gets a fresh record. Keying on the SHA
+#      alone would reuse the rollback's old record, leave no newer record for the
+#      commit that was rolled back from, and make post_release_summary.py report
+#      that commit as live.
 #   2. Create the record only when the lookup says there is none, retrying with
 #      backoff. A reply that cannot be read means "unknown, look again", never a
 #      fatal error.
@@ -22,13 +26,15 @@
 #      rule docs/deployment.md already sets for deploy diagnostics: a lost
 #      diagnostic is not evidence about the commit.
 #
-# Env: REPO, SHA, GH_TOKEN; optional GH (default `gh`), BACKOFF_SECONDS (2).
+# Env: REPO, SHA, GH_TOKEN, GITHUB_RUN_ID; optional GH (default `gh`),
+# BACKOFF_SECONDS (2).
 # Tests: .github/scripts/record-prod-deployment.test.sh, run by
 # .github/workflows/release-scripts.yml.
 set -euo pipefail
 
 : "${REPO:?REPO is required}"
 : "${SHA:?SHA is required}"
+: "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 GH=${GH:-gh}
 BACKOFF_SECONDS=${BACKOFF_SECONDS:-2}
 MAX_ATTEMPTS=3
@@ -50,25 +56,33 @@ api() {
   return 1
 }
 
-# Newest production deployment for $SHA, printed as an id; prints nothing when
-# there is none. Returns non-zero when the lookup itself could not be read, which
-# is not the same as "no record".
+# The description stamps the run into every record, which is what scopes the
+# lookup to this run.
+description="Automated promotion (run $GITHUB_RUN_ID)"
+
+# This run's production deployment for $SHA, printed as an id; prints nothing
+# when there is none. Returns non-zero when the lookup itself could not be read,
+# which is not the same as "no record".
 find_deployment() {
   api lookup "repos/$REPO/deployments?sha=$SHA&environment=production&per_page=100" || return 1
-  jq -r 'if type == "array" and length > 0 then (.[0].id | tostring) else "" end' \
+  jq -r --arg run "$GITHUB_RUN_ID" '
+      if type == "array" then
+        ([.[] | select((.description // "") | endswith("(run " + $run + ")"))]
+          | if length > 0 then (.[0].id | tostring) else "" end)
+      else "" end' \
     "$workdir/lookup.json"
 }
 
 # Create the record and print its id. The caller looks the record up again
 # instead of trusting this reply, so a failure here is not fatal.
 create_deployment() {
-  jq -n --arg ref "$SHA" '{
+  jq -n --arg ref "$SHA" --arg description "$description" '{
       ref: $ref,
       environment: "production",
       production_environment: true,
       auto_merge: false,
       required_contexts: [],
-      description: "Automated promotion"
+      description: $description
     }' >"$workdir/create-request.json"
   if ! api create -X POST "repos/$REPO/deployments" --input "$workdir/create-request.json"; then
     return 0
@@ -103,11 +117,11 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   if id=$(find_deployment); then
     if [ -n "$id" ]; then
       dep_id=$id
-      echo "Found the existing production deployment $dep_id for $SHA"
+      echo "Found this run's production deployment $dep_id for $SHA"
       break
     fi
     missing=1
-    echo "No production deployment for $SHA yet (attempt $attempt/$MAX_ATTEMPTS); creating one"
+    echo "No production deployment for $SHA from run $GITHUB_RUN_ID yet (attempt $attempt/$MAX_ATTEMPTS); creating one"
     if id=$(create_deployment) && [ -n "$id" ]; then
       dep_id=$id
       missing=0
