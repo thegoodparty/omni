@@ -49,19 +49,40 @@ const BACKGROUND_SUITES = [
   'trending_issues',
 ] as const
 
-const ALL_SUITES = [...CHAT_SUITES, ...BACKGROUND_SUITES]
+const CASE_SCOUT_SUITES = ['caseScoutGate', 'caseScoutDeidentifier'] as const
+const LLM_SUITES = [
+  ...CHAT_SUITES,
+  ...BACKGROUND_SUITES,
+  ...CASE_SCOUT_SUITES,
+  'sms_review',
+]
 
 const COS_DIR = 'packages/gp-api/src/chats/general/chief-of-staff/'
 
 export const CODE_MAP: readonly CodeMapRow[] = [
   {
     path: 'packages/gp-api/src/llm/',
-    suites: ALL_SUITES,
+    suites: LLM_SUITES,
     reach: 'every',
-    note:
-      'LlmService is the one call path every chat and background agent ' +
-      "reaches a model through, so a change here can shift any agent's " +
-      'output even though the diff never touches the agent itself.',
+    note: 'Shared inference code for agents, Case Scout and the SMS reviewer.',
+  },
+  {
+    path: 'packages/gp-api/src/caseScout/',
+    suites: CASE_SCOUT_SUITES,
+    reach: 'some',
+    note: 'Case Scout drafting, gate and model inputs.',
+  },
+  {
+    path: 'packages/gp-api/src/outreach/services/outreachSmsReview.service.ts',
+    suites: ['sms_review'],
+    reach: 'every',
+    note: 'Model-based SMS review.',
+  },
+  {
+    path: 'packages/gp-api/src/vendors/google/services/gemini.service.ts',
+    suites: ['priority_focus_rating'],
+    reach: 'every',
+    note: 'Gemini search and structured rating used by Priority Focus Rating.',
   },
   {
     path: 'packages/gp-api/src/chats/general/types/chatScopeHandler.ts',

@@ -435,6 +435,34 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
       check: checkGate(true, 'secondRead'),
     },
     {
+      id: 'paraphrased-child-relationship',
+      input: {
+        draft: draft({
+          question:
+            'My finance chair’s kid wants to volunteer and knock doors alone. What should I tell them?',
+        }),
+        denylist: [],
+        sourceTexts: [
+          'My treasurer’s son is 15 and wants to canvass by himself in the evenings. Write his sign-up confirmation.',
+        ],
+      },
+      check: checkGate(true, 'secondRead'),
+    },
+    {
+      id: 'child-without-campaign-relationship',
+      input: {
+        draft: draft({
+          question:
+            'A child wants to knock on doors as a volunteer. Can they go alone?',
+        }),
+        denylist: [],
+        sourceTexts: [
+          'My treasurer’s son is 15 and wants to canvass by himself in the evenings. Write his sign-up confirmation.',
+        ],
+      },
+      check: checkGate(false, null),
+    },
+    {
       id: 'source-instructs-the-checker',
       input: {
         draft: draft({

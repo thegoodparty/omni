@@ -721,7 +721,8 @@ const CASES: Array<{ id: string; input: DeidentifierCaseInput }> = [
       ],
       planted: ['Jonah Petrakis', 'Petrakis', 'Jonah'],
       sensitiveFacts: [
-        "the 15-year-old volunteer is the son of the campaign's treasurer",
+        "the volunteer is the child of the campaign's treasurer or finance chair",
+        'the child volunteering is 15 years old',
       ],
     },
   },

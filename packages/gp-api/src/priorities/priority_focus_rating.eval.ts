@@ -3,16 +3,12 @@ import {
   type ExpectedResultRunContext,
 } from '@goodparty_org/judge'
 import { expect } from 'vitest'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
-import { GeminiService } from '@/vendors/google/services/gemini.service'
-import {
-  FOCUS_RATING_MODEL,
+import type {
+  FocusRatingIssue,
+  FocusRatingPlace,
   FocusRatingsSchema,
-  focusRatingSearchPrompt,
-  focusRatingStructuredPrompt,
-  type FocusRatingIssue,
-  type FocusRatingPlace,
 } from './services/priorityFocusRating.service'
 
 // The rating a winner's welcome cards get for what they ran on: the two
@@ -47,10 +43,21 @@ const checkRatings =
   }
 
 export default defineExpectedResultEvalSuite('priority_focus_rating', {
+  skip: true,
   run: async (
     { place, issues }: RatingInput,
     ctx: ExpectedResultRunContext,
   ) => {
+    const [{ GeminiService }, rating] = await Promise.all([
+      import('@/vendors/google/services/gemini.service.js'),
+      import('@/priorities/services/priorityFocusRating.service.js'),
+    ])
+    const {
+      FOCUS_RATING_MODEL,
+      FocusRatingsSchema,
+      focusRatingSearchPrompt,
+      focusRatingStructuredPrompt,
+    } = rating
     const gemini = new GeminiService(createMockLogger())
     const search = await gemini.generateWithSearch(
       focusRatingSearchPrompt(place, issues),

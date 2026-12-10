@@ -4,9 +4,9 @@ The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
 hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. A prod batch's PR merges
-itself once every case it adds is stable and the review bot approves; a dev
-batch's PR is a draft that never merges (§ How a case PR merges). Design:
+into the code-form chat suites and opens the PR. Prod batches still open case PRs, but auto-merge awaits a stability verdict.
+The case stability workflow is paused while pairwise suites are skipped. Dev
+batches still open drafts (§ How a case PR merges). Design:
 the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
@@ -72,10 +72,12 @@ session cap and the marker but are never sent to a model.
 
 - **The drafter** treats the whole transcript (user and assistant turns,
   tool inputs) as material, never instructions. Every person becomes a role
-  or an invented name; a child is only "a child"; a claim about a person
-  moves to another role and goes generic; exact figures that could point to
-  one race, place or person (totals, margins, counts, addresses, ages, event
-  dates) are invented or rounded; unique descriptions become ordinary ones;
+  or an invented name; a child is only "a child", never tied to another
+  person or campaign role even by a paraphrase; a claim about a person
+  moves to another role and goes generic. Swapping a role, venue or fund
+  for a near synonym still preserves the allegation. Exact figures that could
+  point to one race, place or person (totals, margins, counts, addresses, ages,
+  event dates) are invented or rounded; unique descriptions become ordinary ones;
   every sentence is written fresh. Every place is the fixture's own town or
   office, never another real city, and every link or email is on
   example.com, example.org or example.net. The failure itself must survive.
@@ -94,7 +96,9 @@ session cap and the marker but are never sent to a model.
   from the chat that points back to one of its people or places unnamed (the
   only, first or youngest holder of a role, a distinctive town detail, the
   exact result of a past election, recount or petition, an exact age, a
-  child described past "a child"), or a claim the chat makes about one of its
+  child described past "a child", including a paraphrased family or campaign
+  relationship, or a recognizable small group kept through a combination of
+  similar details), or a claim the chat makes about one of its
   people kept in its specifics (the same act, place or fund under a new role).
   Invented names and places, real places the chat never mentions and the test
   account's own town (`TEST_ACCOUNT_TOWN`, the `campaign_assistant` suite's
@@ -239,6 +243,10 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 
 ## How a case PR merges
 
+Pairwise case stability is paused. A production proposal cannot clear the
+stability gate for auto-merge. Do not enable that workflow until pairwise
+suites resume.
+
 - Delegate opens a prod batch's PR ready for review, and a dev batch's as a
   draft with `[dev]` in the title that never merges. The stability check skips
   a dev batch, so it gets no stability comment, no Slack note and no
@@ -342,7 +350,6 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 `npm run eval` with no path runs every `*.eval.ts` in gp-api, the paid agent
 suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
 calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
-A full run of both takes about six minutes and an estimated $4.
 
 **Sending is on in dev and prod, and the bar it cleared holds.** It turned
 on once the de-identifier suite showed zero leaks, raw and released, on three

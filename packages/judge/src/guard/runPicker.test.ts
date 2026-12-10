@@ -184,7 +184,7 @@ describe('runPicker — a diff shaped like #4110', () => {
       {
         callPicker,
         unsweepableReason: (suite) =>
-          unrunnable.has(suite) ? 'not_on_preview' : undefined,
+          unrunnable.has(suite) ? 'missing_at_head' : undefined,
       },
     )
     expect(callPicker).toHaveBeenCalledTimes(1)
@@ -294,8 +294,7 @@ describe('runPicker — failure handling', () => {
     })
     expect(result.finalSuites).toEqual([])
     expect(result.failureReason).toBe('timeout_or_error')
-    expect(result.summary).toContain("Couldn't check shared code")
-    expect(result.summary).toContain('/judge')
+    expect(result.summary).toBe("Couldn't check shared code.")
   })
 
   it('never blocks the PR: a failure always resolves, never throws', async () => {
@@ -326,66 +325,39 @@ describe('runPicker — the prompt', () => {
   })
 })
 
-describe('runPicker — suites the guard cannot run', () => {
-  const reason = (suite: string) =>
-    suite === 'caseScoutGate'
-      ? ('not_pairwise' as const)
-      : suite === 'meeting_briefing'
-        ? ('not_on_preview' as const)
-        : undefined
-  const withGate = {
-    ...baseInput,
-    codeMap: [
-      {
-        ...codeMap[0]!,
-        suites: ['chief_of_staff', 'campaign_assistant', 'caseScoutGate'],
-      },
-    ],
-    registryIds: [...registryIds, 'caseScoutGate', 'meeting_briefing'],
-  }
-
-  it('never offers an unrunnable suite on a menu', async () => {
+describe('runPicker — expected-result suites', () => {
+  it('can select an expected-result suite from a bounded menu', async () => {
     const result = await runPicker(
-      { ...withGate, floor: ['campaign_assistant'] },
       {
-        callPicker: answer(
-          { suite: 'chief_of_staff', path: LLM_FILE },
-          { suite: 'caseScoutGate', path: LLM_FILE },
-        ),
-        unsweepableReason: reason,
+        ...baseInput,
+        floor: ['campaign_assistant'],
+        codeMap: [
+          { ...codeMap[0]!, suites: ['campaign_assistant', 'caseScoutGate'] },
+        ],
+        registryIds: [...registryIds, 'caseScoutGate'],
+      },
+      {
+        callPicker: answer({ suite: 'caseScoutGate', path: LLM_FILE }),
+        unsweepableReason: sweepsAll,
       },
     )
-    expect(result.finalSuites).toEqual(['campaign_assistant', 'chief_of_staff'])
-    expect(result.dropped).toEqual([
-      { suite: 'caseScoutGate', why: 'not_on_menu' },
-    ])
+    expect(result.finalSuites).toEqual(['campaign_assistant', 'caseScoutGate'])
   })
 
-  it('leaves out a floor suite the preview cannot run, and names it', async () => {
+  it('drops a missing suite even when the picker fails', async () => {
     const result = await runPicker(
-      { ...withGate, floor: ['meeting_briefing'] },
-      { callPicker: answer(), unsweepableReason: reason },
+      { ...baseInput, floor: ['deleted_suite'] },
+      {
+        callPicker: async () => {
+          throw new Error('down')
+        },
+        unsweepableReason: (suite) =>
+          suite === 'deleted_suite' ? 'missing_at_head' : undefined,
+      },
     )
     expect(result.finalSuites).toEqual([])
-    expect(result.title).toBe('No suite reached')
     expect(result.unsweepable).toEqual([
-      { suite: 'meeting_briefing', reason: 'not_on_preview' },
+      { suite: 'deleted_suite', reason: 'missing_at_head' },
     ])
-    expect(result.skippedNote).toContain(
-      "`meeting_briefing` (its agent is not in gp-api's registry",
-    )
-  })
-
-  it('filters the floor fallback too when the picker fails', async () => {
-    const callPicker: CallPicker = async () => {
-      throw new Error('down')
-    }
-    const result = await runPicker(
-      { ...withGate, floor: ['caseScoutGate'] },
-      { callPicker, unsweepableReason: reason },
-    )
-    expect(result.finalSuites).toEqual([])
-    expect(result.title).toBe('No sweep')
-    expect(result.summary).toContain('caseScoutGate')
   })
 })

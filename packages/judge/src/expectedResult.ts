@@ -37,6 +37,7 @@ export type ExpectedResultEvalCase<Input, Output> = {
 }
 
 export type ExpectedResultEvalSuiteDefinition<Input, Output> = {
+  skip?: boolean
   run: (input: Input, ctx: ExpectedResultRunContext) => Promise<Output>
   cases: NoInfer<ExpectedResultEvalCase<Input, Output>[]>
 }
@@ -76,9 +77,10 @@ export const registerSuite = <Input, Output>(
   vitest: VitestGlobals,
   model: JudgeModel,
 ): void => {
-  vitest.describe(suite.name, () => {
+  const describe = suite.skip ? vitest.describe.skip : vitest.describe
+  describe(suite.name, () => {
     for (const theCase of suite.cases) {
-      vitest.it(theCase.id, async (context) => {
+      vitest.it.concurrent(theCase.id, async (context) => {
         const annotateOutput = annotateWith(context)
         const attempts = await Promise.allSettled(
           Array.from({ length: ATTEMPTS_PER_CASE }, async (_, index) => {
