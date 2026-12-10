@@ -55,9 +55,13 @@ export function EditDateAction({
 
   const current = sendAt ? etParts(new Date(sendAt)) : null
   const initialDate = scheduledLocalDate ?? current?.date ?? ''
-  // A legacy row never stored a wall clock: its window opened at the 09:00
-  // floor, so that is what the picker shows.
-  const initialTime = scheduledLocalTime ?? current?.time ?? EARLIEST_SEND_TIME
+  // A legacy row never stored a wall clock, and gp-api opens its window at
+  // the 09:00 floor (`resolveSendWindowStart(null)`), so that is what the
+  // picker shows. Deliberately NOT the Eastern time of `sendAt`: `date` is the
+  // ET reading of the send, which for a row stored at midnight UTC lands in
+  // the evening, so showing it would name a window Peerly never used and can
+  // fall outside the input's own range.
+  const initialTime = scheduledLocalTime ?? EARLIEST_SEND_TIME
   const [dateDraft, setDateDraft] = useState(initialDate)
   const [timeDraft, setTimeDraft] = useState(initialTime)
   // Frozen at dialog open: the props can shift under an open dialog (a

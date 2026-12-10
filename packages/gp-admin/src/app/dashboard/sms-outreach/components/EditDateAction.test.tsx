@@ -139,6 +139,18 @@ describe('EditDateAction', () => {
     )
   })
 
+  // A legacy row has no stored time, and gp-api opens its window at the 09:00
+  // floor. `sendAt` is the ET reading of the send (for a row stored at
+  // midnight UTC that lands the evening before), so echoing it would name a
+  // window Peerly never used.
+  it('shows the 09:00 floor for a row with no stored time', async () => {
+    renderAction(null)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit date' }))
+
+    expect(timeInput().value).toBe('09:00')
+  })
+
   it('says whose time it is when staff move it', async () => {
     await open()
 
