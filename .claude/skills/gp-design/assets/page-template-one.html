@@ -25,9 +25,9 @@ body { margin: 0; background: var(--base-muted); font-family: 'Open Sans', syste
 .gp-frame--view-phone { width: 375px; max-width: 100%; height: 100dvh; margin: 0 auto; border-top: 0; border-bottom: 0; }
 /* !important: the artifact host adds a bar with inline styles, which a view never shows. */
 body[data-view] > :not(#gp-view) { display: none !important; }
-/* With data-publish="artifact" the views open in place (#desktop, #build, #overview), so each carries a way back. */
+/* With data-publish="artifact" the views open in place (#desktop, #build, #canvas), so each carries a way back. */
 body[data-view] > a#gp-view-back { display: block !important; position: fixed; top: 8px; right: 8px; z-index: 60; padding: 4px 12px; border: 1px solid var(--color-border); border-radius: 9999px; background: var(--color-background); color: var(--color-foreground); font-size: var(--text-sm); text-decoration: none; }
-body[data-view="overview"] > iframe#gp-view { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+body[data-view="canvas"] > iframe#gp-view { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
 /* Cards: everything under the frame, and Decisions needed and How we read the task below the design, all one width. */
 .option > details, .brief > div, .brief > details { max-width: 960px; margin-top: 16px; padding: 0 24px; background: var(--color-card); color: var(--color-card-foreground); border: 1px solid var(--color-border); border-radius: var(--radius-xl); font-size: var(--text-sm); }
 .option > details:first-of-type { margin-top: 24px; }
@@ -135,7 +135,7 @@ details[open] > summary::after { transform: rotate(180deg); }
   </details>
 </section>
 
-<!-- Below the design. Decisions needed stays open; How we read the task and the trace are collapsed.
+<!-- Below the design. Decisions needed stays open; How we read the task, the trace, Sources and Not solved are collapsed.
      The summary answers the reviewer's questions before they ask. One or two sentences
      each. Write "Unknown" rather than guess. See reference/review-lens.md. -->
 <section class="brief" id="brief">
@@ -148,6 +148,12 @@ details[open] > summary::after { transform: rotate(180deg); }
     <ul>
       <li>{{QUESTION_1}}</li>
     </ul>
+    <details id="settled">
+      <summary>Settled</summary>
+      <ul>
+        <li>{{SETTLED_1}}</li>
+      </ul>
+    </details>
     <details id="rulebook-vs-code">
       <summary>Rulebook vs code (copied, no action)</summary>
       <ul>
@@ -176,6 +182,24 @@ details[open] > summary::after { transform: rotate(180deg); }
     <summary>Where it reaches</summary>
     <ul id="reach">
       <li>{{REACH_1}}</li>
+    </ul>
+  </details>
+  <!-- What this reading of the task rests on: the ticket, notes, docs and code paths read. -->
+  <details id="brief-sources">
+    <summary>Sources</summary>
+    <ul>
+      <li>{{SOURCE_1}}</li>
+    </ul>
+  </details>
+  <!-- What the design leaves out of the task, each with why. "None" when it covers all of it. -->
+  <details id="brief-not-solved">
+    <summary>Not solved</summary>
+    <ul>
+      <li>{{NOT_SOLVED_1}}</li>
+    </ul>
+    <h3>Not drawn</h3>
+    <ul>
+      <li>{{NOT_DRAWN_1}}</li>
     </ul>
   </details>
 </section>

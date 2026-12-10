@@ -442,7 +442,9 @@ hears about it; nothing waits for a vote.** The designer (or whoever runs the
 design check on the branch or PR) picks: use an existing component, add the
 new one, or allow a one-time exception with an end date. The decision goes
 into the proposal's Part 4 entry in the same PR, as `approved by <name>
-<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+<date>`, `rejected: <why>` or `exception until <date>`. In a `gp-design` run the
+designer approves in the session, and the skill opens the styleguide PR for
+what they approved right then. A PR that changes
 styleguide components or tokens posts itself to #design-system-changes in
 Slack when it opens or is marked ready
 (`.github/workflows/design-system-proposal.yml`), so the team reuses what is
