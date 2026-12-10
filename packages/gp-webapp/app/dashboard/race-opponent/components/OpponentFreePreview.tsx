@@ -68,7 +68,7 @@ const FieldLoading = (): React.JSX.Element => (
       {[0, 1, 2].map((key) => (
         <div
           key={key}
-          className="flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 md:px-4 md:py-3"
+          className="flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 lg:px-4 lg:py-3"
         >
           <Skeleton className="size-12 shrink-0 rounded-full" />
           <div className="flex flex-1 flex-col gap-2">
@@ -109,7 +109,7 @@ const FieldList = ({
         // locked without a sales button on every name.
         <li
           key={`${candidate.name}-${index}`}
-          className="relative flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 transition-all hover:border-foreground/30 md:px-4 md:py-3"
+          className="relative flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 transition-all hover:border-foreground/30 lg:px-4 lg:py-3"
         >
           <OpponentOverviewCard
             name={candidate.name}
@@ -199,7 +199,7 @@ const FieldEmpty = ({
         ].map(([nameWidth, detailWidth]) => (
           <div
             key={nameWidth}
-            className="flex items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-2.5 md:px-4 md:py-3"
+            className="flex items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-2.5 lg:px-4 lg:py-3"
           >
             <span className="size-12 shrink-0 rounded-full bg-muted" />
             <span className="flex flex-col gap-2">

@@ -283,7 +283,7 @@ const OpponentDetailBody = ({
 }: {
   opponent: RaceOpponentResponse['opponents'][number]
 }): React.JSX.Element => (
-  <div className="flex w-full min-w-0 flex-col gap-6 p-4 md:p-6">
+  <div className="flex w-full min-w-0 flex-col gap-6 p-4 lg:p-6">
     {opponent.summary ? (
       <OpponentSummaryView
         summary={opponent.summary}
@@ -726,7 +726,7 @@ const RaceOpponentList = ({
                   'data-[state=open]:border-primary data-[state=open]:ring-2 data-[state=open]:ring-primary/30',
                 )}
               >
-                <AccordionTrigger className="items-center gap-3 px-3 py-2.5 hover:bg-muted/30 hover:no-underline focus-visible:no-underline md:px-4 md:py-3">
+                <AccordionTrigger className="items-center gap-3 px-3 py-2.5 hover:bg-muted/30 hover:no-underline focus-visible:no-underline lg:px-4 lg:py-3">
                   <OpponentOverviewCard
                     name={opponent.opponentName}
                     initials={initialsFor(opponent.opponentName)}
