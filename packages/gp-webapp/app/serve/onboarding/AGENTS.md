@@ -73,8 +73,11 @@ The handwritten folder name and its label use two fonts loaded only by
 `app/serve/onboarding/layout.tsx`.
 
 Steps, in order: `warm-won`, `warm-meeting`, `warm-briefing`,
-`warm-residents`, `warm-priorities`, `warm-recap`. A step with nothing to
-show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
+`warm-priorities`, `warm-residents`, `warm-recap`. A step with nothing to
+show leaves the flow and the breadcrumb (`warmWelcomeSteps`). Priorities
+comes before Residents (Olly Farshi, Dec 10: "we get them to choose a
+priority, and then we can kind of reflect that in some of the copy around
+residence"), which is how the Civic Panel ask can name their focus.
 
 - **You won**: the people who voted for them (`votesReceived` on the office
   read, from the campaign), counted up in red, then the label and number
@@ -105,11 +108,64 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   the agenda to be published. "Remind me" saves
   `briefingTextReminder: true`; HubSpot sends the one text off the
   briefing-ready event. Left out after "I don't know yet".
-- **Residents**: `GET /v1/resident-voices` (at most six comments; empty
+- **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
+  it is started when the flow opens). The cards with Resident interest and
+  Time to first win. A card is its title, a rule, then two
+  equal cells with the label above its value, all in Open Sans (Olly
+  Farshi, Dec 8). Each value leads with a small meter, decoration only
+  (`aria-hidden`; the word is what is read out): three rising bars filled
+  to the level of interest (`.m-interest`), and three dots filled to how
+  long the first win takes, in the value's own color (`.m-time`). Picking
+  one brings up a verdict
+  (`focusVerdict`) and "Start with this", which saves
+  `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
+  what was picked. The verdict's box keeps one height whichever card is
+  picked (Olly Farshi, Dec 9: the page must not jump): it holds every
+  verdict unseen in the same grid cell (`FOCUS_VERDICTS`, drawn from data
+  attributes so nothing is read out), so it is as tall as the longest at
+  any width, and a shorter verdict sits centered in it.
+
+  A title is shown in full, however long (gp-api allows 120 characters):
+  never cut, never shrunk (Olly Farshi, Dec 9). Three across (from 960px)
+  the cards share two grid rows (`subgrid`), so the title row is as tall as
+  the longest title and the rule and the two facts line up across the
+  cards. Below that the cards stack and each is as tall as its own title.
+  The gap between the title and the facts is the facts' own padding, so a
+  card with no facts yet has none.
+
+  **The two facts are a search's rating, and nothing stands in for one**
+  (Olly Farshi, Nov 30). A card gp-api has not rated comes back with both
+  facts null. `useShownFocus` (`focusCards.ts`) decides what is on screen:
+  the cards are read again while the search runs and once more when the step
+  comes on show, and the step says "Finding issues in your community" until
+  every card is rated. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
+  `focusTiming.ts`) it shows the cards with titles only, and a pick's
+  verdict claims nothing ("Good choice. We'll help you work toward it.").
+  A rating that lands later folds into the cards; a value on screen never
+  changes, the cards on screen stay the same cards, and the verdict someone
+  is reading is not rewritten. The save sends `ratedKeys`, the cards that
+  had facts on screen, and First Focus Completed sends null for an unrated
+  pick's two values. A card shows both facts or neither.
+- **Residents**: opens on a tease, "One last thing" and three dots, held
+  for about three seconds before the step's first part: the map, or the ask
+  where the district has no comments. The tease plays when they arrive from
+  the step before or reload on this one (`startAt: 'open'`), never for
+  someone who comes back from the Recap, by Back or by its chevron.
+  `GET /v1/resident-voices` (at most six comments; empty
   until the data team publishes the table) drives a map that flies between
   them, zones never pins, with an asterisk note when any are synthesized.
   Then the Civic Panel: the ask names the district's own goal
-  (`GET /v1/contacts/civic-panel`), the invite is the Civic Panel page's
+  (`GET /v1/contacts/civic-panel`) and, in one more sentence before its
+  question, the focus they saved on Priorities ("Your first one could be
+  about the flyering rule."). That sentence takes only the focus's phrase,
+  the one that completes "We'll help you make progress on ___.", never its
+  title, which does not read after "about". gp-api answers the title where a
+  card has no phrase (one the search has not rated), so a `recapLine` equal
+  to the title is no phrase (`focusPhrase` in `WarmWelcomeFlow.tsx`) and the
+  sentence is left out, as it is with no saved pick. The phrase is the one
+  the save answered with, so a rating that lands while they read changes
+  nothing on screen. With the sentence the buttons arrive 600ms later, so
+  they still come last. The invite is the Civic Panel page's
   own text (Olly Farshi, Dec 10: "let's go with Brian's invite text"):
   `inviteChunk` calls `managedInviteDraft` and the flow saves it through
   `composeManagedInvite`, as that page does, so there is one invite and one
@@ -165,44 +221,6 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   a column in this flow is only as wide as its contents, so the day
   screen's column (`.ls-when`) takes the full width to make that share
   definite.
-- **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
-  it is started when the flow opens). A tease, then the cards with Resident
-  interest and Time to first win. A card is its title, a rule, then two
-  equal cells with the label above its value, all in Open Sans (Olly
-  Farshi, Dec 8). Each value leads with a small meter, decoration only
-  (`aria-hidden`; the word is what is read out): three rising bars filled
-  to the level of interest (`.m-interest`), and three dots filled to how
-  long the first win takes, in the value's own color (`.m-time`). Picking
-  one brings up a verdict
-  (`focusVerdict`) and "Start with this", which saves
-  `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
-  what was picked. The verdict's box keeps one height whichever card is
-  picked (Olly Farshi, Dec 9: the page must not jump): it holds every
-  verdict unseen in the same grid cell (`FOCUS_VERDICTS`, drawn from data
-  attributes so nothing is read out), so it is as tall as the longest at
-  any width, and a shorter verdict sits centered in it.
-
-  A title is shown in full, however long (gp-api allows 120 characters):
-  never cut, never shrunk (Olly Farshi, Dec 9). Three across (from 960px)
-  the cards share two grid rows (`subgrid`), so the title row is as tall as
-  the longest title and the rule and the two facts line up across the
-  cards. Below that the cards stack and each is as tall as its own title.
-  The gap between the title and the facts is the facts' own padding, so a
-  card with no facts yet has none.
-
-  **The two facts are a search's rating, and nothing stands in for one**
-  (Olly Farshi, Nov 30). A card gp-api has not rated comes back with both
-  facts null. `useShownFocus` (`focusCards.ts`) decides what is on screen:
-  the cards are read again while the search runs and once more when the step
-  comes on show, and the step says "Finding issues in your community" until
-  every card is rated. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
-  `focusTiming.ts`) it shows the cards with titles only, and a pick's
-  verdict claims nothing ("Good choice. We'll help you work toward it.").
-  A rating that lands later folds into the cards; a value on screen never
-  changes, the cards on screen stay the same cards, and the verdict someone
-  is reading is not rewritten. The save sends `ratedKeys`, the cards that
-  had facts on screen, and First Focus Completed sends null for an unrated
-  pick's two values. A card shows both facts or neither.
 - **Recap**: three rows (the briefing, the focus, the Civic Panel), then
   Done. A skipped panel's row carries a chevron back to the ask.
 
@@ -280,7 +298,7 @@ phone) the pieces fall away behind the footer instead of piling against the
 last card.
 
 Events: one Viewed / Completed pair per step (`WARM_WELCOME_EVENTS`: You
-Won, First Meeting, Meeting Briefing, Residents, First Focus, Recap).
+Won, First Meeting, Meeting Briefing, First Focus, Residents, Recap).
 Completed carries: `hasPopulation`, `hasVotes`; `meetingAnswer`,
 `calendar`; `textReminder`; `civicPanel` (set_up, planned, skipped,
 unavailable), `sawComments`, `editedInvite`, `firstSendChoice`; `shown`,
