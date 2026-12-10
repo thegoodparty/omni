@@ -363,7 +363,7 @@ describe('outreachSmsReviewExpire schedule', () => {
     )
 
     expect(deadLetters).toHaveLength(1)
-    expect(deadLetters[0].name).toBe('outreachSmsReviewExpireRow')
+    expect(deadLetters[0]?.name).toBe('outreachSmsReviewExpireRow')
     expect((await readRow(failing.id)).status).toBe(OutreachStatus.pending)
     expect((await readRow(healthy.id)).status).toBe(OutreachStatus.canceled)
     expect(sendEmail).toHaveBeenCalledTimes(1)
