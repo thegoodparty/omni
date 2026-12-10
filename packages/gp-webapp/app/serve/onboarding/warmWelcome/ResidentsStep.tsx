@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { startOfDay } from 'date-fns'
 import { MANAGED_INVITE_LOCKED_LINES } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { VoicesMap, type MapVoice } from './maps'
@@ -18,6 +18,7 @@ import {
   countWords,
   EntranceOffset,
   handoffClass,
+  prefersReducedMotion,
   useEntranceOffset,
   useHandoff,
   useRise,
@@ -25,7 +26,11 @@ import {
 } from './Reveal'
 import { Sky } from './Sky'
 import { useDock, type DockAction } from './WarmWelcomeShell'
-import { WARM_WELCOME_COPY } from './warmWelcomeConfig'
+import {
+  INVITE_GREETING_PARTS,
+  SAMPLE_FIRST_NAMES,
+  WARM_WELCOME_COPY,
+} from './warmWelcomeConfig'
 
 export type ResidentsView = 'see' | 'ask' | 'invite' | 'when' | 'done'
 
@@ -67,6 +72,112 @@ const caretRangeAt = (x: number, y: number): Range | null => {
   return range
 }
 
+// A sample name is on show this long before the next one takes its place.
+const NAME_EVERY_MS = 2200
+// The name under the contact's circle changes once the one before it has
+// faded out.
+const NAME_OUT_MS = 210
+// One move of a slot machine takes this long; then the name that left goes
+// back above, unseen, to wait its turn.
+const ROLL_MS = 560
+
+// Which sample name is on show, and the one still dropping away after it.
+interface Roll {
+  shown: number
+  out: number | null
+}
+
+const rollClass = (roll: Roll, at: number): string | false =>
+  (at === roll.shown && 'on') || (at === roll.out && 'out')
+
+// The resident's first name in the greeting: a merge field, shown as a pill
+// whose sample names change in place, one slot machine move each. Every
+// name sits in one grid cell, so the pill is as wide as the widest and the
+// sentence never moves. A tap opens one line that says what it is and holds
+// the name still.
+const FirstName = ({
+  roll,
+  still,
+  open,
+  onOpen,
+}: {
+  roll: Roll
+  // Reduced motion: the pill reads "First name" and nothing changes.
+  still: boolean
+  open: boolean
+  onOpen: (open: boolean) => void
+}): React.JSX.Element => {
+  const copy = WARM_WELCOME_COPY.residents
+  const tipId = useId()
+  const ref = useRef<HTMLButtonElement>(null)
+  // Where the explanation sits: its left edge on the bubble's, its tail
+  // under the middle of the pill. Measured on each tap.
+  const [place, setPlace] = useState<{ left: number; tail: number } | null>(
+    null,
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent): void => {
+      if (event.target instanceof Node && ref.current?.contains(event.target))
+        return
+      onOpen(false)
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onOpen(false)
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('click', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, onOpen])
+
+  return (
+    <Tap
+      ref={ref}
+      className={cx('fn', still && 'still')}
+      aria-expanded={open}
+      aria-label={copy.firstName}
+      aria-describedby={tipId}
+      onClick={(event) => {
+        // The bubble under it starts editing on a tap; the pill does not.
+        event.stopPropagation()
+        const pill = event.currentTarget
+        setPlace({
+          left: -pill.offsetLeft,
+          tail: pill.offsetLeft + pill.offsetWidth / 2,
+        })
+        onOpen(!open)
+      }}
+    >
+      {/* The names are clipped to the pill as they move; the explanation
+          sits outside the clip. */}
+      <span className="roll" aria-hidden>
+        {SAMPLE_FIRST_NAMES.map((name, at) => (
+          <span key={name} className={cx('n', rollClass(roll, at))}>
+            {name}
+          </span>
+        ))}
+        <span className="gen">{copy.firstName}</span>
+      </span>
+      <span
+        className="fntip"
+        id={tipId}
+        role="tooltip"
+        style={
+          place
+            ? vars({ '--tl': `${place.left}px`, '--ax': `${place.tail}px` })
+            : undefined
+        }
+      >
+        {copy.firstNameTip}
+      </span>
+    </Tap>
+  )
+}
+
 // The invite as it looks in Messages: a blue bubble with a tail, a dateline
 // and Delivered. The greeting and the closing lines are locked; the middle
 // is theirs to change.
@@ -90,6 +201,39 @@ const Invite = ({
   const tapRef = useRef<{ x: number; y: number } | null>(null)
   // The text the field was given, so typing never moves the caret.
   const [seed] = useState(chunk)
+  const [still] = useState(prefersReducedMotion)
+  // The sample name in the pill and its letter in the contact's circle,
+  // and the name under the circle, which follows once the old one has faded.
+  const [roll, setRoll] = useState<Roll>({ shown: 0, out: null })
+  const [contact, setContact] = useState(0)
+  const [tipOpen, setTipOpen] = useState(false)
+
+  useEffect(() => {
+    if (still || tipOpen) return
+    const timer = setInterval(() => {
+      if (!document.hidden)
+        setRoll(({ shown }) => ({
+          shown: (shown + 1) % SAMPLE_FIRST_NAMES.length,
+          out: shown,
+        }))
+    }, NAME_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [still, tipOpen])
+
+  useEffect(() => {
+    if (roll.out === null) return
+    const timer = setTimeout(
+      () => setRoll(({ shown }) => ({ shown, out: null })),
+      ROLL_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [roll])
+
+  useEffect(() => {
+    if (contact === roll.shown) return
+    const timer = setTimeout(() => setContact(roll.shown), NAME_OUT_MS)
+    return () => clearTimeout(timer)
+  }, [contact, roll.shown])
 
   useEffect(() => {
     const field = chunkRef.current
@@ -129,11 +273,16 @@ const Invite = ({
       role="group"
       aria-label={copy.inviteAlt}
     >
-      <div className="ihead">
-        <span className="av" aria-hidden>
-          {copy.resident.charAt(0)}
+      <div className={cx('ihead', contact !== roll.shown && 'swap')}>
+        {/* The gray circle stays; its letter makes the pill's move. */}
+        <span className="av roll" aria-hidden>
+          {SAMPLE_FIRST_NAMES.map((name, at) => (
+            <span key={name} className={rollClass(roll, at) || undefined}>
+              {name.charAt(0)}
+            </span>
+          ))}
         </span>
-        <span>{copy.resident}</span>
+        <span className="who">{SAMPLE_FIRST_NAMES[contact]}</span>
       </div>
       <div className="itime">{copy.inviteTime}</div>
       <div className="brow">
@@ -152,7 +301,16 @@ const Invite = ({
                 }
           }
         >
-          <span className="locked">{copy.greeting(copy.resident)}</span>
+          <span className="locked hi">
+            {INVITE_GREETING_PARTS[0]}
+            <FirstName
+              roll={roll}
+              still={still}
+              open={tipOpen}
+              onOpen={setTipOpen}
+            />
+            {INVITE_GREETING_PARTS[1]}
+          </span>
           <span
             className="chunk"
             ref={chunkRef}
@@ -166,9 +324,7 @@ const Invite = ({
           >
             {seed}
           </span>
-          <span className="locked">
-            {`\n\n${copy.pledge}\n\n${MANAGED_INVITE_LOCKED_LINES}`}
-          </span>
+          <span className="locked">{`\n\n${MANAGED_INVITE_LOCKED_LINES}`}</span>
         </div>
       </div>
       <span className="idel">{copy.delivered}</span>

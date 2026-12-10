@@ -80,6 +80,10 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
   vote count on file shows the one number; neither leaves the card out.
+  With both numbers the step takes about six seconds from appearing to its
+  button (Olly Farshi, Dec 10: "Let's try shortening to 6 seconds."); the
+  first number holds for a second before it changes. The timings are the
+  constants at the top of `WonStep.tsx`.
   A number wider than 78% of the room inside its card is shrunk to that
   share (Olly Farshi, Dec 9, on a district of over two million: "those
   numbers are running right to the edge of the container"), so seven digits
@@ -105,12 +109,31 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   until the data team publishes the table) drives a map that flies between
   them, zones never pins, with an asterisk note when any are synthesized.
   Then the Civic Panel: the ask names the district's own goal
-  (`GET /v1/contacts/civic-panel`), the invite is the design's wording
-  (greeting, the part they can edit, the nonpartisan promise, then the two
-  locked lines from `composeManagedInvite`), the day is one of
+  (`GET /v1/contacts/civic-panel`), the invite is the Civic Panel page's
+  own text (Olly Farshi, Dec 10: "let's go with Brian's invite text"):
+  `inviteChunk` calls `managedInviteDraft` and the flow saves it through
+  `composeManagedInvite`, as that page does, so there is one invite and one
+  place to change it. The greeting is locked, everything after it up to the
+  two locked reply lines is theirs to change, the day is one of
   `sendOptions`, and "Set it up" posts
-  `/v1/contacts/civic-panel/managed` with its own `consentVersion`. An
-  invite sent on or after their first day in office drops "-elect". Invites
+  `/v1/contacts/civic-panel/managed` with its own `consentVersion`. The
+  welcome adds one thing to that text: "-elect" after the office, dropped
+  from an invite sent on or after their first day in office. The first name
+  in the greeting is a pill (`FirstName` in `ResidentsStep.tsx`; Olly
+  Farshi, Dec 10, after a reviewer asked who "David" was). Four sample
+  names (`SAMPLE_FIRST_NAMES`) change in place every 2.2 seconds, stacked
+  in one grid cell so the pill is as wide as the widest and the sentence
+  never moves, and the contact at the top of the Messages card changes with
+  them. Each change is one move of a slot machine (Olly Farshi, Dec 10:
+  "just like one move of a slot machine"): the name on show fades as it
+  drops while the next fades in from above, clipped to the pill (`.roll`).
+  The contact's gray circle stays and its letter makes the same move; the
+  name under it fades out and in. A tap opens "Each resident sees their own first name." and holds the
+  name; a tap elsewhere or Escape closes it. The tap never starts editing,
+  and while editing the greeting dims by color, not opacity, so the
+  explanation inside it stays full strength. Reduced motion shows "First
+  name" and nothing changes. The sample names are for display only: what is
+  saved carries `{{first_name}}`. Invites
   cannot be scheduled more than 30 days out, so "After I'm sworn in" beyond
   that is saved as a plan (`PUT .../managed/plan`), not an approval; the
   dashboard's `CivicPanelPlanConfirm` asks them to confirm once the day is

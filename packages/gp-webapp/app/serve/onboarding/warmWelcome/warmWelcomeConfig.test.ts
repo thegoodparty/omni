@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MANAGED_INVITE_GREETING,
+  managedInviteDraft,
+} from 'app/dashboard/outreach/v2/sms/smsCompose.util'
+import {
   focusVerdict,
+  INVITE_GREETING_PARTS,
   inviteChunk,
   isWarmWelcomeOffice,
   officeWords,
@@ -189,35 +194,40 @@ describe('officeWords', () => {
 })
 
 describe('inviteChunk', () => {
-  it('is the design’s wording, with -elect until they are sworn in', () => {
+  const anna = {
+    name: 'Anna Whitlock',
+    title: 'Northampton City Council Member',
+    place: 'Northampton',
+  }
+
+  it('is the Civic Panel page’s invite after its greeting, with -elect until they are sworn in', () => {
+    expect(inviteChunk({ ...anna, elect: true })).toBe(
+      "this is Anna Whitlock, your Northampton City Council Member-elect. I want to hear from people across Northampton, not just those who come to meetings, so I'm inviting a group of residents to share their views.\n\nI'll text you about once a month to ask what you think. Replies only come to me.",
+    )
+  })
+
+  it('drops -elect once they hold the office, and is then that page’s text to the letter', () => {
     expect(
-      inviteChunk({
-        name: 'Anna Whitlock',
-        title: 'Northampton City Council Member',
-        elect: true,
-      }),
+      `${MANAGED_INVITE_GREETING}${inviteChunk({ ...anna, elect: false })}`,
     ).toBe(
-      'this is Anna Whitlock, your Northampton City Council Member-elect.\n\nI’d like to hear from residents who want a voice in our community. So, I’m inviting a select group of neighbors to share their views. I’ll text you about once a month to ask what you think. If you’d like to be part of this civic panel, please reply with JOIN.',
-    )
-  })
-
-  it('drops -elect once they hold the office', () => {
-    expect(
-      inviteChunk({
-        name: 'Anna Whitlock',
-        title: 'Northampton City Council Member',
-        elect: false,
+      managedInviteDraft({
+        name: anna.name,
+        office: anna.title,
+        place: anna.place,
       }),
-    ).toContain('your Northampton City Council Member.\n')
+    )
   })
 
-  it('still reads with no name or no office on file', () => {
+  it('uses that page’s stand-ins with no name, office or place on file', () => {
     expect(
-      inviteChunk({ name: 'Anna Whitlock', title: null, elect: true }),
-    ).toMatch(/^this is Anna Whitlock\.\n/)
-    expect(inviteChunk({ name: null, title: null, elect: true })).toMatch(
-      /^this is your local elected official\.\n/,
+      inviteChunk({ name: null, title: null, place: null, elect: true }),
+    ).toMatch(
+      /^this is your elected official, your local elected official\. I want to hear from people across our community,/,
     )
+  })
+
+  it('splits the greeting around the first name', () => {
+    expect(INVITE_GREETING_PARTS).toEqual(['Hi ', ', '])
   })
 })
 

@@ -194,7 +194,25 @@ const yesToEverything = async (
       name: 'The part of the invitation you can change',
     }),
   ).toBeVisible()
+  // The text is the Civic Panel page's own, and the resident's first name
+  // is a pill that says what it is without starting an edit.
+  await expect(page.locator('.ww .bubble')).toContainText(
+    'I want to hear from people across',
+  )
+  await expect(page.locator('.ww .bubble')).toContainText(
+    'Replies only come to me.',
+  )
   await onScreen('invite')
+  const firstName = page.getByRole('button', { name: 'First name' })
+  await firstName.click()
+  await expect(firstName).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('tooltip')).toHaveText(
+    'Each resident sees their own first name.',
+  )
+  await expect(dockButton(page, 'Edit message')).toBeVisible()
+  await onScreen('invite-first-name')
+  await page.keyboard.press('Escape')
+  await expect(firstName).toHaveAttribute('aria-expanded', 'false')
   await startEditingFromBlankLine(page)
   await pressDock(page, 'Done editing')
   await pressDock(page, 'Pick a day')
@@ -357,10 +375,17 @@ test.describe('the warm welcome, yes to everything', () => {
     expect((await currentOffice(client)).briefingTextReminderAt).toEqual(
       expect.any(String),
     )
-    const { data: managed } = await client.get<{ panel: object | null }>(
-      '/v1/contacts/civic-panel/managed',
+    const { data: managed } = await client.get<{
+      panel: { inviteMessage: string } | null
+    }>('/v1/contacts/civic-panel/managed')
+    // What was shown is what is saved: the first name is the merge field,
+    // never one of the sample names on screen.
+    expect(managed.panel?.inviteMessage).toMatch(
+      /^Hi \{\{first_name\}\}, this is .+ I want to hear from people across /,
     )
-    expect(managed.panel).not.toBeNull()
+    expect(managed.panel?.inviteMessage).toMatch(
+      /Replies only come to me\.\n\nReply JOIN to share your perspectives\.\nReply STOP to opt out\.$/,
+    )
     const { data: focus } = await client.get<{
       saved: { shown: object[] } | null
     }>('/v1/priorities/onboarding/focus')

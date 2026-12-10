@@ -18,6 +18,10 @@ import type {
   Organization,
 } from 'gpApi/api-endpoints'
 import { SnackbarProvider } from '@shared/utils/Snackbar'
+import {
+  composeManagedInvite,
+  managedInviteDraft,
+} from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { longDay, monthDayTogether } from './firstMeeting'
@@ -588,8 +592,22 @@ describe('the warm welcome', () => {
       'warm-welcome-set-it-up-2026-11-25',
     )
     // Sent once they hold the office, so the invite no longer says "-elect".
+    // It is the Civic Panel page's own invite, composed the way that page
+    // composes it, with the first name as the merge field.
     expect(calls.panel[0]?.inviteMessage).toBe(
-      'Hi {{first_name}}, this is Anna Whitlock, your Northampton City Council Member.\n\nI’d like to hear from residents who want a voice in our community. So, I’m inviting a select group of neighbors to share their views. I’ll text you about once a month to ask what you think. If you’d like to be part of this civic panel, please reply with JOIN.\n\nThis is a nonpartisan panel. Your replies come straight to me, and I won’t share them publicly without asking you first.\n\nReply JOIN to share your perspectives.\nReply STOP to opt out.',
+      composeManagedInvite(
+        managedInviteDraft({
+          name: 'Anna Whitlock',
+          office: 'Northampton City Council Member',
+          place: 'Northampton',
+        }),
+      ),
+    )
+    expect(calls.panel[0]?.inviteMessage).toMatch(
+      /^Hi \{\{first_name\}\}, this is Anna Whitlock, your Northampton City Council Member\. I want to hear from people across Northampton,/,
+    )
+    expect(calls.panel[0]?.inviteMessage).toMatch(
+      /Replies only come to me\.\n\nReply JOIN to share your perspectives\.\nReply STOP to opt out\.$/,
     )
 
     await press(user, 'Let’s keep going')
@@ -1086,9 +1104,98 @@ describe('the warm welcome', () => {
       'your Northampton City Council Member-elect.',
     )
     expect(calls.panel[0]?.inviteMessage).toContain(
-      'please reply with JOIN. Thank you!\n\nThis is a nonpartisan panel.',
+      'Replies only come to me. Thank you!\n\nReply JOIN to share your perspectives.',
+    )
+    expect(calls.panel[0]?.inviteMessage).not.toMatch(
+      /David|Maria|James|Priya|nonpartisan/,
     )
   })
+
+  it('shows the first name as a pill that explains itself and never starts editing', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes')
+    const pill = await screen.findByRole('button', { name: 'First name' })
+    // With reduced motion the pill reads "First name" and nothing changes.
+    expect(pill).toHaveClass('still')
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+    expect(pill).toHaveAccessibleDescription(
+      'Each resident sees their own first name.',
+    )
+    expect(pill.closest('.bubble')).toHaveTextContent(
+      /^Hi .*First name.*, this is Anna Whitlock, your Northampton City Council Member-elect\. I want to hear from people across Northampton,/,
+    )
+
+    await user.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      screen.queryByRole('button', { name: 'Done editing' }),
+    ).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByText('Delivered'))
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+
+    // While editing, the pill still opens.
+    await press(user, 'Edit message')
+    await user.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Done editing' }),
+    ).toBeInTheDocument()
+  })
+
+  it('changes the sample name in the pill and on the contact, and holds it while the explanation is open', async () => {
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes')
+    const pill = await screen.findByRole(
+      'button',
+      { name: 'First name' },
+      { timeout: 4000 },
+    )
+    const shown = (): string | null | undefined =>
+      pill.querySelector('.n.on')?.textContent
+    const head = pill.closest('.imsg')?.querySelector('.ihead')
+    const contact = (): string | null | undefined =>
+      head?.querySelector('.who')?.textContent
+    const letter = (): string | null | undefined =>
+      head?.querySelector('.av .on')?.textContent
+    expect(pill).not.toHaveClass('still')
+    expect(shown()).toBe('David')
+    expect(contact()).toBe('David')
+    expect(letter()).toBe('D')
+
+    // One slot machine move: the next name comes down as the last one
+    // drops away, in the pill and in the contact's circle alike.
+    await waitFor(() => expect(shown()).toBe('Maria'), { timeout: 4000 })
+    expect(pill.querySelector('.n.out')).toHaveTextContent('David')
+    expect(letter()).toBe('M')
+    expect(head?.querySelector('.av .out')).toHaveTextContent('D')
+    await waitFor(() => expect(contact()).toBe('Maria'), { timeout: 1000 })
+    await waitFor(() => expect(pill.querySelector('.n.out')).toBeNull(), {
+      timeout: 1500,
+    })
+
+    await user.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    expect(shown()).toBe('Maria')
+  }, 15_000)
 
   it('opens one date with earlier and later arrows for "Another day"', async () => {
     reduceMotion()
@@ -1243,7 +1350,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(editable).toHaveFocus()
     await user.keyboard(' Thank you!')
-    expect(editable).toHaveTextContent(/please reply with JOIN\. Thank you!$/)
+    expect(editable).toHaveTextContent(/Replies only come to me\. Thank you!$/)
   })
 
   it('saves a swearing-in more than 30 days away as a plan, not an approval', async () => {

@@ -35,7 +35,10 @@ import { reportClientError } from '@shared/observability/reportClientError'
 import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { servePlaceOf } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
 import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
-import { composeManagedInvite } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
+import {
+  composeManagedInvite,
+  MANAGED_INVITE_GREETING,
+} from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { onboardingDistrictStatsQueryOptions } from 'app/onboarding/components/VoterDemographicsStep'
 import { grammarizeOfficeName } from 'app/polls/onboarding/utils/grammarizeOfficeName'
 import {
@@ -162,13 +165,11 @@ const END_MS = 240
 // they just read. gp-api stores it with the approval.
 const PANEL_CONSENT_VERSION = 'warm-welcome-set-it-up-2026-11-25'
 
-// The invite as gp-api sends it: the greeting with the resident's own first
-// name, the part the official can change, the promise about their replies,
-// then the two locked lines.
+// The invite as gp-api sends it, composed as the Civic Panel page composes
+// its own: the greeting with the first name as the merge field, the part the
+// official can change, then the two locked lines.
 const composeInvite = (chunk: string): string =>
-  composeManagedInvite(
-    `${WARM_WELCOME_COPY.residents.greeting('{{first_name}}')}${chunk.trim()}\n\n${WARM_WELCOME_COPY.residents.pledge}`,
-  )
+  composeManagedInvite(`${MANAGED_INVITE_GREETING}${chunk.trim()}`)
 
 const WarmWelcomeFlow = ({
   data,
@@ -700,7 +701,12 @@ const WarmWelcomeFlow = ({
               panelDay={panelDay}
               startAt={residentsAt}
               inviteChunk={(elect) =>
-                inviteChunk({ name: fullName, title: officeTitle, elect })
+                inviteChunk({
+                  name: fullName,
+                  title: officeTitle,
+                  place,
+                  elect,
+                })
               }
               swornIn={swornIn}
               saving={saving}
