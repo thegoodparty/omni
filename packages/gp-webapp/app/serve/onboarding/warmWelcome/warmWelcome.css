@@ -1786,6 +1786,142 @@
 .ww .bubble.editing .chunk {
   caret-color: var(--primary);
 }
+/* The greeting dims by color, not opacity, so the explanation that opens
+   from the pill stays at full strength. */
+.ww .bubble .locked.hi {
+  color: #fff;
+  transition: color 0.35s;
+}
+.ww .bubble.editing .locked.hi {
+  opacity: 1;
+  color: rgba(28, 28, 30, 0.5);
+}
+/* The first name is a merge field: a pill whose sample names change in
+   place. Every name sits in one grid cell, so the pill is as wide as the
+   widest name and the sentence never moves. A tap opens one line that says
+   what it is. */
+.ww .fn {
+  position: relative;
+  display: inline-grid;
+  vertical-align: baseline;
+  margin: 0;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.15;
+  color: inherit;
+  text-align: center;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9999px;
+  padding: 0 8px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.3s,
+    border-color 0.35s;
+}
+.ww .fn .n,
+.ww .fn .gen {
+  grid-area: 1 / 1;
+}
+.ww .fn .n {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.ww .fn .n.on {
+  opacity: 1;
+  transition: opacity 0.28s 0.2s;
+}
+.ww .fn .gen {
+  display: none;
+}
+.ww .fn.still .n {
+  display: none;
+}
+.ww .fn.still .gen {
+  display: block;
+}
+.ww .fn:hover,
+.ww .fn[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.36);
+}
+.ww .fn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.ww .bubble.editing .fn {
+  background: rgba(11, 21, 41, 0.05);
+  border-color: rgba(11, 21, 41, 0.24);
+}
+.ww .bubble.editing .fn:hover,
+.ww .bubble.editing .fn[aria-expanded='true'] {
+  background: rgba(11, 21, 41, 0.1);
+}
+.ww .bubble.editing .fn:focus-visible {
+  outline-color: var(--primary);
+}
+.ww .fntip {
+  position: absolute;
+  left: var(--tl, -31px);
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  background: #fff;
+  color: var(--fg);
+  font-family: var(--opensans);
+  font-size: var(--t-small);
+  line-height: var(--lh-small);
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+  border-radius: 12px;
+  padding: 8px 12px;
+  box-shadow:
+    0 10px 24px -8px rgba(11, 21, 41, 0.35),
+    0 0 0 1px rgba(11, 21, 41, 0.06);
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  transform-origin: var(--ax, 60px) 100%;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 5;
+}
+.ww .fntip::after {
+  content: '';
+  position: absolute;
+  left: var(--ax, 60px);
+  top: 100%;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  transform: translate(-50%, -6px) rotate(45deg);
+  box-shadow: 3px 3px 4px -2px rgba(11, 21, 41, 0.18);
+}
+.ww .fn[aria-expanded='true'] .fntip {
+  opacity: 1;
+  transform: none;
+}
+.ww .ihead .av,
+.ww .ihead span {
+  transition: opacity 0.2s;
+}
+.ww .ihead.swap .av,
+.ww .ihead.swap span {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .fn .n,
+  .ww .fntip,
+  .ww .ihead .av,
+  .ww .ihead span {
+    transition: none;
+  }
+}
 .ww .bubble::after {
   content: '';
   position: absolute;

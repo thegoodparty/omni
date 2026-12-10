@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { startOfDay } from 'date-fns'
 import { MANAGED_INVITE_LOCKED_LINES } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { VoicesMap, type MapVoice } from './maps'
@@ -18,6 +18,7 @@ import {
   countWords,
   EntranceOffset,
   handoffClass,
+  prefersReducedMotion,
   useEntranceOffset,
   useHandoff,
   useRise,
@@ -25,7 +26,11 @@ import {
 } from './Reveal'
 import { Sky } from './Sky'
 import { useDock, type DockAction } from './WarmWelcomeShell'
-import { WARM_WELCOME_COPY } from './warmWelcomeConfig'
+import {
+  INVITE_GREETING_PARTS,
+  SAMPLE_FIRST_NAMES,
+  WARM_WELCOME_COPY,
+} from './warmWelcomeConfig'
 
 export type ResidentsView = 'see' | 'ask' | 'invite' | 'when' | 'done'
 
@@ -67,6 +72,96 @@ const caretRangeAt = (x: number, y: number): Range | null => {
   return range
 }
 
+// A sample name is on show this long before the next one takes its place.
+const NAME_EVERY_MS = 2200
+// The contact at the top changes once the name before it has faded out.
+const NAME_OUT_MS = 210
+
+// The resident's first name in the greeting: a merge field, shown as a pill
+// whose sample names change in place. Every name sits in one grid cell, so
+// the pill is as wide as the widest and the sentence never moves. A tap
+// opens one line that says what it is and holds the name still.
+const FirstName = ({
+  index,
+  still,
+  open,
+  onOpen,
+}: {
+  index: number
+  // Reduced motion: the pill reads "First name" and nothing changes.
+  still: boolean
+  open: boolean
+  onOpen: (open: boolean) => void
+}): React.JSX.Element => {
+  const copy = WARM_WELCOME_COPY.residents
+  const tipId = useId()
+  const ref = useRef<HTMLButtonElement>(null)
+  // Where the explanation sits: its left edge on the bubble's, its tail
+  // under the middle of the pill. Measured on each tap.
+  const [place, setPlace] = useState<{ left: number; tail: number } | null>(
+    null,
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent): void => {
+      if (event.target instanceof Node && ref.current?.contains(event.target))
+        return
+      onOpen(false)
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onOpen(false)
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('click', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, onOpen])
+
+  return (
+    <Tap
+      ref={ref}
+      className={cx('fn', still && 'still')}
+      aria-expanded={open}
+      aria-label={copy.firstName}
+      aria-describedby={tipId}
+      onClick={(event) => {
+        // The bubble under it starts editing on a tap; the pill does not.
+        event.stopPropagation()
+        const pill = event.currentTarget
+        setPlace({
+          left: -pill.offsetLeft,
+          tail: pill.offsetLeft + pill.offsetWidth / 2,
+        })
+        onOpen(!open)
+      }}
+    >
+      {SAMPLE_FIRST_NAMES.map((name, at) => (
+        <span key={name} className={cx('n', at === index && 'on')} aria-hidden>
+          {name}
+        </span>
+      ))}
+      <span className="gen" aria-hidden>
+        {copy.firstName}
+      </span>
+      <span
+        className="fntip"
+        id={tipId}
+        role="tooltip"
+        style={
+          place
+            ? vars({ '--tl': `${place.left}px`, '--ax': `${place.tail}px` })
+            : undefined
+        }
+      >
+        {copy.firstNameTip}
+      </span>
+    </Tap>
+  )
+}
+
 // The invite as it looks in Messages: a blue bubble with a tail, a dateline
 // and Delivered. The greeting and the closing lines are locked; the middle
 // is theirs to change.
@@ -90,6 +185,28 @@ const Invite = ({
   const tapRef = useRef<{ x: number; y: number } | null>(null)
   // The text the field was given, so typing never moves the caret.
   const [seed] = useState(chunk)
+  const [still] = useState(prefersReducedMotion)
+  // The sample name in the pill, and the one on the contact at the top,
+  // which follows it once the old name has faded out.
+  const [name, setName] = useState(0)
+  const [contact, setContact] = useState(0)
+  const [tipOpen, setTipOpen] = useState(false)
+  const resident = SAMPLE_FIRST_NAMES[contact] ?? ''
+
+  useEffect(() => {
+    if (still || tipOpen) return
+    const timer = setInterval(() => {
+      if (!document.hidden)
+        setName((shown) => (shown + 1) % SAMPLE_FIRST_NAMES.length)
+    }, NAME_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [still, tipOpen])
+
+  useEffect(() => {
+    if (contact === name) return
+    const timer = setTimeout(() => setContact(name), NAME_OUT_MS)
+    return () => clearTimeout(timer)
+  }, [contact, name])
 
   useEffect(() => {
     const field = chunkRef.current
@@ -129,11 +246,11 @@ const Invite = ({
       role="group"
       aria-label={copy.inviteAlt}
     >
-      <div className="ihead">
+      <div className={cx('ihead', contact !== name && 'swap')}>
         <span className="av" aria-hidden>
-          {copy.resident.charAt(0)}
+          {resident.charAt(0)}
         </span>
-        <span>{copy.resident}</span>
+        <span>{resident}</span>
       </div>
       <div className="itime">{copy.inviteTime}</div>
       <div className="brow">
@@ -152,7 +269,16 @@ const Invite = ({
                 }
           }
         >
-          <span className="locked">{copy.greeting(copy.resident)}</span>
+          <span className="locked hi">
+            {INVITE_GREETING_PARTS[0]}
+            <FirstName
+              index={name}
+              still={still}
+              open={tipOpen}
+              onOpen={setTipOpen}
+            />
+            {INVITE_GREETING_PARTS[1]}
+          </span>
           <span
             className="chunk"
             ref={chunkRef}
@@ -166,9 +292,7 @@ const Invite = ({
           >
             {seed}
           </span>
-          <span className="locked">
-            {`\n\n${copy.pledge}\n\n${MANAGED_INVITE_LOCKED_LINES}`}
-          </span>
+          <span className="locked">{`\n\n${MANAGED_INVITE_LOCKED_LINES}`}</span>
         </div>
       </div>
       <span className="idel">{copy.delivered}</span>
