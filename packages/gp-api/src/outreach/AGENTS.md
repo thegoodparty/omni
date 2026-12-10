@@ -817,16 +817,21 @@ false`: it hands back what was built, not a fresh build. A text holds the
   `updatedAt`), `outreachSmsDelivery.prisma` (`OutreachSmsDelivery`:
   `outreachId` primary key, a Win text's Peerly delivery receipts
   `delivered` / `failed` / `unconfirmed`, the `sentTotal` / `receivedTotal` /
-  `totalCost` the console renders, and `readAt`, upserted by the inbound sweep
-  after each job's replies (at most every 6 hours a job, through the staff
-  console's own `OutreachSmsAdminService.readDeliveryStats`, so both share one
-  cached, timeboxed read and its numbers; a failed read skips the job's
-  receipts until a later pass) because Peerly keeps a job's stats for about 90
-  days; off the outreach row for the same `updatedAt` reason. This row is also
-  what the console's detail page renders, so opening a send reads no vendor at
-  all: a Peerly `detailedstats` call costs 11-18s at prod p90 and used to block
-  the page on every view (2026-12-10). Only a completed send with no stored row
-  yet falls back to that live read, timeboxed.
+  `totalCost` the console renders, the `projectId` they were read from, and
+  `readAt`, upserted by the inbound sweep after each job's replies (at most
+  every 6 hours a job, through the staff console's own
+  `OutreachSmsAdminService.readDeliveryStats`, so both share one cached read and
+  its numbers; a failed read skips the job's receipts until a later pass)
+  because Peerly keeps a job's stats for about 90 days; off the outreach row for
+  the same `updatedAt` reason. This row is also what the console's detail page
+  renders, so opening a send reads no vendor at all: a Peerly `detailedstats`
+  call costs 11-18s at prod p90 and used to block the page on every view
+  (2026-12-10). The console serves it only when `projectId` matches the row's
+  live `projectId` and the three totals are non-NULL (a replaced job's numbers,
+  and rows written before this, must not read as current); otherwise a completed
+  send falls back to that live read, bounded to the PAGE's 3s. The bound is the
+  caller's, never inside `readDeliveryStats` — the sweep must ride out a slow
+  read, or the console stays blank for six hours.
   `getSmsResults` reports `notDelivered` as the failed share of receipts
   applied to the people texted, capped at those with no reply and no opt-out,
   because Peerly counts receipts per message for the whole job and never per

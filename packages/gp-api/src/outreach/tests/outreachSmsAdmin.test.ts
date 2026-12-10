@@ -2075,18 +2075,20 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     // freshly-configured mock.
     const seedStoredStats = (
       outreachId: number,
+      projectId: string,
       overrides: Partial<{
-        sentTotal: number
-        receivedTotal: number
+        sentTotal: number | null
+        receivedTotal: number | null
         delivered: number
         failed: number
         unconfirmed: number
-        totalCost: number
+        totalCost: number | null
       }> = {},
     ) =>
       service.prisma.outreachSmsDelivery.create({
         data: {
           outreachId,
+          projectId,
           sentTotal: 100,
           receivedTotal: 4,
           delivered: 90,
@@ -2100,7 +2102,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
     it('merges the live job and stats onto the row', async () => {
       const row = await seedOutreach({ projectId: 'peerly-job-detail-ok' })
-      await seedStoredStats(row.id)
+      await seedStoredStats(row.id, row.projectId!)
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
@@ -2116,7 +2118,10 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     // numbers the page needs, so a stored row must never hit Peerly at all.
     it('renders the stored sweep receipts without a vendor read', async () => {
       const row = await seedOutreach({ projectId: 'peerly-job-detail-stored' })
-      await seedStoredStats(row.id, { delivered: 1180, totalCost: 12.5 })
+      await seedStoredStats(row.id, row.projectId!, {
+        delivered: 1180,
+        totalCost: 12.5,
+      })
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
@@ -2130,6 +2135,62 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         totalCost: 12.5,
       })
       expect(getJobDetailedStats).not.toHaveBeenCalled()
+    })
+
+    // A replaced job's receipts belong to a job that was canceled. Serving
+    // them under the new job would show a send's deliveries as if they had
+    // already happened.
+    it("does not serve a replaced job's receipts as the new job's", async () => {
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-replaced-new',
+      })
+      await seedStoredStats(row.id, 'peerly-job-detail-replaced-old', {
+        delivered: 1180,
+        totalCost: 12.5,
+      })
+      // If the stale row were served, this answer would never be asked for.
+      getJobDetailedStats.mockResolvedValue({
+        sentTotal: 7,
+        receivedTotal: 1,
+        delivered: 6,
+        deliveryFailed: 1,
+        deliveryUnconfirmed: 0,
+        totalCost: 0.42,
+      })
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(getJobDetailedStats).toHaveBeenCalled()
+      expect(res.data.stats).toMatchObject({ sentTotal: 7, totalCost: 0.42 })
+    })
+
+    // A row written before the console read from here carries NULL totals:
+    // the migration could not know replies or cost, and a fabricated 0 would
+    // report "$0.00" on a send that really cost something.
+    it('reads live when a stored row has unknown totals', async () => {
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-legacy-row',
+      })
+      await seedStoredStats(row.id, 'peerly-job-detail-legacy-row', {
+        sentTotal: null,
+        receivedTotal: null,
+        totalCost: null,
+      })
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(getJobDetailedStats).toHaveBeenCalled()
+      expect(res.data.stats).toMatchObject({ sentTotal: 100, delivered: 90 })
     })
 
     it('serves a send-day row already ratcheted to in_progress', async () => {
@@ -2152,7 +2213,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         date: subDays(new Date(), 2),
         projectId: 'peerly-job-detail-sent',
       })
-      await seedStoredStats(row.id)
+      await seedStoredStats(row.id, row.projectId!)
 
       const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 

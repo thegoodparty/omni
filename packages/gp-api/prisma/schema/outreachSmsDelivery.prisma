@@ -7,16 +7,32 @@
 // This IS the console's detail stats: the admin page reads the row here rather
 // than paying a 10s+ Peerly detailedstats call on every open. sentTotal,
 // receivedTotal and totalCost are stored alongside the receipt counters the
-// sweep needed so the page renders the same six numbers the live read used to.
+// sweep needed so the page renders the same numbers the live read used to.
+//
+// The three console totals are NULLABLE on purpose. Rows written before the
+// console read from here could not know them, and a fabricated 0 would show
+// staff "$0.00" and "0 replies" on a send that really had both; NULL means
+// "unknown", and the page reads live instead. The sweep always writes all
+// three, so a row it has refreshed is never NULL. The columns also carry a
+// DB default of 0 so a task on the PREVIOUS release, which upserts without
+// them, cannot fail a not-null violation during a rollout.
+//
+// Nothing scopes this row to a Peerly job on purpose beyond projectId below:
+// a replaced job's receipts belong to the job the row pointed at then, so the
+// row records which one it read.
 model OutreachSmsDelivery {
   outreachId    Int      @id @map("outreach_id")
   outreach      Outreach @relation(fields: [outreachId], references: [id], onDelete: Cascade)
-  sentTotal     Int      @map("sent_total")
-  receivedTotal Int      @map("received_total")
+  // The Peerly job these receipts came from. A replaced job's numbers must
+  // never render as the new job's, so the console compares it to the row's
+  // live projectId before serving them.
+  projectId     String?  @map("project_id")
+  sentTotal     Int?     @default(0) @map("sent_total")
+  receivedTotal Int?     @default(0) @map("received_total")
   delivered     Int
   failed        Int
   unconfirmed   Int
-  totalCost     Float    @map("total_cost")
+  totalCost     Float?   @default(0) @map("total_cost")
   readAt        DateTime @map("read_at")
 
   @@map("outreach_sms_delivery")

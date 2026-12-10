@@ -381,6 +381,34 @@ describe('outreachInboundSweep', () => {
     })
   })
 
+  // The console's page-render fallback is bounded to 3s, but the sweep is a
+  // background job: whatever it reads is what the console shows for the next
+  // six hours, so it must ride out a slow read rather than drop it. Peerly
+  // documents this endpoint at 45s-4min on a busy account.
+  it('rides out a slow stats read instead of inheriting the console timeout', async () => {
+    vi.stubEnv('STATS_READ_TIMEOUT_MS', '10')
+    vi.stubEnv('VENDOR_READ_TIMEOUT_MS', '10')
+    const outreach = await createSweepableOutreach()
+    await service.prisma.outreach.update({
+      where: { id: outreach.id },
+      data: { projectId: 'peerly-job-slow-stats' },
+    })
+    getJobDetailedStats.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(DETAILED_STATS), 50)
+        }),
+    )
+
+    await service.jobs.runSchedule('outreachInboundSweep')
+
+    expect(
+      await service.prisma.outreachSmsDelivery.findUnique({
+        where: { outreachId: outreach.id },
+      }),
+    ).toMatchObject({ delivered: 2, failed: 1 })
+  })
+
   it('keeps the replies when the stats read fails', async () => {
     const outreach = await createSweepableOutreach()
     // Its own job id: the stats read is the console's, cached per job for

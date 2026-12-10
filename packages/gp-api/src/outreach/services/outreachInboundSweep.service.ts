@@ -676,6 +676,9 @@ export class OutreachInboundSweepService extends createPrismaBase(
       return
     }
     const data = {
+      // Which job these numbers came from: the console refuses to serve them
+      // once the row points at a different (replaced) job.
+      projectId: outreach.projectId,
       sentTotal: stats.sentTotal,
       receivedTotal: stats.receivedTotal,
       delivered: stats.delivered,

@@ -38,12 +38,19 @@ from our own row and the job read, both still live.
 
 ## Consequences
 
-- `OutreachSmsDelivery` carries `sent_total`, `received_total` and `total_cost`
-  in addition to the receipt counters, because it is now the console's data
-  source and must hold every number the page renders.
-- A completed send with no stored row yet still reads live, bounded to 3s. Any
-  other send with no stored row renders no stats instead of asking the vendor
-  to confirm a zero.
+- `OutreachSmsDelivery` carries `sent_total`, `received_total`, `total_cost`
+  and the `project_id` it was read from, because it is now the console's data
+  source and must hold every number the page renders. The totals are nullable
+  (NULL means unknown, and the page reads live) and carry a DB default so a
+  task on the previous release can still insert during a rollout.
+- The console serves a stored row only when its `project_id` is the row's live
+  job and its totals are known. A replaced job's receipts belong to a job that
+  was canceled, and a pre-existing row cannot know replies or cost; serving
+  either would report a send's deliveries or a $0.00 as if it were real.
+- A completed send with no usable stored row still reads live, bounded to 3s.
+  That bound is the page's, not the sweep's: `readDeliveryStats` is unbounded by
+  its callers' choice, so a slow read in the sweep is stored rather than
+  dropped and the console is not blank until the next pass.
 - The queue's per-job reads are single-flighted and cached per job id, so a
   detail-then-back navigation costs nothing and a mutation invalidates by job.
 - `PeerlyP2pJobService.listAccountJobs` and its error message are deleted: the
