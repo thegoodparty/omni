@@ -301,6 +301,71 @@ const shootFull = async (page, file, where) => {
   const frame = await page.$('[data-gp-frame]')
   return frame.screenshot({ path: file })
 }
+// Rules a design breaks again and again although the rulebook states them, checked
+// on every screen and state: a control the frame cuts off, more than one tab row
+// (learned.md rule 62), and a sentence in 12px muted text (product-design.md §8).
+// Markup under data-inert is copied as shipped and is left out.
+// One problem on many screens (a shared hint, a header) is one line, not one per screen.
+const repeats = new Map()
+const repeat = (problem, at) =>
+  repeats.set(problem, new Set([...(repeats.get(problem) ?? []), at]))
+const designLint = (page, smallType) =>
+  page.evaluate((smallType) => {
+    const frame = document.querySelector('[data-gp-frame]')
+    if (!frame) return { cut: [], tabs: 0, small: [] }
+    const shows = (el) => {
+      const r = el.getBoundingClientRect()
+      return (
+        r.width > 0 &&
+        r.height > 0 &&
+        getComputedStyle(el).visibility !== 'hidden'
+      )
+    }
+    const copied = (el) => el.closest('[data-inert]')
+    const box = frame.getBoundingClientRect()
+    const right = Math.min(box.right, document.documentElement.clientWidth)
+    const label = (el) =>
+      (el.getAttribute('aria-label') || el.textContent || el.tagName)
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 40)
+    const cut = [
+      ...frame.querySelectorAll(
+        'button, a[href], input, select, textarea, [role="radio"], [role="tab"], [role="checkbox"], [role="switch"]',
+      ),
+    ]
+      .filter((el) => shows(el) && !copied(el))
+      .filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.right > right + 1 || r.left < box.left - 1
+      })
+      .map(label)
+    const tabs = [...frame.querySelectorAll('[role="tablist"]')].filter(
+      (el) => shows(el) && !copied(el),
+    ).length
+    const small = []
+    if (smallType) {
+      const probe = document.createElement('span')
+      probe.className = 'text-muted-foreground'
+      frame.appendChild(probe)
+      const muted = getComputedStyle(probe).color
+      probe.remove()
+      if (muted !== getComputedStyle(frame).color)
+        for (const el of frame.querySelectorAll('*')) {
+          if (!shows(el) || copied(el)) continue
+          const own = [...el.childNodes]
+            .filter((n) => n.nodeType === 3)
+            .map((n) => n.textContent)
+            .join(' ')
+            .trim()
+          if (own.split(/\s+/).length < 6) continue
+          const cs = getComputedStyle(el)
+          if (parseFloat(cs.fontSize) <= 12.5 && cs.color === muted)
+            small.push(own.replace(/\s+/g, ' ').slice(0, 60))
+        }
+    }
+    return { cut: [...new Set(cut)], tabs, small }
+  }, smallType)
 // Options may share a screen (the entry, a landing step), so compare within one option.
 const hashes = new Map()
 // An open menu, listbox, popover or dialog must sit inside the frame: one the frame
@@ -432,6 +497,20 @@ for (const { oid, kind, key } of keys) {
       for (const o of await overlaysOut(page))
         found.push(
           `${where}${full ? ', full height' : ''}: the ${o.name} runs ${o.past}px past the frame`,
+        )
+      const lint = await designLint(page, label === 'phone')
+      const at = `${oid} ${kind} ${key}`
+      for (const c of lint.cut)
+        repeat(
+          `the frame cuts off "${c}" at ${width}, so it can't be reached`,
+          at,
+        )
+      if (label === 'phone' && lint.tabs > 1)
+        repeat(`${lint.tabs} tab rows on one screen (learned.md rule 62)`, at)
+      for (const t of lint.small)
+        repeat(
+          `"${t}" is a sentence in 12px muted text; muted 12px is for badges, tags and status (product-design.md §8)`,
+          at,
         )
       if (label === 'phone' || label === 'desktop') {
         const buf = full ?? shot
@@ -869,6 +948,73 @@ const frameWide = (page) =>
       ),
     ),
   )
+// A wait (a Skeleton on screen) holds the place of the step it turns into
+// (product-design.md §6): it is about as tall, so nothing jumps when the content
+// lands, and the step's own actions (Continue, Send) wait with it.
+const waitJobs = Object.entries(canvasMeta).flatMap(([oid, meta]) =>
+  [
+    ...(meta.states ?? []).map((s) => ({ ...s, param: 'state' })),
+    ...(meta.asides ?? []).map((s) => ({ ...s, param: 'step' })),
+  ]
+    .filter((s) => s.of && !only)
+    .map((s) => async () => {
+      const at = (param, key) =>
+        open(
+          375,
+          812,
+          `?view=phone&option=${oid.slice(-1)}&${param}=${encodeURIComponent(key)}`,
+        )
+      const measure = (page) =>
+        page.evaluate(() => {
+          const frame = document.querySelector('[data-gp-frame]')
+          const shows = (el) => el.getClientRects().length > 0
+          return {
+            waiting: [
+              ...(frame?.querySelectorAll('[data-slot="skeleton"]') ?? []),
+            ].some(shows),
+            // A screen that fills the viewport scrolls inside, so take its tallest scroller.
+            height: Math.max(
+              0,
+              ...[frame, ...(frame?.querySelectorAll('*') ?? [])]
+                .filter(
+                  (el) =>
+                    el &&
+                    ['auto', 'scroll'].includes(getComputedStyle(el).overflowY),
+                )
+                .map((el) => el.scrollHeight),
+            ),
+            live: [...(frame?.querySelectorAll('[data-slot="button"]') ?? [])]
+              .filter(
+                (b) =>
+                  shows(b) &&
+                  !b.disabled &&
+                  b.getAttribute('aria-disabled') !== 'true' &&
+                  !b.closest('[data-inert]') &&
+                  /^(continue|next|send|save|schedule|submit|publish)\b/i.test(
+                    b.textContent.trim(),
+                  ),
+              )
+              .map((b) => b.textContent.trim().replace(/\s+/g, ' ')),
+          }
+        })
+      const w = await at(s.param, s.key)
+      const wait = await measure(w.page)
+      await w.ctx.close()
+      if (!wait.waiting) return
+      const d = await at('step', s.of)
+      const done = await measure(d.page)
+      await d.ctx.close()
+      const short = done.height - wait.height
+      if (short > 48 && short > done.height * 0.1)
+        found.push(
+          `${oid} ${s.param === 'state' ? 'state' : 'screen'} ${s.key} at 375: the wait is ${short}px shorter than step ${s.of}, so the page jumps when the content lands (product-design.md §6)`,
+        )
+      for (const b of new Set(wait.live))
+        found.push(
+          `${oid} ${s.param === 'state' ? 'state' : 'screen'} ${s.key}: "${b}" can be pressed while it waits; hold the step's actions until the content lands`,
+        )
+    }),
+)
 await pool([
   ...pageJobs,
   ...shotJobs,
@@ -876,7 +1022,14 @@ await pool([
   ...popupJobs,
   ...controlJobs,
   ...pathJobs,
+  ...waitJobs,
 ])
+for (const [problem, at] of repeats) {
+  const list = [...at]
+  found.push(
+    `${list.length > 3 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ')}: ${problem}`,
+  )
+}
 {
   const seen = new Map()
   for (const p of pairs.values()) {

@@ -247,7 +247,10 @@ copying them.
      axe-core on every shot. It reports errors, blank icons, sideways scroll,
      dead `data-go`, a step it can't take, a screen no path reaches, a screen
      or overlay the frame cuts off (`learned.md` rule 50), screens or states
-     that come out identical, a control with no visible focus, and each
+     that come out identical, a control the frame cuts off, more than one
+     tab row on a screen, a sentence in 12px muted text, a wait shorter
+     than the step it turns into or with that step's actions still live,
+     a control with no visible focus, and each
      serious or critical accessibility rule broken, with the shots. It takes
      under a minute. Run it once per batch of fixes, then again; after a fix
      to a few screens, `--only a/editor,a/review` reshoots just those (it

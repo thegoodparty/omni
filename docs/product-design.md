@@ -341,6 +341,10 @@ loading, failed, and no signal. Design all of them. Each one still answers
   (`packages/gp-webapp/app/shared/utils/RouteLoading.tsx`). A button that's
   working uses `Button loading` (section 5). Never "Loading..." on its own, a
   hand-built pulse or spinner, or a full-screen branded loader.
+- **A wait holds the place of what replaces it.** A skeleton is as tall as
+  the content that lands (two headline lines for a two-line headline), and
+  the step's own actions (Continue, Send, Send a test) are disabled until it
+  lands. `gp-design`'s `shoot.mjs` measures both.
 - **Optional content waits quietly.** A card that may not show at all
   appears only once it's ready, below everything already on screen or in
   space the page keeps for it, so nothing jumps. It gets no skeleton,
