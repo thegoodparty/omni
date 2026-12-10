@@ -151,7 +151,7 @@ const AddOpponentsForm = ({
       </div>
 
       <div className="flex flex-col gap-1">
-        <h3 className="text-lg font-semibold text-foreground">
+        <h3 className="text-base font-semibold text-foreground">
           Add the opponents you want to analyze
         </h3>
         <p className="text-sm text-muted-foreground">
