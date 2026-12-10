@@ -154,8 +154,28 @@ describe('OutreachPeerlyAgentService.agentIdsForCampaign', () => {
       return 'loser@11537225'
     })
 
-    await agents.agentIdsForCampaign(CAMPAIGN_ID)
+    expect(await agents.agentIdsForCampaign(CAMPAIGN_ID)).toEqual([
+      'winner@11537225',
+    ])
     expect(await storedAgentId()).toBe('winner@11537225')
+    expect(track).not.toHaveBeenCalled()
+    expect(JSON.stringify(slackMessage.mock.calls[0])).toContain(
+      'loser@11537225',
+    )
+  })
+
+  it('tells CAS when the agent created event fails', async () => {
+    await createCampaign()
+    track.mockRejectedValue(new Error('segment down'))
+
+    expect(await agents.agentIdsForCampaign(CAMPAIGN_ID)).toEqual([
+      'new-agent@11537225',
+    ])
+    expect(await storedAgentId()).toBe('new-agent@11537225')
+    expect(slackMessage).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(slackMessage.mock.calls[0])).toContain(
+      'password reset',
+    )
   })
 
   it('returns no agent and tells CAS when Peerly refuses', async () => {

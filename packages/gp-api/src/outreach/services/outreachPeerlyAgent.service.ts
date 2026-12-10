@@ -42,22 +42,12 @@ export class OutreachPeerlyAgentService extends createPrismaBase(MODELS.User) {
       )
       // The error itself stays out of Slack: the agent create carries a
       // password.
-      await this.slack
-        .message(
-          {
-            text:
-              `Couldn't create or find the Peerly agent for campaign ` +
-              `${campaignId}. Its text job was created without one: add ` +
-              `the candidate as an agent in Peerly and assign them.`,
-          },
-          CAS_CHANNEL,
-        )
-        .catch((slackErr: Error) =>
-          this.logger.error(
-            { err: slackErr, campaignId },
-            'Peerly agent failure Slack notice failed',
-          ),
-        )
+      await this.notifyCas(
+        campaignId,
+        `Couldn't create or find the Peerly agent for campaign ` +
+          `${campaignId}. Its text job was created without one: add ` +
+          `the candidate as an agent in Peerly and assign them.`,
+      )
       return []
     }
   }
@@ -78,8 +68,7 @@ export class OutreachPeerlyAgentService extends createPrismaBase(MODELS.User) {
       ? await this.readHubspotAgentId(companyHubspotId)
       : null
     if (existing) {
-      await this.storeAgentId(user.id, existing)
-      return existing
+      return this.storeAgentId(user.id, existing)
     }
 
     const created = await this.peerlyAgents.createAgent({
@@ -87,17 +76,41 @@ export class OutreachPeerlyAgentService extends createPrismaBase(MODELS.User) {
       lastName: user.lastName ?? '',
       email: user.email,
     })
-    await this.storeAgentId(user.id, created)
+    const stored = await this.storeAgentId(user.id, created)
+    if (stored !== created) {
+      this.logger.warn(
+        { campaignId, userId: user.id },
+        'Another send stored a Peerly agent first; the new one is unused',
+      )
+      await this.notifyCas(
+        campaignId,
+        `Two Peerly agents were made at once for campaign ${campaignId}. ` +
+          `Agent ${created} is unused: delete it in Peerly.`,
+      )
+      return stored
+    }
     // Feeds the HubSpot emails that tell the candidate to set their Peerly
-    // password and where to log in.
-    void this.analytics
-      .track(user.id, EVENTS.Outreach.PeerlyAgentCreated, {
+    // password and where to log in. Nothing retries it once the agent is
+    // stored, so a failure goes to CAS to email them by hand.
+    try {
+      await this.analytics.track(user.id, EVENTS.Outreach.PeerlyAgentCreated, {
         peerly_agent_id: created,
         agent_email: user.email,
         campaign_id: campaign.id,
         ...(companyHubspotId ? { company_hubspot_id: companyHubspotId } : {}),
       })
-      .catch(() => undefined)
+    } catch (err) {
+      this.logger.error(
+        { err, campaignId },
+        'Peerly agent created event failed',
+      )
+      await this.notifyCas(
+        campaignId,
+        `The candidate on campaign ${campaignId} was made a Peerly agent, ` +
+          `but the event behind their login email failed. Send them the ` +
+          `Peerly password reset and login steps by hand.`,
+      )
+    }
     return created
   }
 
@@ -123,10 +136,31 @@ export class OutreachPeerlyAgentService extends createPrismaBase(MODELS.User) {
   }
 
   // Guarded on null so two sends finalizing at once keep the first agent.
-  private async storeAgentId(userId: number, peerlyAgentId: string) {
-    await this.model.updateMany({
+  // Returns whichever agent is stored afterwards.
+  private async storeAgentId(
+    userId: number,
+    peerlyAgentId: string,
+  ): Promise<string> {
+    const { count } = await this.model.updateMany({
       where: { id: userId, peerlyAgentId: null },
       data: { peerlyAgentId },
     })
+    if (count > 0) return peerlyAgentId
+    const { peerlyAgentId: stored } = await this.model.findUniqueOrThrow({
+      where: { id: userId },
+    })
+    if (!stored) throw new Error('Peerly agent id was not stored')
+    return stored
+  }
+
+  private async notifyCas(campaignId: number, text: string) {
+    await this.slack
+      .message({ text }, CAS_CHANNEL)
+      .catch((err: Error) =>
+        this.logger.error(
+          { err, campaignId },
+          'Peerly agent Slack notice failed',
+        ),
+      )
   }
 }
