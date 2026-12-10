@@ -1,6 +1,6 @@
 ---
 title: Automated review approves through the staff approve action at finalize
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-09
 code: ['#4396']
@@ -9,7 +9,7 @@ scope:
   - packages/gp-api/src/outreach/services/outreachSmsReview.service.ts
   - packages/gp-api/src/outreach/services/outreachSmsAdmin.service.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-09-a-model-outage-sends-the-text-to-staff-without-a-review.md
 ---
 
 # Automated review approves through the staff approve action at finalize

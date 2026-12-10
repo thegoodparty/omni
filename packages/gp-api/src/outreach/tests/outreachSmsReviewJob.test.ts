@@ -732,9 +732,9 @@ describe('outreachSmsReview job', () => {
       expect(await reviewsOf(row.id)).toHaveLength(0)
     })
 
-    it('saves no verdict when the model call fails, so a retry can still review the text', async () => {
+    it('retries a model failure and reviews the text once the model is back', async () => {
       const row = await seedOutreach()
-      jsonCompletion.mockRejectedValue(new Error('bedrock 503'))
+      jsonCompletion.mockRejectedValueOnce(new Error('bedrock 503'))
 
       const result = await service.app
         .get(JobsService)
@@ -745,8 +745,38 @@ describe('outreachSmsReview job', () => {
         })
         .then(() => service.jobs.settle({ allowDeadLetters: true }))
 
+      expect(jsonCompletion).toHaveBeenCalledTimes(2)
+      expect(result.deadLetters).toHaveLength(0)
+      expect(await reviewsOf(row.id)).toHaveLength(1)
+    })
+
+    it('leaves the text for staff when the model stays down, with no review, notice or approval', async () => {
+      enabledFlags.add(WIN_SMS_AUTO_APPROVE_FLAG)
+      const row = await seedOutreach({
+        script: CLEAN_SCRIPT,
+        message: CLEAN_SCRIPT,
+      })
+      jsonCompletion.mockRejectedValue(new Error('bedrock 503'))
+
+      const result = await service.app
+        .get(JobsService)
+        .send('outreachSmsReview', {
+          outreachId: row.id,
+          messageHash: hashSmsMessage(CLEAN_SCRIPT),
+          trigger: OutreachReviewTrigger.finalize,
+        })
+        .then(() => service.jobs.settle({ allowDeadLetters: true }))
+
+      expect(jsonCompletion).toHaveBeenCalledTimes(3)
+      expect(result.deadLetters).toHaveLength(0)
       expect(await reviewsOf(row.id)).toHaveLength(0)
-      expect(result.deadLetters).toHaveLength(1)
+      const after = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: row.id },
+      })
+      expect(after.approvedAt).toBeNull()
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(slackMessage).not.toHaveBeenCalled()
     })
 
     it('dead-letters when the review cannot be saved, instead of dropping it', async () => {

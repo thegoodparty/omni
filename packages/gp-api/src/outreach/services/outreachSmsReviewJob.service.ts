@@ -33,6 +33,7 @@ import { formatScheduledSend } from '../util/scheduledSendLabel.util'
 import {
   AUTOMATED_REVIEW_APPROVER,
   SmsPaymentNotSettledException,
+  SmsReviewModelUnavailableError,
   SmsSendWindowClosedException,
 } from '../util/smsApproveRefusal.util'
 import { OutreachNotificationService } from './outreachNotification.service'
@@ -148,14 +149,27 @@ export class OutreachSmsReviewJobService extends createPrismaBase(
       return
     }
 
-    const review = await this.smsReview.review({
-      message,
-      script: row.script ?? message,
-      campaign: row.campaign,
-      outreach: row,
-      mode: 'job',
-      userId: String(row.campaign.userId),
-    })
+    let review: Awaited<ReturnType<OutreachSmsReviewService['review']>>
+    try {
+      review = await this.smsReview.review({
+        message,
+        script: row.script ?? message,
+        campaign: row.campaign,
+        outreach: row,
+        mode: 'job',
+        userId: String(row.campaign.userId),
+      })
+    } catch (err) {
+      if (!(err instanceof SmsReviewModelUnavailableError)) throw err
+      if (job.retryCount < job.retryLimit) throw err
+      // No row: an unsure one would email the candidate and let the deadline
+      // sweep cancel a text that only waited on our outage.
+      this.logger.warn(
+        { err, outreachId },
+        'SMS review model unavailable after retries; the text waits for staff',
+      )
+      return
+    }
 
     // The model call takes up to 30s, long enough for another edit to land.
     const current = await this.model.findUnique({
