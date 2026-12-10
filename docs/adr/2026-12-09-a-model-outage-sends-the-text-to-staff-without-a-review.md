@@ -3,7 +3,7 @@ title: A model outage sends the text to staff without a review row
 status: active
 decided_by: [tomer-tgp]
 date: 2026-12-09
-code: ['#PR']
+code: ['#4418']
 scope:
   - packages/gp-api/src/outreach/services/outreachSmsReviewJob.service.ts
   - packages/gp-api/src/outreach/services/outreachSmsReview.service.ts
