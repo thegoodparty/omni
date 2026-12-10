@@ -1,11 +1,8 @@
 # Review lens: the questions the page has to answer
 
 These are the questions our head of product asks in every design review. The page
-answers them before anyone has to ask. The builder uses them three times: to
-write How we read the task at the top of the page (step 4), as the bar every
-option is drawn to (steps 5 and 6), and as a self-check before showing anything
-(step 7). The senior design review (step 8, on request) asks the same
-questions with fresh eyes.
+answers them before anyone has to ask. Use them twice: to write How we read the task at the
+top of the page (step 4), and as a checklist for the senior design review (step 8).
 
 When the ticket, the code or the data can't answer a question, write "Unknown" on
 the page and put the question in the comment you post back. Never invent a number.
@@ -106,45 +103,3 @@ Check every option against `docs/product-design.md` and
   clause that asks for it?
 - Small type, low contrast, or a flow only a technical user would get through are
   accessibility problems. Fix them.
-
-## The senior designer's questions
-
-The questions the senior design review asks (`senior-review.md`). The builder
-answers them first, while drawing and again in step 7, so the first draft
-already holds up to them. A "Do" is a must-fix.
-
-### Task reviewer
-
-Does it solve the task and follow every clause of the
-designer's direction? Is every other question in this file answered on the
-page? On an options page, are the three options really
-different approaches, not one design three ways? Does any option change an
-existing system (lists, filters, outreach) the ticket doesn't ask to
-change? Read `<work>/notes/coverage.md`: is every clause of the ticket and
-the direction on it, and is each one really drawn on the screen it names
-or asked in #questions? Does any option reverse or drop an active ADR a
-person decided without a quoted task clause asking for it? That is a Do.
-Does it hold up on a phone and on desktop? Are the hierarchy, copy and
-every state (empty, loading, AI working, error, filled) right? Does every
-loading or AI working state take the same space as the content that
-replaces it, so nothing jumps when it arrives? Is nothing invented, and is
-nothing drawn that the task didn't ask for? Are the open questions and the
-list of what changes honest, complete and ranked?
-
-### Rules reviewer
-
-Does it follow the rulebook and the design system,
-built only from existing components through their documented props, with
-no undeclared restyles and no hardcoded colors, sizes or spacing? Check
-every declared mutation (the Mutations list): is there an existing product
-solution it duplicates, and is there really no component? Any undeclared
-visual override or hardcoded value is a Do. Does any "Not drawn" row
-cover page chrome (the sidebar, the title bar, the chat dock) rather than a
-closed dialog, a flag branch or a staff-only part? That is a Do. Is every copied screen
-faithful to today's product? Does every rule in `learned.md` hold, and
-does the copy pass the copy docs? Read the accessibility lines from
-`scripts/flow/shoot.mjs`: one on markup the design adds is a Do; one on a
-screen copied as shipped goes under "Rulebook vs code". Check the hover
-and focus crops in `controls/`; disable each control that can be disabled
-and screenshot it, which no crop shows. Does it change a component other
-screens use without asking under Decisions needed?
