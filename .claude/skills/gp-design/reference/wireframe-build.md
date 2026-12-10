@@ -22,6 +22,10 @@ imports the real components from `packages/styleguide`
 - `steps` (optional): the happy path in order, `{ key, label }` per screen
   with `entry` first. Without it the order is
   `entry` then the first path's screens, else the screens' key order.
+- `asides` (optional): screens in `screens` that are not steps (a drawer, an
+  edit opened from review), each `{ label, of }`: the label the canvas shows
+  and the step it hangs off. Without one, such a screen sits last on the
+  canvas under its raw key.
 - `states`: Other states, each `{ label, screen }`, plus `of` naming the step
   key it belongs to (the lint fails on a key with no screen) and `values` to
   start that state's `useFlowState` somewhere other than the defaults
@@ -461,7 +465,9 @@ text in What changes from today ("Every option must have").
   every state and affected screen `of`, and the Other states appendix and the
   canvas both group by it. Anything the
   user only sees later goes later on the page, even when it is built first.
-  The canvas follows the same order. No ways-in boards, no flow diagrams, no
+  The canvas follows the same order. The numbering comes from `steps`: the
+  clickable flow, the Other states captions and the canvas headings all read
+  it, so `src.html` needs nothing extra for it. No ways-in boards, no flow diagrams, no
   questions page. How we read the task is short, one or two
   sentences each, and answers the questions in `review-lens.md`. "Unknown" is
   a valid answer, and each one is also a line in `#questions`. It holds:

@@ -323,6 +323,11 @@ export const mount = (flows: Record<string, FlowModule>) => {
         oid,
         {
           screens: Object.keys(f.screens),
+          asides: Object.entries(f.asides ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            of: s.of,
+          })),
           steps: stepOrder(f).map((key) => ({
             key,
             label: f.steps?.find((s) => s.key === key)?.label ?? key,

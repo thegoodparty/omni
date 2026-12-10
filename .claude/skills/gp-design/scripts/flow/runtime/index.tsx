@@ -40,6 +40,9 @@ export type States = Record<
   string,
   { label: string; screen: Screen; values?: FlowValues; of?: string }
 >
+// Screens off the happy path (a drawer, an edit opened from review): the label
+// the canvas shows and of, the step they hang off.
+export type Asides = Record<string, { label: string; of: string }>
 export type Affected = Record<
   string,
   { label: string; where: string; screen: Screen; of?: string }
@@ -49,6 +52,7 @@ export type FlowModule = {
   steps?: Steps
   states?: States
   affected?: Affected
+  asides?: Asides
   products?: Product[]
   paths?: Paths
 }

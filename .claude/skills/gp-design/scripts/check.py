@@ -597,7 +597,7 @@ def main():
 
     for bid in ('brief', 'brief-user', 'brief-problem', 'brief-solution', 'brief-data',
                 'brief-measure', 'brief-entry', 'reach', 'feedback-ask', 'questions',
-                'brief-sources', 'brief-not-solved'):
+                'brief-sources', 'brief-not-solved', 'settled'):
         if f'id="{bid}"' not in html:
             problems.append(f'missing How we read the task block id="{bid}"')
     if re.search(r'\bopen questions?\b', text, flags=re.I):

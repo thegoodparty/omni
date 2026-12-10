@@ -14,7 +14,7 @@ import { Button } from '@styleguide/components/ui/button'
 import { Input } from '@styleguide/components/ui/input'
 import { Label } from '@styleguide/components/ui/label'
 import { GoodPartyOrgLogo } from '@styleguide/components/ui/good-party-org-logo'
-import type { Affected, Paths, Screens, States, Steps } from 'gp-flow'
+import type { Affected, Asides, Paths, Screens, States, Steps } from 'gp-flow'
 
 // The flow step title, copied from Intro.tsx in app/dashboard/outreach/v2/social.
 const Intro = ({ title, body }: { title: string; body: string }) => (
@@ -120,6 +120,11 @@ export const steps: Steps = [
   { key: '1', label: 'Step label' },
   { key: '2', label: 'Landing label' },
 ]
+
+// Screens off the happy path (a drawer, an edit opened from review), each with
+// the label the canvas shows and of, the step it hangs off. Leave it empty when
+// every screen is a step.
+export const asides: Asides = {}
 
 // Other states: every state the build will need, each one screen with a one-line label
 // and of, the step key it belongs to.

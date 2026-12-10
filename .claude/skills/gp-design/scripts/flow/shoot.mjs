@@ -1015,17 +1015,18 @@ if (!only) {
         })
       else found.push(`canvas: no screenshot of ${oid} step ${s.key}`)
     }
-    // A screen off the happy path (a drawer, a menu's page) still belongs on
-    // the canvas, after the steps.
+    // A screen off the happy path (a drawer, a menu's page) sits under the
+    // step its asides entry names, else after the steps.
     const others = []
     const onPath = new Set(meta.steps.map((s) => s.key))
     for (const key of (meta.screens ?? []).filter((k) => !onPath.has(k))) {
       const p = await pair('screen', key)
+      const aside = (meta.asides ?? []).find((a) => a.key === key)
       if (p)
         others.push({
           id: uniq(`${x}-${slug(key)}`),
-          title: key,
-          step: meta.steps.length,
+          title: aside?.label ?? key,
+          step: aside ? at(aside) : meta.steps.length,
           ...p,
         })
     }
@@ -1052,12 +1053,13 @@ if (!only) {
         })
     }
     // The canvas tells the story in the order the user lives it: one section
-    // per step, its screen first, then its states and the screens elsewhere
-    // it changes. What belongs to no step comes last.
+    // per step, its screen first, then the screens off the path that hang off
+    // it, its states, and the screens elsewhere it changes. What belongs to no
+    // step comes last.
     const moments = [...meta.steps, null]
       .map((s, i) => ({
         title: s ? `${i + 1}. ${s.label}` : 'Not on a step',
-        frames: [...steps, ...states, ...others, ...affected].filter(
+        frames: [...steps, ...others, ...states, ...affected].filter(
           (f) => f.step === i,
         ),
       }))

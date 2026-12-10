@@ -1313,6 +1313,7 @@ if (!shared && stepsExport && ts.isArrayLiteralExpression(stepsExport)) {
 for (const [name, kind] of [
   ['states', 'state'],
   ['affected', 'affected screen'],
+  ['asides', 'off-path screen'],
 ]) {
   const ex = exported(name)
   if (shared || !ex || !ts.isObjectLiteralExpression(ex)) continue
@@ -1336,6 +1337,12 @@ for (const [name, kind] of [
   }
 }
 const affected = keysOf('affected')
+for (const k of keysOf('asides') ?? [])
+  if (screens && !screens.includes(k))
+    problems.push({
+      line: 1,
+      message: `asides: "${k}" names no screen (screens has ${screens.join(', ')})`,
+    })
 if (!shared && (states === null || !states.length))
   problems.push({
     line: 1,

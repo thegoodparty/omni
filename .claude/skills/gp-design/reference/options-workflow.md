@@ -52,7 +52,8 @@ screen and state uses one "today": the one `fixtures.md` gives, or else one
 date you pick, written once on the page (How we read the task, Data), that
 every other date counts from. When the fixtures lack something the design
 needs and no code computes it, use a plausible value, keep every date after
-that today, and add "add <what> to fixtures.md" under Decisions needed.
+that today, and add "add <what> to fixtures.md" under Not drawn in
+`#brief-not-solved`: it is a chore, not a question.
 "Gap:" is for components only.
 
 One story runs end to end: pick one fixture case (one issue, one survey, one
@@ -186,10 +187,11 @@ copying them.
    task, one per line, quoted, with where it lands. A clause is each thing the
    ticket, its scope, the meeting notes it carries and the designer's
    direction ask for, mention or leave open ("evaluate X", "out of scope: X").
-   Each lands in one of two places: the screen key that draws it, per option
-   when the options differ, or `questions` with the question it became under
-   "Decisions needed". An out-of-scope or "evaluate" clause is a question, not
-   a silence. A clause drawn other than as written goes in `#<x>-drops` too.
+   Each lands in one of three places: the screen key that draws it, per
+   option when the options differ; `questions`, with the question it became
+   under "Decisions needed", when only a person can settle it; or
+   `brief-not-solved`, for a clause the task itself puts out of scope. An
+   "evaluate" clause is a question, not a silence. A clause drawn other than as written goes in `#<x>-drops` too.
    No clause stays without a place. Draw only what the task asks: every
    screen, section and state on the page answers a clause of the ticket or
    the direction, or is a screen the flow passes through to get there.
@@ -393,7 +395,8 @@ and the round goes on.
 6. Hand back in one short line: what changed and the link. Post nothing
    for review anywhere unless the person asks.
 7. When a decision under Decisions needed is answered, move it in the same
-   publish to Settled (`#settled`): the answer, who decided and the date.
+   publish to Settled (`#settled`): the answer, who decided (a person's name,
+   or "the ticket" or the doc that settles it) and the date.
 8. When the direction is approved, write it to the card as §5 of `../SKILL.md`
    says.
 
