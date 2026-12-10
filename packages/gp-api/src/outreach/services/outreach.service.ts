@@ -774,13 +774,16 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     await this.smsReviewJob.enqueue(outreachId, OutreachReviewTrigger.finalize)
 
     // A Campaign Manager card's key moves to the booked send, so the card
-    // reads as sent.
-    await this.drafts.takeCardKey(outreachId)
-    if (outreach.sourceDraftOutreachId !== null) {
-      await this.drafts.deleteSourceDraft(
-        campaign.id,
-        outreach.sourceDraftOutreachId,
-      )
+    // reads as sent. Last, so a failure here skips none of the launch steps
+    // above it; a redelivery finishes it.
+    const handOffCard = async () => {
+      await this.drafts.takeCardKey(outreachId)
+      if (outreach.sourceDraftOutreachId !== null) {
+        await this.drafts.deleteSourceDraft(
+          campaign.id,
+          outreach.sourceDraftOutreachId,
+        )
+      }
     }
 
     await this.tryTrackCampaignScheduled(
@@ -799,6 +802,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         { outreachId, campaignId: campaign.id },
         'Campaign has no user — skipping finalize notifications',
       )
+      await handOffCard()
       return 'finalized'
     }
 
@@ -809,6 +813,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       billableTextCount: outreach.billableTextCount ?? undefined,
     })
 
+    await handOffCard()
     return 'finalized'
   }
 

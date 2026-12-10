@@ -86,6 +86,7 @@ const smsCardContext = (draft: OutreachDetail | null) => {
       ...(card.side !== undefined && { side: card.side }),
     },
     ...(card.roundTwoSize !== undefined && { roundTwoSize: card.roundTwoSize }),
+    ...(card.purpose !== undefined && { initialPurpose: card.purpose }),
   }
 }
 
