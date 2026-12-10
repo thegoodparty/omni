@@ -1225,13 +1225,20 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   }
 
   /**
-   * Staff reschedule: move the send to a new day without touching the
-   * message. Vendor first, then DB — a Peerly failure leaves the row
-   * untouched (the editScript convention). Approval stamps are KEPT (the
-   * editor is the approver, same product decision as the script edit); a
-   * booked row is rebooked on the new day (clear then re-request, since
-   * Peerly allows one open canvasser request per job) and its
-   * canvassRequestedAt re-stamped.
+   * Staff reschedule: move the send to a new day and/or a new wall-clock
+   * start, without touching the message. Vendor first, then DB — a Peerly
+   * failure leaves the row untouched (the editScript convention). Approval
+   * stamps are KEPT (the editor is the approver, same product decision as
+   * the script edit); a booked row is rebooked on the new day/time (clear
+   * then re-request, since Peerly allows one open canvasser request per job)
+   * and its canvassRequestedAt re-stamped.
+   *
+   * The send time is what a candidate picks in the product and what Peerly
+   * opens its window at in each contact's local zone. Until now only the
+   * candidate could set it, so a staff member asked to move a send to 9 a.m.
+   * had to schedule canvassers by hand in Peerly's UI and leave GoodParty
+   * saying something else (incident 2026-12-10, 22:10). This is that gap:
+   * both systems move together, or neither does.
    */
   async editDate(
     outreachId: number,
@@ -1271,11 +1278,11 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     if (!isAfter(input.sendAt, new Date())) {
       throw new BadRequestException('The new send time must be in the future')
     }
-    // The two fields must name the same ET calendar day: the DB stores the
+    // The fields must name the same ET calendar day: the DB stores the
     // instant while Peerly's window is set from scheduledLocalDate, so an
     // incoherent pair (possible from a raw M2M caller — the console picker
-    // derives both from one input) would permanently split them. Checked
-    // here, not in contracts: the timezone authority is server-side.
+    // derives all of them from one input) would permanently split them.
+    // Checked here, not in contracts: the timezone authority is server-side.
     if (
       formatInTimeZone(input.sendAt, EASTERN_TIMEZONE, DATE_FMT) !==
       input.scheduledLocalDate
@@ -1284,8 +1291,13 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         'scheduledLocalDate must match the Eastern calendar day of sendAt',
       )
     }
-
-    const startTime = resolveSendWindowStart(row.scheduledLocalTime)
+    // The time staff picked, or the row's own when the request carries none
+    // (a day-only reschedule). resolveSendWindowStart is the same function
+    // approve uses, so the console can never book a window peerly would not
+    // accept: it floors/caps the start inside the fixed 9pm close.
+    const scheduledLocalTime =
+      input.scheduledLocalTime ?? row.scheduledLocalTime
+    const startTime = resolveSendWindowStart(scheduledLocalTime)
     await this.peerlyP2pJobService.updateJobSchedule({
       jobId: row.projectId,
       campaignId: row.campaignId,
@@ -1320,8 +1332,8 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         throw error
       }
       try {
-        // The rebook keeps the candidate's chosen wall-clock window start
-        // (honor-send-time), same as approve — only the day moved.
+        // The rebook keeps the send's wall-clock window start
+        // (honor-send-time), same as approve — the day and/or the time moved.
         await this.peerlyP2pJobService.requestCanvassers(row.projectId, {
           date: input.scheduledLocalDate,
           startTime,
@@ -1347,6 +1359,11 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       data: {
         date: input.sendAt,
         scheduledLocalDate: input.scheduledLocalDate,
+        // Only when staff actually moved the clock, so a day-only reschedule
+        // leaves the candidate's stored choice untouched.
+        ...(input.scheduledLocalTime && {
+          scheduledLocalTime: input.scheduledLocalTime,
+        }),
         ...(wasBooked && { canvassRequestedAt: new Date() }),
         // Any edit wipes a denial and re-queues (the console convention
         // editScript follows) — a date-edited denied row must not stay
