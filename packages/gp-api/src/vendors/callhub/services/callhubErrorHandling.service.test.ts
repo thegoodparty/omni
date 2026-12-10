@@ -271,6 +271,14 @@ describe('CallhubErrorHandlingService', () => {
       ).toBe(false)
     })
 
+    it('is false for a 408 request timeout, which may have executed', () => {
+      // 408 stays transient for handleApiError (a non-repeating caller is
+      // unchanged) but is not repeat-safe: CallHub may have processed the
+      // request before we stopped waiting.
+      expect(isRecoverableCallhubError(axiosError(408, {}))).toBe(false)
+      expect(isRecoverableCallhubError(axiosError(401, {}))).toBe(true)
+    })
+
     it('is false for a 5xx and for a network failure with no response', () => {
       expect(isRecoverableCallhubError(axiosError(502, {}))).toBe(false)
       expect(isRecoverableCallhubError(new AxiosError('Network Error'))).toBe(

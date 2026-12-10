@@ -170,13 +170,23 @@ const isRecoverableBody = (data?: CallhubErrorData): boolean =>
   isImportInProgress(data) ||
   isGenericRetryableError(data)
 
-// Statuses a caller may retry on: 429 throttle, 401 auth (a rotated/expired
-// token recovers on the next attempt), 408 request timeout.
+// Statuses the shared classifier treats as TRANSIENT: 429 throttle, 401 auth (a
+// rotated/expired token recovers on the next attempt), 408 request timeout.
+// handleApiError reads the whole list, so a caller that does not repeat the
+// request keeps treating every one of them as retryable-by-someone.
 const RECOVERABLE_4XX_STATUSES = [401, 408, 429]
+
+// The subset of the above a caller may actually REPEAT the request on. A 408 is
+// transient but not repeat-safe: it says only that we stopped waiting, not that
+// CallHub refused the request before processing it, so the work may already
+// have happened. That is money on the rental POST (POST /v1/numbers/rent/
+// carries a recurring charge) — repeating a 408 there can rent and bill a
+// second number (Cursor Bugbot finding, 2026-12-10).
+const REPEATABLE_4XX_STATUSES = [401, 429]
 
 // True when a CallHub failure is safe for a caller to repeat: CallHub rejected
 // the request BEFORE processing it (a 4xx) and the shared classifier reads it
-// as transient, by status or by the verbatim vendor body. 5xx and network
+// as transient, by status or by the verbatim vendor body. 5xx, 408 and network
 // failures are false because the request may already have executed — retrying
 // a rental on one of those could rent (and bill) a second number.
 export const isRecoverableCallhubError = (error: unknown): boolean => {
@@ -186,7 +196,7 @@ export const isRecoverableCallhubError = (error: unknown): boolean => {
   const status = error.response?.status
   if (typeof status !== 'number' || status < 400 || status >= 500) return false
   return (
-    RECOVERABLE_4XX_STATUSES.includes(status) ||
+    REPEATABLE_4XX_STATUSES.includes(status) ||
     isRecoverableBody(error.response?.data)
   )
 }

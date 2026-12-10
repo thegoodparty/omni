@@ -212,6 +212,18 @@ describe('CallhubNumbersService', () => {
       expect(http.post).toHaveBeenCalledTimes(1)
     })
 
+    // A 408 says only that we stopped waiting, not that CallHub refused the
+    // rental before processing it — a second POST could rent and bill a second
+    // number (Cursor Bugbot finding, 2026-12-10).
+    it('does not retry a 408 timeout on the rental POST, which may have rented a number', async () => {
+      http.post.mockRejectedValue(createAxiosError({ detail: 'timeout' }, 408))
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
     it('surfaces a national (no-prefix) rental failure without retrying', async () => {
       http.post.mockRejectedValue(
         createAxiosError(

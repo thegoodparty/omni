@@ -84,8 +84,9 @@ export class CallhubNumbersService {
 
   // CallHub's generic "please try again" 400 refused the rental before it
   // rented anything, so one retry turns a vendor blip into the callback number
-  // the candidate needs instead of a 502 (ENG-11880, 2026-12-10). 5xx and
-  // network failures are not retried here: the rental may have executed.
+  // the candidate needs instead of a 502 (ENG-11880, 2026-12-10). 5xx, 408
+  // timeouts and network failures are not retried here: the rental may have
+  // executed, and a second rental is a second recurring charge.
   private async rentWithOneRetry(
     params: RentNumberParams,
   ): Promise<CallhubRentedNumber> {
