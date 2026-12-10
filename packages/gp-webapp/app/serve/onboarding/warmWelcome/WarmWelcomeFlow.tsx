@@ -171,6 +171,13 @@ const PANEL_CONSENT_VERSION = 'warm-welcome-set-it-up-2026-11-25'
 const composeInvite = (chunk: string): string =>
   composeManagedInvite(`${MANAGED_INVITE_GREETING}${chunk.trim()}`)
 
+// The phrase that names a focus mid-sentence. gp-api answers a title where
+// a card has no phrase of its own, and a title does not read there. A
+// priority reused for the pick can carry an older title than its card, so
+// the phrase is checked against both.
+const focusPhrase = (recapLine: string, titles: string[]): string | null =>
+  titles.includes(recapLine) ? null : recapLine
+
 const WarmWelcomeFlow = ({
   data,
 }: {
@@ -330,7 +337,12 @@ const WarmWelcomeFlow = ({
       (focus?.searchPending === true &&
         Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS))
   const [pickedKey, setPickedKey] = useState<string | null>(null)
-  const [focusLine, setFocusLine] = useState<string | null>(null)
+  // The pick as this visit's save answered it: the recap's line, and the
+  // phrase the Civic Panel ask names.
+  const [savedNow, setSavedNow] = useState<{
+    line: string
+    phrase: string | null
+  } | null>(null)
   const picked = pickedKey ?? focus?.saved?.focusKey ?? null
 
   const steps = warmWelcomeSteps({
@@ -408,7 +420,7 @@ const WarmWelcomeFlow = ({
 
   const [saving, setSaving] = useState(false)
   const [exiting, setExiting] = useState(false)
-  const [residentsAt, setResidentsAt] = useState<'see' | 'ask'>('see')
+  const [residentsAt, setResidentsAt] = useState<'open' | 'see' | 'ask'>('open')
 
   const checkpoint = (next: WarmWelcomeStepId): void => {
     clientRequest('PUT /v1/elected-office/:id', {
@@ -430,6 +442,7 @@ const WarmWelcomeFlow = ({
       electedOfficeId: office.id,
       ...properties,
     })
+    if (next === 'warm-residents') setResidentsAt('open')
     setStep(next)
     // The checkpoint is saved behind the move, so it never holds the motion.
     checkpoint(next)
@@ -514,7 +527,10 @@ const WarmWelcomeFlow = ({
           focusKey: card.key,
         },
       )
-      setFocusLine(saved.recapLine)
+      setSavedNow({
+        line: saved.recapLine,
+        phrase: focusPhrase(saved.recapLine, [saved.title, card.title]),
+      })
       advance('warm-priorities', {
         shown: cards.length,
         kind: focus?.kind ?? null,
@@ -597,6 +613,18 @@ const WarmWelcomeFlow = ({
 
   const copy = WARM_WELCOME_COPY.recap
   const pickedCard = options.find((each) => each.key === picked)
+  // What the ask names is the pick as it was saved, so a rating that lands
+  // while they read does not rewrite the sentence.
+  const askFocus = !pickedCard
+    ? null
+    : savedNow
+      ? savedNow.phrase
+      : focus?.saved
+        ? focusPhrase(focus.saved.recapLine, [
+            focus.saved.title,
+            pickedCard.title,
+          ])
+        : null
   const recapRows: RecapRow[] = [
     meeting
       ? { key: 'meeting', icon: 'file', line: copy.briefing(meeting) }
@@ -606,7 +634,7 @@ const WarmWelcomeFlow = ({
           key: 'focus',
           icon: 'flag',
           line: copy.focus(
-            focusLine ?? pickedCard.recapLine ?? pickedCard.title,
+            savedNow?.line ?? pickedCard.recapLine ?? pickedCard.title,
           ),
         }
       : { key: 'focus', icon: 'spark', line: copy.serve },
@@ -700,6 +728,7 @@ const WarmWelcomeFlow = ({
               offer={offer}
               panelDay={panelDay}
               startAt={residentsAt}
+              focus={askFocus}
               inviteChunk={(elect) =>
                 inviteChunk({
                   name: fullName,
