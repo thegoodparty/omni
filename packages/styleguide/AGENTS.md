@@ -35,7 +35,8 @@ src/
 A new component, or a new variant, is decided by the designer in its PR, per
 `docs/product-design.md` §7: record it in Part 4 of `docs/product-design-gaps.md`
 as `approved by <name> <date>`. The PR posts itself to #design-system-changes as
-a notice; an objection there becomes a fast-follow PR.
+a notice; an objection there becomes a fast-follow PR. Open the PR body with the
+`## For designers` section in §7: it is the post.
 
 1. Create `src/components/ui/newcomponent.tsx`
 2. Add `data-slot="component-name"` to the root element

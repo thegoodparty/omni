@@ -67,7 +67,8 @@ only sent ones take a reply.
 
 - **Swap:** edit the branch, show the diff, commit only on the person's go.
 - **New:** a Part 4 entry `approved by <name> <date>` and the styleguide PR,
-  which posts itself to #design-system-changes. On a prototype, `proposed`
+  which posts itself to #design-system-changes. Its body opens with the
+  `## For designers` section in `docs/product-design.md` §7. On a prototype, `proposed`
   until there is code.
 - **Keep:** a Part 4 entry `exception until <date>`. An expired one is a finding again.
 - Leave a short list of findings and decisions in the PR body (or

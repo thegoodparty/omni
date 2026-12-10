@@ -84,7 +84,9 @@ Apply the decided solution at every place in the group, nothing else, no copy
 or behavior changes. Before the PR, look at each risk on screen. A risk that
 changes the decision goes back to the person (field help left the info tooltip
 group this way: shrunk, it no longer matched the check and cross that share its
-slot). List the risks that remain in the PR body. Lower the CI baseline by what
+slot). List the risks that remain in the PR body. A PR that changes a styleguide
+component or token opens its body with the `## For designers` section in
+`docs/product-design.md` §7. Lower the CI baseline by what
 the group removed. Record the decision where the next run reads it: a Part 4
 entry for a new component or an exception, a `learned.md` rule for a pattern.
 Run `design-check` on the changed files: the group's findings must be gone.
