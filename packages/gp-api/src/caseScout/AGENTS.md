@@ -3,19 +3,21 @@
 The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
-hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. Prod batches still open case PRs, but auto-merge awaits a stability verdict.
-The case stability workflow is paused while pairwise suites are skipped. Dev
-batches still open drafts (§ How a case PR merges). Design:
+writes the night's de-identified cases as a handoff for the Delegate swarm,
+which, when sending is on, writes them into the code-form chat suites and opens
+the PR. Sending is paused while pairwise suites are skipped, so no case PRs
+open (§ How a case PR merges). Design:
 the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
-**On in dev and prod, and both send to Delegate.** Nothing runs unless
+**On in dev and prod; sending to Delegate is paused.** Nothing runs unless
 `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it `false`.
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
-dev and prod set and previews do not. With it off, each night's handoff is
-held in the bucket for a person to read; either way the Slack note posts.
-Decision record: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`.
+no environment sets while the pairwise suites the cases go into are skipped.
+With it off, each night's handoff is held at `runs/<runId>/handoff.json` for a
+person to read, the Slack note still posts, and the marker still moves, so a
+held night is never sent later. Decision record:
+`docs/adr/2026-12-10-case-scout-sending-is-paused.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
@@ -194,7 +196,8 @@ out. A held draft goes to `held` in `bundle.json` with its reason (`names
 ledger line and record count, and a line in the Slack note. It is never
 repaired and never handed off: a person reads it in the bucket and decides.
 
-Sending is a POST of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
+Sending is paused, so every night is held. When it is on, sending is a POST
+of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
 per Standard Webhooks: `webhook-id` (`case-scout-<env>-<runId>`, the same on
 every retry), `webhook-timestamp` (unix seconds) and `webhook-signature`
 (`v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed by the base64 part of
@@ -243,9 +246,10 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 
 ## How a case PR merges
 
-Pairwise case stability is paused. A production proposal cannot clear the
-stability gate for auto-merge. Do not enable that workflow until pairwise
-suites resume.
+Sending is paused, so Delegate opens no case PRs; the rest of this section
+applies once it resumes. Pairwise case stability is paused. A production
+proposal cannot clear the stability gate for auto-merge. Do not enable that
+workflow until pairwise suites resume.
 
 - Delegate opens a prod batch's PR ready for review, and a dev batch's as a
   draft with `[dev]` in the title that never merges. The stability check skips
@@ -297,7 +301,7 @@ capped session is never marked processed, so a later night reads it.
 
 ## Config
 
-`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in dev and prod),
+`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (off everywhere, paused),
 `CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
 out of range keeps the merge-share ladder) and
@@ -351,7 +355,7 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
 calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
 
-**Sending is on in dev and prod, and the bar it cleared holds.** It turned
+**Sending is paused, and the bar it cleared still holds.** It first turned
 on once the de-identifier suite showed zero leaks, raw and released, on three
 consecutive full runs; the gate suite was fully green; the quality bench's
 released-case count was no lower than its last run; and a person had read the
