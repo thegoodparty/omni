@@ -166,7 +166,9 @@ requested".
 After step 9 (and the senior review, when asked for), publish per step 10 and
 hand back per step 11 of `reference/options-workflow.md`, which says what the
 hand-back holds. Whether and where the design goes out for review is the
-person's call; post nothing for review unless they ask.
+person's call; post nothing for review unless they ask. The one
+exception: approved new pieces go to #design-system-changes through their
+styleguide PR (§5 step 2).
 
 ## 5. Write the approved design to the card
 
@@ -181,24 +183,37 @@ person's call.
    and mutation the approved design keeps (its Mutations list and every
    `data-gap`), numbered, each with where it appears and why nothing existing
    does the job. The designer, or whoever approved the direction, answers each
-   by number: approved, turned down, or a one-time exception with an end date.
-   Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
-   `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
-   redrawn from existing components before anything is written to the card.
-2. **Pick up the last comments.** Read every open comment on the card, the
+   by number, in the session: approved, turned down, or a one-time exception
+   with an end date. Record each answer in its Part 4 entry of
+   `docs/product-design-gaps.md`, as `docs/product-design.md` §7 says. A
+   turned-down piece is redrawn from existing components before anything is
+   written to the card.
+2. **Ship the approved pieces to the styleguide.** As soon as the designer
+   approves them, with no further ask: when any new component, variant, token
+   or mutation is approved, open one omni PR that builds each in
+   `packages/styleguide` (`packages/styleguide/AGENTS.md`, "Adding a
+   component"; an approved mutation becomes a documented variant or prop of
+   its component) with its Part 4 entry, through the `ship-pr` skill. Open it
+   ready for review, not as a draft: opening it posts it to
+   #design-system-changes (`.github/workflows/design-system-proposal.yml`),
+   which is how the team hears about it. This is the one post a run makes
+   without being asked. Once the PR is approved and green, it merges into the
+   styleguide like any other PR. Exceptions and turned-down pieces only go in
+   Part 4 and post nothing. Put the PR's link in the card's New pieces.
+3. **Pick up the last comments.** Read every open comment on the card, the
    prototype and the canvas, as "Comments" in Revision rounds of
    `reference/options-workflow.md` says, and settle each before writing.
-3. **Attach the final screens.** Upload the canvas images of the final
+4. **Attach the final screens.** Upload the canvas images of the final
    design (`<work>/screens/canvas/*.jpg`) and the prototype's `index.html` to
    the card with `clickup_request_attachment_upload`.
-4. **Fill the card's Design section.** Read the card's description, change
+5. **Fill the card's Design section.** Read the card's description, change
    only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
    to `## 4. Design`), and write it back with `clickup_update_task`. Every other
    section stays exactly as it is. The section holds:
    - **Preview**: the key screens as images, so the card shows the design
      without a click: the main screen on desktop and on phone, and for a
      flow its first and last step. Use the URLs of the images attached in
-     step 3. If the description does not render them, name them here instead.
+     step 4. If the description does not render them, name them here instead.
    - **See it**: the clickable prototype (skip it when the design is a
      single static screen), `?view=desktop`, `?view=build`, and the canvas,
      which shows every screen on one page, desktop over phone for a flow, so
@@ -207,15 +222,15 @@ person's call.
    - **How it works**: each moment of the flow in a line or two, phone and
      desktop where they differ.
    - **Not chosen**: one line on each option that lost, and why.
-   - **New pieces**: the numbered list from step 1 with each answer, or
+   - **New pieces**: the numbered list from step 1 with each answer and step 2's PR link, or
      "None".
    - **Approved by** <name> on <date>.
-5. **Write the design notes.** Add or replace a `## Design notes` section as
+6. **Write the design notes.** Add or replace a `## Design notes` section as
    the last section of the card's description, after `## Agent notes` when
    the card has one. It holds the options as drawn with their tradeoffs, the
    answered "Decisions needed", the build shape links, and the work folder's
    paths. Use `###` headings inside it.
-6. **Comment on the card** with one line saying the design is approved and
+7. **Comment on the card** with one line saying the design is approved and
    written to section 4, with the approver's name.
 
 The card is private, so customer-facing copy and screenshots belong there;
@@ -233,7 +248,9 @@ that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 
 When the person gives final approval ("I'm good with this", "ship it",
 "this is the one"; for options, after the revision rounds, not at the pick),
-capture what this run learned, once per run. Don't wait to be asked.
+capture what this run learned, once per run. Don't wait to be asked. If
+the design keeps any new component, variant, token or mutation, run §5 steps 1
+and 2 first, with or without a card.
 
 1. Reread the whole conversation and list every correction the person gave:
    each time they asked for something other than what you made. Note what
