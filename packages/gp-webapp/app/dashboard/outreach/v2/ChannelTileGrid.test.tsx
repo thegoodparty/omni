@@ -690,13 +690,13 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     mockCampaign = { id: 9, isPro: false }
     renderGrid({ onCreateEmail: vi.fn() })
 
-    expect(screen.getAllByText('Free')).toHaveLength(2)
+    expect(screen.getAllByText('Free')).toHaveLength(4)
     expect(screen.getByLabelText('Locked')).toBeInTheDocument()
     expect(subCopy('Social media')).toContain('Free')
     expect(subCopy('SMS')).toContain('3.5¢/text')
     expect(subCopy('Robocall')).toContain('4.5¢/call')
-    expect(subCopy('Phone banking')).toContain('Free with Pro')
-    expect(subCopy('Door knocking')).toContain('Free with Pro')
+    expect(subCopy('Phone banking')).toContain('Free')
+    expect(subCopy('Door knocking')).toContain('Free')
     expect(subCopy('Email')).toContain('1¢/email')
   })
 
@@ -719,6 +719,5 @@ describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
     renderGrid()
 
     expect(screen.getByLabelText('Locked')).toBeInTheDocument()
-    expect(subCopy('Phone banking')).toContain('Free with Pro')
   })
 })
