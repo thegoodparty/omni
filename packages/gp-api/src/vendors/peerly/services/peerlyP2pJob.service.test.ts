@@ -149,6 +149,29 @@ describe('PeerlyP2pJobService', () => {
       )
     })
 
+    it('assigns the given agents to the job', async () => {
+      await service.createPeerlyP2pJob({
+        ...baseJobParams,
+        agentIds: ['agent-1@11537225'],
+      })
+
+      const jobPostCall = mockHttpService.post.mock.calls.find(
+        (c) => c[0] === '/1to1/jobs',
+      )
+      expect(jobPostCall![1]).toEqual(
+        expect.objectContaining({ agent_ids: ['agent-1@11537225'] }),
+      )
+    })
+
+    it('sends no agent_ids when there is no agent', async () => {
+      await service.createPeerlyP2pJob(baseJobParams)
+
+      const jobPostCall = mockHttpService.post.mock.calls.find(
+        (c) => c[0] === '/1to1/jobs',
+      )
+      expect(jobPostCall![1]).not.toHaveProperty('agent_ids')
+    })
+
     it('defaults didNpaSubset to empty array when not provided', async () => {
       await service.createPeerlyP2pJob(baseJobParams)
 

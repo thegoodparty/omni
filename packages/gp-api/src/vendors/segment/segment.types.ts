@@ -82,6 +82,11 @@ export const EVENTS = {
     // HubSpot company record. Peerly's 10DLC Slack notifications reference
     // only this id, so it's the shared key Campaign Success matches on.
     PeerlyIdentityIdCreated: 'Peerly Identity ID Created',
+    // The candidate's Peerly agent login was made, the first time they sent
+    // a text. Its password is random and known to no one, so HubSpot uses
+    // this to email the candidate to reset it and where to log in.
+    // `peerly_agent_id` matches the company property CAS reads.
+    PeerlyAgentCreated: 'Voter Outreach - Peerly Agent Created',
     // Fired when GoodParty staff approve a queued outreach campaign from the
     // admin console. Carries `channel` so SMS and robocall approvals share one
     // event.

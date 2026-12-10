@@ -82,6 +82,8 @@ interface CreateP2pJobParams {
   scheduledDate?: string
   // The candidate's chosen "HH:mm" window open (Outreach.scheduledLocalTime).
   scheduledStartTime?: string
+  // Peerly agents assigned to answer the job's replies (the candidate).
+  agentIds?: string[]
 }
 
 interface UpdateP2pJobParams {
@@ -122,6 +124,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
     didNpaSubset = [],
     scheduledDate,
     scheduledStartTime,
+    agentIds = [],
   }: CreateP2pJobParams): Promise<string> {
     // Peerly returns a 400 for oversized MMS template text; reject before
     // creating media and a schedule that would be orphaned by that failure.
@@ -176,6 +179,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         identityId,
         scheduledDate: dateOnly,
         scheduleId,
+        agentIds,
       })
       this.logger.info(`Job created with ID: ${jobId}`)
 
@@ -733,6 +737,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
     identityId,
     scheduledDate,
     scheduleId,
+    agentIds = [],
   }: CreateJobParams): Promise<string> {
     const hasMms = templates.some((t) => !!t.media)
 
@@ -745,6 +750,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
       can_use_mms: hasMms,
       schedule_id: scheduleId,
       ...(identityId && { identity_id: identityId }),
+      ...(agentIds.length > 0 && { agent_ids: agentIds }),
       ...(scheduledDate && {
         start_date: scheduledDate,
         end_date: scheduledDate,

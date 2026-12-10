@@ -66,6 +66,7 @@ import {
   UNSENT_PROPOSAL_STATUSES,
 } from '../util/createUnderProposalKey.util'
 import { OutreachMaterializationService } from './outreachMaterialization.service'
+import { OutreachPeerlyAgentService } from './outreachPeerlyAgent.service'
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachRobocallCancelService } from './outreachRobocallCancel.service'
 import { OutreachP2pSmsCancelService } from './outreachP2pSmsCancel.service'
@@ -144,6 +145,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly credits: OutreachCreditsService,
     private readonly drafts: OutreachDraftService,
     private readonly smsReviewJob: OutreachSmsReviewJobService,
+    private readonly peerlyAgents: OutreachPeerlyAgentService,
   ) {
     super()
   }
@@ -1156,6 +1158,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       )
     }
 
+    const agentIds = await this.peerlyAgents.agentIdsForCampaign(
+      outreach.campaignId!,
+    )
+
     try {
       return await this.peerlyP2pJobService.createPeerlyP2pJob({
         // p2p drafts are always campaign-scoped — only social outreach can
@@ -1179,6 +1185,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         // anyway) beats a wrong-day send for that transient set.
         scheduledDate: outreach.scheduledLocalDate ?? undefined,
         scheduledStartTime: outreach.scheduledLocalTime ?? undefined,
+        agentIds,
       })
     } catch (err) {
       // Peerly content rejections (400) are the user's to fix — propagate

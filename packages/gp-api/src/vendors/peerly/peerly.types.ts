@@ -376,6 +376,7 @@ export interface CreateJobParams {
   identityId?: string
   scheduledDate?: string
   scheduleId: number
+  agentIds?: string[]
 }
 
 export type PeerlyRecoveryInfo = Record<string, string | number | undefined>
