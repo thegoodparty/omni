@@ -8,6 +8,9 @@ import {
   AccordionTrigger,
   Button,
   IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from '@styleguide'
 import {
@@ -681,18 +684,23 @@ const RaceOpponentList = ({
         <section className="flex flex-col gap-4">
           {/* The page's primary action, so it sits top right in the title bar
               (DashboardLayout's navHeader) rather than beside the field header
-              — the same place Voter Data puts its primary action. Sized
-              !h-8/!w-8 to clear the bar's fixed h-14. */}
+              — the same place Voter Data puts its primary action. Size
+              small (32px) to clear the bar's fixed h-14. */}
           <DashboardNavHeaderAction>
-            <IconButton
-              variant="outline"
-              className="!h-8 !w-8"
-              onClick={exportBriefs}
-              disabled={!hasExportableBrief || exporting}
-              aria-label="Export brief"
-            >
-              <DownloadIcon className="h-4 w-4" aria-hidden />
-            </IconButton>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <IconButton
+                  variant="outline"
+                  size="small"
+                  onClick={exportBriefs}
+                  disabled={!hasExportableBrief || exporting}
+                  aria-label="Export brief"
+                >
+                  <DownloadIcon className="size-4" aria-hidden />
+                </IconButton>
+              </TooltipTrigger>
+              <TooltipContent>Export brief</TooltipContent>
+            </Tooltip>
           </DashboardNavHeaderAction>
           <div className="flex flex-col gap-0.5">
             <h2 className="text-lg font-semibold text-foreground">

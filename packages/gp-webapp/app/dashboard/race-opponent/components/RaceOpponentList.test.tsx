@@ -400,7 +400,7 @@ describe('<RaceOpponentList>', () => {
     // This pins the literal class tokens the design calls for onto the card.
     const { container } = render(<RaceOpponentList initialData={withSummary} />)
 
-    const card = container.querySelector('[data-state]')
+    const card = container.querySelector('[data-slot="accordion-item"]')
     expect(card).not.toBeNull()
     expect(card).toHaveClass(
       'overflow-hidden',

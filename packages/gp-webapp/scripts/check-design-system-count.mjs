@@ -64,7 +64,7 @@ const BASELINES = {
   // on Button.
   // +1: the photo letter's failed AI draft copies SmsComposeStep's
   // destructive-bordered Card (section 7, step 1).
-  restyledComponents: 473,
+  restyledComponents: 472,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

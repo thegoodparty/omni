@@ -116,8 +116,9 @@ is `gap-4` from its content, and list rows are `gap-3` apart.
   this seat" field-header row (heading + subtitle) and the icon-only round
   "Export brief" button (`aria-label="Export brief"`), which is no longer in
   that row: it renders through `DashboardNavHeaderAction` so it sits top right
-  in the page title bar, where Voter Data puts its primary action. Sized
-  `!h-8 !w-8` to clear the bar's fixed `h-14`. It stays inside the report
+  in the page title bar, where Voter Data puts its primary action. It is
+  `IconButton size="small"` (32px, to clear the bar's fixed `h-14`) in a
+  `Tooltip` saying "Export brief" (learned rule 24). It stays inside the report
   branch, so the free/processing/empty states show no CTA. It takes two page-computed strings:
   `racePlace` (office/district, feeds the subtitle; falls back to "in your
   race" when absent) and `raceContext` (place + election date, feeds only the
