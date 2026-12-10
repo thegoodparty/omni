@@ -698,6 +698,7 @@ describe('PeerlyP2pJobService', () => {
         expect.objectContaining({
           status: 'active',
           can_use_mms: true,
+          end_date: '2026-09-23',
           templates: [
             {
               is_default: true,

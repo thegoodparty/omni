@@ -373,8 +373,12 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         ...(realigned && {
           schedule_id: realigned,
           start_date: window?.date,
-          end_date: window && replyWindowEndDate(window.date),
         }),
+        // Written on every activation, not only a realign, so a job created
+        // before the 14-day window still gets it when it goes live.
+        end_date: replyWindowEndDate(
+          realigned && window ? window.date : job.start_date,
+        ),
         can_use_mms: job.can_use_mms,
         templates: job.templates.map((template) => ({
           is_default: template.is_default,
