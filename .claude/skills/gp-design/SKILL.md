@@ -13,8 +13,8 @@ Every run goes in this order: prototype (read the task, rules, code and prior
 art, write how we read the task), design (build the clickable phone and desktop flows
 from the design system and pass the checks), present (publish the prototype
 and the canvas, hand it back per §4). A senior design review runs only when
-the person asks for one (§3). Pattern research across other products is a
-separate skill, not part of this one.
+the person asks for one (§3). Quick pattern research on the web runs only on
+three-option runs, and only when the person says yes to it (§1).
 
 What a person gets, for any design with more than one screen:
 
@@ -122,6 +122,11 @@ Ask only what you can't find in the ticket, the code or the docs, in one message
   answer is one product but the code is shared with the other (a component
   both mount), How we read the task states what the change does to the other product.
 - **Where does the user start?** The screen and the thing they tap.
+- **Three options only: any paradigms in mind?** If the person names some,
+  those are the options. If not, ask whether they want quick research on how
+  others solve the same use case to inform the options (step 5 of
+  `reference/options-workflow.md`). When the one-or-three answer isn't in yet,
+  ask this as "if three".
 
 Never ask the user for the measurement baseline: step 4 of
 `reference/options-workflow.md` says where it comes from.

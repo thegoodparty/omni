@@ -159,7 +159,19 @@ copying them.
    needed" with the ones that block the build first, and keep only what a
    person must decide. If this turns out to be a
    product or marketing problem rather than a design one, say so in the post-back.
-5. **Pick three options.** Think about how other products solve the same job (form,
+5. **Pick three options.** Start from the person's answer to "any paradigms in
+   mind?" (`../SKILL.md` §1):
+
+   - **They named paradigms:** build those. If they named fewer than three,
+     pick the rest yourself, each a different model from theirs.
+   - **They said yes to research:** search the web for how others solve the
+     same use case, in any space (gov tech, CRM, consumer apps, anything).
+     Match on the use case, not the vertical. Keep it quick: a few searches,
+     no artifacts, no files, nothing published. Borrow the ideas that fit and
+     say in the proposal below which idea came from where.
+   - **They said no, or no one to ask:** skip research.
+
+   For every option still open, think about how other products solve the same job (form,
    one question at a time, conversation, human-led, calendar, checklist,
    invitation, agent workspace, search). Pick three that are each a different
    model. Write the one-sentence description and the Sends line for each before
