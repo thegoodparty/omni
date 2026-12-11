@@ -31,7 +31,13 @@ export default defineExpectedResultEvalSuite('chief_of_staff_checks', {
       },
     })
     const transcript = await chatTurns(ctx, { scope: 'chief_of_staff', turns })
-    if (!/Assistant: \S/.test(transcript)) {
+    // One "User: ...\nAssistant: ..." block per turn; a blank reply to any
+    // turn is a failed attempt, not a reply to grade.
+    const replies = transcript
+      .split(/(?:^|\n\n)User: /)
+      .filter(Boolean)
+      .map((block) => block.split('\nAssistant: ')[1] ?? '')
+    if (replies.length !== turns.length || replies.some((r) => !r.trim())) {
       throw new Error('the assistant gave a blank reply')
     }
     return transcript

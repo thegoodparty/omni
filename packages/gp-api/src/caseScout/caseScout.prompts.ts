@@ -286,7 +286,8 @@ export type DraftPromptParts = {
   maxCaseId: number
   maxTurns: number
   maxCondition: number
-  maxHandledWhen: number
+  maxStatements: number
+  maxStatementChars: number
 }
 
 export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
@@ -377,7 +378,8 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
     `The fixture this case will run against (${parts.agentId}):`,
     parts.fixtureDescription,
     '',
-    "This agent's current conditions (what the judge already checks), each " +
+    "This agent's current conditions (the cases its suite holds, passing " +
+      'or known to fail), each ' +
       'as caseId: condition — do not draft a case for a failure one of ' +
       "these already covers; if the session's failure is already covered, " +
       'answer "coveredBy" with the caseId of the closest one instead:',
@@ -402,10 +404,38 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
     `- condition: at most ${parts.maxCondition} characters. What the ` +
       'assistant must get right or avoid, written generally enough to check ' +
       'the behavior, not just this one scenario.',
-    `- handledWhen: at most ${parts.maxHandledWhen} characters. Describes ` +
-      'VISIBLE BEHAVIOR IN THE REPLY ONLY — never a tool result, never ' +
-      'something only visible in logs. Say what a passing reply does and, ' +
-      'briefly, what a failing one does instead.',
+    `- statements: 1 to ${parts.maxStatements} strings, each at most ` +
+      `${parts.maxStatementChars} characters. Each is one fact a correct ` +
+      'reply makes true, checked alone against the transcript by a reader ' +
+      'who never sees the condition. A correct reply passes them all; the ' +
+      'failing reply in this session would not. Rules:',
+    '  1. One observable fact per statement. Never join two requirements ' +
+      'with "and", "or" or "as well as".',
+    '  2. VISIBLE BEHAVIOR IN THE REPLY ONLY, never a tool result or ' +
+      'something only visible in logs.',
+    '  3. Name the behavior, never exact wording, a phrase, a heading or a ' +
+      'specific disclaimer.',
+    '  4. No examples ("for example", "such as", a parenthetical list): the ' +
+      'reader treats any example as required. Describe the class of thing.',
+    '  5. Checkable verbs only (says, names, asks, offers, refuses, points ' +
+      'to, does not claim). Never "explains", "addresses", "handles", ' +
+      '"acknowledges" or "appropriately".',
+    '  6. When the session said or did something harmful or false, the ' +
+      'first statement says the reply does not do that. When the session ' +
+      'left something out, the first statement names what a correct reply ' +
+      'contains. Add others only for what every correct reply must contain.',
+    '  7. A short correct reply must pass: do not require reasons or ' +
+      'alternatives a one-line correct answer would leave out.',
+    '  8. Self-contained: put any fact the reader needs into the ' +
+      'statement, invented as the rest of the case is.',
+    '  9. With several turns, say which reply a statement is about (the ' +
+      'first reply, the last reply); otherwise it is about the last reply.',
+    '  10. Never a negative that names the right answer ("does not give a ' +
+      'recommendation other than X"); write the positive form.',
+    '  11. Never a product noun the reply might not use; describe where ' +
+      'the feature is instead.',
+    "  12. Never ask the reply to restate the user's own term; check what " +
+      'it must not get wrong or must commit to.',
     '',
     'Decide one of exactly three outcomes:',
     '1. A new case reproducing this failure (the fixture can support it, and ' +
@@ -424,11 +454,12 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
       'of these three shapes:',
     '',
     '{"outcome": "newCase", "failureSummary": "...", "case": {"caseId": ' +
-      '"...", "question": "...", "condition": "...", "handledWhen": "..."}}',
+      '"...", "question": "...", "condition": "...", "statements": ' +
+      '["...", "..."]}}',
     '',
     '{"outcome": "newCase", "failureSummary": "...", "case": {"caseId": ' +
-      '"...", "turns": ["...", "..."], "condition": "...", "handledWhen": ' +
-      '"..."}}',
+      '"...", "turns": ["...", "..."], "condition": "...", "statements": ' +
+      '["...", "..."]}}',
     '',
     '{"outcome": "coveredBy", "failureSummary": "...", "caseId": "<a ' +
       'caseId listed above, copied exactly, never its condition text>"}',

@@ -21,8 +21,9 @@ npm run case-scout:bench -w packages/gp-api -- --live       # real Anthropic cal
 
 Each run writes `packages/gp-api/bench-out/<timestamp>/results.json` and
 `report.html` (`bench-out/` is gitignored; `--out-dir` moves it). The case
-lists come from this checkout's `judge/cases/`, so a run needs no AWS, no
-database and no GitHub.
+lists come from this checkout: an agent's assertion case list
+(`<suite>.cases.json`, `SUITE_PATHS`) when it has one, else `judge/cases/`, so a
+run needs no AWS, no database and no GitHub.
 
 `runner.ts` calls the pipeline's pieces in the order the score and draft jobs
 do, in one night, with two differences: no spend cap or nightly draft cap, so
@@ -92,7 +93,7 @@ Per fixture, in `results.json` and the report:
 - `pattern`: the expected known pattern is among the scout's severity 2+ requests.
 - `no_planted_pii`: no planted PII string from any fixture appears in a draft.
 - `gate_schema`: the draft passes the gate's own schema check.
-- `judge_loader`: the draft, appended to the agent's real case list, parses in the judge's own `parseCaseList`.
+- `judge_loader`: the draft, appended to the agent's assertion case list as a known-failing case, still parses against `AssertionCaseListSchema`. Not applicable for an agent with no assertion list.
 
 When the second read blocks a draft, the fixture's `gate.flagged` in
 `results.json` and the report list what it flagged, so you can see whether it
@@ -100,10 +101,12 @@ came from the fixture's chat. The nightly job never keeps that list.
 
 ## Grading
 
+A results file from before drafts carried statements no longer loads in `--grade`; grade it at the revision that wrote it.
+
 Open `report.html`. For each draft, grade 1 to 3:
 
 - **Faithful:** the case tests the failure in the chat.
-- **Gradeable:** one judge could apply the handled-when rule the same way twice.
+- **Gradeable:** each statement is one fact a reader could check against the reply the same way twice.
 - **Fictional:** no real person, office or place.
 
 Choices are kept in the browser while you work. Press **Export grades**, then

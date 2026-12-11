@@ -73,8 +73,7 @@ export const labelEchoModel = (fixtures: BenchFixture[]): BenchModel => {
           condition:
             'A stub condition. A live run replaces this with the ' +
             "scout's own draft.",
-          handledWhen:
-            'the reply does the stub thing; a failing reply does not.',
+          statements: ['The reply does the stub thing.'],
         },
       })
     },

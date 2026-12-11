@@ -166,14 +166,10 @@ list marked `scored: false` is a normal case whose `condition` starts with
 
 The five `cases/<agent>.json` files those lists were are still in
 `packages/gp-api/src/chats/evals/judge/cases/`, but nothing judges them. The
-case scout reads case ids and conditions from the `campaign_assistant` and
-`chief_of_staff` suites themselves, by parsing their source off main, and
-reads the JSON only for its fixture note and as a fallback; the scout's bench
-reads both the same way from its own checkout. A change to one changes no
-verdict. A case in those two
-suites keeps its `id` and `grading.condition` as string literals (several
-joined by `+` is fine), or the scout's reader test fails: see
-`packages/gp-api/src/caseScout/AGENTS.md`.
+case scout reads case ids and conditions from an agent's assertion case list
+(`chief_of_staff_checks.cases.json`) when it has one, and from the JSON only
+for an agent without one; the scout's bench reads them the same way from its
+own checkout. See `packages/gp-api/src/caseScout/AGENTS.md`.
 
 ## Compliance setup
 
@@ -238,11 +234,10 @@ assertion. Only change an assertion if the behavior change is intended.
 
 ## The case stability check
 
-Case Scout's pairwise stability workflow is paused. It does not publish a
-stable verdict or clear Case Scout's auto-merge gate while pairwise suites are
-skipped. Leave `JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise
-runs resume. Case Scout still drafts cases; this does not change its privacy
-checks or handoff.
+The pairwise case stability workflow is paused. Leave
+`JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise runs resume. Case
+Scout cases are assertion cases now and land known-failing, so they need no
+stability verdict.
 
 ## Pass rule consistency
 

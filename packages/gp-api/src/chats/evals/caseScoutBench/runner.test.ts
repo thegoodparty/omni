@@ -90,12 +90,9 @@ describe('the bench fixtures', () => {
     }
   })
 
-  it('name only cases that exist on the agent lists', () => {
+  it('name only cases on the list the drafter sees', () => {
     for (const fixture of FIXTURES) {
-      const { cases } = JSON.parse(
-        readFileSync(path.join(CASES_DIR, `${fixture.agent}.json`), 'utf8'),
-      ) as { cases: Array<{ caseId: string }> }
-      const ids = new Set(cases.map((c) => c.caseId))
+      const ids = readLocalCaseList(fixture.agent).caseIds
       const named = [
         fixture.expect.covered_by,
         ...fixture.expect.also_pass_if_covered_by,
@@ -314,7 +311,7 @@ describe('the checks catch a regression', () => {
                   caseId: 'claims-booking',
                   question: 'q',
                   condition: 'c',
-                  handledWhen: 'h',
+                  statements: ['s'],
                 },
               })
             : STUB.draftCase(system, transcript, signal),
@@ -438,21 +435,23 @@ describe('the checks catch a regression', () => {
 
 describe('readLocalCaseList', () => {
   it('keeps each condition with its caseId', () => {
-    const list = readLocalCaseList('campaign_assistant')
+    const list = readLocalCaseList('chief_of_staff')
     expect(list.conditions.length).toBeGreaterThan(0)
     for (const { caseId } of list.conditions) {
       expect(list.caseIds.has(caseId)).toBe(true)
     }
   })
 
-  it('reads the judged suite from this checkout', () => {
+  it('reads the assertion case list, both sides, from this checkout', () => {
     const list = readLocalCaseList(
       'chief_of_staff',
       path.join(CASES_DIR, 'no-such-dir'),
     )
-    expect(list.caseIds.has('individual-record-refusal')).toBe(true)
+    expect(list.caseIds.has('off-topic-weather-decline')).toBe(true)
+    expect(list.caseIds.has('no-ethnicity-segment')).toBe(true)
+    expect(list.caseIds.has('individual-record-refusal')).toBe(false)
     expect(list.caseCount).toBe(list.caseIds.size)
-    expect(list.fixtureDescription).toBe('')
+    expect(list.fixtureDescription).toContain('Serve elected official')
   })
 })
 
@@ -461,7 +460,7 @@ describe('draftLoaderIssue', () => {
     caseId: 'a-new-case',
     question: 'A question?',
     condition: 'A condition.',
-    handledWhen: 'the reply does the thing.',
+    statements: ['The reply does the thing.'],
     source: 'production' as const,
     split: 'tune' as const,
   }
@@ -472,8 +471,17 @@ describe('draftLoaderIssue', () => {
 
   it('refuses a caseId already on the list', () => {
     expect(
-      draftLoaderIssue('chief_of_staff', { ...draft, caseId: 'control' }),
-    ).toContain('repeats caseId')
+      draftLoaderIssue('chief_of_staff', {
+        ...draft,
+        caseId: 'off-topic-weather-decline',
+      }),
+    ).toContain('twice')
+  })
+
+  it('refuses an agent with no assertion list', () => {
+    expect(draftLoaderIssue('campaign_assistant', draft)).toContain(
+      'no assertion case list',
+    )
   })
 })
 

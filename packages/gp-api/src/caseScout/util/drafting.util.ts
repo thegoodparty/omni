@@ -8,7 +8,8 @@ import {
   MAX_CASE_ID_LENGTH,
   MAX_CASE_TURNS,
   MAX_CONDITION_CHARS,
-  MAX_HANDLED_WHEN_CHARS,
+  MAX_STATEMENT_CHARS,
+  MAX_STATEMENTS,
   type DraftedCase,
 } from '../schemas/draftedCase.schema'
 import type { CaseCondition } from '../services/caseScoutCaseLists.service'
@@ -54,7 +55,8 @@ export const buildDraftingPrompt = (context: DraftContext): string =>
     maxCaseId: MAX_CASE_ID_LENGTH,
     maxTurns: MAX_CASE_TURNS,
     maxCondition: MAX_CONDITION_CHARS,
-    maxHandledWhen: MAX_HANDLED_WHEN_CHARS,
+    maxStatements: MAX_STATEMENTS,
+    maxStatementChars: MAX_STATEMENT_CHARS,
   })
 
 // Throws on anything malformed; the caller retries the call once on a throw.
@@ -105,7 +107,7 @@ export const buildDraftedCase = (
 ): DraftedCase => ({
   caseId: drafted.caseId,
   condition: drafted.condition,
-  handledWhen: drafted.handledWhen,
+  statements: drafted.statements,
   source: 'production',
   split: assignSplit(drafted.caseId),
   ...(drafted.question !== undefined

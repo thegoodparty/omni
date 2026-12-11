@@ -14,7 +14,8 @@ import {
   MAX_CASE_ID_LENGTH,
   MAX_CASE_TURNS,
   MAX_CONDITION_CHARS,
-  MAX_HANDLED_WHEN_CHARS,
+  MAX_STATEMENT_CHARS,
+  MAX_STATEMENTS,
 } from './draftedCase.schema'
 
 // The scoring reply's shape, sent to the API as the structured output format
@@ -59,7 +60,10 @@ const QuestionCaseSchema = z.object({
   question: z.string().refine((value) => value.trim().length > 0),
   turns: z.undefined().optional(),
   condition: nonBlankWithin(MAX_CONDITION_CHARS),
-  handledWhen: nonBlankWithin(MAX_HANDLED_WHEN_CHARS),
+  statements: z
+    .array(nonBlankWithin(MAX_STATEMENT_CHARS))
+    .min(1)
+    .max(MAX_STATEMENTS),
 })
 
 const TurnsCaseSchema = z.object({
@@ -70,7 +74,10 @@ const TurnsCaseSchema = z.object({
     .min(1)
     .max(MAX_CASE_TURNS),
   condition: nonBlankWithin(MAX_CONDITION_CHARS),
-  handledWhen: nonBlankWithin(MAX_HANDLED_WHEN_CHARS),
+  statements: z
+    .array(nonBlankWithin(MAX_STATEMENT_CHARS))
+    .min(1)
+    .max(MAX_STATEMENTS),
 })
 
 const FailureSummarySchema = nonBlankWithin(MAX_FAILURE_SUMMARY_LENGTH)
