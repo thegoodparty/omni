@@ -11,6 +11,7 @@ import {
   messageToolCalls,
   messageToolResults,
 } from '../transcript'
+import { RetryComplianceRunButton } from './RetryComplianceRunButton'
 
 const CASCADED = 'bg-[var(--gray-2)] rounded-md p-3 overflow-auto'
 
@@ -88,20 +89,45 @@ const MessageBlock = ({ message }: { message: BackgroundAgentMessage }) => {
   )
 }
 
+const complianceCampaignId = (input: Record<string, unknown>): number | null =>
+  typeof input.campaignId === 'number' && Number.isSafeInteger(input.campaignId)
+    ? input.campaignId
+    : null
+
+const RunHeader = ({ detail }: { detail: BackgroundAgentRunDetail }) => {
+  const campaignId = complianceCampaignId(detail.input)
+  const retryable =
+    detail.agentName === 'compliance_setup' &&
+    detail.status === 'failed' &&
+    campaignId !== null
+
+  return (
+    <div className="flex justify-between items-start gap-4 flex-wrap">
+      <div>
+        <Heading size="6" mb="2">
+          {detail.agentName}
+        </Heading>
+        <Code variant="ghost" size="2">
+          {detail.runId}
+        </Code>
+      </div>
+      {retryable && (
+        <RetryComplianceRunButton
+          campaignId={campaignId}
+          runId={detail.runId}
+        />
+      )}
+    </div>
+  )
+}
+
 export const BackgroundAgentRunDetailView = ({
   detail,
 }: {
   detail: BackgroundAgentRunDetail
 }) => (
   <div className="flex flex-col gap-5">
-    <div>
-      <Heading size="6" mb="2">
-        {detail.agentName}
-      </Heading>
-      <Code variant="ghost" size="2">
-        {detail.runId}
-      </Code>
-    </div>
+    <RunHeader detail={detail} />
 
     <Box p="4" className="border border-[var(--gray-5)] rounded-lg">
       <DataList.Root>

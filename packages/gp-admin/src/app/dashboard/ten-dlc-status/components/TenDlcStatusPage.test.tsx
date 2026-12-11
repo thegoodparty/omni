@@ -530,7 +530,10 @@ describe('TenDlcStatusPage', () => {
 
     // No-hold stuck row: the explanation points at the agent run by link.
     const runLink = await screen.findByRole('link', { name: 'run run-77' })
-    expect(runLink).toHaveAttribute('href', '/dashboard/agent-runs/run-77')
+    expect(runLink).toHaveAttribute(
+      'href',
+      '/dashboard/background-agent-runs/run-77'
+    )
     expect(
       screen.getByText(/No CV hold — it stopped inside/)
     ).toBeInTheDocument()

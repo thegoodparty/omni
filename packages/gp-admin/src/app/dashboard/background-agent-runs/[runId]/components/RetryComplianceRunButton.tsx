@@ -8,7 +8,7 @@ import { ProtectedContent } from '@/components/ProtectedContent'
 import { useToast } from '@/components/Toast'
 import { PERMISSIONS } from '@/lib/permissions'
 import { describeActionFailure } from '@/shared/util/actionFailure.util'
-import { retryComplianceRun } from '../../actions'
+import { retryComplianceRun } from '../actions'
 
 export const RetryComplianceRunButton = ({
   campaignId,
@@ -28,7 +28,7 @@ export const RetryComplianceRunButton = ({
       const result = await retryComplianceRun(campaignId, runId)
       if (result.runId) {
         setOpen(false)
-        router.push(`/dashboard/agent-runs/${result.runId}`)
+        router.push(`/dashboard/background-agent-runs/${result.runId}`)
       } else {
         showToast(result.error ?? 'No compliance run was confirmed.')
       }
