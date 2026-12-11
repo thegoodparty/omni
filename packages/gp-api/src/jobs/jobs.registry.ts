@@ -393,6 +393,16 @@ export const JOBS = {
     // top of this.
     concurrency: 15,
   }),
+  communityIssueWelcomeResearch: defineJob({
+    schema: z.object({ organizationSlug: z.string().min(1) }),
+    worker: (job, { get }) =>
+      get(CommunityIssueDispatchService).startOnboarding(job, {
+        starterOnly: true,
+      }),
+    alertAfterWaitingMinutes: 60,
+    concurrency: 15,
+    maxConcurrent: 15,
+  }),
   ordinanceRefreshDispatch: defineJob({
     schema: z.object({ organizationSlug: z.string().min(1) }),
     worker: (job, { get }) =>
@@ -572,6 +582,17 @@ export const JOBS = {
     schema: z.object({ campaignId: z.number().int().positive() }),
     worker: (job, { get }) => get(WinOfficeService).syncScheduled(job),
     alertAfterWaitingMinutes: 60,
+    maxConcurrent: 3,
+  }),
+  winOfficeResearchBackfill: defineJob({
+    schema: z.object({
+      campaignId: z.number().int().positive(),
+      cohort: z.enum(['confirmed', 'prepared']),
+      electionDate: z.iso.date(),
+    }),
+    worker: (job, { get }) => get(WinOfficeService).runResearchBackfill(job),
+    alertAfterWaitingMinutes: 60,
+    concurrency: 3,
     maxConcurrent: 3,
   }),
   // One campaign's HubSpot company sync. The save path queues this instead of
