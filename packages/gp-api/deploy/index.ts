@@ -411,14 +411,15 @@ export = async () => {
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
-  // Parameter group names are account-wide, so each carries its environment.
-  // Renaming one a cluster consumes cannot be one apply: Pulumi replaces it as
-  // create, delete, then re-point, and RDS refuses that delete while the
-  // cluster is a member (ENG-11889). A rename is two releases; see "Renaming a
-  // parameter group a cluster consumes" in deploy/AGENTS.md.
+  // Parameter group names are account-wide, and dev already owns
+  // `gp-api-db-cdc`, so prod's carries the environment. Dev keeps that name:
+  // #4469 renamed it in one apply, which Pulumi can only do as create, delete,
+  // then re-point, and RDS refused the delete while the cluster was a member,
+  // so every release failed (ENG-11889). Renaming it again is two releases —
+  // see "Renaming a parameter group a cluster consumes" in deploy/AGENTS.md.
   const cdcParameterGroupName = select({
     preview: undefined,
-    dev: 'gp-api-db-dev-cdc',
+    dev: 'gp-api-db-cdc',
     prod: 'gp-api-db-prod-cdc',
   })
   // Aurora invalidates a slot whose WAL passes this, and the pipeline then
