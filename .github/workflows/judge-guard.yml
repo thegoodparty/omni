@@ -1,7 +1,7 @@
-name: Universal judge guard
+name: AI Evals
 
 # Pick suites from the PR diff. Vitest owns skips and pass/fail.
-# A repo admin can make the Universal judge check required on main.
+# A repo admin can make the AI Evals check required on main.
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize, closed]
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   guard:
-    name: Universal judge
+    name: AI Evals
     runs-on: ubuntu-latest
     timeout-minutes: 180
     if: >-
@@ -198,7 +198,7 @@ jobs:
               : 'Could not run'
             const selected = (process.env.SUITES || 'none').replace(/[^A-Za-z0-9_,.-]/g, '')
             const picker = (process.env.PICKER_SUMMARY || '').replace(/`/g, "'")
-            const body = [marker, '## Universal judge guard', '', `**${status}**`, '',
+            const body = [marker, '## AI Evals', '', `**${status}**`, '',
               `Selected: \`${selected}\``, '', ...suiteLines, '', `[Workflow and evidence](${runUrl})`,
               ...(picker ? ['', '<details><summary>Suite selection</summary>', '', '```text', picker, '```', '', '</details>'] : []),
             ].join('\n')
@@ -231,7 +231,7 @@ jobs:
               await github.rest.issues.updateComment({
                 ...context.repo,
                 comment_id: existing.id,
-                body: [marker, '## Universal judge guard', '', 'Stopped: the PR was merged or closed mid-run.'].join('\n'),
+                body: [marker, '## AI Evals', '', 'Stopped: the PR was merged or closed mid-run.'].join('\n'),
               })
             } catch (error) {
               if (error.status !== 403) throw error

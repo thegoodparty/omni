@@ -28,6 +28,8 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 Rules 54 to 66 came from the head of product's Civic Panel sign-up and surveys
 reviews on 2026-12-08 and 2026-12-09 (about 40 corrections across both designs);
 the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
+Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
+(16 corrections, 7 kept); the same review widened rule 64.
 
 ---
 
@@ -95,6 +97,9 @@ the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
     the crossing guard") in place of a line that fits any answer. (earned)
 56. A button label is a verb and its object. A label that grows to explain
     itself goes back to the short one; the screen carries the rest. (earned)
+70. One feature, one name. The entry link, the page title and the settings
+    card use the same words, and those words match how sibling features are
+    named ("Texting opt-out list" beside "Texting Compliance"). (earned)
 
 ## Content
 
@@ -106,6 +111,10 @@ the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
    A town of 32,000 does not care what the national median is. (seeded)
 10. Every factual claim carries a visible inline citation. Sources are shown, not
     hidden behind a click. (seeded)
+67. A count the user sees before paying is the number they pay for. Show it
+    after duplicates and exclusions are removed, and show that same number on
+    every later step, review included. A bigger number up front that shrinks
+    at checkout reads as a bait and switch. (earned)
 
 ## Hierarchy
 
@@ -136,6 +145,18 @@ the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
     gets an empty state. (earned)
 60. Advice we give users is not a product rule. Don't enforce a loose
     guideline (wait 30 days between updates) in the UI; let them act. (earned)
+68. When a page has more than one part (a search to add people and the
+    list they join), each part gets a short label that says what it holds:
+    "Add someone to your list", "On your opt-out list". Rows with no label
+    under a search read as search results. (earned)
+71. Each number appears once on a screen. Before adding a count or price,
+    search the screen for it, button labels included; when a caption
+    already shows it, the button drops it ("Continue", not "Continue
+    (4,812)"). Reuse the shipped line that pairs count and cost ("Message
+    4,812 voters for $168.42") rather than adding a new one. Read top to
+    bottom: what was picked, how many, what it costs, then any secondary
+    action on its own row. A secondary action never shares a row with a
+    number it doesn't change. (earned)
 
 ## Form
 
@@ -170,12 +191,27 @@ the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
 63. Breakdowns (shares of answers, counts by group) are charts, not a stack
     of cards. A new item gets a blue dot, centered on its row. (earned)
 64. Every screen a user can step into has a visible way back out, previews and
-    "try it" modes included. (earned)
+    "try it" modes included. A page opened from the middle of a flow returns
+    to that flow step with the user's choices intact, not to the flow's
+    start or the dashboard. (earned)
 65. Chat inputs are one line with the placeholder "How can I help?", across
     the product. No long prompt and no tall preview box. (earned)
 66. Pages an official's constituents see carry the official's identity: name,
     office and avatar in the header, the name linking to their public
     profile. The name is the link; no "profile" link text. (earned)
+69. A card title never shares a row with a button that squeezes it on a
+    phone. When both won't fit at 375px, the button wraps under the title,
+    left-aligned. (earned)
+72. The external link icon means the link leaves GoodParty or opens a new
+    tab. A button that opens a page inside the product, with Back, carries
+    no icon. (earned)
+73. A new card on an existing page matches its sibling cards there: the
+    same title component, size and weight. If the siblings' titles are
+    headings the page sizes itself and they are off the section 8 scale,
+    bring them onto it in the same change, so every card sits on the scale
+    and none exceeds the page title (rule 20). Never copy an off-scale size.
+    A styleguide component's own text size still ships as is (section 8).
+    (earned)
 
 ## Review
 

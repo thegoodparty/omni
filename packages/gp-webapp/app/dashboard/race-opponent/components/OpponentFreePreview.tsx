@@ -90,7 +90,7 @@ const FieldList = ({
 }): React.JSX.Element => (
   <section className="flex flex-col gap-4">
     <div className="flex flex-col gap-0.5">
-      <h2 className="text-lg font-semibold text-foreground">
+      <h2 className="text-base font-semibold text-foreground">
         {candidates.length}{' '}
         {candidates.length === 1 ? 'candidate' : 'candidates'} filed for this
         seat
@@ -181,7 +181,7 @@ const FieldEmpty = ({
         outlined rows where candidates will appear. */}
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-0.5">
-        <h2 className="text-lg font-semibold text-foreground">
+        <h2 className="text-base font-semibold text-foreground">
           No one else has filed for this seat yet
         </h2>
         <p className="text-sm text-muted-foreground">

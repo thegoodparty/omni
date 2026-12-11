@@ -940,13 +940,16 @@ export class TestFixturesService {
       body.action === 'sms.start_date_passed'
     ) {
       // The completion sweep reads the Peerly job's start_date: today (UTC)
-      // reads in_progress, a past day reads completed.
+      // reads in_progress, and a day whose send window has closed (21:00 in
+      // the row's own state) reads completed. Two days back keeps that close
+      // in the past for every US zone; one UTC day back is still inside the
+      // window until 02:00-05:00Z.
       if (!outreach.projectId)
         throw new NotFoundException('No Peerly job for this outreach')
       const startDay =
         body.action === 'sms.start_date_today'
           ? new Date()
-          : subDays(new Date(), 1)
+          : subDays(new Date(), 2)
       const found = await this.vendorMockRecord.setPeerlyP2pJobStartDate(
         outreach.projectId,
         startDay.toISOString().slice(0, 10),

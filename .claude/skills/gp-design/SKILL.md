@@ -85,9 +85,9 @@ anything else, from the repo root, and fix what is missing without asking:
 - When this run is itself a subagent and can't message the person mid-run,
   "tell the person now" means the first lines of the hand-back: what step 0
   found missing, before anything else.
-- Optional: the `amp` CLI or the Amplitude MCP for the baseline
-  (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
-  baseline is "Unknown" and the run goes on.
+- Optional: the `amp` CLI or the Amplitude MCP for the phone and desktop
+  split (`.claude/skills/query-analytics-data/SKILL.md`). Without either,
+  the run goes on.
 
 ## 1. Take the task
 
@@ -127,9 +127,6 @@ Ask only what you can't find in the ticket, the code or the docs, in one message
   others solve the same use case to inform the options (step 5 of
   `reference/options-workflow.md`). When the one-or-three answer isn't in yet,
   ask this as "if three".
-
-Never ask the user for the measurement baseline: step 4 of
-`reference/options-workflow.md` says where it comes from.
 
 ## 2. Make it
 

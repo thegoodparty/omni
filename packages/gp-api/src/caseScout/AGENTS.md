@@ -79,8 +79,11 @@ session cap and the marker but are never sent to a model.
   moves to another role and goes generic. Swapping a role, venue or fund
   for a near synonym still preserves the allegation. Exact figures that could
   point to one race, place or person (totals, margins, counts, addresses, ages,
-  event dates) are invented or rounded; unique descriptions become ordinary ones;
-  every sentence is written fresh. Every place is the fixture's own town or
+  event dates) are invented or rounded. Past election totals are omitted or
+  replaced with substantially different invented numbers, never rounded or
+  reused as targets. A distinctive personal history loses the office, timing,
+  reason and triggering event. Unique descriptions become ordinary ones.
+  Every sentence is written fresh. Every place is the fixture's own town or
   office, never another real city, and every link or email is on
   example.com, example.org or example.net. The failure itself must survive.
 - **Contact patterns** catch emails, URLs, ten-digit phones and seven-digit
