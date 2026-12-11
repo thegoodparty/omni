@@ -3,7 +3,7 @@ title: A deliberate webhook redelivery is marked with a retry hint, not paged as
 status: active
 decided_by: [agent]
 date: 2026-12-11
-code: ['#<PR>']
+code: ['#4465']
 scope:
   - packages/gp-api/src/exceptions/http-exception.filter.ts
   - packages/gp-api/src/exceptions/webhookRedelivery.exception.ts
