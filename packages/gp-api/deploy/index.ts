@@ -412,6 +412,10 @@ export = async () => {
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
   // Parameter group names are account-wide, so each carries its environment.
+  // Renaming one a cluster consumes cannot be one apply: Pulumi replaces it as
+  // create, delete, then re-point, and RDS refuses that delete while the
+  // cluster is a member (ENG-11889). A rename is two releases; see "Renaming a
+  // parameter group a cluster consumes" in deploy/AGENTS.md.
   const cdcParameterGroupName = select({
     preview: undefined,
     dev: 'gp-api-db-dev-cdc',
