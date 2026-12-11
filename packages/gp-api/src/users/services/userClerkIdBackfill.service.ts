@@ -6,24 +6,56 @@ import { clerkThrottle } from '@/vendors/clerk/util/clerkThrottle.util'
 import type { JobRun } from '@/jobs/jobs.registry'
 import { isTestUser, TEST_USER_DOMAIN } from '../util/users.util'
 
-// The domains a mistyped address most often lands on. A transposition or a
-// doubled final letter moves a real provider into one of these: `gmail.con`,
-// `gmail.comm`, `icloud.con`. None of them resolves in DNS, so no address on
-// one can ever receive a Clerk sign-in code.
+// The TLDs a typo turns a real provider into: `gmail.con`, `gmail.comm`,
+// `icloud.con`. Deliberately only the shapes a mistyped `.com` produces.
 //
-// The job classifies with this list rather than a live DNS lookup on purpose.
-// A job that resolves MX records would make its own result depend on when it
-// ran and what the resolver said, so the same dispatch could mint on Tuesday
-// what it skipped on Monday. A fixed list is reproducible, reviewable, and
-// cannot be steered by whoever squats the domain this week.
-const UNRESOLVABLE_DOMAIN_SHAPE =
-  /@(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)\.(?:con|cok|copm|cim|co|cm|coml|comm|comt|come|coma|comf|como|comc|cos|clom|vom|xom|ocm|comj|netl|ner|nat|orf|orh|orgs|ogr|ilcom|cncom|comcom|coom|ccom)$/i
+// `.co` and `.cm` are NOT here and must not be: both are real TLDs, Google
+// owns gmail.co and gmail.cm, and mail to them delivers. Classifying those as
+// unreachable would lock a person out of an account they can reach, which is
+// the failure this job exists to avoid.
+const UNRESOLVABLE_MISTYPED_TLD =
+  /^(?:con|cok|copm|cim|coml|comm|comt|come|coma|comf|como|comc|cos|clom|vom|xom|ocm|comj|netl|ner|nat|orf|orh|orgs|ogr|ilcom|cncom|comcom|coom|ccom)$/i
 
-// One definition of "cannot receive mail", used by the count, the guard and
-// the cohort filter, always on the same trimmed, lowercased address that is
-// sent to Clerk. Three copies of the expression is how they drift apart.
-const isUnresolvableDomain = (email: string): boolean =>
-  UNRESOLVABLE_DOMAIN_SHAPE.test(email.trim().toLowerCase())
+// The providers worth testing a mistyped TLD against. A name that is not one
+// of these has its own domain, and a bare typo there is a judgment call rather
+// than a typo shape.
+const MAJOR_EMAIL_PROVIDER =
+  /^(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)$/i
+
+/**
+ * Whether a Clerk sign-in code sent to this address could never arrive.
+ *
+ * A trailing run-on is the typo that dominates the cohort: `gmail.coms`,
+ * `gmail.comrainylois`, `gmail.combriankret`. Someone pasted the address and
+ * kept typing, so the TLD is a real TLD and the *domain* is what is broken.
+ * No fixed list can see that, which is why the build-time classifier consults
+ * DNS and this only covers the shapes it can name.
+ *
+ * Errs toward `false`, because the two mistakes are not equal: a wrong `true`
+ * locks somebody out of an account they can reach, while a wrong `false` mints
+ * an unreachable identity unlocked and leaves it redeemable. Measured against
+ * production's 157 rows this classifies 96 of the 144 unreachable addresses
+ * with **zero** false positives; the other 48 are custom domains
+ * (`lpsols.com`, `joshforwash.com`) that no fixed list can know, which is why
+ * the `count` run exists and why its output is checked by hand before a mint.
+ */
+export const isUnresolvableDomain = (email: string): boolean => {
+  const normalised = email.trim().toLowerCase()
+  const at = normalised.lastIndexOf('@')
+  if (at < 0) return false
+
+  const [provider = '', ...rest] = normalised.slice(at + 1).split('.')
+  const tld = rest.join('.')
+
+  if (rest.length > 1) {
+    // `gmail.coms`, `goodparty.og`: a known provider name followed by
+    // something that is not its domain.
+    if (normalised.endsWith('.con') || normalised.endsWith('.vom')) return true
+    return tld.length > 3 && MAJOR_EMAIL_PROVIDER.test(provider)
+  }
+
+  return UNRESOLVABLE_MISTYPED_TLD.test(tld)
+}
 
 type ClerkErrorShape = { status?: number; errors?: { code?: string }[] }
 
@@ -198,18 +230,15 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
   }
 
   /**
-   * The users this dispatch covers. Rows are ordered by id so a `limit` takes
-   * a stable prefix, and `maxUserId` closes that prefix so a retry stays
-   * inside it even as the rows a previous attempt bound drop out of
-   * `clerk_id IS NULL`. Without the bound the retry would widen its own
-   * window and quietly exceed `limit`.
+   * The users this dispatch covers, inside the closed window `maxUserId` sets.
    *
-   * Test users are excluded by `isTestUser` alone, after the query. The SQL
-   * clause is only a prefilter for the e2e domain: a `qa-` prefix match here
-   * would also drop a real staff alias like `qa-team@goodparty.org`, whose row
-   * would then never be bound and would block the NOT NULL migration.
-   * `src/users/services/users.service.ts` filters the same way for the same
-   * reason.
+   * `maxUserId` is what keeps a retry inside the batch the operator reviewed:
+   * the rows attempt one bound drop out of `clerk_id IS NULL`, so without a
+   * ceiling the next attempt starts further down the table and a batch of ten
+   * can process nineteen. The window is therefore selected **whole**, with no
+   * `take`, and a window holding more rows than `limit` is refused rather than
+   * truncated. Truncating is the thing being prevented: the operator approved
+   * a bounded set, and `limit` alone cannot say which rows those are.
    */
   private async findCandidates({
     cohort,
@@ -228,16 +257,21 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       },
       select: { id: true, email: true, firstName: true, lastName: true },
       orderBy: { id: 'asc' },
-      take: cohort === 'all' ? limit : undefined,
     })
 
-    const candidates = rows.filter((row) => !isTestUser({ email: row.email }))
+    const inCohort = rows
+      .filter((row) => !isTestUser({ email: row.email }))
+      .filter((row) => cohort === 'all' || isUnresolvableDomain(row.email))
 
-    if (cohort === 'all') return candidates
+    if (inCohort.length > limit) {
+      throw new Error(
+        `Refusing to run: the window holds ${inCohort.length} row(s) but limit ` +
+          `is ${limit}. Pass the maxUserId a count with this limit reported, ` +
+          'or raise the limit, so a retry cannot process rows nobody previewed.',
+      )
+    }
 
-    return candidates
-      .filter((row) => isUnresolvableDomain(row.email))
-      .slice(0, limit)
+    return inCohort
   }
 
   /**

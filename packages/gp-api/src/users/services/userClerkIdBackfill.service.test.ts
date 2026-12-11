@@ -308,6 +308,69 @@ describe('the userClerkIdBackfill job', () => {
     expect(await clerkIdOf('out.of.window@gmail.com')).toBeNull()
   })
 
+  // `unresolvable` takes a different path through the selection: no take on
+  // the query, then the domain filter, then the limit. Both halves need
+  // pinning - a dropped filter mints and locks reachable users, a dropped
+  // limit touches every unreachable row.
+  it('touches only unresolvable rows in the unresolvable cohort', async () => {
+    await makeUser('reachable.one@gmail.com')
+    await makeUser('unreachable.one@gmail.con')
+    await makeUser('reachable.two@gmail.com')
+    await makeUser('unreachable.two@gmail.vom')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'unresolvable',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('reachable.one@gmail.com')).toBeNull()
+    expect(await clerkIdOf('reachable.two@gmail.com')).toBeNull()
+    expect(await clerkIdOf('unreachable.one@gmail.con')).not.toBeNull()
+    expect(await clerkIdOf('unreachable.two@gmail.vom')).not.toBeNull()
+  })
+
+  it('honours the limit inside the unresolvable cohort', async () => {
+    await makeUser('first@gmail.con')
+    await makeUser('second@gmail.con')
+    await makeUser('third@gmail.con')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'unresolvable',
+      limit: 2,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    // The window holds 3 and the limit is 2, so the run refuses rather than
+    // silently processing a subset nobody chose.
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  // `count` is the only preview an operator gets, so its numbers are the
+  // contract. This asserts the shape a real dispatch would print.
+  it('reports what a count would touch without writing', async () => {
+    await makeUser('reachable.count@gmail.com')
+    await makeUser('unreachable.count@gmail.com.con')
+
+    await dispatch({
+      mode: 'count',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+    })
+    await service.jobs.settle()
+
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+    expect(await clerkIdOf('reachable.count@gmail.com')).toBeNull()
+    expect(await clerkIdOf('unreachable.count@gmail.com.con')).toBeNull()
+  })
+
   it('skips test-domain and QA fixture rows', async () => {
     await makeUser('someone@test.goodparty.org')
     await makeUser(

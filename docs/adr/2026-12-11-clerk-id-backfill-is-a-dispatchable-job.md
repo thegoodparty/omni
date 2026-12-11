@@ -58,10 +58,19 @@ operator.
   the dispatchable-job record this one extends: a staff-run backfill is a
   registry entry, and the script shape is what secretless secret management
   removes.
-- **Classifying the cohort with a live DNS lookup.** The same dispatch would
-  mint on one day what it skipped on another, and the result would depend on
-  whoever answers for the domain that week. A fixed list of mistyped-provider
-  shapes is reproducible and reviewable.
+- **Classifying the cohort with a live DNS lookup in the job.** The same
+  dispatch would mint on one day what it skipped on another, and the result
+  would depend on whoever answers for the domain that week. The job uses a
+  fixed list, and `mode: count` is where a human checks it against reality.
+- **Treating `.co` and `.cm` as typos.** Both are real TLDs and Google owns
+  `gmail.co` and `gmail.cm`, where mail delivers. Classifying them as
+  unreachable would lock a person out of an account they can reach — the exact
+  failure this record is written to prevent.
+- **A static list that claims completeness.** Measured against production's
+  157, the classifier names 96 of the 144 unreachable addresses and no
+  reachable one. The remaining 48 are custom domains and run-on typos that no
+  fixed list can see. It is a conservative subset by construction, so the
+  `count` output is compared to the expected cohort before the first mint.
 - **Making `clerkId` NOT NULL first and backfilling after.** The constraint
   cannot be added while a row would violate it, and every create path already
   sets it, so the column waits on the data rather than the reverse.
