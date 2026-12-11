@@ -27,7 +27,7 @@ Validate a shipped (or nearly shipped) feature against its spec and designs: pul
 **Tools**: `uv` (Python scripts), `curl`
 **Subagents**: `gp-feature-validator` — installed by `./install.sh` (restart the session after first install). Degrades gracefully: if it isn't installed, run the validation inline with your own Playwright MCP access and note "validator: inline" in the report.
 **MCP**: the Playwright MCP server must be connected (the validator's allowlist names the `mcp__playwright__*` tools). Without it, validation falls back to a manual checklist for the user, flagged in the report.
-**Access**: the caller's dev account must have the admin role (the test-fixtures endpoints are `AdminOrM2MGuard`-protected and only exist on dev/preview deploys).
+**Access**: the test-fixtures endpoints are `M2MOnly`-protected (a machine token, never a user session) and only exist on dev/preview deploys.
 
 Defaults if a `books/.env` value is unset: `$CLICKUP_PLANS_DIR=$HOME/.claude/plans`.
 

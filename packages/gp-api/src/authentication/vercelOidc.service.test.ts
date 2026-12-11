@@ -181,7 +181,7 @@ describe('Vercel OIDC service readers', () => {
     expect(res.status).toBe(403)
   })
 
-  it('does not let a Vercel OIDC token through AdminOrM2MGuard', async () => {
+  it('does not let a Vercel OIDC reader through M2MOnly', async () => {
     const res = await service.client.post(
       '/v1/person-profiles/removals',
       {
@@ -236,7 +236,7 @@ describe('Vercel OIDC admin callers', () => {
     verifyM2MToken.mockRestore()
   })
 
-  it('passes AdminOrM2MGuard and is audit-logged as the Vercel project', async () => {
+  it('passes M2MOnly and is audit-logged as the Vercel project', async () => {
     const res = await service.client.get(ADMIN_ROUTE, {
       params: { email: 'tests', actorEmail: OPERATOR },
       ...withBearer(await signAdminToken()),

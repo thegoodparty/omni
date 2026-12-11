@@ -4,18 +4,14 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
-  Patch,
   Post,
   RawBodyRequest,
   Req,
 } from '@nestjs/common'
-import { UserRole } from '../generated/prisma'
-import { Roles } from 'src/authentication/decorators/Roles.decorator'
 import { Stripe } from 'stripe'
 import { PublicAccess } from '../authentication/decorators/PublicAccess.decorator'
 import { StripeService } from '../vendors/stripe/services/stripe.service'
 import { PaymentEventsService } from './services/paymentEventsService'
-import { PaymentsService } from './services/payments.service'
 import { PinoLogger } from 'nestjs-pino'
 
 @Controller('payments')
@@ -23,7 +19,6 @@ export class PaymentsController {
   constructor(
     private readonly stripeService: StripeService,
     private readonly stripeEvents: PaymentEventsService,
-    private readonly paymentsService: PaymentsService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(PaymentsController.name)
@@ -88,12 +83,5 @@ export class PaymentsController {
       // outreach fulfillment depends on it). The status only decides who finds out.
       throw e
     }
-  }
-
-  @Patch('fix-missing-customer-id')
-  @Roles(UserRole.admin)
-  @HttpCode(HttpStatus.OK)
-  async fixMissingCustomerIds() {
-    return this.paymentsService.fixMissingCustomerIds()
   }
 }

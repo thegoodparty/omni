@@ -149,13 +149,12 @@ const PostAuthRedirectPage = () => {
 
         const user = userRes.ok
           ? (userRes.data as {
-              roles?: string[]
               phone?: string | null
               createdAt?: string | Date
             })
           : null
         // A signed-in user with no phone (a Google sign-up that left the phone
-        // page, or a sales magic-link account) goes back to collect it before
+        // page, or a magic-link account) goes back to collect it before
         // anything else. A volunteer keeps their own routing. Runs before the
         // registration tracking below so the CRM registration carries the
         // phone. The phone page returns here once the number is saved.
@@ -281,7 +280,6 @@ const PostAuthRedirectPage = () => {
         }
 
         const resolvedPath = resolvePostAuthRedirectPath(
-          user,
           campaignStatus,
           hasElectedOffice,
           electedOfficeOnboardingComplete,

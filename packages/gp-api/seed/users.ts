@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient, User, UserRole } from '../src/generated/prisma'
+import { Prisma, PrismaClient, User } from '../src/generated/prisma'
 import { createClerkClient } from '@clerk/backend'
 import pmap from 'p-map'
 import { userFactory } from './factories/user.factory'
@@ -30,7 +30,6 @@ export const ADMIN_USER = {
   firstName: ADMIN_FIRST_NAME,
   lastName: ADMIN_LAST_NAME,
   name: `${ADMIN_FIRST_NAME} ${ADMIN_LAST_NAME}`,
-  roles: [UserRole.admin],
   metaData: {
     customerId: ADMIN_STRIPE_CUSTOMER_ID,
   },
@@ -41,7 +40,6 @@ const SALES_USER = {
   email: 'sales@fightclub.org',
   password: hashPasswordSync(SALES_PASSWORD),
   hasPassword: true,
-  roles: [UserRole.sales],
 }
 
 const CANDIDATE_USER = {
@@ -51,7 +49,6 @@ const CANDIDATE_USER = {
   firstName: 'Test',
   lastName: 'Candidate',
   name: 'Test Candidate',
-  roles: [UserRole.candidate],
 }
 
 const SERVE_PASSWORD = 'serveFightClubGreatAgain123'
@@ -59,7 +56,6 @@ export const SERVE_USER = {
   email: 'serve@fightclub.org',
   password: hashPasswordSync(SERVE_PASSWORD),
   hasPassword: true,
-  roles: [UserRole.candidate],
 }
 
 const VISITOR_PASSWORD = 'tellMeAllAboutFightClub123'
@@ -183,7 +179,6 @@ export default async function seedUsers(prisma: PrismaClient) {
     update: {
       password: ADMIN_USER.password,
       hasPassword: ADMIN_USER.hasPassword,
-      roles: ADMIN_USER.roles,
       firstName: ADMIN_USER.firstName,
       lastName: ADMIN_USER.lastName,
       name: ADMIN_USER.name,
@@ -200,7 +195,6 @@ export default async function seedUsers(prisma: PrismaClient) {
       firstName: CANDIDATE_USER.firstName,
       lastName: CANDIDATE_USER.lastName,
       name: CANDIDATE_USER.name,
-      roles: CANDIDATE_USER.roles,
     },
     create: CANDIDATE_USER as Prisma.UserCreateInput,
   })

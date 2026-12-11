@@ -129,9 +129,10 @@ feed agents or sending the HubSpot email. Those and meeting briefings are
 not part of the sweep. The browser still requests cards when onboarding
 opens in case it beats the sweep.
 
-For a past election outside the automatic window but within a year, staff
-can call `POST /v1/admin/elected-office/welcome-research/backfill` with an
-`electionDate` (`YYYY-MM-DD`) and `cohort` (`prepared` or `confirmed`).
+For a past election outside the automatic window but within a year, call
+`POST /v1/admin/elected-office/welcome-research/backfill` with an admin
+machine token, an `electionDate` (`YYYY-MM-DD`) and a `cohort` (`prepared` or
+`confirmed`).
 Both the sweep and backfill count from the UTC election day.
 The default `dryRun: true` counts matched unfinished ever-Pro campaigns.
 `prepared` only uses pending offices that already exist. Pass `dryRun: false`

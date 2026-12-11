@@ -1,4 +1,4 @@
-import { User, UserRole } from '../../../generated/prisma'
+import { User } from '../../../generated/prisma'
 import { generateFactory } from './generate'
 
 let userCounter = 1
@@ -20,9 +20,9 @@ export const userFactory = generateFactory<User>((args) => {
     email: `testuser${id}@goodparty.org`,
     password: '$2b$10$hashedpassword',
     hasPassword: true,
+    roles: [],
     phone: '5551234567',
     zip: '90210',
-    roles: [UserRole.candidate],
     metaData: {},
     avatar: null,
     passwordResetToken: null,

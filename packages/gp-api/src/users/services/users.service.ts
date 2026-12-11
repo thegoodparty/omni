@@ -773,7 +773,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     return updatedUser
   }
 
-  async deleteUser(id: number, initiatedByUserId: number) {
+  async deleteUser(id: number, initiatedByUserId?: number) {
     const user = await this.model.findUnique({
       where: { id },
       include: {
@@ -898,7 +898,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
 
   private async trackUserDeletion(
     id: number,
-    initiatedByUserId: number,
+    initiatedByUserId: number | undefined,
     user: Prisma.UserGetPayload<{ include: { campaigns: true } }> | null,
   ) {
     const isSelf = initiatedByUserId === id
@@ -914,7 +914,8 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       clerkId: user?.clerkId,
       hadActiveCampaign: (user?.campaigns?.length ?? 0) > 0,
       initiatedBy: isSelf ? 'self' : 'admin',
-      ...(!isSelf && { initiatedByUserId }),
+      // Absent for a machine caller (gp-admin), which has no local user id.
+      ...(initiatedByUserId !== undefined && !isSelf && { initiatedByUserId }),
     }
 
     try {
@@ -1039,15 +1040,23 @@ export class UsersService extends createPrismaBase(MODELS.User) {
    * Clerk's `ticket` sign-in strategy.
    */
   // A magic-link sign-in may only be minted for a fresh EO lead (or a stranded
-  // partial-create), never a real account: any assigned role (admin, sales,
-  // candidate, …), campaign ownership, or an onboarded elected office marks a
-  // real account and is refused. A new lead and a stranded partial-create have
-  // roles: [], no campaign, and no completed onboarding, so this never blocks
+  // partial-create), never a real account. Any assigned role, campaign ownership
+  // or an onboarded elected office marks a real account and is refused. A new
+  // lead and a stranded partial-create have none of those, so this never blocks
   // legitimate provisioning (incl. admin retries).
   private async assertReusableForMagicLink(user: User): Promise<void> {
+    // Roles still populate legacy staff/admin/sales rows until the column is
+    // dropped. Such a row with no campaign would otherwise pass this guard, get
+    // a fresh passwordless Clerk identity bound to it by
+    // findOrProvisionByClerk, and hand back a working sign-in link.
+    //
+    // This is the only live read of `roles`, and it cannot outlive the column.
+    // Whatever replaces it has to identify a real account the same way: staff
+    // rows own no campaign, so the checks below do not catch them.
     if (user.roles.length > 0) {
       throw new ConflictException(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
     }
+
     const campaignCount = await this.client.campaign.count({
       where: { userId: user.id },
     })
@@ -1099,9 +1108,14 @@ export class UsersService extends createPrismaBase(MODELS.User) {
 
     // Gate the pre-existing email-matched row BEFORE minting or binding any
     // Clerk identity: otherwise findOrProvisionByClerk would bind the fresh
-    // Clerk id onto that row (tryBindClerkId) before we could reject it, leaving
-    // a foreign clerkId stamped on e.g. a staff/admin account. Re-checked on the
-    // resolved user below to cover a row created concurrently.
+    // Clerk id onto that row (tryBindClerkId) before we could reject it,
+    // leaving a foreign clerkId stamped on a real account that would otherwise
+    // pass the campaign and elected-office checks below — a legacy staff row
+    // owns neither. `roles` is what catches that case today, and only because
+    // it is still populated. It goes with the column, so the follow-up that
+    // drops `roles` must replace it with a real-account marker before the drop
+    // lands, or this path reopens. Re-checked on the resolved user below to
+    // cover a row created concurrently.
     const existingLocal = await this.findUserByEmail(email)
     if (existingLocal) {
       await this.assertReusableForMagicLink(existingLocal)

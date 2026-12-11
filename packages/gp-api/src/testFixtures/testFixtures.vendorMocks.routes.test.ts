@@ -15,7 +15,6 @@ import {
   OutreachType,
   RobocallSettleState,
   TcrComplianceStatus,
-  UserRole,
   VendorMockVendor,
 } from '@/generated/prisma'
 import { OutreachRobocallSendService } from '@/outreach/services/outreachRobocallSend.service'
@@ -25,6 +24,10 @@ import { PeerlyIdentityService } from '@/vendors/peerly/services/peerlyIdentity.
 import { PEERLY_USECASE } from '@/vendors/peerly/services/peerly.const'
 import { PeerlyCvVerificationStatus } from '@/vendors/peerly/peerly.types'
 import { useTestService } from '@/test-service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import {
   appEnvOverrides,
   useAppEnvOverrides,
@@ -554,10 +557,16 @@ describe('GET /v1/test-fixtures/vendor-mocks/records', () => {
 describe('POST /v1/test-fixtures/jobs/:name/run', () => {
   beforeEach(async () => {
     appEnvOverrides.IS_NON_PROD_DEPLOY = true
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The job runner is M2MOnly: it runs unscoped over every campaign.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+    service.client.defaults.headers.Authorization = 'Bearer mt_test'
+  })
+
+  afterEach(() => {
+    delete service.client.defaults.headers.Authorization
   })
 
   it('returns 404 for any job name (M1 allowlist is empty)', async () => {
