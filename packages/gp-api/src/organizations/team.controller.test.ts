@@ -1483,8 +1483,9 @@ describe('POST /v1/organizations/team/invites/accept', () => {
       invitedByUserId: service.user.id,
       // A pending invite written as bare digits, as every one created before
       // the canonical form was. TeamInviteMetadataSchema parses a stored phone
-      // leniently, so this invite still resolves and its phone is written
-      // through as-is — a legacy shape must not make the invitation vanish.
+      // leniently so this invite still resolves, and the accept path then
+      // canonicalizes it on the way to the column — a legacy shape must neither
+      // make the invitation vanish nor put a fresh legacy shape on the profile.
       phone: '2025551234',
     })
     vi.spyOn(
@@ -1502,7 +1503,7 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     const updatedUser = await service.prisma.user.findUnique({
       where: { id: invitee.id },
     })
-    expect(updatedUser?.phone).toBe('2025551234')
+    expect(updatedUser?.phone).toBe('+12025551234')
     await vi.waitFor(() =>
       expect(stubCrmTeamMembers().syncTeamMember).toHaveBeenCalled(),
     )
