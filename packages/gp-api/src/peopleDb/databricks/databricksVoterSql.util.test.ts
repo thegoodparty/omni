@@ -1169,6 +1169,52 @@ describe('distinct landline count', () => {
   })
 })
 
+describe('distinct geo-targetable cell phone count', () => {
+  const scope = { district: CONGRESSIONAL, filters: noFilters() }
+
+  it('counts distinct cells of people with a state, city and zip', () => {
+    const { sql } = buildCountSql({
+      ...scope,
+      distinctGeoTargetableCellPhone: true,
+    })
+
+    expect(sql).toContain('COUNT(DISTINCT CASE WHEN nullif(')
+    for (const column of [
+      'Residence_Addresses_State',
+      'Residence_Addresses_City',
+      'Residence_Addresses_Zip',
+    ]) {
+      expect(sql).toContain(`nullif(v.\`${column}\`, '') IS NOT NULL`)
+    }
+    expect(sql).toContain(
+      "THEN nullif(v.`VoterTelephones_CellPhoneFormatted`, '') END",
+    )
+  })
+
+  it('leaves out opted-out numbers by their last ten digits', () => {
+    const { sql } = buildCountSql({
+      ...scope,
+      distinctGeoTargetableCellPhone: true,
+      excludeCellPhoneKeys: ['5550002222', '5550003333'],
+    })
+
+    expect(sql).toContain(
+      'AND right(regexp_replace(v.`VoterTelephones_CellPhoneFormatted`, ' +
+        "'[^0-9]', ''), 10) NOT IN ('5550002222', '5550003333')",
+    )
+  })
+
+  it('refuses to inline anything but a ten-digit number', () => {
+    expect(() =>
+      buildCountSql({
+        ...scope,
+        distinctGeoTargetableCellPhone: true,
+        excludeCellPhoneKeys: ["555' OR 1=1 --"],
+      }),
+    ).toThrow('Refusing to inline a non-phone key')
+  })
+})
+
 describe('household grouping', () => {
   const scope = { district: CONGRESSIONAL, filters: noFilters() }
 

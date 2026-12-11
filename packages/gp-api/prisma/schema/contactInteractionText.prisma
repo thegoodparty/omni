@@ -15,6 +15,9 @@ model ContactInteractionText {
   sourceEventId    String?      @map("source_event_id")
   note             String?
   manual           Boolean      @default(false)
+  // The cell a hand-added opt-out blocks, read when it was logged: a STOP
+  // applies to the number, and a manual row has no send to read it from.
+  phone            String?
 
   @@unique([outreachId, personId])
   @@unique([organizationSlug, sourceEventId])

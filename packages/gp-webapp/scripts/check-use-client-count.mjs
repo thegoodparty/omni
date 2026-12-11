@@ -552,7 +552,11 @@ import { dirname, join, relative } from 'node:path'
 // a Dismiss button with its own pending and error state, and the rows also
 // render under the server pages /all and /trending, so the row itself is the
 // client boundary. It was already in the client graph under IssueFeedList.
-const BASELINE = 603
+// 2026-12-10: 603 -> 604 for TextOptOutListPage, the texting opt-out list
+// page's boundary under its server page: it reads the elected office and the
+// router to send an official away and to go back. The list it renders is
+// shared with the text flow and carries no directive of its own.
+const BASELINE = 604
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])
