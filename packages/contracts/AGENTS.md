@@ -33,6 +33,7 @@ Shared Zod schemas and TypeScript types consumed by `gp-api`, `gp-webapp`, and `
 
 - **Never bypass `@goodparty_org/contracts` for cross-service shapes** (root `AGENTS.md`, "Never" list). Don't redeclare a schema in `gp-api/src/` if it's already in contracts.
 - **Don't use `.passthrough()` on input schemas** (Rule from root `AGENTS.md`). Use `.strict()` or the default behaviour.
+- **A phone is stored as E.164.** `PhoneSchema` is the write schema: it accepts E.164, bare 10 digits, 11 digits with a leading 1, and formatted NANP input, and transforms all of them to `+1…`. `StoredPhoneSchema` is what a response field parses, because `User.phone` can still hold a row written before the rule — a read validated with the write schema 500s through `ZodResponseInterceptor` on any such row. Reach for `PhoneSchema` for a request body and `StoredPhoneSchema` for a response, never the reverse.
 - `dist/` should never be edited by hand — it's regenerated on every build.
 - `gp-admin`, `gp-webapp`, and `gp-api` consume this in-tree via the `"*"` workspace dependency (node_modules symlink), not over the npm registry. A breaking change is live the moment it's built — coordinate the producer and every consumer in the **same PR** rather than relying on a version bump.
 

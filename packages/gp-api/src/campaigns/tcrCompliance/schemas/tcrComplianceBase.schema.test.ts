@@ -371,6 +371,19 @@ describe('tcrComplianceBaseShape.phone', () => {
     )
   })
 
+  // The column stores the canonical E.164 form, so a filing phone entered as
+  // bare NANP digits has to land there the same way it does on User.phone.
+  it.each([
+    ['bare NANP digits', '4155550132'],
+    ['11 digits with a leading 1', '14155550132'],
+    ['a formatted NANP number', '(415) 555-0132'],
+    ['an E.164 number', '+14155550132'],
+  ])('canonicalizes %s to E.164', (_label, value) => {
+    const result = tcrComplianceBaseShape.phone.safeParse(value)
+
+    expect(result.success && result.data).toBe('+14155550132')
+  })
+
   it.each(['+1.3126851162', '+13126851162', '(312) 685-1162', '3126851162'])(
     'rejects the GoodParty registrant number as %s',
     (value) => {

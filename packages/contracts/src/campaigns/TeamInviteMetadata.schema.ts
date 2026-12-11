@@ -22,7 +22,9 @@ export const TeamInviteRoleSchema = z.enum(TEAM_INVITE_ROLE_VALUES)
 // only when it's present.
 //
 // phone (ENG-11058) is optional and, on accept, is written to the invitee's
-// profile only when they don't already have one — see acceptInvite.
+// profile only when they don't already have one — see acceptInvite. It parses
+// through the write schema so an invite created before the canonical form
+// existed still lands E.164 on the profile at accept.
 export const TeamInviteMetadataSchema = z.object({
   organizationSlug: z.string(),
   role: TeamInviteRoleSchema,

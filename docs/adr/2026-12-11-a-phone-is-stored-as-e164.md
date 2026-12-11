@@ -1,0 +1,66 @@
+---
+title: A phone number is stored as E.164, and the read schema accepts what the column already holds
+status: active
+decided_by: [agent]
+date: 2026-12-11
+code: []
+scope:
+  - packages/contracts/src/shared/Phone.schema.ts
+  - packages/contracts/src/users/**
+  - packages/contracts/src/campaigns/TeamInviteMetadata.schema.ts
+  - packages/gp-api/src/vendors/clerk/services/clerk-auth.service.ts
+supersedes: []
+superseded_by:
+---
+
+# A phone number is stored as E.164, and the read schema accepts what the column already holds
+
+## Decision
+
+`PhoneSchema` is the **write** schema: it accepts E.164, bare 10 digits, 11
+digits with a leading 1, and formatted NANP input, and transforms every one of
+them to E.164 (`+1…`). `StoredPhoneSchema` is the **read** schema: it accepts
+anything the column can already hold, which includes rows written before this
+rule.
+
+The split exists because the two questions are different. A request body is
+ours to canonicalize; a stored row is not, and a response that rejects one
+500s the whole route through `ZodResponseInterceptor`.
+
+## Context
+
+`PhoneSchema` used validator's `isMobilePhone` with no locale, which checks the
+value against every locale's pattern. It accepted `5551234567` and `+447700900123`
+but rejected `+15551234567` — a real E.164 US number, because no locale's
+pattern matches it in that shape. Clerk returns and stores E.164, so a user who
+verified a phone with Clerk landed one on `User.phone`, and `GET /v1/users/me`
+answered 500. `clerk-auth.service.ts` carried a comment saying so and skipped
+the check for the verified number; the metadata path it did check kept the raw
+digits.
+
+The same schema gates the TCR filing phone (which is sent to Peerly and
+CampaignVerify), the team-invite phone, and the candidate-website contact form.
+Peerly's own brand submission already normalizes with
+`parsePhoneNumberWithError(phone, 'US').number`; nothing else cared about the
+stored shape, but nothing enforced one either.
+
+## Alternatives rejected
+
+- **Add a locale to `isMobilePhone`.** `isMobilePhone(v, 'en-US')` rejects bare
+  `5551234567`, which every form in the product sends. `'any'` still rejects
+  E.164 US.
+- **Widen the schema to accept E.164 and store it verbatim.** Leaves two shapes
+  on the column forever, so `phoneDigitsKey`-style comparisons and vendor
+  boundaries keep re-deriving the same value.
+- **One relaxed schema for both directions.** A read that accepts a shape the
+  write can produce hides a typo on the way in; the write refines, the read
+  tolerates.
+- **`libphonenumber-js` instead of `validator`.** It is the better parser and
+  the vendor paths already use it, but it is a new dependency in contracts,
+  which today has one (`validator`). Revisit if country-aware parsing is
+  actually needed.
+
+## Revisit if
+
+A non-US market opens: `toE164` treats 10 digits as `+1`, so a 10-digit
+national number elsewhere needs a country signal the forms do not send today.

@@ -999,7 +999,10 @@ describe('POST /v1/organizations/team/invites', () => {
       const updatedUser = await service.prisma.user.findUnique({
         where: { id: invitee.id },
       })
-      expect(updatedUser?.phone).toBe('2025551234')
+      // The invite body's bare digits are canonicalized on the way in, so what
+      // lands on the column is the E.164 form every vendor and the read schema
+      // expect.
+      expect(updatedUser?.phone).toBe('+12025551234')
     })
 
     it('does not overwrite an existing phone on an existing user', async () => {
@@ -1478,7 +1481,11 @@ describe('POST /v1/organizations/team/invites/accept', () => {
       role: 'campaignAdmin',
       name: 'Phone Acceptor',
       invitedByUserId: service.user.id,
-      phone: '2025551234',
+      // What the accept path reads off Clerk metadata, which is the canonical
+      // form: TeamInviteMetadataSchema canonicalizes it at parse time, before
+      // the invite is ever persisted. This stub replaces that parse, so it has
+      // to hand over the already-canonical value the real path would.
+      phone: '+12025551234',
     })
     vi.spyOn(
       stubClerkInvitations(),
@@ -1495,7 +1502,7 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     const updatedUser = await service.prisma.user.findUnique({
       where: { id: invitee.id },
     })
-    expect(updatedUser?.phone).toBe('2025551234')
+    expect(updatedUser?.phone).toBe('+12025551234')
     await vi.waitFor(() =>
       expect(stubCrmTeamMembers().syncTeamMember).toHaveBeenCalled(),
     )
