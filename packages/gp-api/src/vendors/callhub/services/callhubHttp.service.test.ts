@@ -112,6 +112,32 @@ describe('CallhubHttpService', () => {
     expect(http.get).toHaveBeenCalledTimes(3)
   })
 
+  // A caller whose read only sharpens a rare retry cannot spend the shared
+  // 429/5xx backoff (1s + 2s) on it.
+  it('does not retry a GET when the caller opts out', async () => {
+    http.get.mockReturnValue(throwError(() => axiosError(429)))
+
+    await expect(
+      service.get('/v1/numbers/rented_calling_numbers/', {}, { retry: false }),
+    ).rejects.toBeInstanceOf(AxiosError)
+    expect(http.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets a caller cap the configured timeout', async () => {
+    http.get.mockReturnValue(of(ok({ results: [] })))
+
+    await service.get(
+      '/v1/numbers/rented_calling_numbers/',
+      { timeout: 2500 },
+      { retry: false },
+    )
+
+    expect(http.get).toHaveBeenCalledWith(
+      '/v1/numbers/rented_calling_numbers/',
+      expect.objectContaining({ timeout: 2500 }),
+    )
+  })
+
   it('returns the parsed body on a PUT 200', async () => {
     http.put.mockReturnValue(of(ok({ pk_str: 'vb_1', status: 1 })))
 

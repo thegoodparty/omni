@@ -18,6 +18,10 @@ const RENT_PATH = '/v1/numbers/rent/'
 const RENTED_LIST_PATH = '/v1/numbers/rented_calling_numbers/'
 const RENTED_LIST_PAGE_SIZE = 1000
 
+// The baseline read only sharpens a rare retry, so it must never be why a
+// rental is slow: a short timeout and none of the shared 429/5xx backoff.
+const RENTED_LIST_SNAPSHOT_TIMEOUT_MS = 2500
+
 // A rental is a recurring charge, so the one retry is only for a request
 // CallHub refused before processing it (isRecoverableCallhubError) that the
 // rented-number list also shows it did not rent. 500 ms absorbs a vendor blip
@@ -129,9 +133,14 @@ export class CallhubNumbersService {
   // nothing".
   private async rentedNumberSnapshot(): Promise<Set<string> | null> {
     try {
-      const data = await this.http.get(RENTED_LIST_PATH, {
-        params: { page_size: RENTED_LIST_PAGE_SIZE },
-      })
+      const data = await this.http.get(
+        RENTED_LIST_PATH,
+        {
+          params: { page_size: RENTED_LIST_PAGE_SIZE },
+          timeout: RENTED_LIST_SNAPSHOT_TIMEOUT_MS,
+        },
+        { retry: false },
+      )
       const page = RentedNumbersPageSchema.parse(data)
       // Every campaign shares this one CallHub account, so it can hold more
       // numbers than a single page returns. A truncated read can hide the very

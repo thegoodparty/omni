@@ -595,6 +595,15 @@ describe('POST /v1/outreach/robocall/number', () => {
     // Run the real CallhubNumbersService so its retry and the shared
     // classification both execute; only the HTTP call is stubbed.
     vi.mocked(service.app.get(CallhubNumbersService).rentNumber).mockRestore()
+    // The retry reads the account's rented numbers before and after the POST;
+    // stub it so the read does not leave the test through the mock-mode vendor
+    // URL, which would turn the retry into a 502.
+    vi.spyOn(service.app.get(CallhubHttpService), 'get').mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    })
     vi.spyOn(service.app.get(CallhubHttpService), 'post')
       .mockRejectedValueOnce(
         callhubAxiosError(400, {

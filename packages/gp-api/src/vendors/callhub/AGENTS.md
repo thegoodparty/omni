@@ -115,9 +115,10 @@ HTTP routes of its own.
   the failed POST, show it added none. That 400 is a catch-all, so its text
   alone does not prove CallHub refused before processing: a list that cannot be
   read, that is truncated by the page size, or that gained a number, skips the
-  retry and answers a retryable 502 instead. A 5xx or network failure is never
-  retried there: the rental may have gone through, and a retry could rent and
-  bill a second number.
+  retry and answers a retryable 502 instead. That read is capped (2.5 s, none
+  of the shared 429/5xx backoff) so a rental never waits on it. A 5xx or network
+  failure is never retried there: the rental may have gone through, and a retry
+  could rent and bill a second number.
 
 ## Config
 

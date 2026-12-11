@@ -32,7 +32,8 @@ export class CallhubHttpService extends CallhubBaseConfig {
     return {
       ...config,
       baseURL: this.baseUrl,
-      timeout: this.httpTimeoutMs,
+      // A caller may cap the configured timeout; none may extend it.
+      timeout: config?.timeout ?? this.httpTimeoutMs,
       headers: {
         Authorization: `Token ${this.apiKey}`,
         ...config?.headers,
@@ -74,11 +75,18 @@ export class CallhubHttpService extends CallhubBaseConfig {
     throw lastError
   }
 
-  async get<T>(path: string, config?: AxiosRequestConfig): Promise<T> {
+  // `retry: false` is for a read whose result only sharpens a rare retry: the
+  // shared 429/5xx backoff can otherwise add seconds to a caller that cannot
+  // wait for it.
+  async get<T>(
+    path: string,
+    config?: AxiosRequestConfig,
+    opts?: { retry?: boolean },
+  ): Promise<T> {
     const res = await this.withRetry<T>(
       () =>
         firstValueFrom(this.httpService.get<T>(path, this.baseConfig(config))),
-      { retryServerErrors: true, allowRetry: true },
+      { retryServerErrors: true, allowRetry: opts?.retry ?? true },
     )
     return res.data
   }
