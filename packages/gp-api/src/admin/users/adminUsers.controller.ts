@@ -22,7 +22,6 @@ import { subDays, subMonths } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
 import { ZodValidationPipe } from 'nestjs-zod'
 import { UsersService } from 'src/users/services/users.service'
-import { AdminCreateUserSchema } from './schemas/AdminCreateUser.schema'
 import { AdminSignInLinkSchema } from './schemas/AdminSignInLink.schema'
 import {
   AdminUserListSchema,
@@ -80,15 +79,6 @@ export class AdminUsersController {
 
   @Get(':id')
   async get(@Param('id', ParseIntPipe) id: number) {
-    return this.usersService.findUniqueOrThrow({
-      where: { id },
-      omit: SENSITIVE_USER_FIELDS,
-    })
-  }
-
-  @Post()
-  async create(@Body() body: AdminCreateUserSchema) {
-    const { id } = await this.usersService.createUser(body)
     return this.usersService.findUniqueOrThrow({
       where: { id },
       omit: SENSITIVE_USER_FIELDS,

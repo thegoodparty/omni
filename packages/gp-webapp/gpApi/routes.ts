@@ -293,10 +293,6 @@ export const apiRoutes = {
         path: '/admin/users',
         method: 'GET',
       },
-      create: {
-        path: '/admin/users',
-        method: 'POST',
-      },
       delete: {
         path: '/admin/users/:id',
         method: 'DELETE',

@@ -54,7 +54,6 @@ describe('AdminUsersController', () => {
       findUniqueOrThrow: vi.fn(),
       findUserByEmail: vi.fn(),
       resolveClerkIdByEmail: vi.fn(),
-      createUser: vi.fn(),
       deleteUser: vi.fn(),
       impersonateUser: vi.fn(),
       createSignInLink: vi.fn(),

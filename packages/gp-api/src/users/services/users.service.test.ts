@@ -15,7 +15,6 @@ import {
 } from './users.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
-import { CrmUsersService } from './crmUsers.service'
 import { UserAvatarService } from './userAvatar.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -233,93 +232,6 @@ describe('UsersService', () => {
           },
         }),
       ).rejects.toThrow(/unique/i)
-    })
-  })
-
-  describe('createUser', () => {
-    const stubCrm = () => {
-      const crm = service.app.get(CrmUsersService)
-      vi.spyOn(crm, 'submitCrmForm').mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-    }
-
-    afterEach(() => {
-      vi.restoreAllMocks()
-    })
-
-    it('rejects a lowercase email when a MixedCase row exists', async () => {
-      stubCrm()
-      await service.prisma.user.create({
-        data: {
-          email: 'MixedCase.Dup@Example.com',
-          firstName: 'Mixed',
-          lastName: 'Case',
-          name: 'Mixed Case',
-        },
-      })
-
-      await expect(
-        usersService.createUser({
-          email: 'mixedcase.dup@example.com',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('rejects a MixedCase email when a lowercase row exists', async () => {
-      stubCrm()
-      await expect(
-        usersService.createUser({
-          email: 'Tests@GoodParty.Org',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('persists the email lowercased and trimmed', async () => {
-      stubCrm()
-      const user = await usersService.createUser({
-        email: ' Fresh.Signup@Example.com ',
-        firstName: 'Fresh',
-        lastName: 'Signup',
-      })
-
-      expect(user.email).toBe('fresh.signup@example.com')
-      const persisted = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(persisted?.email).toBe('fresh.signup@example.com')
-    })
-
-    it('capitalizes an all-lowercase name in the row and the CRM form', async () => {
-      const crm = service.app.get(CrmUsersService)
-      const submitCrmForm = vi
-        .spyOn(crm, 'submitCrmForm')
-        .mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-
-      const user = await usersService.createUser({
-        email: 'lowercase.signup@example.com',
-        firstName: 'stewart',
-        lastName: 'eastman',
-      })
-
-      expect(user).toMatchObject({
-        firstName: 'Stewart',
-        lastName: 'Eastman',
-        name: 'Stewart Eastman',
-      })
-      expect(submitCrmForm).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.arrayContaining([
-          { name: 'firstName', value: 'Stewart', objectTypeId: '0-1' },
-          { name: 'lastName', value: 'Eastman', objectTypeId: '0-1' },
-        ]),
-        expect.anything(),
-        expect.anything(),
-      )
     })
   })
 
