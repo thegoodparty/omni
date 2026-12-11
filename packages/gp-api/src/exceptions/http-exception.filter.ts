@@ -3,6 +3,7 @@ import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core'
 import type { FastifyReply } from 'fastify'
 import { PinoLogger } from 'nestjs-pino'
 import { ElectionReadShedException } from '@/elections/interceptors/serviceReadConcurrency.interceptor'
+import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 
 @Catch()
 export class HttpExceptionFilter extends BaseExceptionFilter {
@@ -26,11 +27,17 @@ export class HttpExceptionFilter extends BaseExceptionFilter {
     if (!(exception instanceof ElectionReadShedException))
       this.logger.error({ statusCode, err: exception }, 'Exception detected')
 
-    // A refused machine read carries its own retry hint, and has to answer it
-    // on EVERY reply that rethrows it. A duplicate that joined a refused read
-    // through the read cache ends up here without ever seeing the cap, so the
-    // header cannot be set where the refusal is raised (ENG-11826).
-    if (exception instanceof ElectionReadShedException)
+    // A deliberate "come back later" carries its own retry hint, and has to
+    // answer it on EVERY reply that rethrows it: the mark is the only thing that
+    // keeps the reply out of the route alerts, which count a bare 5xx as a
+    // fault. A duplicate that joined a refused read through the read cache ends
+    // up here without ever seeing the cap, so the header cannot be set where the
+    // refusal is raised (ENG-11826). The same seam serves a webhook handler that
+    // asks its sender to redeliver (ENG-11887).
+    if (
+      exception instanceof ElectionReadShedException ||
+      exception instanceof WebhookRedeliveryRequestedException
+    )
       host
         .switchToHttp()
         .getResponse<FastifyReply>()

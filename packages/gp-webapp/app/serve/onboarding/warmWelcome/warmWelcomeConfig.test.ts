@@ -12,6 +12,7 @@ import {
   resumeWarmWelcomeStep,
   WARM_WELCOME_COPY,
   warmWelcomeSteps,
+  WELCOME_PANEL_RESIDENTS,
 } from './warmWelcomeConfig'
 import type { FirstMeeting } from './firstMeeting'
 
@@ -286,24 +287,21 @@ describe('WARM_WELCOME_COPY', () => {
     })
   })
 
-  it('offers the district’s own panel size, never a fixed number', () => {
-    expect(WARM_WELCOME_COPY.residents.askLede(240, 'Northampton', null)).toBe(
-      'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions. Want to set that up?',
+  it('always says 100 residents, in the ask and in the recap', () => {
+    expect(WELCOME_PANEL_RESIDENTS).toBe(100)
+    expect(WARM_WELCOME_COPY.residents.askLede('Northampton', null)).toBe(
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions. Want to set that up?',
     )
-    expect(WARM_WELCOME_COPY.recap.panelAsk(1240).strong).toBe(
-      'We can gather 1,240 neighbors you can ask anything, by text.',
+    expect(WARM_WELCOME_COPY.recap.panelAsk.strong).toBe(
+      'We can gather 100 neighbors you can ask anything, by text.',
     )
   })
 
   it('names the focus they picked in the ask, one sentence before the question', () => {
     expect(
-      WARM_WELCOME_COPY.residents.askLede(
-        240,
-        'Northampton',
-        'the flyering rule',
-      ),
+      WARM_WELCOME_COPY.residents.askLede('Northampton', 'the flyering rule'),
     ).toBe(
-      'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
     )
   })
 
@@ -318,7 +316,7 @@ describe('WARM_WELCOME_COPY', () => {
     expect(WARM_WELCOME_COPY.residents.mapTitle(null)).toBe(
       'Here’s what people in your district are saying.',
     )
-    expect(WARM_WELCOME_COPY.residents.askLede(100, null, null)).toContain(
+    expect(WARM_WELCOME_COPY.residents.askLede(null, null)).toContain(
       '100 residents from every part of your district',
     )
     expect(WARM_WELCOME_COPY.recap.title(null)).toBe('You’re all set.')

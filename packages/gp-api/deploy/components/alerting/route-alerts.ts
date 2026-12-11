@@ -31,7 +31,7 @@ import {
 // the real list rather than a copy of it — see payments.controller.test.ts.
 export const EXCLUDED_STATUS_CODES = [400, 401, 402, 403, 404, 409, 498]
 
-// NOT EVERY 5xx IS A FAULT, AND THE ONE THAT IS NOT IS THE READ SHED.
+// NOT EVERY 5xx IS A FAULT, AND THE READ SHED IS NOT THE ONLY ONE.
 //
 // The election read cap refuses a machine read with `503` plus a
 // `Retry-After` — a decision, answered in about a second, that the caller
@@ -41,6 +41,12 @@ export const EXCLUDED_STATUS_CODES = [400, 401, 402, 403, 404, 409, 498]
 // apart: it counted 594 deliberate refusals on 11 routes in one minute and
 // paged once for each route (ENG-11848).
 //
+// The Stripe webhook's Win SMS hold guard is the second member: an authentic
+// event it cannot fulfil yet is rethrown as a 500 so Stripe redelivers, which
+// is the correct answer and used to page on every replay of the same stranded
+// session (ENG-11887). It carries the same hint, so this filter covers the
+// class "a reply that asks the caller to come back", not one endpoint.
+//
 // A status code is still not on the exclusion list, deliberately. Excluding
 // 503 outright would hide every real one, and a volume floor cannot separate
 // a refusal from a fault when the refusal is 91% of everything those routes
@@ -48,7 +54,8 @@ export const EXCLUDED_STATUS_CODES = [400, 401, 402, 403, 404, 409, 498]
 // that tells the caller when to come back is not a fault, and
 // `completionResponse` in observability/logging/logger-module.ts writes that
 // `Retry-After` onto the completion line as `response_retryAfter`. One refusal
-// still pages nothing; one real error still pages on the first occurrence.
+// still pages nothing; one real error still pages on the first occurrence —
+// the guard's sibling 502s from the vendor stay plain 5xx and keep paging.
 const RETRY_LATER_LABEL = 'response_retryAfter'
 const notARetryLater = `${RETRY_LATER_LABEL} = ""`
 

@@ -18,10 +18,30 @@ import { CustomCheckoutSessionPayload, PaymentType } from '../payments.types'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { PinoLogger } from 'nestjs-pino'
 import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 import { FeaturesService } from '@/features/services/features.service'
 import Stripe from 'stripe'
 
 const { WEBAPP_ROOT_URL } = process.env
+
+/**
+ * Who is asking for the checkout session to be completed. Only the Stripe
+ * webhook redelivers a failed event; the client redirect endpoint answers the
+ * same 500 once, straight to the browser, and never comes back.
+ */
+export type CompleteCheckoutSessionCaller = 'stripe-webhook' | 'client-redirect'
+
+/**
+ * The PaymentIntent states a manual-capture hold can still leave for
+ * `requires_capture` on its own: the card is mid-authentication or mid-
+ * processing, and the authorization is still to come. Anything else
+ * (`canceled`, `requires_payment_method`) is terminal for this session, so a
+ * redelivery cannot fix it.
+ */
+const TRANSIENT_HOLD_STATUSES = new Set<Stripe.PaymentIntent.Status>([
+  'processing',
+  'requires_action',
+])
 
 @Injectable()
 export class PurchaseService {
@@ -289,6 +309,9 @@ export class PurchaseService {
     // is only eventually consistent with the webhook, so a re-fetch could still
     // read payment_status 'unpaid' and silently defer — dropping fulfillment.
     prefetchedSession?: Stripe.Checkout.Session,
+    // Only the caller that actually redelivers may carry the retry hint; see
+    // the hold guard below. The default is the client redirect, which does not.
+    options: { caller?: CompleteCheckoutSessionCaller } = {},
   ): Promise<{
     alreadyProcessed: boolean
     deferred?: boolean
@@ -339,11 +362,37 @@ export class PurchaseService {
         // checkout.session.completed redelivers. The authorization is
         // synchronous at checkout, so a redelivery resolves it; a genuinely
         // never-authorized session just exhausts Stripe's bounded retries and
-        // the hold auto-releases (no money taken). A plain Error (not a
-        // BadRequestException) is what the webhook handler treats as retryable
-        // rather than a permanent content rejection it would ack.
-        if (paymentIntent.status !== 'requires_capture') {
-          throw new Error(
+        // the hold auto-releases (no money taken). The exception is deliberately
+        // NOT an HttpException — the webhook handler treats a non-HttpException
+        // as retryable rather than a permanent content rejection it would ack.
+        //
+        // The retry hint is narrower than the throw (ENG-11887). It says "the
+        // sender will rerun this and it can succeed then", so it is only for
+        // the caller that redelivers AND a state a redelivery can change:
+        //  - The client redirect endpoint (`complete-checkout-session`) reaches
+        //    this guard too, and nobody redelivers there. Its 500 is a real
+        //    fault and must keep paging, so it gets the plain Error.
+        //  - `canceled` / `requires_payment_method` are terminal: every
+        //    redelivery hits the same wall, and a hint would hide the stranded
+        //    hold from both route rules (nothing else reads the log line).
+        //    Those keep the plain, paging Error so a human sees it (ENG-11884).
+        const status = paymentIntent.status
+        if (status !== 'requires_capture') {
+          if (options.caller !== 'stripe-webhook') {
+            throw new Error(
+              `Win SMS hold not yet authorized for checkout session ` +
+                `${dto.checkoutSessionId} (payment intent status '${status}'); ` +
+                `this caller does not redeliver, so the refusal is a fault`,
+            )
+          }
+          if (!TRANSIENT_HOLD_STATUSES.has(status)) {
+            throw new Error(
+              `Win SMS hold can never be authorized for checkout session ` +
+                `${dto.checkoutSessionId} (payment intent status '${status}'); ` +
+                `refusing fulfillment so the stranded hold reaches a human`,
+            )
+          }
+          throw new WebhookRedeliveryRequestedException(
             `Win SMS hold not yet authorized for checkout session ` +
               `${dto.checkoutSessionId}; forcing webhook redelivery`,
           )
