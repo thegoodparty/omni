@@ -843,6 +843,25 @@ describe('the civic panel invite draft', () => {
     expect(res.data.draftState).toEqual({ channel: 'managed_invite' })
   })
 
+  it.each([{ voterFileFilterId: '41' }, { plannedRecipientCount: '5000' }])(
+    'refuses a list or count on an update: %o',
+    async (extra) => {
+      const created = await postDraft(inviteForm())
+      const form = inviteForm(extra)
+
+      const res = await service.client.put(
+        `/v1/outreach/serve/drafts/${created.data.id}`,
+        form,
+        {
+          headers: { 'x-organization-slug': slug, ...form.getHeaders() },
+          validateStatus: () => true,
+        },
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    },
+  )
+
   it('never turns an ordinary text draft into the invite', async () => {
     const text = await postDraft(textForm())
     const form = inviteForm()

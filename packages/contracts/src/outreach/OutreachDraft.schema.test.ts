@@ -182,6 +182,17 @@ describe('CreateOutreachDraftRequestSchema civic panel invite', () => {
     expect(result.success).toBe(false)
   })
 
+  it.each([
+    ['a list', { voterFileFilterId: '41' }],
+    ['a recipient count', { plannedRecipientCount: '5000' }],
+  ])('refuses %s on the invite', (_name, extra) => {
+    const result = CreateOutreachDraftRequestSchema.safeParse({
+      ...invite,
+      ...extra,
+    })
+    expect(result.success).toBe(false)
+  })
+
   it('refuses the invite state on another channel', () => {
     const result = CreateOutreachDraftRequestSchema.safeParse({
       ...invite,

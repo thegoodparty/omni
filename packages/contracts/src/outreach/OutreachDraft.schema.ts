@@ -114,6 +114,18 @@ export const CreateOutreachDraftRequestSchema = z
             message: 'proposalKey is not accepted on the civic panel invite',
           })
         }
+        for (const field of [
+          'voterFileFilterId',
+          'plannedRecipientCount',
+        ] as const) {
+          if (data[field] != null) {
+            ctx.addIssue({
+              path: [field],
+              code: z.ZodIssueCode.custom,
+              message: `${field} is not accepted on the civic panel invite`,
+            })
+          }
+        }
       } else if (data.draftState && data.draftState.channel !== 'text') {
         ctx.addIssue({
           path: ['draftState'],
