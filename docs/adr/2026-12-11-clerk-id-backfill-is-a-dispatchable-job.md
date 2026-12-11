@@ -86,6 +86,16 @@ operator.
   cannot be added while a row would violate it, and every create path already
   sets it, so the column waits on the data rather than the reverse.
 
+## Binding an existing identity
+
+An existing Clerk identity is bound only when it holds the address **verified**.
+Any Clerk user can add an address to their own account without proving they
+control it, so binding whichever identity merely mentions it would hand the
+campaign account to whoever did that. `syncEmailFromClerk` refuses an unverified
+address for the same reason. When several identities hold one address, the
+verified one wins and an unverified-only match is skipped for a person to look
+at, never bound.
+
 ## Revisit if
 
 A Clerk webhook receiver lands. That makes the drift half of this job

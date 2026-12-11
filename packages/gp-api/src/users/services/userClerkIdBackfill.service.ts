@@ -19,10 +19,13 @@ const UNRESOLVABLE_MISTYPED_TLD =
 // The providers worth testing a mistyped TLD against. A name that is not one
 // of these has its own domain, and a bare typo there is a judgment call rather
 // than a typo shape.
-// A second-level label under a country code, which is a real registrable
-// domain rather than a typo: `co.uk`, `com.au`, `co.in`, `ne.jp`.
-const REAL_MULTI_LABEL_SUFFIX =
-  /^(?:co|com|org|net|ac|gov|edu|ltd|plc)\.[a-z]{2}$/
+// A short second-level label under a two-letter country code, which is a real
+// registrable domain rather than a typo: `co.uk`, `com.au`, `ne.jp`, `or.jp`,
+// `go.jp`, `ed.jp`, `web.id`. Expressed as a shape rather than an enumerated
+// list because the list is unbounded and a miss reads `true`, which locks a
+// reachable person out. `con`/`vom` are three letters, so `gmail.com.con`
+// still falls through to the typo test below.
+const REAL_MULTI_LABEL_SUFFIX = /^[a-z]{2,3}\.[a-z]{2}$/
 
 const MAJOR_EMAIL_PROVIDER =
   /^(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)$/i
@@ -66,6 +69,11 @@ export const isUnresolvableDomain = (email: string): boolean => {
 
   return UNRESOLVABLE_MISTYPED_TLD.test(tld)
 }
+
+type ClerkIdentity = { id: string }
+
+// Returned when an address exists in Clerk but nobody has verified it.
+const UNVERIFIED = Symbol('unverified-clerk-identity')
 
 type ClerkErrorShape = { status?: number; errors?: { code?: string }[] }
 
@@ -348,10 +356,17 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
     const email = candidate.email.trim().toLowerCase()
 
     try {
-      const existing = await clerkThrottle(() =>
-        this.clerkClient.users.getUserList({ emailAddress: [email], limit: 1 }),
-      )
-      const found = existing.data[0]
+      const found = await this.findVerifiedIdentity(email)
+
+      if (found === UNVERIFIED) {
+        return {
+          userId: candidate.id,
+          email,
+          result: 'skipped',
+          reason:
+            'a Clerk identity holds this address unverified; a person must look',
+        }
+      }
 
       if (found) {
         if (lock) await this.lockIfNeeded(found.id)
@@ -385,15 +400,9 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
           })
           .catch(async (err: unknown) => {
             if (!isIdentifierExists(err)) throw err
-            const raced = await clerkThrottle(() =>
-              this.clerkClient.users.getUserList({
-                emailAddress: [email],
-                limit: 1,
-              }),
-            )
-            const existing = raced.data[0]
-            if (!existing) throw err
-            return existing
+            const raced = await this.findVerifiedIdentity(email)
+            if (!raced || raced === UNVERIFIED) throw err
+            return raced
           }),
       )
 
@@ -427,6 +436,39 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
         reason: err instanceof Error ? err.message : String(err),
       }
     }
+  }
+
+  /**
+   * The Clerk identity that owns this address *and has verified it*, `null`
+   * when nobody does, or {@link UNVERIFIED} when somebody holds it unverified.
+   *
+   * Verification is the whole point. Any Clerk user can add an address to
+   * their own account without proving they control it, so binding whichever
+   * identity merely *mentions* the address hands the campaign account to
+   * whoever did it. `syncEmailFromClerk` refuses the same thing for the same
+   * reason: an unverified address is a claim, not ownership.
+   *
+   * No `limit: 1`, either: several identities can hold one address and picking
+   * one arbitrarily is how the wrong account gets bound.
+   */
+  private async findVerifiedIdentity(
+    email: string,
+  ): Promise<ClerkIdentity | typeof UNVERIFIED | null> {
+    const { data } = await clerkThrottle(() =>
+      this.clerkClient.users.getUserList({ emailAddress: [email] }),
+    )
+
+    let sawUnverified = false
+    for (const identity of data) {
+      const match = identity.emailAddresses.find(
+        (a) => a.emailAddress.trim().toLowerCase() === email,
+      )
+      if (!match) continue
+      if (match.verification?.status === 'verified') return identity
+      sawUnverified = true
+    }
+
+    return sawUnverified ? UNVERIFIED : null
   }
 
   /**

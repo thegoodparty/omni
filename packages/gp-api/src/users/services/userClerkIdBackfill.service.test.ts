@@ -69,6 +69,20 @@ describe('the userClerkIdBackfill job', () => {
   // A reachable address is one the classifier cannot clear, so a mint over one
   // has to acknowledge it. Most cases below use ordinary gmail addresses, so
   // they acknowledge everything in scope rather than naming ids one at a time.
+  const clerkIdentity = (
+    id: string,
+    email: string,
+    status: string | null = 'verified',
+  ) => ({
+    id,
+    emailAddresses: [
+      {
+        emailAddress: email,
+        verification: status === null ? null : { status },
+      },
+    ],
+  })
+
   const ackAll = async () => {
     const rows = await service.prisma.user.findMany({
       where: { clerkId: null },
@@ -141,7 +155,7 @@ describe('the userClerkIdBackfill job', () => {
   it('binds an identity that already exists instead of creating a second one', async () => {
     await makeUser('already.in.clerk@gmail.com')
     vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-      data: [{ id: 'user_existing' }],
+      data: [clerkIdentity('user_existing', 'already.in.clerk@gmail.com')],
     } as never)
 
     await dispatch({
@@ -156,6 +170,91 @@ describe('the userClerkIdBackfill job', () => {
 
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
     expect(await clerkIdOf('already.in.clerk@gmail.com')).toBe('user_existing')
+  })
+
+  // Any Clerk user can add an address to their own account without proving
+  // they control it. Binding that identity hands them the campaign account,
+  // so the address has to be verified by its holder.
+  it('refuses to bind an identity that holds the address unverified', async () => {
+    await makeUser('victim@gmail.com')
+    vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
+      data: [clerkIdentity('user_attacker', 'victim@gmail.com', 'unverified')],
+    } as never)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('victim@gmail.com')).toBeNull()
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  it('binds the verified identity when an unverified one also holds the address', async () => {
+    await makeUser('shared@gmail.com')
+    vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
+      data: [
+        clerkIdentity('user_attacker', 'shared@gmail.com', 'unverified'),
+        clerkIdentity('user_owner', 'shared@gmail.com', 'verified'),
+      ],
+    } as never)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('shared@gmail.com')).toBe('user_owner')
+  })
+
+  // Real country-code provider domains deliver. `ne.jp` was named in the
+  // comment but missing from the pattern, which locked Yahoo Japan mailboxes.
+  it.each(['yahoo.ne.jp', 'hotmail.co.uk', 'yahoo.com.au', 'live.com.au'])(
+    'treats %s as reachable',
+    async (domain) => {
+      const user = await makeUser(`someone@${domain}`)
+
+      await dispatch({
+        mode: 'mint',
+        cohort: 'all',
+        limit: 10,
+        lock: true,
+        maxUserId: 1_000_000,
+        allowUnlockedUserIds: [user.id],
+      })
+      await service.jobs.settle()
+
+      // Reachable, so it is minted rather than selected by the unresolvable
+      // cohort, and never locked.
+      expect(clerkClient.users.createUser).toHaveBeenCalledWith(
+        expect.objectContaining({ emailAddress: [`someone@${domain}`] }),
+      )
+      expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
+    },
+  )
+
+  // The typo wins over the suffix exemption: three letters, not a ccTLD shape.
+  it('still flags a typo TLD wrapped in a ccTLD-like suffix', async () => {
+    await makeUser('typo@gmail.com.con')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'unresolvable',
+      limit: 10,
+      lock: false,
+      maxUserId: 1_000_000,
+    })
+    await expectRefusal(/Refusing to mint without lock/)
   })
 
   // The guard is per candidate. `cohort: 'all'` sweeps the mistyped-domain
@@ -302,7 +401,9 @@ describe('the userClerkIdBackfill job', () => {
     })
     vi.spyOn(clerkClient.users, 'getUserList')
       .mockResolvedValueOnce({ data: [] } as never)
-      .mockResolvedValue({ data: [{ id: 'user_backfill_0' }] } as never)
+      .mockResolvedValue({
+        data: [clerkIdentity('user_backfill_0', 'lockfails@gmail.con')],
+      } as never)
 
     await dispatch({
       mode: 'mint',
@@ -343,7 +444,7 @@ describe('the userClerkIdBackfill job', () => {
   it('does not re-lock an identity already locked', async () => {
     await makeUser('already.locked@gmail.con')
     vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-      data: [{ id: 'user_already_locked' }],
+      data: [clerkIdentity('user_already_locked', 'already.locked@gmail.con')],
     } as never)
     vi.spyOn(clerkClient.users, 'getUser').mockResolvedValue({
       id: 'user_already_locked',
