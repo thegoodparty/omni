@@ -237,7 +237,7 @@ export class OrganizationTeamService {
       throw new NotFoundException('No pending invitation found')
     }
 
-    const resolved = await this.resolvePendingInvite(user.clerkId)
+    const resolved = await this.resolvePendingInvite(user)
     if (!resolved) {
       throw new NotFoundException('No pending invitation found')
     }
@@ -383,7 +383,7 @@ export class OrganizationTeamService {
     }
     let resolved
     try {
-      resolved = await this.resolvePendingInvite(user.clerkId)
+      resolved = await this.resolvePendingInvite(user)
     } catch (err) {
       if (!(err instanceof BadGatewayException)) {
         throw err
@@ -714,6 +714,36 @@ export class OrganizationTeamService {
     }
   }
 
+  // Whether this signed-in user holds an invite they can actually accept. A
+  // resident can never become a team member of the org the invite names —
+  // accept refuses that row with a 409 — so offering it as pending would route
+  // them to an accept screen that must fail, on every sign-in, with no way out:
+  // they cannot decline it, a manager cannot re-invite them (409, already a
+  // member) and cannot change or remove the row (404, not a member). Nothing is
+  // retired here, so the invitation stays pending for the admin to see.
+  private async resolvePendingInvite(user: User): Promise<{
+    metadata: TeamInviteMetadata
+    invitationId: string | null
+  } | null> {
+    if (!user.clerkId) {
+      return null
+    }
+    const resolved = await this.lookupPendingInvite(user.clerkId)
+    if (!resolved) {
+      return null
+    }
+    const membership = await this.membership.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.metadata.organizationSlug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    return membership?.role === OrganizationRole.resident ? null : resolved
+  }
+
   // How "does this signed-in user hold a pending invite" is answered: the
   // metadata Clerk copied onto their user at ticket sign-up wins; an
   // organically-signed-up invitee never got that copy (Clerk only copies it
@@ -722,7 +752,7 @@ export class OrganizationTeamService {
   // (ENG-11027). Exactly one match redeems — zero or several (ambiguous)
   // resolve to none rather than guessing an org. A revoked invitation is
   // absent from the pending list, so revocation is honored for free.
-  private async resolvePendingInvite(clerkId: string): Promise<{
+  private async lookupPendingInvite(clerkId: string): Promise<{
     metadata: TeamInviteMetadata
     invitationId: string | null
   } | null> {

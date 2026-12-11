@@ -51,14 +51,17 @@ writes its slug on a serve deep link (`post-auth-redirect`, `serveAccess`,
 `serve/onboarding`). A panel is somewhere you visit, never where the account
 lives.
 
-**A resident-only account skips the phone step and still gets its pending
-invite.** Residents sign up at `/join/<officeSlug>` with no phone by design, so
-`needsPhoneStep` is exempted for an account that actually holds a panel — every
-org `resident` AND at least one (`post-auth-redirect`). A brand-new zero-org
-account is also "every org is resident" but holds none, so it still collects a
-phone. The `/team/invites/mine` probe uses the zero-org-inclusive test instead,
-so it runs for both cohorts — a resident has one panel membership, so a
-`length === 0` test would skip exactly the people an invite can still apply to.
+**A resident-only account skips the phone step and, if its invite can be
+accepted, still gets that invite.** Residents sign up at `/join/<officeSlug>`
+with no phone by design, so `needsPhoneStep` is exempted for an account that
+actually holds a panel — every org `resident` AND at least one
+(`post-auth-redirect`). A brand-new zero-org account is also "every org is
+resident" but holds none, so it still collects a phone. The `/team/invites/mine`
+probe uses the zero-org-inclusive test instead, so it runs for both cohorts — a
+resident has one panel membership, so a `length === 0` test would skip exactly
+the people an invite can still apply to. gp-api answers `null` for an invite
+naming the org the caller is already a resident of (see Team endpoints), so that
+probe can no longer send a resident to an accept screen that must fail.
 
 **A resident membership never becomes the ambient org of an account that has
 anything else.** The row lives on somebody else's office, so
@@ -308,7 +311,12 @@ into a 200 with the _persisted_ row, never the request body — response
 source is always the DB, not request input. That read-back is a double-accept
 recovery only: when the row it finds is a `resident` one, the invitee joined the
 office's civic panel after being invited, so accept throws a 409 and the
-invitation stays pending. The Clerk metadata clear runs
+invitation stays pending. Because such an invite can never be accepted,
+`resolvePendingInvite` (`GET team/invites/mine` and accept alike) resolves it to
+no invite whenever the user already holds a `resident` row on the org it names —
+reporting it would route them into that 409 on every sign-in, with no way to
+decline and no manager-side exit. The invitation itself is left pending for the
+admin. The Clerk metadata clear runs
 _after_ the DB commit; a failed clear just means the next accept retries it.
 
 **Owner has no membership row**, so `:userId === Organization.ownerId` is a

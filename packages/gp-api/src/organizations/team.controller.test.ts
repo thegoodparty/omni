@@ -1578,14 +1578,12 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     )
   })
 
-  // The unique-constraint catch is a double-accept recovery only: the row it
-  // reads back must be the one the FIRST accept created. A resident row on the
-  // same (organizationSlug, userId) key is a different thing entirely — the
-  // invitee joined the office's civic panel after being invited, and a panel
-  // membership is not a team seat (`listTeam` hides it). Reporting success
-  // there would leave them a resident while burning the invite, so it refuses
-  // BEFORE clearInviteMetadata and the invitation revoke: the admin has to
-  // still see the invite pending to know it never landed.
+  // An invite naming an org the invitee already holds a resident row on can
+  // never be accepted: `resolvePendingInvite` resolves it to no invite, so
+  // accept 404s before touching it. Nothing is cleared or revoked — the
+  // invitation stays pending for the admin. (The 409 in acceptInvite's
+  // unique-constraint catch remains the backstop for the one way this can
+  // still race: the row lands between this resolve and the create.)
   it('refuses an accept over an existing resident row and leaves the invite pending', async () => {
     await createOrg()
     const invitee = await service.prisma.user.create({
@@ -1634,11 +1632,8 @@ describe('POST /v1/organizations/team/invites/accept', () => {
       { headers: authHeaderFor('user_panel_first_1') },
     )
 
-    expect(result.status).toBe(409)
-    expect(result.data.message).toBe(
-      "This person joined this office's civic panel. They cannot be added " +
-        'as a team member.',
-    )
+    expect(result.status).toBe(404)
+    expect(result.data.message).toBe('No pending invitation found')
     expect(clear).not.toHaveBeenCalled()
     expect(revoke).not.toHaveBeenCalled()
 
@@ -2293,6 +2288,77 @@ describe('GET /v1/organizations/team/invites/mine', () => {
 
     expect(result.status).toBe(200)
     expect(result.data).toEqual({ invite: null })
+  })
+
+  // An invite for the org a resident already sits on can never be accepted —
+  // accept refuses that row with a 409 — so offering it as pending would send
+  // the invitee to a screen that must fail on every sign-in, with no way out.
+  // The invitation itself is not retired: the admin still sees it pending.
+  it('returns null for an invite naming an org the user is a resident of', async () => {
+    const invitee = await service.prisma.user.create({
+      data: { email: 'mine-resident@x.com', clerkId: 'user_mine_5' },
+    })
+    await createOrg()
+    await addMembership(invitee.id, OrganizationRole.resident)
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Mine Resident',
+      invitedByUserId: service.user.id,
+    })
+    const clear = vi.spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_mine_5'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({ invite: null })
+    expect(clear).not.toHaveBeenCalled()
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
+  // The resident row only nulls the invite it actually blocks. A resident of
+  // one panel is still a normal invitee for any other org.
+  it('still returns an invite naming a different org than the resident row', async () => {
+    const invitee = await service.prisma.user.create({
+      data: { email: 'mine-other-org@x.com', clerkId: 'user_mine_6' },
+    })
+    await createOrg()
+    const panelOwner = await createMemberUser({ email: 'mine-panel-owner@x' })
+    await service.prisma.organization.create({
+      data: { slug: 'mine-resident-panel', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'mine-resident-panel',
+        userId: invitee.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Mine Other Org',
+      invitedByUserId: service.user.id,
+    })
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_mine_6'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({
+      invite: { organizationSlug: ORG_SLUG, role: 'campaignAdmin' },
+    })
   })
 })
 

@@ -817,10 +817,12 @@ describe('PostAuthRedirectPage', () => {
     )
   })
 
-  // The person the invite-upgrade fix in gp-api exists for: a resident has one
-  // org, so a `length === 0` probe skipped exactly them and the accept screen
-  // was never reached.
-  it('reaches the team-invite screen for a resident-only account with a pending invite', async () => {
+  // A resident whose invite names the panel they already sit on: gp-api's
+  // /team/invites/mine resolves that to no invite (accept would 409 the row),
+  // so the probe finds nothing and the resident lands on their shell. Before
+  // that fix the invite still read as pending and sent them to an accept
+  // screen that could only fail, on every sign-in.
+  it('sends a resident-only account to its panel when the pending invite cannot be accepted', async () => {
     setLocation('')
     const residentOrg = {
       ...orgFixture,
@@ -851,12 +853,15 @@ describe('PostAuthRedirectPage', () => {
     api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
     api.mock('GET /v1/organizations/team/invites/mine', {
       status: 200,
-      data: { invite: { organizationSlug: 'team-org' } } as any,
+      data: { invite: null },
     })
 
     render(<PostAuthRedirectPage />)
 
-    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/team-invite'))
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/resident/eo-resident-panel'),
+    )
+    expect(replaceSpy).not.toHaveBeenCalledWith('/team-invite')
   })
 
   it('routes a resident-only account to its panel page', async () => {
