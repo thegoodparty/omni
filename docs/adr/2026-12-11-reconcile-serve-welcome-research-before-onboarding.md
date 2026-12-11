@@ -3,7 +3,7 @@ title: The win office sweep reconciles silent Serve research before onboarding
 status: active
 decided_by: [swain]
 date: 2026-12-11
-code: []
+code: ['#4477']
 scope:
   - packages/gp-api/src/electedOffice/**
   - packages/gp-api/src/communityIssues/**
