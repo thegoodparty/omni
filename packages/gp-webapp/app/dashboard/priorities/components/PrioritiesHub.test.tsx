@@ -57,7 +57,7 @@ const issue = (
 describe('PrioritiesHub', () => {
   beforeEach(() => {
     vi.mocked(router.refresh).mockClear()
-    vi.mocked(router.push).mockClear()
+    router.push?.mockClear()
     vi.mocked(listPriorities).mockReturnValue(
       new Promise<Priority[]>(() => undefined),
     )
