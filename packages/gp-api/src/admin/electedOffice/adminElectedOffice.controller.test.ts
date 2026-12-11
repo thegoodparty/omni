@@ -34,6 +34,7 @@ function makeController() {
     elections as never,
     analytics as never,
     logger as never,
+    {} as never,
   )
   return {
     controller,

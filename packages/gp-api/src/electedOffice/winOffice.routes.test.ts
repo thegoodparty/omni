@@ -3,6 +3,8 @@ import { CommunityIssueDispatchService } from '@/communityIssues/services/commun
 import { HubspotService } from '@/crm/hubspot.service'
 import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { GeminiService } from '@/vendors/google/services/gemini.service'
 import { CampaignsController } from '@/campaigns/campaigns.controller'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
 import {
@@ -11,7 +13,11 @@ import {
 } from '@goodparty_org/contracts'
 import { addYears, format, subDays, subMonths } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Campaign, Prisma, PrioritySource, UserRole } from '../generated/prisma'
+import { Campaign, Prisma, PrioritySource } from '../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { WinOfficeService } from './services/winOffice.service'
 
 const service = useTestService({ jobs: true })
@@ -244,25 +250,33 @@ describe('a win creates a dormant elected office', () => {
   })
 
   describe('staff', () => {
-    beforeEach(async () => {
-      await service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.admin] },
-      })
+    beforeEach(() => {
+      // The staff result write is the M2M campaign route.
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     })
 
-    it('creates the office when an admin records the win, and removes it on a loss', async () => {
+    // The staff write is M2M; the candidate reads in this block are not, so
+    // the machine bearer goes on the call rather than the client default.
+    const asStaff = { headers: { Authorization: 'Bearer mt_test' } }
+
+    it('creates the office when staff records the win, and removes it on a loss', async () => {
       const won = await service.client.put(
-        `/v1/admin/campaigns/${campaign.id}`,
+        `/v1/campaigns/${campaign.id}`,
         { didWin: true },
+        asStaff,
       )
       expect(won.status).toBe(200)
       const [office] = await officesFor(campaign.id)
       expect(office?.winSource).toBe('staff')
 
-      await service.client.put(`/v1/admin/campaigns/${campaign.id}`, {
-        didWin: false,
-      })
+      await service.client.put(
+        `/v1/campaigns/${campaign.id}`,
+        { didWin: false },
+        asStaff,
+      )
       expect(await officesFor(campaign.id)).toHaveLength(0)
     })
 
@@ -447,6 +461,14 @@ describe('a win creates a dormant elected office', () => {
         ...data,
       })
 
+    const authorizeBackfill = () => {
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+      return { headers: { Authorization: 'Bearer mt_test' } }
+    }
+
     // Turns the office-holder sync on, so the test can see whether a write
     // reaches HubSpot.
     const stubOfficeHolderSync = () => {
@@ -510,6 +532,159 @@ describe('a win creates a dormant elected office', () => {
           },
         }),
       ).toBe(0)
+    })
+
+    it('retries prepared research and requires an explicit backfill for an older win', async () => {
+      vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'false')
+      const pending = await createEverProCampaign()
+      const olderPrepared = await createEverProCampaign()
+      const winner = await createEverProCampaign({
+        didWin: true,
+        details: { electionDate: DAYS_45_AGO, party: 'Green Party' },
+      })
+      const oldWinner = await createEverProCampaign({ didWin: true })
+      await service.jobs.runSchedule('winOfficeSweep')
+      const [preparedOffice] = await officesFor(pending.id)
+      const [wonOffice] = await officesFor(winner.id)
+      const [backfillOffice] = await officesFor(olderPrepared.id)
+      const [oldOffice] = await officesFor(oldWinner.id)
+      await service.prisma.campaign.update({
+        where: { id: olderPrepared.id },
+        data: { details: { electionDate: DAYS_45_AGO } },
+      })
+      await service.prisma.campaign.update({
+        where: { id: oldWinner.id },
+        data: { details: { electionDate: '2024-11-05' } },
+      })
+      scheduleDispatch.mockClear()
+      vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+      vi.spyOn(
+        service.app.get(OrganizationsService),
+        'resolveServeContext',
+      ).mockResolvedValue({
+        positionName: 'Maplewood City Council',
+        state: 'MN',
+      })
+      vi.spyOn(
+        service.app.get(GeminiService),
+        'generateWithSearch',
+      ).mockResolvedValue({
+        text: 'search results',
+        sources: [],
+        searchQueries: [],
+      })
+      const generate = vi
+        .spyOn(service.app.get(GeminiService), 'generateStructured')
+        .mockRejectedValueOnce(new Error('Gemini unavailable'))
+        .mockResolvedValue({
+          issues: [
+            {
+              title: 'Route 3 apartment proposal',
+              summary: 'Residents attended a hearing on the proposal.',
+              category: 'housing_and_development',
+              priority: 'high',
+              first_win: 'months',
+              recap_line: 'the Route 3 proposal',
+              sources: [
+                {
+                  name: 'Hearing coverage',
+                  url: 'https://news.example.com/hearing',
+                },
+              ],
+            },
+          ],
+        })
+
+      await service.jobs.runSchedule('winOfficeSweep')
+      expect(scheduleDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: wonOffice!.id }),
+      )
+      expect(generate).toHaveBeenCalledTimes(2)
+
+      const path = '/v1/admin/elected-office/welcome-research/backfill'
+      const request = { electionDate: DAYS_45_AGO, cohort: 'confirmed' }
+      expect((await service.client.post(path, request)).status).toBe(403)
+      const machine = authorizeBackfill()
+      const preview = await service.client.post(path, request, machine)
+      expect(preview.status).toBe(200)
+      expect(preview.data).toEqual({ matched: 1, dryRun: true })
+      await service.jobs.settle()
+      expect(generate).toHaveBeenCalledTimes(2)
+
+      const applied = await service.client.post(
+        path,
+        { ...request, dryRun: false },
+        machine,
+      )
+      expect(applied.status).toBe(200)
+      expect(applied.data).toEqual({ matched: 1, dryRun: false })
+      const preparedBackfill = await service.client.post(
+        path,
+        { ...request, cohort: 'prepared', dryRun: false },
+        machine,
+      )
+      expect(preparedBackfill.status).toBe(200)
+      expect(preparedBackfill.data).toEqual({ matched: 1, dryRun: false })
+      await service.jobs.settle()
+
+      for (const office of [preparedOffice!, wonOffice!, backfillOffice!]) {
+        expect(scheduleDispatch).toHaveBeenCalledWith(
+          expect.objectContaining({ id: office.id }),
+        )
+        const issues = await service.prisma.communityIssue.findMany({
+          where: { organizationSlug: office.organizationSlug },
+        })
+        expect(issues).toEqual([
+          expect.objectContaining({
+            list: 'top_community',
+            title: 'Route 3 apartment proposal',
+            lastRefreshedRunId: null,
+          }),
+        ])
+      }
+      expect(generate).toHaveBeenCalledTimes(4)
+      expect((await officesFor(olderPrepared.id))[0]?.winSource).toBe('pending')
+      expect(scheduleDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: oldOffice!.id }),
+      )
+      expect(communityIssueDispatch).not.toHaveBeenCalled()
+      expect(await officesFor(pending.id)).toHaveLength(1)
+      expect(await officesFor(winner.id)).toHaveLength(1)
+    })
+
+    it('previews a manual backfill only after 30 days and through 12 months', async () => {
+      const [dates] = await service.prisma.$queryRaw<
+        {
+          day30: string
+          day31: string
+          year: string
+          beforeYear: string
+        }[]
+      >`WITH utc AS (SELECT (now() AT TIME ZONE 'UTC')::date AS today)
+        SELECT (today - 30)::text AS "day30",
+          (today - 31)::text AS "day31",
+          (today - INTERVAL '12 months')::date::text AS year,
+          (today - INTERVAL '12 months' - INTERVAL '1 day')::date::text AS "beforeYear"
+        FROM utc`
+      const cases = [
+        [dates!.day30, 0],
+        [dates!.day31, 1],
+        [dates!.year, 1],
+        [dates!.beforeYear, 0],
+      ] as const
+      for (const [electionDate] of cases) {
+        await createEverProCampaign({ details: { electionDate }, didWin: true })
+      }
+      const machine = authorizeBackfill()
+      for (const [electionDate, matched] of cases) {
+        const res = await service.client.post(
+          '/v1/admin/elected-office/welcome-research/backfill',
+          { electionDate, cohort: 'confirmed' },
+          machine,
+        )
+        expect(res.status).toBe(200)
+        expect(res.data).toEqual({ matched, dryRun: true })
+      }
     })
 
     it('does not prepare an office once the prepare window has passed', async () => {
@@ -587,14 +762,16 @@ describe('a win creates a dormant elected office', () => {
       const everPro = await createEverProCampaign()
       await service.jobs.runSchedule('winOfficeSweep')
       const [prepared] = await officesFor(everPro.id)
-      await service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.admin] },
-      })
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
 
-      await service.client.put(`/v1/admin/campaigns/${everPro.id}`, {
-        didWin: true,
-      })
+      await service.client.put(
+        `/v1/campaigns/${everPro.id}`,
+        { didWin: true },
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
 
       const [office, ...rest] = await officesFor(everPro.id)
       expect(rest).toHaveLength(0)

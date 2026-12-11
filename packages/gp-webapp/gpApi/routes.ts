@@ -8,12 +8,6 @@ export interface ApiRoute {
 }
 
 export const apiRoutes = {
-  authentication: {
-    sendSetPasswordEmail: {
-      path: '/authentication/send-set-password-email',
-      method: 'POST',
-    },
-  },
   contactEngagement: {
     issues: {
       path: '/contact-engagement/:id/issues',
@@ -147,10 +141,6 @@ export const apiRoutes = {
       path: '/campaigns/mine/status',
       method: 'GET',
     },
-    findBySlug: {
-      path: '/campaigns/slug/:slug',
-      method: 'GET',
-    },
     list: {
       path: '/campaigns',
       method: 'GET',
@@ -253,18 +243,6 @@ export const apiRoutes = {
     },
   },
   topIssue: {
-    create: {
-      path: '/top-issues',
-      method: 'POST',
-    },
-    update: {
-      path: '/top-issues/:id',
-      method: 'PUT',
-    },
-    delete: {
-      path: '/top-issues/:id',
-      method: 'DELETE',
-    },
     list: {
       path: '/top-issues',
       method: 'GET',
@@ -272,20 +250,6 @@ export const apiRoutes = {
     byLocation: {
       path: '/top-issues/by-location',
       method: 'GET',
-    },
-    position: {
-      create: {
-        path: '/positions',
-        method: 'POST',
-      },
-      update: {
-        path: '/positions/:id',
-        method: 'PUT',
-      },
-      delete: {
-        path: '/positions/:id',
-        method: 'DELETE',
-      },
     },
   },
   voters: {
@@ -329,10 +293,6 @@ export const apiRoutes = {
         path: '/admin/users',
         method: 'GET',
       },
-      create: {
-        path: '/admin/users',
-        method: 'POST',
-      },
       delete: {
         path: '/admin/users/:id',
         method: 'DELETE',
@@ -340,20 +300,6 @@ export const apiRoutes = {
       impersonate: {
         path: '/admin/users/impersonate',
         method: 'POST',
-      },
-    },
-    campaign: {
-      update: {
-        path: '/admin/campaigns/:id',
-        method: 'PUT',
-      },
-      delete: {
-        path: '/admin/campaigns/:id',
-        method: 'DELETE',
-      },
-      proNoVoterFile: {
-        path: '/admin/campaigns/pro-no-voter-file',
-        method: 'GET',
       },
     },
   },

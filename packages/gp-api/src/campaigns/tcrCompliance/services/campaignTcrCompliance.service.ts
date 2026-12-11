@@ -248,9 +248,7 @@ const AGENT_RUN_STAGE = {
   [AgentRunStatus.superseded]: 'superseded',
 } as const
 
-type StaffComplianceRetry =
-  | { runId: string }
-  | { historicalRun: { createdAt: Date } }
+type StaffComplianceRetry = { runId: string }
 
 type PaidComplianceSetupRequest = ComplianceKickoffPayload & {
   source: 'kickoff'
@@ -1098,14 +1096,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     campaignId: number,
     retry?: StaffComplianceRetry,
   ) {
-    if (retry && 'runId' in retry) {
-      const retryRunId = retry.runId
+    if (retry) {
       const run = await this.client.agentRun.findUnique({
-        where: { id: retryRunId },
+        where: { id: retry.runId },
         select: { agentName: true, status: true },
       })
-      if (!run && !(await hasArchivedAgentRun(this.client, retryRunId))) {
-        throw new NotFoundException(`No agent run found with id ${retryRunId}`)
+      if (!run && !(await hasArchivedAgentRun(this.client, retry.runId))) {
+        throw new NotFoundException(`No agent run found with id ${retry.runId}`)
       }
       if (
         run?.agentName !== COMPLIANCE_SETUP_EXPERIMENT_TYPE ||
@@ -2868,17 +2865,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         throw new ConflictException(
           'Only the latest failed run for the current filing can be retried.',
         )
-      }
-      if (retry && 'historicalRun' in retry) {
-        const laterFinished = await this.findLaterFinishedComplianceRun(
-          scope,
-          retry.historicalRun.createdAt,
-        )
-        if (laterFinished) {
-          throw new ConflictException(
-            `A newer compliance run (${laterFinished}) already completed.`,
-          )
-        }
       }
       if (latest && latest.status !== AgentRunStatus.failed) {
         throw new ConflictException(

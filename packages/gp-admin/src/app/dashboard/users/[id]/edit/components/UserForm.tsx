@@ -1,26 +1,17 @@
 'use client'
 
-import {
-  TextField,
-  Text,
-  Box,
-  Flex,
-  Switch,
-  Checkbox,
-  Separator,
-} from '@radix-ui/themes'
+import { TextField, Text, Box, Flex, Switch, Separator } from '@radix-ui/themes'
 import { useState } from 'react'
 import { useForm, type FormState, type Path } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigationGuard } from 'next-navigation-guard'
-import { userSchema, type UserFormData, USER_ROLES } from '../schema'
+import { userSchema, type UserFormData } from '../schema'
 import { InfoCard } from '../../components/InfoCard'
 import { ErrorText } from '@/components/ErrorText'
 import { FormActions } from './FormActions'
 import { UNSAVED_CHANGES_MESSAGE } from '../constants'
 import {
   INPUT_TYPE,
-  ROLE_DISPLAY_NAMES,
   USER_FORM_SECTIONS,
   FORM_MODE,
   type InputType,
@@ -103,7 +94,6 @@ const pickChangedFields = (
   if (hasDirty(dirtyFields.name)) changed.name = data.name
   if (hasDirty(dirtyFields.phone)) changed.phone = data.phone
   if (hasDirty(dirtyFields.zip)) changed.zip = data.zip
-  if (hasDirty(dirtyFields.roles)) changed.roles = data.roles
   const dirtyMetaData = dirtyFields.metaData
   if (dirtyMetaData) {
     const metaData: NonNullable<UserFormData['metaData']> = {}
@@ -136,7 +126,6 @@ export function UserForm({ initialData, onSave, onCancel }: UserFormProps) {
       email: initialData.email ?? '',
       phone: initialData.phone ?? '',
       zip: initialData.zip ?? '',
-      roles: initialData.roles ?? [],
       metaData: {
         hubspotId: initialData.metaData?.hubspotId ?? '',
         textNotifications: initialData.metaData?.textNotifications ?? false,
@@ -145,7 +134,6 @@ export function UserForm({ initialData, onSave, onCancel }: UserFormProps) {
   })
 
   const [isSaving, setIsSaving] = useState(false)
-  const currentRoles = watch('roles') ?? []
 
   useNavigationGuard({
     enabled: isDirty,
@@ -174,13 +162,6 @@ export function UserForm({ initialData, onSave, onCancel }: UserFormProps) {
     } finally {
       setIsSaving(false)
     }
-  }
-
-  function toggleRole(role: (typeof USER_ROLES)[number]) {
-    const newRoles = currentRoles.includes(role)
-      ? currentRoles.filter((r) => r !== role)
-      : [...currentRoles, role]
-    setValue('roles', newRoles, { shouldDirty: true })
   }
 
   function getError(key: FieldPath) {
@@ -220,22 +201,6 @@ export function UserForm({ initialData, onSave, onCancel }: UserFormProps) {
       <Flex direction="column" gap="4">
         <InfoCard title={USER_FORM_SECTIONS.BASIC_INFO}>
           {renderFields(BASIC_INFO_FIELDS)}
-        </InfoCard>
-
-        <InfoCard title={USER_FORM_SECTIONS.ROLES}>
-          <Flex direction="column" gap="3">
-            {USER_ROLES.map((role) => (
-              <Flex key={role} align="center" gap="2">
-                <Checkbox
-                  checked={currentRoles.includes(role)}
-                  onCheckedChange={() => toggleRole(role)}
-                />
-                <Text size="2" style={{ textTransform: 'capitalize' }}>
-                  {ROLE_DISPLAY_NAMES[role] ?? role}
-                </Text>
-              </Flex>
-            ))}
-          </Flex>
         </InfoCard>
 
         <InfoCard title={USER_FORM_SECTIONS.USER_SETTINGS}>

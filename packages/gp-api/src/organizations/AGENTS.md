@@ -15,10 +15,65 @@ volunteer shell), `app/dashboard/outreach/` (assign UI).
 
 ## Roles and membership
 
-`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer`. The
-owner is `Organization.ownerId` — it never gets an `OrganizationMembership`
-row, only a fallback. Everyone else's role lives in
+`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer |
+resident`. The owner is `Organization.ownerId` — it never gets an
+`OrganizationMembership` row, only a fallback. Everyone else's role lives in
 `OrganizationMembership` (`@@unique([organizationSlug, userId])`).
+
+**`resident` is not a team role.** A resident signed up on a Serve office's
+public `/join/<officeSlug>` page to hear from that official (`src/residentJoin/`,
+ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`). They hold no
+seat, no assignment, no campaign and no dashboard: their home page is
+`/resident/<officeSlug>`. Membership rows are still created only by the
+invite/accept paths plus `POST /v1/resident-join`, and the resident-join route
+can write no role but `resident`.
+
+**A resident is not convertible to staff or a volunteer from the team UI, by
+decision.** The row sits on the `(organizationSlug, userId)` unique key but
+`listTeam` hides it, so `POST team/invites` returns the ordinary 409 "already a
+member" for a resident, `POST team/invites/accept` refuses a resident row with a
+409, and `changeMemberRole` / `removeMember` 404 them as "not a member". The team
+view and the team operations describe the same set of people, and a panel member
+is not in it. `syncRemovalToHubspot` counts only non-resident rows, so a panel
+membership cannot keep `team_role` alive on a removed member's contact.
+
+**The active-org cookie never names a panel.** The org-slug cookie is the
+ambient organization for every request's `X-Organization-Slug`, and a resident
+row opens no org-scoped route, so naming it 403s the whole dashboard. The webapp
+enforces this with `canBeAmbientOrg` (`app/shared/organizations/resolveOrgSlug.ts`):
+`resolveOrgSlug` skips a panel even when the cookie names one, `OrganizationProvider`
+resolves and writes only an org that can be ambient, and both switchers
+(`OrganizationPicker` and the resident shell's) navigate to
+`/resident/<officeSlug>` without calling `setSelectedSlug`. Every elected-office
+predicate filters with it too — a panel is an `eo-` org carrying an
+`electedOfficeId`, so an unfiltered `find((o) => o.electedOfficeId)` picks it and
+writes its slug on a serve deep link (`post-auth-redirect`, `serveAccess`,
+`serve/onboarding`). A panel is somewhere you visit, never where the account
+lives.
+
+**A resident-only account skips the phone step and, if its invite can be
+accepted, still gets that invite.** Residents sign up at `/join/<officeSlug>`
+with no phone by design, so `needsPhoneStep` is exempted for an account that
+actually holds a panel — every org `resident` AND at least one
+(`post-auth-redirect`). A brand-new zero-org account is also "every org is
+resident" but holds none, so it still collects a phone. The `/team/invites/mine`
+probe uses the zero-org-inclusive test instead, so it runs for both cohorts — a
+resident has one panel membership, so a `length === 0` test would skip exactly
+the people an invite can still apply to. gp-api answers `null` for an invite
+naming the org the caller is already a resident of (see Team endpoints), so that
+probe can no longer send a resident to an accept screen that must fail.
+
+**A resident membership never becomes the ambient org of an account that has
+anything else.** The row lives on somebody else's office, so
+`sortOrganizations` ranks it behind every other org in `listOrganizations`: the
+webapp selects the first entry when the org-slug cookie is missing or stale, and
+promoting the panel there is what once redirected a candidate, volunteer or
+official away from their own dashboard with no way back. Building on that, the
+webapp only treats "resident" as the whole account when **every** org the user
+holds is `resident` (`residentOnlyOfficeSlug`) — both the post-auth resolver and
+the `/dashboard` gate read that, and the resident shell carries an org switcher
+(`ResidentOrgSwitcher`, the shared picker's rule in `orgHomePath`) so a
+multi-org person can move between the panel and their own home.
 `OrganizationMembershipService.resolveRole(slug, userId)` is the one place
 that knows both shapes: owner match first, else a membership lookup.
 
@@ -32,8 +87,11 @@ Guards (in `guards/` + `decorators/`), chained in this order by
    that's the next guard's job.
 2. `OrganizationRoleGuard` — reads `request.organizationRole` and enforces
    the team-role line: default posture is owner-or-campaignAdmin;
-   `@OwnerOnly()` restricts to the owner; `@AllowVolunteer()` admits any
-   resolved role, including volunteer.
+   `@OwnerOnly()` restricts to the owner; `@AllowVolunteer()` admits owner,
+   `campaignAdmin` or `volunteer` — an explicit allow-list, so `resident` is
+   denied. Never widen it to "any resolved role": a role added to the enum
+   would otherwise open every volunteer surface at once (see "Adding a
+   role" below).
 
 `UseCampaignGuard` (chained by `@UseCampaign()`) follows the same division:
 it resolves and attaches, `OrganizationRoleGuard` enforces. Two other
@@ -48,30 +106,71 @@ attached. Read `@UseOrganization()`'s JSDoc before changing the chain order —
 **Role vocabulary is locked.** UI labels for the enum keys are `owner` →
 "Owner", `campaignAdmin` → "Campaign Manager", `volunteer` → "Volunteer"
 (the webapp's `app/dashboard/team/team.util.ts` `ROLE_LABELS` is the one
-source). Never "Admin" (reserved for the internal super-admin
-`UserRole.admin` — the collision confuses support conversations) and never
-"Candidate" (the account creator isn't always the candidate); the
-deprecated `UserRole.campaignManager` is never reused for any of this.
+source). Never "Admin" (reserved for GoodParty staff, whose access is a
+machine token rather than a role on this enum — the collision confuses support
+conversations) and never "Candidate" (the account creator isn't always the
+candidate).
 User-facing strings gp-api itself emits (the member-added email) follow the
 same labels.
 
 ## Team endpoints (`team.controller.ts` + `services/organizationTeam.service.ts`)
 
-Membership rows are created in exactly two places: the invite endpoint (for
-an email with an existing account) and the accept endpoint (everyone else,
-via a Clerk invitation). No other code path may create one.
+Membership rows are created in exactly three places: the invite endpoint (for
+an email with an existing account), the accept endpoint (everyone else, via a
+Clerk invitation), and `POST /v1/resident-join` (`src/residentJoin/`, which
+writes only `resident`, never overwrites an existing role, and is idempotent).
+No other code path may create one.
 
-| Method | Path                   | Auth                                  |
-| ------ | ---------------------- | ------------------------------------- |
-| GET    | `team`                 | `@UseOrganization()`                  |
-| GET    | `team/stats`           | `@UseOrganization()`                  |
-| POST   | `team/invites`         | `@UseOrganization()`                  |
-| DELETE | `team/invites/:id`     | `@UseOrganization()`                  |
-| GET    | `team/invites/mine`    | session only, NOT org-scoped          |
-| POST   | `team/invites/accept`  | session only, NOT org-scoped          |
-| PATCH  | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()` |
+## Adding a role to `OrganizationRole`
+
+The enum's consumers are not all `if (role === 'volunteer')`. Before adding a
+role, audit these and decide each one explicitly:
+
+- `OrganizationRoleGuard` — `MANAGER_OR_ABOVE` and the `@AllowVolunteer()`
+  allow-list. A new role is denied by both until someone opts it in.
+- `UseOrganizationGuard` — a resolved role is attached for
+  `OrganizationRoleGuard` to rule on, EXCEPT that a non-team role resolves as
+  "no organization" under `continueIfNotFound`. A route that degrades an
+  unusable slug to no org (`@UseOrganization({ continueIfNotFound: true })`,
+  e.g. `GET /v1/experiment/variants`) would otherwise 403 every call for the
+  role instead of running with the user's own context.
+- `AgentRunRoutesService.requireMembership` — the judge's run routes carry no
+  `@UseOrganization()` chain, so this is their only role line; it admits staff
+  roles (`isManagerOrAbove`) and 404s everyone else.
+- `UseEngagementContextGuard` (CRM) and `CanDownloadVoterFileGuard` — they
+  resolve a role themselves and admit staff roles only.
+- `ContactNoteVolunteerAccessService`, `PhoneBankingAccessService`,
+  `assertVolunteerAssignedToOutreach` and `ConstituentFeedbackService` — these
+  are keyed on `=== volunteer` on purpose (they scope a volunteer to their own
+  assignments), so a new non-staff role is not scoped by them; the guard above
+  is what keeps it out.
+- `OutreachAssignmentService.assignValidated` / `listAssigneeDetails` — a
+  manager-only assign route, so it resolves the assignee's role itself rather
+  than inheriting a guard. A non-team role gets the same 422 a non-member gets,
+  so the route cannot be used to learn who holds one.
+- `OrganizationTeamService.listTeam` / `TeamStatsService` /
+  `CrmTeamMembersService` — a role that is not a team seat must be excluded
+  from all three, or the owner gets controls and CRM labels that do not apply.
+- `OrganizationsService.viewerRole` / `listOrganizations` — the org list is the
+  webapp's one source for a viewer's own role, so a new role shows up there
+  first. `sortOrganizations` ranks by that role: a `resident` membership
+  (a row on somebody else's office, carrying that office's term dates) ranks
+  last so it can never become the user's default org and strand them on a page
+  that is not their account.
+- `ROLE_LABELS` in `gp-webapp/app/dashboard/team/team.util.ts` is the one UI
+  vocabulary for team roles; a non-team role needs no label there.
+
+| Method | Path                   | Auth                                       |
+| ------ | ---------------------- | ------------------------------------------ |
+| GET    | `team`                 | `@UseOrganization()`                       |
+| GET    | `team/stats`           | `@UseOrganization()`                       |
+| POST   | `team/invites`         | `@UseOrganization()`                       |
+| DELETE | `team/invites/:id`     | `@UseOrganization()`                       |
+| GET    | `team/invites/mine`    | session only, NOT org-scoped               |
+| POST   | `team/invites/accept`  | session only, NOT org-scoped               |
+| PATCH  | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()`      |
 | DELETE | `team/members/me`      | `@UseOrganization()` + `@AllowVolunteer()` |
-| DELETE | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()` |
+| DELETE | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()`      |
 
 **`POST team/invites` is Team-plan gated (ENG-11687, ENG-11709).** One method,
 `TeamController.getInviteBlockReason`, returns why an org can't invite, and both
@@ -209,7 +308,15 @@ fallback-accept also revokes the invitation object after the DB commit,
 best-effort, so it can't be re-consumed or linger as pending.
 `@@unique([organizationSlug, userId])` makes a double-accept a Prisma unique-constraint conflict; that's caught and turned
 into a 200 with the _persisted_ row, never the request body — response
-source is always the DB, not request input. The Clerk metadata clear runs
+source is always the DB, not request input. That read-back is a double-accept
+recovery only: when the row it finds is a `resident` one, the invitee joined the
+office's civic panel after being invited, so accept throws a 409 and the
+invitation stays pending. Because such an invite can never be accepted,
+`resolvePendingInvite` (`GET team/invites/mine` and accept alike) resolves it to
+no invite whenever the user already holds a `resident` row on the org it names —
+reporting it would route them into that 409 on every sign-in, with no way to
+decline and no manager-side exit. The invitation itself is left pending for the
+admin. The Clerk metadata clear runs
 _after_ the DB commit; a failed clear just means the next accept retries it.
 
 **Owner has no membership row**, so `:userId === Organization.ownerId` is a
@@ -368,7 +475,7 @@ that org reads from (`src/campaigns/AGENTS.md` has the metric-by-metric
 breakdown). It is therefore staff-set, never caller-supplied, and no write
 path takes the id off a user session's request body:
 
-- `PATCH /v1/organizations/admin/:slug` (`AdminOrM2MGuard`) takes a raw id via
+- `PATCH /v1/organizations/admin/:slug` (`M2MOnly`) takes a raw id via
   `AdminPatchOrganizationDto`.
 - `PUT /v1/elected-office/:id/district` (`M2MOnly`) takes a state + L2 district
   name and resolves the id server-side via `resolveOverrideDistrictId`.

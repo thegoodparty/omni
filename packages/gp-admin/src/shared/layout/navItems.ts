@@ -2,7 +2,6 @@ import {
   HiUsers,
   HiCog,
   HiUserGroup,
-  HiLightningBolt,
   HiClipboardList,
   HiChatAlt2,
   HiMail,
@@ -12,6 +11,7 @@ import {
   HiCheckCircle,
   HiTerminal,
   HiExclamation,
+  HiPlay,
 } from 'react-icons/hi'
 import { PERMISSIONS, ROLES, Permission, Role } from '@/lib/permissions'
 import { IconType } from 'react-icons'
@@ -38,16 +38,16 @@ export const navItems: NavItem[] = [
     permission: PERMISSIONS.MANAGE_INVITES,
   },
   {
-    title: 'Agent Runs',
-    href: '/dashboard/agent-runs',
-    icon: HiLightningBolt,
-    permission: PERMISSIONS.READ_AGENT_RUNS,
-  },
-  {
     title: 'Agent Run',
     href: '/dashboard/background-agent-runs',
     icon: HiTerminal,
     permission: PERMISSIONS.READ_AGENT_RUNS,
+  },
+  {
+    title: 'Jobs',
+    href: '/dashboard/jobs',
+    icon: HiPlay,
+    role: ROLES.ADMIN,
   },
   {
     title: 'Job dead letters',

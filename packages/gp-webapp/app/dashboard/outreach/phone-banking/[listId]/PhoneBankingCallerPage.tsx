@@ -317,7 +317,6 @@ export default function PhoneBankingCallerPage({
                 asChild
                 variant="outline"
                 size="small"
-                className="rounded-full"
                 aria-label="Download call sheet PDF"
                 onClick={() =>
                   trackEvent(EVENTS.Outreach.PhoneBanking.SheetDownloaded, {
@@ -342,7 +341,6 @@ export default function PhoneBankingCallerPage({
                   <Button
                     variant="outline"
                     size="small"
-                    className="rounded-full"
                     aria-label="Download call sheet PDF"
                   >
                     <DownloadIcon size={16} />
@@ -422,7 +420,7 @@ export default function PhoneBankingCallerPage({
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  variant="destructive"
                   disabled={deleteMutation.isPending}
                   onClick={() => deleteMutation.mutate()}
                 >

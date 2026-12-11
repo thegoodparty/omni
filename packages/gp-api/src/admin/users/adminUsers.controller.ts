@@ -1,6 +1,5 @@
 import { IncomingRequest } from '@/authentication/authentication.types'
-import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { APP_ROOT } from '@/shared/util/appEnvironment.util'
 import {
   BadRequestException,
@@ -18,13 +17,11 @@ import {
   UseGuards,
   UsePipes,
 } from '@nestjs/common'
-import { Prisma, UserRole } from '../../generated/prisma'
+import { Prisma } from '../../generated/prisma'
 import { subDays, subMonths } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
 import { ZodValidationPipe } from 'nestjs-zod'
-import { Roles } from 'src/authentication/decorators/Roles.decorator'
 import { UsersService } from 'src/users/services/users.service'
-import { AdminCreateUserSchema } from './schemas/AdminCreateUser.schema'
 import { AdminSignInLinkSchema } from './schemas/AdminSignInLink.schema'
 import {
   AdminUserListSchema,
@@ -37,6 +34,7 @@ const SENSITIVE_USER_FIELDS = {
 } as const
 
 @Controller('admin/users')
+@UseGuards(M2MOnly)
 @UsePipes(ZodValidationPipe)
 export class AdminUsersController {
   constructor(
@@ -47,7 +45,6 @@ export class AdminUsersController {
   }
 
   @Get()
-  @Roles(UserRole.admin)
   async list(@Query() { dateRange }: AdminUserListSchema) {
     const omit = SENSITIVE_USER_FIELDS
     if (!dateRange || dateRange === DateRangeFilter.allTime) {
@@ -71,7 +68,7 @@ export class AdminUsersController {
   }
 
   @Get('search')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   async searchByEmail(@Query('email') email: string) {
     return this.usersService.findMany({
       where: { email: { contains: email, mode: Prisma.QueryMode.insensitive } },
@@ -81,7 +78,6 @@ export class AdminUsersController {
   }
 
   @Get(':id')
-  @Roles(UserRole.admin)
   async get(@Param('id', ParseIntPipe) id: number) {
     return this.usersService.findUniqueOrThrow({
       where: { id },
@@ -89,18 +85,8 @@ export class AdminUsersController {
     })
   }
 
-  @Post()
-  @Roles(UserRole.admin)
-  async create(@Body() body: AdminCreateUserSchema) {
-    const { id } = await this.usersService.createUser(body)
-    return this.usersService.findUniqueOrThrow({
-      where: { id },
-      omit: SENSITIVE_USER_FIELDS,
-    })
-  }
-
   @Post('impersonate/:id')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   async impersonate(
     @Param('id', ParseIntPipe) id: number,
     @Req() req: IncomingRequest,
@@ -119,7 +105,7 @@ export class AdminUsersController {
 
   @Post('sign-in-link/:id')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   async createSignInLink(
     @Param('id', ParseIntPipe) id: number,
     @Req() req: IncomingRequest,
@@ -209,15 +195,11 @@ export class AdminUsersController {
   }
 
   @Delete(':id')
-  @Roles(UserRole.admin)
   @HttpCode(HttpStatus.NO_CONTENT)
-  async delete(
-    @Param('id', ParseIntPipe) id: number,
-    @ReqUser() reqUser: { id: number },
-  ) {
+  async delete(@Param('id', ParseIntPipe) id: number) {
     const user = await this.usersService.findUniqueOrThrow({ where: { id } })
 
-    await this.usersService.deleteUser(user.id, reqUser.id)
+    await this.usersService.deleteUser(user.id)
 
     return true
   }

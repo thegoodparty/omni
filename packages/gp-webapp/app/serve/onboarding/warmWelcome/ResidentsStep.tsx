@@ -34,10 +34,9 @@ import {
 
 export type ResidentsView = 'tease' | 'see' | 'ask' | 'invite' | 'when' | 'done'
 
-// What the Civic Panel offer needs: how many residents the district's panel
-// aims for, when texts go out, and how far ahead the first can be.
+// What the Civic Panel offer needs: when texts go out, and how far ahead the
+// first can be.
 export interface PanelOffer {
-  goal: number
   sendHour: number
   // How far ahead invites can be scheduled, and how far a saved plan for
   // "After I'm sworn in" can look.
@@ -550,7 +549,7 @@ export const ResidentsStep = ({
   )
 
   const mapTitle = copy.mapTitle(place)
-  const askLede = offer ? copy.askLede(offer.goal, place, named) : ''
+  const askLede = offer ? copy.askLede(place, named) : ''
   const doneTitle = sentDay ? copy.doneTitle(sendDayLong(sentDay)) : ''
 
   return (
@@ -558,9 +557,9 @@ export const ResidentsStep = ({
       <EntranceOffset value={offset}>
         {shown === 'tease' && (
           <div className={cx('col center', handoffClass(handoff))}>
-            <h1 className="tease" aria-label={copy.tease}>
+            <h1 className="tease" aria-label={WARM_WELCOME_COPY.tease}>
               <Words>
-                {copy.tease}
+                {WARM_WELCOME_COPY.tease}
                 <span className="dots" aria-hidden>
                   {[0, 1, 2].map((dot) => (
                     <i

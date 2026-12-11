@@ -2,6 +2,8 @@ import { useTestService } from '@/test-service'
 import { FeaturesService } from '@/features/services/features.service'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
+import type { PersonOutput } from '@/contacts/schemas/person.schema'
+import { ContactsService } from '@/contacts/services/contacts.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import { BadGatewayException } from '@nestjs/common'
@@ -782,6 +784,154 @@ describe('POST /v1/p2p/phone-list (ENG-10800 opt-out scrub)', () => {
       expect(sentNotIn.some((id) => id.startsWith('20000000-'))).toBe(false)
     },
   )
+})
+
+describe('a person added to the texting opt-out list', () => {
+  const ADDED = '00000000-0000-0000-0000-0000000000ab'
+  const KEPT = '00000000-0000-0000-0000-0000000000ac'
+  const SAME_CELL = '00000000-0000-0000-0000-0000000000ad'
+
+  beforeEach(() => {
+    stubDistrict()
+  })
+
+  const addToOptOutList = async (personId: string, cellPhone: string) => {
+    vi.spyOn(service.app.get(ContactsService), 'findPerson').mockResolvedValue({
+      id: personId,
+      cellPhone,
+    } as PersonOutput)
+    const result = await service.client.post(
+      `/v1/contacts/${personId}/interactions`,
+      { channel: 'text', outcome: 'opted_out' },
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+    expect(result.status).toBe(201)
+  }
+
+  it('is left off the CSV uploaded to Peerly, with their number', async () => {
+    await seedWinCampaign()
+    await addToOptOutList(ADDED, '5550002222')
+    stubPeopleApiHonoringIdFilter([
+      personPayload({ id: KEPT, cellPhone: '5550001111' }),
+      personPayload({ id: ADDED, cellPhone: '5550002222' }),
+      personPayload({ id: SAME_CELL, cellPhone: '(555) 000-2222' }),
+    ])
+    const upload = stubPeerlyUpload()
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list',
+      { name: 'After an opt-out add' },
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(201)
+    const uploadArgs = upload.mock.calls[0]?.[0] as { csvBuffer: Buffer }
+    const csv = uploadArgs.csvBuffer.toString('utf-8')
+    expect(csv).toContain('5550001111')
+    expect(csv).not.toContain('5550002222')
+    expect(csv).not.toContain('(555) 000-2222')
+  })
+
+  it('opts their number out for every send', async () => {
+    await seedWinCampaign()
+    await addToOptOutList(ADDED, '5550002222')
+
+    const phones = await service.app
+      .get(ContactInteractionTextService)
+      .findOptedOutPhones(WIN_SLUG)
+
+    expect(phones).toEqual(['5550002222'])
+  })
+
+  it('is left out of the audience count, with their number', async () => {
+    await seedWinCampaign()
+    await addToOptOutList(ADDED, '(555) 000-2222')
+    const savedFilter = await service.prisma.voterFileFilter.create({
+      data: { organizationSlug: WIN_SLUG, name: 'Everyone texted' },
+    })
+    const findPeople = stubPeopleApiHonoringIdFilter([
+      personPayload({ id: KEPT }),
+      personPayload({ id: ADDED }),
+    ])
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      { voterFileFilterId: savedFilter.id },
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({ count: 1 })
+    const dto = findPeople.mock.calls[0]?.[0]
+    expect(dto).toMatchObject({
+      distinctGeoTargetableCellPhone: true,
+      excludeCellPhoneKeys: ['5550002222'],
+      resultsPerPage: 1,
+    })
+    expect(dto?.filters?.filterOperators).toMatchObject({
+      id: { operator: 'notIn', values: [ADDED] },
+      hasCellPhone: { operator: 'is', value: 'not_null' },
+    })
+  })
+})
+
+describe('POST /v1/p2p/phone-list/count', () => {
+  beforeEach(() => {
+    stubDistrict()
+  })
+
+  it('counts the whole district when no list is named', async () => {
+    await seedWinCampaign()
+    const findPeople = stubPeopleApiHonoringIdFilter([
+      personPayload({ id: '00000000-0000-0000-0000-0000000000d1' }),
+      personPayload({ id: '00000000-0000-0000-0000-0000000000d2' }),
+    ])
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      {},
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({ count: 2 })
+    expect(findPeople.mock.calls[0]?.[0]).toMatchObject({
+      distinctGeoTargetableCellPhone: true,
+    })
+  })
+
+  it('400s a list another organization owns', async () => {
+    await seedWinCampaign()
+    await service.prisma.organization.create({
+      data: { slug: 'someone-else', ownerId: service.user.id },
+    })
+    const otherFilter = await service.prisma.voterFileFilter.create({
+      data: { organizationSlug: 'someone-else', name: 'Theirs' },
+    })
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      { voterFileFilterId: otherFilter.id },
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(400)
+  })
+
+  it('403s a campaign without Pro', async () => {
+    await seedWinCampaign(false)
+    const savedFilter = await service.prisma.voterFileFilter.create({
+      data: { organizationSlug: WIN_SLUG, name: 'Everyone' },
+    })
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      { voterFileFilterId: savedFilter.id },
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(403)
+  })
 })
 
 describe('POST /v1/p2p/phone-list (ENG-10801 phone dedup)', () => {

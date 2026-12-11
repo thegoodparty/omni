@@ -1,9 +1,9 @@
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { IncomingRequest } from '@/authentication/authentication.types'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { PinoLogger } from 'nestjs-pino'
 import { BadRequestException } from '@nestjs/common'
-import { User, UserRole } from '../../generated/prisma'
+import { User } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminUsersController } from './adminUsers.controller'
 import { UsersService } from 'src/users/services/users.service'
@@ -20,7 +20,6 @@ const mockUser: User = {
   email: 'admin@goodparty.org',
   phone: '5555555555',
   zip: '12345',
-  roles: [UserRole.admin],
   metaData: null,
   passwordResetToken: null,
   clerkId: 'user_admin_clerk_id',
@@ -32,7 +31,6 @@ const mockTargetUser: User = {
   ...mockUser,
   id: 42,
   email: 'candidate@example.com',
-  roles: [UserRole.candidate],
   clerkId: 'user_target_clerk_id',
 }
 
@@ -56,7 +54,6 @@ describe('AdminUsersController', () => {
       findUniqueOrThrow: vi.fn(),
       findUserByEmail: vi.fn(),
       resolveClerkIdByEmail: vi.fn(),
-      createUser: vi.fn(),
       deleteUser: vi.fn(),
       impersonateUser: vi.fn(),
       createSignInLink: vi.fn(),
@@ -68,19 +65,18 @@ describe('AdminUsersController', () => {
   })
 
   describe('guards', () => {
-    it('protects impersonate with AdminOrM2MGuard', () => {
-      const guards = getGuards('impersonate')
-      expect(guards).toContain(AdminOrM2MGuard)
+    // The controller is M2M-only at class level; these pin that the
+    // per-route decorators still carry the guard on their own.
+    it('protects impersonate with M2MOnly', () => {
+      expect(getGuards('impersonate')).toContain(M2MOnly)
     })
 
-    it('protects createSignInLink with AdminOrM2MGuard', () => {
-      const guards = getGuards('createSignInLink')
-      expect(guards).toContain(AdminOrM2MGuard)
+    it('protects createSignInLink with M2MOnly', () => {
+      expect(getGuards('createSignInLink')).toContain(M2MOnly)
     })
 
-    it('protects searchByEmail with AdminOrM2MGuard', () => {
-      const guards = getGuards('searchByEmail')
-      expect(guards).toContain(AdminOrM2MGuard)
+    it('protects searchByEmail with M2MOnly', () => {
+      expect(getGuards('searchByEmail')).toContain(M2MOnly)
     })
   })
 
@@ -384,18 +380,15 @@ describe('AdminUsersController', () => {
   })
 
   describe('delete', () => {
-    it('calls deleteUser with target user id and requesting admin id', async () => {
+    it('calls deleteUser with the target user id', async () => {
       vi.spyOn(usersService, 'findUniqueOrThrow').mockResolvedValue(
         mockTargetUser,
       )
       vi.spyOn(usersService, 'deleteUser').mockResolvedValue(undefined)
 
-      await controller.delete(mockTargetUser.id, { id: mockUser.id })
+      await controller.delete(mockTargetUser.id)
 
-      expect(usersService.deleteUser).toHaveBeenCalledWith(
-        mockTargetUser.id,
-        mockUser.id,
-      )
+      expect(usersService.deleteUser).toHaveBeenCalledWith(mockTargetUser.id)
     })
   })
 })

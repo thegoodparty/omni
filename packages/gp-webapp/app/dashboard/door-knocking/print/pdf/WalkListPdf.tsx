@@ -18,6 +18,10 @@ import {
   walkSummary,
   type WalkColumnKey,
 } from '../walkFacts'
+import {
+  readTalkingPoints,
+  type TalkingPoint,
+} from '../../native/talkingPointsCard'
 import { GoodPartyLogo } from './GoodPartyLogo'
 import { walkListRows, type WalkListRow } from './walkListRows'
 
@@ -182,6 +186,26 @@ const styles = StyleSheet.create({
 
   // Logo left, tagline right, and no rule above it: the grid's own last row is
   // closed by a hairline, and a second line under it reads as an empty row.
+  pointsBody: { width: px(640) },
+  pointsSubtitle: { fontSize: px(12), color: MUTED, marginTop: px(4) },
+  pointsRule: {
+    borderTopWidth: px(1),
+    borderTopColor: FOREGROUND,
+    marginTop: px(12),
+    marginBottom: px(16),
+  },
+  pointParagraph: { fontSize: px(14), lineHeight: 1.45, marginBottom: px(12) },
+  pointBulletRow: { flexDirection: 'row', marginBottom: px(10) },
+  pointDot: {
+    width: px(6),
+    height: px(6),
+    borderRadius: px(3),
+    backgroundColor: FOREGROUND,
+    marginTop: px(8),
+    marginRight: px(12),
+  },
+  pointBulletText: { flex: 1, fontSize: px(14), lineHeight: 1.45 },
+
   footer: {
     position: 'absolute',
     bottom: MARGIN,
@@ -434,6 +458,37 @@ const Footer = () => (
   </View>
 )
 
+// Its own page, before the grid, so it prints once. On the grid's page it would
+// have to ride the fixed header and repeat on every sheet.
+const TalkingPointsPage = ({
+  turfName,
+  points,
+}: {
+  turfName: string
+  points: TalkingPoint[]
+}) => (
+  <Page size="LETTER" orientation="landscape" style={styles.page}>
+    <Text style={styles.title}>Talking points</Text>
+    <Text style={styles.pointsSubtitle}>{turfName}</Text>
+    <View style={styles.pointsRule} />
+    <View style={styles.pointsBody}>
+      {points.map((point, index) =>
+        point.bullet ? (
+          <View style={styles.pointBulletRow} key={index} wrap={false}>
+            <View style={styles.pointDot} />
+            <Text style={styles.pointBulletText}>{point.text}</Text>
+          </View>
+        ) : (
+          <Text style={styles.pointParagraph} key={index}>
+            {point.text}
+          </Text>
+        ),
+      )}
+    </View>
+    <Footer />
+  </Page>
+)
+
 interface WalkListPdfProps {
   turfName: string
   payload: DoorKnockingRoutePayload
@@ -453,9 +508,11 @@ export const WalkListPdf = ({
   const isServe = Boolean(payload.isServe)
   const asksCivicPanel = isServe && citizenPanelsEnabled
   const rows = walkListRows(payload.stops, isServe)
+  const points = readTalkingPoints(payload.talkingPoints)
 
   return (
     <Document title={turfName} author="GoodParty.org" subject="Walk list">
+      {points && <TalkingPointsPage turfName={turfName} points={points} />}
       <Page size="LETTER" orientation="landscape" style={styles.page}>
         <Header turfName={turfName} payload={payload} />
         {/* One sentence, which is all the template's legend carries. */}

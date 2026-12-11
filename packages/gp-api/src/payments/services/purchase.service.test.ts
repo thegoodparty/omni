@@ -91,7 +91,6 @@ describe('PurchaseService', () => {
     avatar: null,
     password: null,
     hasPassword: false,
-    roles: [],
     metaData: null,
     passwordResetToken: null,
     clerkId: null,

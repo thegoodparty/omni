@@ -1,5 +1,5 @@
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ElectedOfficeService } from '@/electedOffice/services/electedOffice.service'
 import { BallotReadyService } from '@/elections/services/ballotReady.service'
 import { selectPreferredOfficeHolder } from '@/elections/util/ballotReady.util'
@@ -15,15 +15,32 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  ServiceUnavailableException,
   UseGuards,
   UsePipes,
 } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
-import { ZodValidationPipe } from 'nestjs-zod'
+import { ZodValidationPipe, createZodDto } from 'nestjs-zod'
+import { z } from 'zod'
+import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
+import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import {
   CreateMagicLinkDto,
   MAGIC_LINK_NAME_REQUIRED_ERROR,
 } from './schemas/magicLink.schema'
+
+class WelcomeResearchBackfillDto extends createZodDto(
+  z.object({
+    electionDate: z.iso.date(),
+    cohort: z.enum(['confirmed', 'prepared']),
+    dryRun: z.boolean().default(true),
+  }),
+) {}
+
+const WelcomeResearchBackfillResponse = z.object({
+  matched: z.int().nonnegative(),
+  dryRun: z.boolean(),
+})
 
 type ElectedOfficePrefill = {
   electedOfficeId: string
@@ -35,7 +52,7 @@ type ElectedOfficePrefill = {
 
 @Controller('admin/elected-office')
 @UsePipes(ZodValidationPipe)
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class AdminElectedOfficeController {
   constructor(
     private readonly usersService: UsersService,
@@ -44,8 +61,25 @@ export class AdminElectedOfficeController {
     private readonly elections: ElectionsService,
     private readonly analytics: AnalyticsService,
     private readonly logger: PinoLogger,
+    private readonly winOffices: WinOfficeService,
   ) {
     this.logger.setContext(AdminElectedOfficeController.name)
+  }
+
+  @Post('welcome-research/backfill')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(WelcomeResearchBackfillResponse)
+  async backfillWelcomeResearch(@Body() body: WelcomeResearchBackfillDto) {
+    if (!body.dryRun && process.env.MEETINGS_AUTOMATION_ENABLED !== 'true') {
+      throw new ServiceUnavailableException(
+        'Serve research automation is disabled',
+      )
+    }
+    return this.winOffices.backfillResearch(
+      body.electionDate,
+      body.cohort,
+      body.dryRun,
+    )
   }
 
   /**

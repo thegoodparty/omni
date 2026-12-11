@@ -6,7 +6,7 @@
  *   npx tsx seed/scenarios.ts demo
  *   npx tsx seed/scenarios.ts freeTexts
  */
-import { Prisma, PrismaClient, UserRole } from '../src/generated/prisma'
+import { Prisma, PrismaClient } from '../src/generated/prisma'
 import { buildSlug } from '../src/shared/util/slug.util'
 import { hashPasswordSync } from '../src/users/util/passwords.util'
 import { getUserFullName } from '../src/users/util/users.util'
@@ -25,7 +25,6 @@ async function createUserWithCampaign(
     email,
     password: hashPasswordSync(PASSWORD),
     hasPassword: true,
-    roles: [UserRole.candidate],
   })
 
   const user = await prisma.user.upsert({

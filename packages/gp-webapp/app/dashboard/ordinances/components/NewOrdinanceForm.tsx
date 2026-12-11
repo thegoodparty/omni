@@ -188,7 +188,6 @@ export default function NewOrdinanceForm(): React.JSX.Element {
                 <Button
                   type="submit"
                   disabled={submitting || goalText.trim().length === 0}
-                  className="rounded-full"
                 >
                   Start guided flow
                 </Button>

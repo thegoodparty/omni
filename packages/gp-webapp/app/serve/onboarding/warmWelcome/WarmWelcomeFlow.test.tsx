@@ -66,13 +66,15 @@ vi.mock('./confetti', () => ({ createConfetti: () => confetti }))
 // asks again every 2. The same rules run here on a shorter clock. The limit
 // is long by default, so a slow machine cannot run it out under a test that
 // is about waiting, and short only in the tests about the limit itself.
-const focusClock = vi.hoisted(() => ({ limitMs: 60_000 }))
+const focusClock = vi.hoisted(() => ({ limitMs: 60_000, pollLimitMs: 120_000 }))
 vi.mock('./focusTiming', () => ({
   get FOCUS_WAIT_LIMIT_MS() {
     return focusClock.limitMs
   },
   FOCUS_POLL_MS: 50,
-  FOCUS_POLL_LIMIT_MS: 120_000,
+  get FOCUS_POLL_LIMIT_MS() {
+    return focusClock.pollLimitMs
+  },
 }))
 
 const impersonation = vi.hoisted(() => ({ active: false }))
@@ -426,12 +428,14 @@ const realMatchMedia = window.matchMedia
 
 beforeEach(() => {
   focusClock.limitMs = 60_000
+  focusClock.pollLimitMs = 120_000
   welcomeFlag.ready = true
   welcomeFlag.enabled = true
   signedIn.firstName = 'Anna'
   trackEventMock.mockClear()
   Object.values(confetti).forEach((mock) => mock.mockClear())
   testQueryClient.clear()
+  window.sessionStorage.clear()
   impersonation.active = false
 })
 
@@ -598,7 +602,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       paragraph(
-        'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
+        'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
       ),
     ).toBeInTheDocument()
 
@@ -1523,10 +1527,18 @@ describe('the warm welcome', () => {
       ).not.toBeInTheDocument()
     })
 
+    // The wait is on Priorities itself only where no Residents step is
+    // there to go first.
+    const noResidents = {
+      voices: { voices: [], syntheticCount: 0 },
+      goal: null,
+    }
+
     it('waits for the rating, then shows the cards with their facts', async () => {
       reduceMotion()
       const calls = mockLoad({
         office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        ...noResidents,
       })
       calls.focusNow = pending(UNRATED)
       renderFlow()
@@ -1554,6 +1566,7 @@ describe('the warm welcome', () => {
       const user = userEvent.setup()
       const calls = mockLoad({
         office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        ...noResidents,
       })
       calls.focusNow = pending(UNRATED)
       renderFlow()
@@ -1574,9 +1587,7 @@ describe('the warm welcome', () => {
       )
 
       await press(user, 'Start with this')
-      expect(
-        await heading('Here’s what people in Northampton are saying.'),
-      ).toBeInTheDocument()
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
       expect(calls.focus).toEqual([
         { shownKeys: ['c1', 'c2', 'c3'], ratedKeys: [], focusKey: 'c1' },
       ])
@@ -1595,6 +1606,7 @@ describe('the warm welcome', () => {
       const user = userEvent.setup()
       const calls = mockLoad({
         office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        ...noResidents,
       })
       calls.focusNow = pending(UNRATED)
       renderFlow()
@@ -1616,16 +1628,320 @@ describe('the warm welcome', () => {
       )
 
       await press(user, 'Start with this')
-      expect(
-        await heading('Here’s what people in Northampton are saying.'),
-      ).toBeInTheDocument()
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
       expect(calls.focus[0]?.ratedKeys).toEqual(['c1', 'c2', 'c3'])
     })
+
+    it('moves on by itself once the search has run past its limit with no cards', async () => {
+      focusClock.pollLimitMs = 400
+      reduceMotion()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        meetings: [],
+        ...noResidents,
+      })
+      calls.focusNow = pending([])
+      renderFlow()
+
+      expect(
+        await screen.findByText('Finding issues in your community'),
+      ).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Priorities', 'Recap'])
+
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Recap'])
+    })
+  })
+
+  describe('Residents first when the Priorities cards are not ready', () => {
+    const ASK = 'Most officials only hear from the loudest voices.'
+    const FOCUS = 'Let’s get another win under your belt.'
+    const LEDE =
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions.'
+    const WAITING = 'Finding issues in your community'
+    const UNRATED = CARDS.map((each) => ({
+      ...each,
+      residentInterest: null,
+      firstWin: null,
+    }))
+    const searching = (options: FocusOption[]): OnboardingFocus => ({
+      kind: 'community',
+      options,
+      searchPending: true,
+      saved: null,
+    })
+    const found: OnboardingFocus = {
+      kind: 'community',
+      options: CARDS,
+      searchPending: false,
+      saved: null,
+    }
+    // You won, then the two steps in question, then the Recap. Residents
+    // is the Civic Panel ask.
+    const short = {
+      meetings: [],
+      voices: { voices: [], syntheticCount: 0 },
+    }
+    const checkpoints = (calls: Calls) =>
+      calls.saves.map((save) => save.onboardingStep)
+    const readFocus = () =>
+      act(() =>
+        testQueryClient.refetchQueries({
+          queryKey: ['serve-warm-welcome-focus'],
+        }),
+      )
+
+    it('goes to Residents with no waiting line, then to Priorities once the cards are there', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching([])
+      renderFlow()
+      expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Priorities', 'Residents', 'Recap'])
+
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      expect(screen.queryByText(WAITING)).not.toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Recap'])
+      expect(checkpoints(calls)).toEqual(['warm-residents'])
+      // Nothing is picked yet, so the ask names no focus.
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+
+      // The cards land while they are on Residents.
+      calls.focusNow = found
+      await waitFor(() =>
+        expect(crumbs()).toEqual([
+          'You won',
+          'Residents',
+          'Priorities',
+          'Recap',
+        ]),
+      )
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+
+      await press(user, 'Skip for now')
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      expect(screen.queryByText(WAITING)).not.toBeInTheDocument()
+      await user.click(
+        await screen.findByRole(
+          'radio',
+          { name: /A crossing guard at the school/ },
+          { timeout: 4000 },
+        ),
+      )
+      await press(user, 'Start with this')
+
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(checkpoints(calls)).toEqual([
+        'warm-residents',
+        'warm-priorities',
+        'warm-recap',
+      ])
+      expect(eventProps('Serve Onboarding - Residents Completed')).toHaveLength(
+        1,
+      )
+      expect(
+        eventProps('Serve Onboarding - First Focus Completed'),
+      ).toHaveLength(1)
+
+      // Back follows the order the visit took.
+      await press(user, 'Back')
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      await press(user, 'Back')
+      expect(await heading(ASK)).toBeInTheDocument()
+      await press(user, 'Back')
+      expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+    })
+
+    it('goes on to the Recap when no cards came, and does not bring Priorities back', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching([])
+      renderFlow()
+
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      await press(user, 'Skip for now')
+
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(screen.queryByText(WAITING)).not.toBeInTheDocument()
+      expect(checkpoints(calls)).toEqual(['warm-residents', 'warm-recap'])
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Recap'])
+
+      calls.focusNow = found
+      await readFocus()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Recap'])
+      await press(user, 'Back')
+      expect(await heading(ASK)).toBeInTheDocument()
+    })
+
+    it('shows cards that are there but not rated as they are, once Residents is behind them', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = { ...searching(UNRATED), kind: 'ran_on' }
+      renderFlow()
+
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Priorities', 'Recap'])
+      await press(user, 'Skip for now')
+
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      const cards = await screen.findAllByRole('radio', {}, { timeout: 4000 })
+      expect(cards.map((each) => each.textContent)).toEqual([
+        'The flyering rule downtown',
+        'The downtown street redesign',
+        'A crossing guard at the school',
+      ])
+      expect(screen.queryByText(WAITING)).not.toBeInTheDocument()
+    })
+
+    it('keeps reading the cards on Residents after the time limit', async () => {
+      focusClock.pollLimitMs = 0
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching([])
+      renderFlow()
+
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Recap'])
+
+      calls.focusNow = found
+      await waitFor(() => expect(crumbs()).toContain('Priorities'))
+    })
+
+    it('leaves the order alone when the cards are ready on arrival', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      renderFlow()
+
+      await press(user, 'Let’s get ready')
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Priorities', 'Residents', 'Recap'])
+      expect(checkpoints(calls)).toEqual(['warm-priorities'])
+    })
+
+    it('keeps the order through a reload on Priorities', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching(UNRATED)
+      const first = renderFlow()
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      await press(user, 'Skip for now')
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      first.unmount()
+
+      testQueryClient.clear()
+      const again = mockLoad({
+        ...short,
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+      })
+      renderFlow()
+      expect(await heading(FOCUS)).toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Priorities', 'Recap'])
+      await user.click(
+        (await screen.findAllByRole('radio', {}, { timeout: 4000 }))[0]!,
+      )
+      await press(user, 'Start with this')
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(checkpoints(again)).toEqual(['warm-recap'])
+    })
+
+    it('sends a reload on Priorities to Residents when the cards are still not ready', async () => {
+      reduceMotion()
+      const calls = mockLoad({
+        ...short,
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+      })
+      calls.focusNow = searching([])
+      renderFlow()
+
+      expect(await heading(ASK)).toBeInTheDocument()
+      expect(screen.queryByText(WAITING)).not.toBeInTheDocument()
+      expect(crumbs()).toEqual(['You won', 'Residents', 'Recap'])
+    })
+
+    it('names the focus when the Recap opens the ask after the pick, and returns to the Recap', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching(UNRATED)
+      renderFlow()
+      await press(user, 'Let’s get ready')
+      expect(await heading(ASK)).toBeInTheDocument()
+      calls.focusNow = found
+      await readFocus()
+      await press(user, 'Skip for now')
+      await user.click(
+        await screen.findByRole(
+          'radio',
+          { name: /A crossing guard at the school/ },
+          { timeout: 4000 },
+        ),
+      )
+      await press(user, 'Start with this')
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+
+      await press(user, 'See how the Civic Panel works')
+      expect(await heading(ASK)).toBeInTheDocument()
+      expect(
+        paragraph(
+          `${LEDE} Your first one could be about a crossing guard at the school. Want to set that up?`,
+        ),
+      ).toBeInTheDocument()
+      await press(user, 'Skip for now')
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(calls.focus).toHaveLength(1)
+    })
+
+    it('opens Priorities, not Residents, on "One last thing"', async () => {
+      const user = userEvent.setup()
+      const calls = mockLoad(short)
+      calls.focusNow = searching(UNRATED)
+      renderFlow()
+
+      const opensOn = async (step: string): Promise<HTMLElement> =>
+        within(
+          await screen.findByRole('region', { name: step }, { timeout: 8000 }),
+        ).findByRole('heading', { level: 1 })
+
+      await user.click(
+        await screen.findByRole(
+          'button',
+          { name: 'Let’s get ready' },
+          { timeout: 12_000 },
+        ),
+      )
+      expect(await opensOn('Residents')).toHaveAccessibleName(ASK)
+
+      await user.click(
+        await screen.findByRole(
+          'button',
+          { name: 'Skip for now' },
+          { timeout: 8000 },
+        ),
+      )
+      expect(await opensOn('Priorities')).toHaveAccessibleName('One last thing')
+      expect(
+        await screen.findByRole('heading', { name: FOCUS }, { timeout: 8000 }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: 'One last thing' }),
+      ).not.toBeInTheDocument()
+    }, 30_000)
   })
 
   describe('the focus in the Civic Panel ask', () => {
     const LEDE =
-      'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions.'
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions.'
     const savedPick = (picked: FocusOption): OnboardingFocus => ({
       kind: 'community',
       options: CARDS.map((each) => (each.key === picked.key ? picked : each)),
@@ -1880,7 +2196,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       within(recap).getByText(
-        'We can gather 240 neighbors you can ask anything, by text.',
+        'We can gather 100 neighbors you can ask anything, by text.',
       ),
     ).toBeInTheDocument()
 

@@ -7,6 +7,8 @@ import { router } from 'helpers/test-utils/router-mocking'
 import PrioritiesHub from './PrioritiesHub'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
+  archivePriority,
+  createPriority,
   dismissCommunityIssue,
   listPriorities,
   prioritizeCommunityIssue,
@@ -57,6 +59,7 @@ const issue = (
 describe('PrioritiesHub', () => {
   beforeEach(() => {
     vi.mocked(router.refresh).mockClear()
+    router.push?.mockClear()
     vi.mocked(listPriorities).mockReturnValue(
       new Promise<Priority[]>(() => undefined),
     )
@@ -87,11 +90,53 @@ describe('PrioritiesHub', () => {
     )
   })
 
-  it('opens the new priority conversation after adding it', async () => {
+  it('moves an issue into the list without opening it', async () => {
     const added = priority({ id: 'p2', title: 'Sidewalk gaps' })
     vi.mocked(prioritizeCommunityIssue).mockResolvedValue(added)
-    render(<PrioritiesHub priorities={[priority()]} seedIssues={[issue()]} />)
+    render(
+      <PrioritiesHub
+        priorities={[priority()]}
+        seedIssues={[issue({ title: 'Broken sidewalks' })]}
+      />,
+    )
     fireEvent.click(screen.getByText('Make this a priority'))
+    expect(await screen.findByText('Sidewalk gaps')).toBeInTheDocument()
+    expect(screen.queryByText('Broken sidewalks')).not.toBeInTheDocument()
+    expect(router.push).not.toHaveBeenCalled()
+    expect(router.refresh).toHaveBeenCalled()
+  })
+
+  it('offers an issue again once its priority is archived', async () => {
+    vi.mocked(prioritizeCommunityIssue).mockResolvedValue(
+      priority({ id: 'p2', title: 'Sidewalk gaps' }),
+    )
+    vi.mocked(archivePriority).mockResolvedValue(undefined)
+    render(
+      <PrioritiesHub
+        priorities={[]}
+        seedIssues={[issue({ title: 'Broken sidewalks' })]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Make this a priority'))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Archive Sidewalk gaps' }),
+    )
+    expect(await screen.findByText('Broken sidewalks')).toBeInTheDocument()
+  })
+
+  it('opens the conversation of a priority added through the form', async () => {
+    vi.mocked(createPriority).mockResolvedValue(
+      priority({ id: 'p2', title: 'Speed humps' }),
+    )
+    render(<PrioritiesHub priorities={[]} seedIssues={[]} />)
+    fireEvent.click(screen.getByText('Add a priority'))
+    fireEvent.change(screen.getByLabelText('What do you want to get done?'), {
+      target: { value: 'Speed humps' },
+    })
+    fireEvent.change(screen.getByLabelText('Why does it matter?'), {
+      target: { value: 'Cars speed past the school.' },
+    })
+    fireEvent.click(screen.getByText('Save it'))
     await waitFor(() =>
       expect(router.push).toHaveBeenCalledWith('/dashboard/priorities/p2'),
     )

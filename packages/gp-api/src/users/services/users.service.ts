@@ -24,11 +24,7 @@ import { Campaign, Prisma, User } from '../../generated/prisma'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { addSeconds, subHours } from 'date-fns'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import {
-  PaginatedResults,
-  WithOptional,
-  WrapperType,
-} from 'src/shared/types/utility.types'
+import { PaginatedResults, WrapperType } from 'src/shared/types/utility.types'
 import { AnalyticsService } from '../../analytics/analytics.service'
 import {
   MarketingRevalidationService,
@@ -37,13 +33,8 @@ import {
 import {
   normalizePersonName,
   toLowerAndTrim,
-  trimMany,
 } from '../../shared/util/strings.util'
 import { StripeService } from '../../vendors/stripe/services/stripe.service'
-import {
-  CreateUserInputDto,
-  SIGN_UP_MODE,
-} from '../schemas/CreateUserInput.schema'
 import { hashPassword } from '../util/passwords.util'
 import {
   FIXTURE_USER_EMAIL_DOMAIN,
@@ -169,95 +160,6 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         passwordResetToken,
       },
     })
-  }
-
-  async createUser(
-    userData: WithOptional<CreateUserInputDto, 'password' | 'phone'>,
-  ): Promise<User> {
-    const { signUpMode, allowTexts, ...restUserData } = userData
-    const {
-      password,
-      firstName,
-      lastName,
-      zip,
-      phone,
-      name,
-      email: unNormalizedEmail,
-    } = restUserData
-    const email = toLowerAndTrim(unNormalizedEmail)
-
-    const hashedPassword = password ? await hashPassword(password) : null
-    const existingUser = await this.findUserByEmail(email)
-    if (existingUser) {
-      throw new ConflictException('User with this email already exists')
-    }
-
-    const trimmed = trimMany({
-      ...(phone ? { phone } : {}),
-      ...(zip ? { zip } : {}),
-    })
-
-    const metaData = {
-      textNotifications: allowTexts,
-    }
-
-    const normalizedFirstName = normalizePersonName(firstName)
-    const normalizedLastName = normalizePersonName(lastName)
-
-    const userDataToPersist = {
-      ...restUserData,
-      ...trimmed,
-      email,
-      firstName: normalizedFirstName,
-      lastName: normalizedLastName,
-      ...(hashedPassword ? { password: hashedPassword } : {}),
-      hasPassword: !!hashedPassword,
-      name: normalizePersonName(
-        name?.trim() || `${normalizedFirstName} ${normalizedLastName}`,
-      ),
-      metaData,
-    }
-
-    const user = await this.model.create({
-      data: userDataToPersist,
-    })
-
-    // We have to await this form post to ensure the user is created in CRM
-    //  before we try to update the crm contact with the user id
-    await this.crm.submitCrmForm(
-      REGISTER_USER_CRM_FORM_ID,
-      [
-        {
-          name: 'firstName',
-          value: normalizedFirstName,
-          objectTypeId: '0-1',
-        },
-        {
-          name: 'lastName',
-          value: normalizedLastName,
-          objectTypeId: '0-1',
-        },
-        { name: 'email', value: email, objectTypeId: '0-1' },
-        ...(phone
-          ? [{ name: 'phone', value: phone, objectTypeId: '0-1' }]
-          : []),
-        ...(signUpMode
-          ? [
-              {
-                name: 'facilitated_signup',
-                value:
-                  signUpMode === SIGN_UP_MODE.FACILITATED ? 'true' : 'false',
-              },
-            ]
-          : []),
-      ],
-      'registerPage',
-      'https://goodparty.org/sign-up',
-    )
-
-    await this.crm.trackUserUpdate(user.id)
-
-    return user
   }
 
   // Ties the Clerk-provisioned signup to the visitor's HubSpot web session:
@@ -773,7 +675,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     return updatedUser
   }
 
-  async deleteUser(id: number, initiatedByUserId: number) {
+  async deleteUser(id: number, initiatedByUserId?: number) {
     const user = await this.model.findUnique({
       where: { id },
       include: {
@@ -898,7 +800,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
 
   private async trackUserDeletion(
     id: number,
-    initiatedByUserId: number,
+    initiatedByUserId: number | undefined,
     user: Prisma.UserGetPayload<{ include: { campaigns: true } }> | null,
   ) {
     const isSelf = initiatedByUserId === id
@@ -914,7 +816,8 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       clerkId: user?.clerkId,
       hadActiveCampaign: (user?.campaigns?.length ?? 0) > 0,
       initiatedBy: isSelf ? 'self' : 'admin',
-      ...(!isSelf && { initiatedByUserId }),
+      // Absent for a machine caller (gp-admin), which has no local user id.
+      ...(initiatedByUserId !== undefined && !isSelf && { initiatedByUserId }),
     }
 
     try {
@@ -1039,15 +942,11 @@ export class UsersService extends createPrismaBase(MODELS.User) {
    * Clerk's `ticket` sign-in strategy.
    */
   // A magic-link sign-in may only be minted for a fresh EO lead (or a stranded
-  // partial-create), never a real account: any assigned role (admin, sales,
-  // candidate, …), campaign ownership, or an onboarded elected office marks a
-  // real account and is refused. A new lead and a stranded partial-create have
-  // roles: [], no campaign, and no completed onboarding, so this never blocks
-  // legitimate provisioning (incl. admin retries).
+  // partial-create), never a real account: campaign ownership or an onboarded
+  // elected office marks one and is refused. A new lead and a stranded
+  // partial-create have neither, so this never blocks legitimate provisioning
+  // (incl. admin retries).
   private async assertReusableForMagicLink(user: User): Promise<void> {
-    if (user.roles.length > 0) {
-      throw new ConflictException(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-    }
     const campaignCount = await this.client.campaign.count({
       where: { userId: user.id },
     })
@@ -1099,9 +998,14 @@ export class UsersService extends createPrismaBase(MODELS.User) {
 
     // Gate the pre-existing email-matched row BEFORE minting or binding any
     // Clerk identity: otherwise findOrProvisionByClerk would bind the fresh
-    // Clerk id onto that row (tryBindClerkId) before we could reject it, leaving
-    // a foreign clerkId stamped on e.g. a staff/admin account. Re-checked on the
-    // resolved user below to cover a row created concurrently.
+    // Clerk id onto that row (tryBindClerkId) before we could reject it,
+    // leaving a foreign clerkId stamped on a real account that would otherwise
+    // pass the campaign and elected-office checks below — a legacy staff row
+    // owns neither. `roles` is what catches that case today, and only because
+    // it is still populated. It goes with the column, so the follow-up that
+    // drops `roles` must replace it with a real-account marker before the drop
+    // lands, or this path reopens. Re-checked on the resolved user below to
+    // cover a row created concurrently.
     const existingLocal = await this.findUserByEmail(email)
     if (existingLocal) {
       await this.assertReusableForMagicLink(existingLocal)

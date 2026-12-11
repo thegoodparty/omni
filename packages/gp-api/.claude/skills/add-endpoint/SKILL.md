@@ -102,12 +102,12 @@ export class ThingsController {
 
 ## 5. Auth posture
 
-Two global guards run on every request: `SessionGuard` (also verifies Clerk M2M `mt_*` tokens) and `RolesGuard`.
+One global auth guard runs on every request: `SessionGuard` (also verifies Clerk M2M `mt_*` tokens).
 
 - `@PublicAccess()` — anonymous OK
-- `@Roles(UserRole.ADMIN)` — restrict
 - `@ReqUser()` — inject user
-- `@UseGuards(M2MOnly)` or `@UseGuards(AdminOrM2MGuard)` — service-to-service
+- `@UseGuards(M2MOnly)` — service-to-service only
+- `@UseGuards(ServiceReadGuard)` — Vercel or GitHub OIDC reader
 
 Default (no decorator) requires a logged-in user.
 

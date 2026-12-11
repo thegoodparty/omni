@@ -136,7 +136,7 @@ export default function ProUpgrade3Compliance(): React.JSX.Element | null {
     >
       <div className="relative z-10 flex flex-col items-start gap-3 pr-24">
         <div className="flex flex-col gap-1">
-          <p className="text-lg font-semibold">
+          <p className="text-sm font-semibold">
             {closingCutoff
               ? SMS_CUTOFF_COPY.countdownDeadline(closingCutoff)
               : 'Set up texting compliance'}

@@ -54,9 +54,7 @@ const AddPriorityForm = ({
       }}
     >
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="priority-title" className="text-sm font-medium">
-          {PRIORITY_FORM_COPY.titleLabel}
-        </Label>
+        <Label htmlFor="priority-title">{PRIORITY_FORM_COPY.titleLabel}</Label>
         <Input
           id="priority-title"
           value={title}
@@ -68,7 +66,7 @@ const AddPriorityForm = ({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="priority-description" className="text-sm font-medium">
+        <Label htmlFor="priority-description">
           {PRIORITY_FORM_COPY.descriptionLabel}
         </Label>
         <Textarea

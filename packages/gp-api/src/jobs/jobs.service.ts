@@ -4,8 +4,10 @@ import {
   StandardUnit,
 } from '@aws-sdk/client-cloudwatch'
 import {
+  BadRequestException,
   Inject,
   Injectable,
+  NotFoundException,
   OnApplicationBootstrap,
   OnModuleDestroy,
   OnModuleInit,
@@ -16,7 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { PinoLogger } from 'nestjs-pino'
 import { Client } from 'pg'
 import { v5 as uuidv5 } from 'uuid'
-import { z } from 'zod'
+import { z, ZodError } from 'zod'
 import {
   fromPrisma,
   PgBoss,
@@ -328,33 +330,8 @@ export class JobsService
     data: JobData<N>,
     options: JobSendOptions = {},
   ): Promise<string> {
-    const { schema, maxConcurrent } = this.definitionOf(name)
-    const parsed = schema.parse(data)
-    const id =
-      options.key === undefined ? randomUUID() : keyedJobId(name, options.key)
-    const group = options.group ?? null
-    await this.boss.send(name, parsed, {
-      id,
-      // key_strict_fifo needs a key on every job.
-      singletonKey: group ?? id,
-      // Not our group (singletonKey): pg-boss's groupConcurrency caps the
-      // active jobs of one pg-boss group across every task, so every job of
-      // a capped queue shares one, named by the queue.
-      ...(maxConcurrent ? { group: { id: name } } : {}),
-      ...(options.startAfter && { startAfter: options.startAfter }),
-      db: fromPrisma(options.tx ?? this.prisma),
-    })
-    this.logger.info(
-      {
-        job: name,
-        jobId: id,
-        group,
-        data: parsed,
-        inTransaction: !!options.tx,
-      },
-      'job sent',
-    )
-    return id
+    const parsed = this.definitionOf(name).schema.parse(data)
+    return this.enqueue(name, parsed, options)
   }
 
   /**
@@ -413,6 +390,90 @@ export class JobsService
       id: keyedJobId(name, key),
     })
     return job?.state ?? null
+  }
+
+  /**
+   * Every job staff may queue by hand, with its payload schema as JSON
+   * Schema so a caller can collect the payload without a second copy of the
+   * definition. Sorted by name. src/jobs/AGENTS.md § Dispatchable jobs.
+   */
+  listDispatchable(): Array<{ name: JobName; inputSchema: object }> {
+    return this.jobNames()
+      .filter((name) => this.jobs[name].dispatchable)
+      .sort()
+      .map((name) => ({
+        name,
+        inputSchema: z.toJSONSchema(this.jobs[name].schema, {
+          io: 'input',
+          unrepresentable: 'any',
+        }),
+      }))
+  }
+
+  /**
+   * Queue a dispatchable job, with a payload a caller collected. The name is
+   * checked against the registry rather than trusted, so this cannot queue
+   * anything the console does not list, and the payload is still validated
+   * against the job's own schema. A payload a staff member typed is their
+   * input, so a schema failure is a 400 naming the field, not the 500 an
+   * internal caller's bad payload deserves.
+   */
+  async dispatch(name: string, data: object): Promise<string> {
+    const job = this.dispatchableJob(name)
+    try {
+      const parsed = this.definitionOf(job).schema.parse(data)
+      return await this.enqueue(job, parsed, {})
+    } catch (error) {
+      if (!(error instanceof ZodError)) throw error
+      throw new BadRequestException(
+        error.issues.map(
+          (issue) => `${issue.path.join('.') || 'payload'}: ${issue.message}`,
+        ),
+      )
+    }
+  }
+
+  private dispatchableJob(name: string): JobName {
+    const job = this.jobNames().find(
+      (candidate) => candidate === name && this.jobs[candidate].dispatchable,
+    )
+    if (!job) throw new NotFoundException(`${name} cannot be dispatched`)
+    return job
+  }
+
+  // The one place a job is written to pg-boss, so a dispatch carries the same
+  // cap, group and logging as any other send.
+  private async enqueue(
+    name: JobName,
+    parsed: object,
+    options: JobSendOptions,
+  ): Promise<string> {
+    const { maxConcurrent } = this.definitionOf(name)
+    const id =
+      options.key === undefined ? randomUUID() : keyedJobId(name, options.key)
+    const group = options.group ?? null
+    await this.boss.send(name, parsed, {
+      id,
+      // key_strict_fifo needs a key on every job.
+      singletonKey: group ?? id,
+      // Not our group (singletonKey): pg-boss's groupConcurrency caps the
+      // active jobs of one pg-boss group across every task, so every job of
+      // a capped queue shares one, named by the queue.
+      ...(maxConcurrent ? { group: { id: name } } : {}),
+      ...(options.startAfter && { startAfter: options.startAfter }),
+      db: fromPrisma(options.tx ?? this.prisma),
+    })
+    this.logger.info(
+      {
+        job: name,
+        jobId: id,
+        group,
+        data: parsed,
+        inTransaction: !!options.tx,
+      },
+      'job sent',
+    )
+    return id
   }
 
   /**
@@ -652,12 +713,13 @@ export class JobsService
     return name in this.jobs
   }
 
+  private jobNames(): JobName[] {
+    return Object.keys(this.jobs).filter((name) => this.isJobName(name))
+  }
+
   // Every queue: one per job and one per schedule.
   private names(): QueueName[] {
-    return [
-      ...Object.keys(this.jobs).filter((name) => this.isJobName(name)),
-      ...this.scheduleNames(),
-    ]
+    return [...this.jobNames(), ...this.scheduleNames()]
   }
 
   // Code that serves every queue reads definitions as the base type, so it

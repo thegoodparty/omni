@@ -84,14 +84,21 @@ export type FriendlyOrganization = {
  * across the app. That is a product decision, and a separate change. This one
  * only declines to promote such an office, which changes nothing else about it.
  *
- * Campaigns come next, then every other office; each rank keeps the query's
- * order, so this is a no-op for the many users who hold no office at all,
- * and it never reorders one campaign against another. A user's own pick
- * always outranks it: the webapp only consults this order when the org-slug
- * cookie names nothing that user can see.
+ * Campaigns come next, then every other office, then a resident membership;
+ * each rank keeps the query's order, so this is a no-op for the many users who
+ * hold no office at all, and it never reorders one campaign against another. A
+ * user's own pick always outranks it: the webapp only consults this order when
+ * the org-slug cookie names nothing that user can see.
+ *
+ * A resident membership ranks last because it is a row on somebody else's
+ * office, not the viewer's own account. A candidate, volunteer or official who
+ * also joined a panel keeps their own org as the default.
  */
 export const sortOrganizations = <
-  T extends { electedOffice: ElectedOffice | null },
+  T extends {
+    electedOffice: ElectedOffice | null
+    role?: OrganizationRole
+  },
 >(
   organizations: T[],
   now: Date,
@@ -102,11 +109,18 @@ export const sortOrganizations = <
     office.termStartDate === null ||
     office.termStartDate.getTime() <= now.getTime()
   // 0: an onboarded, held, begun office. 1: a campaign (no office). 2: any
-  // other office (dormant, ended, not yet begun). A win creates a dormant
-  // office for every winner, newer than its campaign, so under the query's
-  // newest-first order it must rank behind campaigns or it would become the
-  // default and open Serve on its own.
+  // other office (dormant, ended, not yet begun). 3: a resident membership.
+  // A win creates a dormant office for every winner, newer than its campaign,
+  // so under the query's newest-first order it must rank behind campaigns or
+  // it would become the default and open Serve on its own.
   const rank = (org: T) => {
+    // A resident (a civic panel member) never takes the default org. Resident
+    // rows are memberships on somebody else's office, so they carry that
+    // office's term dates and would otherwise rank ahead of the viewer's own
+    // campaign — landing a candidate, volunteer or official on a page with no
+    // way back. Ranking behind everything is what keeps a membership the
+    // viewer signed up for from standing in for the account they already had.
+    if (org.role === OrganizationRole.resident) return 3
     if (!org.electedOffice) return 1
     return org.electedOffice.onboardingCompletedAt !== null &&
       isHeldOffice(org.electedOffice, now) &&
@@ -190,9 +204,13 @@ export class OrganizationsService extends createPrismaBase(
     })
     return await Promise.all(
       sortOrganizations(
-        orgs.filter(
-          (org) => !org.electedOffice || !isPreparedOffice(org.electedOffice),
-        ),
+        orgs
+          .filter(
+            (org) => !org.electedOffice || !isPreparedOffice(org.electedOffice),
+          )
+          // The viewer's own role decides where this org lands: a resident
+          // membership must never be the default org (see `sortOrganizations`).
+          .map((org) => ({ ...org, role: this.viewerRole(org, userId) })),
         new Date(),
       ).map(async (org) => {
         const friendly = await this.makeFriendly(org, {
@@ -200,7 +218,7 @@ export class OrganizationsService extends createPrismaBase(
         })
         return {
           ...friendly,
-          role: this.viewerRole(org, userId),
+          role: org.role,
           ownerName: getUserFullName(org.owner) || null,
         }
       }),

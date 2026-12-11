@@ -3,7 +3,6 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -34,11 +33,9 @@ import {
   DomainSource,
   DomainStatus,
   User,
-  UserRole,
 } from '../../generated/prisma'
 import { IncomingRequest } from '@/authentication/authentication.types'
-import { Roles } from 'src/authentication/decorators/Roles.decorator'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { WebsitesService } from '../services/websites.service'
 import {
   AuthCodeRequester,
@@ -61,69 +58,36 @@ export class DomainsController {
     private readonly websites: WebsitesService,
   ) {}
 
-  @Get()
-  @Roles(UserRole.admin)
-  async domainDetails(@Query() { domain }: SearchDomainSchema) {
-    return this.domains.getDomainDetails(domain)
-  }
-
   // Lets support staff service a candidate's "transfer my domain out" request
   // without needing personal Owner access to the GoodParty Vercel team.
   //
-  // AdminOrM2MGuard rather than @Roles(admin) so gp-admin can reach it at all:
-  // gp-admin authenticates with an M2M machine token, which SessionGuard
-  // short-circuits without populating a user, so RolesGuard can never pass for
-  // it. Same guard the impersonation and sign-in-link routes already use — and
-  // those mint a session as an arbitrary user, which is strictly more powerful
-  // than a transfer code for a domain we can already prove we own.
+  // M2M only: gp-admin is the one caller, and it authenticates with a machine
+  // token. Same guard the impersonation and sign-in-link routes use — those
+  // mint a session as an arbitrary user, which is strictly more powerful than a
+  // transfer code for a domain we can already prove we own.
   @Get('auth-code')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   async domainAuthCode(
-    @Req() req: IncomingRequest,
     @Query() { domain, actorEmail }: DomainAuthCodeSchema,
   ): Promise<{ authCode: string }> {
     return {
       authCode: await this.domains.getDomainTransferAuthCode(
         domain,
-        this.resolveAuthCodeRequester(req, actorEmail),
+        this.resolveAuthCodeRequester(actorEmail),
       ),
     }
   }
 
   // Control of the domain leaves GoodParty when this code is issued, so it has
   // to be attributable to a person no matter which way the caller authenticated.
-  private resolveAuthCodeRequester(
-    req: IncomingRequest,
-    actorEmail?: string,
-  ): AuthCodeRequester {
-    // Impersonated admin session. AdminOrM2MGuard admits it on the actor's
-    // roles, so the actor is the accountable human — `req.user` would name the
-    // candidate being impersonated.
-    if (req.actorUser) {
-      return {
-        authSource: 'user',
-        userId: req.actorUser.id,
-        email: req.actorUser.email,
-      }
-    }
-
-    // An act claim that never resolved to a local user cannot be attributed to
-    // anyone, so refuse rather than record the wrong person.
-    if (req.actorSub) {
-      throw new ForbiddenException(
-        'Cannot issue a domain transfer auth code for an impersonated ' +
-          'session whose acting admin could not be identified',
-      )
-    }
-
-    if (req.user) {
-      return { authSource: 'user', userId: req.user.id, email: req.user.email }
-    }
-
-    // M2M. gp-admin knows who is signed in; gp-api cannot derive it from a
-    // machine token, so the caller has to say. Unverified by construction —
-    // it records which admin gp-admin says is acting, and gp-admin's own
-    // permission check is what gates the call.
+  private resolveAuthCodeRequester(actorEmail?: string): AuthCodeRequester {
+    // M2M only: gp-admin is the one caller. gp-api cannot derive who is signed
+    // in from a machine token, so the caller has to say. Unverified by
+    // construction — it records which admin gp-admin says is acting, and
+    // gp-admin's own permission check is what gates the call.
+    //
+    // It used to accept a cookie session too, on the actor's roles. A
+    // session caller would therefore not send `actorEmail` at all.
     if (!actorEmail) {
       throw new BadRequestException(
         'actorEmail is required when requesting a domain transfer auth code ' +

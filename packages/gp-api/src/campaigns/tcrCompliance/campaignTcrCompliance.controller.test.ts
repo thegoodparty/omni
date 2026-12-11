@@ -19,7 +19,7 @@ import {
   createMockUser,
   createMockCampaign,
 } from '@/shared/test-utils/mockData.util'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { Nightly10DlcReportService } from './services/nightly10DlcReport.service'
 
 function getGuards(methodName: keyof CampaignTcrComplianceController) {
@@ -450,12 +450,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('getComplianceStateForCampaign (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('getComplianceStateForCampaign').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('delegates to ComplianceStateService with the campaignId param', async () => {
@@ -479,12 +479,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('getTenDlcStatusSnapshot (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('getTenDlcStatusSnapshot').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('delegates to the nightly report service snapshot', async () => {
@@ -503,12 +503,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('resendCampaignVerifyPinForCampaign (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('resendCampaignVerifyPinForCampaign').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('responds with HTTP 204 No Content', () => {
@@ -546,12 +546,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('grantInternalTestingApproval (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('grantInternalTestingApproval').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('responds with HTTP 204 No Content', () => {
@@ -585,12 +585,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('revokeInternalTestingApproval (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('revokeInternalTestingApproval').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('responds with HTTP 204 No Content', () => {
@@ -629,12 +629,12 @@ describe('CampaignTcrComplianceController', () => {
   })
 
   describe('overrideCvValidationForCampaign (admin)', () => {
-    it('is gated by AdminOrM2MGuard', () => {
+    it('is gated by M2MOnly', () => {
       expect(
         getGuards('overrideCvValidationForCampaign').map(
           (g: { name: string }) => g.name,
         ),
-      ).toContain(AdminOrM2MGuard.name)
+      ).toContain(M2MOnly.name)
     })
 
     it('responds with HTTP 204 No Content', () => {

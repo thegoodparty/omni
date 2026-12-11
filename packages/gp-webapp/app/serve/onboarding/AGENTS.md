@@ -79,6 +79,35 @@ comes before Residents (Olly Farshi, Dec 10: "we get them to choose a
 priority, and then we can kind of reflect that in some of the copy around
 residence"), which is how the Civic Panel ask can name their focus.
 
+**Residents goes first when the Priorities cards are not ready** (Olly
+Farshi, Dec 11, asked whether to build it after a demo where the search was
+late and the step left by itself: "Yes built that"). A move that would land on Priorities while it
+would open on "Finding issues in your community" (no cards yet, or cards the
+search has not rated, with the search still running) lands on Residents
+instead (`landing` in `WarmWelcomeFlow.tsx`), and the visit keeps that order:
+the breadcrumb, Back, the checkpoints and a reload all follow it
+(`warmWelcomeSteps`' `residentsFirst`; `visitOrder.ts` keeps it in
+`sessionStorage`, since a checkpoint is a step id and cannot say which came
+first, so another browser resumes in the usual order). Cards ready on
+arrival, or no Residents step in the flow, and nothing changes. In that
+order:
+
+- The cards are read every two seconds for as long as Residents is on show,
+  past `FOCUS_POLL_LIMIT_MS`, and that limit no longer takes Priorities out
+  of a flow that has a Residents step.
+- After Residents, Priorities comes next if there are cards, shown at once
+  as they are: a card not rated yet shows its title alone and its facts fold
+  in if they land. With no cards the visit goes on to the Recap, and a card
+  that lands after that does not bring the step back. Nobody sees the
+  waiting line after Residents, except on a reload on Priorities before its
+  first read.
+- "One last thing" opens Priorities, the last of the two, and Residents
+  opens straight on its first part. When no cards come, Residents was last
+  and nothing played it: that is not known when Residents opens.
+- The Civic Panel ask names no focus, since none is picked yet. Opened again
+  from the Recap after the pick, it names it, and going on from there
+  returns to the Recap, not through Priorities again.
+
 - **You won**: the people who voted for them (`votesReceived` on the office
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
@@ -138,7 +167,10 @@ residence"), which is how the Civic Panel ask can name their focus.
   facts null. `useShownFocus` (`focusCards.ts`) decides what is on screen:
   the cards are read again while the search runs and once more when the step
   comes on show, and the step says "Finding issues in your community" until
-  every card is rated. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
+  every card is rated. That wait is on this step only where the flow has no
+  Residents step to go first (above); there, a search still running with no
+  cards after 120 seconds (`FOCUS_POLL_LIMIT_MS`) takes the step out and the
+  flow moves on by itself. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
   `focusTiming.ts`) it shows the cards with titles only, and a pick's
   verdict claims nothing ("Good choice. We'll help you work toward it.").
   A rating that lands later folds into the cards; a value on screen never
@@ -150,13 +182,21 @@ residence"), which is how the Civic Panel ask can name their focus.
   for about three seconds before the step's first part: the map, or the ask
   where the district has no comments. The tease plays when they arrive from
   the step before or reload on this one (`startAt: 'open'`), never for
-  someone who comes back from the Recap, by Back or by its chevron.
+  someone who comes back from the Recap, by Back or by its chevron. It
+  opens whichever of Priorities and Residents comes last, so in a visit that
+  put Residents first it plays on Priorities instead (`tease` on
+  `PrioritiesStep`), under the same rule.
   `GET /v1/resident-voices` (at most six comments; empty
   until the data team publishes the table) drives a map that flies between
   them, zones never pins, with an asterisk note when any are synthesized.
-  Then the Civic Panel: the ask names the district's own goal
-  (`GET /v1/contacts/civic-panel`) and, in one more sentence before its
-  question, the focus they saved on Priorities ("Your first one could be
+  Then the Civic Panel: the ask and the Recap's row always say 100
+  residents (`WELCOME_PANEL_RESIDENTS`; Olly Farshi, Dec 11: "it should
+  always be we can have 100 (wherever) residents"), whatever goal the
+  district's panel is sized to, which the welcome does not show. That goal
+  is unchanged and is what the Civic Panel page and the home count toward.
+  `GET /v1/contacts/civic-panel` is still read, only to learn whether a
+  panel can be offered. In one more sentence before its question the ask
+  names the focus they saved on Priorities ("Your first one could be
   about the flyering rule."). That sentence takes only the focus's phrase,
   the one that completes "We'll help you make progress on ___.", never its
   title, which does not read after "about". gp-api answers the title where a

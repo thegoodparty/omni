@@ -17,7 +17,7 @@ import {
   OutreachResultsUploadRequestSchema,
   type OutreachResultsUploadRequest,
 } from '@goodparty_org/contracts'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { OutreachResultsAdminService } from './services/outreachResultsAdmin.service'
 
@@ -47,7 +47,7 @@ const parseKind = (raw: string): ResultsInboxKind => {
 }
 
 @Controller('outreach/admin/results')
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class OutreachResultsAdminController {
   constructor(private readonly resultsService: OutreachResultsAdminService) {}
 

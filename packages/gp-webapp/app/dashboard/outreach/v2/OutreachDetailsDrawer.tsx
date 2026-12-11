@@ -99,7 +99,7 @@ import {
   formatSmsCutoffDate,
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
-import { RESUME_COPY, type ResumeChannel } from './gate/gateCopy'
+import { type ResumeChannel } from './gate/gateCopy'
 import { shortOutreachDate } from './outreachDate.util'
 import {
   fetchOutreachDetail,
@@ -144,6 +144,7 @@ import { ListDetailsFooter } from './listDetails/ListDetailsFooter'
 import {
   EDIT_MESSAGE_LABEL,
   UPDATE_CARD_LABEL,
+  draftResumeCta,
   resumeChannelOf,
   type DrawerAction,
 } from './listDetails/rowFooterActions'
@@ -943,7 +944,7 @@ export const OutreachDetailsDrawer = ({
   const draftAction =
     draftLabel === null
       ? null
-      : draftFooterAction(draftLabel, RESUME_COPY[draftChannel].cta)
+      : draftFooterAction(draftLabel, draftResumeCta(row))
   const draftFooter =
     row && draftAction ? (
       <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
@@ -1946,7 +1947,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={cancelMutation.isPending}
               onClick={() => row && cancelMutation.mutate(row.id)}
             >
@@ -1970,7 +1971,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={deleteDraftMutation.isPending}
               onClick={() =>
                 row &&
@@ -2002,7 +2003,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={deleteMutation.isPending}
               onClick={() =>
                 row &&

@@ -15,7 +15,6 @@ import {
   OutreachType,
   SynthesisRunStatus,
   SynthesisScope,
-  UserRole,
 } from '@/generated/prisma'
 import { MockSynthesisEngine } from '@/constituentFeedback/services/mockSynthesisEngine'
 import {
@@ -27,6 +26,10 @@ import { LlmService } from '@/llm/services/llm.service'
 import { StatsService } from '@/peopleDb/services/stats.service'
 import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
 import { useTestService } from '@/test-service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import {
   appEnvOverrides,
   useAppEnvOverrides,
@@ -61,21 +64,23 @@ const seed = (
   service.client.post(
     `/v1/test-fixtures/organizations/${slug}/activity`,
     { people: people.length, ...options },
-    { validateStatus: () => true },
+    {
+      validateStatus: () => true,
+      headers: { Authorization: 'Bearer mt_test' },
+    },
   )
-
-const makeAdmin = () =>
-  service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
 
 describe('POST /v1/test-fixtures/organizations/:slug/activity', () => {
   let scheduled: Array<Parameters<MockSynthesisEngine['scheduleCompletion']>>
 
   beforeEach(async () => {
     appEnvOverrides.IS_NON_PROD_DEPLOY = true
-    await makeAdmin()
+    // This route is M2MOnly: it writes into any org the slug names, so a
+    // session tier would let a signed-in user seed someone else's org.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     scheduled = []
     const engine = vi
       .spyOn(service.app.get(MockSynthesisEngine), 'scheduleCompletion')
@@ -344,14 +349,20 @@ describe('POST /v1/test-fixtures/organizations/:slug/activity', () => {
     ).toBe(0)
   })
 
-  it('turns away a caller who is neither staff nor a machine', async () => {
+  it('turns away a session caller', async () => {
+    // Machine-only: the route takes any org slug and writes into it, so it
+    // must not admit the harness's own signed-in session.
     const slug = await createServeOrg(service)
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
+    const sessionToken = service.client.defaults.headers.Authorization as string
 
-    const res = await seed(slug)
+    const res = await service.client.post(
+      `/v1/test-fixtures/organizations/${slug}/activity`,
+      { people: 1 },
+      {
+        validateStatus: () => true,
+        headers: { Authorization: sessionToken },
+      },
+    )
 
     expect(res.status).toBe(HttpStatus.FORBIDDEN)
     expect(await service.prisma.outreach.count()).toBe(0)

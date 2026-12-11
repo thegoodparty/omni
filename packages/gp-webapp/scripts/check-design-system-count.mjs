@@ -64,7 +64,11 @@ const BASELINES = {
   // on Button.
   // +1: the photo letter's failed AI draft copies SmsComposeStep's
   // destructive-bordered Card (section 7, step 1).
-  restyledComponents: 468,
+  // -22: classes that repeat what the component ships (Q3 of the design
+  // refactor).
+  // -7: delete confirms use AlertDialogAction variant="destructive" (Q6 of
+  // the design refactor).
+  restyledComponents: 438,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

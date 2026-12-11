@@ -49,7 +49,7 @@ Related fields on other models:
 
 All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
-- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both agents for
+- `POST /dispatch` — `M2MOnly`; dispatches both agents for
   a list of org slugs (`dispatchForCohort`). Ops/cohort path.
 - `POST /self-dispatch` — authenticated user; dispatches one agent
   type (`{ type }`) for the caller's own elected-office org
@@ -211,6 +211,17 @@ freshness fallback has no evidence when there are no issue rows. Once an
   ready" email.
 
 ## Starter issues
+
+The win-office sweep queues `communityIssueWelcomeResearch` for recent
+ever-Pro campaigns with unfinished offices (prepared or confirmed). This
+org-keyed job runs the starter search and focus rating only. It never
+dispatches the full feed agents or sends their initial email. The browser
+shares an active pre-visit search, but starts its own job if bulk work is
+waiting for capacity or a retry. The bulk worker yields if the browser job
+is pending. Both decisions use the same office row lock, not held during
+paid work. `searchPending` checks the browser job and active pre-visit work
+only. Pre-visit generation failures retry in pg-boss; the next daily sweep
+rechecks stored data, not the old job's status.
 
 Starter rows have `lastRefreshedRunId: null` and a minimal `detail` (sources +
 overview) that passes `DetailSchema`. The full `top_community_issues` run

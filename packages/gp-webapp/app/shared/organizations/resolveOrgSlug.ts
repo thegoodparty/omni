@@ -1,6 +1,19 @@
 import type { Organization } from 'gpApi/api-endpoints'
 
 /**
+ * Whether an org can be the AMBIENT organization — the one the org-slug cookie
+ * names and every request's `X-Organization-Slug` header carries.
+ *
+ * A resident membership is not one. It is a row on somebody else's office (a
+ * civic panel subscription), so it opens no org-scoped route: naming it would
+ * make every dashboard call 403. A panel is somewhere you visit, never where
+ * the account lives, so the picker navigates to `/resident/<slug>` without
+ * writing the cookie and the user's own org stays the ambient one.
+ */
+export const canBeAmbientOrg = (org: Organization | undefined): boolean =>
+  org?.role !== 'resident'
+
+/**
  * The one rule for "which organization is this user in".
  *
  * Extracted from the org-slug hook so the impersonation hand-off can apply the
@@ -13,11 +26,16 @@ import type { Organization } from 'gpApi/api-endpoints'
  * A valid cookie always wins: it is the user's own pick from the org switcher,
  * and nothing here may override it. Which org leads the list otherwise is
  * gp-api's call (`listOrganizations`), not this function's.
+ *
+ * A cookie naming a resident panel is not valid — see `canBeAmbientOrg` — so it
+ * falls through to the first org that can be ambient. That is what heals an
+ * account that already has a panel slug written from before this rule existed.
  */
 export const resolveOrgSlug = (
   organizations: Organization[],
   cookieSlug: string | null | false,
 ): string | null => {
-  const isValid = cookieSlug && organizations.some((o) => o.slug === cookieSlug)
-  return isValid ? (cookieSlug as string) : (organizations[0]?.slug ?? null)
+  const ambient = organizations.filter(canBeAmbientOrg)
+  const isValid = cookieSlug && ambient.some((o) => o.slug === cookieSlug)
+  return isValid ? (cookieSlug as string) : (ambient[0]?.slug ?? null)
 }

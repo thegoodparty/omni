@@ -98,6 +98,9 @@ interface OutreachFlowShellProps {
   dirty: boolean
   // Skip the sheet's slide-up on open — see `OutreachSheet`.
   instant?: boolean
+  // See `OutreachSheet`: lets a surface the flow opened over itself take
+  // Escape before the flow does.
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
   children: ReactNode
 }
 
@@ -126,6 +129,7 @@ export const OutreachFlowShell = ({
   settled = false,
   dirty,
   instant = false,
+  onEscapeKeyDown,
   children,
 }: OutreachFlowShellProps) => {
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -240,6 +244,7 @@ export const OutreachFlowShell = ({
         open={open}
         instant={instant}
         onOpenChange={requestClose}
+        onEscapeKeyDown={onEscapeKeyDown}
         bodyRef={bodyRef}
         headerless={totalSteps === 0}
         hideClose

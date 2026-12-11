@@ -15,11 +15,9 @@ import {
 } from './users.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
-import { CrmUsersService } from './crmUsers.service'
 import { UserAvatarService } from './userAvatar.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { UserRole } from '../../generated/prisma'
 import { subDays, subHours } from 'date-fns'
 
 const service = useTestService()
@@ -234,93 +232,6 @@ describe('UsersService', () => {
           },
         }),
       ).rejects.toThrow(/unique/i)
-    })
-  })
-
-  describe('createUser', () => {
-    const stubCrm = () => {
-      const crm = service.app.get(CrmUsersService)
-      vi.spyOn(crm, 'submitCrmForm').mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-    }
-
-    afterEach(() => {
-      vi.restoreAllMocks()
-    })
-
-    it('rejects a lowercase email when a MixedCase row exists', async () => {
-      stubCrm()
-      await service.prisma.user.create({
-        data: {
-          email: 'MixedCase.Dup@Example.com',
-          firstName: 'Mixed',
-          lastName: 'Case',
-          name: 'Mixed Case',
-        },
-      })
-
-      await expect(
-        usersService.createUser({
-          email: 'mixedcase.dup@example.com',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('rejects a MixedCase email when a lowercase row exists', async () => {
-      stubCrm()
-      await expect(
-        usersService.createUser({
-          email: 'Tests@GoodParty.Org',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('persists the email lowercased and trimmed', async () => {
-      stubCrm()
-      const user = await usersService.createUser({
-        email: ' Fresh.Signup@Example.com ',
-        firstName: 'Fresh',
-        lastName: 'Signup',
-      })
-
-      expect(user.email).toBe('fresh.signup@example.com')
-      const persisted = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(persisted?.email).toBe('fresh.signup@example.com')
-    })
-
-    it('capitalizes an all-lowercase name in the row and the CRM form', async () => {
-      const crm = service.app.get(CrmUsersService)
-      const submitCrmForm = vi
-        .spyOn(crm, 'submitCrmForm')
-        .mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-
-      const user = await usersService.createUser({
-        email: 'lowercase.signup@example.com',
-        firstName: 'stewart',
-        lastName: 'eastman',
-      })
-
-      expect(user).toMatchObject({
-        firstName: 'Stewart',
-        lastName: 'Eastman',
-        name: 'Stewart Eastman',
-      })
-      expect(submitCrmForm).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.arrayContaining([
-          { name: 'firstName', value: 'Stewart', objectTypeId: '0-1' },
-          { name: 'lastName', value: 'Eastman', objectTypeId: '0-1' },
-        ]),
-        expect.anything(),
-        expect.anything(),
-      )
     })
   })
 
@@ -1055,86 +966,6 @@ describe('UsersService', () => {
         where: { id: user.id },
       })
       expect(refetched?.clerkId).toBeNull()
-    })
-
-    it('refuses a legacy staff/admin local user with no Clerk identity and no campaign', async () => {
-      // The account-takeover path: an admin-console-created staff row has
-      // clerkId: null and owns NO campaign, so the campaign gate alone misses
-      // it. The role gate refuses it — and runs before provisioning, so no Clerk
-      // identity is minted or bound to the privileged row and no token issues.
-      const suffix = uniqueSuffix()
-      const email = `eo-admin-${suffix}@example.com`
-      const user = await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Staff',
-          lastName: 'Admin',
-          name: 'Staff Admin',
-          clerkId: null,
-          roles: [UserRole.admin],
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [],
-        totalCount: 0,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      const createUser = vi
-        .spyOn(clerkClient.users, 'createUser')
-        .mockResolvedValue({ id: `clerk_admin_${suffix}` } as never)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Staff',
-          lastName: 'Admin',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(createUser).not.toHaveBeenCalled()
-      expect(signIn).not.toHaveBeenCalled()
-      // No foreign Clerk identity was bound onto the privileged row.
-      const refetched = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(refetched?.clerkId).toBeNull()
-    })
-
-    it('refuses a role-bearing account that already has a Clerk identity', async () => {
-      // A privileged account is refused even when the email already maps to a
-      // (bare passwordless) Clerk identity — the role gate, not the passwordless
-      // gate, is what blocks it, and no sign-in token is minted.
-      const suffix = uniqueSuffix()
-      const email = `eo-clerk-admin-${suffix}@example.com`
-      const clerkId = `clerk_admin_existing_${suffix}`
-      await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Clerk',
-          lastName: 'Admin',
-          name: 'Clerk Admin',
-          clerkId,
-          roles: [UserRole.admin],
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [{ id: clerkId } as never],
-        totalCount: 1,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      // Mocked so the read-enrichment wrapper (findUserByEmail enriches a row
-      // that has a clerkId) doesn't reach the real Clerk API.
-      vi.spyOn(clerkClient.users, 'getUser').mockResolvedValue({
-        passwordEnabled: false,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUser>>)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Clerk',
-          lastName: 'Admin',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(signIn).not.toHaveBeenCalled()
     })
   })
 

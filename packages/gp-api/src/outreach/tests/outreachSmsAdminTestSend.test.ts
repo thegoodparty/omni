@@ -17,9 +17,20 @@ import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.serv
 import { PeerlyPhoneListService } from '@/vendors/peerly/services/peerlyPhoneList.service'
 import { PeerlyTestListService } from '@/vendors/peerly/services/peerlyTestList.service'
 import { PhoneListState } from '@/vendors/peerly/peerly.types'
-import { OutreachStatus, OutreachType, UserRole } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { OutreachStatus, OutreachType } from '../../generated/prisma'
 
 const service = useTestService()
+// Clears the machine bearer for one call so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const SEND_DATE = addDays(new Date(), 7)
 const SEND_LOCAL_DATE = format(SEND_DATE, 'yyyy-MM-dd')
@@ -47,11 +58,12 @@ beforeEach(async () => {
   const testLists = service.app.get(PeerlyTestListService)
   vi.spyOn(testLists, 'resolveTestListId').mockImplementation(resolveTestListId)
 
-  // AdminOrM2MGuard reads the session user's CURRENT roles.
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The route is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
 
   campaignId = 996
   orgSlug = `campaign-${campaignId}`
@@ -308,12 +320,9 @@ describe('POST /v1/outreach/admin/sms/:id/test', () => {
     expect(sendTestMessage).not.toHaveBeenCalled()
   })
 
-  it('is admin-gated', async () => {
+  it('refuses a session user', async () => {
+    asRealSession()
     const row = await seedOutreach()
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
-    })
 
     const res = await service.client.post(
       `/v1/outreach/admin/sms/${row.id}/test`,

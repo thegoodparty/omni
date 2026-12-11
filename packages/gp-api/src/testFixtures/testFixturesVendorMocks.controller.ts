@@ -48,7 +48,7 @@ import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services
 import { TestFixturesService } from './services/testFixtures.service'
 
 // Vendor-mock fixture endpoints callable by a normal signed-in E2E test user.
-// Separated from TestFixturesController (class-level AdminOrM2MGuard) so that
+// Separated from TestFixturesController (class-level M2MOnly) so that
 // Playwright specs can arm mock flags using the test user's own session token
 // without needing admin credentials.
 @Controller('test-fixtures/vendor-mocks')
