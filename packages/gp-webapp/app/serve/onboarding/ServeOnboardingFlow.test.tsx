@@ -619,6 +619,42 @@ describe('ServeOnboardingFlow with serve-citizen-panels on', () => {
     })
   })
 
+  it('shows a sourced community issue sources outside its own selection control', async () => {
+    resumedAt('priorities')
+    const sourced = {
+      key: 'issue-1',
+      kind: 'community' as const,
+      title: 'Housing costs',
+      description: 'Rents are rising fast.',
+      selected: false,
+      citations: [
+        { url: 'https://example.com/rents', label: 'Rents rising' },
+      ],
+    }
+    api.mock('GET /v1/priorities/onboarding', {
+      status: 200,
+      data: { searchPending: false, options: [sourced] },
+    })
+    const user = userEvent.setup({ skipHover: true })
+    renderFlow()
+
+    await screen.findByText(PRIORITIES_TITLE)
+    const sources = await screen.findByRole('button', {
+      name: 'Sources for Housing costs',
+    })
+    // The choice stays one label around its checkbox: the source mark is not
+    // inside a selection control that would swallow its click.
+    const choice = screen.getByRole('checkbox', { name: /Housing costs/ })
+    expect(choice.closest('label')).not.toContainElement(sources)
+
+    await user.click(sources)
+    expect(
+      screen.getByRole('link', { name: /Rents rising/ }),
+    ).toHaveAttribute('href', 'https://example.com/rents')
+    // Opening the sources never picks the issue.
+    expect(choice).not.toBeChecked()
+  })
+
   it('starts community issues on landing for an official resumed past the office step', async () => {
     resumedAt('story-represent')
     let communityStarts = 0

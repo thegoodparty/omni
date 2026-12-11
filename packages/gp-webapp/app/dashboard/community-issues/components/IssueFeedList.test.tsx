@@ -245,4 +245,41 @@ describe('IssueFeedList', () => {
       screen.queryByRole('button', { name: /Dismiss/ }),
     ).not.toBeInTheDocument()
   })
+
+  it('shows a sourced issue sources beside it, outside the link to the issue', async () => {
+    const user = userEvent.setup()
+    const sourced = {
+      ...makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 }),
+      citations: [{ url: 'https://example.com/rents', label: 'Rents rising' }],
+    }
+    const topCommunity = {
+      issues: [sourced],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(<IssueFeedList topCommunity={topCommunity} trending={emptyFeed} />)
+
+    const sources = screen.getByRole('button', {
+      name: 'Sources for First Issue',
+    })
+    expect(
+      screen.getByRole('link', { name: /First Issue/ }),
+    ).not.toContainElement(sources)
+
+    await user.hover(sources)
+    expect(
+      screen.getByRole('link', { name: /Rents rising/ }),
+    ).toHaveAttribute('href', 'https://example.com/rents')
+  })
+
+  it('shows no source mark on an issue the search did not cite', () => {
+    const topCommunity = {
+      issues: [makeCard({ id: 'tc-1', title: 'First Issue', rank: 1 })],
+      refresh: { status: 'completed' as const, lastCompletedAt: null },
+    }
+    render(<IssueFeedList topCommunity={topCommunity} trending={emptyFeed} />)
+
+    expect(
+      screen.queryByRole('button', { name: /^Sources for/ }),
+    ).not.toBeInTheDocument()
+  })
 })

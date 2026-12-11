@@ -175,9 +175,12 @@ order:
   verdict claims nothing ("Good choice. We'll help you work toward it.").
   A rating that lands later folds into the cards; a value on screen never
   changes, the cards on screen stay the same cards, and the verdict someone
-  is reading is not rewritten. The save sends `ratedKeys`, the cards that
-  had facts on screen, and First Focus Completed sends null for an unrated
-  pick's two values. A card shows both facts or neither.
+  The verdict is not rewritten. The save sends `ratedKeys` for the cards
+  that had facts on screen. First Focus Completed still sends null for an
+  unrated pick. Web Answer-backed ratings and the small linked source popup
+  are shown in the selected card's verdict, never in the option list.
+  Saved picks keep their original citations. The option list still displays
+  ratings from older runs that do not have Web Answer citations.
 - **Residents**: opens on a tease, "One last thing" and three dots, held
   for about three seconds before the step's first part: the map, or the ask
   where the district has no comments. The tease plays when they arrive from

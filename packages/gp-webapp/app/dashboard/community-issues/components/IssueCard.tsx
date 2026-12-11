@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Badge, Button } from '@styleguide'
 import { ChevronRightIcon } from '@styleguide/components/ui/icons'
+import { SourceInfo, citationsOf } from '@shared/citations'
 import type { CommunityIssueCard } from 'gpApi/api-endpoints'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -102,8 +103,8 @@ const IssueCard = ({
         <p className="text-sm text-muted-foreground">{issue.summary}</p>
       </Link>
       <div className="flex items-center justify-between gap-3 px-4 pb-4">
-        {dismissible && !issue.prioritized ? (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          {dismissible && !issue.prioritized ? (
             <Button
               size="small"
               variant="ghost"
@@ -113,11 +114,13 @@ const IssueCard = ({
             >
               Dismiss
             </Button>
-            {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          </div>
-        ) : (
-          <span />
-        )}
+          ) : null}
+          <SourceInfo
+            citations={citationsOf(issue)}
+            label={`Sources for ${issue.title}`}
+          />
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        </div>
         <Link
           href={issueHref(issue.id)}
           className="flex items-center gap-1 text-sm font-semibold text-info-600"

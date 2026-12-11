@@ -1,6 +1,7 @@
 'use client'
 
 import { Separator, Skeleton, SourceCitation } from '@styleguide'
+import { SourceInfo } from '@shared/citations'
 import { VoterDemographicsStep } from 'app/onboarding/components/VoterDemographicsStep'
 import PlanSectionNav, { type PlanSectionRef } from './PlanSectionNav'
 import type { PlanData } from './planContent'
@@ -890,8 +891,12 @@ const PlanSections = ({
               <PlanTable
                 columns={['Outlet', 'Type', 'Pitch Angle', 'Contact Info']}
                 rows={plan.pressOutlets.map((o) => [
-                  <span key="o" className="text-foreground">
+                  <span key="o" className="flex items-center gap-1.5 text-foreground">
                     {o.outlet}
+                    <SourceInfo
+                      citations={o.citations}
+                      label={`Sources for ${o.outlet}`}
+                    />
                   </span>,
                   <span key="t" className="text-muted-foreground">
                     {o.type}

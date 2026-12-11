@@ -1213,12 +1213,18 @@ export const CampaignPlanPdfDocument = ({
             { key: 'type', header: 'Type', flex: 1.4 },
             { key: 'angle', header: 'Pitch Angle', flex: 1.8 },
             { key: 'contact', header: 'Contact', flex: 1.5 },
+            ...(plan.pressOutlets.some((o) => o.citations.length > 0)
+              ? [{ key: 'sources', header: 'Sources', flex: 1 }]
+              : []),
           ]}
           rows={plan.pressOutlets.map((o) => ({
             outlet: o.outlet,
             type: o.type,
             angle: o.angle,
             contact: o.contact,
+            sources: o.citations
+              .map((citation) => `[${citation.label}](${citation.url})`)
+              .join(' '),
           }))}
         />
       </SectionPage>

@@ -5,6 +5,7 @@ import {
 } from '@goodparty_org/contracts'
 import { dateUsHelper } from 'helpers/dateHelper'
 import type { StrategicLandscapeData } from 'gpApi/api-endpoints'
+import type { CitationLink } from '@shared/citations'
 import type { RaceCandidate, RaceMilestones } from 'helpers/types'
 import {
   computeBudget,
@@ -148,6 +149,8 @@ export interface ApiPressOutlet {
   email?: string | null
   phone?: string | null
   address?: string | null
+  // The pages the outlet's details were read from, where the search said.
+  citations?: CitationLink[] | null
 }
 
 export interface KeyTarget {
@@ -194,6 +197,7 @@ export interface PressOutlet {
   type: string
   angle: string
   contact: string
+  citations: CitationLink[]
 }
 
 export interface ContactSend {
@@ -678,6 +682,7 @@ const buildPressOutlets = (
     // the candidate can tailor in Campaign Manager.
     angle: o.description,
     contact: formatOutletContact(o),
+    citations: o.citations ?? [],
   }))
 }
 
