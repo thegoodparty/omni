@@ -1,7 +1,4 @@
-import {
-  AgentRunStatus,
-  type PrismaClient,
-} from '../../generated/prisma'
+import { AgentRunStatus, type PrismaClient } from '../../generated/prisma'
 
 // Native compliance runs and the private staff archive name the same filing
 // work. The staff vocabulary is upper case; `AgentRun` stores it lower case, so

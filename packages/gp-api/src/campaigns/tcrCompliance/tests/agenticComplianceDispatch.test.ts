@@ -497,7 +497,6 @@ describe('compliance_setup ownership gate', () => {
       },
     })
 
-
   const seedHistoricalRun = async (
     organizationSlug: string,
     campaignId: number,
