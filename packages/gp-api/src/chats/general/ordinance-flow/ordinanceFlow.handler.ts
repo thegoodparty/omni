@@ -236,7 +236,7 @@ export class OrdinanceFlowHandler implements ChatScopeHandler<OrdinanceFlowConte
       save_note: buildSaveNoteTool(deps),
       // On every step: current-law uses it for primary research, and any step
       // can fetch a source the user pastes to correct that step's finding.
-      fetch_url: buildFetchUrlTool(deps, currentLawSearch),
+      fetch_url: buildFetchUrlTool(deps),
     }
 
     if (process.env.BRAVE_API_KEY) {
