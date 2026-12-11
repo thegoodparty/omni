@@ -19,6 +19,20 @@ const UNRESOLVABLE_MISTYPED_TLD =
 // The providers worth testing a mistyped TLD against. A name that is not one
 // of these has its own domain, and a bare typo there is a judgment call rather
 // than a typo shape.
+// Every delegated gTLD that begins with `com`, from IANA's root zone. A run-on
+// rule keyed on a `com...` prefix would otherwise flag a real `live.community`
+// or `example.company` mailbox, which is the lock-out direction. Seven names is
+// cheap to keep exact, and the root zone changes rarely.
+const REAL_COM_PREFIX_TLD = new Set([
+  'com',
+  'commbank',
+  'community',
+  'company',
+  'compare',
+  'computer',
+  'comsec',
+])
+
 const MAJOR_EMAIL_PROVIDER =
   /^(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)$/i
 
@@ -69,12 +83,13 @@ export const isUnresolvableDomain = (email: string): boolean => {
   // `gmail.comrainylois` are a real TLD with a broken domain. This is the
   // dominant typo in the cohort and a single label, which is why it needs its
   // own branch rather than the multi-label one above. Scoped to a known
-  // provider and a `com...` tail so a legitimate domain with a long TLD
-  // (`example.museum`) is never touched.
+  // provider under a `com...` tail that is not itself a delegated TLD, so
+  // `example.museum` and `live.community` are never touched.
   return (
     MAJOR_EMAIL_PROVIDER.test(provider) &&
     tld.length > 3 &&
-    tld.startsWith('com')
+    tld.startsWith('com') &&
+    !REAL_COM_PREFIX_TLD.has(tld)
   )
 }
 

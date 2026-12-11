@@ -295,6 +295,27 @@ describe('the userClerkIdBackfill job', () => {
     expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
   })
 
+  // Seven delegated gTLDs begin with `com`. A `com...` run-on rule that did not
+  // exclude them would lock the mailbox of anyone on one.
+  it.each(['live.community', 'example.company', 'example.computer'])(
+    'treats the real gTLD in %s as reachable',
+    async (domain) => {
+      const user = await makeUser(`someone@${domain}`)
+
+      await dispatch({
+        mode: 'mint',
+        cohort: 'all',
+        limit: 10,
+        lock: true,
+        maxUserId: 1_000_000,
+        allowUnlockedUserIds: [user.id],
+      })
+      await service.jobs.settle()
+
+      expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
+    },
+  )
+
   // The typo wins over the suffix exemption: three letters, not a ccTLD shape.
   it('still flags a typo TLD wrapped in a ccTLD-like suffix', async () => {
     await makeUser('typo@gmail.com.con')
@@ -752,6 +773,42 @@ describe('the userClerkIdBackfill job', () => {
     // Both rows are inside the window count previewed, so both are processed.
     expect(await clerkIdOf('staged@gmail.com')).not.toBeNull()
     expect(await clerkIdOf('left.alone@gmail.com')).not.toBeNull()
+  })
+
+  // A truncated count: more rows than the limit, so the window closes partway
+  // through. Its maxUserId and acknowledgements must still drive a mint that
+  // processes exactly that prefix and nothing after it.
+  it('mints only the truncated prefix a limited count reported', async () => {
+    await makeUser('prefix.one@gmail.com')
+    const last = await makeUser('prefix.two@gmail.com')
+    const beyond = await makeUser('prefix.three@gmail.com')
+
+    const info = vi.spyOn(
+      service.app.get(UserClerkIdBackfillService).logger,
+      'info',
+    )
+    await dispatch({ mode: 'count', cohort: 'all', limit: 2, lock: true })
+    await service.jobs.settle()
+
+    const reported = countPayload(info) as {
+      maxUserId: number
+      wouldStayUnlocked: { id: number }[]
+    }
+    expect(reported.maxUserId).toBeLessThan(beyond.id)
+    expect(reported.maxUserId).toBeGreaterThanOrEqual(last.id)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 2,
+      lock: true,
+      maxUserId: reported.maxUserId,
+      allowUnlockedUserIds: reported.wouldStayUnlocked.map((r) => r.id),
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('prefix.two@gmail.com')).not.toBeNull()
+    expect(await clerkIdOf('prefix.three@gmail.com')).toBeNull()
   })
 
   // A window narrower than its contents is refused, not silently truncated:
