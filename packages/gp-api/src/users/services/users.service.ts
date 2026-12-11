@@ -1040,23 +1040,11 @@ export class UsersService extends createPrismaBase(MODELS.User) {
    * Clerk's `ticket` sign-in strategy.
    */
   // A magic-link sign-in may only be minted for a fresh EO lead (or a stranded
-  // partial-create), never a real account. Any assigned role, campaign ownership
-  // or an onboarded elected office marks a real account and is refused. A new
-  // lead and a stranded partial-create have none of those, so this never blocks
-  // legitimate provisioning (incl. admin retries).
+  // partial-create), never a real account: campaign ownership or an onboarded
+  // elected office marks one and is refused. A new lead and a stranded
+  // partial-create have neither, so this never blocks legitimate provisioning
+  // (incl. admin retries).
   private async assertReusableForMagicLink(user: User): Promise<void> {
-    // Roles still populate legacy staff/admin/sales rows until the column is
-    // dropped. Such a row with no campaign would otherwise pass this guard, get
-    // a fresh passwordless Clerk identity bound to it by
-    // findOrProvisionByClerk, and hand back a working sign-in link.
-    //
-    // This is the only live read of `roles`, and it cannot outlive the column.
-    // Whatever replaces it has to identify a real account the same way: staff
-    // rows own no campaign, so the checks below do not catch them.
-    if (user.roles.length > 0) {
-      throw new ConflictException(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-    }
-
     const campaignCount = await this.client.campaign.count({
       where: { userId: user.id },
     })

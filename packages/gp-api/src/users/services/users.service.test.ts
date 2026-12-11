@@ -8,7 +8,6 @@ import {
   ConflictException,
 } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { UserRole } from '../../generated/prisma'
 import {
   EXISTING_ACCOUNT_MAGIC_LINK_ERROR,
   UsersService,
@@ -1047,48 +1046,6 @@ describe('UsersService', () => {
           email,
           firstName: 'Legacy',
           lastName: 'Candidate',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(createUser).not.toHaveBeenCalled()
-      expect(signIn).not.toHaveBeenCalled()
-      const refetched = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(refetched?.clerkId).toBeNull()
-    })
-
-    it('refuses a legacy staff row that carries a role', async () => {
-      // `roles` stays populated on legacy staff/admin/sales rows until the
-      // column is dropped. Such a row owns no campaign and may have no Clerk
-      // identity, so without the roles check it would pass the gate, get a
-      // fresh passwordless Clerk user bound to it, and hand back a working
-      // sign-in link for a real account.
-      const suffix = uniqueSuffix()
-      const email = `eo-legacy-staff-${suffix}@example.com`
-      const user = await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Legacy',
-          lastName: 'Staff',
-          name: 'Legacy Staff',
-          clerkId: null,
-          roles: [UserRole.admin],
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [],
-        totalCount: 0,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      const createUser = vi
-        .spyOn(clerkClient.users, 'createUser')
-        .mockResolvedValue({ id: `clerk_legacy_staff_${suffix}` } as never)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Legacy',
-          lastName: 'Staff',
         }),
       ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
       expect(createUser).not.toHaveBeenCalled()

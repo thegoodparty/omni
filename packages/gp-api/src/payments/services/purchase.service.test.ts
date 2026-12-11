@@ -93,7 +93,6 @@ describe('PurchaseService', () => {
     hasPassword: false,
     metaData: null,
     passwordResetToken: null,
-    roles: [],
     clerkId: null,
     personId: null,
     peerlyAgentId: null,

@@ -42,6 +42,7 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/suite.ts`                    | Suite definition types and validation                                                    |
 | `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight                           |
 | `src/runAgent.ts`                 | Agent run and polling routes                                                             |
+| `src/previewContext.ts`           | Signs an expected-result suite's `run` in to the preview (`JUDGE_CANDIDATE_URL`)         |
 | `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE                           |
 | `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                                                  |
 | `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
@@ -258,6 +259,18 @@ every `.worktrees/*` tsconfig there and fails to resolve them.
 the org through the API before anything else. `CLERK_SECRET_KEY` is the dev Clerk
 instance secret; Clerk's Backend API budget is 100 requests per 10 seconds per
 instance, shared with the e2e suite and gp-api's own lookups, so use Vitest's worker and concurrency limits when sharing that budget.
+
+An expected-result suite's `run` gets only `{ annotate }`. To reach the PR
+preview it calls `createPreviewContext({ mode, annotate, profile })`, which
+wraps `createArmContext` on `JUDGE_CANDIDATE_URL` and returns a signed-in
+`EvalContext` for `chatTurns` or `ctx.runAgent`. Call it inside `run`, so each
+attempt gets its own user. It throws, naming the variable and never its value,
+when `JUDGE_CANDIDATE_URL` or `CLERK_SECRET_KEY` is missing.
+
+Neither runner deletes its test users. A preview's own `sweepTestUsers` never
+runs, because the sweep is gated to the dev and prod deploys. Dev's hourly sweep
+deletes them from the shared dev Clerk instance after 3 hours, and the preview's
+database rows go when its database is dropped at PR close.
 
 ## Chat agents
 
