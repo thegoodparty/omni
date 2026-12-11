@@ -1,22 +1,11 @@
-import { UserRole } from '@/shared/gpApi'
-
 export { FORM_MODE, INPUT_TYPE } from '@/shared/constants/form'
 export type { FormMode, InputType } from '@/shared/constants/form'
-
-export const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
-  [UserRole.admin]: 'Admin',
-  [UserRole.sales]: 'Sales',
-  [UserRole.candidate]: 'Candidate',
-  [UserRole.campaignManager]: 'Campaign Manager',
-  [UserRole.demo]: 'Demo',
-}
 
 /**
  * Form section titles
  */
 export const USER_FORM_SECTIONS = {
   BASIC_INFO: 'Basic Information',
-  ROLES: 'Roles',
   USER_SETTINGS: 'User Settings',
 } as const
 

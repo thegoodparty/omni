@@ -48,10 +48,10 @@ attached. Read `@UseOrganization()`'s JSDoc before changing the chain order —
 **Role vocabulary is locked.** UI labels for the enum keys are `owner` →
 "Owner", `campaignAdmin` → "Campaign Manager", `volunteer` → "Volunteer"
 (the webapp's `app/dashboard/team/team.util.ts` `ROLE_LABELS` is the one
-source). Never "Admin" (reserved for the internal super-admin
-`UserRole.admin` — the collision confuses support conversations) and never
-"Candidate" (the account creator isn't always the candidate); the
-deprecated `UserRole.campaignManager` is never reused for any of this.
+source). Never "Admin" (reserved for GoodParty staff, whose access is a
+machine token rather than a role on this enum — the collision confuses support
+conversations) and never "Candidate" (the account creator isn't always the
+candidate).
 User-facing strings gp-api itself emits (the member-added email) follow the
 same labels.
 
@@ -368,7 +368,7 @@ that org reads from (`src/campaigns/AGENTS.md` has the metric-by-metric
 breakdown). It is therefore staff-set, never caller-supplied, and no write
 path takes the id off a user session's request body:
 
-- `PATCH /v1/organizations/admin/:slug` (`AdminOrM2MGuard`) takes a raw id via
+- `PATCH /v1/organizations/admin/:slug` (`M2MOnly`) takes a raw id via
   `AdminPatchOrganizationDto`.
 - `PUT /v1/elected-office/:id/district` (`M2MOnly`) takes a state + L2 district
   name and resolves the id server-side via `resolveOverrideDistrictId`.

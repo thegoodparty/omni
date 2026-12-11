@@ -6,8 +6,11 @@ import {
   OutreachEmailRecipientStatus,
   OutreachHoldState,
   OutreachStatus,
-  UserRole,
 } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { SesService } from '../services/ses.service'
 import {
   createEmailOrgs,
@@ -217,10 +220,11 @@ describe('GET /v1/outreach/email/:id cardDeclined', () => {
 
 describe('GET /v1/admin/outreach/email/paused delivery counts', () => {
   beforeEach(async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The route is M2M-only, so this suite calls as a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     vi.spyOn(service.app.get(SesService), 'getSendMetrics').mockResolvedValue({
       send: 0,
       bounce: 0,
@@ -245,7 +249,9 @@ describe('GET /v1/admin/outreach/email/paused delivery counts', () => {
     const quiet = await sendTo(orgs.officeSlug, null, 3)
     await pause(quiet.outreachEmailId)
 
-    const result = await service.client.get('/v1/admin/outreach/email/paused')
+    const result = await service.client.get('/v1/admin/outreach/email/paused', {
+      headers: { Authorization: 'Bearer mt_test' },
+    })
 
     expect(result.status).toBe(200)
     const byId = new Map<number, unknown>(

@@ -77,9 +77,6 @@ export {
   type CommitteeType,
   COMMITTEE_TYPE_VALUES,
   CommitteeTypeSchema,
-  type UserRole,
-  USER_ROLE_VALUES,
-  UserRoleSchema,
   type WebsiteStatus,
   WEBSITE_STATUS_VALUES,
   WebsiteStatusSchema,
@@ -382,7 +379,6 @@ export { EmailSchema } from './shared/Email.schema'
 export { PhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export { PasswordSchema } from './shared/Password.schema'
-export { RolesSchema } from './shared/Roles.schema'
 export {
   PaginationSchema,
   PaginationOptionsSchema,

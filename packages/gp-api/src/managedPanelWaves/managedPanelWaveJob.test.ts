@@ -9,6 +9,10 @@ import {
   vi,
 } from 'vitest'
 import { CIVIC_PANEL_JOIN_LINE } from '@goodparty_org/contracts'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import type { PersonOutput } from '@/contacts/schemas/person.schema'
 import { FeaturesService } from '@/features/services/features.service'
@@ -21,7 +25,6 @@ import {
   OutreachStatus,
   OutreachType,
   Prisma,
-  UserRole,
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import {
@@ -1409,10 +1412,11 @@ describe('a managed wave results upload', () => {
   let track: Mock<AnalyticsService['track']>
 
   beforeEach(async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The results upload route is M2M-only, so this block calls as a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     track = vi
       .fn<AnalyticsService['track']>()
       .mockResolvedValue(undefined as never)
@@ -1451,12 +1455,16 @@ describe('a managed wave results upload', () => {
   }
 
   const upload = (outreachId: number, dryRun: boolean) =>
-    service.client.post(`${BASE}/${outreachId}`, {
-      fileName: 'results.csv',
-      csv: REPLIES_CSV,
-      dryRun,
-      sourceLabel: 'gp-admin upload by staffer@goodparty.org',
-    })
+    service.client.post(
+      `${BASE}/${outreachId}`,
+      {
+        fileName: 'results.csv',
+        csv: REPLIES_CSV,
+        dryRun,
+        sourceLabel: 'gp-admin upload by staffer@goodparty.org',
+      },
+      { headers: { Authorization: 'Bearer mt_test' } },
+    )
 
   const handoff = (outreachId: number) =>
     service.prisma.outreachTextHandoff.create({
@@ -1526,15 +1534,19 @@ describe('a managed wave results upload', () => {
   it('marks a manual wave uploaded from a file with no replies', async () => {
     const { id, outreachId } = await sentWave()
     const quiet = (dryRun: boolean) =>
-      service.client.post(`${BASE}/${outreachId}`, {
-        fileName: 'results.csv',
-        csv: [
-          'Contact Phone Number,Message Text,Sent At,Send Direction',
-          `${PERSON.phone},Hi there,2026-10-23T18:00:00.000Z,OUTBOUND`,
-        ].join('\n'),
-        dryRun,
-        sourceLabel: 'gp-admin upload by staffer@goodparty.org',
-      })
+      service.client.post(
+        `${BASE}/${outreachId}`,
+        {
+          fileName: 'results.csv',
+          csv: [
+            'Contact Phone Number,Message Text,Sent At,Send Direction',
+            `${PERSON.phone},Hi there,2026-10-23T18:00:00.000Z,OUTBOUND`,
+          ].join('\n'),
+          dryRun,
+          sourceLabel: 'gp-admin upload by staffer@goodparty.org',
+        },
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
 
     expect((await quiet(true)).status).toBe(201)
     expect((await waveAt(id, 1)).repliesUploadedAt).toBeNull()
@@ -1586,12 +1598,16 @@ describe('a managed wave results upload', () => {
     }
 
     const uploadAgent = (outreachId: number, dryRun: boolean) =>
-      service.client.post(`${BASE}/${outreachId}`, {
-        fileName: 'results.csv',
-        csv: AGENT_CSV,
-        dryRun,
-        sourceLabel: 'gp-admin upload by staffer@goodparty.org',
-      })
+      service.client.post(
+        `${BASE}/${outreachId}`,
+        {
+          fileName: 'results.csv',
+          csv: AGENT_CSV,
+          dryRun,
+          sourceLabel: 'gp-admin upload by staffer@goodparty.org',
+        },
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
 
     const waveSent = () =>
       track.mock.calls.filter(

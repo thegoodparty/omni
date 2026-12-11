@@ -1,15 +1,13 @@
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common'
-import { Prisma, UserRole } from '../generated/prisma'
+import { Prisma } from '../generated/prisma'
 import Stripe from 'stripe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IS_PUBLIC_KEY } from '../authentication/decorators/PublicAccess.decorator'
-import { ROLES_KEY } from '../authentication/decorators/Roles.decorator'
 import { EXCLUDED_STATUS_CODES } from '../../deploy/components/alerting/route-alerts'
 import { StripeService } from '../vendors/stripe/services/stripe.service'
 import { PaymentsController } from './payments.controller'
 import { PaymentEventsService } from './services/paymentEventsService'
-import { PaymentsService } from './services/payments.service'
 
 type WebhookReq = Parameters<PaymentsController['handleStripeEvent']>[0]
 
@@ -20,17 +18,14 @@ describe('PaymentsController', () => {
   let controller: PaymentsController
   let stripeService: { parseWebhookEvent: ReturnType<typeof vi.fn> }
   let stripeEvents: { handleEvent: ReturnType<typeof vi.fn> }
-  let paymentsService: { fixMissingCustomerIds: ReturnType<typeof vi.fn> }
 
   beforeEach(() => {
     stripeService = { parseWebhookEvent: vi.fn() }
     stripeEvents = { handleEvent: vi.fn() }
-    paymentsService = { fixMissingCustomerIds: vi.fn() }
 
     controller = new PaymentsController(
       stripeService as unknown as StripeService,
       stripeEvents as unknown as PaymentEventsService,
-      paymentsService as unknown as PaymentsService,
       createMockLogger(),
     )
   })
@@ -42,14 +37,6 @@ describe('PaymentsController', () => {
         PaymentsController.prototype.handleStripeEvent,
       )
       expect(isPublic).toBe(true)
-    })
-
-    it('restricts fixMissingCustomerIds to admin via @Roles', () => {
-      const roles = Reflect.getMetadata(
-        ROLES_KEY,
-        PaymentsController.prototype.fixMissingCustomerIds,
-      )
-      expect(roles).toEqual([UserRole.admin])
     })
   })
 
@@ -151,22 +138,6 @@ describe('PaymentsController', () => {
       const status =
         thrown instanceof HttpException ? thrown.getStatus() : undefined
       expect(EXCLUDED_STATUS_CODES).not.toContain(status)
-    })
-  })
-
-  describe('fixMissingCustomerIds', () => {
-    it('delegates to PaymentsService.fixMissingCustomerIds', async () => {
-      const result = {
-        message: 'Processed 0 users',
-        success: 0,
-        failed: 0,
-        skipped: 0,
-        details: { success: [], failed: [], skipped: [] },
-      }
-      paymentsService.fixMissingCustomerIds.mockResolvedValue(result)
-
-      await expect(controller.fixMissingCustomerIds()).resolves.toBe(result)
-      expect(paymentsService.fixMissingCustomerIds).toHaveBeenCalledOnce()
     })
   })
 })

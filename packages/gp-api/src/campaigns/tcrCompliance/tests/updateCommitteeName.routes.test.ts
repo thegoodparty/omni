@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { Campaign, OfficeLevel, UserRole } from '../../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { Campaign, OfficeLevel } from '../../../generated/prisma'
 
 const service = useTestService()
+
+const MACHINE_HEADERS = { Authorization: 'Bearer mt_test' }
 
 const OLD_NAME = 'The Committee to Elect Jane Doe'
 const NEW_NAME = 'Committee to Elect Jane Doe for Council'
@@ -29,11 +35,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/committee-name', 
     })
 
   beforeEach(async () => {
-    // AdminOrM2MGuard reads the session user's CURRENT roles.
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The route is M2M-only, so every test calls it as a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`
     const slug = `rename-${suffix}`
     await service.prisma.organization.create({
@@ -58,9 +64,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/committee-name', 
   it('updates both persisted copies of the committee name', async () => {
     await createComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(renameUrl(campaign.id), {
-      committeeName: NEW_NAME,
-    })
+    const res = await service.client.patch(
+      renameUrl(campaign.id),
+      { committeeName: NEW_NAME },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(200)
     expect(res.data.committeeName).toBe(NEW_NAME)
@@ -79,18 +87,22 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/committee-name', 
   it('trims the submitted name before persisting', async () => {
     await createComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(renameUrl(campaign.id), {
-      committeeName: `  ${NEW_NAME}  `,
-    })
+    const res = await service.client.patch(
+      renameUrl(campaign.id),
+      { committeeName: `  ${NEW_NAME}  ` },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(200)
     expect(res.data.committeeName).toBe(NEW_NAME)
   })
 
   it('returns 404 when the campaign has no compliance record', async () => {
-    const res = await service.client.patch(renameUrl(campaign.id), {
-      committeeName: NEW_NAME,
-    })
+    const res = await service.client.patch(
+      renameUrl(campaign.id),
+      { committeeName: NEW_NAME },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(404)
   })
@@ -98,9 +110,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/committee-name', 
   it('rejects a whitespace-only name without writing either copy', async () => {
     await createComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(renameUrl(campaign.id), {
-      committeeName: '   ',
-    })
+    const res = await service.client.patch(
+      renameUrl(campaign.id),
+      { committeeName: '   ' },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(400)
     const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
@@ -109,12 +123,8 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/committee-name', 
     expect(record.committeeName).toBe(OLD_NAME)
   })
 
-  it('is admin-gated', async () => {
+  it('refuses a session user', async () => {
     await createComplianceRecord(campaign.id, campaign.slug)
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
-    })
 
     const res = await service.client.patch(renameUrl(campaign.id), {
       committeeName: NEW_NAME,

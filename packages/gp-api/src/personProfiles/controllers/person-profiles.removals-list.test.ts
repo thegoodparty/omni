@@ -1,6 +1,9 @@
 import { useTestService } from '@/test-service'
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { UserRole } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { PersonLookupService } from '../services/person-lookup.service'
 
 const service = useTestService()
@@ -12,11 +15,18 @@ const REMOVALS = '/v1/person-profiles/removals'
 
 const OPERATOR = 'ops@goodparty.org'
 
-const promoteToAdmin = () =>
-  service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+// The removal routes are M2M-only now; this makes the client a machine.
+const promoteToAdmin = () => {
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
+}
+
+const dropMachineBearer = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const seedRemoval = (
   personId: string,
@@ -57,6 +67,7 @@ describe('GET /v1/person-profiles/removals', () => {
   // the test client, and a blanket restore logs every later request out.
   afterEach(() => {
     identitiesSpy?.mockRestore()
+    dropMachineBearer()
   })
 
   it('refuses a non-admin caller', async () => {

@@ -11,7 +11,6 @@ import { createZodDto } from 'nestjs-zod'
 export class UpdateUserInputSchema extends createZodDto(
   CreateUserInputSchema.omit({
     password: true,
-    roles: true,
     email: true,
   }).partial(),
 ) {}

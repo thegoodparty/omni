@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { Campaign, OfficeLevel, UserRole } from '../../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { Campaign, OfficeLevel } from '../../../generated/prisma'
 
 const service = useTestService()
+
+const MACHINE_HEADERS = { Authorization: 'Bearer mt_test' }
 
 const OLD_URL = 'https://sos.example.gov/filings/jane-doe'
 const NEW_URL = 'https://sos.example.gov/candidates/jane-doe/2026'
@@ -45,11 +51,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
     })
 
   beforeEach(async () => {
-    // AdminOrM2MGuard reads the session user's CURRENT roles.
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The route is M2M-only, so every test calls it as a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`
     const slug = `filing-url-${suffix}`
     await service.prisma.organization.create({
@@ -74,9 +80,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
   it('updates the URL and clears the hold and override columns', async () => {
     await createHeldComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(filingUrlRoute(campaign.id), {
-      filingUrl: NEW_URL,
-    })
+    const res = await service.client.patch(
+      filingUrlRoute(campaign.id),
+      { filingUrl: NEW_URL },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(200)
     expect(res.data.filingUrl).toBe(NEW_URL)
@@ -92,9 +100,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
   it('leaves the hold intact when the URL is unchanged', async () => {
     await createHeldComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(filingUrlRoute(campaign.id), {
-      filingUrl: OLD_URL,
-    })
+    const res = await service.client.patch(
+      filingUrlRoute(campaign.id),
+      { filingUrl: OLD_URL },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(200)
     expect(res.data.filingUrl).toBe(OLD_URL)
@@ -109,9 +119,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
       peerlyIdentityId: 'identity-123',
     })
 
-    const res = await service.client.patch(filingUrlRoute(campaign.id), {
-      filingUrl: NEW_URL,
-    })
+    const res = await service.client.patch(
+      filingUrlRoute(campaign.id),
+      { filingUrl: NEW_URL },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(409)
     expect((await fetchRecord()).filingUrl).toBe(OLD_URL)
@@ -125,9 +137,11 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
   ])('rejects %s without writing', async (_label, badUrl) => {
     await createHeldComplianceRecord(campaign.id, campaign.slug)
 
-    const res = await service.client.patch(filingUrlRoute(campaign.id), {
-      filingUrl: badUrl,
-    })
+    const res = await service.client.patch(
+      filingUrlRoute(campaign.id),
+      { filingUrl: badUrl },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(400)
     const record = await fetchRecord()
@@ -136,19 +150,17 @@ describe('PATCH /v1/campaigns/tcr-compliance/admin/:campaignId/filing-url', () =
   })
 
   it('returns 404 when the campaign has no compliance record', async () => {
-    const res = await service.client.patch(filingUrlRoute(campaign.id), {
-      filingUrl: NEW_URL,
-    })
+    const res = await service.client.patch(
+      filingUrlRoute(campaign.id),
+      { filingUrl: NEW_URL },
+      { headers: MACHINE_HEADERS },
+    )
 
     expect(res.status).toBe(404)
   })
 
-  it('is admin-gated', async () => {
+  it('refuses a session user', async () => {
     await createHeldComplianceRecord(campaign.id, campaign.slug)
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
-    })
 
     const res = await service.client.patch(filingUrlRoute(campaign.id), {
       filingUrl: NEW_URL,

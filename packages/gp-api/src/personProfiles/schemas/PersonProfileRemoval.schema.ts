@@ -51,7 +51,7 @@ export type PersonProfileRemovalResponse = z.infer<
 
 // Admin-only view of the takedown log. This is the one removal shape that
 // carries the ops note and the actor, so it is only ever returned from a route
-// behind AdminOrM2MGuard — the public /unlisted feed deliberately exposes
+// behind M2MOnly — the public /unlisted feed deliberately exposes
 // personId and nothing else.
 export const PersonProfileRemovalListSchema = z.array(
   z.object({

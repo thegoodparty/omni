@@ -1,7 +1,12 @@
 import { addBusinessDays, addDays, parseISO } from 'date-fns'
+import { HttpStatus } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FastifyAdapter } from '@nestjs/platform-fastify'
 import { vi } from 'vitest'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbackSynthesis.service'
 import { useTestService } from '@/test-service'
@@ -11,7 +16,6 @@ import {
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
-  UserRole,
 } from '../generated/prisma'
 
 // Driven through the real routes rather than by instantiating the controller:
@@ -20,6 +24,14 @@ import {
 // — task A8 wrote the page against these three paths before they existed.
 
 const service = useTestService()
+
+// Clears the machine bearer for one call, so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const ORG_SLUG = 'serve-org-results'
 const SCHEDULED_LOCAL_DATE = '2026-08-10'
@@ -105,12 +117,12 @@ const statusOf = async (outreachId: number) =>
   ).status
 
 beforeEach(async () => {
-  // The whole surface is AdminOrM2M-gated and the default test user is not an
-  // admin, so every test but the 403 one needs the promotion.
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The whole surface is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   await service.prisma.organization.create({
     data: { slug: ORG_SLUG, ownerId: service.user.id, positionId: 'pos-1' },
   })
@@ -163,12 +175,10 @@ describe('GET /v1/outreach/admin/results/queue', () => {
     ])
   })
 
-  it('is refused for a signed-in user who is not an admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
-    })
-    expect((await getQueue()).status).toBe(403)
+  it('is refused for a session user', async () => {
+    asRealSession()
+    const res = await service.client.get(`${BASE}/queue`)
+    expect(res.status).toBe(HttpStatus.FORBIDDEN)
   })
 })
 
@@ -333,12 +343,14 @@ describe('POST /v1/outreach/admin/results/:outreachId', () => {
     expect((await upload(RESULTS_CSV, true, 987654321)).status).toBe(404)
   })
 
-  it('is refused for a signed-in user who is not an admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
+  it('is refused for a session user', async () => {
+    asRealSession()
+    const res = await service.client.post(`${BASE}/sms/${outreach.id}`, {
+      fileName: 'results.csv',
+      csv: RESULTS_CSV,
+      dryRun: true,
     })
-    expect((await upload(RESULTS_CSV, true)).status).toBe(403)
+    expect(res.status).toBe(HttpStatus.FORBIDDEN)
     expect(await messageCount()).toBe(0)
   })
 })

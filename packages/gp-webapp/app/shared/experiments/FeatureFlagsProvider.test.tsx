@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
-import { User, UserRole } from 'helpers/types'
+import { User } from 'helpers/types'
 
 vi.mock('@shared/observability/reportClientError', () => ({
   reportClientError: vi.fn(),
@@ -36,7 +36,6 @@ const fullUser: User = {
   email: 'jane@example.com',
   phone: '555-1234',
   zip: '90210',
-  roles: [UserRole.candidate],
   hasPassword: true,
 }
 

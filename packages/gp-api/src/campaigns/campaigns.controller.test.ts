@@ -13,12 +13,14 @@ import {
   CampaignPlanLevel,
   Organization,
   User,
-  UserRole,
 } from '../generated/prisma'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CampaignsController } from './campaigns.controller'
-import { CreateCampaignSchema } from './schemas/updateCampaign.schema'
+import {
+  CreateCampaignSchema,
+  UpdateCampaignSchema,
+} from './schemas/updateCampaign.schema'
 import { CampaignPlanVersionsService } from './services/campaignPlanVersions.service'
 import { CampaignsService } from './services/campaigns.service'
 import { EligibilityService } from './services/eligibility.service'
@@ -75,6 +77,7 @@ const userDefaults = {
   zip: '12345',
   metaData: null,
   passwordResetToken: null,
+  roles: [],
   clerkId: null,
   personId: null,
   peerlyAgentId: null,
@@ -83,19 +86,6 @@ const userDefaults = {
 const mockUser: User = {
   ...userDefaults,
   id: 1,
-  roles: [UserRole.candidate],
-}
-
-const mockAdminUser: User = {
-  ...userDefaults,
-  id: 2,
-  roles: [UserRole.admin],
-}
-
-const mockSalesUser: User = {
-  ...userDefaults,
-  id: 3,
-  roles: [UserRole.sales],
 }
 
 const campaignDefaults = {
@@ -145,12 +135,6 @@ const mockCampaign: Campaign = {
 }
 
 const OVERRIDE_SLUG = 'other'
-
-const mockOtherCampaign: Campaign = {
-  ...mockCampaign,
-  id: 200,
-  slug: OVERRIDE_SLUG,
-}
 
 describe('CampaignsController', () => {
   let controller: CampaignsController
@@ -613,100 +597,6 @@ describe('CampaignsController', () => {
     })
   })
 
-  describe('findBySlug', () => {
-    it('returns campaign with resolved positionName', async () => {
-      const campaignWithOrg = {
-        ...mockCampaign,
-        organization: { customPositionName: null, positionId: 'pos-1' },
-      }
-      vi.spyOn(campaignsService, 'findFirst').mockResolvedValue(campaignWithOrg)
-      vi.spyOn(
-        organizationsService,
-        'resolvePositionContext',
-      ).mockResolvedValue({
-        ballotReadyPositionId: 'br-pos-1',
-        positionName: 'Mayor',
-      })
-
-      const result = await controller.findBySlug(mockCampaign.slug)
-
-      expect(campaignsService.findFirst).toHaveBeenCalledWith({
-        where: { slug: mockCampaign.slug },
-        include: {
-          organization: {
-            select: { customPositionName: true, positionId: true },
-          },
-        },
-      })
-      expect(organizationsService.resolvePositionContext).toHaveBeenCalledWith({
-        customPositionName: null,
-        positionId: 'pos-1',
-      })
-      expect(result).toEqual({
-        ...campaignWithOrg,
-        positionName: 'Mayor',
-        raceTargetMetrics: null,
-      })
-    })
-
-    it('returns null positionName when no organization', async () => {
-      const campaignWithOrg = {
-        ...mockCampaign,
-        organization: null,
-      }
-      vi.spyOn(campaignsService, 'findFirst').mockResolvedValue(campaignWithOrg)
-      vi.spyOn(
-        organizationsService,
-        'resolvePositionContext',
-      ).mockResolvedValue({
-        ballotReadyPositionId: null,
-        positionName: null,
-      })
-
-      const result = await controller.findBySlug(mockCampaign.slug)
-
-      expect(organizationsService.resolvePositionContext).toHaveBeenCalledWith({
-        customPositionName: undefined,
-        positionId: undefined,
-      })
-      expect(result.positionName).toBeNull()
-    })
-
-    it('throws NotFoundException when slug not found', async () => {
-      vi.spyOn(campaignsService, 'findFirst').mockResolvedValue(null)
-
-      await expect(controller.findBySlug('nonexistent')).rejects.toThrow(
-        NotFoundException,
-      )
-    })
-
-    it('includes live metrics in raceTargetMetrics', async () => {
-      const liveMetrics = {
-        projectedTurnout: 5000,
-        winNumber: 2501,
-        voterContactGoal: 12505,
-        filingFee: null,
-        filingRequirementsText: null,
-        ...EMPTY_RACE_CONTEXT_FIELDS,
-      }
-      vi.spyOn(
-        campaignsService,
-        'fetchLiveRaceTargetMetrics',
-      ).mockResolvedValue(liveMetrics)
-
-      const campaignWithOrg = {
-        ...mockCampaign,
-        organization: { customPositionName: null, positionId: 'pos-1' },
-      }
-      vi.spyOn(campaignsService, 'findFirst').mockResolvedValue(campaignWithOrg)
-
-      const result = await controller.findBySlug(mockCampaign.slug)
-
-      expect(result.raceTargetMetrics).toEqual(liveMetrics)
-      expect(result.positionName).toBe('Mayor')
-    })
-  })
-
   describe('create', () => {
     const mockCreateBody = {
       details: { state: 'CA' },
@@ -754,21 +644,21 @@ describe('CampaignsController', () => {
   })
 
   describe('update', () => {
-    it('throws ForbiddenException for canDownloadFederal when not admin', async () => {
+    it('throws ForbiddenException for canDownloadFederal even when set', async () => {
       await expect(
-        controller.update(mockUser, mockCampaign, {
+        controller.update(mockCampaign, {
           canDownloadFederal: true,
         }),
       ).rejects.toThrow(ForbiddenException)
     })
 
-    it('throws ForbiddenException when a non-admin clears canDownloadFederal', async () => {
+    it('throws ForbiddenException when clearing canDownloadFederal', async () => {
       vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
         mockCampaign,
       )
 
       await expect(
-        controller.update(mockUser, mockCampaign, {
+        controller.update(mockCampaign, {
           canDownloadFederal: false,
         }),
       ).rejects.toThrow(ForbiddenException)
@@ -776,12 +666,12 @@ describe('CampaignsController', () => {
       expect(campaignsService.updateJsonFields).not.toHaveBeenCalled()
     })
 
-    it('allows a non-admin to update other fields', async () => {
+    it('allows a user to update other fields', async () => {
       vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
         mockCampaign,
       )
 
-      await controller.update(mockUser, mockCampaign, {
+      await controller.update(mockCampaign, {
         data: { foo: 'bar' },
       })
 
@@ -795,250 +685,42 @@ describe('CampaignsController', () => {
       )
     })
 
-    it('allows admin to clear canDownloadFederal', async () => {
+    it('rejects a body that names another campaign slug', async () => {
+      // `slug` used to be accepted here and re-pointed the write at whatever
+      // campaign it named. Only admins and sales could send it; with those
+      // roles gone the field is out of the user-facing schema entirely, so a
+      // request carrying it fails validation rather than writing cross-account.
+      expect(() =>
+        UpdateCampaignSchema.schema.parse({
+          slug: OVERRIDE_SLUG,
+          data: { foo: 'bar' },
+        }),
+      ).toThrow()
+    })
+
+    it("writes only to the caller's own campaign", async () => {
       vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
         mockCampaign,
       )
 
-      await controller.update(mockAdminUser, mockCampaign, {
-        canDownloadFederal: false,
+      await controller.update(mockCampaign, {
+        details: { city: 'Springfield', pledged: true },
       })
 
+      expect(campaignsService.findFirstOrThrow).not.toHaveBeenCalled()
       expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
         mockCampaign.id,
-        { canDownloadFederal: false },
+        { details: { city: 'Springfield', pledged: true } },
         true,
         undefined,
         undefined,
         { resetStaleElectionResults: true },
-      )
-    })
-
-    it('allows admin to set canDownloadFederal', async () => {
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        mockCampaign,
-      )
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        canDownloadFederal: true,
-      })
-
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockCampaign.id,
-        { canDownloadFederal: true },
-        true,
-        undefined,
-        undefined,
-        { resetStaleElectionResults: true },
-      )
-    })
-
-    it('admin can override campaign via slug param', async () => {
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        mockOtherCampaign,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        mockOtherCampaign,
-      )
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        data: { foo: 'bar' },
-      })
-
-      expect(campaignsService.findFirstOrThrow).toHaveBeenCalledWith({
-        where: { slug: OVERRIDE_SLUG },
-      })
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockOtherCampaign.id,
-        { data: { foo: 'bar' } },
-        true,
-        undefined,
-        undefined,
-        {},
-      )
-    })
-
-    it('sales can override campaign via slug param', async () => {
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        mockOtherCampaign,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        mockOtherCampaign,
-      )
-
-      await controller.update(mockSalesUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        data: { foo: 'bar' },
-      })
-
-      expect(campaignsService.findFirstOrThrow).toHaveBeenCalledWith({
-        where: { slug: OVERRIDE_SLUG },
-      })
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockOtherCampaign.id,
-        { data: { foo: 'bar' } },
-        true,
-        undefined,
-        undefined,
-        {},
-      )
-    })
-
-    it('sends office facts to group() and pledged to identify on slug override', async () => {
-      const campaignWithUserId: Campaign = {
-        ...mockOtherCampaign,
-        userId: 5,
-        organizationSlug: 'campaign-200',
-      }
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        campaignWithUserId,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        campaignWithUserId,
-      )
-      vi.spyOn(analyticsService, 'identify').mockResolvedValue(undefined)
-      vi.spyOn(analyticsService, 'group').mockResolvedValue(undefined)
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        details: {
-          city: 'Springfield',
-          electionDate: '2025-11-04',
-          party: 'Independent',
-          pledged: true,
-        },
-      })
-
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockOtherCampaign.id,
-        {
-          details: {
-            city: 'Springfield',
-            electionDate: '2025-11-04',
-            party: 'Independent',
-            pledged: true,
-          },
-        },
-        true,
-        undefined,
-        undefined,
-        {},
-      )
-
-      // Campaign-scoped facts ride the org-scoped group(), not the user
-      // identity (which a second campaign would overwrite).
-      expect(analyticsService.group).toHaveBeenCalledWith(5, 'campaign-200', {
-        officeMunicipality: 'Springfield',
-        officeElectionDate: '2025-11-04',
-        affiliation: 'Independent',
-      })
-      expect(analyticsService.identify).toHaveBeenCalledWith(5, {
-        pledged: true,
-      })
-    })
-
-    it('does not call analytics.identify or group when details is missing', async () => {
-      const campaignWithUserId: Campaign = { ...mockOtherCampaign, userId: 5 }
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        campaignWithUserId,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        campaignWithUserId,
-      )
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        data: { foo: 'bar' },
-      })
-
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockOtherCampaign.id,
-        { data: { foo: 'bar' } },
-        true,
-        undefined,
-        undefined,
-        {},
-      )
-
-      expect(analyticsService.identify).not.toHaveBeenCalled()
-      expect(analyticsService.group).not.toHaveBeenCalled()
-    })
-
-    it('groups only truthy office facts and skips identify without pledged', async () => {
-      const campaignWithUserId: Campaign = {
-        ...mockOtherCampaign,
-        userId: 5,
-        organizationSlug: 'campaign-200',
-      }
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        campaignWithUserId,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        campaignWithUserId,
-      )
-      vi.spyOn(analyticsService, 'identify').mockResolvedValue(undefined)
-      vi.spyOn(analyticsService, 'group').mockResolvedValue(undefined)
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        details: { city: 'Springfield' },
-      })
-
-      expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
-        mockOtherCampaign.id,
-        { details: { city: 'Springfield' } },
-        true,
-        undefined,
-        undefined,
-        {},
-      )
-
-      expect(analyticsService.group).toHaveBeenCalledWith(5, 'campaign-200', {
-        officeMunicipality: 'Springfield',
-      })
-      expect(analyticsService.identify).not.toHaveBeenCalled()
-    })
-
-    it('groups each edited campaign under its own slug, never the other', async () => {
-      vi.spyOn(analyticsService, 'identify').mockResolvedValue(undefined)
-      vi.spyOn(analyticsService, 'group').mockResolvedValue(undefined)
-
-      // Admin edits campaign B (the override-slug target) while their request
-      // campaign A is something else — group must key on B, not A.
-      const campaignB: Campaign = {
-        ...mockOtherCampaign,
-        userId: 5,
-        organizationSlug: 'campaign-200',
-      }
-
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValueOnce(
-        campaignB,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        campaignB,
-      )
-
-      await controller.update(mockAdminUser, mockCampaign, {
-        slug: OVERRIDE_SLUG,
-        details: { city: 'Capital City', party: 'Green' },
-      })
-
-      // Editing B groups under B's slug; A's slug (campaign-100) is never touched.
-      expect(analyticsService.group).toHaveBeenCalledWith(5, 'campaign-200', {
-        officeMunicipality: 'Capital City',
-        affiliation: 'Green',
-      })
-      expect(analyticsService.group).not.toHaveBeenCalledWith(
-        5,
-        'campaign-100',
-        expect.anything(),
       )
     })
 
     it('throws NotFoundException when no campaign and no slug override', async () => {
       await expect(
-        controller.update(mockUser, undefined!, {
+        controller.update(undefined!, {
           data: { foo: 'bar' },
         }),
       ).rejects.toThrow(NotFoundException)
@@ -1050,7 +732,7 @@ describe('CampaignsController', () => {
       )
 
       const body = { data: { currentStep: 'goals' } }
-      const result = await controller.update(mockUser, mockCampaign, body)
+      const result = await controller.update(mockCampaign, body)
 
       expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
         mockCampaign.id,
@@ -1248,27 +930,9 @@ describe('CampaignsController', () => {
       L2DistrictName: 'District 5',
     }
 
-    it('admin can override campaign via slug param', async () => {
-      vi.spyOn(campaignsService, 'findFirstOrThrow').mockResolvedValue(
-        mockOtherCampaign,
-      )
-      vi.spyOn(campaignsService, 'updateJsonFields').mockResolvedValue(
-        mockOtherCampaign,
-      )
-
-      await controller.setDistrict(mockCampaign, mockAdminUser, {
-        slug: OVERRIDE_SLUG,
-        ...districtBody,
-      })
-
-      expect(campaignsService.findFirstOrThrow).toHaveBeenCalledWith({
-        where: { slug: OVERRIDE_SLUG },
-      })
-    })
-
-    it('throws NotFoundException when no campaign and no slug override', async () => {
+    it('throws NotFoundException when there is no campaign', async () => {
       await expect(
-        controller.setDistrict(undefined!, mockUser, districtBody),
+        controller.setDistrict(undefined!, districtBody),
       ).rejects.toThrow(NotFoundException)
     })
 
@@ -1281,7 +945,7 @@ describe('CampaignsController', () => {
         'resolveOverrideDistrictId',
       ).mockResolvedValue('district-uuid-123')
 
-      await controller.setDistrict(mockCampaign, mockUser, districtBody)
+      await controller.setDistrict(mockCampaign, districtBody)
 
       expect(
         organizationsService.resolveOverrideDistrictId,
@@ -1306,7 +970,7 @@ describe('CampaignsController', () => {
         'resolveOverrideDistrictId',
       ).mockResolvedValue(null)
 
-      await controller.setDistrict(mockCampaign, mockUser, districtBody)
+      await controller.setDistrict(mockCampaign, districtBody)
 
       expect(campaignsService.updateJsonFields).toHaveBeenCalledWith(
         mockCampaign.id,
@@ -1324,7 +988,7 @@ describe('CampaignsController', () => {
       ).mockRejectedValue(new Error('Election API down'))
 
       await expect(
-        controller.setDistrict(mockCampaign, mockUser, districtBody),
+        controller.setDistrict(mockCampaign, districtBody),
       ).rejects.toThrow('Election API down')
     })
 
@@ -1338,7 +1002,7 @@ describe('CampaignsController', () => {
       )
       vi.spyOn(organizationsService, 'findUnique').mockResolvedValue(null)
 
-      await controller.setDistrict(campaignNoPosition, mockUser, districtBody)
+      await controller.setDistrict(campaignNoPosition, districtBody)
 
       expect(
         organizationsService.resolveOverrideDistrictId,

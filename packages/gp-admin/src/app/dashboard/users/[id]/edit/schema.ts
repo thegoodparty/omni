@@ -1,13 +1,10 @@
 import { z } from 'zod/v4'
 import {
-  UserRole,
   CampaignTier,
   BallotReadyPositionLevel,
   ElectionLevel,
   CampaignLaunchStatus,
 } from '@/shared/gpApi'
-
-export const USER_ROLES = Object.values(UserRole)
 
 export const userSchema = z.object({
   firstName: z.string().optional(),
@@ -16,7 +13,6 @@ export const userSchema = z.object({
   email: z.email('Invalid email').optional().or(z.literal('')),
   phone: z.string().optional(),
   zip: z.string().optional(),
-  roles: z.array(z.nativeEnum(UserRole)).optional(),
   metaData: z
     .object({
       hubspotId: z.string().optional(),

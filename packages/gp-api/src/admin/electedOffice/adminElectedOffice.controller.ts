@@ -1,5 +1,5 @@
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ElectedOfficeService } from '@/electedOffice/services/electedOffice.service'
 import { BallotReadyService } from '@/elections/services/ballotReady.service'
 import { selectPreferredOfficeHolder } from '@/elections/util/ballotReady.util'
@@ -35,7 +35,7 @@ type ElectedOfficePrefill = {
 
 @Controller('admin/elected-office')
 @UsePipes(ZodValidationPipe)
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class AdminElectedOfficeController {
   constructor(
     private readonly usersService: UsersService,
