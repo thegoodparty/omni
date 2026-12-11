@@ -132,6 +132,7 @@ opens in case it beats the sweep.
 For a past election outside the automatic window but within a year, staff
 can call `POST /v1/admin/elected-office/welcome-research/backfill` with an
 `electionDate` (`YYYY-MM-DD`) and `cohort` (`prepared` or `confirmed`).
+Both the sweep and backfill count from the UTC election day.
 The default `dryRun: true` counts matched unfinished ever-Pro campaigns.
 `prepared` only uses pending offices that already exist. Pass `dryRun: false`
 to queue one `winOfficeResearchBackfill` job per match.

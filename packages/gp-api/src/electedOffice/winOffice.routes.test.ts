@@ -636,6 +636,42 @@ describe('a win creates a dormant elected office', () => {
       expect(await officesFor(winner.id)).toHaveLength(1)
     })
 
+    it('previews a manual backfill only after 30 days and through 12 months', async () => {
+      const [dates] = await service.prisma.$queryRaw<
+        {
+          day30: string
+          day31: string
+          year: string
+          beforeYear: string
+        }[]
+      >`SELECT (CURRENT_DATE - 30)::text AS "day30",
+          (CURRENT_DATE - 31)::text AS "day31",
+          (CURRENT_DATE - INTERVAL '12 months')::date::text AS year,
+          (CURRENT_DATE - INTERVAL '12 months' - INTERVAL '1 day')::date::text AS "beforeYear"`
+      const cases = [
+        [dates!.day30, 0],
+        [dates!.day31, 1],
+        [dates!.year, 1],
+        [dates!.beforeYear, 0],
+      ] as const
+      for (const [electionDate] of cases) {
+        await createEverProCampaign({ details: { electionDate }, didWin: true })
+      }
+      await service.prisma.user.update({
+        where: { id: service.user.id },
+        data: { roles: [UserRole.admin] },
+      })
+
+      for (const [electionDate, matched] of cases) {
+        const res = await service.client.post(
+          '/v1/admin/elected-office/welcome-research/backfill',
+          { electionDate, cohort: 'confirmed' },
+        )
+        expect(res.status).toBe(200)
+        expect(res.data).toEqual({ matched, dryRun: true })
+      }
+    })
+
     it('does not prepare an office once the prepare window has passed', async () => {
       const old = await createEverProCampaign({
         details: { electionDate: DAYS_45_AGO },

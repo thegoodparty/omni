@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { v7 as uuidv7 } from 'uuid'
 import {
   CommunityIssueCategory,
@@ -11,7 +11,12 @@ import {
 import { useTestService } from '@/test-service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { GeminiService } from '@/vendors/google/services/gemini.service'
-import { CommunityIssueDispatchService } from './services/communityIssueDispatch.service'
+import { JobsService } from '@/jobs/jobs.service'
+import {
+  CommunityIssueDispatchService,
+  communityIssueOnboardingJobName,
+  communityIssueWelcomeResearchJobName,
+} from './services/communityIssueDispatch.service'
 
 const service = useTestService({ jobs: true })
 
@@ -88,6 +93,99 @@ beforeEach(async () => {
 })
 
 describe('community issues onboarding start', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each(['browser', 'pre-visit', 'concurrent'] as const)(
+    'shares one pending search between both triggers (%s first)',
+    async (first) => {
+      vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+      const office = await service.prisma.electedOffice.findUniqueOrThrow({
+        where: { organizationSlug: eoOrgSlug },
+      })
+      const dispatch = service.app.get(CommunityIssueDispatchService)
+      const jobs = service.app.get(JobsService)
+      const search = Promise.withResolvers<void>()
+      vi.mocked(structuredSpy()).mockImplementation(async () => {
+        await search.promise
+        return STARTER_ISSUES
+      })
+      const browser = async () => {
+        const res = await service.client.post(PATH, {}, eoHeaders())
+        expect(res.status).toBe(HttpStatus.OK)
+      }
+      const preVisit = () => dispatch.queueWelcomeResearch(office)
+      const readFocus = () =>
+        service.client.get('/v1/priorities/onboarding/focus', eoHeaders())
+
+      try {
+        if (first === 'concurrent') {
+          const sendMany = jobs.sendMany.bind(jobs)
+          const checked = Promise.withResolvers<void>()
+          const release = Promise.withResolvers<void>()
+          vi.spyOn(jobs, 'sendMany').mockImplementationOnce(async (...args) => {
+            checked.resolve()
+            await release.promise
+            return sendMany(...args)
+          })
+          const opened = browser()
+          await checked.promise
+          let preVisitFinished = false
+          const queued = preVisit().then(() => {
+            preVisitFinished = true
+          })
+          try {
+            await vi.waitFor(
+              async () => {
+                if (preVisitFinished) return
+                const [row] = await service.prisma.$queryRaw<
+                  { waiting: boolean }[]
+                >`
+                SELECT EXISTS (
+                  SELECT 1 FROM pg_stat_activity
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'
+                    AND query LIKE '%elected_office%'
+                ) AS waiting`
+                expect(row?.waiting).toBe(true)
+              },
+              { timeout: 2000 },
+            )
+          } finally {
+            release.resolve()
+            await Promise.all([opened, queued])
+          }
+        } else if (first === 'browser') {
+          await browser()
+          await preVisit()
+        } else {
+          await preVisit()
+          await browser()
+        }
+
+        const [browserJob, preVisitJob] = await Promise.all([
+          jobs.getJobState(communityIssueOnboardingJobName, eoOrgSlug),
+          jobs.getJobState(communityIssueWelcomeResearchJobName, eoOrgSlug),
+        ])
+        expect([browserJob, preVisitJob].filter(Boolean)).toHaveLength(1)
+        if (first === 'browser') expect(preVisitJob).toBeNull()
+        if (first === 'pre-visit') expect(browserJob).toBeNull()
+        const pending = await readFocus()
+        expect(pending.status).toBe(HttpStatus.OK)
+        expect(pending.data).toMatchObject({ searchPending: true, options: [] })
+      } finally {
+        search.resolve()
+        await service.jobs.settle()
+      }
+
+      expect(structuredSpy()).toHaveBeenCalledTimes(1)
+      expect((await readFocus()).data).toMatchObject({
+        searchPending: false,
+        options: [
+          expect.objectContaining({ title: 'Route 3 apartment proposal' }),
+        ],
+      })
+    },
+  )
+
   it('answers before the paid search, then writes starter issues and dispatches the full runs', async () => {
     let releaseSearch: () => void = () => undefined
     const searchHeld = new Promise<void>((resolve) => {
