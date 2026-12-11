@@ -117,8 +117,11 @@ deploy, never once across deploys. The environment gate is the fix.
 A job that starts paid work for every elected office (community issues,
 meeting briefings, ordinance sourcing) selects only offices with
 `onboardingCompletedAt` set. Every candidate's win creates an office nobody
-has opened yet, and it must not cost agent runs. Staff and admin dispatch
-endpoints and the official's own actions are not gated.
+has opened yet, and it must not cost full agent refreshes. Staff and admin
+endpoints and the official's own actions are not gated. The
+[`winOfficeSweep`](../packages/gp-api/src/electedOffice/AGENTS.md#prepared-ahead-of-a-result)
+is the limited pre-visit exception: it fills in meeting schedules,
+ordinances and starter issue cards without sending notifications.
 
 ## Test fixtures
 
@@ -138,7 +141,7 @@ caller's campaign, and the spec polls for the outcome
 - [ ] `VENDOR_CRONS_ENABLED`, a prod-only guard, a deploy allowlist, or the
       feature's automation flag if it spends money or hits a vendor. Never
       leave it running on previews.
-- [ ] A Serve job that fans out per office selects only offices that
+- [ ] A Serve refresh that fans out per office selects only offices that
       finished onboarding.
 - [ ] Tested with `useTestService({ jobs: true })` and
       `service.jobs.runSchedule(name)` (`src/jobs/AGENTS.md` § Tests).

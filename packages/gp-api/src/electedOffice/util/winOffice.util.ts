@@ -1,5 +1,5 @@
 import { campaignWasEverPro } from '@goodparty_org/contracts'
-import { isAfter, isBefore, isValid, subDays } from 'date-fns'
+import { isAfter, isBefore, isValid, subDays, subMonths } from 'date-fns'
 import { Campaign, ElectedOfficeWinSource } from '../../generated/prisma'
 import { getMidnightForDate, parseIsoDateAsUTC } from '@/shared/util/date.util'
 
@@ -59,6 +59,26 @@ export const campaignWinState = (
 export const PREPARE_WINDOW_DAYS = 30
 
 type PrepareFields = WinFields & Pick<Campaign, 'isPro'>
+
+export const CONFIRMED_WIN_RESEARCH_MONTHS = 12
+
+export const canResearchWelcome = (
+  campaign: Pick<PrepareFields, 'isPro' | 'details'>,
+  { now = new Date(), backfill = false } = {},
+): boolean => {
+  if (!campaignWasEverPro(campaign)) return false
+  const electionDate = campaign.details?.electionDate
+  if (!electionDate) return false
+  const date = parseIsoDateAsUTC(electionDate)
+  if (!isValid(date)) return false
+  const today = getMidnightForDate(now)
+  const prepareCutoff = subDays(today, PREPARE_WINDOW_DAYS)
+  if (!backfill) return !isAfter(date, today) && !isBefore(date, prepareCutoff)
+  return (
+    isBefore(date, prepareCutoff) &&
+    !isBefore(date, subMonths(today, CONFIRMED_WIN_RESEARCH_MONTHS))
+  )
+}
 
 /**
  * Whether the prepared sweep may build this campaign's office ahead of its

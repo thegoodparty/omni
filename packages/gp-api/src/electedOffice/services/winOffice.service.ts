@@ -12,7 +12,9 @@ import { MarketingRevalidationService } from '@/personProfiles/services/marketin
 import { isPreparedOffice } from '../util/electedOffice.util'
 import {
   canPrepareOffice,
+  canResearchWelcome,
   campaignWinState,
+  CONFIRMED_WIN_RESEARCH_MONTHS,
   PREPARE_WINDOW_DAYS,
   servePartyFromCampaign,
 } from '../util/winOffice.util'
@@ -56,16 +58,24 @@ const STALE_PRO_WIN_SQL = Prisma.sql`COALESCE(
   ${EVER_PRO_SQL}
   AND left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
   AND left(c.details->>'electionDate', 10)
-    < to_char(CURRENT_DATE - INTERVAL '12 months', 'YYYY-MM-DD'),
+    < to_char(
+      CURRENT_DATE - make_interval(months => ${CONFIRMED_WIN_RESEARCH_MONTHS}::int),
+      'YYYY-MM-DD'
+    ),
   false
 )`
 
-// canPrepareOffice in SQL: ever Pro, no result on record, and an election date
-// that has passed within the prepare window. prepare() re-reads eligibility
-// through the same rule, since a job can wait.
-const PREPARABLE_SQL = Prisma.sql`COALESCE(
+const RESEARCHABLE_BACKFILL_SQL = Prisma.sql`COALESCE(
   ${EVER_PRO_SQL}
-  AND ${RESULT_SQL} IS NULL
+  AND left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+  AND NOT ${FUTURE_ELECTION_SQL}
+  AND NOT ${STALE_PRO_WIN_SQL},
+  false
+)`
+
+// canPrepareOffice's ever-Pro election window. The worker re-reads eligibility.
+const PREPARABLE_ELECTION_SQL = Prisma.sql`COALESCE(
+  ${EVER_PRO_SQL}
   AND left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
   AND left(c.details->>'electionDate', 10) <= to_char(CURRENT_DATE, 'YYYY-MM-DD')
   AND left(c.details->>'electionDate', 10) >= to_char(
@@ -74,6 +84,11 @@ const PREPARABLE_SQL = Prisma.sql`COALESCE(
   ),
   false
 )`
+
+type WelcomeBackfill = {
+  cohort: 'confirmed' | 'prepared'
+  electionDate: string
+}
 
 /**
  * Every win gets a dormant elected office: unfinished, so it gets no Serve
@@ -128,10 +143,9 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
    * result: shaped exactly like a win office, but with `pending` as its
    * source, so no read shows it and nothing treats it as a win. Its meeting
    * schedule and ordinances are researched now, so those are waiting when the
-   * result lands; community issues wait for the pledge, since their completion
-   * emails the holder. Eligibility is re-read here: a job can outlive the
-   * window it was sent in. Returns the campaign's existing office, prepared or
-   * otherwise.
+   * result lands; full community-issue runs wait for the pledge, since their
+   * completion emails the holder. Returns the campaign's existing office,
+   * prepared or otherwise.
    */
   async prepare(campaignId: number): Promise<ElectedOffice | null> {
     const linked = await this.model.findFirst({ where: { campaignId } })
@@ -197,11 +211,6 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
       }
     } else {
       office = await this.electedOffices.create(createArgs)
-    }
-    // create() dispatches all three for an office it created onboarded; a
-    // prepared one is unfinished, so its dispatches are this caller's.
-    if (isPreparedOffice(office)) {
-      await this.electedOffices.dispatchForPrepared(office)
     }
     return office
   }
@@ -329,8 +338,8 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
    * backfill; an ever-Pro win over a year old is skipped), one per ever-Pro
    * campaign that has reached its election date with no result (the prepared
    * sweep), and one per dormant win office whose campaign now reads lost or
-   * is running again. Catches every result written outside gp-api, and is the
-   * backfill.
+   * is running again. When research is enabled, it also rechecks unfinished
+   * offices until 30 days after the election.
    *
    * Nothing is capped here. The first backfill run after the prepared sweep
    * shipped sees every eligible campaign at once, and a cap only moves the
@@ -339,6 +348,7 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
    * stampeding.
    */
   async fanOut(job: JobRun<ScheduleData>): Promise<void> {
+    const researchEnabled = process.env.MEETINGS_AUTOMATION_ENABLED === 'true'
     const toCreate = await this.client.$queryRaw<{ id: number }[]>`
       SELECT c.id FROM campaign c
       LEFT JOIN organization o ON o.slug = c.organization_slug
@@ -350,16 +360,28 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
           SELECT 1 FROM elected_office eo
           WHERE eo.campaign_id = c.id
             AND eo.win_source IS DISTINCT FROM 'pending'
+            AND (
+              eo.onboarding_completed_at IS NOT NULL
+              OR NOT ${PREPARABLE_ELECTION_SQL}
+              OR NOT ${researchEnabled}
+            )
         )
       ORDER BY c.id DESC`
     const toPrepare = await this.client.$queryRaw<{ id: number }[]>`
       SELECT c.id FROM campaign c
       LEFT JOIN organization o ON o.slug = c.organization_slug
-      WHERE ${PREPARABLE_SQL}
+      WHERE ${PREPARABLE_ELECTION_SQL}
+        AND ${RESULT_SQL} IS NULL
         AND NOT c.is_demo
         AND o.test_mode_created_at IS NULL
         AND NOT EXISTS (
-          SELECT 1 FROM elected_office eo WHERE eo.campaign_id = c.id
+          SELECT 1 FROM elected_office eo
+          WHERE eo.campaign_id = c.id
+            AND (
+              eo.win_source IS DISTINCT FROM 'pending'
+              OR eo.onboarding_completed_at IS NOT NULL
+              OR NOT ${researchEnabled}
+            )
         )
       ORDER BY c.id DESC`
     const toRemove = await this.client.$queryRaw<{ campaignId: number }[]>`
@@ -380,6 +402,7 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
       campaignIds.map((campaignId) => ({
         data: { campaignId },
         key: `${campaignId}:${job.id}`,
+        group: String(campaignId),
       })),
     )
     this.logger.info(
@@ -392,21 +415,117 @@ export class WinOfficeService extends createPrismaBase(MODELS.ElectedOffice) {
     )
   }
 
+  async backfillResearch(
+    electionDate: string,
+    cohort: WelcomeBackfill['cohort'],
+    dryRun: boolean,
+  ) {
+    const eligible =
+      cohort === 'confirmed'
+        ? Prisma.sql`${RESULT_SQL} IS TRUE`
+        : Prisma.sql`${RESULT_SQL} IS NULL AND EXISTS (
+          SELECT 1 FROM elected_office eo
+          WHERE eo.campaign_id = c.id AND eo.win_source = 'pending'
+        )`
+    const campaigns = await this.client.$queryRaw<{ id: number }[]>`
+      SELECT c.id FROM campaign c
+      LEFT JOIN organization o ON o.slug = c.organization_slug
+      WHERE ${eligible}
+        AND ${RESEARCHABLE_BACKFILL_SQL}
+        AND NOT ${PREPARABLE_ELECTION_SQL}
+        AND left(c.details->>'electionDate', 10) = ${electionDate}
+        AND NOT c.is_demo
+        AND o.test_mode_created_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM elected_office eo
+          WHERE eo.campaign_id = c.id AND eo.onboarding_completed_at IS NOT NULL
+        )
+      ORDER BY c.id DESC`
+    if (!dryRun) {
+      await this.jobs.sendMany(
+        'winOfficeResearchBackfill',
+        campaigns.map(({ id: campaignId }) => ({
+          data: { campaignId, cohort, electionDate },
+          key: `${cohort}:${electionDate}:${campaignId}`,
+          group: String(campaignId),
+        })),
+      )
+    }
+    return { matched: campaigns.length, dryRun }
+  }
+
   /**
    * The winOfficeSync job's worker: what reconcile does, reading the source
    * from the result itself. A campaign with no result is prepared ahead of
    * one, and throwing retries the job.
    */
   async syncScheduled(job: JobRun<{ campaignId: number }>): Promise<void> {
-    const { campaignId } = job.data
+    await this.syncCampaign(job.data.campaignId)
+  }
+
+  async runResearchBackfill(
+    job: JobRun<{ campaignId: number } & WelcomeBackfill>,
+  ): Promise<void> {
+    await this.syncCampaign(job.data.campaignId, job.data)
+  }
+
+  private async syncCampaign(
+    campaignId: number,
+    backfill?: WelcomeBackfill,
+  ): Promise<void> {
     const campaign = await this.client.campaign.findUnique({
       where: { id: campaignId },
-      select: { didWin: true, details: true, data: true },
+      select: {
+        didWin: true,
+        details: true,
+        data: true,
+        isPro: true,
+        isDemo: true,
+        organization: { select: { testModeCreatedAt: true } },
+      },
     })
     if (!campaign) return
     const win = campaignWinState(campaign)
-    if (win.state === 'won') await this.ensureForWin(campaignId, win.source)
-    if (win.state === 'not_won') await this.removeDormantWinOffice(campaignId)
-    if (win.state === 'unknown') await this.prepare(campaignId)
+    if (win.state === 'not_won') {
+      if (!backfill) await this.removeDormantWinOffice(campaignId)
+      return
+    }
+    if (campaign.isDemo || campaign.organization?.testModeCreatedAt) return
+    if (backfill) {
+      if (
+        campaign.details?.electionDate?.slice(0, 10) !== backfill.electionDate
+      )
+        return
+      if (!canResearchWelcome(campaign, { backfill: true })) return
+      if (backfill.cohort === 'confirmed' && win.state !== 'won') return
+      if (backfill.cohort === 'prepared') {
+        if (win.state !== 'unknown') return
+        const prepared = await this.model.findFirst({
+          where: {
+            campaignId,
+            winSource: ElectedOfficeWinSource.pending,
+            onboardingCompletedAt: null,
+          },
+        })
+        if (prepared) await this.electedOffices.dispatchForPrepared(prepared)
+        return
+      }
+    }
+    if (win.state === 'unknown' && !canPrepareOffice(campaign)) return
+    const office =
+      win.state === 'won'
+        ? await this.ensureForWin(campaignId, win.source)
+        : await this.prepare(campaignId)
+    if (
+      office &&
+      !office.onboardingCompletedAt &&
+      (win.state === 'won'
+        ? canResearchWelcome(campaign, {
+            backfill: backfill?.cohort === 'confirmed',
+          })
+        : isPreparedOffice(office))
+    ) {
+      await this.electedOffices.dispatchForPrepared(office)
+    }
   }
 }

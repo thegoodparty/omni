@@ -10,7 +10,10 @@ import {
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { communityIssueOnboardingJobName } from '@/communityIssues/services/communityIssueDispatch.service'
+import {
+  communityIssueOnboardingJobName,
+  communityIssueWelcomeResearchJobName,
+} from '@/communityIssues/services/communityIssueDispatch.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
@@ -136,11 +139,19 @@ export class PriorityOnboardingService extends createPrismaBase(
    * failed or cancelled row is a search that will not produce issues.
    */
   async searchPending(office: OfficeRef): Promise<boolean> {
-    const state = await this.jobs.getJobState(
-      communityIssueOnboardingJobName,
-      office.organizationSlug,
+    const states = await Promise.all([
+      this.jobs.getJobState(
+        communityIssueOnboardingJobName,
+        office.organizationSlug,
+      ),
+      this.jobs.getJobState(
+        communityIssueWelcomeResearchJobName,
+        office.organizationSlug,
+      ),
+    ])
+    return states.some(
+      (state) => state === 'created' || state === 'retry' || state === 'active',
     )
-    return state === 'created' || state === 'retry' || state === 'active'
   }
 
   // Campaign issues are never touched here: they carry over regardless of

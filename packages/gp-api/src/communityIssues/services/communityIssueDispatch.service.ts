@@ -33,6 +33,12 @@ const EXPERIMENT_TYPES = ['top_community_issues', 'trending_issues'] as const
 // tasks a burst lands on share one job, and a reader of the queue asks about
 // the same name and key (the priorities step's onboarding read).
 export const communityIssueOnboardingJobName = 'communityIssueOnboarding'
+export const communityIssueWelcomeResearchJobName =
+  'communityIssueWelcomeResearch'
+
+type StarterJobName =
+  | typeof communityIssueOnboardingJobName
+  | typeof communityIssueWelcomeResearchJobName
 
 type CommunityIssueExperimentType = (typeof EXPERIMENT_TYPES)[number]
 
@@ -94,12 +100,39 @@ export class CommunityIssueDispatchService extends createPrismaBase(
    * leave one job rather than one generation each.
    */
   async queueOnboardingStart(electedOffice: ElectedOffice): Promise<void> {
-    await this.jobs.sendMany(communityIssueOnboardingJobName, [
-      {
-        data: { organizationSlug: electedOffice.organizationSlug },
-        key: electedOffice.organizationSlug,
-      },
-    ])
+    await this.queueStarterJob(
+      electedOffice,
+      communityIssueOnboardingJobName,
+      communityIssueWelcomeResearchJobName,
+    )
+  }
+
+  async queueWelcomeResearch(electedOffice: ElectedOffice): Promise<void> {
+    if (!isAutomationEnabled()) return
+    await this.queueStarterJob(
+      electedOffice,
+      communityIssueWelcomeResearchJobName,
+      communityIssueOnboardingJobName,
+    )
+  }
+
+  private async queueStarterJob(
+    { id, organizationSlug }: ElectedOffice,
+    name: StarterJobName,
+    other: StarterJobName,
+  ): Promise<void> {
+    await this.client.$transaction(async (tx) => {
+      const [office] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM elected_office WHERE id = ${id} FOR UPDATE`
+      if (!office) return
+      const state = await this.jobs.getJobState(other, organizationSlug)
+      if (state === 'created' || state === 'retry' || state === 'active') return
+      await this.jobs.sendMany(
+        name,
+        [{ data: { organizationSlug }, key: organizationSlug }],
+        { tx },
+      )
+    })
   }
 
   // The communityIssueOnboarding job's worker: the work the onboarding request
@@ -109,8 +142,22 @@ export class CommunityIssueDispatchService extends createPrismaBase(
   // so the step that waits on this job waits for one search, not two.
   async startOnboarding(
     job: JobRun<{ organizationSlug: string }>,
+    { starterOnly = false } = {},
   ): Promise<void> {
     const { organizationSlug } = job.data
+    if (starterOnly) {
+      if (!isAutomationEnabled()) return
+      const organization = await this.client.organization.findUnique({
+        where: { slug: organizationSlug },
+        select: { owner: { select: { email: true } }, testModeCreatedAt: true },
+      })
+      if (
+        !organization ||
+        organization.testModeCreatedAt ||
+        isTestUser({ email: organization.owner.email })
+      )
+        return
+    }
     const electedOffice = await this.client.electedOffice.findFirst({
       where: { organizationSlug },
     })
@@ -127,10 +174,10 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       strict: false,
     })
     await Promise.all([
-      this.starter.seed(organizationSlug),
+      this.starter.seed(organizationSlug, { retryGeneration: starterOnly }),
       focusRating.rateForOnboarding(electedOffice),
     ])
-    await this.onElectedOfficeCreated(electedOffice)
+    if (!starterOnly) await this.onElectedOfficeCreated(electedOffice)
   }
 
   /**
