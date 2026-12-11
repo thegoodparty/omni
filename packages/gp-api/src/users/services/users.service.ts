@@ -24,11 +24,7 @@ import { Campaign, Prisma, User } from '../../generated/prisma'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { addSeconds, subHours } from 'date-fns'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import {
-  PaginatedResults,
-  WithOptional,
-  WrapperType,
-} from 'src/shared/types/utility.types'
+import { PaginatedResults, WrapperType } from 'src/shared/types/utility.types'
 import { AnalyticsService } from '../../analytics/analytics.service'
 import {
   MarketingRevalidationService,
@@ -37,13 +33,8 @@ import {
 import {
   normalizePersonName,
   toLowerAndTrim,
-  trimMany,
 } from '../../shared/util/strings.util'
 import { StripeService } from '../../vendors/stripe/services/stripe.service'
-import {
-  CreateUserInputDto,
-  SIGN_UP_MODE,
-} from '../schemas/CreateUserInput.schema'
 import { hashPassword } from '../util/passwords.util'
 import {
   FIXTURE_USER_EMAIL_DOMAIN,
@@ -169,95 +160,6 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         passwordResetToken,
       },
     })
-  }
-
-  async createUser(
-    userData: WithOptional<CreateUserInputDto, 'password' | 'phone'>,
-  ): Promise<User> {
-    const { signUpMode, allowTexts, ...restUserData } = userData
-    const {
-      password,
-      firstName,
-      lastName,
-      zip,
-      phone,
-      name,
-      email: unNormalizedEmail,
-    } = restUserData
-    const email = toLowerAndTrim(unNormalizedEmail)
-
-    const hashedPassword = password ? await hashPassword(password) : null
-    const existingUser = await this.findUserByEmail(email)
-    if (existingUser) {
-      throw new ConflictException('User with this email already exists')
-    }
-
-    const trimmed = trimMany({
-      ...(phone ? { phone } : {}),
-      ...(zip ? { zip } : {}),
-    })
-
-    const metaData = {
-      textNotifications: allowTexts,
-    }
-
-    const normalizedFirstName = normalizePersonName(firstName)
-    const normalizedLastName = normalizePersonName(lastName)
-
-    const userDataToPersist = {
-      ...restUserData,
-      ...trimmed,
-      email,
-      firstName: normalizedFirstName,
-      lastName: normalizedLastName,
-      ...(hashedPassword ? { password: hashedPassword } : {}),
-      hasPassword: !!hashedPassword,
-      name: normalizePersonName(
-        name?.trim() || `${normalizedFirstName} ${normalizedLastName}`,
-      ),
-      metaData,
-    }
-
-    const user = await this.model.create({
-      data: userDataToPersist,
-    })
-
-    // We have to await this form post to ensure the user is created in CRM
-    //  before we try to update the crm contact with the user id
-    await this.crm.submitCrmForm(
-      REGISTER_USER_CRM_FORM_ID,
-      [
-        {
-          name: 'firstName',
-          value: normalizedFirstName,
-          objectTypeId: '0-1',
-        },
-        {
-          name: 'lastName',
-          value: normalizedLastName,
-          objectTypeId: '0-1',
-        },
-        { name: 'email', value: email, objectTypeId: '0-1' },
-        ...(phone
-          ? [{ name: 'phone', value: phone, objectTypeId: '0-1' }]
-          : []),
-        ...(signUpMode
-          ? [
-              {
-                name: 'facilitated_signup',
-                value:
-                  signUpMode === SIGN_UP_MODE.FACILITATED ? 'true' : 'false',
-              },
-            ]
-          : []),
-      ],
-      'registerPage',
-      'https://goodparty.org/sign-up',
-    )
-
-    await this.crm.trackUserUpdate(user.id)
-
-    return user
   }
 
   // Ties the Clerk-provisioned signup to the visitor's HubSpot web session:
