@@ -45,10 +45,7 @@ import {
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { parseISO } from 'date-fns'
-import {
-  outreachRowDate,
-  shortOutreachDateTexts,
-} from './outreachDate.util'
+import { outreachRowDate, shortOutreachDateTexts } from './outreachDate.util'
 import ViewerLocalDate, { type DateTexts } from '@shared/ui/ViewerLocalDate'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { ChannelBadge, HistoryStatusText } from './channelMeta'
