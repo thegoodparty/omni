@@ -701,12 +701,7 @@ export default function DraftDetail({
                 click then would accept the stale pre-edit body and silently
                 drop the change the chat just wrote. */}
             {!isAmendment && bodyHasRedline && !loopRunning && !chatOpen ? (
-              <Button
-                type="button"
-                size="small"
-                onClick={acceptChanges}
-                className="rounded-full"
-              >
+              <Button type="button" size="small" onClick={acceptChanges}>
                 <CheckIcon className="size-4" aria-hidden />
                 Accept all changes
               </Button>
@@ -789,7 +784,7 @@ export default function DraftDetail({
                   size="small"
                   onClick={stopLoop}
                   disabled={stopping}
-                  className="ml-auto rounded-full text-sm"
+                  className="ml-auto"
                 >
                   Stop and edit
                 </Button>

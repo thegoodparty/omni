@@ -157,7 +157,7 @@ const InviteMemberDrawer = ({
             <Button
               variant="outline"
               size="small"
-              className="w-fit rounded-full"
+              className="w-fit"
               onClick={() => setStep(1)}
             >
               <ArrowLeftIcon className="size-4" />

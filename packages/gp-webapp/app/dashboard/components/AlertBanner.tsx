@@ -48,7 +48,7 @@ export const AlertBanner = ({
           <Button
             asChild
             variant={SEVERITY_VARIANT[severity]}
-            className="!text-base lg:self-center lg:mr-2"
+            className="lg:self-center lg:mr-2"
           >
             <Link href={actionHref} onClick={actionOnClick}>
               {actionText}
@@ -57,7 +57,7 @@ export const AlertBanner = ({
         ) : (
           <Button
             variant={SEVERITY_VARIANT[severity]}
-            className="!text-base lg:self-center lg:mr-2"
+            className="lg:self-center lg:mr-2"
             onClick={actionOnClick}
           >
             {actionText}

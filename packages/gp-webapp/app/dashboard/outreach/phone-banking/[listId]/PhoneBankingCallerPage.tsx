@@ -317,7 +317,6 @@ export default function PhoneBankingCallerPage({
                 asChild
                 variant="outline"
                 size="small"
-                className="rounded-full"
                 aria-label="Download call sheet PDF"
                 onClick={() =>
                   trackEvent(EVENTS.Outreach.PhoneBanking.SheetDownloaded, {
@@ -342,7 +341,6 @@ export default function PhoneBankingCallerPage({
                   <Button
                     variant="outline"
                     size="small"
-                    className="rounded-full"
                     aria-label="Download call sheet PDF"
                   >
                     <DownloadIcon size={16} />

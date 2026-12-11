@@ -2388,9 +2388,7 @@ export default function CreateListFlow({
 
           {stage === 'name' && (
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="turf-name" className="text-sm font-medium">
-                Name
-              </Label>
+              <Label htmlFor="turf-name">Name</Label>
               <Input
                 id="turf-name"
                 autoFocus

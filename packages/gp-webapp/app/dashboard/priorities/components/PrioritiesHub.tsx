@@ -319,10 +319,7 @@ const PrioritiesHub = ({
                       </div>
                       {step ? (
                         <div className="flex shrink-0 items-center">
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 rounded-full"
-                          >
+                          <Badge variant="outline" className="shrink-0">
                             {step}
                           </Badge>
                         </div>
@@ -380,7 +377,6 @@ const PrioritiesHub = ({
                   <Button
                     size="small"
                     variant="outline"
-                    className="rounded-full"
                     onClick={() => void addFromIssue(issue)}
                     disabled={pendingIssueId !== null || dismissingId !== null}
                     loading={pendingIssueId === issue.id}

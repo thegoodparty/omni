@@ -619,11 +619,7 @@ function FamilyRow({ label, state, onApply, isApplying }: FamilyRowProps) {
         <span className="text-xs text-muted-foreground w-20 shrink-0">
           {label}
         </span>
-        {state.current && (
-          <Badge variant="outline" className="text-xs">
-            {state.current}
-          </Badge>
-        )}
+        {state.current && <Badge variant="outline">{state.current}</Badge>}
       </div>
       <div className="flex flex-wrap gap-1">
         {state.available.map((preset) => (
