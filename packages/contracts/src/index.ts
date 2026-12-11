@@ -1435,6 +1435,8 @@ export {
   type OutreachSocialDetail,
   TextDraftStateSchema,
   type TextDraftState,
+  ManagedInviteDraftStateSchema,
+  type ManagedInviteDraftState,
   SocialDraftStateSchema,
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
@@ -1570,6 +1572,8 @@ export {
   type UpdateOutreachDraftRequest,
   OutreachDraftConflictSchema,
   type OutreachDraftConflict,
+  ManagedInviteDraftResponseSchema,
+  type ManagedInviteDraftResponse,
 } from './outreach/OutreachDraft.schema'
 export {
   CancelOutreachResponseSchema,

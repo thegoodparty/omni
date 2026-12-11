@@ -102,6 +102,7 @@ import type {
   CandidateSmsTestResponse,
   CreateOutreachDraftRequest,
   UpdateOutreachDraftRequest,
+  ManagedInviteDraftResponse,
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
@@ -816,6 +817,12 @@ export type APIEndpoints = {
   'DELETE /v1/outreach/serve/drafts/:id': {
     Request: {}
     Response: undefined
+  }
+
+  // The office's saved civic panel invite, null before one is saved.
+  'GET /v1/outreach/serve/drafts/managed-invite': {
+    Request: {}
+    Response: ManagedInviteDraftResponse
   }
 
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of

@@ -35,6 +35,11 @@ import {
   UNSENT_PROPOSAL_STATUSES,
 } from '../util/createUnderProposalKey.util'
 import { resolveProposalLink } from '@/priorities/util/proposalLink.util'
+import {
+  isManagedInviteDraftState,
+  MANAGED_INVITE_DRAFT_STATE,
+  managedInviteDraftWhere,
+} from '../util/managedInviteDraft.util'
 
 class DraftAlreadyConverted extends Error {}
 
@@ -470,6 +475,55 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     }
   }
 
+  // The office's one civic panel invite draft. Saving again updates it, so
+  // the chat card and the hub always open the same words. The lock keeps two
+  // first saves from writing two rows.
+  async saveManagedInviteDraft(
+    organizationSlug: string,
+    input: CreateOutreachDraftRequest,
+  ): Promise<number> {
+    const fields = {
+      ...this.serveTextDraftFields(input),
+      voterFileFilterId: null,
+      plannedRecipientCount: null,
+      imageUrl: null,
+      draftState: MANAGED_INVITE_DRAFT_STATE,
+    }
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`managed_invite:${organizationSlug}`}))`
+      const existing = await tx.outreach.findFirst({
+        where: managedInviteDraftWhere(organizationSlug),
+        select: { id: true },
+      })
+      if (existing) {
+        await tx.outreach.update({ where: { id: existing.id }, data: fields })
+        return existing.id
+      }
+      const created = await tx.outreach.create({
+        data: {
+          ...fields,
+          campaignId: null,
+          organizationSlug,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.draft,
+        },
+        select: { id: true },
+      })
+      return created.id
+    })
+  }
+
+  async findManagedInviteDraft(
+    organizationSlug: string,
+  ): Promise<OutreachDetail | null> {
+    const row = await this.model.findFirst({
+      where: managedInviteDraftWhere(organizationSlug),
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true },
+    })
+    return row ? this.findServeDraftDetail(organizationSlug, row.id) : null
+  }
+
   // A full replace on every save. The image stays unless a new one rides
   // along, and the old one goes once the row points at the new one.
   async updateServeTextDraft(
@@ -482,6 +536,13 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       where: { id, organizationSlug, campaignId: null },
     })
     if (!row || row.outreachType !== OutreachType.text) {
+      throw new NotFoundException('Draft not found')
+    }
+    // The invite and an ordinary text never turn into each other.
+    if (
+      isManagedInviteDraftState(row.draftState) !==
+      (input.draftState?.channel === 'managed_invite')
+    ) {
       throw new NotFoundException('Draft not found')
     }
     if (row.status !== OutreachStatus.draft) throw draftNoLongerDraft()

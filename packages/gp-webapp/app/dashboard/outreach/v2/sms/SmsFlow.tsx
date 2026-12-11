@@ -1054,13 +1054,19 @@ export const SmsFlow = ({
     !buildMode &&
     !scheduled &&
     !convertedInPlace
+  // The managed invite saves as it is written too, under its own slot: an
+  // office has one, so the chat card and the hub open the same words. Once
+  // set up, the panel holds the invite and gp-api clears the draft.
+  const managedSaves = managed && !managedApprove.isSuccess
   const autosave = useDraftAutosave({
-    enabled: autosavesDraft,
+    enabled: autosavesDraft || managedSaves,
     open,
     initialDraft: resumeDraft,
     create: () => createDraftRow(),
     update: (id) => updateDraftRow(id),
+    // The invite is no outreach of the official's, so it reports none.
     onCreated: (draft) =>
+      !managed &&
       trackEvent(
         EVENTS.Outreach.Draft.Saved,
         outreachEventProps({
@@ -1147,12 +1153,17 @@ export const SmsFlow = ({
     if (stepId === 'schedule' || stepId === 'review') {
       scheduleReachedRef.current = true
     }
-    if (previous === null || !autosavesDraft || previous === stepId) return
+    if (previous === null || previous === stepId) return
+    if (managedSaves) {
+      if (previous === 'compose') void saveAutosave()
+      return
+    }
+    if (!autosavesDraft) return
     const leftMessage =
       (previous === 'compose' || previous === 'preview') &&
       (stepId === 'preview' || stepId === 'schedule')
     if (leftMessage) void saveAutosave()
-  }, [open, stepId, autosavesDraft, saveAutosave, resumeDraft])
+  }, [open, stepId, autosavesDraft, managedSaves, saveAutosave, resumeDraft])
 
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
@@ -1427,10 +1438,17 @@ export const SmsFlow = ({
     if (managed) {
       draftRequestRef.current += 1
       setStepId('compose')
-      setKickoffDate(undefined)
+      // A saved invite reopens on its own words and the start day picked,
+      // while that day can still be the first.
+      const plannedKickoff = resumeDraft?.plannedSendAt ?? null
+      setKickoffDate(
+        plannedKickoff && kickoffStillOpen(plannedKickoff)
+          ? plannedKickoff
+          : undefined,
+      )
       setPurpose(BUILD_CITIZENS_PANEL_PURPOSE)
       setTone('warm')
-      setMessage(initialScript ?? '')
+      setMessage(resumeDraft?.script ?? initialScript ?? '')
       seedUncheckedRef.current = null
       setOwnWords(true)
       setUndoText(null)
@@ -2369,6 +2387,10 @@ export const SmsFlow = ({
   // multipart payload and what has to be in hand before there is anything to
   // save. The 201/409 branching is the shared hook's.
   const createDraftRow = async () => {
+    if (managed) {
+      if (!hasWrittenBody) return null
+      return createOutreachDraft(managedInviteDraftFields())
+    }
     if (!audience.selectedListId || !image) return null
     return createOutreachDraft(
       {
@@ -2428,9 +2450,26 @@ export const SmsFlow = ({
     }
   }
 
+  // The invite's words are the body the official edits; the locked lines are
+  // added again when it opens. No list, count or image: GoodParty picks who
+  // gets it.
+  const managedInviteDraftFields = () => ({
+    outreachType: 'text' as const,
+    name: MANAGED_PANEL_COPY.flow.header,
+    script: message,
+    ...(kickoffDate ? { plannedSendAt: kickoffDate } : {}),
+    draftState: { channel: 'managed_invite' as const },
+  })
+
   // A paid candidate's saves after the first. The image goes only when it
   // changed since the last save; without one the draft keeps its own.
   const updateDraftRow = async (id: number) => {
+    if (managed) {
+      if (!hasWrittenBody) return null
+      return (
+        (await updateOutreachDraft(id, managedInviteDraftFields())) !== null
+      )
+    }
     if (!audience.selectedListId) return null
     const changedImage =
       image !== null && image !== lastSavedImageRef.current ? image : null
@@ -2812,8 +2851,15 @@ export const SmsFlow = ({
   }
 
   // Closing the managed invite without setting it up sends nothing.
+  // Closing it keeps the words as a draft; a save that fails keeps the flow
+  // open, saying so above the buttons.
   const closeFlow = managed
-    ? () => {
+    ? async () => {
+        if (managedSaves && hasWrittenBody) {
+          if (!(await autosave.save())) return
+          toast(DRAFT_AUTOSAVE_COPY.saved)
+          await onDraftSaved?.().catch(() => undefined)
+        }
         if (!managedApprove.isSuccess) {
           trackEvent(EVENTS.Contacts.CivicPanelInviteReviewDismissed, {
             edited: message !== (initialScript ?? ''),
@@ -2834,7 +2880,7 @@ export const SmsFlow = ({
 
   // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty = managed
-    ? message !== (initialScript ?? '')
+    ? false
     : !scheduled &&
       purpose !== null &&
       savedDraft === null &&
@@ -3239,10 +3285,23 @@ export const SmsFlow = ({
         // The managed invite's agreement sits right above the button, so
         // pressing it is the consent.
         managed ? (
-          stepId === 'schedule' ? (
-            <p className="text-sm text-muted-foreground">
-              {MANAGED_PANEL_COPY.flow.agreement(managedInvite?.place ?? null)}
-            </p>
+          autosave.failed || stepId === 'schedule' ? (
+            <>
+              {autosave.failed ? (
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    {DRAFT_AUTOSAVE_COPY.failed}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {stepId === 'schedule' ? (
+                <p className="text-sm text-muted-foreground">
+                  {MANAGED_PANEL_COPY.flow.agreement(
+                    managedInvite?.place ?? null,
+                  )}
+                </p>
+              ) : null}
+            </>
           ) : undefined
         ) : autosave.failed && !scheduled ? (
           <Alert variant="destructive">

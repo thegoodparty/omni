@@ -5,6 +5,7 @@ import {
   CIVIC_PANEL_JOIN_LINE,
   MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
   MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
+  type OutreachDetail,
 } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -60,6 +61,7 @@ vi.mock('@shared/hooks/useUser', () => ({
 const flowProps = vi.hoisted(() => ({
   current: null as null | {
     initialScript?: string
+    resumeDraft?: OutreachDetail | null
     managedInvite?: { place: string | null; onSetUp: () => void }
     onClose: () => void
   },
@@ -134,6 +136,10 @@ beforeEach(() => {
   api.mock('GET /v1/contacts/civic-panel/managed', {
     status: 200,
     data: { panel: null },
+  })
+  api.mock('GET /v1/outreach/serve/drafts/managed-invite', {
+    status: 200,
+    data: { draft: null },
   })
 })
 
@@ -232,11 +238,35 @@ describe('the managed civic panel in the Chief of Staff chat', () => {
       await screen.findByRole('button', { name: 'Review the invite' }),
     )
 
-    expect(screen.getByTestId('sms-flow')).toBeInTheDocument()
+    expect(await screen.findByTestId('sms-flow')).toBeInTheDocument()
     expect(flowProps.current?.initialScript).toMatch(
       /^Hi \{\{first_name\}\}, this is Carla Diaz, your Maplewood City Council Member\./,
     )
     expect(flowProps.current?.managedInvite?.place).toBe('Maplewood')
+    expect(flowProps.current?.resumeDraft).toBeNull()
+  })
+
+  it('opens the invite saved from an earlier review', async () => {
+    const saved = {
+      id: 77,
+      status: 'draft',
+      script: 'Hi {{first_name}}, my own words.',
+      draftState: { channel: 'managed_invite' },
+    } as unknown as OutreachDetail
+    api.mock('GET /v1/outreach/serve/drafts/managed-invite', {
+      status: 200,
+      data: { draft: saved },
+    })
+    const user = userEvent.setup()
+    render(<ChiefOfStaffChatBody active conversationIdOverride="conv" />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Review the invite' }),
+    )
+
+    await waitFor(() =>
+      expect(flowProps.current?.resumeDraft).toMatchObject({ id: 77 }),
+    )
   })
 
   it.each([

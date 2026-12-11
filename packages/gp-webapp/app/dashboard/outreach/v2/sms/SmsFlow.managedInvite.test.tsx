@@ -10,12 +10,14 @@ import {
   parseISO,
   startOfDay,
 } from 'date-fns'
+import { http, HttpResponse } from 'msw'
 import { render } from 'helpers/test-utils/render'
 import { api, mswServer } from 'helpers/test-utils/api-mocking'
 import {
   CIVIC_PANEL_JOIN_LINE,
   MANAGED_CIVIC_PANEL_CONSENT_VERSION,
   type ApproveManagedCivicPanelInput,
+  type OutreachDetail,
   type ServeSmsDraftRequest,
 } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -52,23 +54,30 @@ const DRAFT = managedInviteDraft({
 const messageText = () =>
   screen.getByRole('textbox', { name: 'Message body' }).textContent ?? ''
 
-const open = () => {
+const open = (resumeDraft: OutreachDetail | null = null) => {
   const onSetUp = vi.fn()
   const onClose = vi.fn()
   const onScheduled = vi.fn().mockResolvedValue(undefined)
+  const onDraftSaved = vi.fn().mockResolvedValue(undefined)
   render(
     <SmsFlow
       source="deep_link"
       open
       onClose={onClose}
       onScheduled={onScheduled}
+      onDraftSaved={onDraftSaved}
       surface={SERVE_SMS_SURFACE}
       initialScript={DRAFT}
+      resumeDraft={resumeDraft}
       managedInvite={{ place: 'Maplewood', onSetUp }}
     />,
   )
-  return { onSetUp, onClose, onScheduled }
+  return { onSetUp, onClose, onScheduled, onDraftSaved }
 }
+
+const SAVED_ID = 77
+
+type SavedForm = Record<string, string> & { file?: string }
 
 const submit = () =>
   screen.getByRole('button', { name: 'Set up my civic panel' })
@@ -95,6 +104,8 @@ const toSchedule = async (user: ReturnType<typeof userEvent.setup>) => {
 describe('SmsFlow in its managed civic panel invite mode', () => {
   let requests: string[]
   let approvals: ApproveManagedCivicPanelInput[]
+  let draftSaves: { method: string; form: SavedForm }[]
+  let draftSaveStatus: number
   const record = ({ request }: { request: Request }) => {
     requests.push(`${request.method} ${new URL(request.url).pathname}`)
   }
@@ -102,7 +113,28 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
   beforeEach(() => {
     requests = []
     approvals = []
+    draftSaves = []
+    draftSaveStatus = 200
     mswServer.events.on('request:start', record)
+    // Multipart, which the typed mock cannot read.
+    const saveDraft = async ({ request }: { request: Request }) => {
+      const data = await request.formData()
+      const form: SavedForm = {}
+      data.forEach((value, key) => {
+        // Multipart turns each line break into CRLF; gp-api turns it back.
+        form[key] =
+          typeof value === 'string' ? value.replace(/\r\n/g, '\n') : 'file'
+      })
+      draftSaves.push({ method: request.method, form })
+      return HttpResponse.json(
+        { id: SAVED_ID, status: 'draft' },
+        { status: draftSaveStatus },
+      )
+    }
+    mswServer.use(
+      http.post('*/v1/outreach/serve/drafts', saveDraft),
+      http.put('*/v1/outreach/serve/drafts/:id', saveDraft),
+    )
     api.mock('POST /v1/contacts/civic-panel/managed', ({ body }) => {
       approvals.push(body)
       return { status: 200, data: { panel: null } }
@@ -235,8 +267,10 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
         ),
       },
     )
-    // Never an Outreach row, a list, a checkout or a payment.
+    // Its draft, saved on the way to the start date; never a list, a
+    // checkout or a payment.
     expect(requests.filter((request) => request.startsWith('POST'))).toEqual([
+      'POST /api/v1/outreach/serve/drafts',
       'POST /api/v1/contacts/civic-panel/managed',
     ])
     expect(requests.some((request) => /checkout|payment/.test(request))).toBe(
@@ -336,5 +370,64 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
       EVENTS.Contacts.CivicPanelInviteReviewDismissed,
       { edited: false },
     )
+  })
+
+  it('saves the invite as a draft when closed, with no list or image', async () => {
+    const user = userEvent.setup()
+    const { onClose, onDraftSaved } = open()
+    await screen.findByRole('textbox', { name: 'Message body' })
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(draftSaves).toEqual([
+      {
+        method: 'POST',
+        form: {
+          outreachType: 'text',
+          name: 'Civic panel invite',
+          script: DRAFT,
+          draftState: JSON.stringify({ channel: 'managed_invite' }),
+        },
+      },
+    ])
+    expect(onDraftSaved).toHaveBeenCalled()
+  })
+
+  it('reopens a saved invite on its words and start day, and saves it in place', async () => {
+    const user = userEvent.setup()
+    const day = addDays(startOfDay(new Date()), 10)
+    const saved = {
+      id: SAVED_ID,
+      status: 'draft',
+      script: `${DRAFT} My own words.`,
+      plannedSendAt: day,
+      draftState: { channel: 'managed_invite' },
+    } as unknown as OutreachDetail
+    const { onClose } = open(saved)
+    await screen.findByRole('textbox', { name: 'Message body' })
+    expect(messageText()).toContain('My own words.')
+
+    await toSchedule(user)
+    await waitFor(() => expect(draftSaves).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(draftSaves.map((save) => save.method)).toEqual(['PUT', 'PUT'])
+    expect(draftSaves[1]?.form.plannedSendAt).toBe(day.toISOString())
+  })
+
+  it('stays open and says so when the draft cannot be saved', async () => {
+    const user = userEvent.setup()
+    draftSaveStatus = 500
+    const { onClose } = open()
+    await screen.findByRole('textbox', { name: 'Message body' })
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(
+      await screen.findByText("Couldn't save your draft. Try again."),
+    ).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -182,8 +182,9 @@ panel route: 404 with the flag off, 400 for a non-`eo-` org.
   Constituents section and the cards never count to a different goal
   than the one that turns the civic panel ready. Idempotent per office: an enrollment that is not
   stopped comes back unchanged; a stopped one is approved again in place.
-  Every approval deletes the office's saved plan (below), in the same
-  transaction as its write.
+  Every approval deletes the office's saved plan (below) and its saved
+  invite draft (the `managed_invite` text draft, `managedInviteDraftWhere`),
+  in the same transaction as its write.
 - `PATCH { action }`: `pause` from building, `resume` from paused.
   Anything else is a 409; no enrollment is a 404; any other action is a 400. Each write is conditional on the status it leaves from.
   A 409 means the status moved since the page loaded, so the Invites card
