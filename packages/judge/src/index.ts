@@ -30,3 +30,7 @@ export {
   type ChatScope,
   type ChatTurnsInput,
 } from './chatTurns'
+export {
+  createPreviewContext,
+  type PreviewContextOptions,
+} from './previewContext'
