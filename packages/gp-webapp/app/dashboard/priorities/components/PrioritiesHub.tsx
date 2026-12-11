@@ -76,6 +76,7 @@ const PrioritiesHub = ({
   const [archivingId, setArchivingId] = useState<string | null>(null)
   const [dismissingId, setDismissingId] = useState<string | null>(null)
   const [dismissedIds, setDismissedIds] = useState<string[]>([])
+  const [prioritizedIds, setPrioritizedIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const changedHere = useRef(false)
@@ -132,14 +133,16 @@ const PrioritiesHub = ({
           (issue) =>
             !issue.prioritized &&
             !issue.dismissed &&
-            !dismissedIds.includes(issue.id),
+            !dismissedIds.includes(issue.id) &&
+            !prioritizedIds.includes(issue.id),
         )
         .slice(0, 4),
-    [seedIssues, dismissedIds],
+    [seedIssues, dismissedIds, prioritizedIds],
   )
 
-  // Adding a priority is the start of working it, so go straight into its
-  // conversation rather than leaving a new row on the list.
+  // A priority written in the form is the start of working it, so it opens its
+  // conversation. One pulled from the seed lane stays on the list, so an
+  // official can pick up several issues before working any of them.
   const openPriority = (id: string): void => {
     router.push(`/dashboard/priorities/${id}`)
   }
@@ -154,7 +157,10 @@ const PrioritiesHub = ({
       setItems((prev) =>
         prev.some((p) => p.id === created.id) ? prev : [...prev, created],
       )
-      openPriority(created.id)
+      setPrioritizedIds((prev) => [...prev, issue.id])
+      // Drops the router's cached copy of this page, which still offers the
+      // issue in the seed lane.
+      router.refresh()
     } catch {
       setError('Could not add that issue. Please try again.')
     } finally {

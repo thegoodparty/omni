@@ -57,6 +57,7 @@ const issue = (
 describe('PrioritiesHub', () => {
   beforeEach(() => {
     vi.mocked(router.refresh).mockClear()
+    vi.mocked(router.push).mockClear()
     vi.mocked(listPriorities).mockReturnValue(
       new Promise<Priority[]>(() => undefined),
     )
@@ -87,14 +88,19 @@ describe('PrioritiesHub', () => {
     )
   })
 
-  it('opens the new priority conversation after adding it', async () => {
+  it('moves an issue into the list without opening it', async () => {
     const added = priority({ id: 'p2', title: 'Sidewalk gaps' })
     vi.mocked(prioritizeCommunityIssue).mockResolvedValue(added)
-    render(<PrioritiesHub priorities={[priority()]} seedIssues={[issue()]} />)
-    fireEvent.click(screen.getByText('Make this a priority'))
-    await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith('/dashboard/priorities/p2'),
+    render(
+      <PrioritiesHub
+        priorities={[priority()]}
+        seedIssues={[issue({ title: 'Broken sidewalks' })]}
+      />,
     )
+    fireEvent.click(screen.getByText('Make this a priority'))
+    expect(await screen.findByText('Sidewalk gaps')).toBeInTheDocument()
+    expect(screen.queryByText('Broken sidewalks')).not.toBeInTheDocument()
+    expect(router.push).not.toHaveBeenCalled()
   })
 
   it('tells the user what to do when they hold no priorities', () => {
