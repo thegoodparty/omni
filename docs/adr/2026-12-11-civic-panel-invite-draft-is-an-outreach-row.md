@@ -3,7 +3,7 @@ title: The civic panel invite's draft is one Serve text Outreach row per office
 status: active
 decided_by: [agent]
 date: 2026-12-11
-code: ['#PR']
+code: ['#4484']
 scope:
   - packages/gp-api/src/outreach/outreachServeDraft.controller.ts
   - packages/gp-api/src/outreach/services/outreachDraft.service.ts
