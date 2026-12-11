@@ -381,7 +381,11 @@ the page.
 
 ```ts
 winOfficeResearchBackfill: defineJob({
-  schema: z.object({ campaignId: z.number().int().positive(), dryRun: z.boolean() }),
+  schema: z.object({
+    campaignId: z.number().int().positive(),
+    cohort: z.enum(['confirmed', 'prepared']),
+    electionDate: z.iso.date(),
+  }),
   worker: (job, { get }) => get(WinOfficeService).runResearchBackfill(job),
   alertAfterWaitingMinutes: 60,
   concurrency: 3,
@@ -414,6 +418,14 @@ with `send()`, so the payload is checked against the job's own schema and a
 name that is not a dispatchable entry is a 404. `JobsService.listDispatchable()`
 and `dispatch(name, data)` are the two methods; nothing else may import the
 registry at runtime (see § Adding a job).
+
+Two older routes still dispatch a job themselves, and neither is a reason to
+add a third. `POST admin/elected-office/welcome-research/backfill` resolves a
+cohort into campaign ids before it fans out, which is a query the console
+cannot express, so it stays a route until it takes its cohort as a payload.
+`POST outreach/admin/sms/backfill-replies` is a plain `send()` of
+`winReplyBackfill` and duplicates the Jobs page; fold it in when the SMS
+console next changes.
 
 ## Dead letters
 

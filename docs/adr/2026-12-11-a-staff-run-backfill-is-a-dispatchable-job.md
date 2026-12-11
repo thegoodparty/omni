@@ -51,9 +51,15 @@ alternative to a console dispatch is not "an engineer runs the script", it is
 - **A descriptor with a label, description and preview function.** The label
   is a second name for a queue name the operator can read, and a preview is
   per-backfill code the flag cannot express — a `dryRun` in the payload does
-  the same job and is already the convention.
+  the same job and is already the convention both backfills that exist
+  follow.
 - **Keeping scripts and adding a console.** Two ways to run one backfill, and
   only one of them is visible.
+
+The two routes that dispatched a backfill before this record still exist and
+are documented as exceptions in `packages/gp-api/src/jobs/AGENTS.md`
+§ Dispatchable jobs: neither adds a third shape, and a new backfill does not
+get one.
 
 ## Revisit if
 
