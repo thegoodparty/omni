@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the review page: render the flows with the real styleguide components and inline them.
 
-Usage: build.py <src.html> <out-dir>
+Usage: build.py <src.html> <out-dir> [--draft]
 
 Runs scripts/flow/build.mjs on <work>/flow/option-[abc].tsx (<work> is the folder
 above src.html's), which needs node and the repo's node_modules (npm ci). Then
@@ -14,6 +14,10 @@ so check.py reads only the page's own CSS and script. Fails if any {{placeholder
 is left, including {{PRODUCT}} on <main> ("win", "serve" or "both"). Works the
 same for both templates: page-template.html (three options) and
 page-template-one.html (one design, #option-a only).
+
+--draft is for the main-screen stop (options-workflow.md step 6), before the
+page's text is written: it blanks every placeholder but {{PRODUCT}}, which must
+already be filled. Never publish a draft build.
 
 If <work>/build/ exists next to <work>/page/src.html, inlines each build-shape
 fragment <work>/build/option-x.html at the end of its #option-x section and the
@@ -69,10 +73,13 @@ def snapshot_templates(oid, snap):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    draft = '--draft' in args
+    args = [a for a in args if a != '--draft']
+    if len(args) != 2:
         print(__doc__)
         sys.exit(2)
-    src, out = Path(sys.argv[1]), Path(sys.argv[2])
+    src, out = Path(args[0]), Path(args[1])
     html = src.read_text()
     work = src.resolve().parent.parent
     build = work / 'build'
@@ -101,6 +108,8 @@ def main():
         html = html[:mount.start()] + tag + '\n' + snapshot_templates(oid, data) + html[mount.end():]
     script = '<script>/*GP_FLOW_JS*/\n' + js.replace('</script', '<\\/script') + '\n/*GP_FLOW_JS end*/</script>\n'
     html = html.replace('</body>', script + '</body>', 1)
+    if draft:
+        html = re.sub(r'\{\{(?!PRODUCT\}\})[A-Z0-9_]+\}\}', '', html)
     left = sorted(set(re.findall(r'\{\{[A-Z0-9_]+\}\}', html)))
     if left:
         sys.exit('unfilled placeholders: ' + ', '.join(left))

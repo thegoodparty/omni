@@ -240,13 +240,17 @@ copying them.
    `npm ci` in the checkout first) and writes `index.html`.
 
    **Main screen first.** Before the rest of the flow, draw only the screen
-   the task changes most (in each option, with three), with the fixture data,
-   build, and run `shoot.mjs --only a/<key>` (`b/<key>`, `c/<key>`) on it.
-   Show the person the 375 and 1280 shots with one line on what to look at,
-   and wait. Fix what they say on that screen, then draw the other steps,
-   the states and the paths. With three options, each subagent draws its
-   main screen first and returns; resume it with the person's corrections. A
-   run with no person to ask goes straight on.
+   the task changes most (in each option, with three), with the fixture data.
+   The page's text isn't written yet, so fill `data-product` on `<main>` and
+   build with `python3 scripts/build.py <work>/page/src.html <work>/page
+   --draft`, which blanks the other placeholders; then run `shoot.mjs --only
+   a/<key>` (`b/<key>`, `c/<key>`) on it. Show the person the 375 and 1280
+   shots with one line on what to look at, and wait. Fix what they say on
+   that screen, then draw the other steps, the states and the paths, and
+   build without `--draft` as above. With three options, each subagent draws
+   only its main screen first and returns; you run the draft build and the
+   shots on all three, then resume each subagent with the person's
+   corrections. A run with no person to ask goes straight on.
 7. **Check.** Run both scripts and fix every line they print.
    - `python3 scripts/check.py --skip-build-shape <work>/page/index.html`
      checks the page against "Every option must have" and "Page rules" in
