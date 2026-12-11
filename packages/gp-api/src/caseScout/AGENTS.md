@@ -6,9 +6,10 @@ a fictional case for the worst ones (turns, a condition and 1 to 4
 statements), runs every draft through the PII gate, and writes the night's
 de-identified cases as a handoff for the Delegate swarm, which, when sending is
 on, appends them to the agent's assertion case list as known-failing cases and
-opens the PR. Only Chief of Staff has an assertion suite
-(`chats/general/chief-of-staff/chief_of_staff_checks.cases.json`); other
-agents' drafts stay in the bucket. Design: the Universal Judge Case Iteration
+opens the PR. Chief of Staff and Campaign Manager each have an assertion suite
+(`chats/general/chief-of-staff/chief_of_staff_checks.cases.json`,
+`chats/general/campaign-manager/campaign_assistant_checks.cases.json`); any
+other agent's drafts stay in the bucket. Design: the Universal Judge Case Iteration
 TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
 and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 
@@ -176,7 +177,8 @@ version 2: `{ version, runId, environment, cases, needsSetup }`. A case is the
 assertion list's case plus routing, `{ suite, id, turns, condition,
 statements, severity }`: a drafted `question` becomes one turn, `caseId`
 becomes `id`, and the suite comes from `HANDOFF_SUITES` in
-`util/handoff.util.ts` (`chief_of_staff` to `chief_of_staff_checks`). A
+`util/handoff.util.ts` (`chief_of_staff` to `chief_of_staff_checks`,
+`campaign_assistant` to `campaign_assistant_checks`). A
 needs-setup line is `{ suite, what, severity }`. Built from `bundle.json` only,
 so every free-text string is one `outboundStrings` returns and the gate passed.
 Never in it: conversation, session or message ids, `failureSummary`, list-full

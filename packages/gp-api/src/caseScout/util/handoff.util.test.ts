@@ -28,7 +28,7 @@ const bundle: Bundle = {
       failureSummary: `stated turnout unsourced in ${SESSION_ID}`,
     },
     {
-      agentId: 'campaign_assistant',
+      agentId: 'ordinance_flow',
       severity: 2,
       case: {
         caseId: 'two-turn-follow-up',
@@ -62,7 +62,7 @@ const bundle: Bundle = {
       what: 'An office with a meeting already on file.',
     },
     {
-      agentId: 'campaign_assistant',
+      agentId: 'ordinance_flow',
       severity: 2,
       what: 'An account with a recount pending.',
     },
@@ -108,7 +108,7 @@ const bundle: Bundle = {
 }
 
 describe('buildHandoff', () => {
-  it('sends Chief of Staff assertion drafts and keeps the rest home', () => {
+  it('sends assertion drafts for agents with a suite and keeps the rest home', () => {
     expect(buildHandoff(bundle, 'dev')).toEqual({
       version: 2,
       runId: '2026-11-20',
@@ -136,12 +136,12 @@ describe('buildHandoff', () => {
   })
 
   it('sends an empty batch on a night with nothing for a suite', () => {
-    const caOnly: Bundle = {
+    const noSuiteOnly: Bundle = {
       ...bundle,
       drafts: [bundle.drafts[1]!],
       needsSetup: [bundle.needsSetup[2]!],
     }
-    const handoff = buildHandoff(caOnly, 'prod')
+    const handoff = buildHandoff(noSuiteOnly, 'prod')
     expect(handoff.cases).toEqual([])
     expect(handoff.needsSetup).toEqual([])
   })
