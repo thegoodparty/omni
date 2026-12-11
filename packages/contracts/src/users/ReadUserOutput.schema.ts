@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { CreateUserInputSchema } from './CreateUserInput.schema'
 import { UserMetaDataSchema } from './UserMetaData.schema'
 import { EmailSchema } from '../shared/Email.schema'
-import { PhoneSchema } from '../shared/Phone.schema'
+import { StoredPhoneSchema } from '../shared/Phone.schema'
 import { makeOptional } from '../shared/zod.util'
 import { zCoerceDate } from '../shared/Date.schema'
 
@@ -27,7 +27,7 @@ export const ReadUserOutputSchema = CreateUserInputSchema.omit({
   // and because Zod validates the whole `data` array, a single bad row failed
   // an entire page of GET /v1/users rather than degrading one field.
   zip: z.string().nullish(),
-  phone: makeOptional(PhoneSchema),
+  phone: makeOptional(StoredPhoneSchema),
   id: z.number(),
   email: EmailSchema,
   avatar: z.string().nullish(),

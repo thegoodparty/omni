@@ -376,7 +376,7 @@ export {
 } from './people/PeopleAggregates.schema'
 
 export { EmailSchema } from './shared/Email.schema'
-export { PhoneSchema } from './shared/Phone.schema'
+export { PhoneSchema, StoredPhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export { PasswordSchema } from './shared/Password.schema'
 export {

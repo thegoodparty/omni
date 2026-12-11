@@ -241,8 +241,11 @@ describe('ClerkAuthService', () => {
         unsafeMetadata: { phone: ' 5551234567 ' },
       })
 
+      // The metadata copy is user-writable, so it goes through PhoneSchema
+      // rather than being trusted — which also lands the canonical E.164 form
+      // on User.phone instead of the padded digits the form happened to send.
       await expect(service.getUser('user_1')).resolves.toMatchObject({
-        phone: '5551234567',
+        phone: '+15551234567',
       })
     })
 
