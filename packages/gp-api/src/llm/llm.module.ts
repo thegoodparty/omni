@@ -8,12 +8,18 @@ import {
   STREAM_TEXT_TOKEN,
 } from './services/llm.service'
 import { WebGroundedCompletionService } from './services/webGroundedCompletion.service'
+import {
+  AgentCoreWebAnswerTransport,
+  WEB_ANSWER_TRANSPORT,
+} from './services/webAnswerTransport'
 
 @Module({
   imports: [AgentWebModule],
   providers: [
     LlmService,
     WebGroundedCompletionService,
+    AgentCoreWebAnswerTransport,
+    { provide: WEB_ANSWER_TRANSPORT, useExisting: AgentCoreWebAnswerTransport },
     { provide: STREAM_TEXT_TOKEN, useValue: streamText },
     { provide: GENERATE_TEXT_TOKEN, useValue: generateText },
     { provide: GENERATE_OBJECT_TOKEN, useValue: generateObject },
