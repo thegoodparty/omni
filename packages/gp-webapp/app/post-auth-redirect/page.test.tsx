@@ -956,6 +956,47 @@ describe('PostAuthRedirectPage', () => {
     resolverSpy.mockRestore()
   })
 
+  // A resident-only account has no campaign and no seat, so candidate
+  // onboarding here is the same actively-destructive default it is for a
+  // volunteer. The catch reads `residentOnlySlug`, declared beside
+  // `activeOrgIsVolunteer` for exactly this reason.
+  it('outer catch: resolver throws after a resident-only org is confirmed; sends them to their shell, not onboarding', async () => {
+    const resolverSpy = vi
+      .spyOn(resolverModule, 'resolvePostAuthRedirectPath')
+      .mockImplementationOnce(() => {
+        throw new Error('boom')
+      })
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        roles: [],
+        phone: null,
+        createdAt: '2025-01-01T00:00:00Z',
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', { status: 404, data: {} })
+    api.mock('GET /v1/elected-office/current', { status: 404, data: {} })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/resident/eo-resident-panel'),
+    )
+    expect(replaceSpy).not.toHaveBeenCalledWith('/onboarding/office-selection')
+    resolverSpy.mockRestore()
+  })
+
   // ENG-11072: gp-api's UseCampaignGuard fails closed on a volunteer
   // membership, so this call always 403s for one — skip it outright rather
   // than firing a request whose response is thrown away either way. The null

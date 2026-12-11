@@ -106,9 +106,14 @@ volunteer`); resident is denied.
   cannot keep `team_role` alive on a removed member's HubSpot contact, and
   `OutreachAssignmentService` refuses a resident as an assignee so the
   manager-only route cannot be used to learn who holds a panel row.
+- `OutreachAssignmentService.listAssigneeDetails` drops an assignment whose
+  assignee holds a resident row rather than only omitting them from the role
+  map: the map's fallback reads a missing userId as the OWNER.
 - The phone step is exempted only for an account that actually holds a panel
   (`isResidentOnly && length > 0`); a brand-new zero-org account still collects
   a phone, while the team-invite probe keeps its zero-org-inclusive value.
+  `residentOnlySlug` is declared outside the resolver's `try` so its catch
+  sends a resident to their shell instead of into candidate onboarding.
 
 ## Alternatives rejected
 

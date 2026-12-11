@@ -41,6 +41,9 @@ const PostAuthRedirectPage = () => {
     // Promise.all calls (ENG-11071: onboarding is destructive for a
     // confirmed volunteer, so this can't stay trapped inside the try block).
     let activeOrgIsVolunteer = false
+    // Same reason as `activeOrgIsVolunteer`: the catch below has to still know
+    // where a resident-only account belongs if something later throws.
+    let residentOnlySlug: string | null = null
     ;(async () => {
       try {
         // An explicit deep-link destination forwarded by the login flow when
@@ -138,9 +141,7 @@ const PostAuthRedirectPage = () => {
         // account. `holdsResidentOrg` is the panel-holding half.
         const isResidentOnly = organizations.every((o) => o.role === 'resident')
         const holdsResidentOrg = isResidentOnly && organizations.length > 0
-        const residentOnlySlug = holdsResidentOrg
-          ? (activeOrg?.slug ?? null)
-          : null
+        residentOnlySlug = holdsResidentOrg ? (activeOrg?.slug ?? null) : null
 
         const [userRes, statusRes, electedRes, electedMineRes] =
           await Promise.all([
@@ -347,13 +348,19 @@ const PostAuthRedirectPage = () => {
       } catch (e) {
         console.error('post-auth-redirect error', e)
         // Don't strand new users on a blank /dashboard if something throws —
-        // onboarding is the safe default for unknown state. EXCEPT when
-        // `activeOrgIsVolunteer` was already confirmed true before the
-        // throw: onboarding there is actively destructive (it creates a
-        // campaign for someone who was never meant to have one), while
-        // /dashboard's server-side candidateAccess() gate re-checks the org
-        // role fresh and still bounces a real volunteer to /volunteer
-        // (ENG-11071).
+        // onboarding is the safe default for unknown state. EXCEPT when the
+        // account's own org role was already confirmed before the throw:
+        // onboarding there is actively destructive (it creates a campaign for
+        // someone who was never meant to have one). A resident has nowhere
+        // else to go, so they go to their shell; a volunteer goes to
+        // /dashboard, where candidateAccess() re-checks the role fresh and
+        // bounces them to /volunteer (ENG-11071).
+        if (residentOnlySlug) {
+          window.location.replace(
+            `/resident/${encodeURIComponent(residentOnlySlug)}`,
+          )
+          return
+        }
         window.location.replace(
           activeOrgIsVolunteer ? '/dashboard' : WIN_ONBOARDING_PATH,
         )

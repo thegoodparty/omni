@@ -228,7 +228,15 @@ export class OutreachAssignmentService extends createPrismaBase(
       this.client.outreach.findUniqueOrThrow({ where: { id: outreachId } }),
     ])
     // Matches `assignValidated`: a resident row is not an assignable member, so
-    // an assignment left behind by an role change must not list them either.
+    // an assignment left behind by a role change must not list them either.
+    // Filtering here rather than after the map matters: the fallback below
+    // reads a userId missing from the map as the OWNER, so dropping a resident
+    // from the map alone would relabel them as one.
+    const residentUserIds = new Set(
+      memberships
+        .filter((m) => m.role === OrganizationRole.resident)
+        .map((m) => m.userId),
+    )
     const roleByUserId = new Map(
       memberships
         .filter((m) => m.role !== OrganizationRole.resident)
@@ -242,17 +250,19 @@ export class OutreachAssignmentService extends createPrismaBase(
         )
       : new Map<number, number>()
 
-    return assignments.map((assignment) => {
-      // A userId absent from memberships is the owner: the owner never gets
-      // an OrganizationMembership row, and any non-owner member missing one
-      // would already have had this row cascade-deleted on removal.
-      const role =
-        roleByUserId.get(assignment.assigneeUserId) ?? OrganizationRole.owner
-      const loggedCount = native
-        ? (loggedCountByUserId.get(assignment.assigneeUserId) ?? 0)
-        : null
-      return this.toAssigneeResponse(assignment, role, loggedCount)
-    })
+    return assignments
+      .filter((assignment) => !residentUserIds.has(assignment.assigneeUserId))
+      .map((assignment) => {
+        // A userId absent from memberships is the owner: the owner never gets
+        // an OrganizationMembership row, and any non-owner member missing one
+        // would already have had this row cascade-deleted on removal.
+        const role =
+          roleByUserId.get(assignment.assigneeUserId) ?? OrganizationRole.owner
+        const loggedCount = native
+          ? (loggedCountByUserId.get(assignment.assigneeUserId) ?? 0)
+          : null
+        return this.toAssigneeResponse(assignment, role, loggedCount)
+      })
   }
 
   // Per-assignee logged-interaction count on one outreach envelope (ENG-11078).

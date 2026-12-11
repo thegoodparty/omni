@@ -483,6 +483,45 @@ describe('GET /v1/outreach/:id/assignments', () => {
     ])
   })
 
+  // The list's role fallback reads "userId missing from memberships" as the
+  // OWNER. Filtering a resident out of that map alone would relabel a leftover
+  // assignment as one, so the assignment itself has to be dropped.
+  it('leaves out an assignment whose assignee holds a resident row', async () => {
+    const outreach = await createOutreach()
+    const resident = await createMemberUser({ email: 'panel-list@example.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+    const member = await createMemberUser({
+      email: 'list-member-2@example.com',
+    })
+    await addMembership(member.id, OrganizationRole.volunteer)
+    await service.prisma.outreachAssignment.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        outreachId: outreach.id,
+        assigneeUserId: resident.id,
+        assignedByUserId: service.user.id,
+      },
+    })
+    await service.prisma.outreachAssignment.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        outreachId: outreach.id,
+        assigneeUserId: member.id,
+        assignedByUserId: service.user.id,
+      },
+    })
+
+    const result = await service.client.get(
+      `/v1/outreach/${outreach.id}/assignments`,
+      orgHeaders(),
+    )
+
+    expect(result.status).toBe(HttpStatus.OK)
+    expect(
+      (result.data.assignees as { userId: number }[]).map((a) => a.userId),
+    ).toEqual([member.id])
+  })
+
   it('returns per-assignee loggedCount for a nativePhoneBanking list', async () => {
     const filter = await service.prisma.voterFileFilter.create({
       data: { organizationSlug: ORG_SLUG, name: 'assignments PB audience' },
