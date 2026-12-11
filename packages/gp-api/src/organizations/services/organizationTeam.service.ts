@@ -247,39 +247,14 @@ export class OrganizationTeamService {
     let assignedOutreachId: number | null = null
     try {
       membership = await this.membership.client.$transaction(async (tx) => {
-        // A resident row is not a team seat, so accepting an invite UPGRADES it
-        // in place instead of hitting @@unique([organizationSlug, userId]).
-        // Without this the create conflicts, the catch below reads the resident
-        // row back, and the accept reports success having applied nothing —
-        // the invitee stays a panel member and never reaches the team.
-        const residentRow = await tx.organizationMembership.findUnique({
-          where: {
-            organizationSlug_userId: {
-              organizationSlug: metadata.organizationSlug,
-              userId: user.id,
-            },
+        const created = await tx.organizationMembership.create({
+          data: {
+            organizationSlug: metadata.organizationSlug,
+            userId: user.id,
+            role: metadata.role,
+            invitedByUserId: metadata.invitedByUserId,
           },
-          select: { id: true, role: true },
         })
-        const upgrading =
-          residentRow?.role === OrganizationRole.resident ? residentRow : null
-
-        const created = upgrading
-          ? await tx.organizationMembership.update({
-              where: { id: upgrading.id },
-              data: {
-                role: metadata.role,
-                invitedByUserId: metadata.invitedByUserId,
-              },
-            })
-          : await tx.organizationMembership.create({
-              data: {
-                organizationSlug: metadata.organizationSlug,
-                userId: user.id,
-                role: metadata.role,
-                invitedByUserId: metadata.invitedByUserId,
-              },
-            })
 
         // Backfills the invite's name and phone onto a blank profile — never
         // overwrites either field the invitee already set for themselves.
@@ -338,29 +313,7 @@ export class OrganizationTeamService {
       if (!existing) {
         throw err
       }
-      // A resident row the invitee created by signing up through /join while
-      // this accept was in flight: `join` reads-then-creates with no lock, so
-      // its row can land between this call's own read and its create. The
-      // conflict is real but the accept did NOT happen, and treating the
-      // resident row as the winning accept would clear the invite metadata and
-      // report success while leaving them a panel member with the invite used
-      // up. Upgrade the row to the invited role instead, which is what the
-      // accept was for.
-      if (existing.role === OrganizationRole.resident) {
-        const upgraded = await this.membership.model.update({
-          where: { id: existing.id },
-          data: {
-            role: metadata.role,
-            invitedByUserId: metadata.invitedByUserId,
-          },
-        })
-        membership = upgraded
-        void this.analytics
-          .track(user.id, EVENTS.Team.InviteAccepted, { role: metadata.role })
-          .catch(() => undefined)
-      } else {
-        membership = existing
-      }
+      membership = existing
 
       // The retried call's own transaction throws on the membership
       // create BEFORE tryAssignOutreachInTx ever runs, so this branch
@@ -454,7 +407,7 @@ export class OrganizationTeamService {
       )
     }
 
-    const existing = await this.findTeamMembershipOrThrow(
+    const existing = await this.findMembershipOrThrow(
       organization.slug,
       targetUserId,
     )
@@ -500,7 +453,7 @@ export class OrganizationTeamService {
       throw new BadRequestException('Cannot remove the organization owner')
     }
 
-    const existing = await this.findTeamMembershipOrThrow(
+    const existing = await this.findMembershipOrThrow(
       organization.slug,
       targetUserId,
     )
@@ -610,19 +563,14 @@ export class OrganizationTeamService {
     }
   }
 
-  // A resident row is not a team seat: `listTeam` hides it, so no route may
-  // mutate it either. Refusing it as "not a member" is what keeps the team view
-  // and the team operations describing the same set of people — an owner who
-  // wants this person on the team invites them, and the invite upgrades the
-  // resident row in place.
-  private async findTeamMembershipOrThrow(
+  private async findMembershipOrThrow(
     organizationSlug: string,
     userId: number,
   ): Promise<OrganizationMembership> {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
-    if (!existing || existing.role === OrganizationRole.resident) {
+    if (!existing) {
       throw new NotFoundException('Member not found')
     }
     return existing
@@ -657,21 +605,7 @@ export class OrganizationTeamService {
             },
           })
 
-    // A resident row is not a team seat, so it never counts as "already a
-    // member": the panel member signed up through /join, and inviting them is
-    // how a resident becomes staff or a volunteer. The row is upgraded IN PLACE
-    // (same row, same unique key) rather than duplicated, so the panel
-    // membership becomes the team membership — `listTeam` then shows them, and
-    // nothing has to clean up the old row.
-    const upgradingResident =
-      existingMembership?.role === OrganizationRole.resident
-        ? existingMembership
-        : null
-
-    if (
-      existingUser.id === organization.ownerId ||
-      (existingMembership && !upgradingResident)
-    ) {
+    if (existingUser.id === organization.ownerId || existingMembership) {
       throw new ConflictException(
         'This person is already a member of the organization',
       )
@@ -692,25 +626,12 @@ export class OrganizationTeamService {
     // transaction as the membership row in both sub-branches — otherwise a
     // crash after the membership commits silently loses the phone with no
     // retry (re-inviting the same email 409s).
-    // An upgrade writes the same fields a create would, onto the row the
-    // resident already holds; both branches below stay identical otherwise.
-    const writeMembership = (
-      tx: Prisma.TransactionClient,
-    ): Promise<OrganizationMembership> =>
-      upgradingResident
-        ? tx.organizationMembership.update({
-            where: { id: upgradingResident.id },
-            data: {
-              role,
-              invitedByUserId,
-            },
-          })
-        : tx.organizationMembership.create({ data: membershipData })
-
     const created =
       outreachId !== undefined
         ? await this.membership.client.$transaction(async (tx) => {
-            const membership = await writeMembership(tx)
+            const membership = await tx.organizationMembership.create({
+              data: membershipData,
+            })
             await this.resolveOutreachAssignments().assign(
               organization.slug,
               outreachId,
@@ -727,7 +648,9 @@ export class OrganizationTeamService {
             return membership
           })
         : await this.membership.client.$transaction(async (tx) => {
-            const membership = await writeMembership(tx)
+            const membership = await tx.organizationMembership.create({
+              data: membershipData,
+            })
             if (phone) {
               await tx.user.updateMany({
                 where: { id: existingUser.id, phone: null },
@@ -762,7 +685,6 @@ export class OrganizationTeamService {
       email: existingUser.email,
       name: getUserFullName(existingUser) || null,
       role,
-      ...(upgradingResident ? { fromRole: upgradingResident.role } : {}),
     })
 
     return {
@@ -933,7 +855,7 @@ export class OrganizationTeamService {
         // A resident row is not a team seat (see `listTeam`), so it does not
         // keep `team_role` alive on the HubSpot contact. Counting it would
         // leave the property set for a removed member who also joined any
-        // office's civic panel through /join.
+        // office's civic panel.
         this.membership.model.count({
           where: { userId, role: { not: OrganizationRole.resident } },
         }),

@@ -1,9 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import {
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
-  type JoinOffice,
-  type JoinOfficeLookupResponse,
-  type JoinOfficeResponse,
+  type ResidentJoinOffice,
+  type ResidentJoinLookupResponse,
+  type ResidentJoinResponse,
 } from '@goodparty_org/contracts'
 import {
   ManagedCivicPanelStatus,
@@ -17,7 +17,10 @@ import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { getUserFullName } from '@/users/util/users.util'
 
-type JoinableOffice = { organization: Organization; office: JoinOffice }
+type ResidentJoinableOffice = {
+  organization: Organization
+  office: ResidentJoinOffice
+}
 
 // A resident signs themselves up for an elected official's civic panel. This
 // service resolves which office is open to sign-up and writes the membership;
@@ -28,7 +31,7 @@ type JoinableOffice = { organization: Organization; office: JoinOffice }
 // off all read as "no such office", and the caller 404s. Nothing about a
 // panel's members, goal or owner's account crosses to a logged-out visitor.
 @Injectable()
-export class JoinService extends createPrismaBase(
+export class ResidentJoinService extends createPrismaBase(
   MODELS.OrganizationMembership,
 ) {
   constructor(
@@ -38,7 +41,7 @@ export class JoinService extends createPrismaBase(
     super()
   }
 
-  async lookup(officeSlug: string): Promise<JoinOfficeLookupResponse> {
+  async lookup(officeSlug: string): Promise<ResidentJoinLookupResponse> {
     const resolved = await this.resolveJoinableOfficeCached(officeSlug)
     return { office: resolved?.office ?? null }
   }
@@ -48,7 +51,7 @@ export class JoinService extends createPrismaBase(
   // can never overwrite a manager or a volunteer. There is no path here that
   // writes any role but `resident`, and none that grants staff or volunteer
   // access.
-  async join(officeSlug: string, user: User): Promise<JoinOfficeResponse> {
+  async join(officeSlug: string, user: User): Promise<ResidentJoinResponse> {
     // Deliberately the uncached read: this one authorises a real membership
     // row, so it must see a panel the moment it closes rather than up to a
     // minute later.
@@ -114,7 +117,7 @@ export class JoinService extends createPrismaBase(
   // and the only invalidation that matters is the passage of time.
   private readonly joinableCache = new Map<
     string,
-    { value: JoinableOffice | null; at: number }
+    { value: ResidentJoinableOffice | null; at: number }
   >()
 
   private static readonly JOINABLE_TTL_MS = 60_000
@@ -130,14 +133,17 @@ export class JoinService extends createPrismaBase(
   // read is never cached.
   private async resolveJoinableOfficeCached(
     officeSlug: string,
-  ): Promise<JoinableOffice | null> {
+  ): Promise<ResidentJoinableOffice | null> {
     const cached = this.joinableCache.get(officeSlug)
-    if (cached && Date.now() - cached.at < JoinService.JOINABLE_TTL_MS) {
+    if (
+      cached &&
+      Date.now() - cached.at < ResidentJoinService.JOINABLE_TTL_MS
+    ) {
       return cached.value
     }
 
     const value = await this.resolveJoinableOffice(officeSlug)
-    if (this.joinableCache.size >= JoinService.JOINABLE_CACHE_MAX) {
+    if (this.joinableCache.size >= ResidentJoinService.JOINABLE_CACHE_MAX) {
       const oldest = this.joinableCache.keys().next()
       if (!oldest.done) this.joinableCache.delete(oldest.value)
     }
@@ -147,7 +153,7 @@ export class JoinService extends createPrismaBase(
 
   private async resolveJoinableOffice(
     officeSlug: string,
-  ): Promise<JoinableOffice | null> {
+  ): Promise<ResidentJoinableOffice | null> {
     const organization = await this.client.organization.findUnique({
       where: { slug: officeSlug },
       include: { owner: true },
@@ -186,7 +192,7 @@ export class JoinService extends createPrismaBase(
       this.logger.warn({
         err,
         officeSlug: organization.slug,
-        msg: 'Join page office position did not resolve; treating it as closed',
+        msg: 'Resident sign-up office position did not resolve; treating it as closed',
       })
       return null
     }

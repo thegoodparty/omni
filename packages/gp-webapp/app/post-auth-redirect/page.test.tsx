@@ -1072,6 +1072,35 @@ describe('PostAuthRedirectPage', () => {
       )
     })
 
+    // A zero-org account is "every org is resident" too, because `[].every` is
+    // true. The resident exemption has to require a panel actually held, or a
+    // brand-new sign-up skips the phone step it was never exempted from.
+    it('still sends a brand-new zero-org account with no phone to the phone step', async () => {
+      api.mock('GET /v1/organizations', {
+        status: 200,
+        data: { organizations: [] },
+      })
+      api.mock('GET /v1/users/me', {
+        status: 200,
+        data: {
+          id: 7,
+          roles: [],
+          phone: null,
+          createdAt: new Date().toISOString(),
+        } as any,
+      })
+      api.mock('GET /v1/campaigns/mine/status', { status: 404, data: {} })
+      api.mock('GET /v1/elected-office/current', { status: 404, data: {} })
+      api.mock('GET /v1/elected-office/mine', { status: 200, data: [] })
+
+      render(<PostAuthRedirectPage />)
+
+      await waitFor(() =>
+        expect(replaceSpy).toHaveBeenCalledWith('/sign-up/phone'),
+      )
+      expect(replaceSpy).not.toHaveBeenCalledWith('/resident/null')
+    })
+
     it('does not ask an account created before the phone step shipped', async () => {
       mockRest()
       api.mock('GET /v1/users/me', {

@@ -128,12 +128,17 @@ const PostAuthRedirectPage = () => {
         // none of the candidate/volunteer routing below applies to them.
         //
         // Computed here, above the phone step, because that step is the same
-        // case: residents sign up through /join with no phone by design, so
-        // sending them to collect one would gate their only page behind a form
-        // for data this account never uses. `[].every` is true, so the
-        // zero-org sign-in keeps its own behavior.
+        // case: residents sign up with no phone by design, so sending them to
+        // collect one would gate their only page behind a form for data this
+        // account never uses.
+        //
+        // `[].every` is true, so this is ALSO the zero-org session. The two
+        // cohorts are not interchangeable: the team-invite probe below wants
+        // both, while the phone step must still run for a brand-new zero-org
+        // account. `holdsResidentOrg` is the panel-holding half.
         const isResidentOnly = organizations.every((o) => o.role === 'resident')
-        const residentOnlySlug = isResidentOnly
+        const holdsResidentOrg = isResidentOnly && organizations.length > 0
+        const residentOnlySlug = holdsResidentOrg
           ? (activeOrg?.slug ?? null)
           : null
 
@@ -182,10 +187,17 @@ const PostAuthRedirectPage = () => {
         // page, or a sales magic-link account) goes back to collect it before
         // anything else. A volunteer and a resident keep their own routing:
         // SMS is not a surface either of them has, so the step would only gate
-        // their real destination behind a form. Runs before the registration
-        // tracking below so the CRM registration carries the phone. The phone
-        // page returns here once the number is saved.
-        if (!activeOrgIsVolunteer && !isResidentOnly && needsPhoneStep(user)) {
+        // their real destination behind a form. The resident exemption needs a
+        // panel actually held — a zero-org account is `isResidentOnly` but has
+        // nothing to be exempted for, so it still collects the phone. Runs
+        // before the registration tracking below so the CRM registration
+        // carries the phone. The phone page returns here once the number is
+        // saved.
+        if (
+          !activeOrgIsVolunteer &&
+          !holdsResidentOrg &&
+          needsPhoneStep(user)
+        ) {
           window.location.replace(
             safeNext
               ? `${SIGN_UP_PHONE_PATH}?next=${encodeURIComponent(safeNext)}`
@@ -289,13 +301,11 @@ const PostAuthRedirectPage = () => {
         // zero-org and resident-only sessions: those are the two cohorts an
         // unaccepted invite can still apply to (a resident holds one panel
         // membership and no team seat), and it keeps this Clerk-backed lookup
-        // off the hot path of every established user's login.
-        //
-        // `isResidentOnly` is also true for an empty list, which is exactly
-        // the zero-org case — a resident who joined a panel is reached here
-        // because their membership means the plain `length === 0` test missed
-        // them, and skipping it stranded the one person the team-invite
-        // upgrade exists for.
+        // off the hot path of every established user's login. `isResidentOnly`
+        // is deliberately the zero-org-INCLUSIVE test here: a resident who
+        // joined a panel is reached because their membership means a plain
+        // `length === 0` test missed them, and skipping it stranded exactly
+        // the person an invite is still for.
         if (!hasPendingTeamInvite && isResidentOnly) {
           try {
             const inviteRes = await clientRequest(

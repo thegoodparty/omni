@@ -27,7 +27,7 @@ import { CrmModule } from '@/crm/crmModule'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ElectionsModule } from '@/elections/elections.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
-import { JoinModule } from '@/join/join.module'
+import { ResidentJoinModule } from '@/residentJoin/residentJoin.module'
 import { FeaturesModule } from '@/features/features.module'
 import { HealthModule } from '@/health/health.module'
 import { BlockedStateInterceptor } from '@/observability/blockedState/blockedState.interceptor'
@@ -171,7 +171,7 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     ArtifactReviewModule,
     ElectedOfficeModule,
     OrganizationsModule,
-    JoinModule,
+    ResidentJoinModule,
     OnboardingModule,
     SpeechModule,
     BriefingChatsModule,

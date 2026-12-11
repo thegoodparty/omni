@@ -37,7 +37,9 @@ export default function JoinDonePage({
 
     void (async () => {
       try {
-        const { data } = await clientRequest('POST /v1/join', { officeSlug })
+        const { data } = await clientRequest('POST /v1/resident-join', {
+          officeSlug,
+        })
         // An owner or a team member already has a product account and the POST
         // left their role alone, so they go where their own access lives
         // instead of being handed a second, empty shell.

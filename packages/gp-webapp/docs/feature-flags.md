@@ -71,9 +71,10 @@ A few flags roll out by organization, not by person: gp-api's `ORGANIZATION_FLAG
 A public page has no requester to bucket. The resident sign-up
 (`/join/<officeSlug>`) never reads a flag in the browser: gp-api evaluates
 `serve-civic-panel-sign-up` for the office's OWNER inside
-`packages/gp-api/src/join/services/join.service.ts`, and the page renders only
-what that lookup returns. It is not in `ORGANIZATION_FLAGS`, because nothing in
-the webapp's provider ever asks for it.
+`packages/gp-api/src/residentJoin/services/residentJoin.service.ts`, and the
+page renders only what that lookup returns. It is not in
+`ORGANIZATION_FLAGS`, because nothing in the webapp's provider ever asks for
+it.
 
 Nothing changes at the call site: `useFlagOn`, the wrapper hooks and `getFlagVariants` already read the org's value, and the override cookie still wins. The provider resolves once per identity and sits above `OrganizationProvider`, so `OrganizationProvider` calls `refresh()` whenever the active org changes (the switcher, the volunteer sidebar's campaign list, the stale-cookie repair). On gp-api, a route gated on one of these flags passes the org's owner to `isFeatureEnabled`, never the requester.
 

@@ -1738,15 +1738,15 @@ export {
 
 export {
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
-  JoinOfficeSchema,
-  type JoinOffice,
-  JoinOfficeLookupResponseSchema,
-  type JoinOfficeLookupResponse,
-  JoinOfficeRequestSchema,
-  type JoinOfficeRequest,
-  JoinOfficeResponseSchema,
-  type JoinOfficeResponse,
-} from './join/Join.schema'
+  ResidentJoinOfficeSchema,
+  type ResidentJoinOffice,
+  ResidentJoinLookupResponseSchema,
+  type ResidentJoinLookupResponse,
+  ResidentJoinRequestSchema,
+  type ResidentJoinRequest,
+  ResidentJoinResponseSchema,
+  type ResidentJoinResponse,
+} from './residentJoin/ResidentJoin.schema'
 
 export {
   ContactStatsBucketSchema,

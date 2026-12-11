@@ -21,28 +21,21 @@ resident`. The owner is `Organization.ownerId` — it never gets an
 `OrganizationMembership` (`@@unique([organizationSlug, userId])`).
 
 **`resident` is not a team role.** A resident signed up on a Serve office's
-public `/join/<officeSlug>` page to hear from that official
-(`src/join/`, ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`).
-They hold no seat, no assignment, no campaign and no dashboard: their home page
-is `/resident/<officeSlug>`. Membership rows are still created only by the
-invite/accept paths plus `POST /v1/join`, and the join route can write no role
-but `resident`.
+public `/join/<officeSlug>` page to hear from that official (`src/residentJoin/`,
+ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`). They hold no
+seat, no assignment, no campaign and no dashboard: their home page is
+`/resident/<officeSlug>`. Membership rows are still created only by the
+invite/accept paths plus `POST /v1/resident-join`, and the resident-join route
+can write no role but `resident`.
 
-**A resident becomes staff or a volunteer by being invited, and the invite
-upgrades the row.** `POST team/invites` and `POST team/invites/accept` treat a
-`resident` row as no obstacle: `addExistingUserAsMember` and `acceptInvite` both
-update that row in place (same row, same `(organizationSlug, userId)` key) to
-the invited role, where a non-resident row is still a 409 / a read-back. Without
-this the only way into the team was a dead end — a resident always has an
-account, so the invite 409'd on a row the team list does not show. The accept's
-unique-conflict catch does the same when the conflicting row is a `resident` one
-a concurrent `POST /v1/join` just created: that conflict means the accept did
-not happen, so reading the row back as the winning accept would clear the invite
-metadata and report success with the invite used up.
-`changeMemberRole` and `removeMember` go the other way and refuse a resident row
-as "not a member" (404): residents are not team seats, so a hidden row must not
-be mutable either. `syncRemovalToHubspot` counts only non-resident rows, so a
-panel membership cannot keep `team_role` alive on a removed member's contact.
+**A resident is not convertible to staff or a volunteer from the team UI, by
+decision.** The row sits on the `(organizationSlug, userId)` unique key but
+`listTeam` hides it, so `POST team/invites` returns the ordinary 409 "already a
+member" for a resident, and `changeMemberRole` / `removeMember` 404 them as "not
+a member". The team view and the team operations describe the same set of
+people, and a panel member is not in it. `syncRemovalToHubspot` counts only
+non-resident rows, so a panel membership cannot keep `team_role` alive on a
+removed member's contact.
 
 **The active-org cookie never names a panel.** The org-slug cookie is the
 ambient organization for every request's `X-Organization-Slug`, and a resident
@@ -59,12 +52,13 @@ writes its slug on a serve deep link (`post-auth-redirect`, `serveAccess`,
 lives.
 
 **A resident-only account skips the phone step and still gets its pending
-invite.** Residents sign up through `/join` with no phone by design, so
-`needsPhoneStep` is exempted for an account whose orgs are all `resident`
-(`post-auth-redirect`), and the `/team/invites/mine` probe runs for that cohort
-too rather than only zero-org sessions — a resident has one panel membership, so
-a `length === 0` test skipped exactly the person the invite-upgrade path exists
-for.
+invite.** Residents sign up at `/join/<officeSlug>` with no phone by design, so
+`needsPhoneStep` is exempted for an account that actually holds a panel — every
+org `resident` AND at least one (`post-auth-redirect`). A brand-new zero-org
+account is also "every org is resident" but holds none, so it still collects a
+phone. The `/team/invites/mine` probe uses the zero-org-inclusive test instead,
+so it runs for both cohorts — a resident has one panel membership, so a
+`length === 0` test would skip exactly the people an invite can still apply to.
 
 **A resident membership never becomes the ambient org of an account that has
 anything else.** The row lives on somebody else's office, so
@@ -120,9 +114,9 @@ same labels.
 
 Membership rows are created in exactly three places: the invite endpoint (for
 an email with an existing account), the accept endpoint (everyone else, via a
-Clerk invitation), and `POST /v1/join` (`src/join/`, which writes only
-`resident`, never overwrites an existing role, and is idempotent). No other
-code path may create one.
+Clerk invitation), and `POST /v1/resident-join` (`src/residentJoin/`, which
+writes only `resident`, never overwrites an existing role, and is idempotent).
+No other code path may create one.
 
 ## Adding a role to `OrganizationRole`
 
@@ -163,17 +157,17 @@ role, audit these and decide each one explicitly:
 - `ROLE_LABELS` in `gp-webapp/app/dashboard/team/team.util.ts` is the one UI
   vocabulary for team roles; a non-team role needs no label there.
 
-| Method | Path                   | Auth                                  |
-| ------ | ---------------------- | ------------------------------------- |
-| GET    | `team`                 | `@UseOrganization()`                  |
-| GET    | `team/stats`           | `@UseOrganization()`                  |
-| POST   | `team/invites`         | `@UseOrganization()`                  |
-| DELETE | `team/invites/:id`     | `@UseOrganization()`                  |
-| GET    | `team/invites/mine`    | session only, NOT org-scoped          |
-| POST   | `team/invites/accept`  | session only, NOT org-scoped          |
-| PATCH  | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()` |
+| Method | Path                   | Auth                                       |
+| ------ | ---------------------- | ------------------------------------------ |
+| GET    | `team`                 | `@UseOrganization()`                       |
+| GET    | `team/stats`           | `@UseOrganization()`                       |
+| POST   | `team/invites`         | `@UseOrganization()`                       |
+| DELETE | `team/invites/:id`     | `@UseOrganization()`                       |
+| GET    | `team/invites/mine`    | session only, NOT org-scoped               |
+| POST   | `team/invites/accept`  | session only, NOT org-scoped               |
+| PATCH  | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()`      |
 | DELETE | `team/members/me`      | `@UseOrganization()` + `@AllowVolunteer()` |
-| DELETE | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()` |
+| DELETE | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()`      |
 
 **`POST team/invites` is Team-plan gated (ENG-11687, ENG-11709).** One method,
 `TeamController.getInviteBlockReason`, returns why an org can't invite, and both

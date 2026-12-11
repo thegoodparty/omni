@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
-import type { JoinOfficeLookupResponse } from '@goodparty_org/contracts'
+import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
@@ -45,8 +45,8 @@ export default async function ResidentPage({
     redirect(`/join/${encodeURIComponent(officeSlug)}`)
   }
 
-  const lookup = await unAuthFetch<JoinOfficeLookupResponse>(
-    '/join',
+  const lookup = await unAuthFetch<ResidentJoinLookupResponse>(
+    '/resident-join',
     { officeSlug },
     0,
   ).catch(() => null)

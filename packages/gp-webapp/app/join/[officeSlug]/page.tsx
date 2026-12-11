@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
 import Link from 'next/link'
-import type { JoinOfficeLookupResponse } from '@goodparty_org/contracts'
+import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { Button, GoodPartyOrgLogo } from '@styleguide'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
@@ -31,8 +31,8 @@ export default async function JoinPage({
 }: PageProps<'/join/[officeSlug]'>): Promise<React.JSX.Element> {
   const { officeSlug } = await params
 
-  const lookup = await unAuthFetch<JoinOfficeLookupResponse>(
-    '/join',
+  const lookup = await unAuthFetch<ResidentJoinLookupResponse>(
+    '/resident-join',
     { officeSlug },
     0,
   ).catch(() => null)

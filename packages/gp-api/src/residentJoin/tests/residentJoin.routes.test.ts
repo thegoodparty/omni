@@ -32,10 +32,10 @@ type OfficeOptions = {
   ownerId?: number
 }
 
-// A Serve office as the join page sees it: an `eo-` org with an elected office
+// A Serve office as the resident sign-up page sees it: an `eo-` org with an elected office
 // on it and a managed civic panel the official approved.
 const seedOffice = async (options: OfficeOptions = {}) => {
-  const slug = `eo-${nextSlug('join')}`
+  const slug = `eo-${nextSlug('resident-join')}`
   const ownerId =
     options.ownerId ??
     (
@@ -79,20 +79,20 @@ const seedWinOrg = async () => {
 }
 
 const lookup = (officeSlug: string, session = true) =>
-  service.client.get('/v1/join', {
+  service.client.get('/v1/resident-join', {
     params: { officeSlug },
     headers: session ? {} : { Authorization: 'Bearer not-a-session' },
   })
 
-const join = (officeSlug: string) =>
-  service.client.post('/v1/join', { officeSlug })
+const residentJoin = (officeSlug: string) =>
+  service.client.post('/v1/resident-join', { officeSlug })
 
 const residentMemberships = (slug: string) =>
   service.prisma.organizationMembership.findMany({
     where: { organizationSlug: slug, userId: service.user.id },
   })
 
-describe('GET /v1/join', () => {
+describe('GET /v1/resident-join', () => {
   it('names an office whose approved panel is open, with no session', async () => {
     const flag = pinFlag(true)
     const { slug, ownerId } = await seedOffice()
@@ -165,7 +165,9 @@ describe('GET /v1/join', () => {
       data: { status: ManagedCivicPanelStatus.stopped },
     })
 
-    const res = await service.client.post('/v1/join', { officeSlug: slug })
+    const res = await service.client.post('/v1/resident-join', {
+      officeSlug: slug,
+    })
     expect(res.status).toBe(404)
   })
 
@@ -231,13 +233,13 @@ describe('GET /v1/join', () => {
   })
 })
 
-describe('POST /v1/join', () => {
+describe('POST /v1/resident-join', () => {
   it('writes a resident membership once and is idempotent', async () => {
     pinFlag(true)
     const { slug } = await seedOffice()
 
-    const first = await join(slug)
-    const second = await join(slug)
+    const first = await residentJoin(slug)
+    const second = await residentJoin(slug)
 
     expect(first.status).toBe(200)
     expect(first.data.role).toBe(OrganizationRole.resident)
@@ -260,7 +262,7 @@ describe('POST /v1/join', () => {
         data: { organizationSlug: slug, userId: service.user.id, role },
       })
 
-      const res = await join(slug)
+      const res = await residentJoin(slug)
 
       expect(res.status).toBe(200)
       expect(res.data.role).toBe(role)
@@ -273,7 +275,7 @@ describe('POST /v1/join', () => {
     pinFlag(true)
     const { slug } = await seedOffice({ ownerId: service.user.id })
 
-    const res = await join(slug)
+    const res = await residentJoin(slug)
 
     expect(res.status).toBe(200)
     expect(res.data.role).toBe(OrganizationRole.owner)
@@ -289,7 +291,7 @@ describe('POST /v1/join', () => {
     pinFlag(false)
     const { slug } = await seedOffice()
 
-    const res = await join(slug)
+    const res = await residentJoin(slug)
 
     expect(res.status).toBe(404)
     expect(
@@ -305,7 +307,7 @@ describe('POST /v1/join', () => {
       panelStatus: ManagedCivicPanelStatus.stopped,
     })
 
-    const res = await join(slug)
+    const res = await residentJoin(slug)
 
     expect(res.status).toBe(404)
   })
@@ -315,7 +317,7 @@ describe('POST /v1/join', () => {
     const { slug } = await seedOffice()
 
     const res = await service.client.post(
-      '/v1/join',
+      '/v1/resident-join',
       { officeSlug: slug },
       { headers: { Authorization: 'Bearer not-a-session' } },
     )

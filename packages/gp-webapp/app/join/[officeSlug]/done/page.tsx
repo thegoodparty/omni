@@ -1,4 +1,4 @@
-import type { JoinOfficeLookupResponse } from '@goodparty_org/contracts'
+import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { notFound } from 'next/navigation'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import pageMetaData from 'helpers/metadataHelper'
@@ -24,8 +24,8 @@ export default async function JoinDoneRoute({
 
   // The office is re-validated before the client POSTs: a slug that has closed
   // since the sign-up page rendered must 404 rather than half-succeed.
-  const lookup = await unAuthFetch<JoinOfficeLookupResponse>(
-    '/join',
+  const lookup = await unAuthFetch<ResidentJoinLookupResponse>(
+    '/resident-join',
     { officeSlug },
     0,
   ).catch(() => null)

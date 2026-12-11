@@ -18,5 +18,5 @@ Adding a flag to the set changes who it is evaluated for on every surface at onc
 A third case is the same rule with no route to carry it: a flag a PUBLIC page
 reads has no requester identity to bucket. `serve-civic-panel-sign-up` (the
 resident sign-up page) is read for the office's owner inside
-`src/join/services/join.service.ts`, and a logged-out visitor is never passed to
-`isFeatureEnabled` at all.
+`src/residentJoin/services/residentJoin.service.ts`, and a logged-out visitor
+is never passed to `isFeatureEnabled` at all.

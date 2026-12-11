@@ -3,9 +3,9 @@ title: A public resident sign-up page writes an account and a resident role, nev
 status: active
 decided_by: [agent]
 date: 2026-12-10
-code: []
+code: ['#4464']
 scope:
-  - packages/gp-api/src/join/**
+  - packages/gp-api/src/residentJoin/**
   - packages/gp-api/src/organizations/**
   - packages/gp-api/prisma/schema/organizationMembership.prisma
   - packages/gp-webapp/app/join/**
@@ -20,11 +20,12 @@ superseded_by:
 
 `/join/<officeSlug>` is a public, unlisted page where a resident creates a
 GoodParty.org account — email and password, or Google — for one elected
-official's office. `POST /v1/join` is authenticated, idempotent, and writes at
-most one `OrganizationMembership` with the new `OrganizationRole.resident`; it
-never writes any other role, and an owner or an existing member of any role
-gets that role back with no row touched. A resident then has one page,
-`/resident/<officeSlug>`, naming the office and holding a sign-out.
+official's office. `POST /v1/resident-join` is authenticated, idempotent, and
+writes at most one `OrganizationMembership` with the new
+`OrganizationRole.resident`; it never writes any other role, and an owner or an
+existing member of any role gets that role back with no row touched. A resident
+then has one page, `/resident/<officeSlug>`, naming the office and holding a
+sign-out.
 
 **The operative rule from bryclevgp's 2026-10-23 decision is unchanged: panel
 membership still comes only from a resolved texted number.** This page writes
@@ -45,15 +46,21 @@ office's text invites, not the panel. There is no per-office switch and no flag
 read for the visitor: the rollout follows the office, like every other
 organization flag.
 
-The lookup that backs the page is public, so it is cached per slug for 60
-seconds and rate-limited per IP (`JoinRateLimitGuard`, mirroring
-`SubscribeRateLimitGuard`). The open-office branch reads the owner's rollout
-flag, which is a metered Amplitude call on a key every gated route shares, and
-an unthrottled loop on one valid slug could drain that budget and fail every
-flag closed API-wide. The trade is that enabling or disabling an office's
-sign-up takes up to a minute to show. `POST /v1/join` deliberately reads
-uncached: it authorises a real membership row and must see a panel the moment it
-closes.
+The lookup that backs the page is cached per slug for 60 seconds in-process.
+That cache is what keeps a repeat view off the owner's metered Amplitude flag
+read, and it is the only protection either route carries: **neither
+`GET /v1/resident-join` nor `POST /v1/resident-join` is rate limited, by
+decision.** The trade is that enabling or disabling an office's sign-up takes up
+to a minute to show. `POST /v1/resident-join` deliberately reads uncached: it
+authorises a real membership row and must see a panel the moment it closes.
+
+**A resident is not convertible to staff or a volunteer from the team UI.** The
+resident row sits on the `(organizationSlug, userId)` unique key but is hidden
+from `listTeam`, so inviting a resident as a volunteer or campaign manager
+returns the ordinary 409 "already a member" and role change or removal 404s as
+"not a member". That is the accepted product decision, not a gap: the team view
+and the team operations describe the same set of people, and a panel member is
+not in it.
 
 ## Context
 
@@ -82,7 +89,7 @@ volunteer`); resident is denied.
   shell rather than into candidate onboarding, which would create a campaign
   for someone who never asked for one.
 - `sortOrganizations` ranks a resident membership last in
-  `GET /v1/organizations`, and both resident redirects fire only when *every*
+  `GET /v1/organizations`, and both resident redirects fire only when _every_
   org the user holds is `resident`. A panel row carries the official's term
   dates, so without this a candidate, volunteer or official who also joined a
   panel could have it sorted ahead of their own org, become the ambient org
@@ -95,9 +102,13 @@ volunteer`); resident is denied.
   ambient org for every request's `X-Organization-Slug`, so a panel there would
   403 every dashboard call; the pickers navigate to `/resident/<officeSlug>`
   without selecting it.
-- A resident becomes staff or a volunteer by being invited: `team/invites` and
-  `team/invites/accept` upgrade the resident row to the invited role in place,
-  while role change and removal refuse it as not a team member.
+- `syncRemovalToHubspot` counts only non-resident rows, so a panel membership
+  cannot keep `team_role` alive on a removed member's HubSpot contact, and
+  `OutreachAssignmentService` refuses a resident as an assignee so the
+  manager-only route cannot be used to learn who holds a panel row.
+- The phone step is exempted only for an account that actually holds a panel
+  (`isResidentOnly && length > 0`); a brand-new zero-org account still collects
+  a phone, while the team-invite probe keeps its zero-org-inclusive value.
 
 ## Alternatives rejected
 
@@ -112,6 +123,12 @@ volunteer`); resident is denied.
 - **A per-office sign-up switch.** One more thing to set per office, when the
   approved, unstopped panel plus the org flag already says whether the office
   is open.
+- **Rate limiting the public lookup.** Considered and rejected: the per-slug
+  cache already keeps Amplitude off the hot path, and the paths carry no
+  limiter by decision.
+- **Upgrading a resident row in place on invite/accept.** Considered and
+  rejected: inviting a resident is meant to 409, since the team view and the
+  team operations are the same set of people.
 
 ## Revisit if
 
