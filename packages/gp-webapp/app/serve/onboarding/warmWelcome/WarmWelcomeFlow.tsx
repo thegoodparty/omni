@@ -219,20 +219,20 @@ const WarmWelcomeFlow = ({
     queryFn: () =>
       clientRequest('GET /v1/resident-voices', {}).then((res) => res.data),
   })
-  // The Civic Panel: the district's goal, and whether one is already being
-  // built. An office that cannot have one is not offered it.
+  // The Civic Panel: whether one is already being built. An office that
+  // cannot have one is not offered it, and the summary is read only for
+  // that: where it answers 404 there is no offer.
   const panelQuery = useQuery({
     queryKey: ['serve-warm-welcome-panel', office.id] as const,
     staleTime: Infinity,
     retry: false,
     queryFn: async () => {
-      const [summary, managed, planned] = await Promise.all([
+      const [, managed, planned] = await Promise.all([
         clientRequest('GET /v1/contacts/civic-panel', {}),
         clientRequest('GET /v1/contacts/civic-panel/managed', {}),
         clientRequest('GET /v1/contacts/civic-panel/managed/plan', {}),
       ])
       return {
-        goal: summary.data.progress.goal,
         panel: managed.data.panel,
         plan: planned.data.plan,
       }
@@ -312,7 +312,6 @@ const WarmWelcomeFlow = ({
   const syntheticCount = voicesQuery.data?.syntheticCount ?? 0
   const offer: PanelOffer | null = panelQuery.data
     ? {
-        goal: panelQuery.data.goal,
         sendHour: PANEL_SEND_HOUR,
         maxDaysOut: PANEL_MAX_DAYS_OUT,
         planMaxDaysOut: MANAGED_PANEL_PLAN_MAX_DAYS,
@@ -652,7 +651,7 @@ const WarmWelcomeFlow = ({
             : ({
                 key: 'panel',
                 icon: 'ear',
-                line: copy.panelAsk(offer.goal),
+                line: copy.panelAsk,
                 onOpen: () => {
                   setResidentsAt('ask')
                   setStep('warm-residents')
