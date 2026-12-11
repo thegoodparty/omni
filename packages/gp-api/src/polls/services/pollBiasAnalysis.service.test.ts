@@ -1,6 +1,5 @@
 import { BadGatewayException, BadRequestException } from '@nestjs/common'
 import type { LlmService } from 'src/llm/services/llm.service'
-import type { BraintrustService } from 'src/vendors/braintrust/braintrust.service'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as pollBiasPromptUtil from '../utils/pollBiasPrompt.util'
@@ -12,26 +11,13 @@ describe('PollBiasAnalysisService', () => {
   let llmService: {
     jsonCompletion: ReturnType<typeof vi.fn>
   }
-  let braintrustService: {
-    enabled: boolean
-    traced: ReturnType<typeof vi.fn>
-    loadPromptMessages: ReturnType<typeof vi.fn>
-  }
-
   beforeEach(() => {
     llmService = {
       jsonCompletion: vi.fn(),
     }
 
-    braintrustService = {
-      enabled: false,
-      traced: vi.fn((_name, fn) => fn()),
-      loadPromptMessages: vi.fn(),
-    }
-
     service = new PollBiasAnalysisService(
       llmService as unknown as LlmService,
-      braintrustService as unknown as BraintrustService,
       createMockLogger(),
     )
 
@@ -113,9 +99,7 @@ describe('PollBiasAnalysisService', () => {
       })
     })
 
-    it('uses fallback prompt when Braintrust is disabled', async () => {
-      braintrustService.enabled = false
-
+    it('builds the prompt from the in-repo template', async () => {
       const mockLlmResponse = {
         object: {
           bias_spans: [],
@@ -133,67 +117,6 @@ describe('PollBiasAnalysisService', () => {
       expect(
         pollBiasPromptUtil.createPollBiasAnalysisPrompt,
       ).toHaveBeenCalledWith('test')
-      expect(braintrustService.loadPromptMessages).not.toHaveBeenCalled()
-    })
-
-    it('uses Braintrust prompt when enabled', async () => {
-      braintrustService.enabled = true
-      braintrustService.loadPromptMessages.mockResolvedValue([
-        { role: 'system', content: 'Braintrust prompt' },
-        { role: 'user', content: 'Analyze: test' },
-      ])
-
-      const mockLlmResponse = {
-        object: {
-          bias_spans: [],
-          grammar_spans: [],
-          rewritten_text: 'Test',
-        },
-        tokens: 10,
-        model: 'model1',
-      }
-
-      llmService.jsonCompletion.mockResolvedValue(mockLlmResponse)
-
-      await service.analyzePollText('test')
-
-      expect(braintrustService.loadPromptMessages).toHaveBeenCalledWith(
-        'poll-bias-analysis',
-        expect.any(Array),
-        { pollText: 'test' },
-      )
-    })
-
-    it('wraps LLM call with Braintrust tracing', async () => {
-      braintrustService.enabled = true
-      braintrustService.traced.mockImplementation(async (_name, fn) => fn())
-      braintrustService.loadPromptMessages.mockResolvedValue([
-        { role: 'system', content: 'Braintrust prompt' },
-        { role: 'user', content: 'Analyze: test' },
-      ])
-
-      const mockLlmResponse = {
-        object: {
-          bias_spans: [],
-          grammar_spans: [],
-          rewritten_text: 'Test',
-        },
-        tokens: 10,
-        model: 'model1',
-      }
-
-      llmService.jsonCompletion.mockResolvedValue(mockLlmResponse)
-
-      await service.analyzePollText('test', 'user-123')
-
-      expect(braintrustService.traced).toHaveBeenCalledWith(
-        'poll-bias-analysis',
-        expect.any(Function),
-        {
-          input: { pollText: 'test', messages: expect.any(Array) },
-          metadata: { userId: 'user-123' },
-        },
-      )
     })
 
     it('retries on validation errors', async () => {
@@ -211,14 +134,6 @@ describe('PollBiasAnalysisService', () => {
         tokens: 10,
         model: 'model1',
       }
-
-      braintrustService.traced.mockImplementation(async (_name, fn) => {
-        try {
-          return await fn()
-        } catch (error) {
-          throw error
-        }
-      })
 
       llmService.jsonCompletion
         .mockRejectedValueOnce(validationError)
@@ -328,14 +243,6 @@ describe('PollBiasAnalysisService', () => {
 
     it('identifies validation errors correctly', async () => {
       vi.useFakeTimers()
-
-      braintrustService.traced.mockImplementation(async (_name, fn) => {
-        try {
-          return await fn()
-        } catch (error) {
-          throw error
-        }
-      })
 
       const successResponse = {
         object: {

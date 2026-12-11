@@ -348,6 +348,17 @@ export {
 } from './people/LogContactInteraction.schema'
 
 export {
+  TEXT_OPT_OUT_LIST_MAX_PAGE_SIZE,
+  ListTextOptOutsQuerySchema,
+  type ListTextOptOutsQuery,
+  type ListTextOptOutsParams,
+  TextOptOutPersonSchema,
+  type TextOptOutPerson,
+  ListTextOptOutsResponseSchema,
+  type ListTextOptOutsResponse,
+} from './people/TextOptOutList.schema'
+
+export {
   ListDetailDemographicsSchema,
   type ListDetailDemographics,
   ListDetailReachabilitySchema,
@@ -1285,6 +1296,7 @@ export * from './ordinances/redline'
 
 export { P2P_SCRIPT_MAX_LENGTH } from './outreach/OutreachScript.const'
 export * from './outreach/PanelRepliesUploaded.schema'
+export * from './outreach/TextAudienceCount.schema'
 export {
   EMAIL_CLASSIC_THEMES,
   EMAIL_LAYOUTS,

@@ -777,6 +777,10 @@ describe('SmsFlow win send path (unchanged)', () => {
       status: 200,
       data: { draft: 'drafted body' },
     })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 1200 },
+    })
   })
 
   afterEach(() => {
@@ -797,9 +801,11 @@ describe('SmsFlow win send path (unchanged)', () => {
     await user.click(await screen.findByText('Introduce myself to voters'))
     await user.click(await screen.findByText('Choose a voter list'))
     await user.click(await screen.findByText('Likely voters'))
-    await user.click(
-      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    await screen.findByText(/Message 1,200 voters/)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled(),
     )
+    await user.click(screen.getByRole('button', { name: /^Continue$/ }))
 
     await waitFor(() =>
       expect(

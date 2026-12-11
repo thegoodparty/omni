@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { addDays, format, isWeekend, startOfDay } from 'date-fns'
 import { MANAGED_PANEL_FIRST_SEND_MAX_DAYS } from '@goodparty_org/contracts'
@@ -457,8 +457,8 @@ describe('the warm welcome', () => {
       'You won',
       'First meeting',
       'Meeting Briefing',
-      'Residents',
       'Priorities',
+      'Residents',
       'Recap',
     ])
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
@@ -521,12 +521,68 @@ describe('the warm welcome', () => {
     expect(
       await screen.findByRole('button', { name: 'You got it' }),
     ).toBeDisabled()
+    // Priorities opens straight on its headline: the tease is Residents'.
     expect(
-      await heading('Here’s what people in Northampton are saying.'),
+      await heading('Let’s get another win under your belt.'),
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(calls.saves).toContainEqual({ briefingTextReminder: true }),
     )
+    expect(
+      screen.getByText(
+        'These issues are important to your community, pick one to start.',
+      ),
+    ).toBeInTheDocument()
+    const cards = screen.getAllByRole('radio')
+    expect(cards).toHaveLength(3)
+    expect(cards[0]).toHaveTextContent('The flyering rule downtown')
+    expect(cards[0]).toHaveTextContent('Resident interestHigh')
+    expect(cards[0]).toHaveTextContent('Time to first winWeeks')
+    expect(cards[1]).toHaveTextContent('Time to first winA year or more')
+    expect(cards[2]).toHaveTextContent('Resident interestLow')
+    // Each value carries a meter: bars for interest, dots for the wait. They
+    // are decoration, so the word is still what gets read out.
+    const filled = (card: HTMLElement, meter: string): number =>
+      card.querySelectorAll(`.${meter} i.f`).length
+    expect(
+      cards.map((card) => [filled(card, 'm-interest'), filled(card, 'm-time')]),
+    ).toEqual([
+      [3, 1],
+      [3, 3],
+      [1, 2],
+    ])
+    for (const meter of cards[0]!.querySelectorAll('.m-interest, .m-time')) {
+      expect(meter).toHaveAttribute('aria-hidden', 'true')
+      expect(meter.querySelectorAll('i')).toHaveLength(3)
+    }
+    expect(
+      screen.queryByRole('button', { name: 'Start with this' }),
+    ).not.toBeInTheDocument()
+
+    await user.click(cards[0]!)
+    expect(await screen.findByText('Great choice.')).toBeInTheDocument()
+    // The box holds every verdict, unseen, so it is as tall as the longest
+    // and a different pick does not move the page.
+    const sizers = [...document.querySelectorAll('.verdict .vsize')]
+    expect(sizers).toHaveLength(FOCUS_VERDICTS.length)
+    expect(sizers.map((sizer) => sizer.getAttribute('data-text'))).toEqual(
+      FOCUS_VERDICTS.map((verdict) => verdict.text),
+    )
+    for (const sizer of sizers) {
+      expect(sizer).toHaveAttribute('aria-hidden', 'true')
+      expect(sizer).toBeEmptyDOMElement()
+    }
+    await press(user, 'Start with this')
+    expect(
+      await heading('Here’s what people in Northampton are saying.'),
+    ).toBeInTheDocument()
+    expect(calls.focus).toEqual([
+      {
+        shownKeys: ['c1', 'c2', 'c3'],
+        ratedKeys: ['c1', 'c2', 'c3'],
+        focusKey: 'c1',
+      },
+    ])
     expect(
       screen.getByText(
         '*Some comments are synthesized from real ones in similar places.',
@@ -542,7 +598,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       paragraph(
-        'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions. Want to set that up?',
+        'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
       ),
     ).toBeInTheDocument()
 
@@ -611,62 +667,7 @@ describe('the warm welcome', () => {
     )
 
     await press(user, 'Let’s keep going')
-    expect(
-      await heading('Let’s get another win under your belt.'),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'These issues are important to your community, pick one to start.',
-      ),
-    ).toBeInTheDocument()
-    const cards = screen.getAllByRole('radio')
-    expect(cards).toHaveLength(3)
-    expect(cards[0]).toHaveTextContent('The flyering rule downtown')
-    expect(cards[0]).toHaveTextContent('Resident interestHigh')
-    expect(cards[0]).toHaveTextContent('Time to first winWeeks')
-    expect(cards[1]).toHaveTextContent('Time to first winA year or more')
-    expect(cards[2]).toHaveTextContent('Resident interestLow')
-    // Each value carries a meter: bars for interest, dots for the wait. They
-    // are decoration, so the word is still what gets read out.
-    const filled = (card: HTMLElement, meter: string): number =>
-      card.querySelectorAll(`.${meter} i.f`).length
-    expect(
-      cards.map((card) => [filled(card, 'm-interest'), filled(card, 'm-time')]),
-    ).toEqual([
-      [3, 1],
-      [3, 3],
-      [1, 2],
-    ])
-    for (const meter of cards[0]!.querySelectorAll('.m-interest, .m-time')) {
-      expect(meter).toHaveAttribute('aria-hidden', 'true')
-      expect(meter.querySelectorAll('i')).toHaveLength(3)
-    }
-    expect(
-      screen.queryByRole('button', { name: 'Start with this' }),
-    ).not.toBeInTheDocument()
-
-    await user.click(cards[0]!)
-    expect(await screen.findByText('Great choice.')).toBeInTheDocument()
-    // The box holds every verdict, unseen, so it is as tall as the longest
-    // and a different pick does not move the page.
-    const sizers = [...document.querySelectorAll('.verdict .vsize')]
-    expect(sizers).toHaveLength(FOCUS_VERDICTS.length)
-    expect(sizers.map((sizer) => sizer.getAttribute('data-text'))).toEqual(
-      FOCUS_VERDICTS.map((verdict) => verdict.text),
-    )
-    for (const sizer of sizers) {
-      expect(sizer).toHaveAttribute('aria-hidden', 'true')
-      expect(sizer).toBeEmptyDOMElement()
-    }
-    await press(user, 'Start with this')
     expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
-    expect(calls.focus).toEqual([
-      {
-        shownKeys: ['c1', 'c2', 'c3'],
-        ratedKeys: ['c1', 'c2', 'c3'],
-        focusKey: 'c1',
-      },
-    ])
 
     const recap = screen.getByRole('region', { name: 'Recap' })
     expect(
@@ -711,8 +712,8 @@ describe('the warm welcome', () => {
     ).toEqual([
       'warm-meeting',
       'warm-briefing',
-      'warm-residents',
       'warm-priorities',
+      'warm-residents',
       'warm-recap',
       'warm-recap',
     ])
@@ -755,8 +756,8 @@ describe('the warm welcome', () => {
       'You Won',
       'First Meeting',
       'Meeting Briefing',
-      'Residents',
       'First Focus',
+      'Residents',
       'Recap',
     ]) {
       expect(
@@ -997,7 +998,7 @@ describe('the warm welcome', () => {
 
     await press(user, 'Keep going')
     expect(
-      await heading('Here’s what people in Northampton are saying.'),
+      await heading('Let’s get another win under your belt.'),
     ).toBeInTheDocument()
     expect(calls.stated).toEqual([])
   })
@@ -1015,9 +1016,7 @@ describe('the warm welcome', () => {
       await heading('Most officials only hear from the loudest voices.'),
     ).toBeInTheDocument()
     await press(user, 'Skip for now')
-    expect(
-      await heading('Let’s get another win under your belt.'),
-    ).toBeInTheDocument()
+    expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
     expect(eventProps('Serve Onboarding - Residents Completed')).toEqual([
       {
         electedOfficeId: EO_ID,
@@ -1042,9 +1041,7 @@ describe('the warm welcome', () => {
       await heading('Here’s what people in Northampton are saying.'),
     ).toBeInTheDocument()
     await press(user, 'Next')
-    expect(
-      await heading('Let’s get another win under your belt.'),
-    ).toBeInTheDocument()
+    expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
   })
 
   it('leaves Residents out with no comments and no Civic Panel', async () => {
@@ -1162,7 +1159,10 @@ describe('the warm welcome', () => {
     })
     renderFlow()
 
-    await press(user, 'Yes')
+    // The tease holds the stage for about three seconds before the ask.
+    await user.click(
+      await screen.findByRole('button', { name: 'Yes' }, { timeout: 8000 }),
+    )
     const pill = await screen.findByRole(
       'button',
       { name: 'First name' },
@@ -1195,7 +1195,7 @@ describe('the warm welcome', () => {
     expect(pill).toHaveAttribute('aria-expanded', 'true')
     await new Promise((resolve) => setTimeout(resolve, 2500))
     expect(shown()).toBe('Maria')
-  }, 15_000)
+  }, 20_000)
 
   it('opens one date with earlier and later arrows for "Another day"', async () => {
     reduceMotion()
@@ -1367,6 +1367,10 @@ describe('the warm welcome', () => {
     await press(user, 'Yes, that’s it')
     await press(user, 'Let’s keep going')
     await press(user, 'That’s okay')
+    await user.click(
+      await screen.findByRole('radio', { name: /The flyering rule downtown/ }),
+    )
+    await press(user, 'Start with this')
     await press(user, 'Yes')
     await press(user, 'Pick a day')
     await user.click(
@@ -1499,19 +1503,14 @@ describe('the warm welcome', () => {
     it('reads the cards again when the step comes on show, not as they were when the welcome opened', async () => {
       reduceMotion()
       const user = userEvent.setup()
-      const calls = mockLoad({
-        office: buildOffice({ onboardingStep: 'warm-residents' }),
-        voices: { voices: [], syntheticCount: 0 },
-      })
+      const calls = mockLoad({ meetings: [] })
       // Read at the open: not rated, and nothing says a search is running.
       calls.focusNow = { ...pending(UNRATED), searchPending: false }
       renderFlow()
-      expect(
-        await heading('Most officials only hear from the loudest voices.'),
-      ).toBeInTheDocument()
+      expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
 
       calls.focusNow = rated
-      await press(user, 'Skip for now')
+      await press(user, 'Let’s get ready')
 
       expect(
         await heading('Let’s get another win under your belt.'),
@@ -1575,7 +1574,9 @@ describe('the warm welcome', () => {
       )
 
       await press(user, 'Start with this')
-      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(
+        await heading('Here’s what people in Northampton are saying.'),
+      ).toBeInTheDocument()
       expect(calls.focus).toEqual([
         { shownKeys: ['c1', 'c2', 'c3'], ratedKeys: [], focusKey: 'c1' },
       ])
@@ -1615,9 +1616,247 @@ describe('the warm welcome', () => {
       )
 
       await press(user, 'Start with this')
-      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(
+        await heading('Here’s what people in Northampton are saying.'),
+      ).toBeInTheDocument()
       expect(calls.focus[0]?.ratedKeys).toEqual(['c1', 'c2', 'c3'])
     })
+  })
+
+  describe('the focus in the Civic Panel ask', () => {
+    const LEDE =
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions.'
+    const savedPick = (picked: FocusOption): OnboardingFocus => ({
+      kind: 'community',
+      options: CARDS.map((each) => (each.key === picked.key ? picked : each)),
+      searchPending: false,
+      saved: {
+        focusKey: picked.key,
+        priorityId: 'priority-1',
+        title: picked.title,
+        recapLine: picked.recapLine,
+        pickedAt: '2026-12-10T00:00:00.000Z',
+        shown: [],
+      },
+    })
+
+    it('names a focus saved on an earlier visit', async () => {
+      reduceMotion()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      calls.focusNow = savedPick(CARDS[2]!)
+      renderFlow()
+
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(
+        paragraph(
+          `${LEDE} Your first one could be about a crossing guard at the school. Want to set that up?`,
+        ),
+      ).toBeInTheDocument()
+    })
+
+    it('leaves the sentence out for a focus with no phrase of its own, and never uses its title', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      // gp-api answers the title where a card has no phrase.
+      const untitled = card({ recapLine: 'The flyering rule downtown' })
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        voices: { voices: [], syntheticCount: 0 },
+        focus: { kind: 'community', options: [untitled, ...CARDS.slice(1)] },
+      })
+      renderFlow()
+
+      await user.click(
+        await screen.findByRole(
+          'radio',
+          { name: /The flyering rule downtown/ },
+          { timeout: 4000 },
+        ),
+      )
+      await press(user, 'Start with this')
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+    })
+
+    it('never names a title, even where the saved priority carries another one', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const untitled = card({ recapLine: 'The flyering rule downtown' })
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+        voices: { voices: [], syntheticCount: 0 },
+        focus: { kind: 'community', options: [untitled, ...CARDS.slice(1)] },
+      })
+      // A priority made on an earlier pick, reused, with the title it had then.
+      api.mock('PUT /v1/priorities/onboarding/focus', {
+        status: 200,
+        data: {
+          priorityId: 'priority-1',
+          title: 'Flyering downtown',
+          recapLine: 'The flyering rule downtown',
+        },
+      })
+      renderFlow()
+
+      await user.click(
+        await screen.findByRole(
+          'radio',
+          { name: /The flyering rule downtown/ },
+          { timeout: 4000 },
+        ),
+      )
+      await press(user, 'Start with this')
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+    })
+
+    it('keeps the ask as it opened when the phrase is read while they are on it', async () => {
+      reduceMotion()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      const unrated = card({ recapLine: 'The flyering rule downtown' })
+      calls.focusNow = savedPick(unrated)
+      renderFlow()
+
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+
+      calls.focusNow = savedPick(CARDS[0]!)
+      const focusKey = { queryKey: ['serve-warm-welcome-focus'] }
+      await act(() => testQueryClient.refetchQueries(focusKey))
+      expect(testQueryClient.getQueriesData(focusKey)[0]?.[1]).toEqual(
+        calls.focusNow,
+      )
+
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Your first one could be about/),
+      ).not.toBeInTheDocument()
+    })
+
+    it('leaves the sentence out when no focus was picked', async () => {
+      reduceMotion()
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      renderFlow()
+
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+      expect(paragraph(`${LEDE} Want to set that up?`)).toBeInTheDocument()
+    })
+  })
+
+  describe('One last thing', () => {
+    // The first headline a step shows, whenever it shows it.
+    const opensOn = async (step: string): Promise<HTMLElement> =>
+      within(
+        await screen.findByRole('region', { name: step }, { timeout: 8000 }),
+      ).findByRole('heading', { level: 1 })
+
+    it('opens Residents, then gives way to the map', async () => {
+      mockLoad({ office: buildOffice({ onboardingStep: 'warm-residents' }) })
+      renderFlow()
+
+      expect(
+        await screen.findByRole('heading', { name: 'One last thing' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', {
+          name: 'Here’s what people in Northampton are saying.',
+        }),
+      ).not.toBeInTheDocument()
+      expect(
+        await screen.findByRole(
+          'heading',
+          { name: 'Here’s what people in Northampton are saying.' },
+          { timeout: 8000 },
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: 'One last thing' }),
+      ).not.toBeInTheDocument()
+    }, 15_000)
+
+    it('opens the ask where the district has no comments', async () => {
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      renderFlow()
+
+      expect(
+        await screen.findByRole('heading', { name: 'One last thing' }),
+      ).toBeInTheDocument()
+      expect(
+        await screen.findByRole(
+          'heading',
+          { name: 'Most officials only hear from the loudest voices.' },
+          { timeout: 8000 },
+        ),
+      ).toBeInTheDocument()
+    }, 15_000)
+
+    it('does not open Priorities, which starts on its headline', async () => {
+      mockLoad({ office: buildOffice({ onboardingStep: 'warm-priorities' }) })
+      renderFlow()
+
+      expect(await opensOn('Priorities')).toHaveAccessibleName(
+        'Let’s get another win under your belt.',
+      )
+    })
+
+    it('does not play for someone who arrives from the recap', async () => {
+      const user = userEvent.setup()
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-recap' }),
+        meetings: [],
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      renderFlow()
+
+      await user.click(
+        await screen.findByRole(
+          'button',
+          { name: 'See how the Civic Panel works' },
+          { timeout: 8000 },
+        ),
+      )
+      expect(await opensOn('Residents')).toHaveAccessibleName(
+        'Most officials only hear from the loudest voices.',
+      )
+    }, 15_000)
+
+    it('does not play again for someone who goes back to Residents', async () => {
+      const user = userEvent.setup()
+      mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-recap' }),
+        meetings: [],
+      })
+      renderFlow()
+
+      await user.click(
+        await screen.findByRole('button', { name: 'Back' }, { timeout: 8000 }),
+      )
+      expect(await opensOn('Residents')).toHaveAccessibleName(
+        'Here’s what people in Northampton are saying.',
+      )
+    }, 15_000)
   })
 
   it('offers the Civic Panel again from the recap when it was skipped', async () => {
@@ -1641,7 +1880,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       within(recap).getByText(
-        'We can gather 240 neighbors you can ask anything, by text.',
+        'We can gather 100 neighbors you can ask anything, by text.',
       ),
     ).toBeInTheDocument()
 

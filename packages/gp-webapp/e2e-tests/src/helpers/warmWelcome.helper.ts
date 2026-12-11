@@ -29,14 +29,14 @@ export type WelcomeScreen =
   | 'first-meeting'
   | 'calendar'
   | 'meeting-briefing'
+  | 'priorities'
+  | 'priorities-picked'
   | 'civic-panel-ask'
   | 'invite'
   | 'invite-first-name'
   | 'invite-another-day'
   | 'invite-day'
   | 'civic-panel-set'
-  | 'priorities'
-  | 'priorities-picked'
   | 'recap'
 
 // The flag the welcome sits behind. Mirrors SERVE_WARM_WELCOME_FLAG_KEY in

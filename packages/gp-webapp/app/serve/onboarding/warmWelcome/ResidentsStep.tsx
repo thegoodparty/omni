@@ -32,12 +32,11 @@ import {
   WARM_WELCOME_COPY,
 } from './warmWelcomeConfig'
 
-export type ResidentsView = 'see' | 'ask' | 'invite' | 'when' | 'done'
+export type ResidentsView = 'tease' | 'see' | 'ask' | 'invite' | 'when' | 'done'
 
-// What the Civic Panel offer needs: how many residents the district's panel
-// aims for, when texts go out, and how far ahead the first can be.
+// What the Civic Panel offer needs: when texts go out, and how far ahead the
+// first can be.
 export interface PanelOffer {
-  goal: number
   sendHour: number
   // How far ahead invites can be scheduled, and how far a saved plan for
   // "After I'm sworn in" can look.
@@ -54,12 +53,20 @@ export interface PanelSetup {
 }
 
 const DOCK_DELAY_MS: Record<ResidentsView, number> = {
+  tease: 0,
   see: 5700,
   ask: 5400,
   invite: 2000,
   when: 0,
   done: 1800,
 }
+// The ask's lede is a sentence longer when it names their focus, and the
+// buttons still come last.
+const ASK_WITH_FOCUS_DOCK_MS = 6000
+
+// The tease holds the stage on its own before the step's first part.
+const TEASE_MS = 2900
+const DOT_FIRST_MS = 900
 
 // The text position under a point, where the browser can say.
 const caretRangeAt = (x: number, y: number): Range | null => {
@@ -332,9 +339,10 @@ const Invite = ({
   )
 }
 
-// Step 4: residents. What people nearby are saying, on a map of the
-// official's own town, then the offer of a Civic Panel and its three short
-// screens: the text, the day, and the confirmation.
+// Step 5: residents. A tease on its own, then what people nearby are
+// saying, on a map of the official's own town, then the offer of a Civic
+// Panel and its three short screens: the text, the day, and the
+// confirmation.
 export const ResidentsStep = ({
   voices,
   syntheticCount,
@@ -342,6 +350,7 @@ export const ResidentsStep = ({
   offer,
   panelDay,
   startAt,
+  focus,
   inviteChunk,
   swornIn,
   saving,
@@ -355,8 +364,11 @@ export const ResidentsStep = ({
   offer: PanelOffer | null
   // The day the invites start, once a panel is set up.
   panelDay: Date | null
-  // Where to open: the map, or straight on the ask.
-  startAt: 'see' | 'ask'
+  // Where to open: on the tease and then the step's first part, on the map
+  // with no tease (they came back to the step), or straight on the ask.
+  startAt: 'open' | 'see' | 'ask'
+  // The focus they picked on Priorities, as the ask names it, or null.
+  focus: string | null
   // The invite's starting text; `elect` says who they are until sworn in.
   inviteChunk: (elect: boolean) => string
   swornIn: Date | null
@@ -373,11 +385,13 @@ export const ResidentsStep = ({
   const copy = WARM_WELCOME_COPY.residents
   const stepOffset = useEntranceOffset()
   const hasVoices = voices.length > 0
-  const [initial] = useState<ResidentsView>(() => {
+  const [first] = useState<'see' | 'ask' | 'done'>(() => {
     if (panelDay && (startAt === 'ask' || !hasVoices)) return 'done'
-    return startAt === 'see' && hasVoices ? 'see' : 'ask'
+    return startAt !== 'ask' && hasVoices ? 'see' : 'ask'
   })
-  const [view, setView] = useState<ResidentsView>(initial)
+  const [view, setView] = useState<ResidentsView>(
+    startAt === 'open' && first !== 'done' ? 'tease' : first,
+  )
   const handoff = useHandoff(view)
   const { shown, leaving, entered } = handoff
   const offset = entered ? 0 : stepOffset
@@ -410,7 +424,7 @@ export const ResidentsStep = ({
   }
   const outcome = (panel: 'set_up' | 'skipped' | 'unavailable') => ({
     panel,
-    sawComments: hasVoices && initial === 'see',
+    sawComments: hasVoices && first === 'see',
     edited: chunk !== draft,
     choice,
   })
@@ -437,7 +451,23 @@ export const ResidentsStep = ({
     if (ok) setView('done')
   }
 
+  useEffect(() => {
+    if (view !== 'tease') return
+    const timer = setTimeout(
+      () => setView(first),
+      prefersReducedMotion() ? 0 : stepOffset + TEASE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [view, first, stepOffset])
+
+  // The ask keeps the focus it opened with: a pick or a phrase that is read
+  // while they are on it must not add a sentence under their eyes.
+  const [opened, setOpened] = useState<{ focus: string | null } | null>(null)
+  if (shown === 'ask' && !opened) setOpened({ focus })
+  const named = opened ? opened.focus : focus
+
   const actions: Record<ResidentsView, DockAction[]> = {
+    tease: [],
     see: [
       { key: 'next', label: copy.next, kind: 'primary', onClick: afterMap },
     ],
@@ -509,19 +539,44 @@ export const ResidentsStep = ({
     shown === 'when'
       ? `residents-when-${day ? 'set' : 'open'}`
       : `residents-${shown}`,
-    offset + DOCK_DELAY_MS[shown],
+    offset +
+      (shown === 'ask' && named
+        ? ASK_WITH_FOCUS_DOCK_MS
+        : DOCK_DELAY_MS[shown]),
     actions[shown],
     // From choosing the day, the footer's Back returns to the text.
     shown === 'when' ? () => go('invite') : undefined,
   )
 
   const mapTitle = copy.mapTitle(place)
-  const askLede = offer ? copy.askLede(offer.goal, place) : ''
+  const askLede = offer ? copy.askLede(place, named) : ''
   const doneTitle = sentDay ? copy.doneTitle(sendDayLong(sentDay)) : ''
 
   return (
     <div className="wrap center">
       <EntranceOffset value={offset}>
+        {shown === 'tease' && (
+          <div className={cx('col center', handoffClass(handoff))}>
+            <h1 className="tease" aria-label={copy.tease}>
+              <Words>
+                {copy.tease}
+                <span className="dots" aria-hidden>
+                  {[0, 1, 2].map((dot) => (
+                    <i
+                      key={dot}
+                      style={vars({
+                        '--k': dot,
+                        '--dd': `${stepOffset + DOT_FIRST_MS}ms`,
+                      })}
+                    >
+                      .
+                    </i>
+                  ))}
+                </span>
+              </Words>
+            </h1>
+          </div>
+        )}
         {shown === 'see' && (
           <div className={cx('col center', handoffClass(handoff))}>
             <VoicesMap

@@ -19,7 +19,7 @@ export default function TextingComplianceApproved({
     >
       <div className="relative z-10 flex flex-col items-start gap-3 pr-24">
         <div className="flex flex-col gap-1">
-          <p className="text-lg font-semibold">{title}</p>
+          <p className="text-sm font-semibold">{title}</p>
           <p className="text-sm text-muted-foreground">{description}</p>
         </div>
         <Button asChild>
