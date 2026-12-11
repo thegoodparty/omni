@@ -297,7 +297,7 @@ wheels = [
 
 [[package]]
 name = "braintrust"
-version = "0.17.0"
+version = "0.28.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chevron" },
@@ -312,9 +312,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f2/20/f57a1035a129eabb756827378fd71056c07e72ac24b164e886e0d99dc21f/braintrust-0.17.0.tar.gz", hash = "sha256:49631b1185d7edd646639d0ba5443e56c1371b085873cbddcd2e9a45dfe4a62b", size = 569862, upload-time = "2026-04-27T18:24:18.027Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/fa/e627db252d2be9651313a96871d69d032f143cac6cbe50ecc0de17399b3a/braintrust-0.28.0.tar.gz", hash = "sha256:2d8696e59a63dedd5eaa3ef001538d33090ea3ba8a445b519967614e68d4e545", size = 692689, upload-time = "2026-07-16T13:42:00.651Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/6d/8a71d190fcc7665e12172224f4d7d7b368c94a13a94d74ebf228efd1f1b2/braintrust-0.17.0-py3-none-any.whl", hash = "sha256:6bf0411a507a87b331742018b840e8d89b0d4373047f74e5ca6423084d9c1577", size = 663505, upload-time = "2026-04-27T18:24:16.004Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/1d/3e5a24881a8c4535c9e9bc48ce502bdbdc588a8f8800cc8c02d4ba4511e4/braintrust-0.28.0-py3-none-any.whl", hash = "sha256:4f99a4c6854a76e697fd6325394c7a075856409325f3acf89f02e857ed566171", size = 806996, upload-time = "2026-07-16T13:41:58.947Z" },
 ]
 
 [[package]]
@@ -823,11 +823,11 @@ wheels = [
 
 [[package]]
 name = "filelock"
-version = "4.2.1"
+version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d5/98/771d8ca889f220d7d7e352addf500666368f0fd081c6080a83767580c6e4/filelock-4.2.1.tar.gz", hash = "sha256:c4c937ccac2a813cee448e662a56366cfb374c0f8702e75f295c412cc1c5d5a3", size = 650997, upload-time = "2026-10-17T16:48:14.435Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/bf/a895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706/filelock-4.3.0.tar.gz", hash = "sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1", size = 742199, upload-time = "2026-11-22T02:15:03.187Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/00/db89d339bc4ecdc8087fa7b8607ba22ffc27bf96286f340c9620bea428b3/filelock-4.2.1-py3-none-any.whl", hash = "sha256:7be2662e9e826b9bba28afc0f843a123280d799a2ea44bb5d35ccec67905ae44", size = 162455, upload-time = "2026-10-17T16:48:12.937Z" },
+    { url = "https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl", hash = "sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979", size = 244553, upload-time = "2026-11-22T02:15:01.667Z" },
 ]
 
 [[package]]
