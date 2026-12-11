@@ -16,6 +16,10 @@ export const PUBLIC_PATH_PREFIXES = [
   '/login',
   '/logout',
   '/sign-up',
+  // Resident sign-up for an elected official's civic panel: an unlisted page a
+  // resident reaches from a link, and a visitor with no session must be able
+  // to read the office and sign up from it.
+  '/join',
   '/impersonate',
   // Dev-only local briefing gallery. Both the page and its API route hard-return
   // 404 when NODE_ENV !== 'development', so they never exist in dev/prod.

@@ -13,6 +13,7 @@ const {
   mockServerFetch,
   mockGetServerUser,
   mockIsActiveOrgVolunteer,
+  mockActiveResidentOfficeSlug,
 } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
   mockHeadersGet: vi.fn(),
@@ -21,10 +22,12 @@ const {
   mockServerFetch: vi.fn(),
   mockGetServerUser: vi.fn(),
   mockIsActiveOrgVolunteer: vi.fn(),
+  mockActiveResidentOfficeSlug: vi.fn(),
 }))
 
 vi.mock('@shared/organizations/activeOrgVolunteer.server', () => ({
   isActiveOrgVolunteer: () => mockIsActiveOrgVolunteer(),
+  activeResidentOfficeSlug: () => mockActiveResidentOfficeSlug(),
 }))
 
 vi.mock('gpApi/serverFetch', () => ({
@@ -80,6 +83,7 @@ beforeEach(() => {
   mockGetServerUser.mockResolvedValue(null)
   mockServerFetch.mockResolvedValue({ ok: true, status: 200, data: {} })
   mockIsActiveOrgVolunteer.mockResolvedValue(false)
+  mockActiveResidentOfficeSlug.mockResolvedValue(null)
 })
 
 // Dispatch serverFetch responses by the route's path so getPostAuthRedirectPath
@@ -293,6 +297,30 @@ describe('candidateAccess', () => {
     await candidateAccess()
 
     expect(mockRedirect).not.toHaveBeenCalledWith('/volunteer')
+  })
+
+  it('redirects a resident away from /dashboard/* to their own shell', async () => {
+    mockAuth.mockResolvedValue({
+      userId: 'user_2abc',
+      actor: { admin: true },
+    })
+    mockHeadersGet.mockImplementation((name) =>
+      name === 'x-pathname' ? '/dashboard/campaign-details' : null,
+    )
+    mockGetCurrentUserOrganizations.mockResolvedValue([minimalOrg])
+    mockActiveResidentOfficeSlug.mockResolvedValue('eo-asheville')
+
+    await candidateAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith('/resident/eo-asheville')
+  })
+
+  it('routs a resident post-auth to their own shell, not onboarding', async () => {
+    mockActiveResidentOfficeSlug.mockResolvedValue('eo-asheville')
+
+    await expect(getPostAuthRedirectPath()).resolves.toBe(
+      '/resident/eo-asheville',
+    )
   })
 
   it('does not check the volunteer role for non-dashboard routes', async () => {

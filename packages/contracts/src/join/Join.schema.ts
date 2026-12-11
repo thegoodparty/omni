@@ -1,0 +1,46 @@
+import { z } from 'zod'
+
+// The rollout flag for the public resident sign-up page. Flags follow the
+// organization: the page resolves the office's owner and reads the flag for
+// them, so a resident (or a logged-out visitor) is never bucketed on their own.
+export const SERVE_CIVIC_PANEL_SIGN_UP_FLAG = 'serve-civic-panel-sign-up'
+
+// What a resident sees before signing up: the office they are signing up with,
+// named the way the official's own copy names it. Nothing about the panel's
+// members, districts or owner's account crosses to a logged-out visitor.
+export const JoinOfficeSchema = z.object({
+  officeSlug: z.string(),
+  // The office as the official entered it ("City Council", "Mayor"), or null
+  // when they never set a custom name.
+  officeName: z.string().nullable(),
+  // The official's full name, as they sign their own posts.
+  officialName: z.string().nullable(),
+})
+export type JoinOffice = z.infer<typeof JoinOfficeSchema>
+
+export const JoinOfficeRequestSchema = z.object({
+  officeSlug: z.string().min(1).max(100),
+})
+export type JoinOfficeRequest = z.infer<typeof JoinOfficeRequestSchema>
+
+// The public lookup. `office` is null when the office is not open to sign-up
+// (unknown, not a Serve office, no approved panel, panel stopped, or the flag
+// is off), and the page then shows its closed state. Nothing about any caller
+// is in it: the page decides the signed-in paths from Clerk's own session and
+// the viewer's own org list, never from this response.
+export const JoinOfficeLookupResponseSchema = z.object({
+  office: JoinOfficeSchema.nullable(),
+})
+export type JoinOfficeLookupResponse = z.infer<
+  typeof JoinOfficeLookupResponseSchema
+>
+
+// The join is idempotent: an existing membership of ANY role comes back as it
+// is, and only a caller with no membership at all gets a new `resident` row.
+// `alreadyMember` is true in both of those first cases.
+export const JoinOfficeResponseSchema = z.object({
+  office: JoinOfficeSchema,
+  role: z.enum(['owner', 'campaignAdmin', 'volunteer', 'resident']),
+  alreadyMember: z.boolean(),
+})
+export type JoinOfficeResponse = z.infer<typeof JoinOfficeResponseSchema>

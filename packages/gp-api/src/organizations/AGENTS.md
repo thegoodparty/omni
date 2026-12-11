@@ -15,10 +15,18 @@ volunteer shell), `app/dashboard/outreach/` (assign UI).
 
 ## Roles and membership
 
-`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer`. The
-owner is `Organization.ownerId` — it never gets an `OrganizationMembership`
-row, only a fallback. Everyone else's role lives in
+`OrganizationRole` (Prisma enum): `owner | campaignAdmin | volunteer |
+resident`. The owner is `Organization.ownerId` — it never gets an
+`OrganizationMembership` row, only a fallback. Everyone else's role lives in
 `OrganizationMembership` (`@@unique([organizationSlug, userId])`).
+
+**`resident` is not a team role.** A resident signed up on a Serve office's
+public `/join/<officeSlug>` page to hear from that official
+(`src/join/`, ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`).
+They hold no seat, no assignment, no campaign and no dashboard: their one page
+is `/resident/<officeSlug>`. Membership rows are still created only by the
+invite/accept paths plus `POST /v1/join`, and the join route can write no role
+but `resident`.
 `OrganizationMembershipService.resolveRole(slug, userId)` is the one place
 that knows both shapes: owner match first, else a membership lookup.
 
@@ -32,8 +40,11 @@ Guards (in `guards/` + `decorators/`), chained in this order by
    that's the next guard's job.
 2. `OrganizationRoleGuard` — reads `request.organizationRole` and enforces
    the team-role line: default posture is owner-or-campaignAdmin;
-   `@OwnerOnly()` restricts to the owner; `@AllowVolunteer()` admits any
-   resolved role, including volunteer.
+   `@OwnerOnly()` restricts to the owner; `@AllowVolunteer()` admits owner,
+   `campaignAdmin` or `volunteer` — an explicit allow-list, so `resident` is
+   denied. Never widen it to "any resolved role": a role added to the enum
+   would otherwise open every volunteer surface at once (see "Adding a
+   role" below).
 
 `UseCampaignGuard` (chained by `@UseCampaign()`) follows the same division:
 it resolves and attaches, `OrganizationRoleGuard` enforces. Two other
@@ -57,9 +68,34 @@ same labels.
 
 ## Team endpoints (`team.controller.ts` + `services/organizationTeam.service.ts`)
 
-Membership rows are created in exactly two places: the invite endpoint (for
-an email with an existing account) and the accept endpoint (everyone else,
-via a Clerk invitation). No other code path may create one.
+Membership rows are created in exactly three places: the invite endpoint (for
+an email with an existing account), the accept endpoint (everyone else, via a
+Clerk invitation), and `POST /v1/join` (`src/join/`, which writes only
+`resident`, never overwrites an existing role, and is idempotent). No other
+code path may create one.
+
+## Adding a role to `OrganizationRole`
+
+The enum's consumers are not all `if (role === 'volunteer')`. Before adding a
+role, audit these and decide each one explicitly:
+
+- `OrganizationRoleGuard` — `MANAGER_OR_ABOVE` and the `@AllowVolunteer()`
+  allow-list. A new role is denied by both until someone opts it in.
+- `UseEngagementContextGuard` (CRM) and `CanDownloadVoterFileGuard` — they
+  resolve a role themselves and admit staff roles only.
+- `ContactNoteVolunteerAccessService`, `PhoneBankingAccessService`,
+  `assertVolunteerAssignedToOutreach` and `ConstituentFeedbackService` — these
+  are keyed on `=== volunteer` on purpose (they scope a volunteer to their own
+  assignments), so a new non-staff role is not scoped by them; the guard above
+  is what keeps it out.
+- `OrganizationTeamService.listTeam` / `TeamStatsService` /
+  `CrmTeamMembersService` — a role that is not a team seat must be excluded
+  from all three, or the owner gets controls and CRM labels that do not apply.
+- `OrganizationsService.viewerRole` / `listOrganizations` — the org list is the
+  webapp's one source for a viewer's own role, so a new role shows up there
+  first.
+- `ROLE_LABELS` in `gp-webapp/app/dashboard/team/team.util.ts` is the one UI
+  vocabulary for team roles; a non-team role needs no label there.
 
 | Method | Path                   | Auth                                  |
 | ------ | ---------------------- | ------------------------------------- |

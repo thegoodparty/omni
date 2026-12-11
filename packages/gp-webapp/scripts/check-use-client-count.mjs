@@ -552,7 +552,11 @@ import { dirname, join, relative } from 'node:path'
 // a Dismiss button with its own pending and error state, and the rows also
 // render under the server pages /all and /trending, so the row itself is the
 // client boundary. It was already in the client graph under IssueFeedList.
-const BASELINE = 603
+// 2026-12-10: 603 -> 606 for the resident sign-up. All three are Clerk
+// components or Clerk hooks in a custom flow (`JoinForm`'s useSignUp,
+// `JoinDonePage`'s useUser, `SignOutLink`'s useClerk), which only exist in a
+// client boundary, and the sign-up form has to own its own form state.
+const BASELINE = 606
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

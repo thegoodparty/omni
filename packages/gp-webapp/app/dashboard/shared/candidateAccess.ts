@@ -10,7 +10,10 @@ import {
   CampaignStatus,
   VOLUNTEER_PATH,
 } from 'helpers/resolvePostAuthRedirectPath.util'
-import { isActiveOrgVolunteer } from '@shared/organizations/activeOrgVolunteer.server'
+import {
+  activeResidentOfficeSlug,
+  isActiveOrgVolunteer,
+} from '@shared/organizations/activeOrgVolunteer.server'
 
 export async function fetchCampaignStatus(): Promise<CampaignStatus> {
   try {
@@ -63,6 +66,7 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     myElectedOffices,
     hasEoOrg,
     activeOrgIsVolunteer,
+    residentOfficeSlug,
   ] = await Promise.all([
     getServerUser(),
     fetchCampaignStatus(),
@@ -70,7 +74,12 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     fetchMyElectedOffices(),
     fetchHasElectedOfficeOrg(),
     isActiveOrgVolunteer(),
+    activeResidentOfficeSlug(),
   ])
+
+  // A resident has one page: their own shell for the office they signed up
+  // with. Every candidate and volunteer destination is wrong account state.
+  if (residentOfficeSlug) return `/resident/${residentOfficeSlug}`
 
   // Mirror the OTP /post-auth-redirect path: `/current` only resolves the
   // active-slug org's office (404s behind a campaign org), so scan every office
@@ -112,6 +121,14 @@ export default async function candidateAccess(): Promise<void> {
     const organizations = await getCurrentUserOrganizations()
     if (organizations.length === 0) {
       return redirect('/onboarding/office-selection')
+    }
+    // A resident (a civic panel member) has no campaign, no work surface and
+    // no manager UI at all; their one product page is their own shell, so a
+    // typed /dashboard/* URL goes there instead of rendering a candidate's
+    // shell over an account that holds none of it.
+    const residentOfficeSlug = await activeResidentOfficeSlug()
+    if (residentOfficeSlug) {
+      return redirect(`/resident/${residentOfficeSlug}`)
     }
     // A volunteer's active org gets the reductive /volunteer shell instead
     // of the campaign dashboard (ENG-11052) — enforced here, not just in the

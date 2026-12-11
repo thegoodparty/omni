@@ -9,7 +9,10 @@ import { CRMTeamMemberContactProperties, HubSpot } from './crm.types'
 import { extractExistingContactId } from './util/hubspotErrors.util'
 import { isTestUser } from '../users/util/users.util'
 
-const ROLE_TO_TEAM_ROLE: Record<OrganizationRole, HubSpot.TeamRole> = {
+const ROLE_TO_TEAM_ROLE: Record<
+  Exclude<OrganizationRole, 'resident'>,
+  HubSpot.TeamRole
+> = {
   owner: HubSpot.TeamRole.OWNER,
   campaignAdmin: HubSpot.TeamRole.CAMPAIGN_MANAGER,
   volunteer: HubSpot.TeamRole.VOLUNTEER,
@@ -19,13 +22,24 @@ const ROLE_TO_TEAM_ROLE: Record<OrganizationRole, HubSpot.TeamRole> = {
 // label, same as the campaign-sync path (ENG-11031) — a team member who is
 // also the owner is still the candidate on this company.
 const ROLE_TO_ASSOCIATION_LABEL: Record<
-  OrganizationRole,
+  Exclude<OrganizationRole, 'resident'>,
   HubSpot.AssociationLabelName
 > = {
   owner: HubSpot.AssociationLabelName.CANDIDATE,
   campaignAdmin: HubSpot.AssociationLabelName.CAMPAIGN_MANAGER,
   volunteer: HubSpot.AssociationLabelName.VOLUNTEER,
 }
+
+// A resident is not a team member: they joined the office's civic panel and
+// hold no seat, no work surface and no HubSpot role of their own. Every team
+// write below goes through a role the team enum allows, so this can only be
+// reached by a caller that bypassed that enum.
+const isTeamRole = (
+  role: OrganizationRole,
+): role is Exclude<OrganizationRole, 'resident'> =>
+  role === OrganizationRole.owner ||
+  role === OrganizationRole.campaignAdmin ||
+  role === OrganizationRole.volunteer
 
 const COMPANY_OBJECT_TYPE = '0-2'
 const CONTACT_OBJECT_TYPE = '0-1'
@@ -73,6 +87,13 @@ export class CrmTeamMembersService {
     }
 
     const { email, name, role, crmCompanyId, fromRole } = params
+    if (!isTeamRole(role)) {
+      this.logger.debug(
+        { email, role },
+        'skipping HubSpot team member sync for a non-team role',
+      )
+      return
+    }
     // Team members carry a single display name (Clerk-provided or a merged
     // User.name), not separate first/last fields — split on the first space
     // the same way HubSpot's own contact-name convention expects.
@@ -90,7 +111,7 @@ export class CrmTeamMembersService {
 
     const crmContactId = await this.upsertContact(email, properties)
     if (crmContactId && crmCompanyId) {
-      if (fromRole && fromRole !== role) {
+      if (fromRole && isTeamRole(fromRole) && fromRole !== role) {
         await this.archiveRoleLabel(crmCompanyId, crmContactId, fromRole)
       }
       await this.associateCompanyWithContact(crmCompanyId, crmContactId, role)
@@ -120,6 +141,7 @@ export class CrmTeamMembersService {
     }
 
     const { email, role, crmCompanyId, clearTeamRole } = params
+    if (!isTeamRole(role)) return
     const crmContactId = await this.findContactIdByEmail(email)
     if (!crmContactId) {
       // No contact for this email — nothing to archive or clear.
@@ -230,7 +252,7 @@ export class CrmTeamMembersService {
   private async associateCompanyWithContact(
     crmCompanyId: string,
     crmContactId: string,
-    role: OrganizationRole,
+    role: Exclude<OrganizationRole, 'resident'>,
   ): Promise<void> {
     const labelId = await this.associationLabels.resolveLabelId(
       ROLE_TO_ASSOCIATION_LABEL[role],
@@ -273,7 +295,7 @@ export class CrmTeamMembersService {
   private async archiveRoleLabel(
     crmCompanyId: string,
     crmContactId: string,
-    role: OrganizationRole,
+    role: Exclude<OrganizationRole, 'resident'>,
   ): Promise<void> {
     const labelId = await this.associationLabels.resolveLabelId(
       ROLE_TO_ASSOCIATION_LABEL[role],

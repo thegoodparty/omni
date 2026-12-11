@@ -8,10 +8,16 @@ import { Reflector } from '@nestjs/core'
 import { OrganizationRole } from '../../generated/prisma'
 import { ALLOW_VOLUNTEER_KEY } from '../decorators/AllowVolunteer.decorator'
 import { OWNER_ONLY_KEY } from '../decorators/OwnerOnly.decorator'
+import { isManagerOrAbove } from '../util/organizationRole.util'
 
-const MANAGER_OR_ABOVE: OrganizationRole[] = [
+// The roles @AllowVolunteer() admits, spelled as an allow-list rather than
+// "any resolved role": a role added to the enum later must be denied until a
+// route opts it in. `resident` is exactly that case — a civic panel member
+// resolves as a member, and every volunteer surface has to keep shutting.
+const VOLUNTEER_OR_MANAGER: readonly OrganizationRole[] = [
   OrganizationRole.owner,
   OrganizationRole.campaignAdmin,
+  OrganizationRole.volunteer,
 ]
 
 /**
@@ -25,7 +31,7 @@ const MANAGER_OR_ABOVE: OrganizationRole[] = [
  * Semantics:
  * - no `@OwnerOnly()` / `@AllowVolunteer()`: owner or campaignAdmin
  * - `@OwnerOnly()`: owner only
- * - `@AllowVolunteer()`: any resolved member, including volunteer
+ * - `@AllowVolunteer()`: owner, campaignAdmin or volunteer — never resident
  * - `request.organizationRole` unset (no scoping guard ran, or it ran with
  *   `continueIfNotFound` and found nothing): pass through unchanged —
  *   this guard only gates routes that actually have org context.
@@ -51,16 +57,16 @@ export class OrganizationRoleGuard implements CanActivate {
       throw new ForbiddenException('Organization owner access required')
     }
 
-    // Phase 1.5: UseOrganizationGuard / UseCampaignGuard now resolve and
-    // attach any membership, including volunteer, so this branch is
-    // reachable end-to-end on any route carrying @AllowVolunteer().
     const allowVolunteer = this.reflector.getAllAndOverride<boolean>(
       ALLOW_VOLUNTEER_KEY,
       [context.getHandler(), context.getClass()],
     )
-    if (allowVolunteer) return true
+    if (allowVolunteer) {
+      if (VOLUNTEER_OR_MANAGER.includes(role)) return true
+      throw new ForbiddenException('Organization member access required')
+    }
 
-    if (MANAGER_OR_ABOVE.includes(role)) return true
+    if (isManagerOrAbove(role)) return true
 
     throw new ForbiddenException('Organization manager access required')
   }

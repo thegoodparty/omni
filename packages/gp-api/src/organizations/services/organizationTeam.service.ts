@@ -68,7 +68,14 @@ export class OrganizationTeamService {
   ): Promise<Omit<TeamResponse, 'invites'>> {
     const [memberships, owner, invitations] = await Promise.all([
       this.membership.model.findMany({
-        where: { organizationSlug: organization.slug },
+        where: {
+          organizationSlug: organization.slug,
+          // A resident is not a team member: they joined the office's civic
+          // panel, so they carry no seat, no role label and no assignments,
+          // and listing them here would offer the owner controls (role change,
+          // removal) that do not apply to a panel member.
+          role: { not: OrganizationRole.resident },
+        },
         include: { user: true },
       }),
       this.users.findUser({ id: organization.ownerId }),

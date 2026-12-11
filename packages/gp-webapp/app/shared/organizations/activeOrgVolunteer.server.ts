@@ -14,6 +14,17 @@ const resolveActiveOrg = (
   (activeSlug && organizations.find((o) => o.slug === activeSlug)) ||
   organizations[0]
 
+const activeOrg = async (): Promise<Organization | undefined> => {
+  const [organizations, cookieStore] = await Promise.all([
+    getCurrentUserOrganizations(),
+    cookies(),
+  ])
+  return resolveActiveOrg(
+    organizations,
+    cookieStore.get(ORG_SLUG_COOKIE)?.value,
+  )
+}
+
 /**
  * Whether the signed-in user's ACTIVE org (not any org they hold) is one
  * where they're a volunteer (ENG-11052).
@@ -22,14 +33,16 @@ const resolveActiveOrg = (
  * the post-auth redirect) and `app/volunteer/layout.tsx` (the shell's own
  * gate), so the three can't drift on what "active org" means.
  */
-export const isActiveOrgVolunteer = async (): Promise<boolean> => {
-  const [organizations, cookieStore] = await Promise.all([
-    getCurrentUserOrganizations(),
-    cookies(),
-  ])
-  const activeOrg = resolveActiveOrg(
-    organizations,
-    cookieStore.get(ORG_SLUG_COOKIE)?.value,
-  )
-  return activeOrg?.role === 'volunteer'
+export const isActiveOrgVolunteer = async (): Promise<boolean> =>
+  (await activeOrg())?.role === 'volunteer'
+
+/**
+ * The office a resident signed up with, when their active org is one they
+ * only hold a `resident` membership on. A resident is not a team member and
+ * has no campaign, so every candidate/volunteer destination is wrong for
+ * them; their shell is `/resident/<officeSlug>`.
+ */
+export const activeResidentOfficeSlug = async (): Promise<string | null> => {
+  const org = await activeOrg()
+  return org?.role === 'resident' ? org.slug : null
 }

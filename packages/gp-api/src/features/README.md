@@ -14,3 +14,9 @@ gp-api evaluates through its own `gp-api` server deployment in each Amplitude pr
 - `GET /v1/experiment/variants` takes the request's org (`@UseOrganization({ continueIfNotFound: true })`, `@AllowVolunteer()`), and `getAllVariants(user, organization)` returns these flags from the owner's evaluation and every other flag from the user's. A slug the user is no member of reads as no org. A failed owner evaluation leaves the flag out, which reads off. The webapp re-resolves on an org switch (gp-webapp `docs/feature-flags.md`, Org-scoped flags).
 
 Adding a flag to the set changes who it is evaluated for on every surface at once, so add it before its first rollout, not during one.
+
+A third case is the same rule with no route to carry it: a flag a PUBLIC page
+reads has no requester identity to bucket. `serve-civic-panel-sign-up` (the
+resident sign-up page) is read for the office's owner inside
+`src/join/services/join.service.ts`, and a logged-out visitor is never passed to
+`isFeatureEnabled` at all.

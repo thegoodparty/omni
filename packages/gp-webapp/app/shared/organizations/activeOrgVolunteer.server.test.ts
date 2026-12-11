@@ -14,6 +14,7 @@ vi.mock('next/headers', () => ({
 }))
 
 import { isActiveOrgVolunteer } from './activeOrgVolunteer.server'
+import { activeResidentOfficeSlug } from './activeOrgVolunteer.server'
 
 const org = (slug: string, role: Organization['role']): Organization => ({
   slug,
@@ -64,5 +65,35 @@ describe('isActiveOrgVolunteer', () => {
     ])
 
     await expect(isActiveOrgVolunteer()).resolves.toBe(false)
+  })
+
+  it('returns false for a resident active org', async () => {
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      org('org-one', 'resident'),
+    ])
+
+    await expect(isActiveOrgVolunteer()).resolves.toBe(false)
+  })
+})
+
+describe('activeResidentOfficeSlug', () => {
+  it('names the office a resident active org belongs to', async () => {
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      org('eo-asheville', 'resident'),
+    ])
+
+    await expect(activeResidentOfficeSlug()).resolves.toBe('eo-asheville')
+  })
+
+  it('is null for a volunteer, a manager or an owner', async () => {
+    mockGetCurrentUserOrganizations.mockResolvedValue([org('org-one', 'owner')])
+    mockCookies.mockResolvedValue(cookieStore('org-one'))
+    await expect(activeResidentOfficeSlug()).resolves.toBeNull()
+
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      org('org-two', 'volunteer'),
+    ])
+    mockCookies.mockResolvedValue(cookieStore('org-two'))
+    await expect(activeResidentOfficeSlug()).resolves.toBeNull()
   })
 })

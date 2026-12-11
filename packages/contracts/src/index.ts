@@ -1737,6 +1737,18 @@ export {
 } from './residentVoices/ResidentVoices.schema'
 
 export {
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+  JoinOfficeSchema,
+  type JoinOffice,
+  JoinOfficeLookupResponseSchema,
+  type JoinOfficeLookupResponse,
+  JoinOfficeRequestSchema,
+  type JoinOfficeRequest,
+  JoinOfficeResponseSchema,
+  type JoinOfficeResponse,
+} from './join/Join.schema'
+
+export {
   ContactStatsBucketSchema,
   type ContactStatsBucket,
   ContactsStatsSchema,
