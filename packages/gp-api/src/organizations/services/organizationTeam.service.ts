@@ -313,6 +313,17 @@ export class OrganizationTeamService {
       if (!existing) {
         throw err
       }
+      // Not a double-accept: the invitee joined this office's civic panel
+      // after being invited, so the row this conflict found is not a team
+      // seat. Refusing before any invite retirement below keeps the
+      // invitation pending, which is the only way the inviting admin can see
+      // that their invite never landed.
+      if (existing.role === OrganizationRole.resident) {
+        throw new ConflictException(
+          "This person joined this office's civic panel. They cannot be " +
+            'added as a team member.',
+        )
+      }
       membership = existing
 
       // The retried call's own transaction throws on the membership

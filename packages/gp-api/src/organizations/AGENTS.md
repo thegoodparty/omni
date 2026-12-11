@@ -31,11 +31,11 @@ can write no role but `resident`.
 **A resident is not convertible to staff or a volunteer from the team UI, by
 decision.** The row sits on the `(organizationSlug, userId)` unique key but
 `listTeam` hides it, so `POST team/invites` returns the ordinary 409 "already a
-member" for a resident, and `changeMemberRole` / `removeMember` 404 them as "not
-a member". The team view and the team operations describe the same set of
-people, and a panel member is not in it. `syncRemovalToHubspot` counts only
-non-resident rows, so a panel membership cannot keep `team_role` alive on a
-removed member's contact.
+member" for a resident, `POST team/invites/accept` refuses a resident row with a
+409, and `changeMemberRole` / `removeMember` 404 them as "not a member". The team
+view and the team operations describe the same set of people, and a panel member
+is not in it. `syncRemovalToHubspot` counts only non-resident rows, so a panel
+membership cannot keep `team_role` alive on a removed member's contact.
 
 **The active-org cookie never names a panel.** The org-slug cookie is the
 ambient organization for every request's `X-Organization-Slug`, and a resident
@@ -305,7 +305,10 @@ fallback-accept also revokes the invitation object after the DB commit,
 best-effort, so it can't be re-consumed or linger as pending.
 `@@unique([organizationSlug, userId])` makes a double-accept a Prisma unique-constraint conflict; that's caught and turned
 into a 200 with the _persisted_ row, never the request body — response
-source is always the DB, not request input. The Clerk metadata clear runs
+source is always the DB, not request input. That read-back is a double-accept
+recovery only: when the row it finds is a `resident` one, the invitee joined the
+office's civic panel after being invited, so accept throws a 409 and the
+invitation stays pending. The Clerk metadata clear runs
 _after_ the DB commit; a failed clear just means the next accept retries it.
 
 **Owner has no membership row**, so `:userId === Organization.ownerId` is a

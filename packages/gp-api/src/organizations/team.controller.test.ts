@@ -1578,6 +1578,81 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     )
   })
 
+  // The unique-constraint catch is a double-accept recovery only: the row it
+  // reads back must be the one the FIRST accept created. A resident row on the
+  // same (organizationSlug, userId) key is a different thing entirely — the
+  // invitee joined the office's civic panel after being invited, and a panel
+  // membership is not a team seat (`listTeam` hides it). Reporting success
+  // there would leave them a resident while burning the invite, so it refuses
+  // BEFORE clearInviteMetadata and the invitation revoke: the admin has to
+  // still see the invite pending to know it never landed.
+  it('refuses an accept over an existing resident row and leaves the invite pending', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'panel-first@x.com', clerkId: 'user_panel_first_1' },
+    })
+    const panelOwner = await createMemberUser({ email: 'panel-first-owner@x' })
+    await service.prisma.organization.create({
+      data: { slug: 'panel-first-org', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        userId: invitee.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    // The fallback path carries a real invitation object, so it is the only
+    // one that can prove the revoke never fires either.
+    mockInviteState(null, ['panel-first@x.com'])
+    vi.spyOn(
+      stubClerkInvitations(),
+      'findPendingTeamInvitationsByEmail',
+    ).mockResolvedValue([
+      mockInvitation({
+        id: 'inv_panel_first_1',
+        emailAddress: 'panel-first@x.com',
+        publicMetadata: {
+          organizationSlug: ORG_SLUG,
+          role: 'campaignAdmin',
+          name: 'Panel First',
+          invitedByUserId: service.user.id,
+        },
+      }),
+    ])
+    const clear = vi
+      .spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
+      .mockResolvedValue(undefined)
+    const revoke = vi
+      .spyOn(stubClerkInvitations(), 'revokeInvitation')
+      .mockResolvedValue(mockInvitation({ id: 'inv_panel_first_1' }))
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+
+    const result = await service.client.post(
+      ACCEPT_PATH,
+      {},
+      { headers: authHeaderFor('user_panel_first_1') },
+    )
+
+    expect(result.status).toBe(409)
+    expect(result.data.message).toBe(
+      "This person joined this office's civic panel. They cannot be added " +
+        'as a team member.',
+    )
+    expect(clear).not.toHaveBeenCalled()
+    expect(revoke).not.toHaveBeenCalled()
+
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
   // ENG-11049: the retried call's own transaction throws on the membership
   // create BEFORE ever reaching tryAssignOutreachInTx, so the double-accept
   // recovery path can't rely on this call having set assignedOutreachId —
