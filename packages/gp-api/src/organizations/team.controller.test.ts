@@ -2248,6 +2248,32 @@ describe('PATCH /v1/organizations/team/members/:userId', () => {
     )
   })
 
+  // A resident row is not a team seat and `listTeam` hides it, so the team
+  // operations must refuse it too: otherwise the owner could mutate a member
+  // their own team view never showed them.
+  it('refuses a resident row as not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.patch(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { role: 'campaignAdmin' },
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: resident.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
   it('syncs the new role to the HubSpot contact', async () => {
     await createOrg()
     await createCampaignWithHubspotId('company-789')
@@ -2420,6 +2446,24 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
       'Team - Member Removed',
       { role: 'campaignAdmin' },
     )
+  })
+
+  it('refuses to remove a resident row, which is not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden-remove@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { organizationSlug: ORG_SLUG, userId: resident.id },
+      }),
+    ).toBe(1)
   })
 
   it('syncs the removal to HubSpot and clears team_role when no membership remains', async () => {

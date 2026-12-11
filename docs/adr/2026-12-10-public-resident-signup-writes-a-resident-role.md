@@ -60,7 +60,9 @@ from `listTeam`, so inviting a resident as a volunteer or campaign manager
 returns the ordinary 409 "already a member" and role change or removal 404s as
 "not a member". That is the accepted product decision, not a gap: the team view
 and the team operations describe the same set of people, and a panel member is
-not in it.
+not in it. The role-change denial is what closes the last conversion path —
+without it a `PATCH team/members/:userId` would turn a panel row into a
+volunteer or manager without an invite.
 
 ## Context
 

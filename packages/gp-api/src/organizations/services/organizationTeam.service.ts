@@ -563,6 +563,10 @@ export class OrganizationTeamService {
     }
   }
 
+  // A resident row is not a team seat: `listTeam` hides it, so no route may
+  // mutate it either. Refusing it as "not a member" keeps the team view and the
+  // team operations describing the same set of people — a role change here is
+  // the one remaining way to turn a panel row into staff without an invite.
   private async findMembershipOrThrow(
     organizationSlug: string,
     userId: number,
@@ -570,7 +574,7 @@ export class OrganizationTeamService {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
-    if (!existing) {
+    if (!existing || existing.role === OrganizationRole.resident) {
       throw new NotFoundException('Member not found')
     }
     return existing
