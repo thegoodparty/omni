@@ -1,9 +1,10 @@
-import { notFound, redirect } from 'next/navigation'
+import { redirect } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
 import type { JoinOfficeLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
+import { OrganizationProvider } from '@shared/organization-picker'
 import ResidentShell from './ResidentShell'
 
 const meta = pageMetaData({
@@ -17,10 +18,16 @@ export const metadata = { ...meta, robots: { index: false, follow: false } }
 export const dynamic = 'force-dynamic'
 
 // A resident's minimal shell. It shows the office they signed up with and who
-// holds it, and nothing else: no dashboard nav, no campaign data, no org
-// picker, because a resident holds none of those. The membership that grants
-// this page is the caller's own `resident` row, read from the org list's
-// per-viewer role — the same source every org-scoped surface trusts.
+// holds it. No dashboard nav, no campaign data: a resident holds none of those.
+// The membership that grants this page is the caller's own `resident` row, read
+// from the org list's per-viewer role — the same source every org-scoped
+// surface trusts.
+//
+// The switcher is the way back. A person can be a resident of one office and a
+// candidate, an official or a volunteer somewhere else, so the shell hands the
+// full org list to the provider and `ResidentOrgSwitcher` renders a menu only
+// when there is more than one to pick from — a resident-only account gets no
+// control at all.
 export default async function ResidentPage({
   params,
 }: PageProps<'/resident/[officeSlug]'>): Promise<React.JSX.Element> {
@@ -42,12 +49,20 @@ export default async function ResidentPage({
     { officeSlug },
     0,
   ).catch(() => null)
-  if (!lookup?.office) notFound()
 
+  // The panel closed for new sign-ups after this person joined (the panel was
+  // stopped, or the office's rollout flag went dark). Their membership is still
+  // real, so the shell renders with what it already knows rather than 404ing
+  // the one page this account has.
   return (
-    <ResidentShell
-      officeName={lookup.office.officeName}
-      officialName={lookup.office.officialName}
-    />
+    <OrganizationProvider
+      initialOrganizations={organizations}
+      initialSlug={membership.slug}
+    >
+      <ResidentShell
+        officeName={lookup?.office?.officeName ?? null}
+        officialName={lookup?.office?.officialName ?? null}
+      />
+    </OrganizationProvider>
   )
 }

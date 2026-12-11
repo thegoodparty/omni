@@ -23,10 +23,22 @@ resident`. The owner is `Organization.ownerId` — it never gets an
 **`resident` is not a team role.** A resident signed up on a Serve office's
 public `/join/<officeSlug>` page to hear from that official
 (`src/join/`, ADR `2026-12-10-public-resident-signup-writes-a-resident-role.md`).
-They hold no seat, no assignment, no campaign and no dashboard: their one page
+They hold no seat, no assignment, no campaign and no dashboard: their home page
 is `/resident/<officeSlug>`. Membership rows are still created only by the
 invite/accept paths plus `POST /v1/join`, and the join route can write no role
 but `resident`.
+
+**A resident membership never becomes the ambient org of an account that has
+anything else.** The row lives on somebody else's office, so
+`sortOrganizations` ranks it behind every other org in `listOrganizations`: the
+webapp selects the first entry when the org-slug cookie is missing or stale, and
+promoting the panel there is what once redirected a candidate, volunteer or
+official away from their own dashboard with no way back. Building on that, the
+webapp only treats "resident" as the whole account when **every** org the user
+holds is `resident` (`residentOnlyOfficeSlug`) — both the post-auth resolver and
+the `/dashboard` gate read that, and the resident shell carries an org switcher
+(`ResidentOrgSwitcher`, the shared picker's rule in `orgHomePath`) so a
+multi-org person can move between the panel and their own home.
 `OrganizationMembershipService.resolveRole(slug, userId)` is the one place
 that knows both shapes: owner match first, else a membership lookup.
 
@@ -81,6 +93,15 @@ role, audit these and decide each one explicitly:
 
 - `OrganizationRoleGuard` — `MANAGER_OR_ABOVE` and the `@AllowVolunteer()`
   allow-list. A new role is denied by both until someone opts it in.
+- `UseOrganizationGuard` — a resolved role is attached for
+  `OrganizationRoleGuard` to rule on, EXCEPT that a non-team role resolves as
+  "no organization" under `continueIfNotFound`. A route that degrades an
+  unusable slug to no org (`@UseOrganization({ continueIfNotFound: true })`,
+  e.g. `GET /v1/experiment/variants`) would otherwise 403 every call for the
+  role instead of running with the user's own context.
+- `AgentRunRoutesService.requireMembership` — the judge's run routes carry no
+  `@UseOrganization()` chain, so this is their only role line; it admits staff
+  roles (`isManagerOrAbove`) and 404s everyone else.
 - `UseEngagementContextGuard` (CRM) and `CanDownloadVoterFileGuard` — they
   resolve a role themselves and admit staff roles only.
 - `ContactNoteVolunteerAccessService`, `PhoneBankingAccessService`,
@@ -93,7 +114,10 @@ role, audit these and decide each one explicitly:
   from all three, or the owner gets controls and CRM labels that do not apply.
 - `OrganizationsService.viewerRole` / `listOrganizations` — the org list is the
   webapp's one source for a viewer's own role, so a new role shows up there
-  first.
+  first. `sortOrganizations` ranks by that role: a `resident` membership
+  (a row on somebody else's office, carrying that office's term dates) ranks
+  last so it can never become the user's default org and strand them on a page
+  that is not their account.
 - `ROLE_LABELS` in `gp-webapp/app/dashboard/team/team.util.ts` is the one UI
   vocabulary for team roles; a non-team role needs no label there.
 

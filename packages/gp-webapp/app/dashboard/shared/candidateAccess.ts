@@ -11,8 +11,8 @@ import {
   VOLUNTEER_PATH,
 } from 'helpers/resolvePostAuthRedirectPath.util'
 import {
-  activeResidentOfficeSlug,
   isActiveOrgVolunteer,
+  residentOnlyOfficeSlug,
 } from '@shared/organizations/activeOrgVolunteer.server'
 
 export async function fetchCampaignStatus(): Promise<CampaignStatus> {
@@ -74,11 +74,15 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     fetchMyElectedOffices(),
     fetchHasElectedOfficeOrg(),
     isActiveOrgVolunteer(),
-    activeResidentOfficeSlug(),
+    residentOnlyOfficeSlug(),
   ])
 
-  // A resident has one page: their own shell for the office they signed up
-  // with. Every candidate and volunteer destination is wrong account state.
+  // Being a resident of a panel is the whole account: no campaign, no office,
+  // no volunteer seat. Every candidate and volunteer destination is wrong
+  // account state for that person, so they get their own shell. Somebody who
+  // also holds a campaign, an office or a volunteer seat resolves through the
+  // ordinary paths below and reaches the panel from the shell's switcher — a
+  // panel membership never decides where an established account signs in.
   if (residentOfficeSlug) return `/resident/${residentOfficeSlug}`
 
   // Mirror the OTP /post-auth-redirect path: `/current` only resolves the
@@ -126,7 +130,12 @@ export default async function candidateAccess(): Promise<void> {
     // no manager UI at all; their one product page is their own shell, so a
     // typed /dashboard/* URL goes there instead of rendering a candidate's
     // shell over an account that holds none of it.
-    const residentOfficeSlug = await activeResidentOfficeSlug()
+    //
+    // Only when being a resident is all they are. With a campaign, office or
+    // volunteer seat alongside it the dashboard is exactly theirs — the panel
+    // is a switcher destination, not their home — and bouncing them from here
+    // is what used to lock multi-org users out once the cookie went stale.
+    const residentOfficeSlug = await residentOnlyOfficeSlug()
     if (residentOfficeSlug) {
       return redirect(`/resident/${residentOfficeSlug}`)
     }

@@ -697,6 +697,72 @@ describe('PostAuthRedirectPage', () => {
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/volunteer'))
   })
 
+  // A resident membership is a row on somebody else's office, and that office
+  // carries term dates, so it can sort ahead of the viewer's own campaign in
+  // the org list. Post-auth routing must not follow it: a candidate who also
+  // joined a panel lands on their own dashboard, and only a resident-only
+  // account gets the panel page.
+  it('routes a candidate with a resident membership to their dashboard', async () => {
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg, orgFixture] },
+    })
+    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: 'candidate' },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 200,
+      data: { id: 'eo-1' } as any,
+    })
+    api.mock('GET /v1/elected-office/mine', {
+      status: 200,
+      data: [
+        { id: 'eo-1', onboardingCompletedAt: '2026-01-01T00:00:00.000Z' },
+      ] as any,
+    })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/dashboard'))
+  })
+
+  it('routes a resident-only account to its panel page', async () => {
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg] },
+    })
+    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: false },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/resident/eo-resident-panel'),
+    )
+  })
+
   // ENG-11071 repro (failure mode a): a cold login can race Clerk's
   // cookie/JWT propagation, failing the orgs fetch's single retry and
   // misrouting an established volunteer into candidate onboarding. Two

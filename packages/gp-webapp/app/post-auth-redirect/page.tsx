@@ -288,16 +288,22 @@ const PostAuthRedirectPage = () => {
           hasPendingTeamInvite,
           activeOrgIsVolunteer,
         )
-        // Honor the explicit deep-link destination now that the org slug cookie
-        // is set and the session is established — unless a pending team invite
-        // demands the acceptance screen: an unaccepted invite must win over any
-        // `?next=` a marketing link appended, or the invitee silently lands in
-        // a dashboard they aren't a member of yet. Re-derive a same-origin
-        // relative path before navigating: `safeNext` is already validated, but
-        // rebuilding from `URL().pathname` strips any host an attacker could
-        // smuggle in, keeping the redirect provably same-origin.
+        // A resident whose panel is the whole account has one page. Decided
+        // from the whole org list, not from the slug just seeded: a panel
+        // membership must never route somebody who also has a campaign, office
+        // or volunteer seat, however the cookie landed on it.
+        const residentOnlySlug = organizations.every(
+          (o) => o.role === 'resident',
+        )
+          ? (activeOrg?.slug ?? null)
+          : null
         const destination = new URL(
-          hasPendingTeamInvite ? resolvedPath : (safeNext ?? resolvedPath),
+          hasPendingTeamInvite
+            ? resolvedPath
+            : (safeNext ??
+                (residentOnlySlug
+                  ? `/resident/${encodeURIComponent(residentOnlySlug)}`
+                  : resolvedPath)),
           window.location.origin,
         )
         // Hard nav so the destination renders with fresh auth'd server

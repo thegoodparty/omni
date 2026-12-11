@@ -1,11 +1,15 @@
 import Link from 'next/link'
 import { Button, GoodPartyOrgLogoWordmark } from '@styleguide'
+import { ResidentOrgSwitcher } from '@shared/organization-picker'
 import SignOutLink from './SignOutLink'
 
-// The resident shell: a wordmark and a sign-out, then one card naming the
-// office they signed up with. Deliberately small — a resident has no tasks,
-// no billing and no data here, and anything resembling a dashboard would
-// promise work this account cannot do.
+// The resident shell: a wordmark, the org switcher (only for a person who holds
+// more than one organization) and a sign-out, then one card naming the office
+// they signed up with. Deliberately small — a resident has no tasks, no billing
+// and no data here, and anything resembling a dashboard would promise work this
+// account cannot do. The switcher is the exception: it is not resident product,
+// it is the way back to the campaign, office or volunteer seat the same person
+// may already have.
 export default function ResidentShell({
   officeName,
   officialName,
@@ -22,7 +26,10 @@ export default function ResidentShell({
         <Link href="/">
           <GoodPartyOrgLogoWordmark className="h-7" />
         </Link>
-        <SignOutLink />
+        <div className="flex items-center gap-2">
+          <ResidentOrgSwitcher />
+          <SignOutLink />
+        </div>
       </header>
 
       <main className="flex flex-1 items-start justify-center px-6 py-12">

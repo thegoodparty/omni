@@ -31,12 +31,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   ArrowRightIcon,
+  Button,
 } from '@styleguide'
 import { ChevronDown } from 'lucide-react'
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import { usePathname, useRouter } from 'next/navigation'
 import { PlanBadge } from 'app/dashboard/shared/plan/PlanBadge'
 import { useBadgePlan } from 'app/dashboard/shared/plan/useBadgePlan'
+import { residentPath } from 'app/join/paths'
 
 const SHARED_PATHS = [
   '/dashboard/profile',
@@ -256,6 +258,113 @@ export const OrganizationProvider = ({
   )
 }
 
+// Where picking an org lands: its own home, not the page the switch was made
+// from. Exported because two shells switch orgs — the dashboard/volunteer
+// picker and the resident shell's own list — and a resident who also has a
+// campaign, office or volunteer seat must land in the right one whichever of
+// them they used. `volunteer` gets the reductive shell (ENG-11052); a Serve
+// office opens on chief of staff; a resident membership is not a dashboard at
+// all, so it goes back to the office's own panel page.
+export const orgHomePath = (org: Organization | undefined): string => {
+  if (org?.role === 'resident') return residentPath(org.slug)
+  if (org?.role === 'volunteer') return '/volunteer'
+  return org?.electedOfficeId ? '/dashboard/chief-of-staff' : '/dashboard'
+}
+
+const trackOrgSwitch = (org: Organization) => {
+  trackEvent(EVENTS.OrgSwitcher.OrganizationSwitched, {
+    toStatus: org.status,
+    isElectedOfficeOrg: Boolean(org.electedOfficeId),
+  })
+  // Team accounts (ENG-10816): scoped to the DESTINATION org's role only —
+  // not "does the viewer have a non-owner role anywhere" (delegate review,
+  // PR #1688). That broader check fired for every switch an owner made
+  // between their own owned orgs, as long as they were a manager on some
+  // unrelated third org, which isn't what this event is meant to measure.
+  if (org.role && org.role !== 'owner') {
+    trackEvent(EVENTS.Team.CampaignSwitched)
+  }
+}
+
+// The resident shell's switcher. A resident has no dashboard and no sidebar, so
+// this is a menu in their own header rather than `OrganizationPicker` (a
+// sidebar item) — but it reads the same context and takes the same destination
+// rule, so a resident who also holds a campaign, an office or a volunteer seat
+// has one way back to it from the panel.
+//
+// It renders nothing for a user who holds only their resident membership: there
+// is nothing to switch to, and a control with one item is a dead end.
+export const ResidentOrgSwitcher = (): React.JSX.Element | null => {
+  const ctx = useContext(OrganizationContext)
+  const router = useRouter()
+
+  if (!ctx || !ctx.selected || ctx.organizations.length < 2) return null
+
+  const { organizations, selected, setSelectedSlug } = ctx
+
+  const handleOrgSwitch = (org: Organization) => {
+    if (org.slug === selected.slug) return
+    trackOrgSwitch(org)
+    startTransition(() => setSelectedSlug(org.slug))
+    router.push(orgHomePath(org))
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="small" className="gap-1">
+          <span className="max-w-[200px] truncate">
+            {selected.name ?? 'Your account'}
+          </span>
+          <ChevronDown className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuGroup>
+          {organizations.map((org) => {
+            const isSelected = org.slug === selected.slug
+            const office =
+              org.customPositionName ?? org.positionName ?? org.position?.name
+            const secondaryLine = [org.ownerName, office]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <DropdownMenuItem
+                key={org.slug}
+                onClick={() => handleOrgSwitch(org)}
+                className="gap-2 px-2 py-2.5"
+                data-testid="resident-org-picker-item"
+              >
+                <span
+                  className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${
+                    isSelected
+                      ? 'border-primary bg-primary'
+                      : 'border-muted-foreground'
+                  }`}
+                >
+                  {isSelected && (
+                    <span className="size-1.5 rounded-full bg-white" />
+                  )}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm font-opensans">
+                    {org.name}
+                  </span>
+                  {secondaryLine && (
+                    <span className="truncate text-xs font-opensans text-muted-foreground">
+                      {secondaryLine}
+                    </span>
+                  )}
+                </div>
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export const OrganizationPicker = () => {
   const ctx = useContext(OrganizationContext)
   const router = useRouter()
@@ -277,18 +386,7 @@ export const OrganizationPicker = () => {
 
   const handleOrgSwitch = (org: Organization) => {
     if (org.slug === selected.slug) return
-    trackEvent(EVENTS.OrgSwitcher.OrganizationSwitched, {
-      toStatus: org.status,
-      isElectedOfficeOrg: Boolean(org.electedOfficeId),
-    })
-    // Team accounts (ENG-10816): scoped to the DESTINATION org's role only —
-    // not "does the viewer have a non-owner role anywhere" (delegate review,
-    // PR #1688). That broader check fired for every switch an owner made
-    // between their own owned orgs, as long as they were a manager on some
-    // unrelated third org, which isn't what this event is meant to measure.
-    if (org.role && org.role !== 'owner') {
-      trackEvent(EVENTS.Team.CampaignSwitched)
-    }
+    trackOrgSwitch(org)
     const isOnSharedPage = SHARED_PATHS.some((p) => pathname?.startsWith(p))
     if (isOnSharedPage) {
       setSelectedSlug(org.slug)
@@ -299,16 +397,7 @@ export const OrganizationPicker = () => {
       // org while the next one loads: a row-detail page would otherwise ask for
       // its row under the wrong header (ENG-10991).
       startTransition(() => setSelectedSlug(org.slug))
-      // Volunteer route group (ENG-11052): a switch onto an org where the
-      // viewer is a volunteer lands on the reductive /volunteer shell
-      // instead of the campaign dashboard.
-      router.push(
-        org.role === 'volunteer'
-          ? '/volunteer'
-          : org.electedOfficeId
-            ? '/dashboard/chief-of-staff'
-            : '/dashboard',
-      )
+      router.push(orgHomePath(org))
     }
   }
 

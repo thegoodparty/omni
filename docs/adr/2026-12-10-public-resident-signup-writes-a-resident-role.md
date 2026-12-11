@@ -71,6 +71,16 @@ volunteer`); resident is denied.
 - `candidateAccess` and the post-auth resolver send a resident to their own
   shell rather than into candidate onboarding, which would create a campaign
   for someone who never asked for one.
+- `sortOrganizations` ranks a resident membership last in
+  `GET /v1/organizations`, and both resident redirects fire only when *every*
+  org the user holds is `resident`. A panel row carries the official's term
+  dates, so without this a candidate, volunteer or official who also joined a
+  panel could have it sorted ahead of their own org, become the ambient org
+  when the cookie was missing or stale, and lose their dashboard. The resident
+  shell carries an org switcher for exactly that person.
+- `AgentRunRoutesService.requireMembership` admits staff roles only: the
+  judge's run routes carry no org guard chain, so a resident could otherwise
+  start background agents on dev and previews.
 
 ## Alternatives rejected
 

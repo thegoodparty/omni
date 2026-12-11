@@ -12,6 +12,8 @@ import { outreachDetailQueryKey } from 'app/dashboard/outreach/v2/useOutreachDet
 import {
   OrganizationProvider,
   OrganizationPicker,
+  ResidentOrgSwitcher,
+  orgHomePath,
   useOrganization,
 } from './organization-picker'
 import { FeatureFlagsContext } from './experiments/FeatureFlagsProvider'
@@ -1151,5 +1153,101 @@ describe('feature flags follow the org', () => {
       expect(screen.getByTestId('org')).toHaveTextContent('org-one')
     })
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('ResidentOrgSwitcher', () => {
+  const residentOrgs: Organization[] = [
+    {
+      slug: 'eo-asheville',
+      name: 'Asheville City Council',
+      positionName: 'City Council Member',
+      position: null,
+      district: null,
+      electedOfficeId: 'eo-1',
+      campaignId: null,
+      status: 'active',
+      role: 'resident',
+      ownerName: 'Dana Okafor',
+    },
+    {
+      slug: 'campaign-1',
+      name: '2026 Campaign',
+      positionName: null,
+      position: null,
+      district: null,
+      electedOfficeId: null,
+      campaignId: 1,
+      status: 'active',
+      role: 'owner',
+    },
+  ]
+
+  const renderSwitcher = (initialOrganizations: Organization[]) =>
+    render(
+      <OrganizationProvider
+        initialOrganizations={initialOrganizations}
+        initialSlug={initialOrganizations[0]?.slug ?? null}
+      >
+        <ResidentOrgSwitcher />
+      </OrganizationProvider>,
+    )
+
+  it('renders nothing for a resident-only account', () => {
+    renderSwitcher([residentOrgs[0] as Organization])
+
+    // Nothing to switch to: a control with one item is a dead end.
+    expect(
+      screen.queryByTestId('resident-org-picker-item'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('lists every org for a resident who also has their own campaign', async () => {
+    const user = userEvent.setup()
+    renderSwitcher(residentOrgs)
+
+    await user.click(screen.getByRole('button'))
+
+    // The trigger names the active org too, so assert on the menu items.
+    const items = await screen.findAllByTestId('resident-org-picker-item')
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Asheville City Council'),
+      expect.stringContaining('2026 Campaign'),
+    ])
+  })
+
+  it('switches the active org and lands on its own home', async () => {
+    const user = userEvent.setup()
+    renderSwitcher(residentOrgs)
+
+    await user.click(screen.getByRole('button'))
+    const items = await screen.findAllByTestId('resident-org-picker-item')
+    await user.click(items[1] as HTMLElement)
+
+    await waitFor(() => {
+      expect(mockSetCookie).toHaveBeenCalledWith(
+        'organization-slug',
+        'campaign-1',
+      )
+    })
+    // The whole point: switching off the panel reaches the dashboard, not
+    // another resident page.
+    await waitFor(() => {
+      expect(mockRouterPush).toHaveBeenCalledWith('/dashboard')
+    })
+  })
+
+  it('sends a volunteer destination to /volunteer and an office to chief of staff', () => {
+    const base = orgs[0] as Organization
+    expect(
+      orgHomePath({ ...base, slug: 'campaign-2', role: 'volunteer' }),
+    ).toBe('/volunteer')
+    expect(
+      orgHomePath({ ...base, slug: 'eo-2', electedOfficeId: 'eo-2' }),
+    ).toBe('/dashboard/chief-of-staff')
+    expect(orgHomePath({ ...base, slug: 'eo-3', role: 'resident' })).toBe(
+      '/resident/eo-3',
+    )
   })
 })

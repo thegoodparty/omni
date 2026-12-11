@@ -37,12 +37,26 @@ export const isActiveOrgVolunteer = async (): Promise<boolean> =>
   (await activeOrg())?.role === 'volunteer'
 
 /**
- * The office a resident signed up with, when their active org is one they
- * only hold a `resident` membership on. A resident is not a team member and
- * has no campaign, so every candidate/volunteer destination is wrong for
- * them; their shell is `/resident/<officeSlug>`.
+ * The office to send the user to when being a resident is all they are — every
+ * organization they hold is a `resident` membership.
+ *
+ * Both resident redirects (the post-auth resolver and the `/dashboard` gate)
+ * use this rather than the active org: a panel membership must never decide
+ * where somebody who also has their own campaign, office or volunteer seat
+ * starts their session or lands when they type a dashboard URL. Those users
+ * reach the panel from the resident shell's switcher, as their own pick.
  */
-export const activeResidentOfficeSlug = async (): Promise<string | null> => {
-  const org = await activeOrg()
-  return org?.role === 'resident' ? org.slug : null
+export const residentOnlyOfficeSlug = async (): Promise<string | null> => {
+  const [organizations, cookieStore] = await Promise.all([
+    getCurrentUserOrganizations(),
+    cookies(),
+  ])
+  const active = resolveActiveOrg(
+    organizations,
+    cookieStore.get(ORG_SLUG_COOKIE)?.value,
+  )
+  if (active?.role !== 'resident') return null
+  return organizations.every((org) => org.role === 'resident')
+    ? active.slug
+    : null
 }

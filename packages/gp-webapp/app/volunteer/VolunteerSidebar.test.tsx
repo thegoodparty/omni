@@ -18,6 +18,13 @@ vi.mock('@shared/hooks/useUser', () => ({
 }))
 vi.mock('@shared/organization-picker', () => ({
   ORGANIZATIONS_QUERY_KEY: ['organizations'],
+  // The real rule; this file is about which org is picked, not where it lands.
+  orgHomePath: (org?: { role?: string; electedOfficeId?: string | null }) =>
+    org?.role === 'volunteer'
+      ? '/volunteer'
+      : org?.electedOfficeId
+        ? '/dashboard/chief-of-staff'
+        : '/dashboard',
   useOrganization: () => mockUseOrganization(),
   useOrganizations: () => mockUseOrganizations(),
   useSetOrganizationSlug: () => mockSetOrganizationSlug,

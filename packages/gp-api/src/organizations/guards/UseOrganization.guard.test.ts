@@ -165,6 +165,49 @@ describe('UseOrganizationGuard', () => {
       expect(req.organizationRole).toBe(OrganizationRole.volunteer)
     })
 
+    // A resident is a civic panel member, not team access to the office. A
+    // route that degrades an unusable slug to "no organization"
+    // (continueIfNotFound, e.g. GET /v1/experiment/variants) must degrade a
+    // resident the same way instead of handing them the office's context —
+    // otherwise that one call 403s and every flag in the session reads off.
+    it('attaches nothing for a resident under continueIfNotFound', async () => {
+      mockMetadata({ continueIfNotFound: true })
+      vi.spyOn(organizationMembership, 'resolveRole').mockResolvedValue({
+        role: OrganizationRole.resident,
+        organization: mockOrg,
+      })
+
+      const ctx = buildContext({ 'x-organization-slug': 'eo-panel' }, 2)
+      const result = await guard.canActivate(ctx)
+
+      expect(result).toBe(true)
+      const req = ctx.switchToHttp().getRequest() as {
+        organization?: Organization
+        organizationRole?: OrganizationRole
+      }
+      expect(req.organization).toBeUndefined()
+      expect(req.organizationRole).toBeUndefined()
+    })
+
+    it('attaches a resident role when the route requires an organization', async () => {
+      mockMetadata()
+      vi.spyOn(organizationMembership, 'resolveRole').mockResolvedValue({
+        role: OrganizationRole.resident,
+        organization: mockOrg,
+      })
+
+      const ctx = buildContext({ 'x-organization-slug': 'eo-panel' }, 2)
+      const result = await guard.canActivate(ctx)
+
+      // Still resolved, so OrganizationRoleGuard can 403 it rather than the
+      // scoping guard 404ing a member out of a route they can at least reach.
+      expect(result).toBe(true)
+      const req = ctx.switchToHttp().getRequest() as {
+        organizationRole?: OrganizationRole
+      }
+      expect(req.organizationRole).toBe(OrganizationRole.resident)
+    })
+
     it('returns true without org when continueIfNotFound', async () => {
       mockMetadata({ continueIfNotFound: true })
       vi.spyOn(organizationMembership, 'resolveRole').mockResolvedValue(null)
