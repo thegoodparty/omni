@@ -20,6 +20,7 @@ import {
 } from '../purchase.types'
 import { PaymentType } from '../payments.types'
 import { PurchaseService } from './purchase.service'
+import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 
 // Helper to create mock Stripe Response objects
 const mockStripeLastResponse = {
@@ -775,7 +776,10 @@ describe('PurchaseService', () => {
     // A manual-capture hold has no async follow-up event, so deferring would
     // strand the send forever. While the PI is not yet requires_capture, THROW
     // (not defer) so checkout.session.completed redelivers and fulfills once the
-    // synchronous authorization lands.
+    // synchronous authorization lands. The throw is typed so its reply carries a
+    // retry hint (ENG-11887): that is what keeps the deliberate 500 out of the
+    // route alert on /v1/payments/events, so the type is part of the contract,
+    // not an implementation detail.
     it('throws (forcing retry) for a Win-SMS hold whose PI is not yet requires_capture', async () => {
       const sessionId = 'cs_test_hold_pending'
       service.registerCheckoutSessionPostPurchaseHandler(
@@ -800,9 +804,13 @@ describe('PurchaseService', () => {
         }),
       )
 
-      await expect(
-        service.completeCheckoutSession({ checkoutSessionId: sessionId }),
-      ).rejects.toThrow(/not yet authorized/)
+      const attempt = service.completeCheckoutSession({
+        checkoutSessionId: sessionId,
+      })
+      await expect(attempt).rejects.toThrow(WebhookRedeliveryRequestedException)
+      // The message is kept word for word: operators grep for the guard, and the
+      // page that diagnosed this one quoted it.
+      await expect(attempt).rejects.toThrow(/not yet authorized/)
       expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
     })
 

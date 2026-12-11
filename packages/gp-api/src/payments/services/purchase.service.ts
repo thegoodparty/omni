@@ -18,6 +18,7 @@ import { CustomCheckoutSessionPayload, PaymentType } from '../payments.types'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { PinoLogger } from 'nestjs-pino'
 import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 import { FeaturesService } from '@/features/services/features.service'
 import Stripe from 'stripe'
 
@@ -339,11 +340,13 @@ export class PurchaseService {
         // checkout.session.completed redelivers. The authorization is
         // synchronous at checkout, so a redelivery resolves it; a genuinely
         // never-authorized session just exhausts Stripe's bounded retries and
-        // the hold auto-releases (no money taken). A plain Error (not a
-        // BadRequestException) is what the webhook handler treats as retryable
-        // rather than a permanent content rejection it would ack.
+        // the hold auto-releases (no money taken). The exception is deliberately
+        // NOT an HttpException — the webhook handler treats a non-HttpException
+        // as retryable rather than a permanent content rejection it would ack —
+        // and it carries a retry hint so the deliberate 500 is not counted as a
+        // fault by the route alert on `/v1/payments/events` (ENG-11887).
         if (paymentIntent.status !== 'requires_capture') {
-          throw new Error(
+          throw new WebhookRedeliveryRequestedException(
             `Win SMS hold not yet authorized for checkout session ` +
               `${dto.checkoutSessionId}; forcing webhook redelivery`,
           )
