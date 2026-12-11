@@ -7,6 +7,7 @@ import { router } from 'helpers/test-utils/router-mocking'
 import PrioritiesHub from './PrioritiesHub'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
+  archivePriority,
   createPriority,
   dismissCommunityIssue,
   listPriorities,
@@ -103,6 +104,24 @@ describe('PrioritiesHub', () => {
     expect(screen.queryByText('Broken sidewalks')).not.toBeInTheDocument()
     expect(router.push).not.toHaveBeenCalled()
     expect(router.refresh).toHaveBeenCalled()
+  })
+
+  it('offers an issue again once its priority is archived', async () => {
+    vi.mocked(prioritizeCommunityIssue).mockResolvedValue(
+      priority({ id: 'p2', title: 'Sidewalk gaps' }),
+    )
+    vi.mocked(archivePriority).mockResolvedValue(undefined)
+    render(
+      <PrioritiesHub
+        priorities={[]}
+        seedIssues={[issue({ title: 'Broken sidewalks' })]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Make this a priority'))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Archive Sidewalk gaps' }),
+    )
+    expect(await screen.findByText('Broken sidewalks')).toBeInTheDocument()
   })
 
   it('opens the conversation of a priority added through the form', async () => {

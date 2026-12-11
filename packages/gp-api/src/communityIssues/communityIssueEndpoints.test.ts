@@ -1302,4 +1302,29 @@ describe('POST /v1/community-issues/:id/prioritize', () => {
     })
     expect(count).toBe(1)
   })
+
+  it('brings back an archived Priority for the same issue', async () => {
+    const issue = await seedIssue()
+    const first = await service.client.post<{ id: string }>(
+      `${BASE}/${issue.id}/prioritize`,
+      {},
+      eoHeaders(),
+    )
+    await service.prisma.priority.update({
+      where: { id: first.data.id },
+      data: { archivedAt: new Date() },
+    })
+
+    const second = await service.client.post<{ id: string }>(
+      `${BASE}/${issue.id}/prioritize`,
+      {},
+      eoHeaders(),
+    )
+
+    expect(second.data.id).toBe(first.data.id)
+    const dbPriority = await service.prisma.priority.findUniqueOrThrow({
+      where: { id: first.data.id },
+    })
+    expect(dbPriority.archivedAt).toBeNull()
+  })
 })

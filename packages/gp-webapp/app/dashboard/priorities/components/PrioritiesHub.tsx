@@ -76,7 +76,9 @@ const PrioritiesHub = ({
   const [archivingId, setArchivingId] = useState<string | null>(null)
   const [dismissingId, setDismissingId] = useState<string | null>(null)
   const [dismissedIds, setDismissedIds] = useState<string[]>([])
-  const [prioritizedIds, setPrioritizedIds] = useState<string[]>([])
+  const [pickedIssues, setPickedIssues] = useState<
+    { issueId: string; priorityId: string }[]
+  >([])
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const changedHere = useRef(false)
@@ -134,10 +136,10 @@ const PrioritiesHub = ({
             !issue.prioritized &&
             !issue.dismissed &&
             !dismissedIds.includes(issue.id) &&
-            !prioritizedIds.includes(issue.id),
+            !pickedIssues.some((picked) => picked.issueId === issue.id),
         )
         .slice(0, 4),
-    [seedIssues, dismissedIds, prioritizedIds],
+    [seedIssues, dismissedIds, pickedIssues],
   )
 
   // A priority written in the form is the start of working it, so it opens its
@@ -157,7 +159,10 @@ const PrioritiesHub = ({
       setItems((prev) =>
         prev.some((p) => p.id === created.id) ? prev : [...prev, created],
       )
-      setPrioritizedIds((prev) => [...prev, issue.id])
+      setPickedIssues((prev) => [
+        ...prev,
+        { issueId: issue.id, priorityId: created.id },
+      ])
       // Drops the router's cached copy of this page, which still offers the
       // issue in the seed lane.
       router.refresh()
@@ -198,6 +203,11 @@ const PrioritiesHub = ({
       await archivePriority(id)
       changedHere.current = true
       setItems((prev) => prev.filter((p) => p.id !== id))
+      // An archived priority frees its issue, so the seed lane offers it again.
+      setPickedIssues((prev) =>
+        prev.filter((picked) => picked.priorityId !== id),
+      )
+      router.refresh()
     } catch {
       setError('Could not remove that priority. Please try again.')
     } finally {

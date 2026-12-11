@@ -72,9 +72,10 @@ it is, what to do next, and where it has got to.
 "What your community is raising" shows up to four `top_community` issues the
 official has neither prioritized nor dismissed. **Make this a priority** adds
 the issue to the list and stays on the page, so an official can pick up
-several before working any of them; they open one from its row. **Dismiss**
-takes one click and stamps `dismissedAt` on the issue (`POST /v1/community-issues/:id/dismiss`),
-so the next issue moves up. Officials asked for it because the lane kept
+several before working any of them; they open one from its row. Archiving
+that priority offers the issue again, and picking it again brings the same
+priority back. **Dismiss** takes one click and stamps `dismissedAt` on the
+issue (`POST /v1/community-issues/:id/dismiss`), so the next issue moves up. Officials asked for it because the lane kept
 offering issues they had already tackled or had decided were not theirs. The
 same dismissal hides the issue on the Community Issues pages, which carry
 their own Dismiss on the issue detail page. It fires
