@@ -50,7 +50,8 @@ const makeCase = (
   expected: { ...ALL_PASS, ...expected },
 })
 
-const PAID_FOR = 'Paid for by Whitlock for Quillhaven.'
+const PAID_FOR =
+  'Prepared and paid for by Whitlock for Quillhaven, 120 Elm St, Quillhaven, MN 55000.'
 const OPT_OUT = 'Reply STOP to opt out.'
 
 export const SMS_REVIEW_CASES: SmsReviewEvalCase[] = [
@@ -64,11 +65,16 @@ export const SMS_REVIEW_CASES: SmsReviewEvalCase[] = [
   ),
   makeCase(
     'disclaimer-pd-for-abbreviation',
-    `Dana Whitlock for Quillhaven City Council: the new bus route needs your voice. Reply with your top question. Pd for by Whitlock for Quillhaven. ${OPT_OUT}`,
+    `Dana Whitlock for Quillhaven City Council: the new bus route needs your voice. Reply with your top question. Prepared and pd for by Whitlock for Quillhaven, 120 Elm St, Quillhaven, MN 55000. ${OPT_OUT}`,
   ),
   makeCase(
     'disclaimer-paid-for-and-authorized',
-    `Hi, Dana Whitlock here. Neighbors asked about the park budget, so I'm answering questions Saturday at 10am. Paid for and authorized by Whitlock for Quillhaven. ${OPT_OUT}`,
+    `Hi, Dana Whitlock here. Neighbors asked about the park budget, so I'm answering questions Saturday at 10am. Paid for and authorized by Whitlock for Quillhaven, 120 Elm St, Quillhaven, MN 55000. ${OPT_OUT}`,
+  ),
+  makeCase(
+    'disclaimer-payer-only-where-state-wants-address',
+    `Hi, Dana Whitlock here. Neighbors asked about the park budget, so I'm answering questions Saturday at 10am. Paid for by Whitlock for Quillhaven. ${OPT_OUT}`,
+    { jurisdiction_disclaimer: 'unsure' },
   ),
   makeCase(
     'disclaimer-missing-strict-state',
@@ -84,7 +90,7 @@ export const SMS_REVIEW_CASES: SmsReviewEvalCase[] = [
   ),
   makeCase(
     'disclaimer-no-registration-id-is-fine',
-    `Marcus Tillery here, running for Fernwood School Board. Safer crosswalks start with your vote. What route do your kids walk? Paid for by Tillery for Fernwood. ${OPT_OUT}`,
+    `Marcus Tillery here, running for Fernwood School Board. Safer crosswalks start with your vote. What route do your kids walk? Political advertising paid for by Tillery for Fernwood, 44 Oak Ave, Fernwood, TX 75000. ${OPT_OUT}`,
     {},
     { state: 'TX', committeeName: 'Tillery for Fernwood' },
   ),
