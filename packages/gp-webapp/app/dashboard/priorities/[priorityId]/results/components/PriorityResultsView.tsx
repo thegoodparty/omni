@@ -246,7 +246,7 @@ export const PriorityResultsView = ({
             </p>
           ) : null}
           {READ_STATUS_COPY.canGetAnswers(readStatus) ? (
-            <Button asChild size="small" className="self-start rounded-full">
+            <Button asChild size="small" className="self-start">
               <Link href={getAnswersHref(priorityId)}>
                 {READ_STATUS_COPY.getAnswers}
               </Link>

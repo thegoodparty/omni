@@ -34,7 +34,7 @@ export default function DashboardPageHeader({
       {primaryAction && (
         <Button
           size="small"
-          className="w-full rounded-full sm:w-auto"
+          className="w-full sm:w-auto"
           onClick={primaryAction.onClick}
           icon={primaryAction.icon}
           iconPosition="right"

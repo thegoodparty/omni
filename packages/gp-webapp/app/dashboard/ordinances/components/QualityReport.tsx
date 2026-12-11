@@ -176,7 +176,7 @@ function Check({
             variant="outline"
             size="small"
             onClick={onDiscuss}
-            className="gap-1.5 rounded-full text-sm"
+            className="gap-1.5"
           >
             <SparklesIcon className="size-3.5" aria-hidden />
             Discuss
@@ -402,7 +402,7 @@ export default function QualityReport({
           disabled={running || loopRunning}
           aria-label="Re-run quality checks"
           aria-describedby={loopRunning ? LOOP_NOTE_ID : undefined}
-          className="ml-auto shrink-0 rounded-full"
+          className="ml-auto shrink-0"
         >
           {running ? (
             <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
