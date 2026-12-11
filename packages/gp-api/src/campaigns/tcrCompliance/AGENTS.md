@@ -41,12 +41,6 @@ run returns 409. Both routes refuse to retry while a Peerly submission or
 another compliance run is in progress. A recent dispatch claim can block a
 failed run for up to 5 minutes; check for an active run before trying again.
 
-The M2M `POST /v1/admin/agent-runs/:runId/retry` returns the new run in the
-`ExperimentRun` response shape. It retries a failed current run or
-resubmits from a failed archive ID. Under the dispatch claim, archive retries
-refuse if a later run completed for that organization and campaign in either
-run table.
-
 The kickoff enqueue and actual dispatch, including the stranded sweep and staff
 retry, require a Pro campaign with a submitted filing, no Peerly identity, no
 internal testing approval, no unresolved CV validation hold and no fresh Peerly

@@ -4307,18 +4307,6 @@
     "url": "n/a (no call site found)",
     "written_date": ""
   },
-  "page": {
-    "confidence": "low",
-    "disposition": "dismissed",
-    "evidence": "packages/gp-admin/src/app/dashboard/agent-runs/types.ts:15",
-    "fires_on": "Admin Agent Runs list page (gp-admin), a type/config declaration for search-param and status filter options rather than a tracked event call site.",
-    "first_seen": "2026-09-11",
-    "flag_reason": "no_call_site",
-    "last_seen": "2026-09-11",
-    "reason": "dismissed 2026-09-21: not an instrumented event \u2014 locator matched the literal 'page' in a gp-admin types declaration, not a trackEvent call",
-    "url": "/dashboard/agent-runs (gp-admin)",
-    "written_date": ""
-  },
   "pro_upgrade_complete": {
     "confidence": "low",
     "disposition": "accepted",

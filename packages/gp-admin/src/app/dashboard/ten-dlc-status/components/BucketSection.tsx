@@ -76,7 +76,7 @@ function entryExplanation(
             <>
               Open{' '}
               <Link
-                href={`/dashboard/agent-runs/${entry.agenticRunId}`}
+                href={`/dashboard/background-agent-runs/${entry.agenticRunId}`}
                 className={linkClass}
               >
                 run {entry.agenticRunId}

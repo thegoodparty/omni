@@ -2,7 +2,6 @@ import {
   HiUsers,
   HiCog,
   HiUserGroup,
-  HiLightningBolt,
   HiClipboardList,
   HiChatAlt2,
   HiMail,
@@ -36,12 +35,6 @@ export const navItems: NavItem[] = [
     href: '/dashboard/members',
     icon: HiUserGroup,
     permission: PERMISSIONS.MANAGE_INVITES,
-  },
-  {
-    title: 'Agent Runs',
-    href: '/dashboard/agent-runs',
-    icon: HiLightningBolt,
-    permission: PERMISSIONS.READ_AGENT_RUNS,
   },
   {
     title: 'Agent Run',
