@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { PersonProfilesController } from './person-profiles.controller'
 import { PersonProfilesService } from '../services/person-profiles.service'
 import { MarketingRevalidationService } from '../services/marketing-revalidation.service'
@@ -61,16 +61,16 @@ describe('PersonProfilesController removals', () => {
     )
   })
 
-  it('gates every removal endpoint behind AdminOrM2MGuard', () => {
+  it('gates every removal endpoint behind M2MOnly', () => {
     // A dropped decorator would silently expose an unauthenticated write that
     // can flip any person's public page to "removed", so pin the guard here.
     // The reads matter just as much: listRemovals is the only removal shape
     // that carries the ops note and the actor, and lookupPerson turns a public
     // slug into identity fields (personId, name, state, office).
-    expect(guardsFor('setRemoval')).toContain(AdminOrM2MGuard)
-    expect(guardsFor('clearRemoval')).toContain(AdminOrM2MGuard)
-    expect(guardsFor('listRemovals')).toContain(AdminOrM2MGuard)
-    expect(guardsFor('lookupPerson')).toContain(AdminOrM2MGuard)
+    expect(guardsFor('setRemoval')).toContain(M2MOnly)
+    expect(guardsFor('clearRemoval')).toContain(M2MOnly)
+    expect(guardsFor('listRemovals')).toContain(M2MOnly)
+    expect(guardsFor('lookupPerson')).toContain(M2MOnly)
   })
 
   it('setRemoval delegates to the service and busts the marketing cache', async () => {

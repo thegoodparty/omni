@@ -1,10 +1,20 @@
 import { HttpStatus } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { PeerlyAccountService } from '@/vendors/peerly/services/peerlyAccount.service'
-import { UserRole } from '../../generated/prisma'
 
 const service = useTestService()
+// Clears the machine bearer for one call so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const getBalance = vi.fn()
 
@@ -25,11 +35,12 @@ beforeEach(async () => {
     'getBalance',
   ).mockImplementation(getBalance)
 
-  // AdminOrM2MGuard reads the session user's CURRENT roles.
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The route is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -87,12 +98,8 @@ describe('GET /v1/outreach/admin/sms/balance', () => {
     expect(getBalance).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses a non-admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
-
+  it('refuses a session user', async () => {
+    asRealSession()
     const res = await service.client.get('/v1/outreach/admin/sms/balance')
 
     expect(res.status).toBe(HttpStatus.FORBIDDEN)

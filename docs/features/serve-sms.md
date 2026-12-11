@@ -345,7 +345,7 @@ count, message body), then parses on upload and reports before committing:
 "340 rows, 328 matched a recipient, 12 matched nobody, 9 opt-outs". This is a
 money-adjacent operation and silent partial failure is the current failure
 mode. It lives beside the existing SMS console
-(`gp-admin/src/app/dashboard/sms-outreach/`) behind the same `AdminOrM2MGuard`.
+(`gp-admin/src/app/dashboard/sms-outreach/`) behind the same `M2MOnly` guard.
 
 Accepted columns: phone and message text required, received timestamp optional
 (defaults to upload time). Accept the header spellings the pipeline already

@@ -156,19 +156,6 @@ describe('OfficeStep', () => {
     invalidateSpy.mockRestore()
   })
 
-  it('passes campaign slug when saving in admin mode', async () => {
-    render(<OfficeStep campaign={baseCampaign} adminMode />)
-
-    await selectOfficeAndSave()
-
-    await waitFor(() => {
-      expect(mockUpdateCampaign).toHaveBeenCalledWith(
-        expect.any(Array),
-        'test-campaign',
-      )
-    })
-  })
-
   it('uses raceId/electionId for unchanged comparison', async () => {
     const campaign = {
       ...baseCampaign,

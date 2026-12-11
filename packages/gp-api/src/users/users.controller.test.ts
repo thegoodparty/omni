@@ -1,4 +1,4 @@
-import { User, UserRole } from '../generated/prisma'
+import { User } from '../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsersController } from './users.controller'
 import { UsersService } from './services/users.service'
@@ -31,9 +31,9 @@ const mockUser: User = {
   email: 'john@example.com',
   phone: '5555555555',
   zip: '12345',
-  roles: [UserRole.candidate],
   metaData: null,
   passwordResetToken: null,
+  roles: [],
   clerkId: null,
   personId: null,
   peerlyAgentId: null,
@@ -229,21 +229,6 @@ describe('UsersController', () => {
         { id: 42 },
         { lastName: 'Smith' },
       )
-    })
-
-    it('passes roles to the service when provided', async () => {
-      const updatedUser = {
-        ...mockUser,
-        roles: [UserRole.admin, UserRole.sales],
-      }
-
-      vi.spyOn(usersService, 'updateUser').mockResolvedValue(updatedUser)
-
-      const body = { roles: [UserRole.admin, UserRole.sales] }
-      const result = await controller.updateUser({ id: userId }, body)
-
-      expect(usersService.updateUser).toHaveBeenCalledWith({ id: userId }, body)
-      expect(result).toHaveProperty('roles', [UserRole.admin, UserRole.sales])
     })
 
     it('returns raw data from the service', async () => {

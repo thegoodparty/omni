@@ -11,8 +11,11 @@ import {
   PriorityAnswerSource,
   PrioritySource,
   Prisma,
-  UserRole,
 } from '@/generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbackSynthesis.service'
 import {
   knock,
@@ -119,11 +122,12 @@ const mockClassifier = () =>
     })
 
 beforeEach(async () => {
-  // The results upload is AdminOrM2M-gated.
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The results upload is M2M-only; the constituent-feedback read in this
+  // suite is not, so the machine bearer goes per call.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
   electedOfficeId = uuidv7()
   slug = `eo-${electedOfficeId}`
   await service.prisma.organization.create({
@@ -209,12 +213,16 @@ describe('coding a text send when its results land', () => {
   }
 
   const upload = (outreachId: number) =>
-    service.client.post(`/v1/outreach/admin/results/sms/${outreachId}`, {
-      fileName: 'results.csv',
-      csv: RESULTS_CSV,
-      dryRun: false,
-      sourceLabel: 'gp-admin upload by staffer@goodparty.org',
-    })
+    service.client.post(
+      `/v1/outreach/admin/results/sms/${outreachId}`,
+      {
+        fileName: 'results.csv',
+        csv: RESULTS_CSV,
+        dryRun: false,
+        sourceLabel: 'gp-admin upload by staffer@goodparty.org',
+      },
+      { headers: { Authorization: 'Bearer mt_test' } },
+    )
 
   const answersOn = (outreachId: number) =>
     service.prisma.priorityAnswer.findMany({

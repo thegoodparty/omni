@@ -49,7 +49,7 @@ Related fields on other models:
 
 All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 
-- `POST /dispatch` — `AdminOrM2MGuard`; dispatches both agents for
+- `POST /dispatch` — `M2MOnly`; dispatches both agents for
   a list of org slugs (`dispatchForCohort`). Ops/cohort path.
 - `POST /self-dispatch` — authenticated user; dispatches one agent
   type (`{ type }`) for the caller's own elected-office org

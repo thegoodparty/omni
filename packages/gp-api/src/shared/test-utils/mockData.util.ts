@@ -1,9 +1,4 @@
-import {
-  CampaignPlanLevel,
-  Campaign,
-  User,
-  UserRole,
-} from '../../generated/prisma'
+import { CampaignPlanLevel, Campaign, User } from '../../generated/prisma'
 
 export const createMockUser = (overrides?: Partial<User>): User =>
   ({
@@ -22,7 +17,7 @@ export const createMockUser = (overrides?: Partial<User>): User =>
     metaData: null,
     clerkId: null,
     passwordResetToken: null,
-    roles: [UserRole.candidate],
+    roles: [],
     ...overrides,
   }) as User
 

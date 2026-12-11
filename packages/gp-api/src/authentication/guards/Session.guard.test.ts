@@ -1,6 +1,6 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { User, UserRole } from '../../generated/prisma'
+import { User } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '@/authentication/interfaces/auth-provider.interface'
 import { IncomingRequest } from '@/authentication/authentication.types'
@@ -22,9 +22,9 @@ const baseUser: User = {
   email: 'subject@example.com',
   phone: null,
   zip: null,
-  roles: [UserRole.candidate],
   metaData: null,
   passwordResetToken: null,
+  roles: [],
   clerkId: 'user_subject_123',
   personId: null,
   peerlyAgentId: null,
@@ -37,7 +37,6 @@ const adminUser: User = {
   lastName: 'Actor',
   name: 'Admin Actor',
   email: 'admin@goodparty.org',
-  roles: [UserRole.admin],
   clerkId: 'user_admin_456',
 }
 

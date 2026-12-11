@@ -22,7 +22,6 @@ function createMockUser(overrides: Partial<User> = {}): User {
     zip: '62701',
     password: null,
     hasPassword: false,
-    roles: [],
     passwordResetToken: null,
     ...overrides,
   }
@@ -93,7 +92,6 @@ function createMockUser(overrides: Partial<User> = {}): User {
     zip: '62701',
     password: null,
     hasPassword: false,
-    roles: [],
     ...overrides,
   })
 }

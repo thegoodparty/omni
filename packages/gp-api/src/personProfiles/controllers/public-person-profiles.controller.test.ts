@@ -4,10 +4,13 @@ import {
   PersonProfileIssueStatus,
   PrioritySource,
   ProfileClaimRequestSource,
-  UserRole,
 } from '../../generated/prisma'
 import { subMinutes } from 'date-fns'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 
 const service = useTestService()
 useTestVercelOidc()
@@ -553,18 +556,21 @@ describe('GET /v1/public-person-profiles removal gate', () => {
       where: { personId: PERSON_ID },
       data: { clearedAt: new Date(), clearedBy: OPERATOR },
     })
-    // The write route is AdminOrM2MGuard-gated and the default test user is
-    // not an admin.
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+    // The write route is M2M-only, so the caller is a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
 
-    const res = await service.client.post('/v1/person-profiles/removals', {
-      personId: PERSON_ID,
-      appliedBy: 'privacy@goodparty.org',
-      note: 'second request',
-    })
+    const res = await service.client.post(
+      '/v1/person-profiles/removals',
+      {
+        personId: PERSON_ID,
+        appliedBy: 'privacy@goodparty.org',
+        note: 'second request',
+      },
+      { headers: { Authorization: 'Bearer mt_test' } },
+    )
     expect(res.status).toBe(200)
 
     // personId is unique, so a re-removal has to reuse the cleared row. Leaving

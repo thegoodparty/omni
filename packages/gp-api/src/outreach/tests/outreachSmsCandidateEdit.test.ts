@@ -10,7 +10,11 @@ import { SlackService } from '@/vendors/slack/services/slack.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
 import { EASTERN_TIMEZONE } from 'src/shared/util/date.util'
 import { WIN_SMS_PREVIEW_EDIT_FLAG } from '@/shared/util/winSmsPreviewEditFlag.util'
-import { OutreachStatus, OutreachType, UserRole } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { OutreachStatus, OutreachType } from '../../generated/prisma'
 
 const service = useTestService()
 
@@ -48,12 +52,12 @@ beforeEach(async () => {
     'getFileBytesWithContentType',
   ).mockResolvedValue({ bytes: Buffer.from('img'), contentType: 'image/png' })
 
-  // The same session user approves through the admin console in the
-  // approve tests (AdminOrM2MGuard reads current roles).
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The approve route is M2M-only; the candidate routes in this suite are
+  // not, so this suite sends the machine bearer per call.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
 
   campaignId = 994
   orgSlug = `campaign-${campaignId}`
@@ -117,9 +121,11 @@ const editScript = (id: number, script = NEW_SCRIPT) =>
   )
 
 const approve = (id: number) =>
-  service.client.post(`/v1/outreach/admin/sms/${id}/approve`, {
-    approvedBy: 'cas@goodparty.org',
-  })
+  service.client.post(
+    `/v1/outreach/admin/sms/${id}/approve`,
+    { approvedBy: 'cas@goodparty.org' },
+    { headers: { Authorization: 'Bearer mt_test' } },
+  )
 
 const readRow = (id: number) =>
   service.prisma.outreach.findFirstOrThrow({ where: { id } })
