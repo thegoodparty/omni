@@ -457,6 +457,188 @@ describe('rating what a winner ran on', () => {
     })
   })
 
+  it('cites each card only the sources its own rating used', async () => {
+    await createOffice(RAN_ON)
+    await createRatedIssue()
+    const housingUrl = 'https://news.example.com/housing-trust-fund'
+    vi.mocked(searchSpy()).mockResolvedValue(
+      researched([DAY_AVENUE_URL, housingUrl]),
+    )
+    ratedWith([
+      {
+        id: 'p1',
+        resident_interest: 'high',
+        resident_interest_basis: 'local_sources',
+        first_win: 'weeks',
+        first_win_basis: 'local_sources',
+        source_urls: [DAY_AVENUE_URL],
+        recap_line: 'slowing the traffic on Day Avenue',
+      },
+      {
+        id: 'p2',
+        resident_interest: 'high',
+        resident_interest_basis: 'local_sources',
+        first_win: 'year_or_more',
+        first_win_basis: 'local_sources',
+        // Its own page, plus one the research never fetched.
+        source_urls: [housingUrl, 'https://news.example.com/invented'],
+        recap_line: 'housing people can afford',
+      },
+    ])
+
+    await service.client.post(START_PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    expect(
+      (await ranOnRows()).map(({ focusCitationUrls }) => focusCitationUrls),
+    ).toEqual([[DAY_AVENUE_URL], [housingUrl]])
+
+    const optionUrls = async () =>
+      (await getFocus()).options.map((option) =>
+        option.citations ? option.citations.map(({ url }) => url) : null,
+      )
+    expect(await optionUrls()).toEqual([[DAY_AVENUE_URL], [housingUrl], null])
+
+    const shownKeys = (await getFocus()).options.map(({ key }) => key)
+    await service.client.put(
+      FOCUS_PATH,
+      { shownKeys, ratedKeys: shownKeys, focusKey: shownKeys[0] },
+      eoHeaders(),
+    )
+    expect(
+      (await getFocus()).saved?.shown.map((option) =>
+        option.citations ? option.citations.map(({ url }) => url) : null,
+      ),
+    ).toEqual([[DAY_AVENUE_URL], [housingUrl], null])
+  })
+
+  it('keeps links when one fact is sourced and drops them when neither is', async () => {
+    await createOffice(RAN_ON)
+    await createRatedIssue()
+    const taxUrl = 'https://news.example.com/housing-trust-fund'
+    vi.mocked(searchSpy()).mockResolvedValue(
+      researched([DAY_AVENUE_URL, taxUrl]),
+    )
+    ratedWith([
+      {
+        id: 'p1',
+        resident_interest: 'high',
+        resident_interest_basis: 'local_sources',
+        first_win: 'year_or_more',
+        first_win_basis: 'estimate',
+        source_urls: [DAY_AVENUE_URL],
+        recap_line: 'slowing the traffic on Day Avenue',
+      },
+      {
+        id: 'p2',
+        resident_interest: 'low',
+        resident_interest_basis: 'estimate',
+        first_win: 'months',
+        first_win_basis: 'estimate',
+        // Named a page the research did fetch, but as neither fact's basis.
+        source_urls: [taxUrl],
+        recap_line: 'housing people can afford',
+      },
+    ])
+
+    await service.client.post(START_PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    expect(
+      (await ranOnRows()).map(({ firstWinSource, focusCitationUrls }) => ({
+        firstWinSource,
+        focusCitationUrls,
+      })),
+    ).toEqual([
+      { firstWinSource: 'estimate', focusCitationUrls: [DAY_AVENUE_URL] },
+      { firstWinSource: 'estimate', focusCitationUrls: [] },
+    ])
+  })
+
+  it('cites a rated community issue with the sources its own rating named', async () => {
+    await createOffice([])
+    const unratedIssue = (title: string, rank: number) =>
+      service.prisma.communityIssue.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          list: CommunityIssueList.top_community,
+          category: CommunityIssueCategory.health_and_human_services,
+          priority: CommunityIssuePriority.medium,
+          title,
+          summary: `${title} summary.`,
+          rank,
+          lastRefreshedRunId: 'run-1',
+        },
+      })
+    const issue = await unratedIssue('The nicotine policy', 1)
+    const invented = await unratedIssue('The budget vote', 2)
+    const nicotineUrl = 'https://news.example.com/nicotine-hearing'
+    const unrelatedUrl = 'https://news.example.com/board-agenda'
+    vi.mocked(searchSpy()).mockResolvedValue(
+      researched([nicotineUrl, unrelatedUrl]),
+    )
+    ratedWith([
+      {
+        id: 'c1',
+        resident_interest: 'high',
+        resident_interest_basis: 'local_sources',
+        first_win: 'months',
+        first_win_basis: 'local_sources',
+        source_urls: [nicotineUrl, unrelatedUrl],
+        recap_line: 'the nicotine policy',
+      },
+      {
+        id: 'c2',
+        resident_interest: 'low',
+        resident_interest_basis: 'estimate',
+        first_win: 'weeks',
+        first_win_basis: 'local_sources',
+        // Claims a page the research never fetched: an estimate, no link.
+        source_urls: ['https://news.example.com/never-fetched'],
+        recap_line: 'the budget vote',
+      },
+    ])
+
+    await service.client.post(START_PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    const rowOf = async (id: string) =>
+      service.prisma.communityIssue.findUniqueOrThrow({ where: { id } })
+    expect(await rowOf(issue.id)).toMatchObject({
+      firstWin: 'months',
+      firstWinSource: 'local_sources',
+      focusCitationUrls: [nicotineUrl, unrelatedUrl],
+    })
+    expect(await rowOf(invented.id)).toMatchObject({
+      firstWin: 'weeks',
+      firstWinSource: 'estimate',
+      focusCitationUrls: [],
+    })
+    const options = (await getFocus()).options
+    expect(options[0]).toEqual({
+      key: issue.id,
+      kind: 'community',
+      title: 'The nicotine policy',
+      description: 'The nicotine policy summary.',
+      residentInterest: 'medium',
+      firstWin: 'months',
+      recapLine: 'the nicotine policy',
+      citations: [
+        { url: nicotineUrl, label: 'news.example.com' },
+        { url: unrelatedUrl, label: 'news.example.com' },
+      ],
+    })
+    expect(options[1]).toEqual({
+      key: invented.id,
+      kind: 'community',
+      title: 'The budget vote',
+      description: 'The budget vote summary.',
+      residentInterest: 'medium',
+      firstWin: 'weeks',
+      recapLine: 'the budget vote',
+    })
+  })
+
   it('searches once: a second start finds nothing left to rate', async () => {
     await createOffice(RAN_ON)
     await createRatedIssue()
