@@ -9,7 +9,7 @@ import { extractJsonArray, extractJsonObject } from './extractJson.util'
 const caseFields = {
   caseId: 'a-case',
   condition: 'A condition.',
-  handledWhen: 'A handled-when.',
+  statements: ['A statement.'],
 }
 
 const parse = (payload: object) => () =>
@@ -61,8 +61,16 @@ describe('parseDraftResponse', () => {
       { ...caseFields, condition: 'x'.repeat(2001), question: 'q' },
     ],
     [
-      'a long handledWhen',
-      { ...caseFields, handledWhen: 'x'.repeat(601), question: 'q' },
+      'a long statement',
+      { ...caseFields, statements: ['x'.repeat(241)], question: 'q' },
+    ],
+    [
+      'five statements',
+      { ...caseFields, statements: Array(5).fill('s'), question: 'q' },
+    ],
+    [
+      'a pairwise handledWhen instead of statements',
+      { ...caseFields, statements: undefined, handledWhen: 'h', question: 'q' },
     ],
     ['both question and turns', { ...caseFields, question: 'q', turns: ['t'] }],
     ['neither question nor turns', caseFields],

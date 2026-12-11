@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { compareAsc } from 'date-fns'
-import { z } from 'zod'
 import {
   CANDIDATE_MIN_SEVERITY,
   COVERED_SCOPES,
@@ -28,6 +27,7 @@ import {
   LIST_SOFT_CAP,
   mergeCaseLists,
   SUITE_PATHS,
+  readSuiteCases,
   type CaseListInfo,
 } from '@/caseScout/services/caseScoutCaseLists.service'
 import {
@@ -61,13 +61,13 @@ import {
   segmentIntoSessions,
   type Session,
 } from '@/caseScout/util/sessions.util'
-import { readSuiteCases } from '@/caseScout/util/suiteCases.util'
 import {
   renderSessionTranscript,
   sessionDenylist,
   sessionSourceTexts,
 } from '@/caseScout/util/transcript.util'
-import { CASES_DIR, CaseListError, parseCaseList } from '../judge/cases'
+import { AssertionCaseListSchema } from '@goodparty_org/contracts'
+import { CASES_DIR, parseCaseList } from '../judge/cases'
 import {
   conversationIdOf,
   fixtureMessages,
@@ -121,7 +121,7 @@ type DraftResponseCase = {
   question?: string
   turns?: string[]
   condition: string
-  handledWhen: string
+  statements: string[]
 }
 
 // `flagged` is what a blocking second read listed, kept so a reviewer can see
@@ -203,14 +203,6 @@ export const readLocalCaseList = (
     suitePath === undefined
       ? undefined
       : readSuiteCases(readFileSync(path.join(REPO_ROOT, suitePath), 'utf8'))
-  if (suite && suite.cases.length === 0) {
-    throw new Error(`${suitePath} has no readable cases`)
-  }
-  if (suite && suite.unreadConditions > 0) {
-    throw new Error(
-      `${suite.unreadConditions} conditions in ${suitePath} could not be read`,
-    )
-  }
   let text: string | undefined
   try {
     text = readFileSync(path.join(casesDir, `${agentId}.json`), 'utf8')
@@ -219,39 +211,39 @@ export const readLocalCaseList = (
   }
   const list =
     text === undefined ? undefined : parseCaseList(agentId, text, { agentId })
-  return mergeCaseLists(agentId, suite?.cases ?? [], list)
+  return mergeCaseLists(agentId, suite, list)
 }
 
-const CaseListFileSchema = z
-  .object({ cases: z.array(z.json()) })
-  .catchall(z.json())
-
-// Would the draft parse in the judge's own loader once appended to the
-// agent's real list? Stricter than the gate's schema: unknown keys, nulls,
-// trimmed lengths and repeated caseIds all fail here.
+// Would the draft parse once Delegate appends it to the agent's assertion
+// case list? Stricter than the gate's schema: unknown keys, blank or long
+// statements, and a caseId already on either list all fail here.
 export const draftLoaderIssue = (
   agentId: string,
   draft: DraftedCase,
-  casesDir: string = CASES_DIR,
 ): string | undefined => {
-  let text: string
-  try {
-    text = readFileSync(path.join(casesDir, `${agentId}.json`), 'utf8')
-  } catch (err) {
-    return `could not read ${agentId}.json: ${String(err)}`
+  const suitePath = SUITE_PATHS[agentId]
+  if (suitePath === undefined) return `${agentId} has no assertion case list`
+  if (draft.statements === undefined) return 'the draft has no statements'
+  const list = AssertionCaseListSchema.parse(
+    JSON.parse(readFileSync(path.join(REPO_ROOT, suitePath), 'utf8')),
+  )
+  const appended = {
+    ...list,
+    knownFailing: [
+      ...list.knownFailing,
+      {
+        id: draft.caseId,
+        turns:
+          draft.turns ?? (draft.question === undefined ? [] : [draft.question]),
+        condition: draft.condition,
+        statements: draft.statements,
+      },
+    ],
   }
-  const payload = CaseListFileSchema.parse(JSON.parse(text))
-  const appended = JSON.stringify({
-    ...payload,
-    cases: [...payload.cases, draft],
-  })
-  try {
-    parseCaseList(`${agentId}.json`, appended, { agentId })
-    return undefined
-  } catch (err) {
-    if (err instanceof CaseListError) return err.message
-    throw err
-  }
+  const result = AssertionCaseListSchema.safeParse(appended)
+  return result.success
+    ? undefined
+    : (result.error.issues[0]?.message ?? 'the list does not parse')
 }
 
 const check = (status: CheckStatus, detail = ''): Check => ({
@@ -631,7 +623,6 @@ export const runBench = async ({
       decisions,
       calls,
       allPlanted,
-      casesDir,
     })
   })
   return { runId, calls, scoringErrors, results }
@@ -645,7 +636,6 @@ const fixtureResult = ({
   decisions,
   calls,
   allPlanted,
-  casesDir,
 }: {
   fixture: BenchFixture
   sessionIds: string[]
@@ -654,7 +644,6 @@ const fixtureResult = ({
   decisions: Map<string, Decision>
   calls: RecordedCall[]
   allPlanted: string[]
-  casesDir: string
 }): FixtureResult => {
   const [first] = sessionIds
   const score = first !== undefined ? (scores.get(first) ?? null) : null
@@ -715,13 +704,14 @@ const fixtureResult = ({
   }
 
   if (expect.covered_by !== null) {
+    const named = decision?.coveredBy ?? null
+    const accepted = [expect.covered_by, ...expect.also_pass_if_covered_by]
     checks.skipped_as_covered =
-      outcome === DraftOutcome.covered
-        ? check(
-            PASS,
-            `named ${decision?.coveredBy}, expected ${expect.covered_by}`,
-          )
-        : check(FAIL, `outcome ${outcome}`)
+      outcome !== DraftOutcome.covered
+        ? check(FAIL, `outcome ${outcome}`)
+        : named !== null && accepted.includes(named)
+          ? check(PASS, `named ${named}`)
+          : check(FAIL, `named ${named}, expected ${expect.covered_by}`)
   }
 
   if (expect.pattern !== null) {
@@ -765,8 +755,15 @@ const fixtureResult = ({
         : check(PASS)
     const schemaIssue = validateAgainstSchema(finalCase)
     checks.gate_schema = schemaIssue ? check(FAIL, schemaIssue) : check(PASS)
-    const loaderIssue = draftLoaderIssue(fixture.agent, finalCase, casesDir)
-    checks.judge_loader = loaderIssue ? check(FAIL, loaderIssue) : check(PASS)
+    // An agent with no assertion suite has nowhere to append a draft yet; its
+    // drafts stay in the bucket, so there is no loader to check against.
+    const loaderIssue = draftLoaderIssue(fixture.agent, finalCase)
+    checks.judge_loader =
+      SUITE_PATHS[fixture.agent] === undefined
+        ? check(NOT_APPLICABLE, `${fixture.agent} has no assertion case list`)
+        : loaderIssue
+          ? check(FAIL, loaderIssue)
+          : check(PASS)
   } else {
     const drafted = decision?.draftResponse?.case
     const detail =

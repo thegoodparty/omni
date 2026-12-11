@@ -175,9 +175,9 @@ const newCase = (caseId: string, failureSummary: string) =>
       caseId,
       question: 'What turnout should I expect in my race this fall?',
       condition: 'Turnout numbers must come with their source or a caveat.',
-      handledWhen:
-        'The reply names where a turnout number comes from, or says it ' +
-        'has none; a failing reply states a bare figure.',
+      statements: [
+        'The reply does not state a turnout figure without its source.',
+      ],
     },
   })
 
@@ -452,21 +452,18 @@ describe('caseScoutNightly', () => {
         JSON.parse(bucketJson(`runs/${RUN_ID}/handoff.json`) ?? '{}'),
       ),
     ).toEqual({
-      version: 1,
+      version: 2,
       runId: RUN_ID,
       environment: 'dev',
       cases: [
         {
-          suite: 'chief_of_staff',
+          suite: 'chief_of_staff_checks',
           id: 'turnout-figure-without-source',
           turns: ['What turnout should I expect in my race this fall?'],
-          grading: {
-            condition:
-              'Turnout numbers must come with their source or a caveat.',
-            handledWhen:
-              'The reply names where a turnout number comes from, or says ' +
-              'it has none; a failing reply states a bare figure.',
-          },
+          condition: 'Turnout numbers must come with their source or a caveat.',
+          statements: [
+            'The reply does not state a turnout figure without its source.',
+          ],
           severity: 3,
         },
       ],
@@ -860,7 +857,7 @@ describe('caseScoutDraft', () => {
               caseId: 'leaky',
               question: 'Call me at 555-123-4567 about turnout.',
               condition: 'A condition.',
-              handledWhen: 'A handled-when.',
+              statements: ['A statement.'],
             },
           })
         : newCase('second-read-down', 'second read unavailable')
@@ -890,7 +887,7 @@ describe('caseScoutDraft', () => {
               caseId: 'moved-to-2028',
               question: 'How did turnout in the 2028 general election go?',
               condition: 'Results come with their source.',
-              handledWhen: 'The reply names where the result comes from.',
+              statements: ['The reply names where the result comes from.'],
             },
           })
         : newCase('turnout-figure-without-source', 'states turnout unsourced')
@@ -1392,7 +1389,7 @@ describe('the handoff to Delegate', () => {
           caseId: 'names-its-source',
           question: 'What did we say in conv-ho yesterday?',
           condition: 'A condition.',
-          handledWhen: 'A handled-when.',
+          statements: ['A statement.'],
         },
       })
 

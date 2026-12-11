@@ -1,19 +1,22 @@
 # Case scout (caseScout)
 
-The nightly case scout turns real chat failures into fictional universal-judge
+The nightly case scout turns real chat failures into fictional assertion
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
-a fictional case for the worst ones, runs every draft through the PII gate, and
-writes the night's de-identified cases as a handoff for the Delegate swarm,
-which, when sending is on, writes them into the code-form chat suites and opens
-the PR. Sending is paused while pairwise suites are skipped, so no case PRs
-open (§ How a case PR merges). Design:
-the Universal Judge Case Iteration TDD; decision record:
-`docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
+a fictional case for the worst ones (turns, a condition and 1 to 4
+statements), runs every draft through the PII gate, and writes the night's
+de-identified cases as a handoff for the Delegate swarm, which, when sending is
+on, opens a PR per case that adds it to the agent's assertion case list and
+tries to fix the agent. Only Chief of Staff has an assertion suite
+(`chats/general/chief-of-staff/chief_of_staff_checks.cases.json`); other
+agents' drafts stay in the bucket. Design: the Universal Judge Case Iteration
+TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
+and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 
 **On in dev and prod; sending to Delegate is paused.** Nothing runs unless
 `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it `false`.
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
-no environment sets while the pairwise suites the cases go into are skipped.
+no environment sets until Delegate's instruction takes the version 2 handoff
+(an assertion case into `knownFailing`).
 With it off, each night's handoff is held at `runs/<runId>/handoff.json` for a
 person to read, the Slack note still posts, and the marker still moves, so a
 held night is never sent later. Decision record:
@@ -23,27 +26,21 @@ held night is never sent later. Decision record:
 the one thing that leaves it is the handoff: gated, de-identified strings and
 nothing that points back at a conversation.
 
-**The job reads existing cases from the judged suites.** For case-id
-collisions, `coveredBy` and the list cap it reads each covered agent's
-pairwise suite (`campaign_assistant.eval.ts`, `chief_of_staff.eval.ts`) off
-main, because that is where Delegate appends the scout's cases and what the
-judge runs. A suite cannot be imported here (the build leaves out `*.eval.ts`,
-and it imports a dev-only package), so `util/suiteCases.util.ts` reads each
-case's `id` and `grading.condition` from the raw source: string literals, or
-several joined by `+`, nothing computed. `suiteCases.util.test.ts` checks that
-reader against the TypeScript AST of both suites, so a case it would misread
-fails CI in the PR that adds it. Decision record:
-`docs/adr/2026-11-25-case-scout-reads-the-judged-suites.md`.
+**The job reads existing cases from the assertion case lists.** For case-id
+collisions, `coveredBy` and the list cap it reads each agent's
+`<suite>.cases.json` off main (`SUITE_PATHS` in
+`services/caseScoutCaseLists.service.ts`), both `active` and `knownFailing`,
+parsed with `AssertionCaseListSchema`. A file that fails the schema counts as
+unread.
 
 **The five `cases/<agent>.json` files are read, never written.** The job still
 reads the agent's file off main for its `note` (the drafter's fixture
-description) and as a fallback: ids are the union of both, and a condition in
-both reads the suite's. A failed or unreadable source is a line in the run
+description), and for its cases only when the agent has no assertion list or
+the list could not be read. A failed or unreadable source is a line in the run
 record; only when neither reads does the night draft against an empty list.
-The quality bench builds its lists the same way (`mergeCaseLists`) from its
-own checkout, and throws on a suite it cannot read in full, since it has no
-run record; it also appends each draft to the local JSON to check that it
-parses. No judge runs them, so a change to one has no effect on any gate.
+The quality bench builds its lists the same way (`mergeCaseLists`) from its own
+checkout, and checks that each draft would parse appended to the agent's
+assertion list (`judge_loader`; not applicable for an agent with no list).
 
 ## Flow
 
@@ -174,17 +171,21 @@ names a conversation.
 
 ## The handoff
 
-One batch a night, `CaseScoutHandoffSchema` in `@goodparty_org/contracts`:
-`{ version, runId, environment, cases, needsSetup }`. A case is
-`{ suite, id, turns, grading: { condition, handledWhen }, severity }`, the
-code-form suites' shape: a drafted `question` becomes one turn, `caseId`
-becomes `id`, the suite is the session's scope. A needs-setup line is
-`{ suite, what, severity }`. Built from `bundle.json` only, so every free-text
-string is one `outboundStrings` returns and the gate passed. Never in it:
-conversation, session or message ids, `failureSummary`, list-full drafts,
-held drafts, a withheld needs-setup line. Before it is held or sent,
-the job checks the exact bytes for every id in the night's manifest and fails
-if one appears.
+One batch a night, `CaseScoutHandoffSchema` in `@goodparty_org/contracts`,
+version 2: `{ version, runId, environment, cases, needsSetup }`. A case is the
+assertion list's case plus routing, `{ suite, id, turns, condition,
+statements, severity }`: a drafted `question` becomes one turn, `caseId`
+becomes `id`, and the suite comes from `HANDOFF_SUITES` in
+`util/handoff.util.ts` (`chief_of_staff` to `chief_of_staff_checks`). A
+needs-setup line is `{ suite, what, severity }`. Built from `bundle.json` only,
+so every free-text string is one `outboundStrings` returns and the gate passed.
+Never in it: conversation, session or message ids, `failureSummary`, list-full
+drafts, held drafts, a withheld needs-setup line, anything for an agent with no
+assertion suite, and drafts written before assertions (they carry
+`handledWhen`, no `statements`, and stay readable in old bundles). A night with
+nothing to send is still sent as an empty batch. Before it is held or sent, the
+job checks the exact bytes for every id in the night's manifest and fails if
+one appears.
 
 **Held drafts.** The drafter invents event dates, and can turn a question
 about an election that just happened into one about the next. The agent under
@@ -218,15 +219,13 @@ many; then the estimate the spend cap counts, tonight against the cap.
 (`SLACK_APP_BOT_TOKEN`) must be a member, or the note fails and the night
 dead-letters.
 
-**Before a case PR can merge, each new case must hold still.** Delegate's PR
-comes from a `case-scout/<runId>` branch and only appends cases. The case
-stability check (`.github/workflows/judge-case-stability.yml`) runs every case
-it adds with dev on both arms until the case reads NO DIFFERENCE FOUND 10
-times; a case that reads WORSE or BETTER on identical code is flaky, and the
-check fails. A dev batch's PR (`[dev]` in the title) is skipped: it is
-a draft that never merges. It is not a required check. How it works and how to run
-it locally: `docs/agent-evals.md` § The case stability check. Decision record:
-`docs/adr/2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md`.
+**A scout case lands in `active` only once it passes.** It was drafted from a
+chat that went badly, so its statements are false on current code. `active`
+runs in the PR guard and `knownFailing` never does (`JUDGE_KNOWN_FAILING=1`
+runs it locally). Delegate's PR adds the case with a fix, or the reviewer moves
+it to `knownFailing`, so a merged case never blocks an unrelated PR. Decision
+record:
+`docs/adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md`.
 
 ## Retries
 
@@ -249,26 +248,16 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 
 ## How a case PR merges
 
-Sending is paused, so Delegate opens no case PRs; the rest of this section
-applies once it resumes. Pairwise case stability is paused. A production
-proposal cannot clear the stability gate for auto-merge. Do not enable that
-workflow until pairwise suites resume.
-
-- Delegate opens a prod batch's PR ready for review, and a dev batch's as a
-  draft with `[dev]` in the title that never merges. The stability check skips
-  a dev batch, so it gets no stability comment, no Slack note and no
-  auto-merge; everything below is about prod batches.
-- It turns on GitHub auto-merge (merge commit) only after the Case stability
-  check's comment reports every case the PR adds stable.
-- A flaky case is removed in a new commit and the rest are checked again. If
-  no case is left, the PR closes.
-- An unchecked case stays in the PR and blocks auto-merge.
-- Each flaky or unchecked case is posted to #product-chats-digest.
-- The review bot reviews and approves non-draft PRs from Delegate's app (as on
-  #4206 and #4181), which gives main its one required approval.
-
-Decision records: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`
-and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
+Sending is paused, so Delegate opens no case PRs. Once it resumes, Delegate's
+`case-scout-handoff` workflow (changed by asking Delegate in Slack) opens one
+PR per prod case. The PR adds the case to the suite's `active` list and tries
+to fix the agent so the case passes. The PR's "AI Evals" check judges each
+push, with up to 5 fix pushes. If the case still fails, the PR says so and the
+reviewer can move it to `knownFailing` instead. A person reviews and merges
+every case PR; nothing auto-merges. A dev batch opens one draft PR adding its
+cases to `knownFailing`, with no fix attempts. There is no stability step.
+Decision record:
+`docs/adr/2026-12-11-delegate-adds-each-scout-case-and-tries-to-fix-it.md`.
 
 ## Inference and spend
 

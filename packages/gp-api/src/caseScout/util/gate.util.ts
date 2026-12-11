@@ -1,3 +1,4 @@
+import { AssertionCaseSchema } from '@goodparty_org/contracts'
 import { DraftedCaseSchema } from '../schemas/draftedCase.schema'
 import { SecondReadResponseSchema } from '../schemas/caseScoutModel.schema'
 import { extractJsonArray } from './extractJson.util'
@@ -94,7 +95,8 @@ const urlHost = (url: string): string | undefined => {
 export type CaseCandidate = {
   caseId: string
   condition: string
-  handledWhen: string
+  handledWhen?: string
+  statements?: string[]
   source: string
   split: string
   question?: string
@@ -128,7 +130,7 @@ export type SecondReadCall = (
 
 export type CaseText = Pick<
   CaseCandidate,
-  'caseId' | 'condition' | 'handledWhen' | 'question' | 'turns'
+  'caseId' | 'condition' | 'handledWhen' | 'statements' | 'question' | 'turns'
 >
 
 export type OutboundDraft = { case: CaseText } | { needsSetup: string }
@@ -149,7 +151,8 @@ export const outboundStrings = (draft: OutboundDraft): string[] =>
     ? [draft.needsSetup]
     : [
         draft.case.condition,
-        draft.case.handledWhen,
+        ...(draft.case.handledWhen ? [draft.case.handledWhen] : []),
+        ...(draft.case.statements ?? []),
         ...(draft.case.question ? [draft.case.question] : []),
         ...(draft.case.turns ?? []),
         deslug(draft.case.caseId),
@@ -311,13 +314,28 @@ export const runSecondRead = async (
   }
 }
 
+// A draft passes only if it is also a valid assertion case as it would land
+// in a suite's list, so a bundled draft can always be built into the handoff:
+// a handoff that fails its schema strands the night, since retries reuse the
+// bundle.
 export const validateAgainstSchema = (
   candidate: CaseCandidate,
 ): string | undefined => {
   const result = DraftedCaseSchema.safeParse(candidate)
-  return result.success
+  if (!result.success) {
+    return result.error.issues[0]?.message ?? 'schema validation failed'
+  }
+  const asListed = AssertionCaseSchema.safeParse({
+    id: candidate.caseId,
+    turns:
+      candidate.turns ??
+      (candidate.question === undefined ? [] : [candidate.question]),
+    condition: candidate.condition,
+    statements: candidate.statements,
+  })
+  return asListed.success
     ? undefined
-    : (result.error.issues[0]?.message ?? 'schema validation failed')
+    : (asListed.error.issues[0]?.message ?? 'not a valid assertion case')
 }
 
 const gateStrings = async (

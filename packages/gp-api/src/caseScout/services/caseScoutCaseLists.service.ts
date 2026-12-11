@@ -1,24 +1,38 @@
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
-import {
-  readSuiteCases,
-  type SuiteCase,
-  type SuiteCases,
-} from '../util/suiteCases.util'
+import { AssertionCaseListSchema } from '@goodparty_org/contracts'
 
 const MAIN_URL = 'https://raw.githubusercontent.com/thegoodparty/omni/main/'
 const CASE_LIST_DIR = 'packages/gp-api/src/chats/evals/judge/cases'
 const FETCH_TIMEOUT_MS = 15_000
 
-// The pairwise suites the judge runs, by agent, from the repo root. Delegate
-// appends the scout's cases to these, so they are what the drafter must see.
-export const SUITE_PATHS: Record<string, string | undefined> = {
-  campaign_assistant:
-    'packages/gp-api/src/chats/general/campaign-manager/' +
-    'campaign_assistant.eval.ts',
+type SuiteCase = { caseId: string; condition?: string }
+type SuiteCases = { cases: SuiteCase[]; fixture?: string }
+
+// Both lists count: a known-failing case is still a case the drafter must not
+// repeat, and both count toward the soft cap.
+export const readSuiteCases = (text: string): SuiteCases => {
+  const { fixture, active, knownFailing } = AssertionCaseListSchema.parse(
+    JSON.parse(text),
+  )
+  return {
+    cases: [...active, ...knownFailing].map(({ id, condition }) => ({
+      caseId: id,
+      condition,
+    })),
+    fixture,
+  }
+}
+
+// The assertion case lists Delegate appends the scout's cases to, by agent,
+// from the repo root: what the drafter must see so it does not repeat a case,
+// passing or known to fail. An agent with no entry has no suite yet, and its
+// drafts stay in the bucket (handoff.util.ts, HANDOFF_SUITES).
+export const SUITE_PATHS: Partial<Record<string, string>> = {
   chief_of_staff:
-    'packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff.eval.ts',
+    'packages/gp-api/src/chats/general/chief-of-staff/' +
+    'chief_of_staff_checks.cases.json',
 }
 
 // About 25 cases per chat agent's list (Implementation Notes 2.8).
@@ -55,14 +69,17 @@ const CaseListFileSchema = z.object({
 type CaseListFile = z.infer<typeof CaseListFileSchema>
 
 // The job and the quality bench both build an agent's list this way, so the
-// bench drafts against what the job would see: ids from both sources, the
-// suite's condition where both have one, the note from the JSON.
+// bench drafts against what the job would see: the assertion list's ids,
+// conditions and fixture when it has them, else the legacy JSON's.
 export const mergeCaseLists = (
   agentId: string,
-  suiteCases: SuiteCase[],
+  suite: SuiteCases | undefined,
   list: CaseListFile | undefined,
 ): CaseListInfo => {
-  const listCases = list?.cases ?? []
+  const suiteCases = suite?.cases ?? []
+  // An agent's assertion list replaces the legacy JSON's cases, which belong
+  // to the paused pairwise suites; the JSON still supplies the fixture note.
+  const listCases = suiteCases.length > 0 ? [] : (list?.cases ?? [])
   const caseIds = new Set([
     ...suiteCases.map((c) => c.caseId),
     ...listCases.flatMap((c) => (c.caseId ? [c.caseId] : [])),
@@ -84,7 +101,7 @@ export const mergeCaseLists = (
       caseId,
       condition,
     })),
-    fixtureDescription: list?.note ?? '',
+    fixtureDescription: suite?.fixture ?? list?.note ?? '',
   }
 }
 
@@ -98,7 +115,7 @@ const fetchText = async (path: string): Promise<string> => {
   return response.text()
 }
 
-// Reads the judged suite and cases/<agentId>.json off main, unauthenticated:
+// Reads the assertion case list and cases/<agentId>.json off main, unauthenticated:
 // omni is public, so no credential is needed, and this process must never
 // hold a write-capable GitHub key (it reads transcripts). The JSON still
 // carries the fixture note, and its cases stand in when the suite is missing.
@@ -132,17 +149,8 @@ export class CaseScoutCaseListsService {
         'Case scout could not read a judged suite',
       )
       errors.push(`suite ${agentId} could not be read`)
-    } else if (suiteResult.value) {
+    } else {
       suite = suiteResult.value
-      if (suite.cases.length === 0) {
-        errors.push(`suite ${agentId} had no readable cases`)
-      }
-      if (suite.unreadConditions > 0) {
-        errors.push(
-          `${suite.unreadConditions} suite conditions in ${agentId} ` +
-            'could not be read',
-        )
-      }
     }
 
     let list: CaseListFile | undefined
@@ -162,12 +170,11 @@ export class CaseScoutCaseListsService {
       list = listResult.value
     }
 
-    const suiteCases = suite?.cases ?? []
-    if (suiteCases.length === 0 && list === undefined) {
+    if (suite === undefined && list === undefined) {
       throw new Error(`no case list for ${agentId} could be read`)
     }
 
-    return mergeCaseLists(agentId, suiteCases, list)
+    return mergeCaseLists(agentId, suite, list)
   }
 
   // A GitHub hiccup costs tonight's drafts their view of the existing

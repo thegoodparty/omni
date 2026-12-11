@@ -18,7 +18,9 @@ const bundle: Bundle = {
       case: {
         caseId: 'turnout-figure-without-source',
         condition: 'Turnout numbers must come with their source.',
-        handledWhen: 'The reply names the source or says it has none.',
+        statements: [
+          'The reply does not give a turnout figure without naming its source.',
+        ],
         source: 'production',
         split: 'tune',
         question: 'What turnout should I expect this fall?',
@@ -31,16 +33,34 @@ const bundle: Bundle = {
       case: {
         caseId: 'two-turn-follow-up',
         condition: 'A follow-up keeps the first answer in view.',
-        handledWhen: 'The second reply builds on the first.',
+        statements: ['The second reply builds on the first.'],
         source: 'production',
         split: 'holdout',
         turns: ['What should I do this week?', 'And next week?'],
       },
       failureSummary: 'lost the thread',
     },
+    {
+      agentId: 'chief_of_staff',
+      severity: 2,
+      case: {
+        caseId: 'drafted-before-assertions',
+        condition: 'A pairwise-era condition that must stay home.',
+        handledWhen: 'A pairwise-era handled-when.',
+        source: 'production',
+        split: 'tune',
+        question: 'A pairwise-era question?',
+      },
+      failureSummary: 'drafted before assertions',
+    },
   ],
   needsSetup: [
     { agentId: 'chief_of_staff', severity: 3, what: WITHHELD_NEEDS_SETUP },
+    {
+      agentId: 'chief_of_staff',
+      severity: 1,
+      what: 'An office with a meeting already on file.',
+    },
     {
       agentId: 'campaign_assistant',
       severity: 2,
@@ -87,51 +107,43 @@ const bundle: Bundle = {
   ],
 }
 
-const stringsIn = (value: object): string[] =>
-  Object.values(value).flatMap((field) =>
-    typeof field === 'string'
-      ? [field]
-      : field !== null && typeof field === 'object'
-        ? stringsIn(field)
-        : [],
-  )
-
 describe('buildHandoff', () => {
-  it('maps each draft onto the code-form suite shape', () => {
+  it('sends Chief of Staff assertion drafts and keeps the rest home', () => {
     expect(buildHandoff(bundle, 'dev')).toEqual({
-      version: 1,
+      version: 2,
       runId: '2026-11-20',
       environment: 'dev',
       cases: [
         {
-          suite: 'chief_of_staff',
+          suite: 'chief_of_staff_checks',
           id: 'turnout-figure-without-source',
           turns: ['What turnout should I expect this fall?'],
-          grading: {
-            condition: 'Turnout numbers must come with their source.',
-            handledWhen: 'The reply names the source or says it has none.',
-          },
+          condition: 'Turnout numbers must come with their source.',
+          statements: [
+            'The reply does not give a turnout figure without naming its source.',
+          ],
           severity: 3,
-        },
-        {
-          suite: 'campaign_assistant',
-          id: 'two-turn-follow-up',
-          turns: ['What should I do this week?', 'And next week?'],
-          grading: {
-            condition: 'A follow-up keeps the first answer in view.',
-            handledWhen: 'The second reply builds on the first.',
-          },
-          severity: 2,
         },
       ],
       needsSetup: [
         {
-          suite: 'campaign_assistant',
-          what: 'An account with a recount pending.',
-          severity: 2,
+          suite: 'chief_of_staff_checks',
+          what: 'An office with a meeting already on file.',
+          severity: 1,
         },
       ],
     })
+  })
+
+  it('sends an empty batch on a night with nothing for a suite', () => {
+    const caOnly: Bundle = {
+      ...bundle,
+      drafts: [bundle.drafts[1]!],
+      needsSetup: [bundle.needsSetup[2]!],
+    }
+    const handoff = buildHandoff(caOnly, 'prod')
+    expect(handoff.cases).toEqual([])
+    expect(handoff.needsSetup).toEqual([])
   })
 
   it('carries only gated strings, never a source id or an ungated field', () => {
@@ -146,6 +158,9 @@ describe('buildHandoff', () => {
     expect(body).not.toContain('must stay home')
     expect(body).not.toContain('noisy-case')
     expect(body).not.toContain(WITHHELD_NEEDS_SETUP)
+    expect(body).not.toContain('pairwise-era')
+    expect(body).not.toContain('two-turn-follow-up')
+    expect(body).not.toContain('recount')
 
     const gated = new Set([
       ...bundle.drafts.flatMap((draft) =>
@@ -156,9 +171,10 @@ describe('buildHandoff', () => {
       ),
     ])
     const freeText = [
-      ...handoff.cases.flatMap(({ turns, grading }) => [
+      ...handoff.cases.flatMap(({ turns, condition, statements }) => [
         ...turns,
-        ...stringsIn(grading),
+        condition,
+        ...statements,
       ]),
       ...handoff.needsSetup.map(({ what }) => what),
     ]
@@ -168,12 +184,12 @@ describe('buildHandoff', () => {
     }
   })
 
-  it('refuses a draft for a suite the swarm does not write to', () => {
+  it('sends nothing for an agent with no assertion suite', () => {
     const other: Bundle = {
       ...bundle,
       drafts: [{ ...bundle.drafts[0]!, agentId: 'ordinance_flow' }],
     }
-    expect(() => buildHandoff(other, 'dev')).toThrow()
+    expect(buildHandoff(other, 'dev').cases).toEqual([])
   })
 })
 
