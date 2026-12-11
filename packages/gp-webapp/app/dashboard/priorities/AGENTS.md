@@ -15,7 +15,9 @@ done this term, and where they open one to work it forward. Gated by
 | `data/priorities-api.ts`         | List, create, update, archive, prioritize-an-issue and dismiss-an-issue, all through `gpApi/typed-request`                       |
 | `priorityFormCopy.ts`            | The add form's questions and limits, shared with Serve onboarding's priorities step                                              |
 
-`[priorityId]/` is the detail view and carries its own doc.
+`[priorityId]/` is the detail view and carries its own doc. In the community
+issue seed lane, the info button opens the source links for a sourced starter
+issue without opening or changing the priority.
 
 ## The flag
 

@@ -64,7 +64,7 @@ const RATINGS = {
 const researched = (sourceUrls: string[]) => ({
   text: 'search results',
   sourceUrls: new Set(sourceUrls),
-  pages: new Map<string, string[]>(),
+  citations: sourceUrls.map((url) => ({ url, label: new URL(url).hostname })),
 })
 
 const ratedWith = (ratings: unknown[]) =>
@@ -209,14 +209,20 @@ describe('rating what a winner ran on', () => {
     ])
 
     const prompt = vi.mocked(searchSpy()).mock.calls[0]?.[0] ?? ''
-    expect(prompt).toContain(
-      '<issue id="p1"><title>Slow the traffic on Day Avenue</title>',
-    )
-    expect(prompt).toContain('Traffic safety; Housing costs')
+    expect(prompt).toContain('Northampton')
+    expect(prompt).not.toContain('Slow the traffic on Day Avenue')
+    expect(prompt).not.toContain('Day Avenue is a cut-through')
+    expect(prompt).not.toContain('Traffic safety; Housing costs')
     expect(prompt).not.toContain('71')
+    expect(JSON.stringify(jsonCompletion.mock.calls)).toContain(
+      'Traffic safety; Housing costs',
+    )
 
     const focus = await getFocus()
     expect(focus.searchPending).toBe(false)
+    expect(focus.options[0]?.citations).toEqual([
+      { url: DAY_AVENUE_URL, label: 'news.example.com' },
+    ])
     expect(
       focus.options.map(({ title, residentInterest, firstWin, recapLine }) => ({
         title,
@@ -373,6 +379,7 @@ describe('rating what a winner ran on', () => {
         residentInterest: 'medium',
         firstWin: 'months',
         recapLine: 'the nicotine policy',
+        citations: [{ url: nicotineUrl, label: 'news.example.com' }],
       },
     ])
   })

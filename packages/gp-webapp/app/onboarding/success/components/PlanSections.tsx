@@ -891,7 +891,10 @@ const PlanSections = ({
               <PlanTable
                 columns={['Outlet', 'Type', 'Pitch Angle', 'Contact Info']}
                 rows={plan.pressOutlets.map((o) => [
-                  <span key="o" className="flex items-center gap-1.5 text-foreground">
+                  <span
+                    key="o"
+                    className="flex items-center gap-1.5 text-foreground"
+                  >
                     {o.outlet}
                     <SourceInfo
                       citations={o.citations}

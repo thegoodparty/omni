@@ -627,9 +627,7 @@ describe('ServeOnboardingFlow with serve-citizen-panels on', () => {
       title: 'Housing costs',
       description: 'Rents are rising fast.',
       selected: false,
-      citations: [
-        { url: 'https://example.com/rents', label: 'Rents rising' },
-      ],
+      citations: [{ url: 'https://example.com/rents', label: 'Rents rising' }],
     }
     api.mock('GET /v1/priorities/onboarding', {
       status: 200,
@@ -648,9 +646,10 @@ describe('ServeOnboardingFlow with serve-citizen-panels on', () => {
     expect(choice.closest('label')).not.toContainElement(sources)
 
     await user.click(sources)
-    expect(
-      screen.getByRole('link', { name: /Rents rising/ }),
-    ).toHaveAttribute('href', 'https://example.com/rents')
+    expect(screen.getByRole('link', { name: /Rents rising/ })).toHaveAttribute(
+      'href',
+      'https://example.com/rents',
+    )
     // Opening the sources never picks the issue.
     expect(choice).not.toBeChecked()
   })

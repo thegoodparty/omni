@@ -3,30 +3,30 @@
 The elected-official onboarding at `/serve/onboarding`. One stepper, one
 progress bar; the step set and order live in `serveOnboardingConfig.ts`.
 
-| File                                  | What                                                                  |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `ServeOnboardingFlow.tsx`             | The flow: load, resume, Continue/Back, saves, completion              |
-| `serveOnboardingConfig.ts`            | Step ids, per-branch order, resume rules, all copy                    |
-| `serveOnboardingAnalytics.ts`         | Step events (`Viewed`/`Completed` where a step has them)              |
-| `districtStory/districtDots.ts`       | Pure dot model: real points to ~640 dots, the stand-in map, the picks |
-| `districtStory/DistrictStoryMap.tsx`  | The one SVG map and its modes and motion                              |
-| `districtStory/DistrictBasemap.tsx`   | The street tiles behind a real district's dots                        |
-| `districtStory/DistrictStoryStep.tsx` | The story steps' data, copy and layout                                |
-| `warmWelcome/WarmWelcomeFlow.tsx`     | The warm welcome: who gets it, its data, checkpoints, saves and Done  |
-| `warmWelcome/warmWelcomeConfig.ts`    | Its step ids, which steps are in the flow, office wording, all copy   |
-| `warmWelcome/WarmWelcomeShell.tsx`    | Its frame: breadcrumb, stage, Back, and the footer's docked buttons   |
-| `warmWelcome/WelcomeWait.tsx`         | What shows while the welcome loads: its background, nothing on it     |
+| File                                  | What                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| `ServeOnboardingFlow.tsx`             | The flow: load, resume, Continue/Back, saves, completion               |
+| `serveOnboardingConfig.ts`            | Step ids, per-branch order, resume rules, all copy                     |
+| `serveOnboardingAnalytics.ts`         | Step events (`Viewed`/`Completed` where a step has them)               |
+| `districtStory/districtDots.ts`       | Pure dot model: real points to ~640 dots, the stand-in map, the picks  |
+| `districtStory/DistrictStoryMap.tsx`  | The one SVG map and its modes and motion                               |
+| `districtStory/DistrictBasemap.tsx`   | The street tiles behind a real district's dots                         |
+| `districtStory/DistrictStoryStep.tsx` | The story steps' data, copy and layout                                 |
+| `warmWelcome/WarmWelcomeFlow.tsx`     | The warm welcome: who gets it, its data, checkpoints, saves and Done   |
+| `warmWelcome/warmWelcomeConfig.ts`    | Its step ids, which steps are in the flow, office wording, all copy    |
+| `warmWelcome/WarmWelcomeShell.tsx`    | Its frame: breadcrumb, stage, Back, and the footer's docked buttons    |
+| `warmWelcome/WelcomeWait.tsx`         | What shows while the welcome loads: its background, nothing on it      |
 | `warmWelcome/welcomeBackdrop.ts`      | The same background, put up on "I won" and kept across the page change |
-| `warmWelcome/warmWelcome.css`         | The design's own stylesheet, scoped under `.ww`                       |
-| `warmWelcome/parts.tsx`               | The one raw `<button>` (`Tap`), `Btn`, the foil logo                  |
-| `warmWelcome/Reveal.tsx`              | Word-by-word reveal, rise, and the handoff between a step's states    |
-| `warmWelcome/firstMeeting.ts`         | The first meeting, the date sentence's values, and the calendar links |
-| `warmWelcome/DateSentence.tsx`        | "January 7th at 7:00 pm": three words, three menus, sheets on phones  |
-| `warmWelcome/maps.tsx`                | The meeting card's thumbnail and the residents map (maplibre)         |
-| `warmWelcome/voiceTour.ts`            | The camera that flies between resident comments                       |
-| `warmWelcome/Ocean.tsx`, `Sky.tsx`    | The bubble ocean behind the ask, the flying texts on "All set"        |
-| `warmWelcome/panelDays.ts`            | The days the first Civic Panel invites can go out                     |
-| `warmWelcome/confetti.ts`             | Its confetti: rigid bodies that pour, pile up and pop                 |
+| `warmWelcome/warmWelcome.css`         | The design's own stylesheet, scoped under `.ww`                        |
+| `warmWelcome/parts.tsx`               | The one raw `<button>` (`Tap`), `Btn`, the foil logo                   |
+| `warmWelcome/Reveal.tsx`              | Word-by-word reveal, rise, and the handoff between a step's states     |
+| `warmWelcome/firstMeeting.ts`         | The first meeting, the date sentence's values, and the calendar links  |
+| `warmWelcome/DateSentence.tsx`        | "January 7th at 7:00 pm": three words, three menus, sheets on phones   |
+| `warmWelcome/maps.tsx`                | The meeting card's thumbnail and the residents map (maplibre)          |
+| `warmWelcome/voiceTour.ts`            | The camera that flies between resident comments                        |
+| `warmWelcome/Ocean.tsx`, `Sky.tsx`    | The bubble ocean behind the ask, the flying texts on "All set"         |
+| `warmWelcome/panelDays.ts`            | The days the first Civic Panel invites can go out                      |
+| `warmWelcome/confetti.ts`             | Its confetti: rigid bodies that pour, pile up and pop                  |
 
 ## Step order
 
@@ -175,12 +175,13 @@ order:
   verdict claims nothing ("Good choice. We'll help you work toward it.").
   A rating that lands later folds into the cards; a value on screen never
   changes, the cards on screen stay the same cards, and the verdict someone
-  The verdict is not rewritten. The save sends `ratedKeys` for the cards
+  is reading is not rewritten. The save sends `ratedKeys` for the cards
   that had facts on screen. First Focus Completed still sends null for an
   unrated pick. Web Answer-backed ratings and the small linked source popup
   are shown in the selected card's verdict, never in the option list.
   Saved picks keep their original citations. The option list still displays
   ratings from older runs that do not have Web Answer citations.
+
 - **Residents**: opens on a tease, "One last thing" and three dots, held
   for about three seconds before the step's first part: the map, or the ask
   where the district has no comments. The tease plays when they arrive from
@@ -201,7 +202,7 @@ order:
   panel can be offered. In one more sentence before its question the ask
   names the focus they saved on Priorities ("Your first one could be
   about the flyering rule."). That sentence takes only the focus's phrase,
-  the one that completes "We'll help you make progress on ___.", never its
+  the one that completes "We'll help you make progress on \_\_\_.", never its
   title, which does not read after "about". gp-api answers the title where a
   card has no phrase (one the search has not rated), so a `recapLine` equal
   to the saved title or to the picked card's title is no phrase

@@ -344,7 +344,9 @@ export const PrioritiesStep = ({
                     <p>
                       <b>{verdict?.title}</b> <span>{verdict?.text}</span>
                     </p>
-                    {chosen?.citations?.length ? <CardFacts card={chosen} /> : null}
+                    {chosen?.citations?.length ? (
+                      <CardFacts card={chosen} />
+                    ) : null}
                     {FOCUS_VERDICTS.map((each) => (
                       <p
                         key={each.title + each.text}

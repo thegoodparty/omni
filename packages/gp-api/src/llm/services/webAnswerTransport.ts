@@ -1,10 +1,9 @@
 import { Sha256 } from '@aws-crypto/sha256-js'
-import { defaultProvider } from '@aws-sdk/credential-provider-node'
 import type { AwsCredentialIdentityProvider } from '@smithy/types'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { SignatureV4 } from '@smithy/signature-v4'
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import {
   parseWebAnswer,
@@ -28,6 +27,7 @@ export interface WebAnswerTransport {
 }
 
 export const WEB_ANSWER_TRANSPORT = 'AGENTCORE_WEB_ANSWER_TRANSPORT'
+export const WEB_ANSWER_CREDENTIALS = 'AGENTCORE_WEB_ANSWER_CREDENTIALS'
 
 const statusOf = (error: Error & { code?: number }): number | undefined =>
   typeof error.code === 'number' ? error.code : undefined
@@ -73,7 +73,8 @@ const signedFetch = async (
 export class AgentCoreWebAnswerTransport implements WebAnswerTransport {
   constructor(
     private readonly logger: PinoLogger,
-    private readonly credentials: WebAnswerCredentials = defaultProvider(),
+    @Inject(WEB_ANSWER_CREDENTIALS)
+    private readonly credentials: WebAnswerCredentials,
   ) {
     this.logger.setContext(AgentCoreWebAnswerTransport.name)
   }

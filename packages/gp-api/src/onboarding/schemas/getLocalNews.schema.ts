@@ -11,14 +11,11 @@ export class GetLocalNewsQueryDTO extends createZodDto(
   getLocalNewsQuerySchema,
 ) {}
 
-export const localNewsOutletSchema = z.object({
-  name: z.string(),
-  type: z.enum(['TV', 'print', 'radio']),
-  description: z.string(),
-  email: z.string().nullable().optional(),
-  phone: z.string().nullable().optional(),
-  address: z.string().nullable().optional(),
-})
+export {
+  localNewsResponseSchema,
+  type LocalNewsOutlet,
+  type LocalNewsResponse,
+} from '@goodparty_org/contracts'
 
 // The model's shape, not the product's: every outlet and every contact value
 // carries the URL of the page the model says states it, so the service can
@@ -48,23 +45,4 @@ export const aiOutletsToolResultSchema = z.object({
   outlets: z.array(aiLocalNewsOutletSchema).min(1),
 })
 
-export const localNewsPendingResponseSchema = z.object({
-  status: z.literal('pending'),
-})
-
-export const localNewsReadyResponseSchema = z.object({
-  status: z.literal('ready'),
-  outlets: z.array(localNewsOutletSchema),
-})
-
-export const localNewsResponseSchema = z.discriminatedUnion('status', [
-  localNewsPendingResponseSchema,
-  localNewsReadyResponseSchema,
-])
-
 export type AiLocalNewsOutlet = z.infer<typeof aiLocalNewsOutletSchema>
-export type LocalNewsOutlet = z.infer<typeof localNewsOutletSchema>
-export type LocalNewsResponse = z.infer<typeof localNewsResponseSchema>
-export type LocalNewsReadyResponse = z.infer<
-  typeof localNewsReadyResponseSchema
->

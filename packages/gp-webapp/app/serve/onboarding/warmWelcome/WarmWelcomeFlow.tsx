@@ -57,7 +57,6 @@ import {
   type FirstMeeting,
 } from './firstMeeting'
 import { cardsReady, isRated, useShownFocus } from './focusCards'
-import { citationsOf } from '@shared/citations'
 import { FOCUS_POLL_LIMIT_MS, FOCUS_POLL_MS } from './focusTiming'
 import { MeetingStep, type MeetingAnswer } from './MeetingStep'
 import { canSendOn, readyWeekLabel, sendDayLong } from './panelDays'
@@ -343,11 +342,14 @@ const WarmWelcomeFlow = ({
     if (!atPick) return fresh
     return fresh.map((option) => {
       const saved = atPick.find((each) => each.key === option.key)
-      const kept = citationsOf(saved ?? {})
-      return {
-        ...option,
-        citations: kept.length > 0 ? kept : citationsOf(option),
-      }
+      return saved
+        ? {
+            ...option,
+            residentInterest: saved.residentInterest,
+            firstWin: saved.firstWin,
+            citations: saved.citations,
+          }
+        : option
     })
   }, [focus])
   const hasResidents = voices.length > 0 || offer !== null

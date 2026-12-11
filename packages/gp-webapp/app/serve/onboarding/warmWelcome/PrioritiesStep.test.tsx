@@ -49,7 +49,8 @@ const Step = ({ cards }: { cards: FocusCard[] }): React.JSX.Element => {
   )
 }
 
-const renderStep = (cards: FocusCard[] = [card()]) => render(<Step cards={cards} />)
+const renderStep = (cards: FocusCard[] = [card()]) =>
+  render(<Step cards={cards} />)
 
 describe('PrioritiesStep sources', () => {
   beforeEach(() => {
@@ -63,7 +64,10 @@ describe('PrioritiesStep sources', () => {
 
   it('shows the sources in the selected card\u2019s verdict and nowhere on the unselected cards', async () => {
     const user = userEvent.setup()
-    renderStep([card(), card({ key: 'c2', title: 'The street redesign', citations: [] })])
+    renderStep([
+      card(),
+      card({ key: 'c2', title: 'The street redesign', citations: [] }),
+    ])
 
     const unselected = await screen.findByRole('radio', {
       name: /The street redesign/,
@@ -72,12 +76,17 @@ describe('PrioritiesStep sources', () => {
       screen.queryByRole('button', { name: 'Sources' }),
     ).not.toBeInTheDocument()
     expect(unselected).not.toHaveTextContent('Sources')
+    const sourcedOption = screen.getByRole('radio', {
+      name: /The flyering rule downtown/,
+    })
+    expect(sourcedOption).not.toHaveTextContent('High')
+    expect(sourcedOption).not.toHaveTextContent('Weeks')
 
-    await user.click(
-      screen.getByRole('radio', { name: /The flyering rule downtown/ }),
-    )
+    await user.click(sourcedOption)
 
     const verdict = await screen.findByRole('status')
+    expect(verdict).toHaveTextContent('High')
+    expect(verdict).toHaveTextContent('Weeks')
     const sources = screen.getByRole('button', { name: 'Sources' })
     expect(verdict).toContainElement(sources)
 
