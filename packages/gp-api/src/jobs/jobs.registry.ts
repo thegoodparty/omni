@@ -917,15 +917,28 @@ export const JOBS = {
   // nothing — then `mint` with a limit. Resumable: every write is conditioned
   // on clerk_id IS NULL, so a retry covers only what the last attempt missed.
   userClerkIdBackfill: defineJob({
-    schema: z.object({
-      mode: z.enum(['count', 'mint'] as const satisfies ClerkIdBackfillMode[]),
-      cohort: z.enum([
-        'unresolvable',
-        'all',
-      ] as const satisfies ClerkIdBackfillCohort[]),
-      limit: z.number().int().positive().max(1000),
-      lock: z.boolean(),
-    }),
+    schema: z
+      .object({
+        mode: z.enum([
+          'count',
+          'mint',
+        ] as const satisfies ClerkIdBackfillMode[]),
+        cohort: z.enum([
+          'unresolvable',
+          'all',
+        ] as const satisfies ClerkIdBackfillCohort[]),
+        limit: z.number().int().positive().max(1000),
+        lock: z.boolean(),
+        maxUserId: z.number().int().positive().optional(),
+      })
+      // A mint must carry the window its count run reported. Otherwise a retry
+      // re-selects `clerk_id IS NULL` further down the table, so one limited
+      // dispatch grows past `limit` - and limit exists to stage Clerk writes in
+      // reviewable batches.
+      .refine((data) => data.mode === 'count' || data.maxUserId !== undefined, {
+        message: 'maxUserId is required for mode: mint; run count first',
+        path: ['maxUserId'],
+      }),
     worker: (job, { get }) => get(UserClerkIdBackfillService).runBackfill(job),
     alertAfterWaitingMinutes: 60,
     // Four Clerk calls per user at once (lookup, create, lock read, lock),

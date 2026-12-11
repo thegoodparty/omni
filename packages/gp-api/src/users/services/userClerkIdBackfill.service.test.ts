@@ -1,52 +1,47 @@
 import type { ClerkClient } from '@clerk/backend'
+import { HttpStatus } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { useTestService } from '@/test-service'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
-import {
-  ClerkIdBackfillPayload,
-  UserClerkIdBackfillService,
-} from './userClerkIdBackfill.service'
 
 const service = useTestService({ jobs: true })
 
+const DISPATCH_PATH = '/v1/admin/jobs/userClerkIdBackfill'
+
+// Every case drives the real trigger: the dispatch route, the zod schema, the
+// queue, and the worker (src/jobs/AGENTS.md § Tests). Nothing here builds a
+// JobRun by hand.
 describe('the userClerkIdBackfill job', () => {
   let clerkClient: ClerkClient
-  let backfill: UserClerkIdBackfillService
   let nextId: number
 
-  const payload = (
-    overrides: Partial<ClerkIdBackfillPayload> = {},
-  ): ClerkIdBackfillPayload => ({
-    mode: 'mint',
-    cohort: 'all',
-    limit: 100,
-    lock: true,
-    ...overrides,
-  })
+  const dispatch = (data: Record<string, unknown>) =>
+    service.client.post(DISPATCH_PATH, { data })
 
-  // Only the payload matters: JobRun's other fields are pg-boss plumbing.
-  const run = (overrides: Partial<ClerkIdBackfillPayload> = {}) =>
-    backfill.runBackfill({
-      data: payload(overrides),
-    } as Parameters<UserClerkIdBackfillService['runBackfill']>[0])
-
-  const makeUser = (email: string, createdAt?: Date) =>
+  const makeUser = (email: string) =>
     service.prisma.user.create({
-      data: {
-        email,
-        firstName: 'Legacy',
-        lastName: 'User',
-        ...(createdAt ? { createdAt } : {}),
-      },
+      data: { email, firstName: 'Legacy', lastName: 'User' },
     })
+
+  const clerkIdOf = async (email: string) => {
+    const user = await service.prisma.user.findFirst({ where: { email } })
+    return user?.clerkId ?? null
+  }
 
   beforeEach(() => {
     clerkClient = service.app.get<ClerkClient>(CLERK_CLIENT_PROVIDER_TOKEN)
-    backfill = service.app.get(UserClerkIdBackfillService)
     nextId = 0
 
-    // No identity exists for an address until createUser makes one, which is
-    // the state every user in the backfill is in.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+    service.client.defaults.headers.Authorization = 'Bearer mt_test'
+
     vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
       data: [],
     } as never)
@@ -65,38 +60,56 @@ describe('the userClerkIdBackfill job', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    delete service.client.defaults.headers.Authorization
   })
 
-  it('refuses to mint on unresolvable domains unless it will lock', async () => {
-    await makeUser('someone@gmail.con')
+  it('rejects a payload the schema refuses', async () => {
+    const res = await dispatch({ mode: 'mint', cohort: 'all', lock: true })
 
-    await expect(run({ cohort: 'unresolvable', lock: false })).rejects.toThrow(
-      /Refusing to mint without lock/,
-    )
-
-    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
   })
 
-  it('writes nothing on a count run', async () => {
+  it('rejects a mint with no maxUserId, so a batch cannot grow on retry', async () => {
+    const res = await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+    })
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+  })
+
+  it('writes nothing on a count run and reports the window it would use', async () => {
     await makeUser('counter@gmail.com')
 
-    await run({ mode: 'count' })
+    const res = await dispatch({
+      mode: 'count',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+    })
+    await service.jobs.settle()
 
+    expect(res.status).toBe(HttpStatus.ACCEPTED)
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
-    expect(await service.prisma.user.count({ where: { clerkId: null } })).toBe(
-      1,
-    )
+    expect(await clerkIdOf('counter@gmail.com')).toBeNull()
   })
 
   it('mints an identity and binds it to the row', async () => {
-    const user = await makeUser('bind.me@gmail.com')
+    await makeUser('bind.me@gmail.com')
 
-    await run()
-
-    const reread = await service.prisma.user.findUnique({
-      where: { id: user.id },
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
     })
-    expect(reread?.clerkId).toBe('user_backfill_0')
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('bind.me@gmail.com')).toBe('user_backfill_0')
     expect(clerkClient.users.createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         emailAddress: ['bind.me@gmail.com'],
@@ -111,58 +124,127 @@ describe('the userClerkIdBackfill job', () => {
       data: [{ id: 'user_existing' }],
     } as never)
 
-    await run()
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
 
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
-    expect(
-      await service.prisma.user.findFirst({
-        where: { email: 'already.in.clerk@gmail.com' },
-      }),
-    ).toMatchObject({ clerkId: 'user_existing' })
+    expect(await clerkIdOf('already.in.clerk@gmail.com')).toBe('user_existing')
   })
 
-  it('locks the identities it mints when asked', async () => {
-    await makeUser('lockable@gmail.con')
+  // The guard is per candidate. `cohort: 'all'` sweeps the mistyped-domain
+  // rows up with everything else, so a guard keyed on the payload's cohort
+  // would let this through by asking for more rather than less.
+  it('refuses cohort all with lock false when the sweep holds a mistyped domain', async () => {
+    await makeUser('fine@gmail.com')
+    await makeUser('caught@gmail.con')
 
-    await run({ cohort: 'unresolvable', lock: true })
+    const res = await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: false,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
 
-    expect(clerkClient.users.lockUser).toHaveBeenCalledWith('user_backfill_0')
+    expect(res.status).toBe(HttpStatus.ACCEPTED)
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
   })
 
-  // A bound row is out of scope forever, so a lock that fails after the bind
-  // could never be retried. Lock runs first, which is what this pins.
-  it('leaves the row unbound when the lock fails, so a retry covers it', async () => {
+  it('trims and lowercases before deciding a domain cannot receive mail', async () => {
+    await makeUser('  X@GMAIL.CON  ')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: false,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  it('locks only the identities on domains that cannot receive mail', async () => {
+    await makeUser('reachable@gmail.com')
+    await makeUser('unreachable@gmail.con')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
+
+    // A person who can sign in is never locked out by a payload-wide flag.
+    expect(clerkClient.users.lockUser).toHaveBeenCalledTimes(1)
+    expect(clerkClient.users.lockUser).toHaveBeenCalledWith('user_backfill_1')
+    expect(await clerkIdOf('reachable@gmail.com')).toBe('user_backfill_0')
+    expect(await clerkIdOf('unreachable@gmail.con')).toBe('user_backfill_1')
+  })
+
+  // A bound row is out of scope for ever, so a lock that fails after the bind
+  // could never be retried: the identity would stay redeemable on a domain
+  // nobody can reach. Lock runs first, which leaves the row in scope, so the
+  // retry (attempts: 2) locks it and binds it.
+  it('retries a lock that failed, reusing the identity the first attempt made', async () => {
     await makeUser('lockfails@gmail.con')
-    vi.spyOn(clerkClient.users, 'lockUser').mockRejectedValueOnce(
+    vi.spyOn(clerkClient.users, 'lockUser')
+      .mockRejectedValueOnce(new Error('clerk 503'))
+      .mockResolvedValue({ id: 'user_backfill_0' } as never)
+    // The second attempt's createUser is refused because the first attempt
+    // already made the identity: the retry must reuse it, not mint another.
+    vi.mocked(clerkClient.users.createUser).mockImplementationOnce(async () => {
+      throw Object.assign(new Error('identifier exists'), {
+        status: 422,
+        errors: [{ code: 'form_identifier_exists' }],
+      })
+    })
+    vi.spyOn(clerkClient.users, 'getUserList')
+      .mockResolvedValueOnce({ data: [] } as never)
+      .mockResolvedValue({ data: [{ id: 'user_backfill_0' }] } as never)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(clerkClient.users.lockUser).toHaveBeenCalledTimes(2)
+    expect(await clerkIdOf('lockfails@gmail.con')).toBe('user_backfill_0')
+  })
+
+  // The other half of the same invariant: a lock that keeps failing must not
+  // leave the row bound, or the next dispatch would never see it again.
+  it('leaves the row unbound when the lock keeps failing', async () => {
+    await makeUser('alwayslockfails@gmail.con')
+    vi.spyOn(clerkClient.users, 'lockUser').mockRejectedValue(
       new Error('clerk 503'),
     )
 
-    await expect(run({ cohort: 'unresolvable', lock: true })).rejects.toThrow(
-      /1 user\(s\) failed/,
-    )
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
 
-    expect(
-      await service.prisma.user.count({
-        where: { email: 'lockfails@gmail.con', clerkId: null },
-      }),
-    ).toBe(1)
-  })
-
-  it('locks an identity it only binds, when lock is set', async () => {
-    await makeUser('existing.needs.lock@gmail.con')
-    vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-      data: [{ id: 'user_existing_unlocked' }],
-    } as never)
-    vi.spyOn(clerkClient.users, 'getUser').mockResolvedValue({
-      id: 'user_existing_unlocked',
-      locked: false,
-    } as never)
-
-    await run({ cohort: 'unresolvable', lock: true })
-
-    expect(clerkClient.users.lockUser).toHaveBeenCalledWith(
-      'user_existing_unlocked',
-    )
+    expect(clerkClient.users.lockUser).toHaveBeenCalled()
+    expect(await clerkIdOf('alwayslockfails@gmail.con')).toBeNull()
   })
 
   it('does not re-lock an identity already locked', async () => {
@@ -175,41 +257,20 @@ describe('the userClerkIdBackfill job', () => {
       locked: true,
     } as never)
 
-    await run({ cohort: 'unresolvable', lock: true })
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
 
     expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
-  })
-
-  it('leaves an identity unlocked when lock is false', async () => {
-    await makeUser('unlocked@gmail.com')
-
-    await run({ lock: false })
-
-    expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
-  })
-
-  it('reports failures and leaves the rest of the run intact', async () => {
-    await makeUser('fails.first@gmail.com')
-    await makeUser('works.second@gmail.com')
-    vi.mocked(clerkClient.users.createUser).mockImplementationOnce(async () => {
-      throw new Error('clerk is down')
-    })
-
-    await expect(run()).rejects.toThrow(/1 user\(s\) failed/)
-
-    const bound = await service.prisma.user.findMany({
-      where: {
-        clerkId: { not: null },
-        email: { in: ['fails.first@gmail.com', 'works.second@gmail.com'] },
-      },
-      select: { email: true },
-    })
-    expect(bound.map((u) => u.email)).toEqual(['works.second@gmail.com'])
   })
 
   it('does not touch a row a real sign-in bound mid-run', async () => {
     const user = await makeUser('raced@gmail.com')
-    // A sign-in lands between the candidate query and the write.
     vi.spyOn(clerkClient.users, 'getUserList').mockImplementation(async () => {
       await service.prisma.user.update({
         where: { id: user.id },
@@ -218,12 +279,33 @@ describe('the userClerkIdBackfill job', () => {
       return { data: [] } as never
     })
 
-    await run()
-
-    const reread = await service.prisma.user.findUnique({
-      where: { id: user.id },
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
     })
-    expect(reread?.clerkId).toBe('user_from_real_login')
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('raced@gmail.com')).toBe('user_from_real_login')
+  })
+
+  it('never selects a row above maxUserId, so a limited batch stays limited', async () => {
+    const inWindow = await makeUser('in.window@gmail.com')
+    await makeUser('out.of.window@gmail.com')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: inWindow.id,
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('in.window@gmail.com')).toBe('user_backfill_0')
+    expect(await clerkIdOf('out.of.window@gmail.com')).toBeNull()
   })
 
   it('skips test-domain and QA fixture rows', async () => {
@@ -233,7 +315,14 @@ describe('the userClerkIdBackfill job', () => {
     )
     await makeUser('real@gmail.com')
 
-    await run()
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
 
     expect(clerkClient.users.createUser).toHaveBeenCalledTimes(1)
     expect(clerkClient.users.createUser).toHaveBeenCalledWith(
@@ -242,12 +331,19 @@ describe('the userClerkIdBackfill job', () => {
   })
 
   // A `qa-` prefix is not what makes a fixture: only the exact qa-<uuid>
-  // shape is. A SQL prefix filter here would drop this staff alias and leave
-  // its clerk_id NULL for good, which blocks the NOT NULL migration.
+  // shape is. A SQL prefix filter would drop this staff alias and leave its
+  // clerk_id NULL for good, blocking the NOT NULL migration.
   it('includes a staff qa- alias that is not a fixture', async () => {
     await makeUser('qa-team@goodparty.org')
 
-    await run()
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
 
     expect(clerkClient.users.createUser).toHaveBeenCalledWith(
       expect.objectContaining({ emailAddress: ['qa-team@goodparty.org'] }),

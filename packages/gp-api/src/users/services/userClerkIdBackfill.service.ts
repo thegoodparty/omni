@@ -25,6 +25,27 @@ const UNRESOLVABLE_DOMAIN_SHAPE =
 const isUnresolvableDomain = (email: string): boolean =>
   UNRESOLVABLE_DOMAIN_SHAPE.test(email.trim().toLowerCase())
 
+type ClerkErrorShape = { status?: number; errors?: { code?: string }[] }
+
+const isClerkErrorShape = (err: unknown): err is ClerkErrorShape =>
+  typeof err === 'object' && err !== null
+
+// Clerk answers a duplicate address with 422 `form_identifier_exists` (or 400
+// `email_address_exists` on the older endpoint shape).
+const isIdentifierExists = (err: unknown): boolean => {
+  if (!isClerkErrorShape(err)) return false
+  const { status, errors } = err
+  return (
+    (status === 422 || status === 400) &&
+    Array.isArray(errors) &&
+    errors.some(
+      (e) =>
+        e?.code === 'form_identifier_exists' ||
+        e?.code === 'email_address_exists',
+    )
+  )
+}
+
 export type ClerkIdBackfillCohort = 'unresolvable' | 'all'
 
 export type ClerkIdBackfillMode = 'count' | 'mint'
@@ -34,6 +55,18 @@ export type ClerkIdBackfillPayload = {
   cohort: ClerkIdBackfillCohort
   limit: number
   lock: boolean
+  /**
+   * The highest user id this dispatch may touch, closing the window that
+   * `limit` opens. Required for `mint`.
+   *
+   * Without it a retry is not bounded: attempt one binds some rows, a failure
+   * throws, and the retry re-runs `clerk_id IS NULL ORDER BY id LIMIT n`,
+   * which now starts further down the table. A dispatch limited to 10 could
+   * process 19 users across two attempts, and limit exists precisely so a
+   * clerk write can be staged in reviewable batches. `count` reports the window
+   * it would use, so the operator passes back what they previewed.
+   */
+  maxUserId?: number
 }
 
 type Candidate = {
@@ -76,17 +109,20 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
    * The job's worker. Counts without writing when `mode` is `count`, and
    * otherwise mints, binds and reports one summary line.
    *
-   * `lock` is not optional-in-practice for the unresolvable cohort: an
-   * identity minted on a domain that cannot receive its sign-in code is a
-   * credential nobody can redeem, and locking it says so in Clerk rather than
-   * leaving a live address that a future domain owner could claim. The check
-   * below refuses the combination outright so an operator cannot dispatch it
-   * by accident.
+   * Locking is decided per candidate, not from the payload. `cohort: 'all'`
+   * sweeps up both kinds of row, so applying one payload-wide answer would
+   * either leave a mistyped-domain identity redeemable or lock a person out of
+   * an account they can actually reach. Only an address that cannot receive
+   * mail is ever locked, and that is a property of the address.
    */
   async runBackfill(job: JobRun<ClerkIdBackfillPayload>): Promise<void> {
     const { mode, cohort, limit, lock } = job.data
 
-    const candidates = await this.findCandidates(cohort, limit)
+    const candidates = await this.findCandidates({
+      cohort,
+      limit,
+      maxUserId: job.data.maxUserId,
+    })
 
     if (mode === 'count') {
       const unresolvable = candidates.filter((candidate) =>
@@ -99,33 +135,35 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
           limit,
           wouldTouch: candidates.length,
           unresolvable: unresolvable.length,
-          lock,
+          wouldLock: lock ? unresolvable.length : 0,
+          // Pass this back as `maxUserId` on the mint so the batch cannot grow
+          // on a retry.
+          maxUserId: candidates.at(-1)?.id ?? null,
         },
         '[ClerkIdBackfill] count',
       )
       return
     }
 
-    // Checked per candidate, not against the payload's cohort: `cohort: 'all'`
-    // includes the mistyped-domain rows too, so a guard on the cohort would
-    // let the unsafe combination through by asking for everything at once.
-    if (!lock) {
-      const risky = candidates.filter((candidate) =>
-        isUnresolvableDomain(candidate.email),
+    // A payload that asks not to lock, over a cohort that contains an
+    // address nobody could sign into, is refused rather than partly applied:
+    // the operator asked for something that cannot be done safely, and half
+    // of it is not what they meant.
+    const usable = candidates.filter((c) => !isUnresolvableDomain(c.email))
+    const unreachable = candidates.filter((c) => isUnresolvableDomain(c.email))
+    if (!lock && unreachable.length > 0) {
+      throw new Error(
+        `Refusing to mint without lock: ${unreachable.length} candidate(s) are ` +
+          'on domains that cannot receive mail and are only safe while locked.',
       )
-      if (risky.length > 0) {
-        throw new Error(
-          `Refusing to mint without lock: ${risky.length} candidate(s) are on ` +
-            'domains that cannot receive mail and are only safe while locked.',
-        )
-      }
     }
 
     const outcomes: BackfillOutcome[] = []
 
     for (const candidate of candidates) {
       job.signal?.throwIfAborted()
-      outcomes.push(await this.backfillOne(candidate, lock))
+      const shouldLock = lock && isUnresolvableDomain(candidate.email)
+      outcomes.push(await this.backfillOne(candidate, shouldLock))
     }
 
     const byResult = outcomes.reduce<Record<string, number>>((tally, o) => {
@@ -138,14 +176,21 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       this.logger.info(outcome, '[ClerkIdBackfill] user')
     }
     this.logger.info(
-      { mode, cohort, lock, attempted: outcomes.length, ...byResult },
+      {
+        mode,
+        cohort,
+        lock,
+        attempted: outcomes.length,
+        lockable: unreachable.length,
+        skippedLock: usable.length,
+        ...byResult,
+      },
       '[ClerkIdBackfill] summary',
     )
 
     if (failures.length > 0) {
-      // Fails the job so it retries from wherever it stopped. The next attempt
-      // re-reads `clerk_id IS NULL`, so the rows that already bound are gone
-      // from the scope and only the remainder is retried.
+      // Fails the job so pg-boss retries it. The retry stays inside the first
+      // attempt's id prefix, so a limited dispatch never grows past `limit`.
       throw new Error(
         `[ClerkIdBackfill] ${failures.length} user(s) failed; see the log lines`,
       )
@@ -154,8 +199,10 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
 
   /**
    * The users this dispatch covers. Rows are ordered by id so a `limit` takes
-   * a stable prefix: a retry after a timeout resumes on the users a previous
-   * attempt did not reach, rather than re-scanning a shuffled page.
+   * a stable prefix, and `maxUserId` closes that prefix so a retry stays
+   * inside it even as the rows a previous attempt bound drop out of
+   * `clerk_id IS NULL`. Without the bound the retry would widen its own
+   * window and quietly exceed `limit`.
    *
    * Test users are excluded by `isTestUser` alone, after the query. The SQL
    * clause is only a prefilter for the e2e domain: a `qa-` prefix match here
@@ -164,14 +211,20 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
    * `src/users/services/users.service.ts` filters the same way for the same
    * reason.
    */
-  private async findCandidates(
-    cohort: ClerkIdBackfillCohort,
-    limit: number,
-  ): Promise<Candidate[]> {
+  private async findCandidates({
+    cohort,
+    limit,
+    maxUserId,
+  }: {
+    cohort: ClerkIdBackfillCohort
+    limit: number
+    maxUserId?: number
+  }): Promise<Candidate[]> {
     const rows = await this.model.findMany({
       where: {
         clerkId: null,
         NOT: [{ email: { endsWith: TEST_USER_DOMAIN } }],
+        ...(maxUserId !== undefined ? { id: { lte: maxUserId } } : {}),
       },
       select: { id: true, email: true, firstName: true, lastName: true },
       orderBy: { id: 'asc' },
@@ -230,13 +283,32 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       // passwords mint an identity without one: these users never had a Clerk
       // password, and setting one here would be inventing a credential. The
       // address is created verified, which is why `lock` exists.
+      //
+      // `form_identifier_exists` means an earlier attempt created this
+      // identity and then failed before binding it (a lock error, a timeout).
+      // Re-minting cannot succeed, so resolve the identity that exists and
+      // carry on with it: that is what makes a retry idempotent rather than
+      // an unbounded source of credentials.
       const created = await clerkThrottle(() =>
-        this.clerkClient.users.createUser({
-          emailAddress: [email],
-          firstName: candidate.firstName ?? undefined,
-          lastName: candidate.lastName ?? undefined,
-          skipPasswordRequirement: true,
-        }),
+        this.clerkClient.users
+          .createUser({
+            emailAddress: [email],
+            firstName: candidate.firstName ?? undefined,
+            lastName: candidate.lastName ?? undefined,
+            skipPasswordRequirement: true,
+          })
+          .catch(async (err: unknown) => {
+            if (!isIdentifierExists(err)) throw err
+            const raced = await clerkThrottle(() =>
+              this.clerkClient.users.getUserList({
+                emailAddress: [email],
+                limit: 1,
+              }),
+            )
+            const existing = raced.data[0]
+            if (!existing) throw err
+            return existing
+          }),
       )
 
       if (lock) await this.lockIfNeeded(created.id)

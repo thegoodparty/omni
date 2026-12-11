@@ -21,13 +21,21 @@ It takes `{ mode, cohort, limit, lock }`, binds an existing identity when Clerk
 already has one for the address, and mints a passwordless identity only when it
 does not.
 
-A minted identity on a domain that cannot receive mail is created `locked`. The
-refusal is checked **per candidate**, not against the payload's `cohort`:
-`cohort: 'all'` sweeps the mistyped-domain rows up with everything else, so a
-guard keyed on the cohort would let the unsafe combination through by asking for
-more rather than less. Lock runs before the bind for the same reason — a bound
-row leaves the job's scope for good, so a lock that failed once could never be
-retried.
+An identity on a domain that cannot receive mail is created `locked`; one on a
+deliverable domain is never locked, because that would take away an account its
+owner can actually reach. Both follow from the address, not from the payload:
+`cohort: 'all'` sweeps up both kinds, so a payload-wide answer is wrong for one
+half whichever way it goes, and the refusal for an unlocked mint over an
+unreachable address is therefore checked per candidate.
+
+Lock runs before the bind, because a bound row leaves the job's scope for good
+and a lock that failed once would never be retried. A mint also reuses an
+identity an earlier attempt created rather than failing on the duplicate, so a
+retry cannot mint a second credential for one person.
+
+`mint` requires `maxUserId`, the window `count` reported. `limit` alone does not
+bound a retry: the rows attempt one bound drop out of `clerk_id IS NULL`, so the
+next attempt starts further down the table and a batch of 10 can process 19.
 
 ## Context
 
