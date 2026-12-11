@@ -113,6 +113,41 @@ describe('PrismaExceptionFilter', () => {
       expect(JSON.stringify(sent.body)).not.toContain('secret-host')
     })
 
+    // Prisma raises PrismaClientInitializationError, not the known-request
+    // class, when it cannot open a connection at all — which is the shape a
+    // database that is down or restarting produces at boot and on every new
+    // pool slot. It carries the code in `errorCode`, so the transient set has
+    // to be read on this branch too or a restart still answers 500
+    // (ENG-11891).
+    it('answers an initialization P1001 with a 503 and no Retry-After header', () => {
+      const exc = new Prisma.PrismaClientInitializationError(
+        "Can't reach database server at `secret-host:5432`",
+        'x',
+        'P1001',
+      )
+      const { host, sent } = makeHost()
+      filter.catch(exc, host)
+
+      expect(sent.code).toBe(503)
+      expect(sent.body?.error).toBe(
+        'The database was briefly unavailable. Please try again.',
+      )
+      expect(sent.headers['retry-after']).toBeUndefined()
+      expect(JSON.stringify(sent.body)).not.toContain('secret-host')
+    })
+
+    it('keeps a structural initialization error a 500', () => {
+      const exc = new Prisma.PrismaClientInitializationError(
+        'secret detail',
+        'x',
+        'P1003',
+      )
+      const { host, sent } = makeHost()
+      filter.catch(exc, host)
+
+      expect(sent.code).toBe(500)
+    })
+
     // Structural faults rather than transient ones: a missing database or a
     // column the schema says exists is not going to fix itself on a retry, so
     // these get a 500 and not a 503. Both were observed in preview, both as
