@@ -14,7 +14,7 @@ Two rules cover every route in the service:
 
 These are generated from the controllers in the codebase -- you don't write them by hand -- and bucketed into the smallest number of Loki queries that can still say the right thing. See [Route alerts are two grouped rules](#route-alerts-are-two-grouped-rules). Every controller's routes are covered except the few deliberately left out in `CONTROLLERS_WITHOUT_ROUTE_ALERTS` (see [Coverage](#coverage)).
 
-One more rule covers the election read cap, and it is not an error count: **Machine reads shed** (`machine-read-shed`) fires when more than 1,500 machine reads were refused in ten minutes, across every route at once. A refusal is a decision the cap made, not a broken route, and the route rules deliberately ignore it -- see [The read shed is not a route error](#the-read-shed-is-not-a-route-error).
+One more rule covers the election read cap, and it is not an error count: **Machine reads shed** (`machine-read-shed`) fires when more than 1,500 machine reads were refused in ten minutes, across every route at once. A refusal is a decision the cap made, not a broken route, and the route rules deliberately ignore it -- see [A deliberate "come back later" is not a route error](#a-deliberate-come-back-later-is-not-a-route-error).
 
 ### Global Alerts (hand-written)
 

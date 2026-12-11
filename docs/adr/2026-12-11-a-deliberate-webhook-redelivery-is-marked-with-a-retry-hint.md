@@ -46,6 +46,10 @@ terminal PaymentIntent states (`canceled`, `requires_payment_method`) that no
 redelivery can fix. Both keep a plain `Error` and keep paging; only the webhook
 plus a transient state gets the hint.
 
+A hold that reaches a terminal state still pages on every redelivery until the
+stranded send is repaired under ENG-11884, and that page is intentional: it is
+the only human signal that a paid order was never fulfilled.
+
 ## Context
 
 On 2026-12-11 one 500 on `POST /v1/payments/events` paged the route alert, and
