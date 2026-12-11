@@ -309,8 +309,34 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       row,
       statsFallbackTimeoutMs(),
     )
-    if (stats) await this.storeConsoleStats(row, stats)
+    if (stats && this.isCurrentStats(row.projectId, stats)) {
+      await this.storeConsoleStats(row, stats)
+    }
     return stats
+  }
+
+  // Whether an answer is the one the shared cache currently holds, i.e. not a
+  // read that was abandoned (Peerly never answered inside the outstanding
+  // cool-off), superseded, and then settled late with stale numbers. Such a
+  // caller still gets its own answer back, but must not PERSIST it: the newer
+  // read already stored the real one, and writing the stale one would show
+  // invented delivery numbers until the sweep corrected them.
+  private isCurrentStats(
+    jobId: string | null,
+    stats: SmsAdminJobStats,
+  ): boolean {
+    if (!jobId) return false
+    const cached = this.statsCache.get(jobId)
+    if (!cached?.value) return false
+    const current = cached.value
+    return (
+      current.sentTotal === stats.sentTotal &&
+      current.receivedTotal === stats.receivedTotal &&
+      current.delivered === stats.delivered &&
+      current.deliveryFailed === stats.deliveryFailed &&
+      current.deliveryUnconfirmed === stats.deliveryUnconfirmed &&
+      current.totalCost === stats.totalCost
+    )
   }
 
   // Persists a page-triggered read so the next open is served from the DB.

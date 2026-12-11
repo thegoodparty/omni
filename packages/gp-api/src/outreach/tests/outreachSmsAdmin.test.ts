@@ -2298,6 +2298,10 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
     })
 
+    // The write is best-effort: the page already has its answer. The spy is
+    // restored by hand — the suite runs with clearMocks, not restoreMocks, so a
+    // rejecting implementation would otherwise leak into every later test in
+    // this file and hide the stored-row path from them.
     it('still renders when storing the fallback read fails', async () => {
       const row = await seedOutreach({
         status: OutreachStatus.completed,
@@ -2306,14 +2310,21 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         date: subDays(new Date(), 2),
         projectId: 'peerly-job-detail-store-fail',
       })
-      vi.spyOn(service.prisma.outreachSmsDelivery, 'upsert').mockRejectedValue(
-        new Error('db down'),
-      )
+      const upsert = vi
+        .spyOn(service.prisma.outreachSmsDelivery, 'upsert')
+        .mockRejectedValue(new Error('db down'))
 
-      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+      try {
+        const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
 
-      expect(res.status).toBe(HttpStatus.OK)
-      expect(res.data.stats).toMatchObject({ sentTotal: 100, delivered: 90 })
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(res.data.stats).toMatchObject({ sentTotal: 100, delivered: 90 })
+        // The spy really intercepted the store, so the failure path is the one
+        // this test exercised.
+        expect(upsert).toHaveBeenCalled()
+      } finally {
+        upsert.mockRestore()
+      }
     })
 
     it('serves a send-day row already ratcheted to in_progress', async () => {
@@ -2594,6 +2605,15 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       resolveFirst(statsPayload({ delivered: 90 }))
       resolveSecond(statsPayload({ delivered: 4 }))
       await Promise.all([firstCall, secondCall])
+
+      // The abandoned read's stale answer must never be PERSISTED: it would
+      // show invented delivery numbers in the console until the sweep
+      // corrected them. The fresh read's answer is what lands.
+      expect(
+        await service.prisma.outreachSmsDelivery.findUnique({
+          where: { outreachId: row.id },
+        }),
+      ).toMatchObject({ delivered: 4 })
 
       // A third call must see the fresh (second) answer, not the late,
       // stale (first) one the abandoned read tried to write.
