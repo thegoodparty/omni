@@ -828,6 +828,25 @@ describe('the civic panel invite draft', () => {
     expect(res.data.draft.plannedSendAt).toBe('2026-12-20T15:00:00.000Z')
   })
 
+  it('keeps one row when first saves race', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () => postDraft(inviteForm())),
+    )
+
+    expect(results.map((r) => r.status)).toEqual(
+      Array(4).fill(HttpStatus.CREATED),
+    )
+    expect(new Set(results.map((r) => r.data.id)).size).toBe(1)
+    expect(
+      await service.prisma.outreach.count({
+        where: {
+          organizationSlug: slug,
+          draftState: { path: ['channel'], equals: 'managed_invite' },
+        },
+      }),
+    ).toBe(1)
+  })
+
   it('updates in place through its id', async () => {
     const created = await postDraft(inviteForm())
     const form = inviteForm({ script: 'New words' })
