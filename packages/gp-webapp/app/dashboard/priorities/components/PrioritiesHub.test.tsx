@@ -7,6 +7,7 @@ import { router } from 'helpers/test-utils/router-mocking'
 import PrioritiesHub from './PrioritiesHub'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
+  createPriority,
   dismissCommunityIssue,
   listPriorities,
   prioritizeCommunityIssue,
@@ -101,6 +102,25 @@ describe('PrioritiesHub', () => {
     expect(await screen.findByText('Sidewalk gaps')).toBeInTheDocument()
     expect(screen.queryByText('Broken sidewalks')).not.toBeInTheDocument()
     expect(router.push).not.toHaveBeenCalled()
+    expect(router.refresh).toHaveBeenCalled()
+  })
+
+  it('opens the conversation of a priority added through the form', async () => {
+    vi.mocked(createPriority).mockResolvedValue(
+      priority({ id: 'p2', title: 'Speed humps' }),
+    )
+    render(<PrioritiesHub priorities={[]} seedIssues={[]} />)
+    fireEvent.click(screen.getByText('Add a priority'))
+    fireEvent.change(screen.getByLabelText('What do you want to get done?'), {
+      target: { value: 'Speed humps' },
+    })
+    fireEvent.change(screen.getByLabelText('Why does it matter?'), {
+      target: { value: 'Cars speed past the school.' },
+    })
+    fireEvent.click(screen.getByText('Save it'))
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith('/dashboard/priorities/p2'),
+    )
   })
 
   it('tells the user what to do when they hold no priorities', () => {
