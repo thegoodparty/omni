@@ -34,9 +34,11 @@ so the only thing that shrinks the harm is when the restart happens and who
 knows about it.
 
 - Schedule it at a quiet time, announce it, and expect about two minutes of
-  failed database-backed requests. `/v1/health` reports 503 for that window;
-  `/v1/health/live`, which the ALB probes, stays 200 so a database outage does
-  not take the whole service out of rotation.
+  failed database-backed requests. `/v1/health` reports 503 for that window,
+  and it is still the ALB probe in this release. `/v1/health/live` answers 200
+  and takes over as the probe in the follow-up release that switches
+  `components/service.ts` to it, so a database outage stops taking the whole
+  service out of rotation.
 - Finish the CDC step in the same sitting:
   `databricks/lakeflow/create-gp-api-cdc-slot.sh` refuses until `wal_level` is
   `logical`, which only holds after that restart.

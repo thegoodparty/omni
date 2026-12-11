@@ -9,8 +9,10 @@ export class HealthController {
   }
 
   /**
-   * Liveness: can this process answer HTTP at all? This is what the load
-   * balancer probes, and it deliberately does not touch the database.
+   * Liveness: can this process answer HTTP at all? It deliberately does not
+   * touch the database, and it is what the load balancer probes once every
+   * task serves it — a follow-up release moves the target group here, because
+   * the probe cannot move in the release that first adds this route.
    *
    * It used to be the same handler as `/v1/health`, which runs `SELECT 1`. On
    * 2026-12-11 the prod database restarted and spent about two minutes in
