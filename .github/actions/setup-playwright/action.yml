@@ -41,6 +41,33 @@ runs:
           sudo cp "$HOME"/.cache/playwright-apt/*.deb /var/cache/apt/archives/
         fi
 
+    # --with-deps refreshes every apt source the runner image configures and
+    # aborts the whole install (exit 100) when any one of them answers with an
+    # error. The ubuntu-24.04 image ships Microsoft's prod list, and on
+    # 2026-12-11 that host returned 403 while the five shards beside it passed,
+    # blocking the release train (ENG-11890). Chromium's system packages all
+    # come from Ubuntu's archive, so keep only Ubuntu's own sources: no
+    # third-party outage can fail the install, and no retry has to outlast one.
+    - name: Drop non-Ubuntu apt sources
+      shell: bash
+      run: |
+        shopt -s nullglob
+        for file in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          # Keep a source when it names an ubuntu.com archive, or when it
+          # reaches the archive through the image's own mirror list: on 24.04,
+          # ubuntu.sources reads `mirror+file:/etc/apt/apt-mirrors.txt`, so no
+          # archive host appears in the file at all. Everything else is a
+          # vendor Chromium does not need. awk rather than `grep -q` in a pipe:
+          # the early exit there SIGPIPEs the first grep, and this shell runs
+          # with pipefail, so a match would read as no match.
+          if awk '!/^[[:space:]]*#/ && (/ubuntu\.com/ || /mirror\+file:/) { keep = 1 } END { exit !keep }' "$file"; then
+            echo "Keeping apt source $file"
+            continue
+          fi
+          echo "Disabling non-Ubuntu apt source $file"
+          sudo mv "$file" "$file.disabled"
+        done
+
     - name: Install Playwright browsers
       shell: bash
       working-directory: ${{ inputs.working-directory }}
