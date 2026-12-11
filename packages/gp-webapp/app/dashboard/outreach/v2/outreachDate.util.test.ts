@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { format } from 'date-fns'
-import { shortOutreachDate } from './outreachDate.util'
+import { shortOutreachDate, shortOutreachDateTexts } from './outreachDate.util'
 
 describe('shortOutreachDate', () => {
   it('formats a real send instant in the viewer timezone, not +8h', () => {
@@ -31,5 +31,44 @@ describe('shortOutreachDate', () => {
   it('formats Date instances directly', () => {
     const date = new Date(2026, 8, 7, 12, 0)
     expect(shortOutreachDate(date)).toBe('Sep 7')
+  })
+})
+
+describe('shortOutreachDateTexts', () => {
+  it('holds the UTC day stable for a real instant the viewer reads a day earlier', () => {
+    // CI runs in UTC, where both texts agree, so pin a western zone.
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      expect(
+        shortOutreachDateTexts('2026-12-11T00:00:00.000Z', { instant: true }),
+      ).toEqual({ stable: 'Dec 11', local: 'Dec 10' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('matches both texts for a date-only row, which is the same day everywhere', () => {
+    expect(shortOutreachDateTexts('2026-09-07')).toEqual({
+      stable: 'Sep 7',
+      local: 'Sep 7',
+    })
+    expect(shortOutreachDateTexts('2026-09-07T00:00:00.000Z')).toEqual({
+      stable: 'Sep 7',
+      local: 'Sep 7',
+    })
+  })
+
+  it('keeps a bare date-only email row stable east of UTC too', () => {
+    // A legacy bare date parsed in Tokyo is the previous UTC day, so deriving
+    // the stable text from the parsed instant would diverge there instead.
+    vi.stubEnv('TZ', 'Asia/Tokyo')
+    try {
+      expect(shortOutreachDateTexts('2026-09-07', { instant: true })).toEqual({
+        stable: 'Sep 7',
+        local: 'Sep 7',
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

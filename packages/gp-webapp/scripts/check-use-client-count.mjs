@@ -556,7 +556,11 @@ import { dirname, join, relative } from 'node:path'
 // page's boundary under its server page: it reads the elected office and the
 // router to send an official away and to go back. The list it renders is
 // shared with the text flow and carries no directive of its own.
-const BASELINE = 604
+// 2026-12-11: 604 -> 605 for ENG-11892. ViewerLocalDate must run in the
+// browser to learn the viewer's zone (state + effect), and BriefingListRow
+// must be its client boundary: as a server component it would format both
+// texts in UTC and hand the same string to the component twice.
+const BASELINE = 605
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])
