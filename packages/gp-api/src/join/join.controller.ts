@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
@@ -23,6 +24,7 @@ import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { User } from '../generated/prisma'
+import { JoinRateLimitGuard } from './guards/joinRateLimit.guard'
 import { JoinService } from './services/join.service'
 
 // The resident sign-up. `GET` is public (a logged-out visitor picks their
@@ -38,8 +40,13 @@ export class JoinController {
 
   // Public: no @PublicAccess() on a route Nest resolves after the global
   // SessionGuard, since a visitor who is signed out has no token at all.
+  //
+  // Rate limited because the open-office branch reads the owner's rollout flag,
+  // a metered Amplitude call on a key every gated route shares — a loop on one
+  // valid slug could drain it and fail every flag closed.
   @PublicAccess()
   @Get()
+  @UseGuards(JoinRateLimitGuard)
   @ResponseSchema(JoinOfficeLookupResponseSchema)
   async lookup(
     @Query(new ZodValidationPipe(JoinOfficeRequestSchema))

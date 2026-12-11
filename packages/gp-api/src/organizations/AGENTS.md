@@ -47,8 +47,20 @@ enforces this with `canBeAmbientOrg` (`app/shared/organizations/resolveOrgSlug.t
 `resolveOrgSlug` skips a panel even when the cookie names one, `OrganizationProvider`
 resolves and writes only an org that can be ambient, and both switchers
 (`OrganizationPicker` and the resident shell's) navigate to
-`/resident/<officeSlug>` without calling `setSelectedSlug`. A panel is somewhere
-you visit, never where the account lives.
+`/resident/<officeSlug>` without calling `setSelectedSlug`. Every elected-office
+predicate filters with it too — a panel is an `eo-` org carrying an
+`electedOfficeId`, so an unfiltered `find((o) => o.electedOfficeId)` picks it and
+writes its slug on a serve deep link (`post-auth-redirect`, `serveAccess`,
+`serve/onboarding`). A panel is somewhere you visit, never where the account
+lives.
+
+**A resident-only account skips the phone step and still gets its pending
+invite.** Residents sign up through `/join` with no phone by design, so
+`needsPhoneStep` is exempted for an account whose orgs are all `resident`
+(`post-auth-redirect`), and the `/team/invites/mine` probe runs for that cohort
+too rather than only zero-org sessions — a resident has one panel membership, so
+a `length === 0` test skipped exactly the person the invite-upgrade path exists
+for.
 
 **A resident membership never becomes the ambient org of an account that has
 anything else.** The row lives on somebody else's office, so

@@ -126,6 +126,49 @@ describe('GET /v1/join', () => {
     },
   )
 
+  // The lookup is the unauthenticated one a shared link hits repeatedly, and
+  // its open-office branch reads a metered Amplitude flag. A short per-slug
+  // cache means a repeat view costs nothing; the trade is that a rollout change
+  // takes up to a minute to show.
+  it('caches the office lookup per slug', async () => {
+    const flag = pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const first = await lookup(slug)
+    const second = await lookup(slug)
+
+    expect(first.data.office).not.toBeNull()
+    expect(second.data).toEqual(first.data)
+    expect(flag).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not cache one slug onto another', async () => {
+    pinFlag(true)
+    const open = await seedOffice()
+    const otherOpen = await seedOffice()
+
+    expect((await lookup(open.slug)).data.office?.officeSlug).toBe(open.slug)
+    expect((await lookup(otherOpen.slug)).data.office?.officeSlug).toBe(
+      otherOpen.slug,
+    )
+  })
+
+  // A sign-up authorises a real row, so it must see a panel that just closed
+  // rather than a cached open answer.
+  it('does not use the cached lookup to authorise a sign-up', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    expect((await lookup(slug)).data.office).not.toBeNull()
+
+    await service.prisma.managedCivicPanel.update({
+      where: { organizationSlug: slug },
+      data: { status: ManagedCivicPanelStatus.stopped },
+    })
+
+    const res = await service.client.post('/v1/join', { officeSlug: slug })
+    expect(res.status).toBe(404)
+  })
+
   it('closes a stopped panel', async () => {
     pinFlag(true)
     const { slug } = await seedOffice({

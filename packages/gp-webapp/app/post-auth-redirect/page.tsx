@@ -123,6 +123,20 @@ const PostAuthRedirectPage = () => {
           organizations.find((o) => o.slug === slug) ?? organizations[0]
         activeOrgIsVolunteer = activeOrg?.role === 'volunteer'
 
+        // A panel membership is not an account: it opens no org-scoped route,
+        // so a resident whose panel is ALL they hold has exactly one page and
+        // none of the candidate/volunteer routing below applies to them.
+        //
+        // Computed here, above the phone step, because that step is the same
+        // case: residents sign up through /join with no phone by design, so
+        // sending them to collect one would gate their only page behind a form
+        // for data this account never uses. `[].every` is true, so the
+        // zero-org sign-in keeps its own behavior.
+        const isResidentOnly = organizations.every((o) => o.role === 'resident')
+        const residentOnlySlug = isResidentOnly
+          ? (activeOrg?.slug ?? null)
+          : null
+
         const [userRes, statusRes, electedRes, electedMineRes] =
           await Promise.all([
             clientRequest(
@@ -166,10 +180,12 @@ const PostAuthRedirectPage = () => {
           : null
         // A signed-in user with no phone (a Google sign-up that left the phone
         // page, or a sales magic-link account) goes back to collect it before
-        // anything else. A volunteer keeps their own routing. Runs before the
-        // registration tracking below so the CRM registration carries the
-        // phone. The phone page returns here once the number is saved.
-        if (!activeOrgIsVolunteer && needsPhoneStep(user)) {
+        // anything else. A volunteer and a resident keep their own routing:
+        // SMS is not a surface either of them has, so the step would only gate
+        // their real destination behind a form. Runs before the registration
+        // tracking below so the CRM registration carries the phone. The phone
+        // page returns here once the number is saved.
+        if (!activeOrgIsVolunteer && !isResidentOnly && needsPhoneStep(user)) {
           window.location.replace(
             safeNext
               ? `${SIGN_UP_PHONE_PATH}?next=${encodeURIComponent(safeNext)}`
@@ -269,12 +285,18 @@ const PostAuthRedirectPage = () => {
         ).success
         // An invitee who signed up organically never received Clerk's
         // metadata copy (ENG-11027) — gp-api resolves their invite from the
-        // pending invitation on their verified email instead. Probed only
-        // for zero-org sessions: that's every pre-onboarding sign-in (the
-        // cohort an unaccepted invite can apply to), and it keeps this
-        // Clerk-backed lookup off the hot path of every established user's
-        // login.
-        if (!hasPendingTeamInvite && organizations.length === 0) {
+        // pending invitation on their verified email instead. Probed only for
+        // zero-org and resident-only sessions: those are the two cohorts an
+        // unaccepted invite can still apply to (a resident holds one panel
+        // membership and no team seat), and it keeps this Clerk-backed lookup
+        // off the hot path of every established user's login.
+        //
+        // `isResidentOnly` is also true for an empty list, which is exactly
+        // the zero-org case — a resident who joined a panel is reached here
+        // because their membership means the plain `length === 0` test missed
+        // them, and skipping it stranded the one person the team-invite
+        // upgrade exists for.
+        if (!hasPendingTeamInvite && isResidentOnly) {
           try {
             const inviteRes = await clientRequest(
               'GET /v1/organizations/team/invites/mine',
@@ -298,15 +320,6 @@ const PostAuthRedirectPage = () => {
           hasPendingTeamInvite,
           activeOrgIsVolunteer,
         )
-        // A resident whose panel is the whole account has one page. Decided
-        // from the whole org list, not from the slug just seeded: a panel
-        // membership must never route somebody who also has a campaign, office
-        // or volunteer seat, however the cookie landed on it.
-        const residentOnlySlug = organizations.every(
-          (o) => o.role === 'resident',
-        )
-          ? (activeOrg?.slug ?? null)
-          : null
         const destination = new URL(
           hasPendingTeamInvite
             ? resolvedPath

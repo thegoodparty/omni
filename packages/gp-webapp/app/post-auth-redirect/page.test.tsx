@@ -777,6 +777,91 @@ describe('PostAuthRedirectPage', () => {
     )
   })
 
+  // Residents sign up through /join with no phone by design, and the phone
+  // step is not limited to fresh sign-ups. Without an exemption it gated their
+  // one page behind a required form on every later login.
+  it('does not force a resident-only account through the phone step', async () => {
+    setLocation('')
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        roles: [],
+        phone: null,
+        createdAt: new Date().toISOString(),
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: false },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/resident/eo-resident-panel'),
+    )
+    expect(replaceSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/sign-up/phone'),
+    )
+  })
+
+  // The person the invite-upgrade fix in gp-api exists for: a resident has one
+  // org, so a `length === 0` probe skipped exactly them and the accept screen
+  // was never reached.
+  it('reaches the team-invite screen for a resident-only account with a pending invite', async () => {
+    setLocation('')
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg] },
+    })
+    api.mock('GET /v1/users/me', {
+      status: 200,
+      data: {
+        roles: [],
+        phone: null,
+        createdAt: '2025-01-01T00:00:00Z',
+      } as any,
+    })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: false },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+    api.mock('GET /v1/organizations/team/invites/mine', {
+      status: 200,
+      data: { invite: { organizationSlug: 'team-org' } } as any,
+    })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/team-invite'))
+  })
+
   it('routes a resident-only account to its panel page', async () => {
     const residentOrg = {
       ...orgFixture,

@@ -39,7 +39,7 @@ export class JoinService extends createPrismaBase(
   }
 
   async lookup(officeSlug: string): Promise<JoinOfficeLookupResponse> {
-    const resolved = await this.resolveJoinableOffice(officeSlug)
+    const resolved = await this.resolveJoinableOfficeCached(officeSlug)
     return { office: resolved?.office ?? null }
   }
 
@@ -49,6 +49,9 @@ export class JoinService extends createPrismaBase(
   // writes any role but `resident`, and none that grants staff or volunteer
   // access.
   async join(officeSlug: string, user: User): Promise<JoinOfficeResponse> {
+    // Deliberately the uncached read: this one authorises a real membership
+    // row, so it must see a panel the moment it closes rather than up to a
+    // minute later.
     const resolved = await this.resolveJoinableOffice(officeSlug)
     // A 404, never a 403: an office that is not open to sign-up must not say
     // whether it exists.
@@ -106,6 +109,42 @@ export class JoinService extends createPrismaBase(
   // invites, and a resident can still join the panel. The flag is read for the
   // office's OWNER, never the visitor — the rollout follows the office, and a
   // logged-out visitor has no identity to bucket.
+  // Keyed by slug, holding the resolved row (or null) and when it was read.
+  // Not a Nest cache provider: the entry is per slug, not per request identity,
+  // and the only invalidation that matters is the passage of time.
+  private readonly joinableCache = new Map<
+    string,
+    { value: JoinableOffice | null; at: number }
+  >()
+
+  private static readonly JOINABLE_TTL_MS = 60_000
+  private static readonly JOINABLE_CACHE_MAX = 1_000
+
+  // Cheap in front of the reads below, which include a metered Amplitude call.
+  //
+  // The answer is the same for every visitor of a slug, so a repeat view of a
+  // shared link costs nothing after the first. The trade is that turning a
+  // panel's rollout flag (or stopping its panel) takes up to a minute to show,
+  // which is well inside how fast a rollout propagates anyway. The miss path is
+  // fatal-safe: `resolveJoinableOffice` throws on a real failure, and a thrown
+  // read is never cached.
+  private async resolveJoinableOfficeCached(
+    officeSlug: string,
+  ): Promise<JoinableOffice | null> {
+    const cached = this.joinableCache.get(officeSlug)
+    if (cached && Date.now() - cached.at < JoinService.JOINABLE_TTL_MS) {
+      return cached.value
+    }
+
+    const value = await this.resolveJoinableOffice(officeSlug)
+    if (this.joinableCache.size >= JoinService.JOINABLE_CACHE_MAX) {
+      const oldest = this.joinableCache.keys().next()
+      if (!oldest.done) this.joinableCache.delete(oldest.value)
+    }
+    this.joinableCache.set(officeSlug, { value, at: Date.now() })
+    return value
+  }
+
   private async resolveJoinableOffice(
     officeSlug: string,
   ): Promise<JoinableOffice | null> {

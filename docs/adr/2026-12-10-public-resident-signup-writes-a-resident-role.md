@@ -45,6 +45,16 @@ office's text invites, not the panel. There is no per-office switch and no flag
 read for the visitor: the rollout follows the office, like every other
 organization flag.
 
+The lookup that backs the page is public, so it is cached per slug for 60
+seconds and rate-limited per IP (`JoinRateLimitGuard`, mirroring
+`SubscribeRateLimitGuard`). The open-office branch reads the owner's rollout
+flag, which is a metered Amplitude call on a key every gated route shares, and
+an unthrottled loop on one valid slug could drain that budget and fail every
+flag closed API-wide. The trade is that enabling or disabling an office's
+sign-up takes up to a minute to show. `POST /v1/join` deliberately reads
+uncached: it authorises a real membership row and must see a panel the moment it
+closes.
+
 ## Context
 
 Residents need an account to hear from an official, and the sign-up had to
