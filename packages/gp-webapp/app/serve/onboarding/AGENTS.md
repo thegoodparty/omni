@@ -471,6 +471,13 @@ nothing (the only state that fires Priorities Errored `none_found`), and the
 list itself. Priorities Viewed waits for the search to settle too, so `loadMs`
 measures the real wait.
 
+A sourced issue's card carries one small `SourceInfo` mark at its top right, outside
+the label that is the card's selection control, so opening the sources never picks
+the issue. The card reserves that corner (`pr-14` on the label) so a long title
+wraps under the mark rather than colliding with it on a phone. The mark is the
+same hover/click/keyboard popover every other source mark uses, and a card the
+search did not cite has none.
+
 ## The district story
 
 - **Population** is `districtPopulation` (2020 census) from
