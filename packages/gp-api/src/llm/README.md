@@ -16,28 +16,36 @@ provider. Python keeps its own client.
 ## Web-grounded research
 
 `services/webGroundedCompletion.service.ts` is the one research call that is
-web-grounded without provider-side browsing. `research(prompt)` runs
-`streamChatCompletion` on the pinned `WEB_RESEARCH_MODEL`
-(`bedrock.anthropic.claude-sonnet-5-5`) with exactly two tools, both the shared
-executors the background agents already use: `agents/tools/webSearch.ts`
-(`searchWeb`) and `agents/tools/fetchPage.ts` (`readPage`, over the
-SSRF-checked `AgentWebService`). No second Brave client, no agent run, no
-change to the tools' contracts.
+web-grounded without provider-side browsing and without a model of ours in the
+loop. `research(prompt)` calls AWS's **Web Answer** connector through an
+AgentCore Gateway (`services/webAnswerTransport.ts`): the connector runs
+several searches, reads the pages and writes a cited answer, so there is no
+Brave key, no agent run and no tool budget to hold. `WEB_RESEARCH_MODEL`
+(`bedrock.anthropic.claude-sonnet-5-5`) is still what the callers' second,
+schema-validated step runs on.
 
-It is public-only and bounded: the prompt steers the model to short standalone
-public queries, forbids private data in a query, and requires snippets,
-results and page text to be treated as data. Six steps, a 45-second budget per
-tool call and a three-minute total deadline, all cut by one abort signal. It
-fails (502) rather than answering from nothing on a missing
-`BRAVE_API_KEY`, a failed search, no successful search at all, a model or
-stream error, or a blank answer. A search that genuinely returned zero results
-is a success, so a caller can tell "found nothing" from "could not look".
+The contract is `{ text, sourceUrls, citations }`. A citation carries the
+`url` and its `label` (the connector's domain, or the host when it gives
+none). `sourceUrls` is built from the `citations` list only, deduped and
+restricted to absolute http(s) URLs: the answer text carries `[[1](url)]`
+markers a model can type, so a URL that appears only in the markdown is never
+a source. Every block of `structuredContent.answer` is read.
 
-`sourceUrls` holds only pages that were actually fetched, both the requested
-and the final URL after redirects. A snippet's URL is never a source. `pages`
-takes the same URLs to the chunks `readPage` returned for each, so a caller can
-check a claim against the page it cites rather than only against the URL. It
-costs no extra request and is never persisted.
+It is public-only: the system prompt forbids private data in the question and
+requires anything that comes back to be treated as data. It fails (502) rather
+than answering from nothing on an unset `AGENTCORE_WEB_ANSWER_GATEWAY_URL`, a
+gateway that exposes no `…___WebAnswer` tool, a tool error, an unreadable
+`structuredContent`, a blank answer, a transport failure, or a cancellation.
+No raw answer is logged or stored: the log lines carry the reason and the
+gateway's HTTP status only.
+
+`readCitedPages(urls)` exists because a citation is a URL, not a page anyone
+read, and a caller that wants to verify a contact detail or a quote has to see
+the page. It reads up to eight cited URLs through `fetchPage`'s
+`readPage`/`AgentWebService` — the same SSRF-checked public reader the
+background agents use — under a 60-second total and 15-second per-page budget,
+and returns each readable URL (requested and final) to the text it returned. A
+page that will not read is simply absent. Nothing is persisted.
 
 ## Inference transports
 
