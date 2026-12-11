@@ -45,6 +45,7 @@ import type { CivicPanelAudience } from './useCivicPanelAudience'
 import { CIVIC_PANEL_AUDIENCE_NAME } from './civicPanelAudienceList.util'
 import { FILTER_GROUP_LABEL_CLASSNAME } from 'app/dashboard/contacts/crm/shared/constants'
 import { importListUploadId, importPickerLists } from './universeList.util'
+import { outreachCostCents } from 'app/dashboard/outreach/util/outreachPricing'
 
 export type OutreachAudienceMode = 'picker' | 'filters' | 'name'
 
@@ -836,7 +837,7 @@ export const OutreachAudienceStep = ({
                       <>
                         {reachLine(reachableCount, reachableNewContactsCount)}
                         {pricePerContact > 0 &&
-                          ` for $${money(reachableCount * pricePerContact)}`}
+                          ` for $${money(outreachCostCents(reachableCount, pricePerContact) / 100)}`}
                       </>
                     ) : (
                       "We couldn't count this list right now."

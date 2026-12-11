@@ -515,6 +515,33 @@ describe('SmsFlow — recommended lists', () => {
     expect(counted.filter((id) => id === 501)).toHaveLength(1)
   })
 
+  it('prices a counted card and its row to the cent checkout charges', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    // 16,449 x 0.035 in float is 575.7149..., a cent under gp-api's $575.72.
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 16449 },
+    })
+    await openToAudience()
+
+    const card = await screen.findByTestId('recommended-list-card')
+    expect(
+      await within(card).findByText('About $575.72 to reach them'),
+    ).toBeInTheDocument()
+    await userEvent.click(card)
+
+    expect(
+      await screen.findByText(/Message 16,449 voters for \$575\.72/),
+    ).toBeInTheDocument()
+  })
+
   it('shows no number on the selected list once its count fails', async () => {
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,

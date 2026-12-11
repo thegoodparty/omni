@@ -1,4 +1,5 @@
 import { Card, cn } from '@styleguide'
+import { outreachCostCents } from 'app/dashboard/outreach/util/outreachPricing'
 import type {
   RecommendedList,
   RecommendedListChannel,
@@ -38,7 +39,8 @@ export type CountedReach =
 // Dollars from the server's own cents. The client never derives a money
 // figure from a per-contact price of its own — gp-api computes this from the
 // same pricing utils the checkout charges from, so the card and the pay step
-// cannot disagree.
+// cannot disagree. A counted override prices through outreachCostCents, the
+// client's copy of that math, as the step's row and the review step do.
 const formatCents = (cents: number): string =>
   (cents / 100).toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -67,8 +69,9 @@ export const RecommendedListCard = ({
     ? recommendation.estimatedCostCents
     : countOverride.reach.state === 'counted' &&
         countOverride.pricePerContact > 0
-      ? Math.round(
-          countOverride.reach.count * countOverride.pricePerContact * 100,
+      ? outreachCostCents(
+          countOverride.reach.count,
+          countOverride.pricePerContact,
         )
       : undefined
 
