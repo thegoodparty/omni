@@ -1,4 +1,5 @@
 import { format, parseISO } from 'date-fns'
+import type { DateTexts } from '@shared/ui/ViewerLocalDate'
 
 // Prototype date display ("Sent Sep 8") — short month, no year.
 //
@@ -58,4 +59,40 @@ export const outreachRowDate = (row: {
   return format(replied, 'yyyy-MM-dd') < shownDay(shown.raw)
     ? { raw: replied, dayOnly: false }
     : shown
+}
+
+// The UTC calendar day of an instant, formatted the way the row's local text
+// is. Built as a local date from the UTC parts so date-fns, which formats in
+// the runtime's zone, prints the day the server already has.
+const utcCalendarDay = (raw: string | Date): string => {
+  const d = new Date(raw)
+  return format(
+    new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+    'MMM d',
+  )
+}
+
+// A bare `yyyy-MM-dd` has no time, so it names the same day in every zone. It
+// is also a legacy date-only shape (`instant` skips that reading for email
+// rows), and parsing it in an eastern zone lands on the previous UTC day, so
+// it must never be routed through `utcCalendarDay`.
+const isBareDate = (raw: string | Date): boolean =>
+  typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)
+
+/**
+ * The two texts a history row's date renders as: `stable` says the same thing
+ * on the server and in the browser's first pass, `local` is the viewer's zone
+ * and replaces it after mount. Render them through <ViewerLocalDate>; a real
+ * send instant formatted straight into server markup is what threw React #418
+ * (ENG-11892). A date-only row parses at local midnight, so its day is the
+ * same everywhere and both texts already match.
+ */
+export const shortOutreachDateTexts = (
+  raw: string | Date,
+  { instant = false }: { instant?: boolean } = {},
+): DateTexts => {
+  const local = shortOutreachDate(raw, { instant })
+  const stable = isBareDate(raw) ? local : utcCalendarDay(raw)
+  return { stable, local }
+}
 }

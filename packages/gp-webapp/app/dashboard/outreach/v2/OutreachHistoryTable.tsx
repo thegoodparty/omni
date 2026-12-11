@@ -45,7 +45,11 @@ import {
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { parseISO } from 'date-fns'
-import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
+import {
+  outreachRowDate,
+  shortOutreachDateTexts,
+} from './outreachDate.util'
+import ViewerLocalDate, { type DateTexts } from '@shared/ui/ViewerLocalDate'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { ChannelBadge, HistoryStatusText } from './channelMeta'
 import {
@@ -617,10 +621,11 @@ const rowTime = (row: HistoryRow): number => {
 }
 
 // A paid draft shows the day it is planned for; its status says it is a draft.
-const rowDisplayDate = (row: HistoryRow): string | null => {
+// The texts pair keeps the server render and the browser's first pass identical.
+const rowDisplayDate = (row: HistoryRow): DateTexts | null => {
   const shown = outreachRowDate(row)
   return shown
-    ? shortOutreachDate(shown.raw, {
+    ? shortOutreachDateTexts(shown.raw, {
         instant: !shown.dayOnly && isEmailRow(row),
       })
     : null
@@ -859,7 +864,9 @@ export const OutreachHistoryTable = ({
         <Table density="compact">
           <TableHeader>
             <TableRow>
-              <TableHead className="whitespace-nowrap">Date</TableHead>
+              {/* w-14 reserves the widest "MMM d" so the mounted swap to the
+                  viewer's day cannot resize the column under the row. */}
+              <TableHead className="w-14 whitespace-nowrap">Date</TableHead>
               <TableHead className="whitespace-nowrap">Channel</TableHead>
               <TableHead className="w-full">{copy.nameColumn}</TableHead>
               <TableHead className="whitespace-nowrap">People</TableHead>
@@ -887,6 +894,7 @@ export const OutreachHistoryTable = ({
             ) : (
               paged.map((row) => {
                 const clickable = Boolean(onRowClick) && rowClickable(row)
+                const displayDate = rowDisplayDate(row)
                 return (
                   <TableRow
                     key={row.id}
@@ -906,8 +914,13 @@ export const OutreachHistoryTable = ({
                         : undefined
                     }
                   >
-                    <TableCell tone="muted" className="whitespace-nowrap">
-                      {rowDisplayDate(row) ?? (
+                    <TableCell
+                      tone="muted"
+                      className="whitespace-nowrap tabular-nums"
+                    >
+                      {displayDate ? (
+                        <ViewerLocalDate {...displayDate} />
+                      ) : (
                         <span className="text-muted-foreground">
                           {emptyValue}
                         </span>
@@ -962,6 +975,7 @@ export const OutreachHistoryTable = ({
         ) : (
           paged.map((row) => {
             const clickable = Boolean(onRowClick) && rowClickable(row)
+            const displayDate = rowDisplayDate(row)
             return (
               <Card
                 key={row.id}
@@ -982,7 +996,13 @@ export const OutreachHistoryTable = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>{rowDisplayDate(row) ?? emptyValue}</span>
+                    <span className="inline-block w-14 tabular-nums">
+                      {displayDate ? (
+                        <ViewerLocalDate {...displayDate} />
+                      ) : (
+                        emptyValue
+                      )}
+                    </span>
                     <ChannelBadge type={row.outreachType} />
                   </div>
                   <div className="flex items-center gap-1">

@@ -101,7 +101,8 @@ import {
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import { type ResumeChannel } from './gate/gateCopy'
-import { outreachRowDate, shortOutreachDate } from './outreachDate.util'
+import { outreachRowDate, shortOutreachDateTexts } from './outreachDate.util'
+import ViewerLocalDate from '@shared/ui/ViewerLocalDate'
 import {
   fetchOutreachDetail,
   outreachDetailQueryKey,
@@ -1231,10 +1232,10 @@ export const OutreachDetailsDrawer = ({
                 <ChannelBadge type={row.outreachType} />
                 {displayDate && (
                   <span className="text-sm text-muted-foreground">
-                    ·{' '}
-                    {bylineVerb
-                      ? `${bylineVerb} ${shortOutreachDate(displayDate, dateOptions)}`
-                      : shortOutreachDate(displayDate, dateOptions)}
+                    · {bylineVerb ? `${bylineVerb} ` : ''}
+                    <ViewerLocalDate
+                      {...shortOutreachDateTexts(displayDate, dateOptions)}
+                    />
                   </span>
                 )}
               </div>
@@ -1247,8 +1248,12 @@ export const OutreachDetailsDrawer = ({
               {isServe && followUpPickedAt(row) !== null && (
                 <p className="mt-1 text-sm text-muted-foreground">
                   Recipients picked{' '}
-                  {shortOutreachDate(followUpPickedAt(row) as string | Date)},
-                  from the groups you&apos;ve heard least from.
+                  <ViewerLocalDate
+                    {...shortOutreachDateTexts(
+                      followUpPickedAt(row) as string | Date,
+                    )}
+                  />
+                  , from the groups you&apos;ve heard least from.
                 </p>
               )}
             </div>
@@ -1486,9 +1491,13 @@ export const OutreachDetailsDrawer = ({
                     icon={<CalendarIcon />}
                     label="Date"
                     value={
-                      displayDate
-                        ? shortOutreachDate(displayDate, dateOptions)
-                        : '—'
+                      displayDate ? (
+                        <ViewerLocalDate
+                          {...shortOutreachDateTexts(displayDate, dateOptions)}
+                        />
+                      ) : (
+                        '—'
+                      )
                     }
                   />
                   <Metric
