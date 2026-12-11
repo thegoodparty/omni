@@ -123,7 +123,13 @@ export function createService({
     // task with the fewest requests in flight sends traffic around a busy one.
     loadBalancingAlgorithmType: 'least_outstanding_requests',
     healthCheck: {
-      path: '/v1/health',
+      // Liveness, not readiness: this path must answer even while the database
+      // is gone. It was `/v1/health`, which runs `SELECT 1`, so on 2026-12-11 a
+      // two-minute database restart was 54 seconds short of taking every task
+      // out of service — publicly, and including routes that never touch the
+      // database (ENG-11891). `/v1/health` stays the readiness signal and is
+      // what the `health-check-probe-failure` synthetic check watches.
+      path: '/v1/health/live',
       // `interval * healthyThreshold` is on the critical path of every deploy:
       // the new task is not "healthy" until that many probes pass. At 60s that
       // alone was two of the five minutes Pulumi waits for the service to

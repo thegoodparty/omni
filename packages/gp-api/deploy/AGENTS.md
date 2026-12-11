@@ -17,6 +17,35 @@ credentials that can refresh each stack and `IMAGE_URI` set to that stack's
 serving image. Record the results on the PR. Do not merge if either plan has
 an unexplained replacement or deletion.
 
+## Production database restarts are a change window
+
+A static Aurora cluster parameter takes effect only when the writer restarts.
+The CDC group in `components/databricks-replication.ts` is applied with
+`pending-reboot`, so after the stack attaches it the prod cluster stays in
+`pending-reboot` and **any** later restart applies it — the one the CDC runbook
+plans, a restart from another parameter change, or one AWS performs.
+
+Treat that restart as a change window, because users see it. On 2026-12-11 the
+prod writer restarted at 18:29:56Z with no notice, spent about two minutes in
+startup recovery, and every database-backed route answered an error: 38 failed
+requests in 1m57s, 34 of them our own sitemap reads and candidate-site page
+lookups (ENG-11891). No code can serve those routes while the database starts,
+so the only thing that shrinks the harm is when the restart happens and who
+knows about it.
+
+- Schedule it at a quiet time, announce it, and expect about two minutes of
+  failed database-backed requests. `/v1/health` reports 503 for that window;
+  `/v1/health/live`, which the ALB probes, stays 200 so a database outage does
+  not take the whole service out of rotation.
+- Finish the CDC step in the same sitting:
+  `databricks/lakeflow/create-gp-api-cdc-slot.sh` refuses until `wal_level` is
+  `logical`, which only holds after that restart.
+- The trigger of an observed restart is not visible to the swarm's read role
+  (`rds:DescribeEvents`, `rds:DescribeDBClusters` and
+  `cloudtrail:LookupEvents` are AccessDenied). A person with those permissions
+  has to separate a planned reboot, an AWS maintenance restart and a crash; a
+  crash is a database fault, not a change window.
+
 ## Bedrock model agreements
 
 The dev stack owns the shared account’s Marketplace agreements for all Bedrock

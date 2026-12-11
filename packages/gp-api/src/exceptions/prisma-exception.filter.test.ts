@@ -5,7 +5,11 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { PrismaExceptionFilter } from './prisma-exception.filter'
 
 const makeHost = () => {
-  const sent: { code?: number; body?: Record<string, unknown> } = {}
+  const sent: {
+    code?: number
+    body?: Record<string, unknown>
+    headers: Record<string, string>
+  } = { headers: {} }
   const host = {
     switchToHttp: () => ({
       getResponse: () => ({
@@ -15,6 +19,11 @@ const makeHost = () => {
             sent.body = body
           },
         }),
+        // Recorded so a test can assert a header was NOT set: the route
+        // alerting reads `Retry-After` off the completion line.
+        header: (name: string, value: string) => {
+          sent.headers[name.toLowerCase()] = value
+        },
       }),
       getRequest: () => ({ url: '/v1/public-campaigns', method: 'POST' }),
     }),
@@ -63,6 +72,10 @@ describe('PrismaExceptionFilter', () => {
   // them in the 30 days to 2026-09-16, 2,147 in prod.
   describe('database faults are reported as server errors', () => {
     it.each([
+      [
+        'P1001',
+        "Can't reach database server at `gp-api-db-prod.cluster-cmb1uukjsfbe.us-west-2.rds.amazonaws.com:5432`",
+      ],
       ['P2024', 'Timed out fetching a new connection from the connection pool'],
       ['P2028', 'Transaction already closed: ... 5186 ms passed'],
       ['P2034', 'Transaction failed due to a write conflict or a deadlock'],
@@ -81,6 +94,23 @@ describe('PrismaExceptionFilter', () => {
         'The database was briefly unavailable. Please try again.',
       )
       expect(JSON.stringify(sent.body)).not.toContain('secret')
+    })
+
+    // A database that is down must not silence its own alert. The route
+    // alerting excludes any 5xx carrying `Retry-After` (`notARetryLater` in
+    // deploy/components/alerting/route-alerts.ts), so a Retry-After here would
+    // make the next real database outage invisible to whoever gets paged.
+    it('answers P1001 with a 503 and no Retry-After header', () => {
+      const exc = new Prisma.PrismaClientKnownRequestError(
+        "Can't reach database server at `secret-host:5432`",
+        { code: 'P1001', clientVersion: 'x' },
+      )
+      const { host, sent } = makeHost()
+      filter.catch(exc, host)
+
+      expect(sent.code).toBe(503)
+      expect(sent.headers['retry-after']).toBeUndefined()
+      expect(JSON.stringify(sent.body)).not.toContain('secret-host')
     })
 
     // Structural faults rather than transient ones: a missing database or a
