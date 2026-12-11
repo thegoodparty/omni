@@ -27,9 +27,10 @@ issues and focus facts use their own org-keyed job, so a model call does not
 occupy an office sync slot. The next sweep checks again if data is missing.
 
 The pre-visit job cannot run the full community-issue agents or email the
-holder. The welcome still requests research on entry if the sweep missed it.
-Both producers check for pending work under the same office row lock so only
-one search is queued at a time once the new code is deployed.
+holder. The welcome shares an active pre-visit search. If the bulk job is
+queued or backing off, the welcome starts an interactive job instead. The
+same office row lock guards enqueueing and the bulk worker's decision to
+yield, so the two job types cannot run paid research for the office at once.
 
 ## Context
 

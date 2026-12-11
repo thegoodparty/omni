@@ -660,10 +660,12 @@ describe('a win creates a dormant elected office', () => {
           year: string
           beforeYear: string
         }[]
-      >`SELECT (CURRENT_DATE - 30)::text AS "day30",
-          (CURRENT_DATE - 31)::text AS "day31",
-          (CURRENT_DATE - INTERVAL '12 months')::date::text AS year,
-          (CURRENT_DATE - INTERVAL '12 months' - INTERVAL '1 day')::date::text AS "beforeYear"`
+      >`WITH utc AS (SELECT (now() AT TIME ZONE 'UTC')::date AS today)
+        SELECT (today - 30)::text AS "day30",
+          (today - 31)::text AS "day31",
+          (today - INTERVAL '12 months')::date::text AS year,
+          (today - INTERVAL '12 months' - INTERVAL '1 day')::date::text AS "beforeYear"
+        FROM utc`
       const cases = [
         [dates!.day30, 0],
         [dates!.day31, 1],

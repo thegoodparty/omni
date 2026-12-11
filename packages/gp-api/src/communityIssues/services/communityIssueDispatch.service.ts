@@ -121,17 +121,30 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     name: StarterJobName,
     other: StarterJobName,
   ): Promise<void> {
-    await this.client.$transaction(async (tx) => {
-      const [office] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM elected_office WHERE id = ${id} FOR UPDATE`
-      if (!office) return
+    await this.withStarterOfficeLock(id, async (tx) => {
       const state = await this.jobs.getJobState(other, organizationSlug)
-      if (state === 'created' || state === 'retry' || state === 'active') return
+      if (
+        state === 'active' ||
+        (name === communityIssueWelcomeResearchJobName &&
+          (state === 'created' || state === 'retry'))
+      )
+        return
       await this.jobs.sendMany(
         name,
         [{ data: { organizationSlug }, key: organizationSlug }],
         { tx },
       )
+    })
+  }
+
+  private async withStarterOfficeLock<T>(
+    id: string,
+    run: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T | null> {
+    return this.client.$transaction(async (tx) => {
+      const [office] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM elected_office WHERE id = ${id} FOR UPDATE`
+      return office ? run(tx) : null
     })
   }
 
@@ -168,15 +181,33 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       )
       return
     }
+    if (starterOnly) {
+      // A claim can race the browser's enqueue. Read under the same lock so
+      // a bulk worker sees the interactive job before starting paid work.
+      const canStart = await this.withStarterOfficeLock(
+        electedOffice.id,
+        async () => {
+          const state = await this.jobs.getJobState(
+            communityIssueOnboardingJobName,
+            organizationSlug,
+          )
+          return state !== 'created' && state !== 'retry' && state !== 'active'
+        },
+      )
+      if (!canStart) return
+    }
     // PrioritiesModule reaches this module through ElectedOfficeModule, so
     // importing it here would close a cycle.
     const focusRating = this.moduleRef.get(PriorityFocusRatingService, {
       strict: false,
     })
-    await Promise.all([
+    const results = await Promise.allSettled([
       this.starter.seed(organizationSlug, { retryGeneration: starterOnly }),
       focusRating.rateForOnboarding(electedOffice),
     ])
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+    }
     if (!starterOnly) await this.onElectedOfficeCreated(electedOffice)
   }
 

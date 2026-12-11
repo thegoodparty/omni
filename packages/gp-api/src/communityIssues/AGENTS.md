@@ -215,12 +215,13 @@ freshness fallback has no evidence when there are no issue rows. Once an
 The win-office sweep queues `communityIssueWelcomeResearch` for recent
 ever-Pro campaigns with unfinished offices (prepared or confirmed). This
 org-keyed job runs the starter search and focus rating only. It never
-dispatches the full feed agents or sends their initial email. The browser's
-onboarding request shares the work if this job is already queued, running,
-or retrying; the same applies if the browser got there first. The producers
-lock the office briefly while checking and enqueueing, not while generating.
-`searchPending` checks both queues. Pre-visit generation failures retry in
-pg-boss; the next daily sweep rechecks stored data, not the old job's status.
+dispatches the full feed agents or sends their initial email. The browser
+shares an active pre-visit search, but starts its own job if bulk work is
+waiting for capacity or a retry. The bulk worker yields if the browser job
+is pending. Both decisions use the same office row lock, not held during
+paid work. `searchPending` checks the browser job and active pre-visit work
+only. Pre-visit generation failures retry in pg-boss; the next daily sweep
+rechecks stored data, not the old job's status.
 
 Starter rows have `lastRefreshedRunId: null` and a minimal `detail` (sources +
 overview) that passes `DetailSchema`. The full `top_community_issues` run

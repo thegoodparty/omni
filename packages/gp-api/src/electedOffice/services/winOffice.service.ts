@@ -21,9 +21,11 @@ import {
 import { ElectedOfficeService } from './electedOffice.service'
 import { WinTermService } from './winTerm.service'
 
+const TODAY_UTC_SQL = Prisma.sql`(now() AT TIME ZONE 'UTC')::date`
+
 const FUTURE_ELECTION_SQL = Prisma.sql`COALESCE(
   left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
-  AND left(c.details->>'electionDate', 10) > to_char(CURRENT_DATE, 'YYYY-MM-DD'),
+  AND left(c.details->>'electionDate', 10) > to_char(${TODAY_UTC_SQL}, 'YYYY-MM-DD'),
   false
 )`
 
@@ -59,7 +61,7 @@ const STALE_PRO_WIN_SQL = Prisma.sql`COALESCE(
   AND left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
   AND left(c.details->>'electionDate', 10)
     < to_char(
-      CURRENT_DATE - make_interval(months => ${CONFIRMED_WIN_RESEARCH_MONTHS}::int),
+      ${TODAY_UTC_SQL} - make_interval(months => ${CONFIRMED_WIN_RESEARCH_MONTHS}::int),
       'YYYY-MM-DD'
     ),
   false
@@ -77,9 +79,9 @@ const RESEARCHABLE_BACKFILL_SQL = Prisma.sql`COALESCE(
 const PREPARABLE_ELECTION_SQL = Prisma.sql`COALESCE(
   ${EVER_PRO_SQL}
   AND left(c.details->>'electionDate', 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
-  AND left(c.details->>'electionDate', 10) <= to_char(CURRENT_DATE, 'YYYY-MM-DD')
+  AND left(c.details->>'electionDate', 10) <= to_char(${TODAY_UTC_SQL}, 'YYYY-MM-DD')
   AND left(c.details->>'electionDate', 10) >= to_char(
-    CURRENT_DATE - make_interval(days => ${PREPARE_WINDOW_DAYS}::int),
+    ${TODAY_UTC_SQL} - make_interval(days => ${PREPARE_WINDOW_DAYS}::int),
     'YYYY-MM-DD'
   ),
   false

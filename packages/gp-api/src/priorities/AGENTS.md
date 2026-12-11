@@ -50,8 +50,8 @@ and
   the last slot if it ranks below the ones shown. A card with no first win
   yet never counts as a quick win. `kind` is `ran_on`, `community` or `mixed` by
   what the cards are, and `community` when there are none. `searchPending`
-  checks both the pre-visit research and browser-started jobs, like
-  `GET /v1/priorities/onboarding`.
+  tracks the browser-started job and any active pre-visit search, not the
+  bulk backlog, like `GET /v1/priorities/onboarding`.
 - **Both facts, or none.** A community issue's resident interest is its
   `priority`; its first win is `CommunityIssue.firstWin`. A ran-on card reads
   `Priority.residentInterest` and `Priority.firstWin`. A fact no search has

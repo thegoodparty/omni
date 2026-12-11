@@ -131,15 +131,11 @@ export class PriorityOnboardingService extends createPrismaBase(
   }
 
   /**
-   * Whether the onboarding step should still say "searching": the queued
-   * starter-issue search for this office is waiting or running. Same job name
-   * and org-slug key CommunityIssueDispatchService.queueOnboardingStart sends.
-   * Anything else counts as over, which is this step's reading and not the
-   * queue's: no row is a finished job pg-boss has since deleted, and a
-   * failed or cancelled row is a search that will not produce issues.
+   * Wait for the interactive job or a pre-visit search that has already
+   * started. A bulk job waiting for a slot or a retry must not hold the step.
    */
   async searchPending(office: OfficeRef): Promise<boolean> {
-    const states = await Promise.all([
+    const [interactive, preVisit] = await Promise.all([
       this.jobs.getJobState(
         communityIssueOnboardingJobName,
         office.organizationSlug,
@@ -149,8 +145,11 @@ export class PriorityOnboardingService extends createPrismaBase(
         office.organizationSlug,
       ),
     ])
-    return states.some(
-      (state) => state === 'created' || state === 'retry' || state === 'active',
+    return (
+      interactive === 'created' ||
+      interactive === 'retry' ||
+      interactive === 'active' ||
+      preVisit === 'active'
     )
   }
 
