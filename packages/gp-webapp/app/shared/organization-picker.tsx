@@ -305,19 +305,23 @@ export const ResidentOrgSwitcher = ({
   activeSlug: string
 }): React.JSX.Element | null => {
   const router = useRouter()
+  const ctx = useContext(OrganizationContext)
 
-  if (organizations.length < 2) return null
+  if (organizations.length < 2 || !ctx) return null
 
+  const { setSelectedSlug } = ctx
   const selected =
     organizations.find((org) => org.slug === activeSlug) ?? organizations[0]
 
   const handleOrgSwitch = (org: Organization) => {
     if (!selected || org.slug === selected.slug) return
     trackOrgSwitch(org)
-    // The cookie is written before the navigation because the destination's
-    // server render reads it for X-Organization-Slug; the push then re-runs the
-    // tree against the org the user picked.
-    setCookie(ORG_SLUG_COOKIE, org.slug)
+    // Through the provider, never the cookie directly: it owns the selection,
+    // and a cookie written behind its back diverges from the slug it holds, so
+    // its stale-cookie repair would rewrite the old one and bounce the user
+    // back. It also refreshes the org-scoped flags and clears the departed
+    // org's client cache, both of which a bare cookie write would skip.
+    setSelectedSlug(org.slug)
     startTransition(() => router.push(orgHomePath(org)))
   }
 

@@ -1185,13 +1185,15 @@ describe('ResidentOrgSwitcher', () => {
 
   const renderSwitcher = (initialOrganizations: Organization[]) =>
     render(
-      <ResidentOrgSwitcher
-        organizations={initialOrganizations}
-        activeSlug={initialOrganizations[0]?.slug ?? ''}
-      />,
+      <OrganizationProvider initialOrganizations={initialOrganizations}>
+        <ResidentOrgSwitcher
+          organizations={initialOrganizations}
+          activeSlug={initialOrganizations[0]?.slug ?? ''}
+        />
+      </OrganizationProvider>,
     )
 
-  it('renders nothing for a resident-only account', () => {
+  it('renders no control at all for a resident-only account', () => {
     renderSwitcher([residentOrgs[0] as Organization])
 
     // Nothing to switch to: a control with one item is a dead end.
