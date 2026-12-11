@@ -21,6 +21,7 @@ import {
   type PhoneListBuildStatusResult,
 } from 'helpers/createP2pPhoneList'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { TEXT_OPT_OUTS_QUERY_KEY } from 'app/dashboard/shared/textOptOutList/TextOptOutList'
 import { SmsFlow, SuccessScreen } from './SmsFlow'
 import { cropImageFile } from './smsCrop.util'
 import type { OutreachGateState } from '../gate/useOutreachGate'
@@ -3782,6 +3783,78 @@ describe('SmsFlow', () => {
       )
     })
 
+    it('forgets the last open count once the flow closes', async () => {
+      gateRef.set(CLEARED_GATE)
+      vi.mocked(updateOutreachDraft).mockClear()
+      vi.mocked(updateOutreachDraft).mockResolvedValue(draftDetail())
+      mockTextAudienceCount(1184)
+      const onClose = vi.fn()
+      const props = {
+        onClose,
+        onScheduled: vi.fn().mockResolvedValue(undefined),
+        tcrCompliance: TCR_FIXTURE,
+      }
+      const { rerender } = render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          {...props}
+          resumeDraft={draftDetail({ plannedRecipientCount: 1184 })}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+      await waitFor(() =>
+        expect(
+          testQueryClient.getQueryData([
+            TEXT_OPT_OUTS_QUERY_KEY,
+            'audience-count',
+            41,
+          ]),
+        ).toBe(1184),
+      )
+
+      rerender(
+        <SmsFlow
+          source="outreach_page"
+          open={false}
+          {...props}
+          resumeDraft={draftDetail({ plannedRecipientCount: 1184 })}
+        />,
+      )
+      testQueryClient.removeQueries({ queryKey: [TEXT_OPT_OUTS_QUERY_KEY] })
+      api.mock('POST /v1/p2p/phone-list/count', {
+        status: 500,
+        data: { message: 'count failed' },
+      })
+      rerender(
+        <SmsFlow
+          source="outreach_page"
+          open
+          {...props}
+          resumeDraft={draftDetail({ id: 89, plannedRecipientCount: 900 })}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+      await waitFor(() =>
+        expect(
+          testQueryClient.getQueryState([
+            TEXT_OPT_OUTS_QUERY_KEY,
+            'audience-count',
+            41,
+          ])?.status,
+        ).toBe('error'),
+      )
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+        89,
+        expect.objectContaining({ plannedRecipientCount: 900 }),
+        null,
+      )
+    })
+
     it('reopens a draft with a planned day on the schedule', async () => {
       gateRef.set(CLEARED_GATE)
       winSmsPreviewRef.enabled = true
@@ -4695,6 +4768,70 @@ describe('SmsFlow', () => {
           null,
         ),
       )
+    })
+
+    it('keeps the counted audience when a later count fails', async () => {
+      mockTextAudienceCount(1184)
+      const { onClose } = await reachSchedule()
+      api.mock('POST /v1/p2p/phone-list/count', {
+        status: 500,
+        data: { message: 'count failed' },
+      })
+      await act(() =>
+        testQueryClient.invalidateQueries({
+          queryKey: [TEXT_OPT_OUTS_QUERY_KEY],
+        }),
+      )
+      expect(
+        testQueryClient.getQueryState([
+          TEXT_OPT_OUTS_QUERY_KEY,
+          'audience-count',
+          41,
+        ])?.status,
+      ).toBe('error')
+      vi.mocked(updateOutreachDraft).mockClear()
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+        77,
+        expect.objectContaining({
+          voterFileFilterId: 41,
+          plannedRecipientCount: 1184,
+        }),
+        null,
+      )
+    })
+
+    it('saves no count for a newly picked list that is not counted yet', async () => {
+      api.mock('GET /v1/voters/voter-file/filters', {
+        status: 200,
+        data: [
+          { id: 41, name: 'Likely voters' },
+          { id: 43, name: 'Supporters' },
+        ],
+      })
+      api.mock('POST /v1/p2p/phone-list/count', ({ body }) =>
+        body.voterFileFilterId === 43
+          ? { status: 500, data: { message: 'count failed' } }
+          : { status: 200, data: { count: 1184 } },
+      )
+      const { onClose } = await reachSchedule()
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await screen.findByRole('textbox', { name: 'Message body' })
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await user.click(await screen.findByText('Likely voters'))
+      await user.click(await screen.findByText('Supporters'))
+      await screen.findByText("We couldn't count this list right now.")
+      vi.mocked(updateOutreachDraft).mockClear()
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      const saved = vi.mocked(updateOutreachDraft).mock.calls.at(-1)?.[1]
+      expect(saved).toMatchObject({ voterFileFilterId: 43 })
+      expect(saved).not.toHaveProperty('plannedRecipientCount')
     })
 
     it('saves no planned day from the message, so the draft reopens on the preview', async () => {
