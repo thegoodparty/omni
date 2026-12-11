@@ -3,7 +3,7 @@ title: Staff read agent runs on the native surface only
 status: active
 decided_by: [swain]
 date: 2026-12-11
-code: ['#PLACEHOLDER']
+code: ['#4483']
 scope:
   - packages/gp-admin/src/app/dashboard/agent-runs/**
   - packages/gp-admin/src/app/dashboard/background-agent-runs/**
