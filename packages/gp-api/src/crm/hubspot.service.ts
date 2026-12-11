@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import { Client } from '@hubspot/api-client'
-import { Agent } from 'https'
+import { Agent, AgentOptions } from 'https'
+import { Socket } from 'net'
+import { Duplex } from 'stream'
 import {
   MockApi,
   MockBaseDiscovery,
@@ -9,6 +11,31 @@ import {
 } from './crm.types'
 
 const { HUBSPOT_TOKEN } = process.env
+
+// HubSpot calls had no deadline at all, so one stalled outbound write held a
+// candidate's campaign save open for 305s (ENG-11842). The SDK's fetch layer
+// (its bundled node-fetch 2.7) takes no timeout and no abort signal, and an
+// Agent `timeout` only marks the socket idle — node-fetch never listens for
+// it, so the request still hangs. Destroying the socket on that idle timeout
+// is what turns the mark into a rejected call.
+const REQUEST_TIMEOUT_MS = 15_000
+
+class DeadlineAgent extends Agent {
+  override createConnection(
+    options: AgentOptions,
+    callback?: (err: Error | null, socket: Duplex) => void,
+  ) {
+    const socket = super.createConnection(options, callback)
+    if (socket instanceof Socket) {
+      socket.setTimeout(REQUEST_TIMEOUT_MS, () =>
+        socket.destroy(
+          new Error(`HubSpot request exceeded ${REQUEST_TIMEOUT_MS}ms`),
+        ),
+      )
+    }
+    return socket
+  }
+}
 
 @Injectable()
 export class HubspotService {
@@ -20,8 +47,10 @@ export class HubspotService {
       // The SDK's bundled node-fetch 2.7 misreads a reused keep-alive socket
       // on Node 22.23 as a "Premature close" and fails every chunked
       // response (batch reads, owner pages). A fresh socket per call avoids
-      // it until the SDK moves off node-fetch.
-      httpAgent: new Agent({ keepAlive: false }),
+      // it until the SDK moves off node-fetch. Whether that defect still
+      // reproduces on the Node 24 this repo pins is untested; every call pays
+      // a new handshake while it stays (ENG-11842).
+      httpAgent: new DeadlineAgent({ keepAlive: false }),
     })
   }
 

@@ -422,3 +422,29 @@ describe('Media and schedule endpoints', () => {
     expect(res.data.Data.schedule_name).toBe('test-schedule')
   })
 })
+
+describe('POST /v1/vendor-mocks/peerly/1to1/agents', () => {
+  beforeEach(() => {
+    appEnvOverrides.VENDOR_MODE = 'mock'
+  })
+
+  it('returns an agent id on the account and stores no password', async () => {
+    const res = await service.client.post(`${BASE}/1to1/agents`, {
+      first_name: 'Jane',
+      last_name: 'Doe',
+      email: 'jane@example.com',
+      account_id: 'mock-peerly',
+      password: 'super-secret-password',
+    })
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const { id } = res.data as { id: string }
+    expect(id).toMatch(/@mock-peerly$/)
+
+    const record = await service.prisma.vendorMockRecord.findFirstOrThrow({
+      where: { vendor: VendorMockVendor.peerly, kind: 'agent' },
+    })
+    expect(record.externalId).toBe(id)
+    expect(JSON.stringify(record)).toContain('jane@example.com')
+    expect(JSON.stringify(record)).not.toContain('super-secret-password')
+  })
+})

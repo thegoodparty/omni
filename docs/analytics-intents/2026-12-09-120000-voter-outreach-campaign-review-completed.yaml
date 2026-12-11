@@ -1,0 +1,4 @@
+event: Voter Outreach - Campaign Review Completed
+intent: added
+reason: Count compose-time automated reviews of a Win text, with the verdict and first failing rule, so we can see how often candidates are told to fix a text before paying.
+date: '2026-12-09'

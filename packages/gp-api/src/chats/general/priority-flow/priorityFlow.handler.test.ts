@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import {
@@ -84,13 +85,13 @@ describe('PriorityFlowHandler', () => {
   let outreach: PriorityFlowOutreachService
   let priorityStatus: PriorityStatusService
 
-  const originalAnthropicKey = process.env.ANTHROPIC_API_KEY
+  const originalBraveKey = process.env.BRAVE_API_KEY
   afterAll(() => {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicKey
+    process.env.BRAVE_API_KEY = originalBraveKey
   })
 
   beforeEach(() => {
-    process.env.ANTHROPIC_API_KEY = 'test-key'
+    process.env.BRAVE_API_KEY = 'test-key'
     store = {
       findByAnchorResource: vi.fn(() => Promise.resolve([])),
       createScopedConversation: vi.fn(() => Promise.resolve({ id: 'fresh' })),
@@ -131,7 +132,7 @@ describe('PriorityFlowHandler', () => {
     expect(handler.scope).toBe(ChatScope.priority_flow)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...PRIORITY_FLOW_MODELS])
-    expect(handler.models.every((m) => m.startsWith('claude'))).toBe(true)
+    expect(handler.models.every(isBedrockModelId)).toBe(true)
 
     const registry = new ChatScopeRegistry([handler as ChatScopeHandler])
     expect(registry.has(ChatScope.priority_flow)).toBe(true)
@@ -264,6 +265,7 @@ describe('PriorityFlowHandler', () => {
       'present_outreach_proposal',
       'present_outside_contact',
       'present_past_outreach',
+      'read_card_drafts',
       'read_past_outreach',
       'size_outreach_sample',
       'update_priority_status',

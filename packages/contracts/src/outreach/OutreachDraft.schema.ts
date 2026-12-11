@@ -27,6 +27,15 @@ const FLOW_DRAFT_CHANNEL = {
   poll: 'poll',
 } as const
 
+const parseJsonField = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}
+
 // Multipart carries every field as a string (a p2p draft sends its image on
 // the same request), so the numeric id is coerced.
 export const CreateOutreachDraftRequestSchema = z
@@ -60,11 +69,19 @@ export const CreateOutreachDraftRequestSchema = z
     // history row. Display only: a draft holds the list, not its members, and
     // the send recounts at schedule time.
     plannedRecipientCount: z.coerce.number().int().nonnegative().optional(),
-    // Where a social, phone banking or door knocking draft's flow stood.
-    draftState: OutreachDraftStateSchema.optional(),
+    // Where a social, phone banking or door knocking draft's flow stood, or
+    // the chat card a text draft came from. A text posts multipart, which
+    // carries it as a JSON string.
+    draftState: z
+      .preprocess(parseJsonField, OutreachDraftStateSchema)
+      .optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.outreachType !== 'p2p' && data.proposalKey) {
+    if (
+      data.outreachType !== 'p2p' &&
+      data.outreachType !== 'text' &&
+      data.proposalKey
+    ) {
       ctx.addIssue({
         path: ['proposalKey'],
         code: z.ZodIssueCode.custom,
@@ -81,9 +98,24 @@ export const CreateOutreachDraftRequestSchema = z
         message: 'voterFileFilterId is required for this draft',
       })
     }
-    if (
+    if (data.outreachType === 'text') {
+      // An elected official's card text keeps the card's context.
+      if (data.draftState && data.draftState.channel !== 'text') {
+        ctx.addIssue({
+          path: ['draftState'],
+          code: z.ZodIssueCode.custom,
+          message: 'draftState must match the draft channel',
+        })
+      }
+      if (data.draftState && !data.proposalKey) {
+        ctx.addIssue({
+          path: ['draftState'],
+          code: z.ZodIssueCode.custom,
+          message: 'draftState is only accepted on a chat card text',
+        })
+      }
+    } else if (
       data.outreachType === 'p2p' ||
-      data.outreachType === 'text' ||
       data.outreachType === 'robocall'
     ) {
       if (data.draftState) {

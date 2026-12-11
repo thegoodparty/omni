@@ -54,6 +54,43 @@ ask while it holds; answering either saves `wonGeneral`, which closes both.
 | Won    | Congratulations (A2); its button creates the office unfinished, then Serve onboarding          | `wonGeneral: true`, then congratulations with the survey card (N1) |
 | Lost   | `wonGeneral: false`, then `loss/`: thank you, the survey card, and the subscription alert (A4) | Same, without the alert (N2)                                       |
 
+**With `serve-warm-welcome` on, a winner the warm welcome will open for skips
+A2** (Olly Farshi, Dec 8: they were congratulated twice). That is an ever-Pro
+winner whose campaign party is not a major one and not empty, the welcome's
+own rule (`isWarmWelcomeOffice`) read on the party the office is created
+with. "I won", on the page or arriving from the chat or the Home card, does
+what "Start preparing to serve" does (creates the office unfinished, saves
+`wonGeneral`, switches to the office's organization) and goes to
+`/serve/onboarding`, where the welcome opens on You won. It waits for the
+flag before acting.
+
+**Only the welcome's background shows between "I won" and the welcome**
+(Olly Farshi, Dec 9: "a flash of some other wireframe loading in", then "do
+we even need the spinner? Can we just go straight to it?"). On the press,
+here, in the chat or on the Home card, `showWelcomeBackdrop` fades the
+welcome's background in over the whole screen, header and sidebar included,
+and it stays up across the page change until the welcome's frame mounts
+(`app/serve/onboarding/AGENTS.md`, "The wait before the welcome").
+`winGoesToWelcome.ts` is the one rule for who gets it, shared with the
+chat. The pressed answer shows no spinner (`quiet`). Arriving from the chat
+or the Home card (`startWithWin`), this page draws that same background and
+nothing else while it creates the office: no header, no card, and not the
+question's grey loading skeleton, which belongs to a question they have
+already answered. A winner the welcome does not open for sees none of this.
+The switch to the office's organization runs in a transition with the
+navigation (`startTransition`, the organization picker's pattern), so this
+page stays as it is until onboarding is ready. Switched outright, it
+remounts on the office's organization, where there is no campaign, and
+draws that skeleton. `warm-welcome.spec.ts` records what shows from the
+press to the welcome, on both paths, and fails on a spinner, the skeleton
+or another screen's heading. An ever-Pro
+candidate's answers stay behind the loading state until the flag has loaded,
+so a press cannot land before the page knows which way "I won" goes. A failed create
+takes the background down and leaves them on the question with the usual error. Flag off, a major party,
+no party or never Pro: the table above, unchanged. One edge: gp-api links a
+lead's existing term-less office and keeps that office's own party, so if
+that party is a major one the winner lands on the stepper without A2.
+
 The survey card (`components/SurveyCard.tsx`) links to a HubSpot feedback
 survey in a new tab: one for losers (`LOST_COPY.survey`), another for
 never-Pro winners (`WON_COPY.withoutPro.survey`). Every result endpoint

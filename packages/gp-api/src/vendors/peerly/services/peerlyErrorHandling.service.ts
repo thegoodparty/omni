@@ -9,6 +9,7 @@ import { isAxiosError } from 'axios'
 import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
 import { PeerlyApiErrorContext } from '../peerly.types'
+import { PeerlyApiException } from '../utils/peerlyApiError.util'
 
 interface PeerlyApiErrorResponseData {
   error?: string
@@ -48,10 +49,16 @@ export class PeerlyErrorHandlingService {
     const templateMessages = this.templateRejectionMessages(error, context)
 
     // `win-peerly-warnings` counts error-level lines carrying this message, so
-    // the level is what decides whether a firing pages. Two shapes of
-    // failure reach here having already been answered to the caller as a 4xx
-    // they can act on, and neither is an incident:
+    // the level is what decides whether a firing pages. Three shapes of
+    // failure reach here having already been answered to whoever triggered
+    // them, and none is an incident:
     //
+    //   - context.backgroundRead: nobody is waiting. The caller is a sweep
+    //     that logs, skips the record and re-reads it on its next pass, so its
+    //     failure is a `warn` exactly as its Slack silence says. A pass where
+    //     several records fail is still an incident, but the sweep reports
+    //     that once per pass rather than once per record — otherwise one
+    //     vendor hiccup pages a human (ENG-11834).
     //   - context.expectedRejection: the caller classified it, e.g. a wrong CV
     //     PIN (isPeerlyCvPinRejection). verifyCampaignVerifyPin already logs
     //     its own `warn` for exactly this, and this line used to override it.
@@ -60,9 +67,13 @@ export class PeerlyErrorHandlingService {
     //
     // Everything else — nested 5xx, transport errors, anything unclassified —
     // stays at `error` and keeps paging. Over the 14 days to 2026-09-27 all 21
-    // lines this alert matched were one of the two cases above, so it fired 18
-    // times on non-incidents; the vendor being down was never among them.
-    const expected = context?.expectedRejection === true || !!templateMessages
+    // lines this alert matched were one of the first two cases above, so it
+    // fired 18 times on non-incidents; the vendor being down was never among
+    // them.
+    const expected =
+      context?.expectedRejection === true ||
+      context?.backgroundRead === true ||
+      !!templateMessages
     const logPayload = {
       data: !formattedError ? error : '',
       ...context?.recoveryInfo,
@@ -115,13 +126,16 @@ export class PeerlyErrorHandlingService {
       const parsedMessage =
         errorField || message || errorCapital || 'Unknown API error'
 
-      const ExceptionClass = context?.httpExceptionClass ?? BadGatewayException
+      const ExceptionClass = context?.httpExceptionClass ?? PeerlyApiException
       const baseMessage =
         context?.customMessage ?? `Peerly API error: ${parsedMessage}`
       throw new ExceptionClass(baseMessage + recoverySuffix, { cause: error })
     }
 
-    const ExceptionClass = context?.httpExceptionClass ?? BadGatewayException
+    // The sweep counters read this class, so the branch that covers timeouts,
+    // connection failures and 5xx without a body must carry it too — those are
+    // exactly what a Peerly outage looks like.
+    const ExceptionClass = context?.httpExceptionClass ?? PeerlyApiException
     const baseMessage = context?.customMessage ?? genericMessage
     throw new ExceptionClass(baseMessage + recoverySuffix, { cause: error })
   }

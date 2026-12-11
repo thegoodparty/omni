@@ -7,31 +7,31 @@ the candidate's own positions as ready-to-send **contrasts**. Pro-gated (the
 epics (P0 ENG-10525 → P4 ENG-10604); the tech design lives at ClickUp doc
 `2ky4jq2q-91513`.
 
-## The one thing to understand first: two engines coexist here
+## Two research pipelines
 
 This module contains **two distinct pipelines** that share a controller and the
 `assertAccess` gate but otherwise do not interact. Conflating them is the most
 common mistake.
 
-| | **Relaxed path** (P2/P3/P4) | **Strict engine** (P1) |
+| | **Relaxed path** (P2/P3/P4) | **Strict path** (P1) |
 |---|---|---|
-| Experiments | `race_opponent_collection` → `race_opponent_summary` → `race_opponent_actions` | `self_research` → `opponent_research` |
+| Agents | `race_opponent_collection` → `race_opponent_summary` → `race_opponent_actions` | `self_research` → `opponent_research` |
 | What it produces | `RaceOpponent` (raw collected text) + `RaceOpponentSummary` (threat tier, why-it-matters, issue contrasts) | `RaceOpponentResearch` → sourced `RaceOpponentFinding` → `RaceOpponentContrast` |
 | Sourcing bar | relaxed — structures already-collected text | **sourced-or-silent**: every finding/contrast carries a `source_url` + extract, grounded by the QA gate |
 | What renders it | the live `/dashboard/race-opponent` page (list, threat tiers, issue contrasts) | `OpponentResearch` / contrasts UI (self-research front door, fair-line review) |
 | Routes | `collect`, `opponents/manual`, `get`, `field` (free) | `self-research/*`, `opponents/identify·research·profile·activity`, `contrasts/*` |
 | Self-research gate | **no** (manual entry is the candidate's own input) — except `collect`, which is the functional trigger and IS gated | **yes** — hard 403 until the candidate's self-research pass completes |
 
-The page the candidate actually sees today renders the **relaxed** path. The strict
-engine is the sourced contrast system; it stays the untouched "v1" engine. When you
-change "opponent research", be explicit about which one.
+The candidate's `/dashboard/race-opponent` page renders the relaxed path. The
+strict path powers the sourced contrast system. Be explicit about which one
+you are changing.
 
 ## Key files
 
 | File | Role |
 |------|------|
 | `raceOpponent.controller.ts` | All routes (`campaigns/mine/race-opponent`). HTTP only; gating + service dispatch. Heavily commented — the routes are the spec. |
-| `raceOpponent.constants.ts` | Experiment-type strings, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES` |
+| `raceOpponent.constants.ts` | Agent names, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES` |
 | `services/raceOpponent.service.ts` | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches the chain and reads the summary |
 | `services/raceOpponentRun.ts` | One chain link's newest run and its in-flight check, and the status vocabulary it maps onto |
 | `services/raceOpponentPersist.service.ts` | The chain's writes, called from each link's `onArtifact` |
@@ -86,12 +86,10 @@ its exact run ID. The persister uses that binding to reject an older run's
 results, and the terminal-run trigger clears the matching lease. Every reader goes through `services/raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun`, which query `AgentRun`
 (`collectionStatus`, `postCollectionStatus`, and both re-chain readers). The
-strict passes dispatch the same way (see below). After the final PMF drain
-check, the strict deploy backfill refreshes the compatibility snapshot of
-PMF discovery and collection on `RaceOpponentRetiredOutcome` and marks queued
-or running research still bound to PMF runs failed. This means
-a completed empty collection stays completed even on ordinary `collect`, and a
-failed or abandoned run stays retryable without an `ExperimentRun` read. A newer
+strict passes dispatch the same way (see below). Historical discovery and
+collection outcomes live in `RaceOpponentRetiredOutcome`. A completed empty
+collection stays completed even on ordinary `collect`, and a failed or
+abandoned run stays retryable without an archive read. A newer
 native collection wins by dispatch time. For a completed retired collection,
 `get` waits only for a queued or running native summary dispatched after the
 collection started and no earlier than its collected rows. An empty result does
@@ -105,9 +103,8 @@ Manual entry can still start a collection and add names while Campaign Plan
 opposition research is claimed. It does not stamp `oppositionPersistedAt` while
 the plan has that claim, since the dispatcher still needs to bind its run.
 
-The deploy backfill's `ExperimentRun` reads and the rollout SQL guards that
-consult that table are final-drop dependencies. The retired outcome snapshot
-is product data; the runtime reader does not depend on the retired run table.
+The retired outcome snapshot is product data; runtime readers do not need
+either historical run store.
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
@@ -122,7 +119,7 @@ run without touching prior rows — while a validly-empty `actions: []` clears
 them and stays completed). `get()` serves the cards as `standoutActions`,
 ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
 Replacement transactions set `app.compat_dispatch` locally so they can clean
-up rows the rollout's delete guard protects from older writers.
+up rows protected by the schema's delete guard.
 
 The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 `raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary
@@ -206,12 +203,11 @@ and residency-category findings. The `AgentRun` artifact includes
 Run the `opponent_research` pairwise comparison locally with a private cohort.
 Do not commit the cohort or publish its case inputs and outputs to CI.
 
-## Sourced-or-silent + fair-line (the strict engine's invariants)
+## Sourced-or-silent + fair-line (strict path)
 
-- **Sourced-or-silent**: a finding/contrast with no real source is dropped, not shown.
-  Grounding is the broker/QA gate's job (each `source_extract` is substring-checked
-  against its cited source). `DATASET_SOURCE_SCHEMES` (e.g. `l2:`) skip the network
-  reachability check — a dataset URI is not fetchable.
+- **Sourced-or-silent**: a finding or contrast with no real source is dropped.
+  The research definitions verify extracts before publishing findings.
+  `DATASET_SOURCE_SCHEMES` (e.g. `l2:`) skip the network reachability check.
 - **Contrast category allowlist** (`CONTRAST_ALLOWED_CATEGORIES`): only an opponent's
   PUBLIC CONDUCT can become a contrast. Family/health/private life/rumor are off-limits
   **server-side**, not as a prompt suggestion.

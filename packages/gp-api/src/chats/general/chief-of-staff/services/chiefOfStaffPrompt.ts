@@ -2,6 +2,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
 import { differenceInCalendarMonths, isAfter, parseISO } from 'date-fns'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
@@ -143,8 +144,7 @@ WRITING MECHANICS
 
 const WEB_SEARCH_RULES = `WEB SEARCH RULES (apply whenever you call \`web_search\`):
 - USE IT PROACTIVELY when the user asks about anything current, factual, or unfamiliar. Don't ask permission.
-- MUST cite source URL(s) for any claim derived from search results.
-- Do NOT pretend you searched. If you didn't call the tool, don't say "I looked it up".`
+${PUBLIC_SEARCH_RULES}`
 
 // Form of government is in neither our schema nor BallotReady's Position type,
 // so without this the agent invents one. The prompt must never advertise a tool

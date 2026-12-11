@@ -34,7 +34,7 @@ CI lives in omni at `.github/workflows/gp-ai.yml`. It always runs and gates inte
 | First-time setup              | `docs/getting-started.md`                                                                                                |
 | Working on a specific member  | that member's `README.md` (e.g. `autopilot/README.md`, `serve/v1_pipeline/README.md`)                                     |
 | Cross-member shared code      | `shared/` (note: this is a workspace member, not just a directory — has its own `pyproject.toml`)                        |
-| Failure alarms to the swarm   | `infrastructure/modules/swarm-alert-forwarder/README.md` (prod serve-analyze + ddhq-matcher; CI-applied)                 |
+| Failure alarms to the swarm   | `infrastructure/modules/swarm-alert-forwarder/README.md` (prod serve-analyze; CI-applied)                 |
 | The case scout                | All of it runs in gp-api (`packages/gp-api/src/caseScout/AGENTS.md`); its bucket is `infrastructure/modules/case-scout/` |
 
 ## Code style
@@ -60,24 +60,15 @@ packages/gp-ai/                  # uv workspace root
 │
 ├── shared/                      # WORKSPACE MEMBER — cross-cutting clients & utilities
 ├── serve/v1_pipeline/           # WORKSPACE MEMBER — pipeline service (FastAPI / SQS-driven)
-├── hubspot_ddhq_match/          # WORKSPACE MEMBER — Lambda
 ├── autopilot/                   # WORKSPACE MEMBER — conductor Lambda (lambda/) + stage-runner agent (agent/)
 │
-├── ai_generated_campaign_plan/  # not a member — older module
-├── api/                         # not a member — top-level entry points
-├── llm_deployment/              # not a member
-├── serve/hierarchical_discovery/ # not a member — sibling to serve/v1_pipeline/
-├── serve/analyze_texts/         # not a member — sibling to serve/v1_pipeline/
-├── serve/classify/              # not a member — sibling to serve/v1_pipeline/
-├── infrastructure/              # Terraform (modules + per-env configs) for the lambdas above
-├── stitch_golden_data/          # not a member — script-style
-├── silver-to-gold-migration/    # not a member — script-style
-└── bronze_data/                 # not a member — data drop / config
+├── serve/hierarchical_discovery/ # not a member — imported by v1_pipeline, ships in its image
+└── infrastructure/              # Terraform (modules + per-env configs) for the lambdas above
 ```
 
-`alert_filter` and the `case-scout` Terraform module are not workspace members;
-`serve/analyze_texts` and the older script-style dirs sit beside the members and
-ship nothing of their own.
+`serve/hierarchical_discovery` is outside the workspace only because it is not a
+separate installable; `serve/v1_pipeline/Dockerfile` COPYs it and its adapters
+import it, so it deploys with the pipeline.
 
 ## Testing
 
@@ -86,7 +77,7 @@ ship nothing of their own.
 - **Assume Linux.** This suite ran only on macOS until CI existed, which hid failures: an unset region, and assertions that a path is not under `/tmp` (true on macOS, where temp dirs are `/var/folders/...`, false on Linux). Don't assert on temp-dir _locations_ — assert the invariant the code actually guarantees.
 - Single test: `uv run pytest <path>::TestClass::test_case -v`.
 - Per-member: each workspace member has its own `tests/` and runs them with `cd <member> && uv run pytest tests/`.
-- **There is no repo-root `tests/` directory.** Find the real suites with `git ls-files '*test_*.py' | xargs -n1 dirname | sort -u`. The set CI runs is: `shared/tests`, `serve/v1_pipeline/tests`, `autopilot/tests`, `alert_filter/tests`.
+- **There is no repo-root `tests/` directory.** Find the real suites with `git ls-files '*test_*.py' | xargs -n1 dirname | sort -u`. The set CI runs is: `shared/tests`, `serve/v1_pipeline/tests`, `autopilot/tests`.
 
 ## Never
 

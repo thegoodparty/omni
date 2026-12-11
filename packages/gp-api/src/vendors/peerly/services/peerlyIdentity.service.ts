@@ -74,6 +74,10 @@ import {
 } from '../utils/peerlyCvRejection.util'
 import { isPeerlyCvPinRejection } from '../utils/peerlyCvPinRejection.util'
 import {
+  PeerlyApiException,
+  PeerlyBrandProbeException,
+} from '../utils/peerlyApiError.util'
+import {
   isPeerlyCvTaxExemptBrandRejection,
   PeerlyCvTaxExemptBrandException,
 } from '../utils/peerlyCvTaxExemptBrand.util'
@@ -101,6 +105,11 @@ import {
 // Slack truncates long blocks silently; pretty-printing roughly doubles a
 // body's line count, so cut it here with a visible marker instead.
 const SLACK_RESPONSE_BODY_MAX_CHARS = 1500
+
+// One record failing a background read is a vendor hiccup (warn + retry next
+// pass). Several failing the same pass means Peerly is down, which is what
+// still pages; this is the count that makes it an incident.
+const BACKGROUND_READ_FAILURES_PER_PASS_TO_PAGE = 2
 
 // The Slack alert stays on: the 10DLC channel post is how support learns the
 // brand needs a vendor-side fix. Only the error-level log line is dropped.
@@ -291,7 +300,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async getIdentityProfile(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ): Promise<PeerlyIdentityProfileResponseBody | null> {
     this.logger.debug(
       `Fetching identity profile for identityId: ${peerlyIdentityId}`,
@@ -326,6 +335,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
     return result
@@ -536,6 +546,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async submitCampaignVerifyTokenToBrand(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ): Promise<BrandApprovalResult | undefined> {
     const { peerlyIdentityId, campaignId } = tcrCompliance
     if (!peerlyIdentityId) {
@@ -546,18 +557,35 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     })
     let profileStatus: string | undefined
     try {
+      // Two callers reach this probe. On the PIN-entry route the candidate is
+      // waiting on it, so a failure is theirs to see (a 502) and stays at
+      // `error` — only the Slack duplicate is suppressed. The usecase sweep
+      // passes `backgroundRead`, the flag that also drops the log level and the
+      // Slack post: nobody is waiting, and the probe failure is rethrown as
+      // `PeerlyBrandProbeException`, so the sweep leaves the record
+      // `submitted` for the next pass instead of parking it in `error`. The
+      // writes BELOW it are not background: a brand approval that fails
+      // strands the record in `error` with no retry, so that one keeps the
+      // error line and the Slack post.
       const profile = await this.getIdentityProfile(
         peerlyIdentityId,
         campaign,
         {
           suppressSlackAlert: true,
+          backgroundRead: options?.backgroundRead,
         },
       )
       profileStatus = profile?.profile?.status
     } catch (error) {
       // A missing/orphaned identity 404s here; fall through to approve, which
-      // surfaces the real error. Anything else is unexpected — rethrow.
+      // surfaces the real error. Anything else is a failed read of the guard
+      // that precedes the writes, and it is rethrown as its own class so the
+      // caller can skip the record and retry it (see
+      // PeerlyBrandProbeException) rather than react as if the write had failed.
       if (!(error instanceof NotFoundException)) {
+        if (error instanceof PeerlyApiException) {
+          throw new PeerlyBrandProbeException(error.message, { cause: error })
+        }
         throw error
       }
     }
@@ -929,7 +957,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async retrieveCampaignVerifyStatus(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ) {
     try {
       this.logger.debug(
@@ -969,6 +997,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
   }
@@ -980,7 +1009,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async retrieveCampaignVerifyDetails(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ): Promise<{
     status: PeerlyCvVerificationStatus | null
     pinDelivery: DerivedPinDelivery | null
@@ -1012,6 +1041,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
   }
@@ -1092,6 +1122,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async createCampaignVerifyToken(
     peerlyIdentityId: string,
     campaign: Campaign,
+    options?: { backgroundRead?: boolean },
   ) {
     try {
       this.logger.debug(
@@ -1109,15 +1140,45 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       const { campaign_verify_token: campaignVerifyToken } = data
       return campaignVerifyToken
     } catch (e) {
-      return await this.handleApiError(e, { campaign, peerlyIdentityId })
+      return await this.handleApiError(e, {
+        campaign,
+        peerlyIdentityId,
+        backgroundRead: options?.backgroundRead,
+      })
     }
+  }
+
+  // A background sweep demotes each read nobody is waiting on
+  // (`backgroundRead`), so a single vendor hiccup stays a `warn`. That must not
+  // hide Peerly being down, so each sweep reports its pass totals here and,
+  // when several records failed, this writes ONE error-level line per pass —
+  // the line `win-peerly-warnings` counts. It lives on the Peerly service
+  // because the rule filters on this logger's context, not the sweep's.
+  reportBackgroundReadPassFailures(params: {
+    pass: string
+    scanKey?: string
+    failed: number
+    polled: number
+  }): void {
+    const { pass, scanKey, failed, polled } = params
+    if (failed < BACKGROUND_READ_FAILURES_PER_PASS_TO_PAGE) {
+      return
+    }
+    this.logger.error(
+      { pass, scanKey, failed, polled },
+      `Peerly API ERROR: ${failed} of ${polled} background reads failed in one ${pass} pass — Peerly may be down`,
+    )
   }
 
   private async handleApiError(
     error: unknown,
     context: PeerlyApiErrorContext,
   ): Promise<never> {
-    if (context.campaign && !context.suppressSlackAlert) {
+    if (
+      context.campaign &&
+      !context.suppressSlackAlert &&
+      !context.backgroundRead
+    ) {
       const user = await this.usersService.findByCampaign(context.campaign)
       if (user) {
         await this.sendSlackErrorNotification(

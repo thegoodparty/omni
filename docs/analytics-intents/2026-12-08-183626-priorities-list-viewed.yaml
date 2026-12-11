@@ -1,0 +1,4 @@
+event: "Priorities - List Viewed"
+intent: changed
+reason: "seedIssueCount now leaves out community issues the official dismissed, since the page no longer offers them. Follows from the request to let officials dismiss issues they have already tackled or that are not their priorities."
+date: "2026-12-08"

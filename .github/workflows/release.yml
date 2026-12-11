@@ -58,6 +58,8 @@ permissions:
 env:
   AWS_REGION: us-west-2
   ECR_REPO: 333022194791.dkr.ecr.us-west-2.amazonaws.com/gp-api
+  # Writers before #4324 could change a code record without replacing its TOC.
+  GP_API_TOC_WRITER_SHA: b65aa3d97f1175c0e87806cc5f1200b5a0f5968d
 
 jobs:
   await-checks:
@@ -257,7 +259,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check explicitly selected gp-api release target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          if ! git merge-base --is-ancestor "$GP_API_TOC_WRITER_SHA" HEAD ||
+            ! git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA"; then
+            echo "::error::The gp-api release target must contain the municipal-code TOC writer and be an ancestor of this workflow commit."
+            exit 1
+          fi
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -346,19 +357,6 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-develop-fargateCluster
-          SERVICE: gp-api-develop
-          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
-        run: |
-          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
-          if [ ! -f "$script" ]; then
-            echo "::warning::this commit predates deploy backfills; nothing to run"
-            exit 0
-          fi
-          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -517,9 +515,6 @@ jobs:
       - name: apply dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: apply dev/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
       # Placed after the other dev gp-ai members' steps (ENG-11588: "placed
       # after the existing dev gp-ai steps so a failure in the scout's apply
       # can't stop another member's dev deploy") — background: true already
@@ -532,10 +527,9 @@ jobs:
       - wait-all:
 
       # Same reasoning as prod below: dev/shared-infra reads
-      # ddhq-matcher-fargate and serve-analyze-fargate state, so it applies
-      # after them rather than alongside. Dev has no alert-filter root and so
-      # did not break, but it is the same unordered read, and it is only a
-      # question of which environment the next such root lands in first.
+      # serve-analyze-fargate state, so it applies after it rather than
+      # alongside. It is the same unordered read that broke prod, and it is
+      # only a question of which environment the next such root lands in first.
       - name: apply dev/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh dev/shared-infra
 
@@ -551,9 +545,6 @@ jobs:
       - name: reverify dev/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify dev/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
       - name: reverify dev/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout
@@ -658,7 +649,9 @@ jobs:
         dev-candidate-sites,
         dev-gp-ai,
       ]
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.61's --with-deps installs font packages Ubuntu 26.04
+    # does not ship, so a shard that lands on the 26.04 ubuntu-latest image fails.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1013,7 +1006,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.await-checks.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check explicitly selected gp-api release target
+        if: github.event_name == 'workflow_dispatch' && inputs.sha != ''
+        run: |
+          if ! git merge-base --is-ancestor "$GP_API_TOC_WRITER_SHA" HEAD ||
+            ! git merge-base --is-ancestor HEAD "$GITHUB_WORKFLOW_SHA"; then
+            echo "::error::The gp-api release target must contain the municipal-code TOC writer and be an ancestor of this workflow commit."
+            exit 1
+          fi
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -1028,19 +1030,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-master-fargateCluster
-          SERVICE: gp-api-master
-          DEPLOY_BACKFILL_REQUIRE_COMPLETE: 'true'
-        run: |
-          script=packages/gp-api/deploy/scripts/run-deploy-backfills.sh
-          if [ ! -f "$script" ]; then
-            echo "::warning::this commit predates deploy backfills; nothing to run"
-            exit 0
-          fi
-          bash "$script" "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1184,7 +1173,7 @@ jobs:
           set -euo pipefail
           found=0; missing=0; absent=""
           # KEEP IN SYNC with the "Build service matrix" step in gp-ai.yml.
-          for s in serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright; do
+          for s in serve-analyze autopilot-agent autopilot-agent-playwright; do
             if aws ecr describe-images --repository-name gp-ai-projects \
                  --image-ids "imageTag=$s-$SHA" --region "$AWS_REGION" >/dev/null 2>&1; then
               found=$((found+1))
@@ -1194,10 +1183,10 @@ jobs:
           done
           if [ "$missing" -eq 0 ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
-            echo "All 4 gp-ai images present for $SHA; promoting gp-ai."
+            echo "All 3 gp-ai images present for $SHA; promoting gp-ai."
           elif [ "$found" -eq 0 ]; then
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all four on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
+            echo "::warning::No gp-ai images for $SHA. gp-ai.yml builds all three on every main push, so for a recent main commit this is UNEXPECTED and means the build failed or never pushed — investigate. It is only expected for a workflow_dispatch of a SHA predating unconditional builds. Skipping gp-ai promotion."
           else
             echo "::error::Partial gp-ai image set for $SHA ($found present,$absent missing). A build failed; refusing to promote a mixed set."
             exit 1
@@ -1242,10 +1231,9 @@ jobs:
       - name: Build serve-analyze lambda trigger
         run: bash packages/gp-ai/infrastructure/modules/serve-analyze-fargate/lambda-trigger/build.sh
 
-      # The only roots that consume this zip: prod's serve-analyze and
-      # ddhq-matcher instantiate the forwarder, dev does not (its secrets are
-      # prod-only). Terraform hashes the zip, so it must exist before the prod
-      # plan runs.
+      # The only root that consumes this zip is prod's serve-analyze; dev does
+      # not instantiate the forwarder (its secrets are prod-only). Terraform
+      # hashes the zip, so it must exist before the prod plan runs.
       - name: Build and test swarm alert forwarder lambda
         run: bash packages/gp-ai/infrastructure/modules/swarm-alert-forwarder/lambda/build.sh
 
@@ -1261,23 +1249,19 @@ jobs:
       - name: apply prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: apply prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/alert-filter
       - name: apply prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/case-scout
 
       - wait-all:
 
-      # shared-infra applies alone, after everything above, because it is the
-      # only root that consumes other roots' outputs: it reads the lambda ARN
-      # and name out of alert-filter and ddhq-matcher-fargate state
-      # to build a target group and permission for each. Nothing reads
-      # shared-infra in turn, so it is free to go last.
+      # shared-infra applies alone, after everything above, because it used to
+      # be the only root that consumed another root's outputs: it read the lambda
+      # ARN and name out of the ddhq-matcher and alert-filter states to build a
+      # target group and permission for each. Both of those roots are retired, so
+      # prod/shared-infra now reads no remote state at all and this ordering no
+      # longer buys it anything. It stays because the ordering rule is what
+      # matters, not the current absence of a reader.
       #
       # It used to apply inside the batch above, which worked only because those
       # states already existed — an unordered read returns whatever the previous
@@ -1285,8 +1269,9 @@ jobs:
       # rarely changes. Adding a root broke that: `terraform_remote_state` on a
       # key with no object is a hard plan failure, not an empty result, so
       # `prod/shared-infra: plan failed` took down every release for a day and
-      # blocked all prod gp-ai infrastructure, not just the new root. Ordering it
-      # after its inputs means the next root to be added cannot do that again.
+      # blocked all prod gp-ai infrastructure, not just the new root. Ordering a
+      # reader after its inputs means the next root to be added cannot do that
+      # again.
       - name: apply prod/shared-infra
         run: bash packages/gp-ai/infrastructure/scripts/ci-apply-root.sh prod/shared-infra
 
@@ -1302,12 +1287,6 @@ jobs:
       - name: reverify prod/serve-analyze-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/serve-analyze-fargate serve-analyze-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/ddhq-matcher-fargate
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/ddhq-matcher-fargate ddhq-matcher-${{ needs.await-checks.outputs.sha }}
-      - name: reverify prod/alert-filter
-        background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/alert-filter
       - name: reverify prod/case-scout
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh prod/case-scout

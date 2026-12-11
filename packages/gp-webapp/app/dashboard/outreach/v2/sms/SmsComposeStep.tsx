@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
+  type CandidateOutreachReview,
   MERGE_TAGS,
   type MergeTagChannel,
   mergeTagToken,
@@ -47,6 +48,7 @@ import {
   useDictation,
 } from 'app/dashboard/shared/dictation/useDictation'
 import { Intro } from '../social/Intro'
+import { SmsComposeReviewNotice } from './SmsComposeReviewNotice'
 import { SmsFormatBar } from './SmsFormatBar'
 import {
   compressImageToSmsCap,
@@ -158,6 +160,8 @@ interface SmsComposeStepProps {
   // Presses of Continue while something was missing. Nothing shows as missing
   // before the first, and each one moves to the first field still missing.
   continueAttempts: number
+  // What the compose-time review found in this exact text, if anything.
+  review?: CandidateOutreachReview
   // Serve's civic panel invite that GoodParty sends in the official's name:
   // its own title, no tone, image or panel ask, the JOIN line and opt-out
   // locked under the editable body. What approving means sits in the shell
@@ -326,6 +330,7 @@ export const SmsComposeStep = ({
   imageError,
   onImageError,
   continueAttempts,
+  review,
   onDictated,
   managedInvite,
   formatting,
@@ -782,6 +787,7 @@ export const SmsComposeStep = ({
             lines) under {SMS_COMPOSED_MAX_LENGTH} characters.
           </p>
         )}
+        {review && <SmsComposeReviewNotice review={review} />}
       </div>
     </div>
   )

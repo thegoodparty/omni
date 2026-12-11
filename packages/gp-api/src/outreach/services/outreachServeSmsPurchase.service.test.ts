@@ -46,7 +46,10 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
   let analytics: { track: ReturnType<typeof vi.fn> }
   let jobs: { sendMany: ReturnType<typeof vi.fn> }
   let priorityStatus: { recordOutreachSent: ReturnType<typeof vi.fn> }
-  let drafts: { deleteServeSourceDraft: ReturnType<typeof vi.fn> }
+  let drafts: {
+    deleteServeSourceDraft: ReturnType<typeof vi.fn>
+    takeCardKey: ReturnType<typeof vi.fn>
+  }
 
   beforeEach(async () => {
     prisma = {
@@ -60,7 +63,10 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     analytics = { track: vi.fn() }
     jobs = { sendMany: vi.fn().mockResolvedValue(['job-1']) }
     priorityStatus = { recordOutreachSent: vi.fn() }
-    drafts = { deleteServeSourceDraft: vi.fn() }
+    drafts = {
+      deleteServeSourceDraft: vi.fn(),
+      takeCardKey: vi.fn(),
+    }
 
     const module = await Test.createTestingModule({
       providers: [
@@ -425,12 +431,15 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     })
 
     it('deletes the saved poll it was finished from', async () => {
-      prisma.outreach.findFirst.mockResolvedValue({
-        ...pollRow,
-        sourceDraftOutreachId: 55,
-      })
+      prisma.outreach.findFirst
+        .mockResolvedValueOnce({ ...pollRow, sourceDraftOutreachId: 55 })
+        .mockResolvedValueOnce(null)
       prisma.outreach.updateMany.mockResolvedValue({ count: 1 })
       prisma.outreach.findUnique.mockResolvedValue(pollRecord)
+      const tx = { ...prisma, $executeRaw: vi.fn() }
+      Object.assign(prisma, {
+        $transaction: (run: (client: typeof tx) => Promise<object>) => run(tx),
+      })
 
       await service.executePostPurchase(SESSION_ID, stripeMetadata)
 

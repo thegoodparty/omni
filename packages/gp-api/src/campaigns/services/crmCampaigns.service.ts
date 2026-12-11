@@ -34,6 +34,7 @@ import {
 } from '@goodparty_org/contracts'
 import { PinoLogger } from 'nestjs-pino'
 import { chunk, uniq } from 'es-toolkit'
+import { JobsService } from '@/jobs/jobs.service'
 
 const HUBSPOT_COMPANY_PROPERTIES = Object.values(HubSpot.IncomingProperty)
 
@@ -63,6 +64,7 @@ export class CrmCampaignsService {
     private readonly crmUsers: WrapperType<CrmUsersService>,
     private readonly organizations: OrganizationsService,
     private readonly voterFile: VoterFileDownloadAccessService,
+    private readonly jobs: JobsService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(this.constructor.name)
@@ -212,6 +214,9 @@ export class CrmCampaignsService {
         properties: companyObj,
       })
     } catch (error) {
+      // Not rethrown on purpose: a create whose response was lost may already
+      // have made the company, and a retry would make a second one. The next
+      // sync for this campaign tries again.
       this.logger.error({ error }, 'error creating company')
       return
     }
@@ -259,6 +264,11 @@ export class CrmCampaignsService {
           }))
       } else {
         this.logger.error({ e, hubspotId }, 'error updating crm')
+        // Rethrow so the crmCampaignSync job spends an attempt on it and, when
+        // the attempts run out, dead-letters and pages. Logged and forgotten
+        // was how a stalled write went unnoticed (ENG-11842). A PATCH that
+        // sends every property is safe to repeat.
+        throw e
       }
       return
     }
@@ -538,6 +548,24 @@ export class CrmCampaignsService {
         error,
       })
     }
+  }
+
+  // Queues the sync for a caller that must not wait on HubSpot. The save path
+  // used to await trackCampaign, so one stalled outbound call held the
+  // candidate's response past the gateway's 120s idle timeout and the browser
+  // got no status (ENG-11842). The crmCampaignSync job runs the same
+  // trackCampaign behind the queue's retries.
+  //
+  // One group per campaign, so that campaign's syncs run one at a time in
+  // order. trackCampaign creates the company when the campaign has no
+  // hubspotId yet and writes the id back at the end, so two syncs running
+  // side by side would both read an empty id and both create a company.
+  async scheduleCampaignTrack(campaignId: number) {
+    await this.jobs.send(
+      'crmCampaignSync',
+      { campaignId },
+      { group: `crm-campaign:${campaignId}` },
+    )
   }
 
   async trackCampaign(campaignId: number) {

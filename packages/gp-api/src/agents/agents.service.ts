@@ -12,7 +12,7 @@ import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
-import { type AgentModel, AgentModels } from './agentModels'
+import { type AgentModel, resolveAgentModel } from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { withAgentRunSpan } from './agentRunSpans'
 import { AGENTS } from './agents.registry'
@@ -43,12 +43,35 @@ const definitionOf = (name: string): AgentDefinition => {
   return definition
 }
 
+// Postgres jsonb refuses U+0000 and Prisma refuses a lone UTF-16 surrogate,
+// and fetched pages, search snippets and PDF text can carry both. A retry
+// fetches the same text, so one would fail every attempt of the run.
+const storableString = (value: string) =>
+  value.replaceAll('\u0000', '\uFFFD').toWellFormed()
+
 // Agent inputs and message parts are JSON by construction: the input schema
 // parsed them, or the model produced them.
 const toJson = (value: unknown): Prisma.InputJsonValue => {
-  const json = z.json().parse(JSON.parse(JSON.stringify(value)))
+  const text = JSON.stringify(
+    value,
+    (_key, item: Prisma.JsonValue | undefined) =>
+      typeof item === 'string' ? storableString(item) : item,
+  )
+  const json = z.json().parse(JSON.parse(text))
   if (json === null) throw new Error('agent run state cannot be null')
   return json
+}
+
+// How much a step weighed, for the write-failure log line: a size the column
+// refused and a character it refused read the same from the outside. A payload
+// JSON.stringify cannot read reports no size rather than replacing the error
+// that sent us here.
+const rowsByteSize = (rows: unknown): number | undefined => {
+  try {
+    return Buffer.byteLength(JSON.stringify(rows))
+  } catch {
+    return undefined
+  }
 }
 
 // gp-api's own agents (src/agents/AGENTS.md). A background run is an AgentRun
@@ -57,10 +80,7 @@ const toJson = (value: unknown): Prisma.InputJsonValue => {
 // the rows and calls the loop again.
 @Injectable()
 export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
-  constructor(
-    private readonly jobs: JobsService,
-    private readonly models: AgentModels,
-  ) {
+  constructor(private readonly jobs: JobsService) {
     super()
   }
 
@@ -135,48 +155,48 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         ...validation,
         phase: run.artifact === null ? 'before' : 'after',
       })
-      const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
       // it where the product reads it and never calls the model again.
-      const output =
-        run.artifact !== null
-          ? run.artifact
-          : await withAgentRunSpan(
+      let output: Parameters<typeof definition.onArtifact>[0] = run.artifact
+      if (output === null) {
+        const agentModel = resolveAgentModel(definition.model)
+        output = await withAgentRunSpan(
+          {
+            runId: run.id,
+            agent: run.agentName,
+            shapeHash,
+            model: agentModel.modelId,
+            provider: agentModel.provider,
+          },
+          async () => {
+            const loopOutput = await this.runLoop(
+              run,
+              definition,
+              agentModel,
+              context,
               {
-                runId: run.id,
-                agent: run.agentName,
-                shapeHash,
-                model: agentModel.modelId,
-                provider: agentModel.provider,
-              },
-              async () => {
-                const loopOutput = await this.runLoop(
-                  run,
-                  definition,
-                  agentModel,
-                  context,
-                  {
-                    stopRequested: () =>
-                      job.signal.aborted &&
-                      job.signal.reason instanceof JobShutdownError,
-                    abortSignal: timedOut.signal,
-                  },
-                )
-                await definition.validateRun?.(input, {
-                  ...validation,
-                  phase: 'after',
-                })
-                timedOut.signal.throwIfAborted()
-                // Inside the span and before onArtifact, so a task that dies
-                // in between finds it here and does not redo the loop.
-                await this.model.update({
-                  where: { id: run.id },
-                  data: { artifact: toJson(loopOutput) },
-                })
-                return loopOutput
+                stopRequested: () =>
+                  job.signal.aborted &&
+                  job.signal.reason instanceof JobShutdownError,
+                abortSignal: timedOut.signal,
               },
             )
+            await definition.validateRun?.(input, {
+              ...validation,
+              phase: 'after',
+            })
+            timedOut.signal.throwIfAborted()
+            // Inside the span and before onArtifact, so a task that dies
+            // in between finds it here and does not redo the loop.
+            await this.model.update({
+              where: { id: run.id },
+              data: { artifact: toJson(loopOutput) },
+            })
+            return loopOutput
+          },
+        )
+      }
       timedOut.signal.throwIfAborted()
       await definition.onArtifact(output, { runId: run.id, input }, context)
       const completion = definition.completion?.(output, input)
@@ -324,7 +344,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         status,
         finishedAt: new Date(),
         ...(error !== undefined && {
-          error: error.slice(0, MAX_ERROR_LENGTH),
+          error: storableString(error.slice(0, MAX_ERROR_LENGTH)),
         }),
       },
     })
@@ -381,6 +401,19 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       maxNudges: MAX_NUDGES_PER_ATTEMPT,
       stopRequested: control.stopRequested,
       abortSignal: control.abortSignal,
+      // The only record of why a private-tools model call failed: the loop
+      // stores a generic message, and the provider's own error would carry the
+      // prompt. ENG-11846.
+      onModelCallError: (failure) =>
+        this.logger.error(
+          {
+            ...failure,
+            runId: run.id,
+            agent: run.agentName,
+            model: agentModel.modelId,
+          },
+          'agent model call failed',
+        ),
       saveRows: async (newRows) => {
         // Read from the table, not counted in memory: rows a killed attempt
         // wrote are here, and a resume starts after them.
@@ -410,6 +443,23 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
             err instanceof Prisma.PrismaClientKnownRequestError
               ? err.code
               : undefined
+          // Metadata only. These rows can hold private people and voter data,
+          // and Prisma's own message can echo a value it refused to validate,
+          // so neither the error nor its message is logged: the safe wrapper
+          // below stays the whole disclosure. Without these fields a dead
+          // letter names no cause at all (ENG-11839).
+          this.logger.error(
+            {
+              runId: run.id,
+              agent: run.agentName,
+              stepIndex: start,
+              rows: newRows.length,
+              bytes: rowsByteSize(newRows),
+              errName: err instanceof Error ? err.name : typeof err,
+              errCode: code,
+            },
+            'agent message write failed',
+          )
           const message = 'Failed to persist background agent messages'
           throw Object.assign(
             new Error(code ? `${message} (${code})` : message),

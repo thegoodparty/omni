@@ -33,6 +33,7 @@ const transferFiling = async (
 }
 
 export const complianceSetupAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: ComplianceSetupInputSchema,
   output: ComplianceSetupOutputSchema,
   model: COMPLIANCE_SETUP_MODEL,

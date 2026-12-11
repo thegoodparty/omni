@@ -168,7 +168,7 @@ describe('Nightly10DlcReportService', () => {
     updateMany: ReturnType<typeof vi.fn>
   }
   let mockDomain: { findMany: ReturnType<typeof vi.fn> }
-  let mockExperimentRun: { findMany: ReturnType<typeof vi.fn> }
+  let queryArchive: ReturnType<typeof vi.fn>
   let mockAgentRun: { findMany: ReturnType<typeof vi.fn> }
   let mockPeerlyIdentity: {
     retrieveCampaignVerifyStatus: ReturnType<typeof vi.fn>
@@ -194,8 +194,8 @@ describe('Nightly10DlcReportService', () => {
     // Healthy delegation by default so tests exercising other sections
     // never trip the registry-hold sweep.
     mockResolveNs.mockResolvedValue(['ns1.vercel-dns.com'])
-    mockExperimentRun = { findMany: vi.fn().mockResolvedValue([]) }
-    // agenticRunId may point at either engine's run table.
+    queryArchive = vi.fn().mockResolvedValue([])
+    // agenticRunId may point at native runs or archived history.
     mockAgentRun = { findMany: vi.fn().mockResolvedValue([]) }
     // Defaults to "no CV request yet" so tests that don't care about the
     // poll (most of the pre-existing suite) never see an unexpected update.
@@ -212,7 +212,7 @@ describe('Nightly10DlcReportService', () => {
           useValue: {
             tcrCompliance: mockModel,
             domain: mockDomain,
-            experimentRun: mockExperimentRun,
+            $queryRaw: queryArchive,
             agentRun: mockAgentRun,
           },
         },
@@ -341,9 +341,7 @@ describe('Nightly10DlcReportService', () => {
           },
         },
       ])
-      mockExperimentRun.findMany.mockResolvedValue([
-        { runId: 'run-abc', status: 'FAILED' },
-      ])
+      queryArchive.mockResolvedValue([{ runId: 'run-abc', status: 'FAILED' }])
 
       const result = await service.handleNightlyReport({
         reportDate: '2026-07-10',
@@ -1931,9 +1929,7 @@ describe('Nightly10DlcReportService', () => {
         .mockResolvedValueOnce([snapshotDomain('stuck-domain.site', 1000)])
         .mockResolvedValueOnce([snapshotDomain('held-domain.site', 1100)])
       mockResolveNs.mockRejectedValueOnce(dnsError('ENOTFOUND'))
-      mockExperimentRun.findMany.mockResolvedValueOnce([
-        { runId: 'run-1', status: 'FAILED' },
-      ])
+      queryArchive.mockResolvedValueOnce([{ runId: 'run-1', status: 'FAILED' }])
 
       const snapshot = await service.getAdminStatusSnapshot()
 

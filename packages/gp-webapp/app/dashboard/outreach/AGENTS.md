@@ -133,9 +133,10 @@ never a broken step). A chat card's proposal mounts the flows itself
 (`shared/agent-chat/cards/proposalFlows.tsx`): the Serve surfaces for Chief
 of Staff, and Win's own flows for a Campaign Manager card: `SmsFlow` behind
 the same text gate the SMS tile runs, `PhoneBankingFlow` and `SocialFlow`
-on their default surfaces. That Win text create carries the card's
-`proposalKey` on `POST /v1/outreach` (never beside `draftOutreachId`), so
-the card reads as sent once the text is paid for; the Win phone banking
+on their default surfaces. A card's text, Win or Serve, saves a draft under
+the card's `proposalKey`, and the send names that draft
+(`sourceDraftOutreachId`) while gp-api moves the key over once paid, so
+the card reads as sent only then (`shared/agent-chat/AGENTS.md`, "Cards"); the Win phone banking
 and social creates take the key alone, never a Serve link's priority. It adds two seeds: phone
 banking's `initialName`, and `proposedAudience` on phone banking and SMS, an
 audience the agent counted but did not save. For text and phone banking, on
@@ -281,6 +282,16 @@ exact line to restore (`standardsFailureCopy` in `SmsComposeStep.tsx`), with an
 "Add it back" button for the opt-out, greeting, name and disclaimer that puts
 the line back where the flow writes it (`addOptOutBack` and siblings in
 `smsCompose.util.ts`).
+
+Behind `win-sms-auto-approve` (`useWinSmsAutoApproveFlag`, Win only), Continue
+on the compose step and in `EditSmsMessageSheet` first calls
+`POST /v1/outreach/sms/review` through `useSmsComposeReview`
+(`v2/sms/useSmsComposeReview.ts`); flag off makes no call. A fail keeps the
+step and `SmsComposeReviewNotice` shows each finding's
+`SMS_REVIEW_RULE_COPY.candidate` line plus the model note. An unsure shows the
+notice once and the next Continue on the same text goes on. A thrown error
+(network, 5xx, the 10s client timeout) goes on silently. The result is keyed
+to the exact script, so an edit clears it and the next Continue reviews again.
 
 On a Win new text (not Serve, the managed invite or the edit sheet) the
 compose card's bottom bar adds Bold, Italic and Add emoji on the left

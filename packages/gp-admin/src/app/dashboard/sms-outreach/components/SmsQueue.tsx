@@ -17,11 +17,14 @@ import {
 } from '@radix-ui/themes'
 import { HiOutlineInformationCircle } from 'react-icons/hi'
 import type {
+  AdminSmsQueueReview,
   SmsApprovalQueueItem,
   SmsApprovalStatus,
 } from '@goodparty_org/contracts'
 import { formatDateTime, formatLocalSendTime } from '@/lib/utils/date'
 import {
+  REVIEW_VERDICT_COLORS,
+  REVIEW_VERDICT_LABELS,
   STATUS_COLORS,
   STATUS_LABELS,
   TAB_STATUSES,
@@ -59,6 +62,9 @@ const tabLabel = (tab: QueueTab, count: number) =>
 const isBooked = (status: SmsApprovalStatus) =>
   status === 'canvass_requested' || status === 'peerly_approved'
 
+const isFlagged = (review: AdminSmsQueueReview) =>
+  review !== null && review.verdict !== 'pass'
+
 const compareItems = (
   a: SmsApprovalQueueItem,
   b: SmsApprovalQueueItem,
@@ -87,6 +93,7 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
   const [search, setSearch] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('sendDate')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [flaggedOnly, setFlaggedOnly] = useState(false)
 
   const viewer = viewerName?.trim() ? normalizeName(viewerName) : null
   const mineOnly = viewer !== null && searchParams.get(MINE_PARAM) === '1'
@@ -127,6 +134,7 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
     const filtered = scoped.filter(
       (item) =>
         TAB_STATUSES[tab].includes(item.approvalStatus) &&
+        (!flaggedOnly || isFlagged(item.review)) &&
         (query.length === 0 ||
           [item.candidateName, item.name, item.campaignSlug].some((field) =>
             (field ?? '').toLowerCase().includes(query)
@@ -134,7 +142,7 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
     )
     const sorted = [...filtered].sort((a, b) => compareItems(a, b, sortKey))
     return sortDir === 'asc' ? sorted : sorted.reverse()
-  }, [scoped, tab, search, sortKey, sortDir])
+  }, [scoped, tab, search, sortKey, sortDir, flaggedOnly])
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -181,6 +189,13 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
               My approvals
             </Button>
           )}
+          <Button
+            variant={flaggedOnly ? 'solid' : 'outline'}
+            aria-pressed={flaggedOnly}
+            onClick={() => setFlaggedOnly(!flaggedOnly)}
+          >
+            Flagged
+          </Button>
           <TextField.Root
             placeholder="Search candidate, campaign, or slug…"
             value={search}
@@ -269,6 +284,7 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
               </Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Audience</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Standards</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Review</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Readiness</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
             </Table.Row>
@@ -331,6 +347,20 @@ export function SmsQueue({ items, viewerName }: SmsQueueProps) {
                       {item.standards.failures.length} issue
                       {item.standards.failures.length === 1 ? '' : 's'}
                     </Badge>
+                  )}
+                </Table.Cell>
+                <Table.Cell>
+                  {item.review && (
+                    <Flex gap="1" align="center">
+                      <Badge color={REVIEW_VERDICT_COLORS[item.review.verdict]}>
+                        {REVIEW_VERDICT_LABELS[item.review.verdict]}
+                      </Badge>
+                      {item.review.shadow && (
+                        <Badge color="gray" variant="soft">
+                          shadow
+                        </Badge>
+                      )}
+                    </Flex>
                   )}
                 </Table.Cell>
                 <Table.Cell>

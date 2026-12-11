@@ -1,6 +1,6 @@
 import { GLOBAL_ALERTS } from '../alerts'
 import { RecordingRule } from './alerts.types'
-import { routeErrorAlerts } from './route-alerts'
+import { routeErrorAlerts, routeShedAlerts } from './route-alerts'
 import { DOOR_KNOCKING_SPEND_RECORDING_RULE } from './door-knocking-spend'
 import { FRONTEND_ERROR_ALERTS } from './frontend-error-alerts'
 
@@ -142,5 +142,6 @@ export const recordingRuleExpression = (
 export const provisionedAlertSlugs = (): string[] => [
   ...GLOBAL_ALERTS.map((alert) => alert.slug),
   ...routeErrorAlerts().map((alert) => alert.slug),
+  ...routeShedAlerts().map((alert) => alert.slug),
   ...FRONTEND_ERROR_ALERTS.map((alert) => alert.slug),
 ]

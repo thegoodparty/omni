@@ -17,6 +17,7 @@ import {
   cn,
   Progress,
   Spinner,
+  IconButton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -271,11 +272,16 @@ const ThemeSignal = ({ voices }: { voices: ThemeVoices }) => {
     <div className="mt-1 flex items-center gap-1">
       <Badge className={SIGNAL_TONE[voices]}>{label}</Badge>
       <Tooltip openOnClick>
-        <TooltipTrigger
-          aria-label={RESULTS_COPY.signalInfo(label)}
-          className="relative z-10 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary-focus"
-        >
-          <InfoIcon className="size-4" aria-hidden />
+        <TooltipTrigger asChild>
+          <IconButton
+            type="button"
+            variant="ghostMuted"
+            size="xSmall"
+            className="relative z-10"
+            aria-label={RESULTS_COPY.signalInfo(label)}
+          >
+            <InfoIcon aria-hidden />
+          </IconButton>
         </TooltipTrigger>
         <TooltipContent className="max-w-xs">
           {RESULTS_COPY.signalMeaning(place)[voices]}

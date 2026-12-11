@@ -17,14 +17,16 @@ import {
   Outreach,
   OutreachStatus,
   OutreachType,
+  OutreachReviewTrigger,
   Prisma,
   RobocallSettleState,
   User,
 } from '../../generated/prisma'
+import { OutreachSmsReviewJobService } from './outreachSmsReviewJob.service'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import { AreaCodeFromZipService } from 'src/ai/util/areaCodeFromZip.util'
 import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
-import { isBefore, parseISO } from 'date-fns'
+import { addHours, isBefore, parseISO } from 'date-fns'
 import {
   checkSmsStandards,
   findSmsRestrictedWords,
@@ -37,7 +39,12 @@ import { EVENTS } from '@/vendors/segment/segment.types'
 import { EmailService } from 'src/email/email.service'
 import { ASSET_DOMAIN, WEBAPP_ROOT } from 'src/shared/util/appEnvironment.util'
 import { DateFormats, formatDate } from 'src/shared/util/date.util'
-import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+  WIN_SMS_HOLD_BILLING_FLAG,
+} from 'src/shared/util/winSmsHold.util'
+import { smsLeadTimeHours } from '../util/smsLeadTime.util'
 import { FeaturesService } from '@/features/services/features.service'
 import { GooglePlacesService } from 'src/vendors/google/services/google-places.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
@@ -54,9 +61,12 @@ import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { OutreachStepError } from '../types/outreachStepError'
 import {
   createUnderProposalKey,
+  sameLineage,
+  UNBOOKED_STATUSES,
   UNSENT_PROPOSAL_STATUSES,
 } from '../util/createUnderProposalKey.util'
 import { OutreachMaterializationService } from './outreachMaterialization.service'
+import { OutreachPeerlyAgentService } from './outreachPeerlyAgent.service'
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachRobocallCancelService } from './outreachRobocallCancel.service'
 import { OutreachP2pSmsCancelService } from './outreachP2pSmsCancel.service'
@@ -134,6 +144,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly features: FeaturesService,
     private readonly credits: OutreachCreditsService,
     private readonly drafts: OutreachDraftService,
+    private readonly smsReviewJob: OutreachSmsReviewJobService,
+    private readonly peerlyAgents: OutreachPeerlyAgentService,
   ) {
     super()
   }
@@ -278,7 +290,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   // be self-contained — resolved script, identity, name, and geography.
   private async createP2pDraft(
     campaign: Campaign,
-    createOutreachDto: CreateOutreachSchema,
+    createOutreachDto: CreateOutreachSchema & { cardProposalKey?: string },
     imageUrl: string,
     script: string,
   ) {
@@ -372,6 +384,12 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: draft.id, status: OutreachStatus.draft },
       data: {
         status: OutreachStatus.pending_payment,
+        // A draft converted in place stays tied to its card and to the
+        // sends built from it, so the duplicate guards see both.
+        sourceDraftOutreachId: draft.id,
+        ...(draft.proposalKey !== null && {
+          cardProposalKey: draft.proposalKey,
+        }),
         phoneListId: createOutreachDto.phoneListId,
         // The audience the resume was priced and scheduled against; left
         // untouched when the client sends none.
@@ -403,6 +421,31 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: draft.id },
       include: { voterFileFilter: true },
     })
+  }
+
+  // The payload's date is an offset-annotated instant, so it compares to
+  // now directly; the floor is Peerly's review window plus, unless the text is
+  // reviewed and auto-approved, the staff step. Both flags are read for the
+  // campaign owner, as the review job reads them, not for the requester: a
+  // campaign admin can create for a campaign they do not own.
+  async assertP2pLeadTime(ownerId: number, date: string | undefined) {
+    if (!date) return
+    const [reviewed, autoApprove] = await Promise.all([
+      this.features.isFeatureEnabled({
+        user: ownerId,
+        feature: WIN_SMS_AUTO_REVIEW_FLAG,
+      }),
+      this.features.isFeatureEnabled({
+        user: ownerId,
+        feature: WIN_SMS_AUTO_APPROVE_FLAG,
+      }),
+    ])
+    const hours = smsLeadTimeHours(reviewed && autoApprove)
+    if (isBefore(parseISO(date), addHours(new Date(), hours))) {
+      throw new BadRequestException(
+        `A text needs at least ${hours} hours' notice to be scheduled`,
+      )
+    }
   }
 
   /**
@@ -446,6 +489,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     }
 
     const isP2p = createOutreachDto.outreachType === OutreachType.p2p
+
+    if (isP2p) {
+      await this.assertP2pLeadTime(campaign.userId, createOutreachDto.date)
+    }
 
     // A resume carries no image and no Peerly job of its own: the draft row
     // already holds the image, and the job is created at finalize like any
@@ -491,8 +538,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       }
 
       // Only a draft of this campaign's own is linked: any other id would
-      // let this send delete a row it was never built from.
-      const sourceDraft =
+      // let this send delete a row it was never built from. A draft
+      // converted in place still names its card.
+      const named =
         createOutreachDto.sourceDraftOutreachId === undefined
           ? null
           : await this.model.findFirst({
@@ -500,14 +548,76 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
                 id: createOutreachDto.sourceDraftOutreachId,
                 campaignId: campaign.id,
                 outreachType: OutreachType.p2p,
-                status: OutreachStatus.draft,
+              },
+              select: {
+                id: true,
+                status: true,
+                proposalKey: true,
+                cardProposalKey: true,
+              },
+            })
+      const sourceDraft = named?.status === OutreachStatus.draft ? named : null
+      // A second tab can still name a draft another send has replaced or
+      // been booked from (and deleted). It keeps that draft's link and card,
+      // which the sends built from it hold, so the duplicate guards see it.
+      const siblings =
+        createOutreachDto.sourceDraftOutreachId === undefined || sourceDraft
+          ? []
+          : await this.model.findMany({
+              where: {
+                campaignId: campaign.id,
+                sourceDraftOutreachId: createOutreachDto.sourceDraftOutreachId,
+              },
+              select: { cardProposalKey: true },
+            })
+      // A draft gone with nothing naming it was deleted, or paid and its
+      // card moved on; a send from it could not be tied to its card.
+      if (
+        createOutreachDto.sourceDraftOutreachId !== undefined &&
+        !named &&
+        siblings.length === 0
+      ) {
+        throw new ConflictException('This draft is gone. Start the text again.')
+      }
+      const lineage = {
+        sourceDraftOutreachId:
+          sourceDraft?.id ??
+          (siblings.length > 0
+            ? (createOutreachDto.sourceDraftOutreachId ?? null)
+            : null),
+        cardProposalKey:
+          named?.cardProposalKey ??
+          named?.proposalKey ??
+          siblings.find(({ cardProposalKey }) => cardProposalKey !== null)
+            ?.cardProposalKey ??
+          null,
+      }
+      const sent =
+        sameLineage(lineage).length === 0
+          ? null
+          : await this.model.findFirst({
+              where: {
+                campaignId: campaign.id,
+                status: { notIn: UNBOOKED_STATUSES },
+                OR: sameLineage(lineage),
               },
               select: { id: true },
             })
+      if (sent) {
+        throw new ConflictException(
+          'A send built from this card or draft already went out',
+        )
+      }
 
       return await this.createP2pDraft(
         campaign,
-        { ...createOutreachDto, sourceDraftOutreachId: sourceDraft?.id },
+        {
+          ...createOutreachDto,
+          sourceDraftOutreachId: lineage.sourceDraftOutreachId ?? undefined,
+          ...(lineage.cardProposalKey !== null && {
+            cardProposalKey: lineage.cardProposalKey,
+          }),
+        },
         imageUrl,
         createOutreachDto.script,
       )
@@ -568,6 +678,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       select: {
         phoneListId: true,
         outreachType: true,
+        sourceDraftOutreachId: true,
+        cardProposalKey: true,
+        proposalKey: true,
         p2pSms: { select: { peerlyPhoneListId: true } },
       },
     })
@@ -583,15 +696,29 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       return 'deferred'
     }
 
+    const sourceDraftId = draft?.sourceDraftOutreachId ?? null
     const claimed = await this.claimDraftForFinalize(
       outreachId,
       campaignId,
       chargeRef,
+      {
+        sourceDraftOutreachId: sourceDraftId,
+        // A card's draft converted in place holds the key itself.
+        cardProposalKey: draft?.cardProposalKey ?? draft?.proposalKey ?? null,
+      },
     )
     // A redelivery of a draft the duplicate guard already refused: nothing is
     // left to record or redeem, the same outcome the first delivery returned.
     if (claimed === 'canceled') return 'duplicate_refused'
-    if (!claimed) return 'deferred'
+    if (!claimed) {
+      // The send is booked. A failure after booking left the card's hand-off
+      // undone, and only a redelivery reaches here to finish it.
+      await this.drafts.takeCardKey(outreachId)
+      if (sourceDraftId !== null) {
+        await this.drafts.deleteSourceDraft(campaignId, sourceDraftId)
+      }
+      return 'deferred'
+    }
 
     let outreach
     let duplicateOfId
@@ -603,7 +730,8 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
           campaign: { include: { user: true } },
         },
       })
-      duplicateOfId = await this.findLiveDuplicateId(outreach)
+      duplicateOfId =
+        claimed.bookedSiblingId ?? (await this.findLiveDuplicateId(outreach))
     } catch (err) {
       // Hand the claim back: the stranded-draft sweep skips `pending`, and a
       // redelivery would only wait out the poll and throw.
@@ -679,12 +807,19 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: outreachId },
       data: { projectId: jobId },
     })
+    await this.smsReviewJob.enqueue(outreachId, OutreachReviewTrigger.finalize)
 
-    if (outreach.sourceDraftOutreachId !== null) {
-      await this.drafts.deleteSourceDraft(
-        campaign.id,
-        outreach.sourceDraftOutreachId,
-      )
+    // A Campaign Manager card's key moves to the booked send, so the card
+    // reads as sent. Last, so a failure here skips none of the launch steps
+    // above it; a redelivery finishes it.
+    const handOffCard = async () => {
+      await this.drafts.takeCardKey(outreachId)
+      if (outreach.sourceDraftOutreachId !== null) {
+        await this.drafts.deleteSourceDraft(
+          campaign.id,
+          outreach.sourceDraftOutreachId,
+        )
+      }
     }
 
     await this.tryTrackCampaignScheduled(
@@ -703,6 +838,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         { outreachId, campaignId: campaign.id },
         'Campaign has no user — skipping finalize notifications',
       )
+      await handOffCard()
       return 'finalized'
     }
 
@@ -713,6 +849,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       billableTextCount: outreach.billableTextCount ?? undefined,
     })
 
+    await handOffCard()
     return 'finalized'
   }
 
@@ -879,20 +1016,59 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   private async claimDraftForFinalize(
     outreachId: number,
     campaignId: number,
-    chargeRef?: string,
-  ): Promise<boolean | 'canceled'> {
+    chargeRef: string | undefined,
+    lineage: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
+  ): Promise<{ bookedSiblingId: number | null } | false | 'canceled'> {
+    const where = {
+      id: outreachId,
+      campaignId,
+      status: OutreachStatus.pending_payment,
+    }
+    const data = { status: OutreachStatus.pending }
+    // Two sends built from one card or saved draft can both be paid (a
+    // second tab, a card reopened on its draft). Their claims are
+    // serialized per card, else per draft, and a send claimed after a
+    // sibling is refused as a duplicate.
+    const lineageWhere = sameLineage(lineage)
+    // Both locks, in a fixed order: a send from before cardProposalKey
+    // existed locks only its draft, and must still serialize against a
+    // newer send of the same draft that also carries the card.
+    const lockKeys = [
+      ...(lineage.sourceDraftOutreachId !== null
+        ? [`source_draft:${lineage.sourceDraftOutreachId}`]
+        : []),
+      ...(lineage.cardProposalKey !== null
+        ? [`card:${lineage.cardProposalKey}`]
+        : []),
+    ]
+    const claim = () =>
+      lineageWhere.length === 0
+        ? this.model
+            .updateMany({ where, data })
+            .then(({ count }) => ({ count, bookedSiblingId: null }))
+        : this.client.$transaction(async (tx) => {
+            for (const lockKey of lockKeys) {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+            }
+            const sibling = await tx.outreach.findFirst({
+              where: {
+                campaignId,
+                OR: lineageWhere,
+                id: { not: outreachId },
+                status: { notIn: UNBOOKED_STATUSES },
+              },
+              select: { id: true },
+            })
+            const { count } = await tx.outreach.updateMany({ where, data })
+            return { count, bookedSiblingId: sibling?.id ?? null }
+          })
     // One takeover only. A second lost claim means something else is racing
     // us, and a redelivery is a better place to resolve that than a loop.
     for (let takeovers = 0; ; takeovers++) {
-      const claimed = await this.model.updateMany({
-        where: {
-          id: outreachId,
-          campaignId,
-          status: OutreachStatus.pending_payment,
-        },
-        data: { status: OutreachStatus.pending },
-      })
-      if (claimed.count > 0) return true
+      const claimed = await claim()
+      if (claimed.count > 0) {
+        return { bookedSiblingId: claimed.bookedSiblingId }
+      }
 
       const observed = await this.awaitConcurrentFinalize(
         outreachId,
@@ -982,6 +1158,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       )
     }
 
+    const agentIds = await this.peerlyAgents.agentIdsForCampaign(
+      outreach.campaignId!,
+    )
+
     try {
       return await this.peerlyP2pJobService.createPeerlyP2pJob({
         // p2p drafts are always campaign-scoped — only social outreach can
@@ -1005,6 +1185,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         // anyway) beats a wrong-day send for that transient set.
         scheduledDate: outreach.scheduledLocalDate ?? undefined,
         scheduledStartTime: outreach.scheduledLocalTime ?? undefined,
+        agentIds,
       })
     } catch (err) {
       // Peerly content rejections (400) are the user's to fix — propagate
@@ -1110,7 +1291,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     campaign: Campaign,
     // scheduledLocalDate is server-derived at draft creation, never client
     // input — hence the widening rather than a schema field.
-    createOutreachDto: CreateOutreachSchema & { scheduledLocalDate?: string },
+    createOutreachDto: CreateOutreachSchema & {
+      scheduledLocalDate?: string
+      cardProposalKey?: string
+    },
     imageUrl?: string,
     identityId?: string,
   ) {
@@ -1125,6 +1309,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       organizationSlug: campaign.organizationSlug,
       ...(imageUrl ? { imageUrl } : {}),
       ...(identityId ? { identityId } : {}),
+      ...(outreachData.proposalKey !== undefined && {
+        cardProposalKey: outreachData.proposalKey,
+      }),
     }
     const include = { voterFileFilter: true }
     return outreachData.proposalKey === undefined
@@ -1136,7 +1323,16 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             organizationSlug: campaign.organizationSlug,
             outreachType: outreachData.outreachType,
           },
-          (tx) => tx.outreach.create({ data, include }),
+          (tx, supersededDraftId) =>
+            tx.outreach.create({
+              data: {
+                ...data,
+                ...(supersededDraftId !== null && {
+                  sourceDraftOutreachId: supersededDraftId,
+                }),
+              },
+              include,
+            }),
           (id) => this.model.findUniqueOrThrow({ where: { id }, include }),
         )
   }
@@ -1819,6 +2015,19 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         proposalKey,
         organizationSlug,
         status: { notIn: UNSENT_PROPOSAL_STATUSES },
+      },
+      include: { voterFileFilter: true },
+    })
+  }
+
+  // A card's saved text: the draft holds the key until the send built from
+  // it is paid for.
+  async findDraftByProposalKey(proposalKey: string, organizationSlug: string) {
+    return this.model.findFirst({
+      where: {
+        proposalKey,
+        organizationSlug,
+        status: OutreachStatus.draft,
       },
       include: { voterFileFilter: true },
     })

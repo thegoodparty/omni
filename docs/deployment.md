@@ -280,17 +280,6 @@ The stages:
    the source of truth for "what is in prod" and is what the daily release summary
    (`post_release_summary.py`) reads.
 
-For the [PMF runtime cutover](adr/2026-12-06-pmf-runtime-removal-needs-a-compatibility-release.md),
-ship the compatibility release through dev and prod first. The runtime train
-runs a strict gp-api backfill before either rollout. While the compatibility
-SHA is serving, its `:compat` marker is required and the PMF drain and final
-reconciliation run on every attempt, including after a failed rollout or a
-rollback to compatibility. An incoming marker alone does not prove cutover.
-Once the exact verified serving SHA has its own `:strict` marker, subsequent
-releases (including same-SHA retries) run migrations and record the incoming
-SHA's `:strict` marker without checking the shared SQS inbox or running legacy
-backfills. Unsuffixed, permissive and unrelated markers do not qualify.
-
 A backend deploy job's exit code is not on its own a statement about what the
 service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
 under a 10-minute timeout, and it writes the service's new spec *before* it
@@ -321,11 +310,17 @@ The Python AI services deploy by Terraform apply, not by repointing a service at
 an image, so their dev and prod stages look slightly different from the
 TypeScript ones:
 
-- **Applies run in parallel, not in dependency order.** The roots read each
-  other's `terraform_remote_state` and that graph is _cyclic_
-  (`serve-analyze-fargate` and `ddhq-matcher-fargate` are read by `shared-infra`
-  while reading shared state back), so no topological order exists. Ordering
-  would be false comfort.
+- **Most roots apply in parallel.** `shared-infra` applies last so it can read
+  the Lambda outputs the earlier roots just wrote. `autopilot-bot` still
+  applies in parallel with `autopilot-agent-fargate`, whose state it reads.
+- **Terraform deletes and replacements ship through reviewed PRs.** The PR
+  plan flags destructive changes in dev only. The release train makes a fresh
+  plan in each environment after merge and applies it, including deletes and
+  replacements Terraform allows. Check both environments and deploy any changes
+  that remove dependent references before deleting the resource or output they
+  use. For example, [gp-api's deploy](../packages/gp-api/deploy/index.ts) references
+  the `case-scout` and `serve-analyze-data` buckets by name. A Terraform plan will
+  not flag those gp-api references. Terraform resource protections still apply.
 - **A convergence pass follows.** Every root is re-planned after the applies and
   must come back clean. That is what catches a stale cross-root read — an apply
   that consumed a value another apply then changed.
@@ -359,7 +354,8 @@ Details worth knowing:
   re-run the failed check, not force.
 - **Forward-only.** There is no manual rollback. A crash-on-boot image is reverted
   automatically by the ECS deployment circuit breaker; to move forward, land a fix
-  on `main` and let the next train promote it.
+  on `main` and let the next train promote it. Do not rerun a pre-native gp-api
+  release or target its SHA with the manual trigger, even in break glass.
 
 ## CI layout
 
@@ -475,6 +471,11 @@ it controls. It pre-pulls the buildx builder image with retries; buildx falls
 back to that local copy when its own one-shot pull fails. Pulumi and Terraform applies are never retried: they hold state
 locks, and a retry on top of a half-applied run is not idempotent (see
 [Concurrency](#concurrency-never-cancel-in-progress-true)).
+`terraform init` is the exception: it holds no lock, it is retried up to 3 times
+and only for a network failure fetching a provider, so a reset from
+`releases.hashicorp.com` no longer holds prod back while a real config error still
+fails on the first attempt (`packages/gp-ai/infrastructure/README.md` § CI: a
+transient provider download is retried).
 
 ### Analytics guard
 

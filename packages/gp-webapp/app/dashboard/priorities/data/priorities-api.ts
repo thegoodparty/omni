@@ -44,3 +44,10 @@ export const prioritizeCommunityIssue = async (
   if (!res.ok) throw new Error('Could not add that issue to your priorities')
   return res.data
 }
+
+export const dismissCommunityIssue = async (id: string): Promise<void> => {
+  const res = await clientRequest('POST /v1/community-issues/:id/dismiss', {
+    id,
+  })
+  if (!res.ok) throw new Error('Could not dismiss that issue')
+}

@@ -210,7 +210,7 @@ environment and send `{}`:
 POST /v1/campaigns/tcr-compliance/admin/<campaignId>/agent-runs/<runId>/retry
 ```
 
-If there is only retired run history or no native failed run yet, use
+If there is no failed current run to retry, use
 `POST /v1/campaigns/tcr-compliance/admin/<campaignId>/resubmit-agentic` with
 `{}` after clearing the rejection. Neither route queues while the campaign is
 unpaid, the filing still has status `rejected` or `error`, or a native run is active.

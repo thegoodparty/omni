@@ -126,7 +126,10 @@ const buildOrgSyncModule = async (overrides?: {
       { provide: UsersService, useValue: {} },
       {
         provide: CrmCampaignsService,
-        useValue: { trackCampaign: mockTrackCampaign },
+        useValue: {
+          trackCampaign: mockTrackCampaign,
+          scheduleCampaignTrack: mockTrackCampaign,
+        },
       },
       { provide: SegmentService, useValue: {} },
       {

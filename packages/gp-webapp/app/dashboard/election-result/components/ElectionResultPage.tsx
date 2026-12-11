@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { updateCampaign } from 'app/onboarding/shared/ajaxActions'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -39,6 +39,13 @@ import { CongratulationsStep } from './CongratulationsStep'
 import { PrepareToServe } from './PrepareToServe'
 import { ElectionResultHeader } from './ElectionResultHeader'
 import { servePartyFromCampaign } from 'app/serve/onboarding/winParty'
+import {
+  hideWelcomeBackdrop,
+  showWelcomeBackdrop,
+  WELCOME_BACKGROUND,
+} from 'app/serve/onboarding/warmWelcome/welcomeBackdrop'
+import { winGoesToWelcome } from '../winGoesToWelcome'
+import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
 import { MY_ELECTED_OFFICES_QUERY_KEY } from 'app/dashboard/shared/myElectedOfficesQuery'
 
 const RESULT_WON = 'won'
@@ -87,6 +94,12 @@ export default function ElectionResultPage({
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [view, setView] = useState<'ask' | 'won'>('ask')
   const wasEverPro = campaign ? campaignWasEverPro(campaign) : false
+  // The warm welcome opens on its own You won, so a winner it will open for
+  // skips the congratulations here and goes straight to it. The office is
+  // created with the campaign's party, which is what the welcome's own rule
+  // reads. Not the treatment itself, so no exposure is tracked here.
+  const welcomeFlag = useServeWarmWelcomeFlag(false)
+  const goesStraightToWelcome = winGoesToWelcome(campaign, welcomeFlag.enabled)
 
   function handleDismiss() {
     dismissElectionResult()
@@ -168,13 +181,21 @@ export default function ElectionResultPage({
         (org) => org.electedOfficeId === newOffice.id,
       )
       if (newOrg) {
-        setSelectedSlug(newOrg.slug)
+        // In a transition, with the navigation below: this page stays as it
+        // is until onboarding is ready. Switched outright, it remounts on the
+        // office's organization, where there is no campaign, and shows its
+        // loading skeleton until the page changes.
+        startTransition(() => setSelectedSlug(newOrg.slug))
       }
     } catch (e) {
       console.error('Error switching to elected-office org:', e)
     }
 
-    setRequestState({ submitting: false, error: false })
+    // Going straight to the welcome, the answer they pressed keeps showing
+    // its wait until the page changes, so nothing flashes back in between.
+    if (!goesStraightToWelcome) {
+      setRequestState({ submitting: false, error: false })
+    }
     router.replace(SERVE_ONBOARDING_PATH)
   }
 
@@ -186,6 +207,7 @@ export default function ElectionResultPage({
       await startServeHandoff()
     } catch (e) {
       console.error('Error submitting General Result:', e)
+      hideWelcomeBackdrop()
       errorSnackbar('Failed to submit election result.')
       setRequestState({ submitting: false, error: true })
     }
@@ -199,6 +221,14 @@ export default function ElectionResultPage({
       return
     }
     if (selection === RESULT_WON && wasEverPro) {
+      if (goesStraightToWelcome) {
+        // No loading state between the answer and the welcome: its own
+        // background fades in over this page at once, and the welcome opens
+        // on it when the office is ready.
+        showWelcomeBackdrop()
+        await handleStartServing()
+        return
+      }
       setView('won')
       return
     }
@@ -229,10 +259,12 @@ export default function ElectionResultPage({
   const startedWithWinRef = useRef(false)
   useEffect(() => {
     if (!startWithWin || !campaign || startedWithWinRef.current) return
+    // Which way a win goes depends on the flag, so it has to be known first.
+    if (!welcomeFlag.ready) return
     startedWithWinRef.current = true
     void handleSelection(RESULT_WON)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the campaign loads
-  }, [startWithWin, campaign])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the campaign and the flag have loaded
+  }, [startWithWin, campaign, welcomeFlag.ready])
 
   const electionDay = electionDayLabel(electionDateOf(campaign))
 
@@ -245,8 +277,29 @@ export default function ElectionResultPage({
     if (campaignId !== undefined) markElectionResultShown(campaignId)
   }, [campaignId])
 
-  const isLoading =
-    !campaign || (startWithWin && view === 'ask' && !requestState.error)
+  // An ever-Pro candidate's "I won" depends on the flag, so the answers wait
+  // for it: a press before it loads would take the two old steps and then
+  // the welcome, congratulating them twice.
+  const answered = startWithWin && view === 'ask' && !requestState.error
+  const isLoading = !campaign || (wasEverPro && !welcomeFlag.ready) || answered
+
+  // An "I won" from the chat or the Home card is already answered. On its
+  // way to the welcome this page is the welcome's background and nothing
+  // else, under the one the press laid over the screen. Until the campaign
+  // and the flag say which way the win goes it draws nothing, so the
+  // question's skeleton never comes before the welcome.
+  if (answered && goesStraightToWelcome) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading"
+        data-testid="welcome-wait"
+        className="fixed inset-0 z-50"
+        style={{ background: WELCOME_BACKGROUND }}
+      />
+    )
+  }
+  if (answered && (!campaign || !welcomeFlag.ready)) return <></>
 
   if (view === 'won' && wasEverPro) {
     return (
@@ -291,6 +344,7 @@ export default function ElectionResultPage({
               <div
                 className="pt-4 md:pt-16 pb-8 max-w-[450px] mx-auto w-full animate-pulse"
                 aria-hidden
+                data-testid="election-result-loading"
               >
                 <div className="h-8 md:h-10 bg-slate-200 rounded w-3/4 mx-auto" />
                 <div className="h-4 bg-slate-200 rounded w-5/6 mx-auto mt-6" />
@@ -323,6 +377,7 @@ export default function ElectionResultPage({
                       option={option}
                       selected={selectedOption === option.key}
                       submitting={requestState.submitting}
+                      quiet={goesStraightToWelcome}
                       onSelect={handleSelection}
                     />
                   ))}

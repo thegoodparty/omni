@@ -1,5 +1,4 @@
 import { AgentMcpMarkerModule } from '@/authentication/agentMcpMarker'
-import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
 import { BriefingChatsModule } from '@/chats/briefing-chats/briefing-chats.module'
 import { McpModule } from '@/mcp/mcp.module'
 import { AdminModule } from '@/admin/admin.module'
@@ -58,7 +57,6 @@ import { SubscribeModule } from '@/subscribe/subscribe.module'
 import { TopIssuesModule } from '@/topIssues/topIssues.module'
 import { SessionsService } from '@/users/services/sessions.service'
 import { UsersModule } from '@/users/users.module'
-import { BraintrustModule } from '@/vendors/braintrust/braintrust.module'
 import { ContentfulModule } from '@/vendors/contentful/contentful.module'
 import { GeminiModule } from '@/vendors/google/gemini.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
@@ -106,7 +104,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
         return { cronJobs: enabled, intervals: enabled, timeouts: enabled }
       },
     }),
-    BraintrustModule,
     GeminiModule,
     CampaignStrategyModule,
     RaceOpponentModule,
@@ -125,7 +122,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     ElectionsModule,
     TopIssuesModule,
     AdminModule,
-    AgentExperimentsModule,
     McpModule,
     SharedModule,
     PaymentsModule,

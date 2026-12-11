@@ -39,9 +39,10 @@ const toolRunInput = (ctx: ToolContext) => {
 // The top_community_issues agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off.
 export const topCommunityIssuesAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: TopCommunityIssuesInputSchema,
   output: TopCommunityIssuesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: TOP_COMMUNITY_ISSUES_PROMPT,
   // The retired broker's scope rule: a run that read no data may not report
   // findings unless it declares it found insufficient signal.

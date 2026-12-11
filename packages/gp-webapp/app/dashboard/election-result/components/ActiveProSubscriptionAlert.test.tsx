@@ -8,6 +8,9 @@ import { ActiveProSubscriptionAlert } from './ActiveProSubscriptionAlert'
 type MockCampaign = {
   id: number
   isPro?: boolean
+  plan?: string
+  planPricingModel?: 'subscription' | 'one_time' | null
+  planEndsAt?: string | null
   details?: {
     electionDate?: string
     subscriptionId?: string
@@ -160,6 +163,62 @@ describe('ActiveProSubscriptionAlert', () => {
     const { container } = render(<ActiveProSubscriptionAlert />)
 
     expect(container).toBeEmptyDOMElement()
+  })
+
+  // A one-time plan can still carry a cancelled subscription's `cancel_at`
+  // (support cancellations before the server cleared it). This banner would
+  // then claim a subscription is renewing for a campaign that has none.
+  it('renders nothing for a one-time plan holding a cancelled subscription date', () => {
+    mockCampaign.current = {
+      id: 1,
+      isPro: true,
+      plan: 'pro',
+      planPricingModel: 'one_time',
+      planEndsAt: null,
+      details: { subscriptionCancelAt: 1786124166 },
+    }
+    mockUser.current = { metaData: { customerId: 'cus_123' } }
+
+    const { container } = render(<ActiveProSubscriptionAlert />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('renders nothing for a one-time plan with a customer id and no subscription', () => {
+    mockCampaign.current = {
+      id: 1,
+      isPro: true,
+      plan: 'pro',
+      planPricingModel: 'one_time',
+      planEndsAt: null,
+      details: {},
+    }
+    mockUser.current = { metaData: { customerId: 'cus_123' } }
+
+    const { container } = render(<ActiveProSubscriptionAlert />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  // Subscription webhooks match on `details.subscriptionId`, so a pointer beside
+  // a one-time plan is the one sign a subscription is still billing (the Team
+  // upgrade path carries one deliberately). Hiding the portal here would strand
+  // them: the post-election gate blocks every other way to reach Stripe.
+  it('shows the portal for a one-time plan that still carries a subscription pointer', () => {
+    mockCampaign.current = {
+      id: 1,
+      isPro: true,
+      plan: 'team',
+      planPricingModel: 'one_time',
+      planEndsAt: null,
+      details: { subscriptionId: 'sub_stray_live' },
+    }
+
+    render(<ActiveProSubscriptionAlert />)
+
+    expect(
+      screen.getByRole('button', { name: 'Manage subscription' }),
+    ).toBeInTheDocument()
   })
 
   it('renders nothing while the campaign has not loaded', () => {

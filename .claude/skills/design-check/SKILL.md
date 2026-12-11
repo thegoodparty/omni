@@ -60,14 +60,15 @@ the person to pick for each, or for a group: **swap**, **new**, or **keep**
 (with a reason), in chat (`1 swap, 2 keep`) or as comments. A comment sent to Claude (Send to Claude or @claude)
 reaches the session at once; plain ones are read when the person says to look
 at the comments (`ArtifactComments`). Act on each and update the canvas. Reply
-on and resolve the ones sent to Claude; report the plain ones in chat, since
+on the ones sent to Claude and leave resolving to the person; report the plain ones in chat, since
 only sent ones take a reply.
 
 ## 4. Record and do
 
 - **Swap:** edit the branch, show the diff, commit only on the person's go.
 - **New:** a Part 4 entry `approved by <name> <date>` and the styleguide PR,
-  which posts itself to #design-system-changes. On a prototype, `proposed`
+  which posts itself to #design-system-changes. Its body opens with the
+  `## For designers` section in `docs/product-design.md` §7. On a prototype, `proposed`
   until there is code.
 - **Keep:** a Part 4 entry `exception until <date>`. An expired one is a finding again.
 - Leave a short list of findings and decisions in the PR body (or

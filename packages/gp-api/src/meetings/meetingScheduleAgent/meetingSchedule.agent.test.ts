@@ -8,7 +8,7 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import {
@@ -98,9 +98,9 @@ const scriptedModel = (output: unknown = FOUND) => {
     }),
   })
   spies.push(
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     }),
   )
@@ -194,22 +194,12 @@ describe('meeting_schedule on gp-api agents', () => {
   // flipped. The gp-api run rewrites the description, and the stale pointer
   // would credit the schedule it replaced.
   it('clears the retired run pointer when an AgentRun writes over its hint', async () => {
-    const pmfRun = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: 'meeting_schedule',
-        status: 'COMPLETED',
-        artifactBucket: 'schedule-bucket',
-        artifactKey: 'schedule.json',
-        params: { elected_office_id: electedOffice.id },
-      },
-    })
     await service.prisma.meetingResourceLocation.create({
       data: {
         electedOfficeId: electedOffice.id,
         type: MeetingResourceLocationType.SCHEDULE,
         description: 'https://www.burnsvillemn.gov/old-schedule',
-        experimentRunId: pmfRun.runId,
+        experimentRunId: 'historical-schedule',
       },
     })
     scriptedModel()
@@ -444,18 +434,13 @@ describe('the schedule the product serves', () => {
 
   it('serves the product row, reading no run table', async () => {
     await seedScheduleRow()
-    const experimentRunRead = vi.spyOn(
-      service.prisma.experimentRun,
-      'findFirst',
-    )
     const agentRunRead = vi.spyOn(service.prisma.agentRun, 'findFirst')
     const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
-    spies.push(experimentRunRead, agentRunRead, getFile)
+    spies.push(agentRunRead, getFile)
 
     const schedule = await load()
 
     expect(schedule).toEqual(FOUND)
-    expect(experimentRunRead).not.toHaveBeenCalled()
     expect(agentRunRead).not.toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
   })

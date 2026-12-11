@@ -14,6 +14,7 @@ import {
 } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
+import { CHANNEL_META } from 'app/dashboard/outreach/v2/channelMeta'
 import {
   SMS_CUTOFF_COPY,
   formatSmsCutoffDate,
@@ -25,28 +26,28 @@ const OTHER_CHANNELS = [
     channel: OUTREACH_TYPES.doorKnocking,
     label: SMS_CUTOFF_COPY.channels.doorKnocking,
     icon: DoorOpenIcon,
-    tint: 'bg-brand-halo-green-200',
+    tint: CHANNEL_META.doorKnocking.iconTint,
     href: '/dashboard/door-knocking?create=1',
   },
   {
     channel: OUTREACH_TYPES.robocall,
     label: SMS_CUTOFF_COPY.channels.robocalls,
     icon: PhoneIcon,
-    tint: 'bg-brand-waxflower-200',
+    tint: CHANNEL_META.robocall.iconTint,
     href: '/dashboard/outreach?compose=robocall',
   },
   {
     channel: OUTREACH_TYPES.phoneBanking,
     label: SMS_CUTOFF_COPY.channels.phoneBanking,
     icon: HeadsetIcon,
-    tint: 'bg-brand-red-200',
+    tint: CHANNEL_META.phoneBanking.iconTint,
     href: '/dashboard/outreach?compose=phoneBanking',
   },
   {
     channel: OUTREACH_TYPES.socialMedia,
     label: SMS_CUTOFF_COPY.channels.socialMedia,
     icon: Share2Icon,
-    tint: 'bg-brand-lavender-200',
+    tint: CHANNEL_META.socialMedia.iconTint,
     href: '/dashboard/outreach?compose=social',
   },
 ]

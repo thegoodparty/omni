@@ -11,7 +11,6 @@ import {
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { BraintrustService } from '@/vendors/braintrust/braintrust.service'
 import { GEMINI_MODEL } from '@/vendors/google/gemini.types'
 import { GeminiService } from '@/vendors/google/services/gemini.service'
 import { cleanRecapLine } from '../util/focusCards.util'
@@ -150,7 +149,6 @@ export class PriorityFocusRatingService extends createPrismaBase(
     private readonly organizations: OrganizationsService,
     private readonly elections: ElectionsService,
     private readonly gemini: GeminiService,
-    private readonly braintrust: BraintrustService,
   ) {
     super()
   }
@@ -199,6 +197,7 @@ export class PriorityFocusRatingService extends createPrismaBase(
           organizationSlug: office.organizationSlug,
           list: CommunityIssueList.top_community,
           archivedAt: null,
+          dismissedAt: null,
           firstWin: null,
         },
         orderBy: [
@@ -233,15 +232,7 @@ export class PriorityFocusRatingService extends createPrismaBase(
     try {
       const place = await this.placeFor(office.organizationSlug)
       if (!place) return
-      ratings = await this.braintrust.tracedNested(
-        'priorities:focus-rating',
-        () => this.generate(place, issues),
-        {
-          input: { place, issues },
-          metadata: { organizationSlug: office.organizationSlug },
-          type: 'task',
-        },
-      )
+      ratings = await this.generate(place, issues)
     } catch (err) {
       this.logger.error(
         { err, organizationSlug: office.organizationSlug },
@@ -321,26 +312,18 @@ export class PriorityFocusRatingService extends createPrismaBase(
     issues: FocusRatingIssue[],
   ): Promise<FocusRating[]> {
     const searchPrompt = focusRatingSearchPrompt(place, issues)
-    const search = await this.braintrust.tracedNested(
-      'gemini:search',
-      () =>
-        this.gemini.generateWithSearch(searchPrompt, {
-          model: FOCUS_RATING_MODEL,
-        }),
-      { input: { prompt: searchPrompt }, type: 'llm' },
-    )
+    const search = await this.gemini.generateWithSearch(searchPrompt, {
+      model: FOCUS_RATING_MODEL,
+    })
     const structuredPrompt = focusRatingStructuredPrompt(
       place,
       issues,
       search.text,
     )
-    const structured = await this.braintrust.tracedNested(
-      'gemini:structured',
-      () =>
-        this.gemini.generateStructured(structuredPrompt, FocusRatingsSchema, {
-          model: FOCUS_RATING_MODEL,
-        }),
-      { input: { prompt: structuredPrompt }, type: 'llm' },
+    const structured = await this.gemini.generateStructured(
+      structuredPrompt,
+      FocusRatingsSchema,
+      { model: FOCUS_RATING_MODEL },
     )
     return structured.ratings
   }

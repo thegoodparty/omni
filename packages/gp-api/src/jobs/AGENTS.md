@@ -355,16 +355,15 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   `alertAfterWaitingMinutes`, since a cap too low for the work is a
   problem; set the wait with the cap in mind.
 - **A queue whose cap is the only limit wants `concurrency` equal to it.**
-  During the compat rollout `agentRun` drains at 10 and `agentRunCompat`
-  runs at 50, per task and fleet-wide. The caps limit paid model loops
-  (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`). A run is
-  20 to 50 minutes of waiting on the provider, so a task count in the middle
-  of it only decides which task holds a wait. Every other queue's
+  `agentRun` caps runs at 50, per task and fleet-wide. The cap limits paid
+  model loops (`docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`).
+  A run is 20 to 50 minutes of waiting on the provider, so a task count in the
+  middle of it only decides which task holds a wait. Every other queue's
   `concurrency` × tasks is what its work needs.
 - **The consequence: one task can be handed the whole cap.** A single task
-  may run all model loops admitted by the caps at once, and jobs held by the
-  cap are not backlog a new task could start (§ Scaling), so these queues
-  do not scale the fleet out. What bounds them is the cap and
+  may run all model loops admitted by the cap at once, and jobs held by the
+  cap are not backlog a new task could start (§ Scaling), so this queue does
+  not scale the fleet out. What bounds the runs is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
 
@@ -401,6 +400,12 @@ a second redrive of the same dead letter finds it gone (404) rather than
 queueing it twice. A source queue that no longer exists, or that still holds
 a job under the dead letter's `singletonKey`, answers 409 and leaves the dead
 letter in place.
+
+Redrive agent jobs in gp-admin, not from the CLI. For an agent that allows
+it, redrive reopens a failed run and requeues its job in one transaction. The
+run keeps its messages and any saved artifact. A refused reopen returns 409
+and keeps the dead letter for product-specific recovery. See the
+[per-agent policy](../agents/AGENTS.md#dead-letter-redrive-policy-by-agent).
 
 ## Scaling
 
@@ -527,6 +532,12 @@ Under `NODE_ENV=test` a retry starts at once (no delay, no backoff), so a
 job goes through every attempt to its dead letter in a few seconds.
 Production keeps the backoff. The per-test reset empties `pgboss.job`,
 dead letters included, so no job or dead letter reaches the next test.
+It also releases every job still running (`releaseRunningForTest`): the
+job's signal aborts and its worker is freed at once, as at the end of the
+shutdown grace. A job one test left hanging then cannot hold its queue's
+workers and time out the next test's `settle()`. The released handler's
+result settles nothing and it does not retry. A handler that ignores its
+signal keeps running in the background, so stop at `job.signal`.
 
 A test app's workers wake the way production's do, on NOTIFY when a job
 is sent, and otherwise poll only every 5 seconds. Polling every queue

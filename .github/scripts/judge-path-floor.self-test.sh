@@ -11,7 +11,8 @@ src=packages/gp-api/src
 export JUDGE_MAIN_EVAL_FILES="$src/chats/general/chief-of-staff/chief_of_staff.eval.ts
 $src/chats/general/campaign-manager/campaign_assistant.eval.ts
 $src/meetings/meeting_briefing.eval.ts
-$src/meetings/meeting_schedule.eval.ts"
+$src/meetings/meeting_schedule.eval.ts
+$src/caseScout/caseScoutGate.eval.ts"
 
 expect() {
   local want="$1" label="$2" got
@@ -30,6 +31,8 @@ expect chief_of_staff 'a file under the eval file directory' \
   'M\t%s\n' "$src/chats/general/chief-of-staff/prompt.ts"
 expect campaign_assistant 'a different directory' \
   'M\t%s\n' "$src/chats/general/campaign-manager/prompt.ts"
+expect caseScoutGate 'an expected-result suite is selected like any other suite' \
+  'M\t%s\n' "$src/caseScout/services/caseScoutModel.service.ts"
 expect meeting_briefing,meeting_schedule 'a directory shared by two suites' \
   'M\t%s\n' "$src/meetings/meetings.service.ts"
 expect chief_of_staff 'the eval file itself' \

@@ -6,7 +6,9 @@ import { IdeologyBucketSchema } from '@goodparty_org/contracts'
 // is infrequent (lazy, hash-cached per campaign) and needs careful judgment
 // on thin or ambiguous political text, where a cheaper model is far more
 // likely to force a plausible-looking placement instead of abstaining.
-export const CAMPAIGN_IDEOLOGY_MODELS: string[] = ['claude-sonnet-4-6']
+export const CAMPAIGN_IDEOLOGY_MODELS = [
+  'bedrock.anthropic.claude-sonnet-4-6',
+] as const
 
 export const IdeologyClassificationResponseSchema = z.object({
   bucket: IdeologyBucketSchema.nullable(),

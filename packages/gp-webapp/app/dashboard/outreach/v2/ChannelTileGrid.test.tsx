@@ -38,6 +38,8 @@ let mockCampaign: {
   smsCompliance?: string
   smsCutoffDate?: string
   generalElectionDate?: string
+  plan?: string
+  planEndedAt?: string
 } = { id: 9, isPro: true }
 vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [mockCampaign, vi.fn()],
@@ -60,6 +62,7 @@ vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
 }))
 vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
   usePlan: () => ({
+    plan: mockCampaign.plan ?? (mockCampaign.isPro ? 'pro' : 'free'),
     creditCents: pricing.creditCents,
     onSubscription: pricing.onSubscription,
   }),
@@ -635,11 +638,11 @@ describe('ChannelTileGrid — header with per-campaign pricing', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('prices the email tile with its 50¢ minimum', () => {
+  it('prices the email tile in cents', () => {
     renderGrid({ onCreateEmail: vi.fn() })
 
     expect(screen.getByText('Email').closest('button')?.textContent).toContain(
-      '1\u00a2 each, 50\u00a2 minimum',
+      '1\u00a2/email',
     )
   })
 
@@ -668,5 +671,53 @@ describe('ChannelTileGrid — header with per-campaign pricing', () => {
     expect(screen.getByText('Email').closest('button')?.textContent).toContain(
       '$0.01/email',
     )
+  })
+})
+
+describe('ChannelTileGrid — Pro group with per-campaign pricing', () => {
+  beforeEach(() => {
+    pricing.on = true
+  })
+  afterEach(() => {
+    pricing.on = false
+    mockCampaign = { id: 9, isPro: true }
+  })
+
+  const subCopy = (label: string) =>
+    screen.getByText(label).closest('button')?.textContent
+
+  it('sets social apart as Free and marks the rest as Pro for a free campaign', () => {
+    mockCampaign = { id: 9, isPro: false }
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    expect(screen.getAllByText('Free')).toHaveLength(4)
+    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(subCopy('Social media')).toContain('Free')
+    expect(subCopy('SMS')).toContain('3.5¢/text')
+    expect(subCopy('Robocall')).toContain('4.5¢/call')
+    expect(subCopy('Phone banking')).toContain('Free')
+    expect(subCopy('Door knocking')).toContain('Free')
+    expect(subCopy('Email')).toContain('1¢/email')
+  })
+
+  it('shows one grid with no lock for a Pro campaign', () => {
+    mockCampaign = { id: 9, isPro: true }
+    renderGrid()
+
+    expect(screen.queryByLabelText('Locked')).not.toBeInTheDocument()
+    expect(subCopy('Phone banking')).toContain('Free')
+    expect(subCopy('Phone banking')).not.toContain('with Pro')
+  })
+
+  it('locks the Pro channels again once a one-time plan has ended', () => {
+    mockCampaign = {
+      id: 9,
+      isPro: false,
+      plan: 'pro',
+      planEndedAt: '2026-11-04T00:00:00.000Z',
+    }
+    renderGrid()
+
+    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
   })
 })

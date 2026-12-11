@@ -70,4 +70,18 @@ export class CommunityIssuePrioritizeService extends createPrismaBase(
       throw e
     }
   }
+
+  // Hides the issue from the Priorities page's seed lane. A refresh that
+  // carries the issue's id leaves `dismissedAt` alone, so it stays hidden.
+  async dismiss(issueId: string, organizationSlug: string) {
+    const { count } = await this.model.updateMany({
+      where: { id: issueId, organizationSlug, dismissedAt: null },
+      data: { dismissedAt: new Date() },
+    })
+    if (count > 0) return
+    const exists = await this.model.count({
+      where: { id: issueId, organizationSlug },
+    })
+    if (!exists) throw new NotFoundException('Community issue not found')
+  }
 }

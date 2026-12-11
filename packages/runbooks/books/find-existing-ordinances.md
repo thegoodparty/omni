@@ -1,15 +1,16 @@
 Given an elected official's jurisdiction (state + place), locate and verify the authoritative source of their current municipal code, and enumerate its top-level structure. This is the "current law" foundation for the Ordinances feature: reliably find an EO's existing ordinances without grabbing the wrong jurisdiction's code.
 
-This is the source runbook, it captures the human-runnable version of the workflow. It has been ported to the native gp-api agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`. Certification: a 300-jurisdiction stratified ICP sample (94% verified consolidated-code coverage, 98% reachable in any form, median 13 turns / ~$0.33 per run), plus a release-candidate 17-case regression gate: 17/17 found-parity vs baseline, 0/17 over the 2-WebSearch run-total budget (subagent-inclusive, counted from ECS streams -- parent session.jsonl alone under-counts because subagent tool calls are not recorded there), 5/17 runs captured code files to the workspace. The `office`-only input contract (`organization_slug`, `state`, `office`) matches gp-api's serve dispatch pattern (communityIssueDispatch.service.ts builds the identical triple from resolveServeContext); `county` is optional and NOT available from gp-api.
-
-Scope: locate + verify the code source, list top-level chapters, and capture the code text where a bulk file is fetchable (Municode's full-code zip, city-hosted code PDFs); walled codifiers (eCode360, American Legal) stay pointer-only, retrieved on demand. City-hosted code documents are captured under the run's S3 prefix via the runner's workspace upload and listed in the artifact's `code_capture` field; Municode full text is fetched server-side on demand (X-CSRF header) via the artifact's handles. Per the sourcing research, this per-user on-demand capture is the recommended agentic mode; bulk corpus building and productized reliance on the reverse-engineered endpoints still need the licensing/legal conversation.
+This procedure is for a manual lookup. Locate and verify the code source,
+list its top-level chapters, and record how a reader can retrieve the text.
+If the codifier walls off the body, record the verified source and access
+limits instead of claiming the text was inspected.
 
 ## Prerequisites
 
 **books/.env variables**: none
 **scripts/.env variables**: `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_API_KEY` (only for step 1, sampling real ICP jurisdictions)
 **Tools**: `uv` (for `scripts/python/resolve_ordinance_code.py` and `databricks_query.py`), web search (via your agent), `curl`/`jq` for spot-checks
-**Output**: for each jurisdiction, the code host + URL, an edition/date if available, a verified-identity note, a confidence level, and (optional) the top-level chapter list. The native agent emits this as JSON.
+**Output**: for each jurisdiction, the code host + URL, an edition/date if available, a verified-identity note, a confidence level, and (optional) the top-level chapter list.
 
 ## What you need to know about the data
 
@@ -118,31 +119,8 @@ Confidence: <high|medium|low>   Data quality: <ok|partial|uncodified|not_found|a
 | Burned time parsing scanned PDFs | No text layer; OCR rabbit hole | Bounded test: max 2 documents, one extraction attempt, scanned = unverifiable, move on |
 | Missed an Ohio-style basic-code adoption | Looked only for a jurisdiction-branded code | Scan the ordinance list for "adopting the ... Basic Code" (found, `partial`) |
 
-## The native agent
-
-This is ported to gp-api's own agent at `packages/gp-api/src/ordinances/findExistingOrdinancesAgent/`, whose prompt and schemas are the contract. It was certified on the full n=300 sample (zero regressions across instruction versions). Translation notes that matter if you revise it:
-
-- **No `scope` block.** This agent needs no Databricks table access, gp-api passes the jurisdiction identity (`organization_slug`, `state`, `office`, optional `county`, optional `user_provided_code_url`) as params; the agent derives the place name from `office`, matching the meeting_schedule convention. Step 1's Databricks query is only for manual sampling.
-- **The agent has no direct network.** `resolve_ordinance_code.py` uses `urllib` to reach `api.municode.com` and `generalcode.com`; an agent reaches them through its `fetchPage` tool, and the directory-matching logic lives in the prompt. `webSearch` stays `webSearch` (never a fetch).
-- **PDF handling.** `fetchPage` returns page text, not bytes, so a code published only as a PDF is read with `readCodePdf`: it fetches through the SSRF-guarded client at 50 MB, parses the document once a run, and returns its text layer so `offset` paging costs no second download. A scan with no text layer is `no_text`, and the content test is bounded to two documents.
-- **The same-name-trap verification and the fact #5 found-contract live in CRITICAL RULES.** They are the accuracy contract, not optional niceties.
-- Output schema: `jurisdiction {state, place, verified_evidence}`, `code_found`, `code_source {host_type, url, edition_or_date, client_id?, product_id?}`, `confidence`, optional `toc[]` (items need only `title`), `data_quality` (`ok` | `partial` | `uncodified` | `not_found` | `ambiguous`), and `code_capture` (see the access kit below; `saved: true` only when actual code files are in hand).
-
-## The access kit (code_capture/)
-
-`code_capture/` under the run's workspace is an access kit for future consumers — agents or humans who need the code text later without redoing the search. It is built only from data the run already fetched (capture triggers no new searches) and always contains at least a `README.md`:
-
-| File | When | What it gives the next consumer |
-| --- | --- | --- |
-| `README.md` | always | The conclusion + where the code lives + a per-host fetch recipe + run date. Never empty: for a walled code it reads "no downloadable file; the code is at {url}"; for uncodified, "no consolidated code; individual ordinances at {url}". |
-| code files (pdf/html) | direct URL held (city-hosted; township zoning resolutions) | The law itself, byte-verified against `code_capture.files[]`. |
-| `municode_toc.json` | Municode hits | Raw `codesToc` JSON — node IDs for per-section `CodesContent` fetches or the full-code `ArchivedContent` zip (server-side, `X-CSRF: 1`). |
-| `pages/*.md` | load-bearing pages already fetched | Rendered-text snapshots with `source_url`/`fetched_at` headers — survives URL rot and site redesigns; for uncodified towns the ordinances-index snapshot is an index of their individual laws. |
-
 ## What format each codifier returns (for downstream fetchers)
 
 - **Municode (~48% of found codes):** open JSON API, no auth. `codesToc` = structure; `CodesContent?jobId&nodeId&productId` = section text as HTML fragments inside JSON; `ArchivedContent` = full-code ZIP of HTML (requires the `X-CSRF: 1` header — server-side only, no agent tool sends headers). The artifact's `client_id`/`product_id` are the stable handles.
 - **American Legal (~25%) and eCode360 (~14%):** HTML behind Cloudflare bot walls; no open API. `renderPage`'s managed browser passes intermittently (amlegal pages have been body-verified through it); plain HTTP clients get 403 challenges. Bulk retrieval is a ToS/licensing conversation before an engineering one.
-- **City-hosted (~7%):** direct PDF/HTML files — captured at run time when the URL is held.
-
-See `packages/gp-api/src/agents/AGENTS.md` for the native agent runtime.
+- **City-hosted (~7%):** direct PDF or HTML links.

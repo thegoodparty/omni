@@ -4,9 +4,6 @@ import { format, parseISO } from 'date-fns'
 import { z } from 'zod'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { buildSlug } from 'src/shared/util/slug.util'
-import { isJsonObject } from '@/shared/util/objects.util'
-import type { Prisma } from '../../generated/prisma'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { renderBriefingPdf } from './briefingPdf.renderer'
 import {
   BriefingArtifact,
@@ -34,8 +31,7 @@ const BRIEFING_TYPE_HEADER_LABEL: Record<BriefingType, string> = {
 
 /**
  * Zod schema for the subset of `MeetingBriefingArtifact` the renderer
- * actually consumes. The artifact lives in S3 and is written by the agent
- * pipeline outside this service, so we validate the shape before handing it
+ * actually consumes. Validate the stored artifact before handing it
  * to the renderer — a corrupted artifact would otherwise crash the renderer
  * mid-stream and surface as a 5xx on a public, unauthenticated endpoint.
  *
@@ -60,7 +56,7 @@ const briefingItemDisplaySchema = z.object({
     .optional(),
   recent_news: z.array(briefingItemNewsSchema).nullable().optional(),
   // Legacy artifacts carry a bare string; all new generations carry the
-  // structured {text, why} shape — accept both so old S3 artifacts keep
+  // structured {text, why} shape — accept both so old artifacts keep
   // validating unchanged.
   talking_points: z
     .array(
@@ -98,26 +94,9 @@ export class BriefingPdfService extends createPrismaBase(
   // context tag without colliding with the inherited Prisma logger.
   private readonly renderLogger = new Logger(BriefingPdfService.name)
 
-  constructor(private readonly s3: S3Service) {
-    super()
-  }
-
-  // The artifact as JSON text, from the row's cache when it has one and from
-  // its object when it does not. A native row has no object to fall back to,
-  // so a row with neither is a 404 rather than an S3 read of a null key.
-  private async artifactBody(row: {
-    artifact: Prisma.JsonValue | null
-    artifactBucket: string | null
-    artifactKey: string | null
-  }): Promise<string | null> {
-    if (isJsonObject(row.artifact)) return JSON.stringify(row.artifact)
-    if (row.artifactBucket === null || row.artifactKey === null) return null
-    return (await this.s3.getFile(row.artifactBucket, row.artifactKey)) ?? null
-  }
-
   /**
-   * Look up a briefing by its UUID, load its artifact from S3, and render a
-   * PDF buffer. All failure modes collapse to `NotFoundException()` (no
+   * Look up a briefing by its UUID and render its stored artifact as a PDF.
+   * Missing rows and unusable artifacts return `NotFoundException()` (no
    * differentiated message) so the public endpoint doesn't leak whether a
    * UUID exists / its artifact is missing / its artifact is malformed.
    * Specific reasons are logged server-side via the Nest logger so operators
@@ -134,8 +113,6 @@ export class BriefingPdfService extends createPrismaBase(
         meetingTime: true,
         meetingTimezone: true,
         artifact: true,
-        artifactBucket: true,
-        artifactKey: true,
         // The running header carries "Briefing for <EO name>" by product
         // direction so any single printed page identifies its recipient.
         // Anyone with the share URL can read the PDF, so the EO's name is
@@ -161,23 +138,12 @@ export class BriefingPdfService extends createPrismaBase(
       throw new NotFoundException()
     }
 
-    // The row first: a gp-api run keeps its artifact in the JSONB column and
-    // writes no object, so a native briefing renders from the row it already
-    // read. The S3 read below is the fallback for a PMF Engine row, or one
-    // whose cache was never filled.
-    const raw = await this.artifactBody(row)
-    if (!raw) {
-      // Intentionally leave the bucket/key out of the warn line: artifact
-      // keys typically embed the briefing id (the share secret) and other
-      // identifiers, and we don't want anyone with read access to log sinks
-      // to harvest them. Operators with the truncated `idPrefix` can join
-      // back to the `meeting_briefing` Prisma row to recover the exact
-      // bucket/key when they need to inspect S3 directly.
-      this.renderLogger.warn(`renderById: S3 artifact missing for ${idPrefix}`)
+    const parsed = briefingArtifactSchema.safeParse(row.artifact)
+    if (!parsed.success) {
+      this.renderLogger.warn(`renderById: invalid artifact for ${idPrefix}`)
       throw new NotFoundException()
     }
-
-    const artifact = parseArtifact(raw, this.renderLogger, idPrefix)
+    const artifact = parsed.data
 
     const meetingDateIso = formatInTimeZone(
       row.meetingDate,
@@ -367,29 +333,4 @@ function isBriefingType(value: unknown): value is BriefingType {
     value === 'county_legislature_meeting' ||
     value === 'school_board_meeting'
   )
-}
-
-function parseArtifact(
-  raw: string,
-  logger: Logger,
-  briefingIdPrefix: string,
-): BriefingArtifact {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw) as unknown
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    logger.warn(
-      `parseArtifact: invalid JSON for ${briefingIdPrefix}: ${message}`,
-    )
-    throw new NotFoundException()
-  }
-  const result = briefingArtifactSchema.safeParse(parsed)
-  if (!result.success) {
-    logger.warn(
-      `parseArtifact: schema mismatch for ${briefingIdPrefix}: ${result.error.message}`,
-    )
-    throw new NotFoundException()
-  }
-  return result.data
 }

@@ -55,7 +55,7 @@ const qcModelOutput = {
   tokens: 10,
   inputTokens: 8,
   outputTokens: 2,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
 }
 
 const mockQcLlm = () =>

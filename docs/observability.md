@@ -195,14 +195,14 @@ without a Tempo query.
 Spans reach it through the same OTel exporter as everything else. What gets
 them in is `agentTrace.ts`, which stamps `agento11y.record`,
 `gen_ai.conversation.id` and `gen_ai.agent.name` on the AI SDK's spans and names
-each one's operation. It is set only on a chat turn; a background model call or
-a non-chat LLM call is a plain Tempo trace.
+each one's operation. This tracer is for chat turns; background runs use their
+own span processor. Other LLM calls appear as plain Tempo traces.
 
 Prompt and reply text are **not** recorded (`recordInputs` and `recordOutputs`
 are off in `llm.service.ts`), because prompts here carry voter and campaign
 data. A span shows the model, the token counts, the finish reason and the tool
 names — never a message body, tool arguments or a tool result. Don't turn those
-on to debug a prompt; use the Braintrust trace or the stored `AgentMessage` rows.
+on to debug a prompt; use the stored `AgentMessage` rows.
 
 Background agents (`packages/gp-api/src/agents`) reach the same app on their own
 path: `agentRunSpanProcessor` stamps the run's id and agent on every span, so a
@@ -234,10 +234,21 @@ E2E or QA test user is signed in.
 - **Report an error.** Faro catches uncaught errors and unhandled
   rejections on its own. The `error.tsx` boundaries (`app/error.tsx`,
   `app/dashboard/error.tsx`, `app/global-error.tsx`) report what they catch,
-  except when a route boundary can retry a script chunk load. The root route
-  and dashboard boundaries log the retry as a warning and reload once per
-  route per tab in a minute. If loading fails again within that window, or
-  the browser cannot store the retry marker, they report the exception.
+  except when they can retry a script chunk load. They log the retry as a
+  warning and reload once per route per tab in a minute. If loading fails
+  again within that window, or the browser cannot store the retry marker,
+  they report the exception. A chunk load that fails outside a boundary (an
+  `import()` nothing awaited, or one a call site catches) leaves the page up,
+  so it is not reloaded: `reportChunkLoadFailure`
+  (`app/shared/observability/reportChunkLoadFailure.ts`) logs the first one on
+  a route as a warning, along with any in the 5 seconds after it (one dropped
+  connection fails every chunk in flight), and reports one later in that
+  minute. For
+  uncaught ones, `instrumentation-client.ts` adds a capture-phase listener on
+  window that runs before Faro's own and stops the event, so Faro never sees
+  it as an exception. A call site that catches an `import()` rejection checks
+  `isChunkLoadError` and calls `reportChunkLoadFailure` rather than
+  `reportClientError`.
   Code that catches an error it still wants seen calls
   `reportClientError` (`app/shared/observability/reportClientError.tsx`),
   the one way to push an error to Faro. A failure the browser raises about
@@ -291,8 +302,27 @@ E2E or QA test user is signed in.
   `error_type` and `error_message`, which is what a ticket is deduplicated
   on. Both rules also drop network failures (`Failed to fetch`, `Load failed`
   and the like), and — the filter that does most of the work — they count only
-  an exception with a stack frame in the bundle we shipped: a frame at
-  `/_next/static/…`, or at the `turbopack:///…` path Faro source-maps it to.
+  an exception with a stack frame in code we wrote: a frame at the
+  `turbopack:///[project]/packages/gp-webapp/<source dir>/…` or
+  `…/packages/styleguide/src/…` path Faro source-maps our own source to (the
+  styleguide is transpiled from source, not built), a frame at
+  `/_next/static/…`, or a React render error, which React throws from inside
+  react-dom and names by its minified code in the message
+  (`Minified React error #31`, `#130`, `#310`, and the hydration family
+  `#418`/`#419`/`#421`–`#425`). A render invariant is ours although its stack
+  runs entirely through
+  `packages/gp-webapp/node_modules/next/dist/compiled/react-dom/…`: React calls
+  our component, so the component never gets a frame, and the code names the
+  invariant it broke.
+
+  The test used to ask only whether a frame was in the bundle we shipped, and
+  the bundle contains every dependency, so a library's own throw counted as
+  ours: ENG-11833 (2026-12-02) was a ticket on Clerk's script loader failing to
+  fetch a script from Clerk's own CDN, thrown entirely inside `node_modules`.
+  Naming the source roots is what fixes that; another message filter would not
+  have. `frontend-error-alerts.test.ts` walks the top-level directories of both
+  roots and fails when one that compiles into the bundle is missing from the
+  pattern, so a new one cannot silently drop out of the alerts.
 
   That one condition is why a browser-injected script cannot page a human. A
   script the browser or an extension injects runs in the page's own context,
@@ -307,7 +337,10 @@ E2E or QA test user is signed in.
   network failures — so the 9 that reached a group were real app errors.
 
   The cost: an error thrown by inline script in our own HTML has no chunk
-  frame and is dropped with them. gp-webapp's app code is all chunks.
+  frame and is dropped with them, and so is a frame in one of gp-webapp's
+  root-level entry files (`instrumentation-client.ts`, `appEnv.ts`), which the
+  pattern does not name. gp-webapp's app code is all chunks, and no line in the
+  14 days to 2026-12-03 framed at one of those files.
 
   They also drop a DOM `NotFoundError` whose message is the standard's "is not
   a child of this node": `insertBefore` or `removeChild` failing because

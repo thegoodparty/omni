@@ -1,3 +1,4 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { Annotation, ChatScope, MeetingBriefing } from '../../generated/prisma'
 import { z } from 'zod'
@@ -41,11 +42,11 @@ import {
 type ParsedBriefing = z.infer<typeof BriefingSchema>
 
 // Sensitive scope: query_people_data can read constituent records and its
-// rows flow back into the model context, so this scope runs Anthropic-only. The
-// registry fails closed if any of these is not claude-routed.
+// rows flow back into the model context, so this scope runs only supported Claude models. The
+// registry fails closed if an unsupported model is configured.
 export const BRIEFING_CHAT_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // Briefing replies describe agenda items whose material cites code sections
@@ -56,10 +57,6 @@ export const BRIEFING_CHAT_MODELS = [
 const BRIEFING_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
   (re) => re !== SECTION_MARK_SIGNAL,
 )
-
-// Braintrust filters key on this name, and it predates the registry's
-// `${scope}-chat-stream` default, so the handler carries it explicitly.
-export const BRIEFING_CHAT_TRACE_NAME = 'briefing-chat-stream'
 
 const safeParseArtifact = (raw: string): ParsedBriefing | null => {
   let json: unknown
@@ -131,7 +128,6 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
   readonly scope = ChatScope.briefing_annotation
   readonly isSensitive = true
   readonly models = [...BRIEFING_CHAT_MODELS]
-  readonly traceName = BRIEFING_CHAT_TRACE_NAME
   // A briefing chat is named by its annotation; it must not be titled from the
   // first user message on the shared route.
   readonly setsTitle = false
@@ -227,11 +223,8 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     )
     tools.get_artifacts = buildGetArtifactsTool({ provider: artifactsProvider })
 
-    // Web search via Anthropic's native tool (briefing chat is Claude-only), so
-    // queries stay within the enterprise agreement. Gated on the key here too
-    // so the system prompt never advertises a tool that wasn't registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
     }
 
     if (this.peopleData && ctx.peopleScope) {

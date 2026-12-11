@@ -64,31 +64,6 @@ const seedCodeRecord = async (organizationSlug: string) =>
     },
   })
 
-const artifactJson = (organizationSlug: string) =>
-  JSON.stringify({
-    schema_version: 1,
-    organization_slug: organizationSlug,
-    generated_for_run_id: 'run-1',
-    generated_at: '2026-07-01T00:00:00Z',
-    jurisdiction: {
-      state: 'NC',
-      place: 'Hendersonville',
-      verified_evidence: 'Homepage lists City of Hendersonville, NC.',
-    },
-    code_found: true,
-    code_source: {
-      host_type: 'municode',
-      url: 'https://library.municode.com/nc/hendersonville',
-    },
-    confidence: 'high',
-    data_quality: 'ok',
-    toc: [
-      { title: 'Chapter 1 - General Provisions', number: '1' },
-      { title: 'Chapter 9 - Noise', number: '9' },
-    ],
-    code_capture: { saved: false, files: [], note: 'pointer-only' },
-  })
-
 describe('OrdinanceFlowToolsService', () => {
   let tools: OrdinanceFlowToolsService
   let ordinanceId: string
@@ -138,7 +113,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId,
       step: 'clarify',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 1200,
       outputTokens: 300,
     })
@@ -146,7 +121,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId,
       step: 'authority',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 800,
       outputTokens: 150,
     })
@@ -163,7 +138,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId: other.electedOfficeId,
       step: 'clarify',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 500,
       outputTokens: 100,
     })
@@ -185,7 +160,6 @@ describe('OrdinanceFlowToolsService', () => {
 
   it('returns the code source with lowercase enums and no internal fields', async () => {
     await seedCodeRecord(organizationSlug)
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(undefined)
 
     const result = await tools.getCodeSource(
       ordinanceId,
@@ -209,39 +183,6 @@ describe('OrdinanceFlowToolsService', () => {
     expect(dumped).not.toContain('kept over run-0')
   })
 
-  it('includes the table of contents from the S3 artifact when present', async () => {
-    await seedCodeRecord(organizationSlug)
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-      artifactJson(organizationSlug),
-    )
-
-    const result = await tools.getCodeSource(
-      ordinanceId,
-      electedOfficeId,
-      organizationSlug,
-    )
-    if (!result.available) throw new Error('expected available')
-    expect(result.toc).toEqual([
-      { title: 'Chapter 1 - General Provisions', number: '1' },
-      { title: 'Chapter 9 - Noise', number: '9' },
-    ])
-  })
-
-  it('omits the toc when the artifact is missing or malformed', async () => {
-    await seedCodeRecord(organizationSlug)
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
-      'not json',
-    )
-
-    const result = await tools.getCodeSource(
-      ordinanceId,
-      electedOfficeId,
-      organizationSlug,
-    )
-    if (!result.available) throw new Error('expected available')
-    expect(result.toc).toBeUndefined()
-  })
-
   it('handles a record with a null source pointer group', async () => {
     await service.prisma.ordinanceCodeRecord.create({
       data: {
@@ -257,7 +198,6 @@ describe('OrdinanceFlowToolsService', () => {
         verifiedAt: new Date(),
       },
     })
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(undefined)
 
     const result = await tools.getCodeSource(
       ordinanceId,
@@ -273,104 +213,108 @@ describe('OrdinanceFlowToolsService', () => {
     })
   })
 
-  it('degrades to unavailable when S3 rejects while reading the toc', async () => {
-    await seedCodeRecord(organizationSlug)
-    vi.spyOn(service.app.get(S3Service), 'getFile').mockRejectedValue(
-      new Error('s3 down'),
-    )
+  it('returns ordered stored TOC entries without reading an artifact', async () => {
+    const record = await seedCodeRecord(organizationSlug)
+    await service.prisma.ordinanceCodeTocEntry.createMany({
+      data: [
+        { ordinanceCodeRecordId: record.id, ordinal: 2, title: 'Third' },
+        {
+          ordinanceCodeRecordId: record.id,
+          ordinal: 0,
+          title: 'First',
+          number: '9',
+        },
+        {
+          ordinanceCodeRecordId: record.id,
+          ordinal: 1,
+          title: 'Second',
+          number: '9',
+        },
+      ],
+    })
+    const getFile = vi
+      .spyOn(service.app.get(S3Service), 'getFile')
+      .mockResolvedValue(undefined)
 
     const result = await tools.getCodeSource(
       ordinanceId,
       electedOfficeId,
       organizationSlug,
     )
-    // An S3 outage drops only the toc; the source pointer still resolves.
     if (!result.available) throw new Error('expected available')
-    expect(result.toc).toBeUndefined()
-    expect(result.source.url).toBe(
-      'https://library.municode.com/nc/hendersonville',
-    )
+    expect(result.toc).toEqual([
+      { title: 'First', number: '9' },
+      { title: 'Second', number: '9' },
+      { title: 'Third' },
+    ])
+    expect(getFile).not.toHaveBeenCalled()
   })
 
-  describe('native record', () => {
-    const nativeRunArtifact = {
-      schema_version: 1,
-      jurisdiction: {
-        state: 'NC',
-        place: 'Hendersonville',
-        verified_evidence: 'Homepage lists City of Hendersonville, NC.',
+  it('omits the TOC when the verified projection has no entries', async () => {
+    await seedCodeRecord(organizationSlug)
+    const getFile = vi
+      .spyOn(service.app.get(S3Service), 'getFile')
+      .mockResolvedValue(undefined)
+
+    const result = await tools.getCodeSource(
+      ordinanceId,
+      electedOfficeId,
+      organizationSlug,
+    )
+    expect(result.available).toBe(true)
+    expect(result).not.toHaveProperty('toc')
+    expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the native TOC readable after its run is pruned', async () => {
+    const record = await seedCodeRecord(organizationSlug)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape-hash',
+        input: { organizationSlug },
+        artifact: { toc: [{ title: 'Different artifact contents' }] },
       },
-      code_found: true,
-      code_source: {
-        host_type: 'municode',
-        url: 'https://library.municode.com/nc/hendersonville',
+    })
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { id: record.id },
+      data: {
+        artifactBucket: null,
+        artifactKey: null,
+        agentRunId: run.id,
+        tocSourceRunId: run.id,
+        tocEntries: {
+          create: { ordinal: 0, title: 'Chapter 3 - Noise', number: '3' },
+        },
       },
-      confidence: 'high',
-      data_quality: 'ok',
+    })
+    const getSource = () =>
+      tools.getCodeSource(ordinanceId, electedOfficeId, organizationSlug)
+    const stored = {
+      available: true,
       toc: [{ title: 'Chapter 3 - Noise', number: '3' }],
-      code_capture: { saved: false, files: [], note: null },
     }
+    await expect(getSource()).resolves.toMatchObject(stored)
+    await service.prisma.agentRun.delete({ where: { id: run.id } })
+    await expect(getSource()).resolves.toMatchObject(stored)
+  })
 
-    const seedNativeRecord = async () => {
-      const run = await service.prisma.agentRun.create({
-        data: {
-          agentName: 'find_existing_ordinances',
-          organizationSlug,
-          status: AgentRunStatus.completed,
-          manifest: {},
-          shapeHash: 'a-shape-hash',
-          input: { organizationSlug },
-          artifact: nativeRunArtifact,
-        },
-      })
-      await service.prisma.ordinanceCodeRecord.create({
-        data: {
-          organizationSlug,
-          codeFound: true,
-          dataQuality: 'OK',
-          confidence: 'HIGH',
-          hostType: 'MUNICODE',
-          url: 'https://library.municode.com/nc/hendersonville',
-          place: 'Hendersonville',
-          state: 'NC',
-          verifiedEvidence: 'Homepage lists City of Hendersonville, NC.',
-          artifactBucket: null,
-          artifactKey: null,
-          agentRunId: run.id,
-          verifiedAt: new Date(),
-        },
-      })
-      return run
-    }
-
-    it('reads the toc from the AgentRun row when the S3 pointers are null', async () => {
-      await seedNativeRecord()
-      const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
-
-      const result = await tools.getCodeSource(
+  it('does not return another office’s record', async () => {
+    const other = await seedOrdinance(service.user.id)
+    await seedCodeRecord(other.organizationSlug)
+    await expect(
+      tools.getCodeSource(ordinanceId, electedOfficeId, other.organizationSlug),
+    ).resolves.toMatchObject({ available: false, reason: 'no_record' })
+    await expect(
+      tools.getCodeSource(
         ordinanceId,
-        electedOfficeId,
-        organizationSlug,
-      )
-
-      if (!result.available) throw new Error('expected available')
-      expect(result.toc).toEqual([{ title: 'Chapter 3 - Noise', number: '3' }])
-      expect(getFile).not.toHaveBeenCalled()
-    })
-
-    it('omits the toc when the native run has been pruned', async () => {
-      const run = await seedNativeRecord()
-      await service.prisma.agentRun.delete({ where: { id: run.id } })
-
-      const result = await tools.getCodeSource(
-        ordinanceId,
-        electedOfficeId,
-        organizationSlug,
-      )
-
-      if (!result.available) throw new Error('expected available')
-      expect(result.toc).toBeUndefined()
-    })
+        other.electedOfficeId,
+        other.organizationSlug,
+      ),
+    ).rejects.toThrow(NotFoundException)
   })
 
   it('persists current-law findings readable by later steps', async () => {

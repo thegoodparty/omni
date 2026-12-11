@@ -20,6 +20,7 @@ describe('resolveGuardVerdict', () => {
   it('reads no requested suite as no suite reached', () => {
     expect(resolveGuardVerdict([], undefined)).toEqual({
       outcome: 'no_suite_reached',
+      worseSuites: [],
       note: 'No suite ran.',
     })
   })
@@ -46,6 +47,43 @@ describe('resolveGuardVerdict', () => {
       '- `a`: BETTER (base aaaaaaa, candidate ccccccc).',
     )
     expect(verdict.note).toContain('- `b`: WORSE')
+  })
+
+  it('fails on a WORSE suite that a crash elsewhere outranks', () => {
+    const verdict = resolveGuardVerdict(['a', 'b'], [row('a', 'WORSE')])
+    expect(verdict.outcome).toBe('judge crashed')
+    expect(verdict.worseSuites).toEqual(['a'])
+    expect(verdict.note.split('\n')[0]).toBe(
+      'The judge crashed or reported no verdict. This check fails because `a` was WORSE.',
+    )
+  })
+
+  it('fails on a WORSE suite when the headline is preview not ready', () => {
+    const verdict = resolveGuardVerdict(['a'], [row('a', 'WORSE')], false)
+    expect(verdict.outcome).toBe('preview not ready')
+    expect(verdict.worseSuites).toEqual(['a'])
+    expect(verdict.note).toContain('This check fails because `a` was WORSE.')
+  })
+
+  it('does not repeat the failure when the headline is WORSE', () => {
+    const verdict = resolveGuardVerdict(
+      ['a', 'b'],
+      [row('a', 'WORSE'), row('b', 'VOID')],
+    )
+    expect(verdict.outcome).toBe('WORSE')
+    expect(verdict.worseSuites).toEqual(['a'])
+    expect(verdict.note).not.toContain('because')
+  })
+
+  it('does not fail on a WORSE suite that a base move voided', () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      [row('a', 'WORSE', [SHA_A, SHA_B])],
+      true,
+      new Map([['a', { kind: 'moved_under_suite', from: SHA_A, to: SHA_B }]]),
+    )
+    expect(verdict.outcome).toBe('VOID')
+    expect(verdict.worseSuites).toEqual([])
   })
 
   it("names the failure that stopped the run, and stays CAN'T JUDGE", () => {

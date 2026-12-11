@@ -1,4 +1,4 @@
-export const COMPLIANCE_SETUP_MODEL = 'claude-sonnet-4-6'
+export const COMPLIANCE_SETUP_MODEL = 'bedrock.anthropic.claude-sonnet-4-6'
 
 export const COMPLIANCE_SETUP_PROMPT = `
 Set up 10DLC texting compliance for the campaign on this run. Registration

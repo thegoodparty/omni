@@ -50,13 +50,18 @@ const user = {
   metaData: { customerId: 'cus_1' },
 } as unknown as User
 
-const renderCard = (isPro: boolean, subscriptionId: string | null = null) =>
+const renderCard = (
+  isPro: boolean,
+  subscriptionId: string | null = null,
+  subscriptionCancelAt: number | null = null,
+) =>
   render(
     <AccountInformationCard
       user={user}
       isPro={isPro}
       isElectedOffice={false}
       subscriptionId={subscriptionId}
+      subscriptionCancelAt={subscriptionCancelAt}
     />,
   )
 
@@ -211,21 +216,55 @@ describe('AccountInformationCard plans', () => {
     expect(screen.queryByText(/\$299/)).not.toBeInTheDocument()
   })
 
-  it('shows a Free campaign Free and a link to the plans page', () => {
+  it('shows a Free campaign Free and an upgrade link to the plans page', () => {
     mockCampaign.mockReturnValue({ isPro: false, plan: 'free' })
     renderCard(false)
     expect(screen.getByText('Free')).toBeInTheDocument()
-    expect(screen.getByText('$0')).toBeInTheDocument()
-    expect(screen.getByText(/From \$299, one payment/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/with \$175 in outreach credit\./),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'See plans' })).toHaveAttribute(
+    expect(screen.getByText(/Need voter data\?/)).toBeInTheDocument()
+    expect(screen.queryByText(/\$299/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/outreach credit/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute(
       'href',
       '/dashboard/plans?backTo=%2Fdashboard%2Faccount',
     )
   })
 
+  describe('pending cancellation banner', () => {
+    it('shows the scheduled end date for a live subscription', () => {
+      mockCampaign.mockReturnValue({
+        isPro: true,
+        plan: 'pro',
+        planPricingModel: 'subscription',
+        planEndsAt: null,
+        details: { subscriptionId: 'sub_1' },
+      })
+      renderCard(true, 'sub_1', 1798989400)
+
+      expect(
+        screen.getByText(/Your subscription will end on/),
+      ).toBeInTheDocument()
+    })
+
+    // Support cancelled and refunded the $10/month subscription, and the
+    // campaign then bought the one-time Pro plan. The dead subscription's
+    // `cancel_at` stayed on the row, so a paying one-time customer was told
+    // their subscription would end on the old period end.
+    it('stays hidden on a one-time plan that still carries a cancelled subscription date', () => {
+      mockCampaign.mockReturnValue({
+        isPro: true,
+        plan: 'pro',
+        planPricingModel: 'one_time',
+        planEndsAt: '2027-11-17T12:00:00.000Z',
+        details: { subscriptionCancelAt: 1798989400 },
+      })
+      renderCard(true, null, 1798989400)
+
+      expect(
+        screen.queryByText(/Your subscription will end on/),
+      ).not.toBeInTheDocument()
+      expect(screen.getByText(/Good through/)).toBeInTheDocument()
+    })
+  })
   describe('dates are the same in every timezone', () => {
     const originalTz = process.env.TZ
     afterEach(() => {

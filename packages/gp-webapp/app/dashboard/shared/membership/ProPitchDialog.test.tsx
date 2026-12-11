@@ -249,14 +249,14 @@ describe('ProPitchDialog', () => {
       <ProPitchDialog
         source="opponent_research"
         channel="opponent"
-        opponentTrigger="standout"
+        opponentTrigger="brief"
         open
         onOpenChange={vi.fn()}
       />,
     )
 
     expect(
-      screen.getByRole('dialog', { name: 'Join Pro to see ways to stand out' }),
+      screen.getByRole('dialog', { name: 'Join Pro to read their brief' }),
     ).toBeInTheDocument()
     expect(
       screen.getByText('Unlock opponent research with Pro'),

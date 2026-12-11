@@ -2,7 +2,7 @@
 
 Background agents that run inside gp-api on the Vercel AI SDK. An agent is
 one prompt, one model, its tools and an output schema. A run is one long
-conversation: no stages. Chat agents stay on `src/chats` for now.
+conversation with no stages. For chat, see the [chat architecture](../../../../docs/cap-interactive-agents.md).
 
 ## Key files
 
@@ -41,15 +41,16 @@ Agents live with their product: `trending_issues` is
 `src/campaignStrategy/opportunitiesAndChallengesAgent/`, and `self_research` is
 `src/raceOpponent/selfResearchAgent/`.
 
-## Adding an agent
+## Definition and hooks
 
 ```ts
 // agents.registry.ts
 export const AGENTS: Record<string, AgentDefinition> = {
   myAgent: defineAgent({
+    allowDeadLetterRedrive: false,
     input: z.object({ organizationSlug: z.string(), topic: z.string() }),
     output: MyOutputSchema,
-    model: 'claude-sonnet-4-6',
+    model: 'bedrock.anthropic.claude-sonnet-4-6',
     prompt: MY_PROMPT,
     tools: { webSearch, fetchPage },
     onArtifact: (artifact, run, { get }) =>
@@ -70,8 +71,7 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 - **Modeled claims require a successful modeled data read.** A tool marked
   `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
   returned `ok`. For shared people tools only `get_district_issue_signals` is
-  marked; ordinary reads and metadata do not qualify. This is the former
-  broker's `NoDataQueriesSucceeded` gate, now in the engine. The existing
+  marked; ordinary reads and metadata do not qualify. The
   `dataRequiredUnless` carve-out lets an agent name a field and values for
   outputs that do not claim data. `meeting_briefing` also uses an output-aware
   exception after schema validation: a packet-grounded briefing can publish if
@@ -104,9 +104,33 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
   the failed row.
+- Every agent must set `allowDeadLetterRedrive` explicitly. Set it to `true`
+  only when staff can reopen the same failed run after its failure hook and
+  any newer product work. Check that the failure hook and product writes are
+  safe to repeat and that stale work cannot replace a newer result. Redrive
+  itself does not call the hook, but a second terminal failure does, with the
+  same run ID. `false` keeps the dead letter for product-specific recovery.
+  This setting does not change automatic job retries or redrive of a run
+  that never reached `failed`.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).
+
+## Dead-letter redrive policy by agent
+
+| Agent | Reopen failed run? | Why |
+| --- | --- | --- |
+| `meeting_briefing` | Yes | The writer rechecks ownership and won’t overwrite a newer briefing. The failure hook only releases cached documents. |
+| `meeting_schedule` | Yes | The schedule write rejects older results before it can chain another briefing. |
+| `find_existing_ordinances` | Yes | The writer takes an organization lock and rejects stale or repeated results. The failure hook only releases cached documents. |
+| `opposition_research`, `opportunities_and_challenges` | Yes | Each section accepts writes only from its current run, and the tracker bootstrap is idempotent. |
+| `race_opponent_collection` | Yes | The writer locks the campaign and checks its current collection run before replacing rows. |
+| `campaign_tracker_tasks` | No | An old result can append as the latest task generation. |
+| `compliance_setup` | No | The product retry checks eligibility and binds a fresh run to the filing. Generic redrive cannot do that. |
+| `top_community_issues`, `trending_issues` | No | An old result can archive issues from a newer generation. |
+| `opponent_research` | No | The failure hook marks the research row failed, and the artifact writer won’t reopen that row. |
+| `race_opponent_actions`, `race_opponent_summary` | No | Failure can trigger replacement work, and old results can overwrite newer rows. |
+| `self_research` | No | The ownership check happens before the findings are fetched and isn’t repeated at the write. |
 
 ## Web tools
 
@@ -186,9 +210,7 @@ without the payload. Chat SSE and chat history still use receipts.
 
 ## Adding an agent
 
-`AGENTS` is the only registry: every entry there runs in gp-api, in every
-environment including previews. There is no second engine and no per-environment
-list.
+`AGENTS` is the registry in every environment, including previews.
 
 `trending_issues` is the template:
 
@@ -227,25 +249,27 @@ list.
    falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
    `dispatchRun`, which binds the row inside `AgentsService.run`'s transaction, is
    the pattern.
-8. An agent whose instruction fans out to researcher subagents has no
-   equivalent here: a run is one long conversation
-   ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
-   so the prompt works the categories in sequence. `self_research`'s six
-   categories are that rewrite.
+8. Keep the prompt to one conversation with no subagent fan-out. Work
+   categories in sequence, as `self_research` does.
+   See [the run shape decision](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md).
 
 ## How a run works
 
 - `run()` validates the input and, in one transaction, creates the
   `AgentRun` (`agentName`, `organizationSlug`, status `queued`, `manifest`
   and its `shapeHash`, `input`) with the input as its first `AgentMessage`
-  row, then sends the job to `agentRunCompat`. The `agentRun` worker remains
-  to drain legacy jobs. The queues cap concurrent runs at 50 and 10,
-  respectively, both per task and fleet-wide.
+  row, then sends the job to `agentRun`, capped at 50 concurrent runs
+  both per task and fleet-wide.
 - The worker loads the run's messages and calls the loop (120-minute
   attempts, five attempts). Every message the loop writes is one `AgentMessage` row, in
   order: the assistant message (its text and tool calls) and, when tools ran,
   the tool message holding their results. Only assistant rows carry the model
   and its four token counts, because only they are a model call.
+- Every string in a stored row, the input, the artifact and the run's error
+  has U+0000 and lone UTF-16 surrogates replaced with U+FFFD before the write.
+  Postgres refuses the first and Prisma the second, search snippets and
+  fetched text can carry both, and the retry would fetch the same text and
+  fail again.
 - A retry loads those rows and calls the loop again. Only completed steps are
   saved; a step in flight is redone. A saved accepted submit goes straight to
   artifact publication without a model call.
@@ -274,6 +298,12 @@ list.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 
+## Inference
+
+Background agents on ECS use the same Claude IDs via
+[Bedrock's US system profiles](../llm/README.md#inference-transports).
+A settled artifact goes straight to publication without resolving a model.
+
 ## Observability
 
 Each attempt runs under an `invoke_agent <name>` span; each tool under
@@ -290,13 +320,28 @@ so a value that is not already a `[a-z0-9_]` code becomes `_OTHER`.
 `gen_ai.conversation.id` (the run id), `gen_ai.agent.name`,
 `gen_ai.agent.version` (the shape hash) and `agento11y.record=true` on
 every span inside the run, the AI SDK's model-call spans included, for
-Grafana Agent Observability's OTLP path. Prompt and reply text are never
-recorded.
+Grafana Agent Observability's OTLP path. Only the model calls carry the
+provider and model used for [usage and cost](../llm/README.md#agent-observability);
+the enclosing run span is not another generation. Prompt and reply text are
+never recorded.
+
+A model call that fails on a run with private people tools is the one failure
+the loop replaces, with `Model generation failed`, because the provider's own
+text can echo the prompt. It reports the failure on an `agent model call failed`
+line with the run id, the agent and the model (`modelCallFailure` in
+`aiSdkLoop.ts`): the provider error's name and HTTP status always, and its
+message and cause only for a 401, 403 or 404, the refusals whose text names the
+fix and carries no prompt content. Every other error type — a validation error
+quoting the bad value, a parse error quoting the stream — is logged by type and
+status alone, as the chat path in `llm.service.ts` does. It hands over those
+fields rather than the error object, which carries the request body.
+Everything else is thrown as the provider threw it and reaches the queue's
+dead-letter log intact.
 
 ## Tests
 
 `agents.service.test.ts` is the pattern: register a test agent in `AGENTS`
-for the file (and delete it after), `vi.spyOn(AgentModels, 'resolve')` to
+for the file (and delete it after), `vi.spyOn(agentModels, 'resolveAgentModel')` to
 return a `MockLanguageModelV3`, call `AgentsService.run`, then
 `service.jobs.settle()` and assert on the rows.
 `agents.service.shutdown.test.ts` stops a stand-in gp-api task mid-run to
@@ -313,42 +358,33 @@ and `createdBefore`, paginated with `limit`/`offset`; duration is derived from
 returns the run plus its `AgentMessage` rows in `index` order, each with its
 `parts` and, on assistant rows, the model and its four token counts. There is
 no retry: re-running an agent from here would bypass the dispatcher's gates.
-`admin/agent-runs` next door reads both native compliance runs and retired
-`ExperimentRun` history, normalizing them to the historical shape. Its M2M
-retry is a compatibility wrapper for the native compliance dispatcher. The
-background-agent surface's shapes are in contracts `backgroundAgentRuns/`.
+`admin/agent-runs` reads current compliance runs and the private staff
+archive (`staff_agent_history.archived_run`), using the same response shape for
+both. Its M2M retry calls the compliance dispatcher. The background-agent surface uses the contracts in
+`backgroundAgentRuns/`.
 
 ## The judge's run routes
 
-`agentRunRoutes.controller.ts` is the only HTTP way to start any background
-agent
-([`docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md`](../../../docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md)).
-The Universal Judge holds a base URL and a signed-in user and nothing else, and
-these are the two routes it calls:
+The [Universal Judge](../../../../docs/agent-evals.md) holds a base URL and a
+signed-in user. It starts and polls background runs through these routes:
 
 ```
 POST /v1/agents/:name/runs   { input }  -> { runId }
 GET  /v1/agents/runs/:runId             -> { status, artifact, error }
 ```
 
-- **Dev and previews only.** Both 404 on prod and qa
-  (`isDevOnlyRouteEnabled`), the same gate as the community-issues seed.
+- **Non-prod only.** Both use `isDevOnlyRouteEnabled`, the same gate as the
+  community-issues seed.
 - **The caller must belong to the org the input names.** Owner or membership,
   resolved the way `UseOrganizationGuard` resolves it; anyone else gets that
   guard's 404.
-- **`POST` starts a gp-api run.** `AgentsService.run` on the native engine,
-  with `allowTestUser: true`, because every judge run brings a new
-  `@test.goodparty.org` user the product's dispatch guard would refuse. There
-  is no engine choice left to make.
-- **`GET` returns the run's own artifact.** An `AgentRun` keeps its artifact in
-  the row, so the read needs no object store and there is no second vocabulary to
-  translate.
+- **`POST` starts a gp-api run.** It calls `AgentsService.run` with
+  `allowTestUser: true` so the judge's test user can run it.
+- **`GET` returns the run's own artifact.** It reads the JSON from `AgentRun`.
 - **`compliance_setup`** can be started by test users for an organization they
   own. Its pairwise suite uses a synthetic campaign per arm and the existing
   Vercel and Peerly mocks in dev and previews.
-- **A suite writes one input, in the legacy snake_case shape**, which is
-  the shape every agent has. The route converts the keys to gp-api's
-  camelCase when it dispatches and fills `today` when the definition requires
-  it.
+- **Suite input keys are snake_case.** The route maps them to gp-api
+  camelCase input and fills `today` when the definition requires it.
 - **Nothing here reads a run's messages.** The judge grades the artifact; a
   transcript would be a second read route.

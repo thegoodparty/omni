@@ -89,6 +89,48 @@ describe('JobsService', () => {
     expect(row?.version).toBe(46)
   })
 
+  it.each(['agentRunCompat', 'agentRunCompat-dlq'])(
+    'refuses to retire a nonempty compatibility queue (%s)',
+    async (queue) => {
+      const boss = new PgBoss({
+        connectionString: requireEnv('DATABASE_URL'),
+        migrate: false,
+        supervise: false,
+        schedule: false,
+        registerInstance: false,
+      })
+      await boss.start()
+      const task = new JobsService(
+        JOBS,
+        SCHEDULES,
+        service.app.get(PrismaService),
+        service.app.get(ModuleRef),
+        await service.app.resolve(PinoLogger),
+      )
+      try {
+        await boss.createQueue('agentRunCompat-dlq')
+        await boss.createQueue('agentRunCompat', {
+          deadLetter: 'agentRunCompat-dlq',
+        })
+        const id = randomUUID()
+        await boss.send(queue, { runId: randomUUID() }, { id })
+        await expect(task.onModuleInit()).rejects.toThrow(
+          'Drain agentRunCompat and its dead letters before deploy',
+        )
+        expect(await boss.findJobs(queue)).toMatchObject([{ id }])
+        await boss.deleteJob(queue, id)
+
+        await task.onModuleInit()
+        expect(await boss.getQueue('agentRunCompat')).toBeNull()
+        expect(await boss.getQueue('agentRunCompat-dlq')).toBeNull()
+        expect(await boss.getQueue('agentRun')).not.toBeNull()
+      } finally {
+        await task.onModuleDestroy()
+        await boss.stop({ graceful: false })
+      }
+    },
+  )
+
   it('tells a test without workers that settle and runSchedule need them', async () => {
     await expect(service.jobs.settle()).rejects.toThrow(
       'needs useTestService({ jobs: true })',

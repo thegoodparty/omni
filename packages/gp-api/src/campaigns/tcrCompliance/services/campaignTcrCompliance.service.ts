@@ -24,7 +24,6 @@ import {
 import {
   AgentRunStatus,
   Campaign,
-  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrCompliance,
@@ -35,7 +34,7 @@ import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { JobsService } from '@/jobs/jobs.service'
-import { findLaterFinishedComplianceRun } from '@/shared/util/complianceRuns.util'
+import { hasArchivedAgentRun } from '@/shared/util/archivedAgentRuns.util'
 import {
   getUserFullName,
   isInternalUser,
@@ -97,6 +96,10 @@ import {
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
+import {
+  isPeerlyApiError,
+  PeerlyBrandProbeException,
+} from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignVerifyPinNotIssuedException } from '../utils/campaignVerifyPinNotIssued.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
@@ -499,54 +502,75 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       },
     })
 
-    for (const record of candidates) {
-      signal?.throwIfAborted()
-      // Claimed in its own committed write before any Peerly call, so no
-      // connection or transaction is held open across them, and cleared
-      // after, scoped to this pass's stamp.
-      const claimedAt = new Date()
-      const claim = await this.model.updateMany({
-        where: {
-          id: record.id,
-          status: TcrComplianceStatus.submitted,
-          OR: [
-            { usecaseSubmitClaimedAt: null },
-            {
-              usecaseSubmitClaimedAt: {
-                lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+    // Per-record Peerly failures are `warn`s (nobody is waiting on this
+    // sweep), so the pass counts them itself: several in one pass is a Peerly
+    // outage and still pages, once. Reported from `finally` so an aborted pass
+    // still surfaces it.
+    const failedRecordIds = new Set<string>()
+    let polled = 0
+    try {
+      for (const record of candidates) {
+        signal?.throwIfAborted()
+        // Claimed in its own committed write before any Peerly call, so no
+        // connection or transaction is held open across them, and cleared
+        // after, scoped to this pass's stamp.
+        const claimedAt = new Date()
+        const claim = await this.model.updateMany({
+          where: {
+            id: record.id,
+            status: TcrComplianceStatus.submitted,
+            OR: [
+              { usecaseSubmitClaimedAt: null },
+              {
+                usecaseSubmitClaimedAt: {
+                  lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+                },
               },
-            },
-          ],
-        },
-        data: { usecaseSubmitClaimedAt: claimedAt },
-      })
-      if (claim.count === 0) {
-        this.logger.info(
-          { tcrComplianceId: record.id },
-          '[TCR Compliance] Usecase submission already in progress; skipping',
-        )
-        continue
-      }
-      try {
-        // Re-read after the claim: a pass that finished since the read above
-        // has moved the record off `submitted`.
-        const current = await this.model.findUnique({
-          where: { id: record.id },
+            ],
+          },
+          data: { usecaseSubmitClaimedAt: claimedAt },
         })
-        if (current?.status === TcrComplianceStatus.submitted) {
-          await this.submitUsecaseIfVerified(current)
+        if (claim.count === 0) {
+          this.logger.info(
+            { tcrComplianceId: record.id },
+            '[TCR Compliance] Usecase submission already in progress; skipping',
+          )
+          continue
         }
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id },
-          '[TCR Compliance] Failed to submit usecase for verified record',
-        )
-      } finally {
-        await this.model.updateMany({
-          where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
-          data: { usecaseSubmitClaimedAt: null },
-        })
+        try {
+          // Re-read after the claim: a pass that finished since the read above
+          // has moved the record off `submitted`.
+          const current = await this.model.findUnique({
+            where: { id: record.id },
+          })
+          if (current?.status === TcrComplianceStatus.submitted) {
+            await this.submitUsecaseIfVerified(current, () =>
+              failedRecordIds.add(record.id),
+            )
+          }
+        } catch (err) {
+          // Counting happens where the demoted call fails, not here: an
+          // /approve or /finalize failure already pages on its own at the
+          // error level it keeps, and adding it here would write a second,
+          // false "Peerly may be down" line for a data 400.
+          this.logger.error(
+            { err, tcrComplianceId: record.id },
+            '[TCR Compliance] Failed to submit usecase for verified record',
+          )
+        } finally {
+          await this.model.updateMany({
+            where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
+            data: { usecaseSubmitClaimedAt: null },
+          })
+        }
+        polled++
       }
+    } finally {
+      this.peerlyIdentityService.reportBackgroundReadPassFailures({
+        pass: 'TCR usecase sweep',
+        failed: failedRecordIds.size,
+        polled,
+      })
     }
   }
 
@@ -640,7 +664,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
   }
 
-  private async submitUsecaseIfVerified(tcrCompliance: TcrCompliance) {
+  // `onBackgroundReadFailure` counts this record's failure for the sweep: only
+  // the two calls demoted with `backgroundRead` (the probe and the mint) report
+  // through it, because those are the ones that leave no other trace. The
+  // writes after them keep the error level and the Slack post, so they need no
+  // pass counter on top of that.
+  private async submitUsecaseIfVerified(
+    tcrCompliance: TcrCompliance,
+    onBackgroundReadFailure?: () => void,
+  ) {
     const { peerlyIdentityId } = tcrCompliance
     if (!peerlyIdentityId) {
       return
@@ -661,12 +693,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     let profileResponse: PeerlyIdentityProfileResponseBody | null
     try {
       // This is a background sweep with no human waiting, so a transient Peerly
-      // read failure must not page the 10DLC Slack channel (it logs + throws
-      // below, and the next sweep retries).
+      // read failure is a `warn`, not a page (it logs + throws below, and the
+      // next sweep retries). The sweep's pass counter turns several failures
+      // into the one error line a real outage still gets.
       profileResponse = await this.peerlyIdentityService.getIdentityProfile(
         peerlyIdentityId,
         campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
     } catch (err) {
       // A deleted/orphaned Peerly identity 404s here; skip rather than letting
@@ -674,17 +707,32 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       if (err instanceof NotFoundException) {
         return
       }
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
       throw err
     }
     if (profileResponse?.profile?.status !== PEERLY_PROFILE_STATUS_PENDING) {
       return
     }
 
-    const campaignVerifyToken =
-      await this.peerlyIdentityService.createCampaignVerifyToken(
-        peerlyIdentityId,
-        campaign,
-      )
+    // One record's create_cv_token failure is this background pass's failure,
+    // not an incident: `backgroundRead` keeps it at `warn` (no Slack post) and
+    // the pass total below is what still pages when Peerly is down.
+    let campaignVerifyToken: string | undefined
+    try {
+      campaignVerifyToken =
+        await this.peerlyIdentityService.createCampaignVerifyToken(
+          peerlyIdentityId,
+          campaign,
+          { backgroundRead: true },
+        )
+    } catch (err) {
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
+      throw err
+    }
     if (!campaignVerifyToken) {
       return
     }
@@ -698,8 +746,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       approveResult = await this.submitCampaignVerifyToken(
         tcrCompliance,
         campaignVerifyToken,
+        { backgroundRead: true },
       )
     } catch (err) {
+      // A failed probe is a read, not a write: the record has not been touched
+      // at the vendor, so leave it `submitted` for the next pass and count it,
+      // instead of parking it in `error` where nothing re-reads it and only a
+      // warn was logged.
+      if (err instanceof PeerlyBrandProbeException) {
+        onBackgroundReadFailure?.()
+        throw err
+      }
+      // On approve failure, mark the record `error` so the sweep's `submitted`
+      // filter stops re-selecting it every hour (each retry re-fires the
+      // bot10DlcCompliance alert from handleApiError). `error` is retryable — a
+      // re-submit through createAgentic resets it.
       await this.model.update({
         where: { id: tcrCompliance.id },
         data: { status: TcrComplianceStatus.error },
@@ -1043,16 +1104,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         where: { id: retryRunId },
         select: { agentName: true, status: true },
       })
-      if (!run) {
-        const historical = await this.client.experimentRun.findUnique({
-          where: { runId: retryRunId },
-          select: { runId: true },
-        })
-        if (!historical) {
-          throw new NotFoundException(
-            `No agent run found with id ${retryRunId}`,
-          )
-        }
+      if (!run && !(await hasArchivedAgentRun(this.client, retryRunId))) {
+        throw new NotFoundException(`No agent run found with id ${retryRunId}`)
       }
       if (
         run?.agentName !== COMPLIANCE_SETUP_EXPERIMENT_TYPE ||
@@ -2644,6 +2697,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     if (!claimed) {
       const current = await this.model.findUnique({
         where: { id: tcrComplianceId },
+        select: {
+          agenticRunId: true,
+          kickoffSentAt: true,
+          agenticDispatchAttemptedAt: true,
+          legacyAgenticRun: {
+            select: { runId: true, runCreatedAt: true, completed: true },
+          },
+        },
       })
       if (!current?.agenticRunId) {
         if (
@@ -2675,35 +2736,21 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
         return null
       }
-      if (!existingRun) {
-        const historical = await this.client.experimentRun.findFirst({
-          where: {
-            runId: current.agenticRunId,
-            organizationSlug: scope.organizationSlug,
-            experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
-            OR: [
-              { params: { path: ['campaign_id'], equals: campaignId } },
-              { params: { path: ['campaignId'], equals: campaignId } },
-            ],
-          },
-          select: { status: true, createdAt: true },
-        })
-        if (
-          historical?.status === ExperimentRunStatus.COMPLETED ||
-          (historical &&
-            (await findLaterFinishedComplianceRun(
-              this.client,
-              scope.organizationSlug,
-              campaignId,
-              historical.createdAt,
-            )))
-        ) {
-          this.logger.info(
-            { tcrComplianceId, historicalRunId: current.agenticRunId },
-            '[TCR Compliance] Legacy run or its successor already completed',
-          )
-          return null
-        }
+      const historical = current.legacyAgenticRun
+      if (
+        !existingRun &&
+        historical?.runId === current.agenticRunId &&
+        (historical.completed ||
+          (await this.findLaterFinishedComplianceRun(
+            scope,
+            historical.runCreatedAt,
+          )))
+      ) {
+        this.logger.info(
+          { tcrComplianceId, historicalRunId: current.agenticRunId },
+          '[TCR Compliance] Legacy run or its successor already completed',
+        )
+        return null
       }
 
       // A successor can own the work without being linked from this filing.
@@ -2823,10 +2870,8 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
       }
       if (retry && 'historicalRun' in retry) {
-        const laterFinished = await findLaterFinishedComplianceRun(
-          this.client,
-          scope.organizationSlug,
-          scope.campaignId,
+        const laterFinished = await this.findLaterFinishedComplianceRun(
+          scope,
           retry.historicalRun.createdAt,
         )
         if (laterFinished) {
@@ -3144,6 +3189,36 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return run?.id ?? null
   }
 
+  private async findLaterFinishedComplianceRun(
+    {
+      organizationSlug,
+      campaignId,
+    }: { organizationSlug: string; campaignId: number },
+    createdAt: Date,
+  ): Promise<string | null> {
+    const [historical, native] = await Promise.all([
+      this.client.campaignLegacyComplianceCompletion.findUnique({
+        where: { campaignId, runCreatedAt: { gt: createdAt } },
+        select: { runId: true, runCreatedAt: true },
+      }),
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: AgentRunStatus.completed,
+          input: { path: ['campaignId'], equals: campaignId },
+          createdAt: { gt: createdAt },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true, createdAt: true },
+      }),
+    ])
+    return native &&
+      (!historical || isAfter(native.createdAt, historical.runCreatedAt))
+      ? native.id
+      : (historical?.runId ?? null)
+  }
+
   // The newest run of this campaign. Used to tell "the pointer names a dead
   // predecessor" from "its successor already finished" — a `supersede` does not
   // repoint the record at its successor, so the pointer alone cannot answer
@@ -3385,6 +3460,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   async submitCampaignVerifyToken(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ) {
     // Synthetic rows hold the bypass token, never a real Peerly PIN; posting
     // it to the brand would send a fake token to the vendor.
@@ -3394,6 +3470,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return this.peerlyIdentityService.submitCampaignVerifyTokenToBrand(
       tcrCompliance,
       campaignVerifyToken,
+      options,
     )
   }
 }

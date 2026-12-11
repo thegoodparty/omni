@@ -29,6 +29,7 @@ export default defineConfig({
     // A case runs three attempts, and an attempt can be a real agent run plus
     // one or more model calls. This is a ceiling for a hung test, not a budget.
     testTimeout: 180_000,
+    maxConcurrency: 5,
     maxWorkers: process.env.CI ? undefined : 4,
   },
 })

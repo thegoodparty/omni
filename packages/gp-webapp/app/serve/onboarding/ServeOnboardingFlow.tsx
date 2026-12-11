@@ -116,8 +116,17 @@ const SERVE_STEP_VIEWED_EVENTS: Partial<Record<ServeStepId, string>> = {
 // Someone who just won gets the warm welcome; every other office gets the
 // stepper below. The gate decides before either shows, so the stepper never
 // flashes ahead of the welcome.
-export default function ServeOnboardingFlow(): React.JSX.Element {
-  return <WarmWelcomeGate fallback={<StepperOnboardingFlow />} />
+export default function ServeOnboardingFlow({
+  opensWelcome = false,
+}: {
+  opensWelcome?: boolean
+}): React.JSX.Element {
+  return (
+    <WarmWelcomeGate
+      fallback={<StepperOnboardingFlow />}
+      opensWelcome={opensWelcome}
+    />
+  )
 }
 
 function StepperOnboardingFlow(): React.JSX.Element {

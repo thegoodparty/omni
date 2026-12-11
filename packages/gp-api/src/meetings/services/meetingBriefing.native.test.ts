@@ -8,12 +8,11 @@ import {
   AgentMessageRole,
   AgentRunStatus,
   ElectedOfficeWinSource,
-  ExperimentRunStatus,
   UserAgendaSource,
 } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentsService } from '@/agents/agents.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -188,22 +187,15 @@ describe('an older run cannot replace a newer one’s briefing', () => {
     const uploadDate = isoDate(addDays(new Date(), 1))
     const briefingDate = addDays(parseIsoDateAsUTC(uploadDate), 1)
     const meetingDate = isoDate(briefingDate)
-    const previous = await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: orgSlug,
-        experimentType: BRIEFING,
-        status: ExperimentRunStatus.COMPLETED,
-        createdAt: subDays(new Date(), 1),
-      },
-    })
+    const historicalBriefingId = 'historical-briefing'
     const slot = await service.prisma.meetingBriefing.create({
       data: {
         electedOfficeId: eo.id,
         meetingDate: briefingDate,
         meetingTime: '19:00',
         meetingTimezone: 'America/Chicago',
-        experimentRunId: previous.runId,
-        sourceRunCreatedAt: previous.createdAt,
+        experimentRunId: historicalBriefingId,
+        sourceRunCreatedAt: subDays(new Date(), 1),
         artifactBucket: 'legacy-artifacts',
         artifactKey: 'meeting_briefing/artifact.json',
       },
@@ -215,7 +207,7 @@ describe('an older run cannot replace a newer one’s briefing', () => {
         source: UserAgendaSource.URL,
         sourceUrl: 'https://city.gov/agenda.pdf',
         uploadedByUserId: service.user.id,
-        experimentRunId: previous.runId,
+        experimentRunId: historicalBriefingId,
         publishedAt: slot.updatedAt,
         publishedMeetingDate: slot.meetingDate,
       },
@@ -716,8 +708,8 @@ describe('native briefing people evidence', () => {
           ]),
     ]
     const prompts: string[] = []
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
-      modelId: 'claude-sonnet-4-6',
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
       model: new MockLanguageModelV3({
         doStream: async ({ prompt }) => {

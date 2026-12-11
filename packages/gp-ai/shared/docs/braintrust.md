@@ -23,9 +23,6 @@ Each folder in gp-ai maps to a Braintrust project. Pass the project name in code
 | Folder | Braintrust Project |
 |--------|-------------------|
 | `serve/hierarchical_discovery` | `hierarchical-discovery` |
-| `ai_generated_campaign_plan` | `campaign-plan` |
-| `serve/analyze_texts` | `analyze-texts` |
-| `hubspot_ddhq_match` | `hubspot-ddhq-match` |
 
 Within `hierarchical-discovery`, `ClusterAnalyzer` loads one of two prompt slugs
 to name a cluster's theme, picked by the v1_pipeline orchestrator from the

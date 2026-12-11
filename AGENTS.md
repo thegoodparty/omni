@@ -47,11 +47,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | -------------------------------------- | --------------------------------------------- |
 | **Working inside package X**           | **`packages/X/AGENTS.md`** (then nested ones) |
 | Understanding the system / service map | `docs/architecture.md`                        |
-| Our AI agent platform (CAP) — overview | `docs/cap.md`                                 |
-| Background agents (pg-boss jobs in gp-api) | `packages/gp-api/src/agents/AGENTS.md`    |
-| Writing or running an agent eval (pairwise judge or expected-result) | `docs/agent-evals.md` |
-| Judging an agent change (pairwise eval) | `packages/judge/AGENTS.md`                   |
-| Interactive AI chat (the `ai` SDK)     | `docs/cap-interactive-agents.md`              |
+| Product agents (CAP): runtime, chat, evals, operations | [`docs/cap.md`](docs/cap.md) |
 | The Python AI services + their infra   | `packages/gp-ai/AGENTS.md`                    |
 | **Writing any user-facing copy**       | **`docs/product-copy.md`**                    |
 | **Writing copy Win and Serve share**   | **`docs/product-vocabulary.md`** (voters vs constituents) |
@@ -71,7 +67,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | Checking UI you just made (branch, PR, prototype) against the design system | `.claude/skills/design-check/` |
 | Cleaning up design-system drift in shipped UI, one scope at a time | `.claude/skills/design-refactor/` |
 | Design rules + fixtures for Claude Design | `docs/design-memory/`                      |
-| Product briefs, one-pagers, customer quotes | `product-brief`, `product-one-pager`, `voice-of-customer` skills (data stays in private `product-os`) |
+| Product briefs, one-pagers, customer quotes | `product-brief` (one Problems Roadmap card in ClickUp holding the one-pager and its brief) and `voice-of-customer` skills (customer data stays in private `product-os`) |
 | Querying analytics data / Databricks   | `docs/databricks.md`                          |
 | Proposing how to build a feature (options, before any detailed design) | `.claude/skills/build-shape/` |
 | Delegate reviewer blocked a correct PR or missed a bug, and you want it fixed | Hill-climb it from Slack: `docs/hill-climbing.md` in the `thegoodparty/ops` repo |

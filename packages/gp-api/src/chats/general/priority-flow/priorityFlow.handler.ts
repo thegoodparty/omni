@@ -4,6 +4,7 @@ import {
   Injectable,
   Optional,
 } from '@nestjs/common'
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { PinoLogger } from 'nestjs-pino'
 import { format, formatISO } from 'date-fns'
 import {
@@ -66,6 +67,7 @@ import { buildPresentPastOutreachTool } from '../chat-tools/presentPastOutreach.
 import { buildSizeOutreachSampleTool } from '../chat-tools/sizeOutreachSample.tool'
 import { buildSizeRoundOneTool } from '../chat-tools/sizeRoundOne.tool'
 import { buildReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import {
   buildReadReportBackTool,
@@ -83,11 +85,11 @@ import { buildPriorityFlowSystemPrompt } from './priorityFlow.prompt'
 import { voterFilterBaseSchema } from '@/shared/schemas/voterFilterBase.schema'
 
 // Sensitive scope: the priority, its status, constituent counts and past
-// outreach all flow into the model context, so it runs Anthropic-only. The
-// registry fails closed if any of these is not claude-routed.
+// outreach all flow into the model context, so it runs only supported Claude models. The
+// registry fails closed if an unsupported model is configured.
 export const PRIORITY_FLOW_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // Every draft goes out under the official's name, and the drawer refuses one
@@ -588,6 +590,12 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
         organizationSlug: ctx.organizationSlug,
         timeZone: resolveSendWindowTimeZone(ctx.state),
       }),
+      read_card_drafts: buildReadCardDraftsTool({
+        outreach: this.outreach,
+        organizationSlug: ctx.organizationSlug,
+        priorityId: ctx.priorityId,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      }),
     }
 
     if (ctx.outreachFeedbackEnabled) {
@@ -633,11 +641,8 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
       Object.assign(tools, panelTools)
     }
 
-    // Web search runs through Anthropic's native tool (the scope is
-    // Claude-only) so queries stay within the enterprise agreement. Gated on
-    // the key here so the prompt never advertises an unregistered tool.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
     }
 
     if (this.peopleData && ctx.peopleScope) {

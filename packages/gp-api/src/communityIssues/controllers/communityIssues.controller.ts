@@ -172,4 +172,14 @@ export class CommunityIssuesController {
     )
     return priorityToApi(priority)
   }
+
+  @Post(':id/dismiss')
+  @UseElectedOffice()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async dismissIssue(
+    @ReqElectedOffice() electedOffice: ElectedOffice,
+    @Param() { id }: IssueIdParamDto,
+  ) {
+    await this.prioritize.dismiss(id, electedOffice.organizationSlug)
+  }
 }

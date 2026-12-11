@@ -40,9 +40,7 @@ manual wave's upload, the stall alert and the five-day backstop):
   hand-off row yet, a null window still just waits. Past that window it waits
   for the hand-off to be `replies_submitted` (or, with no row, while the send is
   `pending`/`in_progress`), then closes the wave. Detail: `src/contacts/docs/flows-managed-civic-panel.md`.
-- **The api variants are gated.** They stay manual unless
-  `S2W_PANEL_WAVE_API_ENABLED=true`, because nothing advances an `api` row
-  until the Scale to Win sweep ships; the sweep's PR removes the gate. The
-  handler and mode are frozen on the hand-off row, `api_auto` acts as shadow
-  outside prod, and an org whose owner `isInternalUser` matches stays manual:
+- **The api variants are frozen per wave.** The handler and mode are frozen
+  on the hand-off row, `api_auto` acts as shadow outside prod, and an org whose
+  owner `isInternalUser` matches stays manual:
   `docs/adr/2026-11-23-api-panel-waves-progress-on-the-text-handoff.md`.

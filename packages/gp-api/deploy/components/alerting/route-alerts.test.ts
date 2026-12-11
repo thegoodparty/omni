@@ -4,6 +4,7 @@ import {
   ControllerName,
   ROUTE_MAP,
 } from '../../../src/generated/route-types'
+import { completionResponse } from '../../../src/observability/logging/logger-module'
 import {
   CONTROLLERS_WITHOUT_ROUTE_ALERTS,
   GLOBAL_ALERTS,
@@ -733,10 +734,10 @@ describe('which statuses count as an error', () => {
     expect(contacts.length).toBeGreaterThan(0)
 
     expect(expr).toContain(
-      '( response_statusCode >= 500 and response_statusCode != 504 )',
+      '( response_statusCode >= 500 and response_statusCode != 504 and response_retryAfter = "" )',
     )
     expect(expr).toContain(
-      `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(contacts)])}\` )`,
+      `( response_statusCode = 504 and request_endpoint !~ \`${routeEndpointPattern([...new Set(contacts)])}\` and response_retryAfter = "" )`,
     )
     expect(expr).toContain('response_statusCode = ""')
   })
@@ -896,7 +897,7 @@ describe('every controller is accounted for', () => {
   // generated rule is what would survive deleting it, which makes the deletion
   // look free. It is not — the ratio rule is what still works if these routes'
   // error volume returns to where it was when the generated rule was judged
-  // unusable, and it is where the known causes live.
+  // unusable.
   it('keeps both layers on the two public controllers', () => {
     const slugs = new Set(GLOBAL_ALERTS.map((alert) => alert.slug))
 
@@ -975,6 +976,52 @@ describe('a single error pages', () => {
   it('fires on one error on every rule', () => {
     for (const alert of ALERTS) {
       expect(alert.threshold, alert.slug).toBe(0)
+    }
+  })
+})
+
+// ENG-11848. The read cap refuses a machine read with a 503 and a Retry-After,
+// and on 2026-12-08 that decision paged eleven routes in one minute. The route
+// rules now ignore anything that answered with a retry hint, which is only safe
+// because the completion line carries that hint: a rename on either side of
+// this coupling would silently put the whole wave back in the count, with every
+// other test still green.
+describe('the machine-read shed is not a route error', () => {
+  const RETRY_LATER = 'response_retryAfter = ""'
+
+  it('reads the field the completion line actually carries', () => {
+    expect(
+      completionResponse({
+        statusCode: 503,
+        headers: { 'content-length': '82', 'retry-after': '10' },
+      }),
+    ).toHaveProperty('retryAfter', '10')
+
+    // `response` is the key pino-http logs the serializer under and OTel
+    // prefixes a nested field with it, so `response_retryAfter` is the
+    // rule-side spelling of the `retryAfter` asserted above.
+    for (const alert of ALERTS) {
+      expect(alert.expr, alert.slug).toContain(RETRY_LATER)
+    }
+  })
+
+  // The exclusion is the mark, never the status: a real 503 from the same
+  // routes still pages on its first occurrence, which is the whole reason this
+  // is not `response_statusCode != 503`.
+  it('still counts a server error that did not answer with a retry hint', () => {
+    for (const alert of ALERTS) {
+      expect(alert.expr, alert.slug).toMatch(/response_statusCode >= (400|500)/)
+      expect(alert.expr, alert.slug).not.toContain('response_statusCode != 503')
+      expect(alert.expr, alert.slug).not.toContain('response_statusCode = 503')
+    }
+  })
+
+  // The null-status clause is the other way a request fails, and a refusal
+  // always writes a status, so the two cannot overlap.
+  it('keeps counting a request that never answered', () => {
+    for (const alert of ALERTS) {
+      expect(alert.expr, alert.slug).toContain('response_statusCode = ""')
+      expect(alert.expr, alert.slug).toContain('responseTimeMs > 30000')
     }
   })
 })

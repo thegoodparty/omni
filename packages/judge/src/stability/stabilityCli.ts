@@ -16,10 +16,8 @@ import { planForBaseSkew } from '../guard/baseDrift'
 import { gitChangedPathsBetween } from '../guard/baseSkewCli'
 import { CODE_MAP } from '../guard/codeMap'
 import { suiteDirectoriesFrom } from '../guard/reach'
-import { ATTEMPTS_PER_PASS } from '../stats'
 import {
   caseReport,
-  isBetterNotHeld,
   REQUIRED_RUNS,
   renderMarkdown,
   shouldRunAgain,
@@ -64,6 +62,7 @@ const ResultsSchema = z.array(
     verdict: z.object({
       confirmed: z.array(ChangeSchema),
       possible: z.array(ChangeSchema).optional(),
+      possibleImprovements: z.array(ChangeSchema).optional(),
       cases: z.array(z.object({ caseId: z.string() })),
     }),
     notJudged: z.array(
@@ -152,6 +151,9 @@ const graderReasons = (
     ),
     ...(result.verdict.possible ?? []).map((change) =>
       line('Possible regression', change),
+    ),
+    ...(result.verdict.possibleImprovements ?? []).map((change) =>
+      line('Possible improvement', change),
     ),
   ]
 }
@@ -348,6 +350,7 @@ const main = async (): Promise<number> => {
         run: n,
         label: row?.label ?? null,
         possible: row?.possible ?? 0,
+        possibleImprovements: result?.verdict.possibleImprovements?.length ?? 0,
         counted: note === undefined,
         note:
           note === undefined
@@ -363,24 +366,15 @@ const main = async (): Promise<number> => {
         base: row?.arms.base ?? [],
         candidate: row?.arms.candidate ?? [],
         reasons: note === undefined ? graderReasons(result) : [],
-        improvements:
-          note === undefined
-            ? (result?.verdict.confirmed ?? [])
-                .filter(({ direction }) => direction === 'better')
-                .map(({ criterion, attempts }) => ({
-                  criterion,
-                  pairs: attempts.filter(
-                    ({ attempt }) => attempt <= ATTEMPTS_PER_PASS,
-                  ).length,
-                }))
-            : [],
       }
       runs.push(thisRun)
       const counted = runs.filter((r) => r.counted).length
       console.log(
         `${suite} > ${caseId} run ${n}: ${thisRun.label ?? 'no verdict'}` +
           (thisRun.possible > 0 ? ` (${thisRun.possible} possible)` : '') +
-          (isBetterNotHeld(thisRun) ? ' (seen in 2 of 3 pairs only)' : '') +
+          (thisRun.possibleImprovements > 0
+            ? ` (${thisRun.possibleImprovements} possible improvement(s))`
+            : '') +
           (thisRun.counted
             ? `, counted (${counted} of ${required})`
             : `, not counted: ${thisRun.note}`),

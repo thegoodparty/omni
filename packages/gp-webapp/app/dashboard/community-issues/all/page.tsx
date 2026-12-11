@@ -22,9 +22,11 @@ export default async function Page(): Promise<React.JSX.Element> {
     list: 'top_community',
   })
 
+  // Renumbered so the ranks stay unbroken once dismissed issues drop out.
   const issues = [...data.issues]
-    .filter((i) => i.rank !== null)
+    .filter((i) => i.rank !== null && !i.dismissed)
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
+    .map((issue, index) => ({ ...issue, rank: index + 1 }))
 
   return (
     <DashboardLayout

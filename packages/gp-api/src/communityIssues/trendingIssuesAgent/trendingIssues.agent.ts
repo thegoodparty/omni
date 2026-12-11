@@ -15,9 +15,10 @@ import {
 // The trending_issues agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off.
 export const trendingIssuesAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: TrendingIssuesInputSchema,
   output: TrendingIssuesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: TRENDING_ISSUES_PROMPT,
   tools: { getCommunityIssues, webSearch, checkLink, fetchPage, renderPage },
   onArtifact: (output, run, { get }) =>

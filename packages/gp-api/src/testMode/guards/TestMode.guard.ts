@@ -1,4 +1,5 @@
 import { IncomingRequest } from '@/authentication/authentication.types'
+import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
 import { isInternalUser } from '@/users/util/users.util'
 import {
   CanActivate,
@@ -12,9 +13,12 @@ import {
 // behalf, and the global SessionGuard admits M2M tokens without a user.
 // GET /v1/test-mode/access returns this same answer to the webapp, so the
 // UI and the API cannot disagree about who may use Test mode.
+// Non-prod only, so test orgs never land in prod analytics. IS_NON_PROD_DEPLOY
+// is a fail-closed allowlist: an unset or unexpected deploy env denies.
 export const canUseTestMode = (req: IncomingRequest): boolean => {
   const user = req.user
   return Boolean(
+    IS_NON_PROD_DEPLOY &&
     user &&
     !user.impersonating &&
     !req.actorUser &&

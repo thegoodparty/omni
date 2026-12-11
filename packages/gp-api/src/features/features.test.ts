@@ -191,6 +191,28 @@ describe('FeaturesService.getAllVariants', () => {
       expect(findOwner).toHaveBeenCalledWith({ where: { id: 10 } })
     })
 
+    it('gives a non-owner member the owner value for the Win SMS auto review and approve flags', async () => {
+      mockFetchV2.mockImplementation(async (experimentUser) =>
+        experimentUser.user_id === '10'
+          ? {
+              'win-sms-auto-review': { key: 'on', value: 'on' },
+              'win-sms-auto-approve': { key: 'on', value: 'on' },
+            }
+          : {
+              'win-sms-auto-review': { key: 'off', value: 'off' },
+              'win-sms-auto-approve': { key: 'off', value: 'off' },
+            },
+      )
+
+      const svc = await loadRealKeyService({ findUniqueOrThrow: findOwner })
+      const result = await svc.getAllVariants(volunteer, organization)
+
+      expect(result).toEqual({
+        'win-sms-auto-review': { key: 'on', value: 'on' },
+        'win-sms-auto-approve': { key: 'on', value: 'on' },
+      })
+    })
+
     it("leaves issue-capture off when the owner's evaluation fails", async () => {
       mockFetchV2.mockImplementation(async (experimentUser) => {
         if (experimentUser.user_id === '10') throw new Error('status=503')

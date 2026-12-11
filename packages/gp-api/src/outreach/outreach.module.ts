@@ -54,6 +54,7 @@ import { OutreachCompletionService } from './services/outreachCompletion.service
 import { OutreachInboundSweepService } from './services/outreachInboundSweep.service'
 import { OutreachMaterializationService } from './services/outreachMaterialization.service'
 import { OutreachAssignmentService } from './services/outreachAssignment.service'
+import { OutreachReviewService } from './services/outreachReview.service'
 import { OutreachService } from './services/outreach.service'
 import { OutreachDraftService } from './services/outreachDraft.service'
 import { OutreachDraftExpiryService } from './services/outreachDraftExpiry.service'
@@ -77,6 +78,9 @@ import { OutreachSocialGenerationService } from './services/outreachSocialGenera
 import { OutreachPhoneBankingGenerationService } from './services/outreachPhoneBankingGeneration.service'
 import { OutreachDoorKnockingGenerationService } from './services/outreachDoorKnockingGeneration.service'
 import { OutreachSmsGenerationService } from './services/outreachSmsGeneration.service'
+import { OutreachSmsReviewService } from './services/outreachSmsReview.service'
+import { OutreachSmsReviewExpireService } from './services/outreachSmsReviewExpire.service'
+import { OutreachSmsReviewJobService } from './services/outreachSmsReviewJob.service'
 import { OutreachSmsRepliesService } from './services/outreachSmsReplies.service'
 import { OutreachPollResultsService } from './services/outreachPollResults.service'
 import { OutreachServeSmsCreateService } from './services/outreachServeSmsCreate.service'
@@ -122,6 +126,8 @@ import { OutreachP2pSmsCancelService } from './services/outreachP2pSmsCancel.ser
 import { OutreachP2pSmsReconcileService } from './services/outreachP2pSmsReconcile.service'
 import { OutreachP2pSmsFreeTextsService } from './services/outreachP2pSmsFreeTexts.service'
 import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.service'
+import { OutreachPeerlyAgentService } from './services/outreachPeerlyAgent.service'
+import { CrmModule } from '@/crm/crmModule'
 
 @Module({
   imports: [
@@ -141,6 +147,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     LlmModule,
     SlackModule,
     StripeModule,
+    CrmModule,
     // ContactsModule pulls in CampaignsModule (and onward to Peerly), which
     // loops back to Outreach — defer this edge so the module graph resolves.
     forwardRef(() => ContactsModule),
@@ -193,6 +200,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
   ],
   providers: [
     OutreachService,
+    OutreachPeerlyAgentService,
     OutreachDraftService,
     OutreachDraftExpiryService,
     // The two delivery-layer entry points. Registered here in the contract
@@ -241,6 +249,9 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachPhoneBankingGenerationService,
     OutreachDoorKnockingGenerationService,
     OutreachSmsGenerationService,
+    OutreachSmsReviewService,
+    OutreachSmsReviewJobService,
+    OutreachSmsReviewExpireService,
     // The reply list behind the Serve results surface. Reads
     // poll_individual_message, the only table that stores inbound SMS text.
     OutreachSmsRepliesService,
@@ -294,6 +305,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachP2pSmsPromoService,
     OutreachMaterializationService,
     OutreachAssignmentService,
+    OutreachReviewService,
   ],
   exports: [
     OutreachService,
@@ -305,6 +317,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     // PeerlyModule imports OutreachModule (forwardRef) to reach it.
     OutreachP2pSmsCaptureService,
     OutreachAssignmentService,
+    OutreachReviewService,
     // The dev activity seed writes its Serve replies through the real
     // ingest, so panel joins land the way production writes them.
     OutreachTextHandoffService,

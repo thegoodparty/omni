@@ -9,6 +9,9 @@ import { useUser } from '@shared/hooks/useUser'
 import { usePositionName } from '@shared/hooks/usePositionName'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
+import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
+import { showWelcomeBackdrop } from 'app/serve/onboarding/warmWelcome/welcomeBackdrop'
+import { winGoesToWelcome } from 'app/dashboard/election-result/winGoesToWelcome'
 import {
   isElectionResultDismissed,
   isElectionResultSnoozed,
@@ -111,9 +114,14 @@ export const useElectionResultChat = (): ElectionResultChat => {
     }
   }, [campaign])
 
+  const welcomeFlag = useServeWarmWelcomeFlag(false)
+  const goesToWelcome = winGoesToWelcome(campaign, welcomeFlag.enabled)
   const answerWon = useCallback((): void => {
+    // On the way to the warm welcome nothing loads in between: its
+    // background fades in over Home at once and stays until it opens.
+    if (goesToWelcome) showWelcomeBackdrop()
     router.push('/dashboard/election-result?result=won')
-  }, [router])
+  }, [router, goesToWelcome])
 
   const answerNotFinal = useCallback((): void => {
     snooze()

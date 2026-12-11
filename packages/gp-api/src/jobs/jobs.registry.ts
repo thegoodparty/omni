@@ -11,6 +11,7 @@ import { ContactUploadStuckService } from '@/contactUploads/services/contactUplo
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
+import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -77,6 +78,9 @@ import { OutreachP2pSmsCaptureService } from '@/outreach/services/outreachP2pSms
 import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pSmsReconcile.service'
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
 import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
+import { OutreachSmsAdminService } from '@/outreach/services/outreachSmsAdmin.service'
+import { OutreachSmsReviewExpireService } from '@/outreach/services/outreachSmsReviewExpire.service'
+import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
 import { RunIdSchema } from '@/caseScout/schemas/caseScoutBucket.schema'
@@ -85,10 +89,8 @@ import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.s
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
 import { AgentsService } from '@/agents/agents.service'
 
-// A judge sweep queues 42 runs for one suite. Keep room for that on the
-// compat queue while the old queue drains without taking those slots.
-const LEGACY_AGENT_RUN_MAX_CONCURRENT = 10
-const COMPAT_AGENT_RUN_MAX_CONCURRENT = 50
+// A judge sweep queues 42 runs for one suite.
+const AGENT_RUN_MAX_CONCURRENT = 50
 
 // The fields a worker may read.
 export type JobRun<T extends object> = Pick<
@@ -155,16 +157,6 @@ export type ScheduleDefinition = {
 export const defineSchedule = (
   definition: ScheduleDefinition,
 ): ScheduleDefinition => definition
-
-// A retry continues from the run's last saved step; a deploy stops it
-// after its current step and it resumes on a new task.
-const agentRunJob = defineJob({
-  schema: z.object({ runId: z.string().min(1) }),
-  worker: (job, context) => context.get(AgentsService).execute(job, context),
-  alertAfterWaitingMinutes: 60,
-  timeoutMinutes: 120,
-  attempts: 5,
-})
 
 // Every job gp-api runs, keyed by pg-boss queue name. Only JobsModule imports
 // this at runtime: workers import feature services, and feature services
@@ -339,19 +331,20 @@ export const JOBS = {
     // Each step's LLM call has its own 4-minute budget.
     timeoutMinutes: 10,
   }),
+  // A retry continues from the run's last saved step; a deploy stops it
+  // after its current step and it resumes on a new task.
   // As many slots a task as the cap: the cap alone decides how many runs
   // go at once, and no task count is part of it. pg-boss spawns a worker
   // per slot, so a task can be handed every queued run up to the cap.
-  agentRun: {
-    ...agentRunJob,
-    concurrency: LEGACY_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: LEGACY_AGENT_RUN_MAX_CONCURRENT,
-  },
-  agentRunCompat: {
-    ...agentRunJob,
-    concurrency: COMPAT_AGENT_RUN_MAX_CONCURRENT,
-    maxConcurrent: COMPAT_AGENT_RUN_MAX_CONCURRENT,
-  },
+  agentRun: defineJob({
+    schema: z.object({ runId: z.string().min(1) }),
+    worker: (job, context) => context.get(AgentsService).execute(job, context),
+    alertAfterWaitingMinutes: 60,
+    timeoutMinutes: 120,
+    attempts: 5,
+    concurrency: AGENT_RUN_MAX_CONCURRENT,
+    maxConcurrent: AGENT_RUN_MAX_CONCURRENT,
+  }),
   // Agent-run dispatchers fanned out by their daily schedules, one office,
   // org, row or campaign each. The agent platform queues the runs themselves.
   // The briefing and community-issue crons dispatched 10 offices at a time
@@ -581,6 +574,20 @@ export const JOBS = {
     alertAfterWaitingMinutes: 60,
     maxConcurrent: 3,
   }),
+  // One campaign's HubSpot company sync. The save path queues this instead of
+  // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
+  // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
+  // syncs run in order and a create cannot race the save that follows it. A
+  // retry re-reads the campaign: an update rewrites the same properties, and a
+  // create is only retried by the campaign's next sync.
+  crmCampaignSync: defineJob({
+    schema: z.object({ campaignId: z.number().int().positive() }),
+    worker: async (job, { get }) => {
+      await get(CrmCampaignsService).trackCampaign(job.data.campaignId)
+    },
+    // Nobody waits on this: the CRM company lags the save by a minute at most.
+    alertAfterWaitingMinutes: 60,
+  }),
   // One campaign's one-time plan ended, from planExpirySweep.
   planExpire: defineJob({
     schema: z.object({ campaignId: z.number().int().positive() }),
@@ -769,6 +776,31 @@ export const JOBS = {
     // A large saved list resolves for minutes before the handoff.
     timeoutMinutes: 30,
     concurrency: 4,
+  }),
+  // The automated review of a paid Win text, after finalize and after every
+  // edit of an unapproved one. messageHash is not an id: it lets the worker
+  // see that the text changed since this job was sent. No PII.
+  outreachSmsReview: defineJob({
+    schema: z.object({
+      outreachId: z.number().int().positive(),
+      messageHash: z.string().min(1),
+      trigger: z.enum(['finalize', 'candidate_edit', 'staff_edit']),
+    }),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewJobService).run(job, (id, input, reviewedText) =>
+        get(OutreachSmsAdminService).approve(id, input, reviewedText),
+      ),
+    // Staff and the candidate wait on the verdict once approval depends on it.
+    alertAfterWaitingMinutes: 15,
+    concurrency: 4,
+  }),
+  // One flagged Win text past its send window, fanned out by the
+  // outreachSmsReviewExpire schedule. The worker reads the row again.
+  outreachSmsReviewExpireRow: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewExpireService).expireRow(job),
+    alertAfterWaitingMinutes: 60,
   }),
   // A Win P2P phone list built and uploaded to Peerly; the candidate waits
   // on the review step. Sent keyed on (build, attempt), grouped per build.
@@ -1143,6 +1175,14 @@ export const SCHEDULES = {
   outreachDraftExpiry: defineSchedule({
     cron: '37 9 * * *',
     worker: (job, { get }) => get(OutreachDraftExpiryService).fanOut(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // :49 past every hour. Cancels each unapproved Win text a live review
+  // flagged once its send window has closed, and emails the candidate. One
+  // outreachSmsReviewExpireRow job per candidate text.
+  outreachSmsReviewExpire: defineSchedule({
+    cron: '49 * * * *',
+    worker: (job, { get }) => get(OutreachSmsReviewExpireService).fanOut(job),
     alertAfterWaitingMinutes: 30,
   }),
   // :33 past every hour. Logs each poll past its review SLA for the

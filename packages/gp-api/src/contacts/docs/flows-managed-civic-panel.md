@@ -230,7 +230,9 @@ one makes the wave and the other drops its list and returns it. Otherwise:
   nobody already invited, nobody reached in 30 days), leaving out by id
   everyone an earlier wave drew and everyone opted out of the office's
   texts (`drawListSample`'s server-only `excludePersonIds`). The draw is
-  frozen.
+  frozen. Those exclusions are by person, so the send drops by number too:
+  the delivery layer skips any number an earlier invite texted or that
+  opted out (outreach `docs/text-delivery.md`, "The phone scrub").
 - Lean: `panelSteering` over the members' census cells ("Steering by
   census"); `steeredToward` is `inviteLean`'s group. A failed census read
   leans nowhere.
@@ -333,9 +335,7 @@ says now.
 
 **Api-handled waves.** The `api_shadow` and `api_auto` variants take the same
 send step, with `handler: api` on `agentHandoff` and so on the hand-off row.
-They are gated by `S2W_PANEL_WAVE_API_ENABLED` until the Scale to Win sweep
-ships (`src/managedPanelWaves/AGENTS.md`); off the gate they stay manual. The
-Slack post still goes out as the audit trail, with `handler: api`, no
+The Slack post still goes out as the audit trail, with `handler: api`, no
 `repliesKey`, and a note that gp-api is building the wave. The browser runner
 never builds an api wave; it only exports replies at `sendAt` + 48 hours, once
 Scale to Win shows the campaign as sent. Decision:

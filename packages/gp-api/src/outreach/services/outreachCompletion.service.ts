@@ -10,6 +10,7 @@ import { Outreach, OutreachStatus, OutreachType } from '../../generated/prisma'
 import { PeerlyJob, PeerlyJobStatus } from '../../vendors/peerly/peerly.types'
 import { PeerlyP2pJobService } from '../../vendors/peerly/services/peerlyP2pJob.service'
 import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
+import { sendWindowClose } from '../util/sendWindowClose.util'
 
 // A row whose send day is this far behind is not going to change on its own:
 // the ones that reach this age are the ones whose Peerly read has failed
@@ -25,10 +26,10 @@ export const OUTREACH_COMPLETION_MAX_AGE_DAYS = 30
 // its first sweep, while a fully-worked job can sit above 0 forever.
 //
 // `end_date` was the next predicate and is wrong too (ENG-11157): Peerly's
-// end_date is a REPLY window, not a send window. An automated Peerly process
-// moves it to `start_date + 15 days` at ~08:01 UTC the morning after the send
-// so replies keep flowing to the candidate, and a job whose window was
-// pre-extended sat in_progress for two weeks after its texts went out.
+// end_date is a REPLY window, not a send window. Every job write sets it to
+// `start_date + 13 days` (P2P_REPLY_WINDOW_DAYS) so replies keep flowing to
+// the candidate, and a job whose window was extended would sit in_progress
+// for two weeks after its texts went out.
 //
 // A Peerly job sends on its `start_date` day, so once that UTC calendar day is
 // strictly in the past the send is over. Still a time-based proxy, not a read
@@ -206,6 +207,23 @@ export class OutreachCompletionService extends createPrismaBase(
     const currentStatus = outreach.status ?? OutreachStatus.pending
     if (!isForwardTransition(currentStatus, nextStatus)) {
       return
+    }
+
+    // Before the status write, so a failed switch is retried next sweep
+    // rather than lost behind a row that is already completed.
+    if (
+      nextStatus === OutreachStatus.completed &&
+      outreach.outreachType === OutreachType.p2p
+    ) {
+      // `completed` turns true at UTC midnight, still inside the 9pm local
+      // send window across most of the US. The all-hours schedule would lift
+      // that cutoff for texts still queued, so the row waits in_progress until
+      // the window has closed in the send's zone.
+      const { closesAt } = sendWindowClose(job.start_date, outreach.didState)
+      if (isBefore(now, closesAt)) {
+        return
+      }
+      await this.peerlyP2pJobService.openReplySchedule(job)
     }
 
     // CAS on the status the decision was based on: cancel can claim the

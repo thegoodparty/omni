@@ -112,12 +112,11 @@ export default function DistrictStatCard({
               <TooltipTrigger asChild>
                 <IconButton
                   type="button"
-                  variant="ghost"
-                  size="small"
-                  className="size-6 text-muted-foreground"
+                  variant="ghostMuted"
+                  size="xSmall"
                   aria-label={WIN_NEW_CONTACTS_LABELS.statInfoButton}
                 >
-                  <InfoIcon className="size-4" aria-hidden />
+                  <InfoIcon aria-hidden />
                 </IconButton>
               </TooltipTrigger>
               <TooltipContent>

@@ -15,7 +15,7 @@ import { JOBS, SCHEDULES } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { useTestService } from '@/test-service'
-import { AgentModels } from './agentModels'
+import * as agentModels from './agentModels'
 import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
@@ -95,9 +95,10 @@ const lookUpCall = (): LanguageModelV3StreamPart[] => [
 describe('an agent run at shutdown', () => {
   beforeAll(() => {
     AGENTS.testAgent = defineAgent({
+      allowDeadLetterRedrive: false,
       input: z.object({ organizationSlug: z.string() }),
       output: z.object({ summary: z.string() }),
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       prompt: 'Keep looking it up.',
       tools: {
         lookUp: {
@@ -120,7 +121,7 @@ describe('an agent run at shutdown', () => {
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           calls++
@@ -128,7 +129,7 @@ describe('an agent run at shutdown', () => {
           return { stream: simulateReadableStream({ chunks: lookUpCall() }) }
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     await service.prisma.organization.create({
@@ -172,9 +173,9 @@ describe('an agent run at shutdown', () => {
         stream: simulateReadableStream({ chunks: submitCall(output) }),
       }),
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     const onArtifact = vi.spyOn(AGENTS.testAgent!, 'onArtifact')
@@ -231,7 +232,7 @@ describe('an agent run at shutdown', () => {
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           calls++
@@ -247,7 +248,7 @@ describe('an agent run at shutdown', () => {
           }
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
     await service.prisma.organization.create({

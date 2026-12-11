@@ -1,6 +1,6 @@
 ---
 title: Prod serve-analyze and ddhq-matcher failures go to the swarm webhook, not Slack
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-11-23
 code: ['#4022']
@@ -11,7 +11,7 @@ scope:
   - packages/gp-ai/infrastructure/environments/*/serve-analyze-fargate/**
   - packages/gp-ai/infrastructure/environments/*/ddhq-matcher-fargate/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-09-the-ddhq-matcher-is-retired.md
 ---
 
 # Prod serve-analyze and ddhq-matcher failures go to the swarm webhook, not Slack

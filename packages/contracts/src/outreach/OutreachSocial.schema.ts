@@ -12,7 +12,10 @@ import {
 } from '../generated/enums'
 import { zCoerceDate } from '../shared/Date.schema'
 import { PollDraftStateSchema } from './ServePoll.schema'
-import { ProposalLinkSchema } from '../chats/ChatCard.schema'
+import {
+  OutreachProposalSchema,
+  ProposalLinkSchema,
+} from '../chats/ChatCard.schema'
 import { PhoneBankingOutreachDetailSchema } from '../phoneBanking/PhoneBankingList.schema'
 import {
   PHONE_BANKING_CREATE_SCRIPT_MAX_LENGTH,
@@ -24,6 +27,7 @@ import { DoorKnockingOutreachDetailSchema } from '../doorKnocking/DoorKnockingTu
 import { OutreachRobocallDetailSchema } from './RobocallPurchase.schema'
 import { DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH } from './DoorKnockingTalkingPoints.schema'
 import { BROADCAST_OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
+import { CandidateOutreachReviewSchema } from './SmsReview.schema'
 
 // Social shares the canonical outreach vocabulary (OutreachPurpose.schema.ts),
 // less the purpose that asks a question, plus its own extra `issue_update`.
@@ -317,7 +321,21 @@ export type DoorKnockingDraftState = z.infer<
   typeof DoorKnockingDraftStateSchema
 >
 
+// A text saved from a chat card keeps what the card carried that the draft's
+// own columns cannot: the check on its priority, its follow-up and its
+// purpose, so the text reopens as the card's text from anywhere.
+export const TextDraftStateSchema = z.object({
+  channel: z.literal('text'),
+  priorityId: ProposalLinkSchema.shape.priorityId,
+  stepId: ProposalLinkSchema.shape.stepId,
+  side: ProposalLinkSchema.shape.side,
+  roundTwoSize: OutreachProposalSchema.shape.roundTwoSize,
+  purpose: OutreachProposalSchema.shape.purpose,
+})
+export type TextDraftState = z.infer<typeof TextDraftStateSchema>
+
 export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
+  TextDraftStateSchema,
   SocialDraftStateSchema,
   PhoneBankingDraftStateSchema,
   DoorKnockingDraftStateSchema,
@@ -346,8 +364,12 @@ export const OutreachDetailSchema = z.object({
   plannedSendAt: zCoerceDate().nullish(),
   // People a draft's list reached when it was saved; null on everything else.
   plannedRecipientCount: z.number().int().nullish(),
-  // A saved social or phone banking draft's flow; null on everything else.
+  // A saved social or phone banking draft's flow, or the chat card a text
+  // draft came from; null on everything else.
   draftState: OutreachDraftStateSchema.nullish(),
+  // The chat card a text draft was saved from, and once paid, the send it
+  // became. .nullish() for rows and fixtures that omit it.
+  proposalKey: z.string().nullish(),
   // The campaign-plan task the outreach was started from, so a reopened
   // draft still marks it done once finished.
   trackerTaskId: z.string().nullish(),
@@ -386,5 +408,9 @@ export const OutreachDetailSchema = z.object({
   // A p2p text staff have approved or booked: the candidate can no longer
   // edit it. Absent on every other channel.
   isLockedForEdit: z.boolean().optional(),
+  // A p2p text the automated review held and staff have not approved yet:
+  // null once it is approved or when the review passed. Absent on every
+  // other channel.
+  review: CandidateOutreachReviewSchema.optional(),
 })
 export type OutreachDetail = z.infer<typeof OutreachDetailSchema>

@@ -157,6 +157,8 @@ import type {
   PeoplePrecinctsResponse,
   SmsDraftRequest,
   SmsDraftResponse,
+  SmsReviewRequest,
+  SmsReviewResult,
   AcceptInviteResponse,
   MyPendingInviteResponse,
   RecommendedListChannel,
@@ -581,6 +583,11 @@ export type APIEndpoints = {
   'POST /v1/outreach/sms/draft': {
     Request: SmsDraftRequest
     Response: SmsDraftResponse
+  }
+
+  'POST /v1/outreach/sms/review': {
+    Request: SmsReviewRequest
+    Response: SmsReviewResult
   }
 
   // Serve sibling of the SMS draft endpoint above: same shape with the
@@ -1679,6 +1686,13 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // The text a chat card saved and has not paid for yet. A 404 is the normal
+  // "nothing saved" answer.
+  'GET /v1/outreach/by-proposal-key/:proposalKey/draft': {
+    Request: {}
+    Response: OutreachDetail
+  }
+
   'GET /v1/ordinances/:slug': {
     Request: {}
     Response: Ordinance
@@ -2538,6 +2552,11 @@ export type APIEndpoints = {
     Response: Priority
   }
 
+  'POST /v1/community-issues/:id/dismiss': {
+    Request: { id: string }
+    Response: void
+  }
+
   // --- Person public-profile overlay (in-product editing; Serve + Win) -------
   // Owner-scoped by req.user in gp-api; there is no way to address another
   // user's profile. `canCreate` is false until the data team has minted the
@@ -3089,6 +3108,7 @@ export type CommunityIssueCard = {
   summary: string
   rank: number | null
   prioritized: boolean
+  dismissed: boolean
 }
 
 export type CommunityIssueSource = {

@@ -14,7 +14,7 @@ tag — dev on merge, prod after the commit's E2E is green on dev. So:
 
 | Component                                       | How its code goes live                                                                     | Action on a code change                |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------- |
-| **A service image** (`serve/`, `hubspot_ddhq_match/`, `autopilot/`) | `gp-ai.yml`'s build matrix pushes the SHA tag; the release train's apply repoints the task definition at it | **Automatic.** Merge and let the train run. |
+| **A service image** (`serve/`, `autopilot/`) | `gp-ai.yml`'s build matrix pushes the SHA tag; the release train's apply repoints the task definition at it | **Automatic.** Merge and let the train run. |
 | **Any `*.tf` change** (IAM, SG, task def cpu/mem/env, new resources) | Terraform state, applied by the release train                                             | **Automatic.** Merge and let the train run. |
 | **A new root or image**                         | Needs both a `release.yml` apply/reverify pair and an `gp-ai.yml` plan step                | Add both; `ci-check-root-coverage.sh` fails the PR if you don't. |
 

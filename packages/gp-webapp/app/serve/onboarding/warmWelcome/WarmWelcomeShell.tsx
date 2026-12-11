@@ -15,6 +15,7 @@ import {
   STEP_ENTRANCE_OFFSET_MS,
 } from './Reveal'
 import { Btn, cx, FoilLogo, Tap, vars, type BtnKind } from './parts'
+import { hideWelcomeBackdrop } from './welcomeBackdrop'
 import {
   WARM_WELCOME_COPY,
   WARM_WELCOME_STEP_LABELS,
@@ -40,6 +41,7 @@ interface Dock {
   id: string
   delay: number
   actions: DockAction[]
+  back?: () => void
 }
 
 const DockContext = createContext<(dock: Dock) => void>(() => undefined)
@@ -58,14 +60,22 @@ const signature = (actions: DockAction[]): string =>
 // screen on show names them here; `id` is the screen (or the state inside
 // it), so a new id hands the footer over and the same id updates in place.
 // `delay` is when they arrive, counted like every other entrance.
+//
+// `back` is for a state inside a step that Back should leave first: with it,
+// the footer's Back runs it and stays on the step. Without it, Back goes to
+// the step before.
 export const useDock = (
   id: string,
   delay: number,
   actions: DockAction[],
+  back?: () => void,
 ): void => {
   const setDock = useContext(DockContext)
   const latest = useRef(actions)
   latest.current = actions
+  const latestBack = useRef(back)
+  latestBack.current = back
+  const hasBack = back !== undefined
   const shape = signature(actions)
 
   useEffect(() => {
@@ -81,8 +91,9 @@ export const useDock = (
             .find(({ key }) => key === action.key)
             ?.onElement?.(element),
       })),
+      back: hasBack ? () => latestBack.current?.() : undefined,
     })
-  }, [setDock, id, delay, shape])
+  }, [setDock, id, delay, shape, hasBack])
 }
 
 // The frame's own element. On phones the date menus open as sheets pinned to
@@ -124,7 +135,8 @@ const ClearConfettiOnStep = ({ step }: { step: string }): null => {
 // The warm welcome's frame: the logo and a breadcrumb of the steps along the
 // top, the step on a full-height stage, and a footer with Back on the left
 // and the step's own buttons on the right. There is no step counter. The
-// frame slides open when the flow starts and closed when it ends.
+// frame slides open when the flow starts. On Done everything in it fades out
+// where it is and the frame stays, empty, until home loads over it.
 export const WarmWelcomeShell = ({
   steps,
   step,
@@ -138,18 +150,24 @@ export const WarmWelcomeShell = ({
   onGoTo: (step: WarmWelcomeStepId) => void
   // A message above the stage, outside the flow itself.
   notice?: ReactNode
-  // Done was pressed and saved: the frame closes and the stage goes dark.
+  // Done was pressed: everything on screen fades out in place. False again
+  // if the save failed, which fades it back.
   exiting?: boolean
   children: (step: WarmWelcomeStepId) => ReactNode
 }): React.JSX.Element => {
   const [shown, setShown] = useState(step)
   const [leaving, setLeaving] = useState<WarmWelcomeStepId | null>(null)
   const [opened, setOpened] = useState(false)
+  const [cameBack, setCameBack] = useState(false)
+  const wasExiting = useRef(false)
   const [dock, setDockState] = useState<Dock | null>(null)
   const [leavingDock, setLeavingDock] = useState<Dock | null>(null)
   const dockRef = useRef<Dock | null>(null)
   const footerRef = useRef<HTMLDivElement>(null)
   const [shell, setShell] = useState<HTMLElement | null>(null)
+
+  // The frame is up, on the same background an "I won" laid over the screen.
+  useEffect(() => hideWelcomeBackdrop(), [])
 
   useEffect(() => {
     let second = 0
@@ -166,7 +184,13 @@ export const WarmWelcomeShell = ({
     if (step === shown) return
     setLeaving(prefersReducedMotion() ? null : shown)
     setShown(step)
+    setCameBack(false)
   }, [step, shown])
+
+  useEffect(() => {
+    if (wasExiting.current && !exiting) setCameBack(true)
+    wasExiting.current = exiting
+  }, [exiting])
 
   useEffect(() => {
     if (!leaving) return
@@ -227,7 +251,7 @@ export const WarmWelcomeShell = ({
 
   const index = steps.indexOf(shown)
   const previous = index > 0 ? steps[index - 1] : undefined
-  const closed = !opened || exiting
+  const closed = !opened
   const docks = [
     ...(leavingDock && leavingDock.id !== dock?.id ? [leavingDock] : []),
     ...(dock ? [dock] : []),
@@ -235,10 +259,10 @@ export const WarmWelcomeShell = ({
 
   return (
     <div className="ww">
-      <ConfettiLayer floorRef={footerRef}>
+      <ConfettiLayer floorRef={footerRef} leaving={exiting}>
         <ClearConfettiOnStep step={shown} />
         <ShellContext.Provider value={shell}>
-          <div className="shell" ref={setShell}>
+          <div className={cx('shell', exiting && 'ending')} ref={setShell}>
             <header className={cx('topbar', closed && 'off')}>
               <FoilLogo width={24} label={WARM_WELCOME_COPY.brand} />
               <nav className="bars" aria-label={WARM_WELCOME_COPY.steps}>
@@ -266,7 +290,16 @@ export const WarmWelcomeShell = ({
                   aria-label={WARM_WELCOME_STEP_LABELS[id]}
                   aria-hidden={id === leaving ? true : undefined}
                   inert={id === leaving}
-                  className={cx('step', id === leaving ? 'leave' : 'enter')}
+                  className={cx(
+                    'step',
+                    id === leaving
+                      ? 'leave'
+                      : exiting
+                        ? 'fadeout'
+                        : cameBack
+                          ? 'fadeback'
+                          : 'enter',
+                  )}
                 >
                   <DockContext.Provider
                     value={id === leaving ? NO_DOCK : setDock}
@@ -279,7 +312,6 @@ export const WarmWelcomeShell = ({
                   </DockContext.Provider>
                 </section>
               ))}
-              <div className={cx('exit', exiting && 'in')} aria-hidden />
             </main>
 
             <footer className={cx('foot', closed && 'off')} ref={footerRef}>
@@ -288,8 +320,11 @@ export const WarmWelcomeShell = ({
                   kind="ghost"
                   className="back"
                   aria-label={WARM_WELCOME_COPY.back}
-                  disabled={!previous || exiting}
-                  onClick={() => previous && onGoTo(previous)}
+                  disabled={(!previous && !dock?.back) || exiting}
+                  onClick={() => {
+                    if (dock?.back) dock.back()
+                    else if (previous) onGoTo(previous)
+                  }}
                 >
                   <ChevronLeftIcon className="i bi" aria-hidden />
                   <span className="bt">{WARM_WELCOME_COPY.back}</span>
@@ -311,6 +346,7 @@ export const WarmWelcomeShell = ({
                 </div>
               </div>
             </footer>
+            <div className="wash" aria-hidden />
           </div>
         </ShellContext.Provider>
       </ConfettiLayer>

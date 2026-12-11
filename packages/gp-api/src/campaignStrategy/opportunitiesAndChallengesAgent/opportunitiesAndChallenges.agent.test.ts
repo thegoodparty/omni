@@ -7,7 +7,7 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
 import { AgentRunStatus } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
@@ -138,7 +138,7 @@ const scriptedModel = () => {
     },
   })
   spies.push(
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
       modelId: 'claude-sonnet-4-6',
       provider: 'anthropic',

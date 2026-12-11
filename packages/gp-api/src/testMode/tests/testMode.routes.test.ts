@@ -18,6 +18,10 @@ import {
 } from '@/priorities/services/censusComposition'
 import { PriorityReadService } from '@/priorities/services/priorityRead.service'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
+import {
+  appEnvOverrides,
+  useAppEnvOverrides,
+} from '@/shared/test-utils/appEnvOverrides'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
@@ -52,6 +56,8 @@ import {
   DELETE_TEST_ORGANIZATION_TX_TIMEOUT_MS,
   TEST_ORGANIZATION_CAP,
 } from '../services/testMode.service'
+
+useAppEnvOverrides({ IS_NON_PROD_DEPLOY: true })
 
 const service = useTestService()
 
@@ -95,7 +101,7 @@ const officeBundle = (
 const campaignIdOf = (slug: string) =>
   parseInt(slug.replace('campaign-', ''), 10)
 
-let trackCampaign: ReturnType<typeof vi.fn>
+let scheduleCampaignTrack: ReturnType<typeof vi.fn>
 let setIsPro: ReturnType<typeof vi.fn>
 let electedOfficeCreate: ReturnType<typeof vi.fn>
 
@@ -144,8 +150,8 @@ beforeEach(() => {
   } as unknown as Awaited<
     ReturnType<ElectionsService['getPositionByBallotReadyId']>
   >)
-  trackCampaign = vi
-    .spyOn(service.app.get(CrmCampaignsService), 'trackCampaign')
+  scheduleCampaignTrack = vi
+    .spyOn(service.app.get(CrmCampaignsService), 'scheduleCampaignTrack')
     .mockResolvedValue(undefined) as unknown as ReturnType<typeof vi.fn>
   setIsPro = vi.spyOn(
     service.app.get(CampaignsService),
@@ -179,6 +185,18 @@ describe('GET /v1/test-mode/access', () => {
     expect(access.status).toBe(HttpStatus.OK)
     expect(access.data).toEqual({ allowed: false })
     expect(state.status).toBe(HttpStatus.FORBIDDEN)
+  })
+
+  it('refuses a staff session on a prod deploy', async () => {
+    appEnvOverrides.IS_NON_PROD_DEPLOY = false
+
+    const access = await service.client.get<TestModeAccess>(
+      '/v1/test-mode/access',
+    )
+    const create = await service.client.post('/v1/test-mode/organizations', {})
+
+    expect(access.data).toEqual({ allowed: false })
+    expect(create.status).toBe(HttpStatus.FORBIDDEN)
   })
 })
 
@@ -221,7 +239,7 @@ describe('POST /v1/test-mode/organizations', () => {
     expect(org.campaign?.details.raceId).toBe(RACE.id)
     expect(org.campaign?.details.pledged).toBe(true)
     expect(org.campaign?.details.wonGeneral).toBeUndefined()
-    expect(trackCampaign).not.toHaveBeenCalled()
+    expect(scheduleCampaignTrack).not.toHaveBeenCalled()
   })
 
   // The default office's real election passes on 2026-11-03. Test mode runs

@@ -1,0 +1,4 @@
+event: Voter Outreach - Campaign Review Completed
+intent: not_a_change
+reason: Only the variable passed at the call site was renamed; the event name, when it fires and its properties are unchanged.
+date: '2026-12-09'

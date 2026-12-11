@@ -1,3 +1,4 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmTool } from '@/llm/services/llm.service'
@@ -50,6 +51,7 @@ import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.to
 import { buildPresentOutsideContactTool } from '../chat-tools/presentOutsideContact.tool'
 import { buildPresentOutreachProposalTool } from '../chat-tools/presentOutreachProposal.tool'
 import { buildPresentPastOutreachTool } from '../chat-tools/presentPastOutreach.tool'
+import { buildReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
 import { buildReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import { FeaturesService } from '@/features/services/features.service'
@@ -69,15 +71,15 @@ import { PriorityStatusService } from '@/priorities/services/priorityStatus.serv
 import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 
 // Sensitive scope: tool outputs (briefings, priorities, search results) flow
-// back into the model context, so this scope runs Anthropic-only. The registry
-// fails closed if any of these is not claude-routed.
+// back into the model context, so this scope runs only supported Claude models. The registry
+// fails closed if an unsupported model is configured.
 const COS_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
   (re) => re !== SECTION_MARK_SIGNAL,
 )
 
 export const CHIEF_OF_STAFF_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 @Injectable()
@@ -274,12 +276,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
 
     tools.ask_clarify_question = buildAskClarifyQuestionTool()
 
-    // Web search runs through Anthropic's native tool (the chat is Claude-only)
-    // so queries stay within the enterprise agreement rather than going to a
-    // third party. Gated on the key here too (not just in the LLM layer) so the
-    // system prompt never advertises a tool that wasn't registered.
-    if (process.env.ANTHROPIC_API_KEY) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+    if (process.env.BRAVE_API_KEY) {
+      tools.web_search = buildChatWebSearchTool()
       // An outside contact is built only from what research found, and the
       // tool forbids inventing a route, so it has nothing to stand on without
       // the search.
@@ -319,6 +317,12 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
         })
       }
       tools.present_past_outreach = buildPresentPastOutreachTool()
+      tools.read_card_drafts = buildReadCardDraftsTool({
+        outreach: this.pastOutreach,
+        organizationSlug: ctx.organizationSlug,
+        priorityId: null,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      })
     }
 
     if (this.communityIssueRead) {

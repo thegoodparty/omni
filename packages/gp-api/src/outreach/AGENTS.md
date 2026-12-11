@@ -51,7 +51,9 @@ campaignId }`) is a 400 before anything is written, on a fresh create and a
 resume alike: it is both the list the send goes to and the list the
 checkout is priced from.
 `finalizeOutreachPurchase` → `submitDraftToPeerly` is therefore the only p2p
-path that reaches `createPeerlyP2pJob`. `finalizeOutreachPurchase` DEFERS
+path that reaches `createPeerlyP2pJob`. The create-job response requires a
+job ID and ignores the unused `agents` field; Peerly returns agent objects
+when the create request assigns agents. `finalizeOutreachPurchase` DEFERS
 (SATELLITE-gated, not flag-gated) when the p2p draft has no numeric
 `phoneListId` yet (a draft paid before its phone-list build finished):
 `submitDraftToPeerly` needs the list id, so it peeks before the claim and
@@ -74,6 +76,42 @@ also where the SMS channel's send terminal fires —
 by construction, since every replay returns at the claim above. It is keyed on
 `campaign.userId`, NOT the loaded `user` relation, so a missing user record does
 not silently drop the OKR signal the way it skips the notifications.
+
+## Automated text review: flagged notices
+
+A live (`win-sms-auto-approve` on, `OutreachReview.shadow = false`) review that
+lands `unsure` or `fail` leaves the text with staff and tells three people why.
+Shadow reviews tell no one. `outreachSmsReviewJob.service.ts` `handleVerdict`
+fires, once per review row: `OutreachNotificationService.notifyFlagged` (CAS
+Slack: the edit-notice block set, each blocking finding's
+`SMS_REVIEW_RULE_COPY[rule].staff` and a link to
+`GP_ADMIN_BASE_URL/dashboard/sms-outreach/<id>`) and an email built by
+`reviewFlaggedEmailBody` (`util/reviewFlaggedEmail.util.ts`, the candidate copy
+and the send date). `engagement_prompt` is advisory and never counted as a
+reason. The candidate drawer reads `OutreachDetail.review`, set by
+`OutreachSocialService.findDetail` only for a p2p row that is unapproved, whose
+latest review is live `unsure`/`fail` and hashes to the current text; otherwise
+`null`, so approval stamps and stale reasons never reach the candidate. Editing
+from the drawer depends on `win-sms-preview-edit-results` being on for the same
+users.
+
+**Deadline.** The hourly `outreachSmsReviewExpire` schedule
+(`outreachSmsReviewExpire.service.ts`, minute 49) fans out one
+`outreachSmsReviewExpireRow` job per candidate, each of which re-reads the row
+and cancels an unapproved,
+undenied, unbooked p2p row whose latest review is live `unsure`/`fail` once its
+send window has closed (`sendWindowClose`, the rule `approve()` refuses on, in
+the row's `didState` zone). It calls the staff `cancel()` with
+`canceledBy: 'automated-review'`, so the vendor delete, hold release or refund
+and promo restore are the ones staff and the candidate already use. The
+candidate email (`reviewExpiredEmailBody`) is claimed on the review row
+(`OutreachReview.expiredAt`, `updateMany WHERE expiredAt IS NULL`), so a rerun
+or overlapping run sends one. A text booked by hand in Peerly (`findJob`; a job Peerly no longer has is not
+booked) is left for staff, since the staff cancel skips that read. The email
+says the payment was returned only for a paid send, and a bot-canceled hold
+that was never released gets none. A row the bot canceled whose email was never
+claimed stays in scope; staff-canceled, approved, denied and shadow-only rows
+never are. The cancel's Slack notice reads "by staff" for the bot too.
 
 ## Saved drafts (`status: draft`)
 
@@ -110,12 +148,12 @@ rides along, and a robocall draft's new recording is compliance-checked like a
 new draft's, the old one deleted once the row points at the new one. The
 write is guarded on `status: draft`, so a draft already converted to a send
 is a 409, and another campaign's row a 404. A texting draft written from a chat card
-(`proposalKey` on the request, p2p only) is outside that cap and has its own
+(`proposalKey` on the request, Win p2p or Serve text) is outside that cap and has its own
 slot under the key, so it neither 409s into the hub's draft nor replaces it:
 saving the same card again updates its row in place (the superseded image is
 deleted once the row points at the new one), a card whose earlier text was
 canceled or failed hands the key to the new draft, and a text already past
-checkout, or another org's or channel's key, is a 409. A fresh send under the key (`createUnderProposalKey`) deletes the card's saved draft rather than leaving it keyless in the hub's slot. The hub's own cap
+checkout, or another org's or channel's key, is a 409. A fresh send under the key (`createUnderProposalKey`) deletes the card's saved draft rather than leaving it keyless in the hub's slot. A send built from the card's draft carries `sourceDraftOutreachId` and no key: the draft keeps the key until payment, when `takeCardKey` moves it to the paid row in one transaction, from whichever unpaid row holds it (a draft holder keeps the card in `cardProposalKey` and is then torn down through `deleteDraftRow`, image and reserved credit included), so the card reads as sent only once paid. Every send of a card records it in `cardProposalKey` (not unique): a keyed create, a send from a keyed draft, and a send naming a draft that is gone, which inherits the card (and on Serve its priority link) from the sends that still name that draft. The card's sends (same `cardProposalKey`, same `sourceDraftOutreachId`, or the row holding the key, `sameLineage`) are claimed under the locks of both their draft and their card (`source_draft:<id>`, then `card:<key>`, so a send from before `cardProposalKey` still serializes), the later one refused as a duplicate, and a create from a draft is a 409 once one of them is booked. A draft converted in place names itself as its `sourceDraftOutreachId` and keeps its card, so it and the sends built from it share one lock. A create naming such a draft takes that row's card; one naming a draft that is gone with no send naming it (deleted, another scope's, or taken by `takeCardKey`) is a 409, since it could not be tied to its card. A redelivery that finds the send already booked finishes the hand-off, unless the send has since failed or been canceled. A fresh keyed create that replaces the card's draft names it as its `sourceDraftOutreachId` too (`createUnderProposalKey` hands the replaced id to the insert). The card reopens its draft by key (`GET /outreach/by-proposal-key/:proposalKey/draft`, org-scoped, 404 when none), and the assistants read the scope's card drafts with `read_card_drafts`. The hub's own cap
 counts unkeyed drafts only. The convert then moves the keyed row in place, so
 its key makes the proposal sent once paid; the cap check runs INSIDE the insert's
 `Serializable` transaction (with a cheap `preflight` copy before the image
@@ -164,9 +202,16 @@ on the Win route. It keeps the send's own columns (`message`, plus `script`
 that the flow reopens from, as a Win text draft does, `imageUrl`,
 `voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
 `textCount` or `scheduledLocalDate`; the API uploads the image under
-`serve-text/<org>/draft/`. `POST /outreach/serve/sms` takes
-`sourceDraftOutreachId` (refused beside a proposal key, report back or
-`roundTwoSize`, and never on the follow-up row), and the Serve purchase
+`serve-text/<org>/draft/`. A card's text draft also carries `draftState.channel: 'text'` (the
+priority, step, side, `roundTwoSize` and purpose), written on create only
+and only beside a `proposalKey`. `POST /outreach/serve/sms` takes
+`sourceDraftOutreachId` (refused beside a proposal key, a priority link or
+report back, and never on the follow-up row); from a card's draft the
+create copies the priority link off that `draftState` and checks it again
+(`resolveSourceDraftLink`). Checkout refuses a send whose draft already
+has another send paid (a reload, a second tab, a card reopened on its
+draft), and two paid at once are claimed under a per-card (else per-draft) lock: the
+second is canceled unsent and refunded, like a duplicate report back. The Serve purchase
 handler deletes that draft once the send is enqueued, or on a redelivery
 that finds it already claimed
 (`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
@@ -483,6 +528,12 @@ outreach proposal can carry the same details as `event` (contracts
   every test that builds `OutreachModule`,** not just the ones that touch it
   — around 190 files. Run the WHOLE suite after a module change; a green
   `src/outreach` proves very little.
+- **`POST /outreach/sms/review` is stateless and advisory.** It runs
+  `OutreachSmsReviewService.review` in compose mode (code rules, then one
+  model call capped at 8s, no frequency rule), writes nothing, and answers
+  `{ verdict, findings }`. A DB error inside `review` surfaces as a 500, so
+  the webapp must treat any failure as "no advice", never as a block. There is
+  no throttle on it or on `sms/draft`; not an `@McpTool`.
 - **SMS Improve rewrites the whole message and never sees its locked
   parts.** With `currentDraft`, `POST /outreach/sms/draft` and
   `POST /outreach/serve/sms/draft` receive the full message as sent

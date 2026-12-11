@@ -29,7 +29,7 @@ import { Intro } from '../social/Intro'
 // The last slot is 8 PM, not the 9 PM compliance cutoff: the chosen time is
 // the Peerly window START and the window always closes at 9 PM, so a 9 PM
 // start would leave a zero-width send window.
-// "Send now" is deliberately absent (scheduling decision: 48h minimum).
+// "Send now" is deliberately absent (scheduling decision: 48h minimum, 24h with automated review).
 export const TIME_OPTIONS: {
   id: string
   label: string
@@ -96,7 +96,8 @@ interface SmsScheduleStepProps {
   timeZone: string
   earliestSend: number
   calendarFloor: number
-  violates48h: boolean
+  violatesLeadTime: boolean
+  leadTimeHours: number
   outsideWindow: boolean
 }
 
@@ -113,7 +114,8 @@ export const SmsScheduleStep = ({
   timeZone,
   earliestSend,
   calendarFloor,
-  violates48h,
+  violatesLeadTime,
+  leadTimeHours,
   outsideWindow,
 }: SmsScheduleStepProps) => {
   const [calOpen, setCalOpen] = useState(false)
@@ -136,7 +138,7 @@ export const SmsScheduleStep = ({
         <Intro
           channel="text"
           title="When do you want to send it?"
-          body="We recommend mid-morning or early evening for higher engagement. Sends require at least 48 hours' notice."
+          body={`We recommend mid-morning or early evening for higher engagement. Sends require at least ${leadTimeHours} hours' notice.`}
         />
       )}
 
@@ -167,7 +169,7 @@ export const SmsScheduleStep = ({
                     'w-full justify-start rounded-md border-components-input-border bg-components-input-base px-3 text-base font-normal text-foreground hover:bg-muted md:text-sm',
                     !date && 'text-muted-foreground',
                   )}
-                  aria-invalid={violates48h}
+                  aria-invalid={violatesLeadTime}
                 >
                   <CalendarIcon className="size-4 text-muted-foreground" />
                   {date ? fmtDate(date) : 'Pick a date'}
@@ -186,7 +188,8 @@ export const SmsScheduleStep = ({
                 {/* w-0 + min-w-full: contribute nothing to the popover's
                   intrinsic width (the calendar sets it) and wrap inside it. */}
                 <div className="w-0 min-w-full border-t border-border px-3 py-2 text-xs text-muted-foreground">
-                  Dates inside the 48-hour window can&rsquo;t be scheduled.
+                  Dates inside the {leadTimeHours}-hour window can&rsquo;t be
+                  scheduled.
                 </div>
               </PopoverContent>
             </Popover>
@@ -198,7 +201,7 @@ export const SmsScheduleStep = ({
           <div className="space-y-2">
             <Label>Send time</Label>
             <Select value={timeSlot} onValueChange={onTimeSlotChange}>
-              <SelectTrigger className="w-full" aria-invalid={violates48h}>
+              <SelectTrigger className="w-full" aria-invalid={violatesLeadTime}>
                 <ClockIcon className="size-4 text-muted-foreground" />
                 <SelectValue placeholder="Select time" />
               </SelectTrigger>
@@ -222,15 +225,15 @@ export const SmsScheduleStep = ({
         </div>
       )}
 
-      {violates48h && (
+      {violatesLeadTime && (
         <Alert variant="destructive" icon={<CircleAlertIcon />}>
           <AlertDescription>
-            Sends need at least 48 hours&rsquo; notice. Pick a date and time on
-            or after {fmtDateTime(new Date(earliestSend))}.
+            Sends need at least {leadTimeHours} hours&rsquo; notice. Pick a date
+            and time on or after {fmtDateTime(new Date(earliestSend))}.
           </AlertDescription>
         </Alert>
       )}
-      {!violates48h && outsideWindow && (
+      {!violatesLeadTime && outsideWindow && (
         <Alert variant="destructive" icon={<CircleAlertIcon />}>
           <AlertDescription>
             Send times must be between 9:00 AM and 8:00 PM.

@@ -122,10 +122,16 @@ const STATS_INTERVAL_MS = 60_000
 // stops, the next task to try takes the lock within a minute.
 const QUEUE_REPORTER_LOCK = 'gp-api:jobs:queue-reporter'
 
+const DRAINED_AGENT_QUEUE = 'agentRunCompat'
+
 // Queues whose job or schedule left the registry. Removing an entry stops
 // its workers and leaves its queue, so boot deletes these. Deleting a queue
 // that is already gone does nothing.
-const RETIRED_QUEUES = ['jobsLoadTest', 'campaignPlanComplete']
+const RETIRED_QUEUES = [
+  'jobsLoadTest',
+  'campaignPlanComplete',
+  DRAINED_AGENT_QUEUE,
+]
 
 // A keyed job has the same id across redeliveries of its producer.
 const KEYED_JOB_ID_NAMESPACE = '42bdefc4-b9f4-4820-817b-03f15259366a'
@@ -178,6 +184,8 @@ export class JobsService
   // the jobs still running back in their queue (requeuedAtGraceEnd).
   private readonly graceEnd = new AbortController()
   private requeuedAtGraceEnd = new Set<string>()
+  // Test only: aborted by releaseRunningForTest at each per-test reset.
+  private testRelease = new AbortController()
 
   constructor(
     @Inject(JOBS_REGISTRY) private readonly jobs: Jobs,
@@ -224,6 +232,15 @@ export class JobsService
       }
     }
     await this.boss.start()
+    const [compat] = await this.prisma.$queryRaw<Array<{ pending: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM pgboss.job
+        WHERE (name = ${DRAINED_AGENT_QUEUE} AND state <= 'active')
+          OR name = ${deadLetterQueue(DRAINED_AGENT_QUEUE)}
+      ) AS pending`
+    if (compat?.pending) {
+      throw new Error('Drain agentRunCompat and its dead letters before deploy')
+    }
     for (const name of this.names()) {
       const definition = this.definitionOf(name)
       const options = {
@@ -555,6 +572,19 @@ export class JobsService
   }
 
   /**
+   * Test only: end every running job's hold on its worker, as the end of
+   * the shutdown grace does. Each job's signal aborts and its worker returns
+   * at once, so a handler a test left running cannot keep its queue's only
+   * worker busy into the next test. The handler's result settles nothing.
+   */
+  releaseRunningForTest(): void {
+    if (!IS_TEST) throw new Error('releaseRunningForTest is test only')
+    const released = this.testRelease
+    this.testRelease = new AbortController()
+    released.abort(new Error('The test that started this job has ended'))
+  }
+
+  /**
    * Test only: queue one run of a schedule, as pg-boss's cron does when it
    * comes due. Throws outside NODE_ENV=test. Tests call it through
    * `service.jobs.runSchedule()` from useTestService.
@@ -717,6 +747,14 @@ export class JobsService
               { once: true, signal: finished.signal },
             )
           })
+          const testRelease = this.testRelease.signal
+          const testReleased = new Promise<'test released'>((resolve) => {
+            testRelease.addEventListener(
+              'abort',
+              () => resolve('test released'),
+              { once: true, signal: finished.signal },
+            )
+          })
           try {
             const working = definition.worker(
               {
@@ -724,7 +762,11 @@ export class JobsService
                 data: definition.schema.parse(job.data),
                 retryCount: job.retryCount,
                 retryLimit: job.retryLimit,
-                signal: AbortSignal.any([job.signal, this.shutdown.signal]),
+                signal: AbortSignal.any([
+                  job.signal,
+                  this.shutdown.signal,
+                  testRelease,
+                ]),
               },
               context,
             )
@@ -735,7 +777,15 @@ export class JobsService
             const outcome = await Promise.race([
               working.then(() => 'returned' as const),
               graceEnded,
+              testReleased,
             ])
+            if (outcome === 'test released') {
+              this.logger.info(
+                { ...log, durationMs: Date.now() - startedAt },
+                'job released at test reset',
+              )
+              continue
+            }
             if (outcome === 'grace ended') {
               if (!this.requeuedAtGraceEnd.has(job.id)) {
                 throw new Error('job still running when this task shut down')
@@ -748,6 +798,15 @@ export class JobsService
             }
           } catch (err) {
             const durationMs = Date.now() - startedAt
+            // A job that throws because its test ended must not retry into
+            // the next test.
+            if (testRelease.aborted) {
+              this.logger.info(
+                { ...log, err, durationMs },
+                'job released at test reset',
+              )
+              continue
+            }
             // A job that stops because this task is shutting down, as its
             // signal asks, goes back without spending an attempt. So does
             // any other error thrown during shutdown.

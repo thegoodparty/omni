@@ -16,6 +16,7 @@
  *     OutreachNotificationInterceptor: a draft is not a send attempt.
  */
 
+import { WIN_SMS_HOLD_BILLING_FLAG } from '@/shared/util/winSmsHold.util'
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
 import FormData from 'form-data'
@@ -1072,7 +1073,9 @@ describe('resuming a draft', () => {
       const res = await resumeP2p(draft.data.id, '3180213')
 
       expect(res.status).toBe(HttpStatus.CREATED)
-      expect(isFeatureEnabled).not.toHaveBeenCalled()
+      expect(isFeatureEnabled).not.toHaveBeenCalledWith(
+        expect.objectContaining({ feature: WIN_SMS_HOLD_BILLING_FLAG }),
+      )
     })
   })
 

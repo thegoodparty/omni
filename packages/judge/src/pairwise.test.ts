@@ -8,10 +8,12 @@ import { DEFAULT_DIMENSIONS } from './grade'
 import {
   definePairwiseAgentEvalSuite,
   MAX_RECHECKS,
+  registerPairwiseSuite,
   type PairwiseReply,
   type PairwiseVitest,
 } from './pairwise'
 import { forgetStop } from './stop'
+import { createPairwiseAgentEvalSuite } from './suite'
 import { OUTPUT_EXCERPT_LIMIT, type Annotate } from './annotation'
 import type { SuiteVerdict } from './stats'
 
@@ -90,7 +92,10 @@ const collect = (
     'JUDGE_STOP_FILE',
   ])
     vi.stubEnv(key, env[key])
-  definePairwiseAgentEvalSuite('example', { ...definition, cases })
+  registerPairwiseSuite(
+    createPairwiseAgentEvalSuite('example', { ...definition, cases }),
+    globals,
+  )
   return { tests, hooks, skip, describe, meta }
 }
 
@@ -108,7 +113,19 @@ const env = {
   CLERK_SECRET_KEY: 'fake',
 }
 
-describe('definePairwiseAgentEvalSuite', () => {
+it('registers pairwise suite definitions as skipped even with both URLs', () => {
+  const skip = vi.fn((_name: string, body: () => void) => body())
+  const register = vi.fn()
+  vi.stubGlobal('describe', Object.assign(vi.fn(), { skip }))
+  vi.stubGlobal('it', register)
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
+  definePairwiseAgentEvalSuite('example', definition)
+  expect(skip).toHaveBeenCalledWith('example', expect.any(Function))
+  expect(register.mock.calls.map(([id]) => id)).toEqual(['first', 'second'])
+  expect(provision).not.toHaveBeenCalled()
+})
+
+describe('registerPairwiseSuite', () => {
   it('registers a skipped suite with a diagnostic when an arm is missing', () => {
     const log = vi.spyOn(console, 'info').mockImplementation(() => {})
     const { skip, tests, hooks } = collect({
@@ -192,6 +209,7 @@ describe('definePairwiseAgentEvalSuite', () => {
               })),
             },
             usage: { inputTokens: 1, outputTokens: 1 },
+            finishReason: 'stop',
           }),
         )
         const { hooks, tests, meta } = collect(env)
@@ -427,6 +445,7 @@ const fakeArms = ({
         })),
       },
       usage: { inputTokens: 1, outputTokens: 1 },
+      finishReason: 'stop',
     }
   })
   const adapter = axios.defaults.adapter
@@ -449,8 +468,9 @@ const runSuite = async (
 ) => {
   const { hooks, tests, meta } = collect({ ...env, ...overrides }, cases)
   await hooks.before?.()
+  const annotate = vi.fn<Annotate>()
   const context = {
-    annotate: vi.fn<Annotate>(),
+    annotate,
     task: { meta: {} },
   } as unknown as TestContext
   const results = await Promise.allSettled(tests.map(({ run }) => run(context)))
@@ -462,6 +482,7 @@ const runSuite = async (
     after,
     results,
     meta,
+    annotate,
     verdict: JSON.parse(String(meta.pairwiseVerdict?.message)) as SuiteVerdict,
   }
 }
@@ -762,7 +783,7 @@ describe('a grading call that recovers on retry', () => {
       },
     })
     try {
-      const { after, meta, verdict } = await runSuite()
+      const { after, meta, annotate, verdict } = await runSuite()
       expect(after).toBeUndefined()
       expect(generateObject).toHaveBeenCalledTimes(PASS_ONE_CALLS + 1)
       expect(verdict).toMatchObject({
@@ -771,6 +792,45 @@ describe('a grading call that recovers on retry', () => {
         notJudged: 0,
       })
       expect(JSON.parse(String(meta.pairwiseNotJudged?.message))).toEqual([])
+      const orders = annotate.mock.calls
+        .filter(([, type]) => type === 'pairwise-order')
+        .map(([message]) => JSON.parse(message))
+      expect(orders).toHaveLength(PASS_ONE_CALLS)
+      expect(orders.map(({ tries }) => tries).sort()).toEqual([
+        1, 1, 1, 1, 1, 2,
+      ])
+      for (const order of orders)
+        expect(order).toMatchObject({
+          finishReason: 'stop',
+          usage: { inputTokens: 1, outputTokens: 1 },
+        })
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('keeps every failed try of a grading that never recovers', async () => {
+    const arms = fakeArms({
+      winner: () => {
+        throw new APICallError({
+          message: 'rate_limit_error',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 429,
+          responseHeaders: { 'retry-after-ms': '0' },
+        })
+      },
+    })
+    try {
+      const { after, meta } = await runSuite()
+      expect(after).toContain("example: CAN'T JUDGE")
+      const notJudged = JSON.parse(String(meta.pairwiseNotJudged?.message))
+      expect(notJudged).toHaveLength(3)
+      for (const attempt of notJudged)
+        expect(attempt).toMatchObject({
+          side: 'grader',
+          failedTries: Array(3).fill({ failure: 'rate_limited' }),
+        })
     } finally {
       arms.restore()
     }

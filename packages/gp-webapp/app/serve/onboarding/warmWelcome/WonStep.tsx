@@ -15,21 +15,21 @@ import { WARM_WELCOME_COPY } from './warmWelcomeConfig'
 const VOTES_COLOR = '#dc1438'
 const SERVE_COLOR = '#1e63ec'
 
-const POUR_AT_MS = 900
+const POUR_AT_MS = 700
 // Past this many lines the headline drops the winner's name.
 const WON_MAX_LINES = 3
-const CARD_AT_MS = 1300
-const ZEROS_AT_MS = 1750
-const COUNT_AT_MS = 2450
-const COUNT_MS = 1300
+const CARD_AT_MS = 800
+const ZEROS_AT_MS = 1050
+const COUNT_AT_MS = 1450
+const COUNT_MS = 1050
 // From one number landing to the next one starting: the swap out, the swap
 // in with fresh zeros, then the count.
-const SWAP_OUT_AFTER_MS = 4900 - COUNT_AT_MS
-const SWAP_IN_AFTER_MS = 5250 - COUNT_AT_MS
-const NEXT_COUNT_AFTER_MS = 6050 - COUNT_AT_MS
+const SWAP_OUT_AFTER_MS = 3500 - COUNT_AT_MS
+const SWAP_IN_AFTER_MS = 3800 - COUNT_AT_MS
+const NEXT_COUNT_AFTER_MS = 4200 - COUNT_AT_MS
 // After the last number starts counting: when the lede and the button come.
-const LEDE_AFTER_MS = 7600 - 6050
-const BUTTON_AFTER_MS = 8500 - 6050
+const LEDE_AFTER_MS = 5350 - 4200
+const BUTTON_AFTER_MS = 6000 - 4200
 
 interface Tally {
   label: string
@@ -43,6 +43,32 @@ const padded = (value: number, digits: number): string =>
   String(value)
     .padStart(digits, '0')
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+// A number at its final value has to fit its card: at the design's size a
+// district of two million ran past the card's edge. This is the size that
+// fills 78% of the card's inner width, or null when the design's size
+// already fits, so a long number keeps clear space on both sides. It is
+// measured on the final value, commas included.
+const FIT_SHARE = 0.78
+const fittedSize = (number: HTMLElement, value: number): number | null => {
+  const card = number.parentElement
+  if (!card) return null
+  const style = getComputedStyle(card)
+  const room =
+    (card.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight)) *
+    FIT_SHARE
+  const probe = document.createElement('span')
+  probe.className = 'bignum'
+  probe.style.cssText = 'position:absolute;visibility:hidden'
+  probe.textContent = padded(value, 0)
+  card.appendChild(probe)
+  const width = probe.offsetWidth
+  const base = parseFloat(getComputedStyle(probe).fontSize)
+  card.removeChild(probe)
+  return room > 0 && width > room ? Math.floor((base * room) / width) : null
+}
 
 type Phase = 'wait' | 'zeros' | 'counting' | 'landed'
 
@@ -111,6 +137,28 @@ const Tallies = ({ tallies }: { tallies: Tally[] }): React.JSX.Element => {
     }
   }, [reduced, tallies, confetti])
 
+  // The size is set before a number's zeros arrive and left alone while it
+  // counts, so the digits never change size as they move.
+  const [size, setSize] = useState<number | null>(null)
+  const value = tallies[at]?.value
+  const counting = phase === 'counting'
+  useLayoutEffect(() => {
+    if (counting || value === undefined) return
+    let live = true
+    const fit = (): void => {
+      if (live && numberRef.current) {
+        setSize(fittedSize(numberRef.current, value))
+      }
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    void document.fonts?.ready.then(fit)
+    return () => {
+      live = false
+      window.removeEventListener('resize', fit)
+    }
+  }, [value, counting])
+
   const tally = tallies[at]
   if (!tally) return <></>
   const digits = String(tally.value).length
@@ -126,7 +174,7 @@ const Tallies = ({ tallies }: { tallies: Tally[] }): React.JSX.Element => {
             swapping && 'swap',
             phase === 'landed' && !reduced && 'pop',
           )}
-          style={{ color: tally.color }}
+          style={{ color: tally.color, fontSize: size ?? undefined }}
           role="img"
           aria-label={tally.value.toLocaleString('en-US')}
         >
@@ -214,7 +262,7 @@ export const WonStep = ({
   return (
     <div className="won-wrap">
       <h1 ref={headlineRef}>
-        <Words stagger={210} duration={900} ripple>
+        <Words stagger={170} duration={800} ripple>
           {title}
         </Words>
       </h1>

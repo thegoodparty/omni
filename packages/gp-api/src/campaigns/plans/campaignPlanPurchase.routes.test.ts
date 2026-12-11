@@ -457,6 +457,112 @@ describe('PLAN checkout completion', () => {
     )
   })
 
+  // The production sequence behind this fix (user 354584, campaign 333388): a
+  // $10/month subscription cancelled and refunded by support, then the one-time
+  // Pro plan. `customer.subscription.updated` had booked the old period end into
+  // `details.subscriptionCancelAt`, and the deleted event only cleared
+  // `subscriptionId` — so a paying one-time customer's account page said "Your
+  // subscription will end on January 3, 2027".
+  it('clears the leftover state of a cancelled subscription when a plan is bought', async () => {
+    const campaign = await seedCampaign({
+      isPro: false,
+      plan: CampaignPlanLevel.free,
+      planPricingModel: null,
+      planEndedAt: new Date(),
+      details: {
+        electionDate: format(addDays(new Date(), 30), 'yyyy-MM-dd'),
+        subscriptionId: null,
+        subscriptionCancelAt: 1798989400,
+        subscriptionCanceledAt: 1796420508861,
+      },
+    })
+    stubPaidSessions([
+      {
+        sessionId: 'cs_after_cancel',
+        campaignId: campaign.id,
+        plan: CampaignPlanLevel.pro,
+        subtotalCents: PLAN_PRICING.proCents,
+        paymentIntentId: 'pi_after_cancel',
+      },
+    ])
+
+    const res = await complete('cs_after_cancel')
+
+    expect(res.status).toBe(201)
+    const updated = await readCampaign(campaign.id)
+    expect(updated.planPricingModel).toBe(PlanPricingModel.one_time)
+    expect(updated.details.subscriptionCancelAt).toBeNull()
+    // Still the "was ever Pro" marker for the win-to-Serve handoff.
+    expect(updated.details.subscriptionCanceledAt).toBe(1796420508861)
+  })
+
+  // `details.subscriptionId` is the only link from a live Stripe subscription
+  // back to a campaign, and this service lets a one-time holder carry a stray
+  // live one through a Team upgrade. Clearing it here would leave Stripe
+  // billing an account no webhook can find or cancel (ENG-11454).
+  it('keeps a subscription pointer a one-time holder already carried into a Team upgrade', async () => {
+    const campaign = await seedCampaign({
+      isPro: true,
+      plan: CampaignPlanLevel.pro,
+      planPricingModel: PlanPricingModel.one_time,
+      details: {
+        electionDate: format(addDays(new Date(), 30), 'yyyy-MM-dd'),
+        subscriptionId: 'sub_stray_live',
+        subscriptionCancelAt: 1798989400,
+      },
+    })
+    stubPaidSessions([
+      {
+        sessionId: 'cs_stray_team',
+        campaignId: campaign.id,
+        plan: CampaignPlanLevel.team,
+        subtotalCents: TEAM_UPGRADE_CENTS,
+        paymentIntentId: 'pi_stray_team',
+      },
+    ])
+
+    const res = await complete('cs_stray_team')
+
+    expect(res.status).toBe(201)
+    const updated = await readCampaign(campaign.id)
+    expect(updated.plan).toBe(CampaignPlanLevel.team)
+    expect(updated.details.subscriptionId).toBe('sub_stray_live')
+    expect(updated.details.subscriptionCancelAt).toBeNull()
+  })
+
+  // The expired case: `holdsOneTimePlan` is false once `planEndedAt` is set, so a
+  // purchase after a plan runs out would read as a first purchase. The pointer
+  // still has to survive — the subscription it names may still be billing.
+  it('keeps a subscription pointer beside an expired one-time plan', async () => {
+    const campaign = await seedCampaign({
+      isPro: false,
+      plan: CampaignPlanLevel.pro,
+      planPricingModel: PlanPricingModel.one_time,
+      planEndedAt: subDays(new Date(), 1),
+      details: {
+        electionDate: format(addDays(new Date(), 30), 'yyyy-MM-dd'),
+        subscriptionId: 'sub_beside_expired',
+        subscriptionCancelAt: 1798989400,
+      },
+    })
+    stubPaidSessions([
+      {
+        sessionId: 'cs_after_expiry',
+        campaignId: campaign.id,
+        plan: CampaignPlanLevel.pro,
+        subtotalCents: PLAN_PRICING.proCents,
+        paymentIntentId: 'pi_after_expiry',
+      },
+    ])
+
+    const res = await complete('cs_after_expiry')
+
+    expect(res.status).toBe(201)
+    const updated = await readCampaign(campaign.id)
+    expect(updated.details.subscriptionCancelAt).toBeNull()
+    expect(updated.details.subscriptionId).toBe('sub_beside_expired')
+  })
+
   it('fulfils Team from Pro as an upgrade that grants no credit', async () => {
     const paidAt = new Date('2026-10-01T00:00:00Z')
     const campaign = await seedCampaign({

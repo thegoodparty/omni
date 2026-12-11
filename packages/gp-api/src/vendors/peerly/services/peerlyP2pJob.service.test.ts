@@ -8,12 +8,13 @@ import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import {
   P2P_JOB_DEFAULTS,
   P2P_JOB_READ_TIMEOUT_MS,
+  P2P_REPLY_SCHEDULE_ID,
 } from '../constants/p2pJob.constants'
 import {
   GetJobResponseDto,
   JobDetailedStatsResponseDto,
 } from '../schemas/peerlyP2pSms.schema'
-import { PeerlyJobStatus } from '../peerly.types'
+import { PeerlyJob, PeerlyJobStatus } from '../peerly.types'
 import { PeerlyMediaService } from './peerlyMedia.service'
 import { PeerlyP2pJobService } from './peerlyP2pJob.service'
 import { PeerlyScheduleService } from './peerlySchedule.service'
@@ -149,6 +150,29 @@ describe('PeerlyP2pJobService', () => {
       )
     })
 
+    it('assigns the given agents to the job', async () => {
+      await service.createPeerlyP2pJob({
+        ...baseJobParams,
+        agentIds: ['agent-1@11537225'],
+      })
+
+      const jobPostCall = mockHttpService.post.mock.calls.find(
+        (c) => c[0] === '/1to1/jobs',
+      )
+      expect(jobPostCall![1]).toEqual(
+        expect.objectContaining({ agent_ids: ['agent-1@11537225'] }),
+      )
+    })
+
+    it('sends no agent_ids when there is no agent', async () => {
+      await service.createPeerlyP2pJob(baseJobParams)
+
+      const jobPostCall = mockHttpService.post.mock.calls.find(
+        (c) => c[0] === '/1to1/jobs',
+      )
+      expect(jobPostCall![1]).not.toHaveProperty('agent_ids')
+    })
+
     it('defaults didNpaSubset to empty array when not provided', async () => {
       await service.createPeerlyP2pJob(baseJobParams)
 
@@ -255,7 +279,7 @@ describe('PeerlyP2pJobService', () => {
       expect(jobPostCall![1]).toEqual(
         expect.objectContaining({
           start_date: '2025-03-15',
-          end_date: '2025-03-15',
+          end_date: '2025-03-28',
         }),
       )
     })
@@ -386,6 +410,31 @@ describe('PeerlyP2pJobService', () => {
             typeof c[0] === 'string' && c[0].includes('request_canvassers'),
         ),
       ).toBe(false)
+    })
+  })
+
+  describe('updatePeerlyP2pJob', () => {
+    it('keeps the 14-day reply window when the send date moves across a DST change', async () => {
+      mockMediaService.createMedia.mockResolvedValueOnce('media-1')
+
+      await service.updatePeerlyP2pJob({
+        jobId: 'job-1',
+        campaignId: 1,
+        imageInfo: baseJobParams.imageInfo,
+        scriptText: 'Hello {first_name}',
+        identityId: 'identity-123',
+        rescheduleDate: '2026-10-25',
+        rescheduleStartTime: '18:00',
+      })
+
+      expect(mockHttpService.put).toHaveBeenCalledWith(
+        '/1to1/jobs/job-1',
+        expect.objectContaining({
+          schedule_id: 99999,
+          start_date: '2026-10-25',
+          end_date: '2026-11-07',
+        }),
+      )
     })
   })
 
@@ -597,7 +646,7 @@ describe('PeerlyP2pJobService', () => {
           can_use_mms: true,
           schedule_id: 99999,
           start_date: '2026-10-01',
-          end_date: '2026-10-01',
+          end_date: '2026-10-14',
           templates: [
             {
               is_default: true,
@@ -673,6 +722,7 @@ describe('PeerlyP2pJobService', () => {
         expect.objectContaining({
           status: 'active',
           can_use_mms: true,
+          end_date: '2026-09-23',
           templates: [
             {
               is_default: true,
@@ -717,7 +767,7 @@ describe('PeerlyP2pJobService', () => {
           status: 'active',
           schedule_id: 99999,
           start_date: '2026-09-10',
-          end_date: '2026-09-10',
+          end_date: '2026-09-23',
         }),
       )
     })
@@ -841,6 +891,46 @@ describe('PeerlyP2pJobService', () => {
 
       await expect(service.activateJob('job-1')).rejects.toThrow(
         BadGatewayException,
+      )
+    })
+  })
+
+  describe('openReplySchedule', () => {
+    it('moves the job to the all-hours schedule, echoing its status and templates', async () => {
+      await service.openReplySchedule({
+        id: 'job-1',
+        status: PeerlyJobStatus.PAUSED,
+        leads_remaining: 0,
+        can_use_mms: true,
+        start_date: '2026-09-10',
+        end_date: '2026-09-10',
+        templates: [
+          {
+            id: 't1',
+            title: 'Default Template',
+            text: 'Hello {first_name}',
+            is_default: true,
+            media: { media_id: 'm1', media_type: 'IMAGE', title: 'img' },
+          },
+        ],
+      } as PeerlyJob)
+
+      expect(mockHttpService.put).toHaveBeenCalledWith(
+        '/1to1/jobs/job-1',
+        expect.objectContaining({
+          status: 'paused',
+          schedule_id: P2P_REPLY_SCHEDULE_ID,
+          start_date: '2026-09-10',
+          end_date: '2026-09-23',
+          templates: [
+            {
+              is_default: true,
+              title: 'Default Template',
+              text: 'Hello {first_name}',
+              media: { media_type: 'IMAGE', media_id: 'm1', title: 'img' },
+            },
+          ],
+        }),
       )
     })
   })

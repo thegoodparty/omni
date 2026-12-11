@@ -140,7 +140,6 @@ describe('the campaignTrackerWeekly schedule', () => {
 
     await service.jobs.runSchedule('campaignTrackerWeekly')
 
-    expect(await service.prisma.experimentRun.count()).toBe(0)
     expect(generatedFor(generation)).toEqual([[uncovered.id, 'weekly']])
   })
 

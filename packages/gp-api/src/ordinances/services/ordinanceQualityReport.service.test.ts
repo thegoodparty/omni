@@ -47,7 +47,7 @@ const fullResponse = {
   tokens: 10,
   inputTokens: 5,
   outputTokens: 5,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
 }
 
 describe('OrdinanceQualityReportService', () => {
@@ -129,7 +129,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { report } = await build(jsonCompletion).generate(record(), 7)
@@ -147,7 +147,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { report } = await build(jsonCompletion).generate(record(), 7)
@@ -172,7 +172,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { report } = await build(jsonCompletion).generate(record(), 7)
@@ -192,7 +192,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { report } = await build(jsonCompletion).generate(record(), 7)
@@ -226,7 +226,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { degradedCheckIds } = await build(jsonCompletion).generate(
@@ -258,7 +258,7 @@ describe('OrdinanceQualityReportService', () => {
       tokens: 10,
       inputTokens: 5,
       outputTokens: 5,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const { report, degradedCheckIds } = await build(jsonCompletion).generate(
@@ -279,7 +279,10 @@ describe('OrdinanceQualityReportService', () => {
 
     expect(jsonCompletion).toHaveBeenCalledWith(
       expect.objectContaining({
-        models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+        models: [
+          'bedrock.anthropic.claude-sonnet-4-6',
+          'bedrock.anthropic.claude-opus-4-7',
+        ],
       }),
     )
     const options = jsonCompletion.mock.calls[0]?.[0]

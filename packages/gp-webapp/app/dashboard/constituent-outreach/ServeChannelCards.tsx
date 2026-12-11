@@ -11,7 +11,10 @@ import {
   MessageSquareIcon,
   Share2Icon,
 } from '@styleguide/components/ui/icons'
-import { TILE_PRICES } from 'app/dashboard/outreach/v2/channelPrices'
+import {
+  CENTS_TILE_PRICES,
+  TILE_PRICES,
+} from 'app/dashboard/outreach/v2/channelPrices'
 import { CHANNEL_META } from 'app/dashboard/outreach/v2/channelMeta'
 
 interface ServeChannelDefinition {
@@ -63,7 +66,7 @@ const SERVE_CHANNELS: ServeChannelDefinition[] = [
     label: 'SMS',
     icon: <MessageSquareIcon />,
     iconClassName: 'bg-info-light',
-    price: TILE_PRICES.text,
+    price: CENTS_TILE_PRICES.text,
   },
   // Behind `serve-self-serve-polls`, switched off the same way SMS is: the
   // page passes a handler only once the flag has resolved on.
@@ -72,20 +75,20 @@ const SERVE_CHANNELS: ServeChannelDefinition[] = [
     label: 'Poll / Survey',
     icon: <ClipboardListIcon />,
     iconClassName: 'bg-brand-bright-yellow-200',
-    price: TILE_PRICES.text,
+    price: CENTS_TILE_PRICES.text,
   },
   {
     key: 'email',
     label: 'Email',
     icon: <MailIcon />,
     iconClassName: CHANNEL_META.email.iconTint,
-    price: TILE_PRICES.email,
+    price: CENTS_TILE_PRICES.email,
   },
   {
     key: 'phoneBanking',
     label: 'Phone banking',
     icon: <HeadsetIcon />,
-    iconClassName: 'bg-destructive-light',
+    iconClassName: CHANNEL_META.phoneBanking.iconTint,
     price: TILE_PRICES.free,
   },
   {

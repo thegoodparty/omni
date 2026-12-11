@@ -1,40 +1,19 @@
+import { ExperimentRunStatusSchema } from '@goodparty_org/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   type AgentRun,
-  type ExperimentRun,
   type Prisma,
 } from '../../generated/prisma'
 import {
   agentStatusesFor,
   findComplianceRun,
   findComplianceRunStatuses,
-  toExperimentRun,
+  toStaffAgentRun,
   type ComplianceRunReads,
 } from './complianceRuns.util'
 
-const pmfRun = (overrides: Partial<ExperimentRun> = {}): ExperimentRun => ({
-  runId: 'run-pmf',
-  organizationSlug: 'campaign-42',
-  experimentType: 'compliance_setup',
-  status: ExperimentRunStatus.FAILED,
-  dispatchGeneration: 'legacy',
-  priority: 'DEFAULT',
-  params: { campaign_id: 42 } as Prisma.JsonValue,
-  artifactBucket: null,
-  artifactKey: null,
-  durationSeconds: null,
-  costUsd: null,
-  error: null,
-  stage: null,
-  dataQuality: null,
-  resumeScheduledFor: null,
-  resumeAttempts: 0,
-  createdAt: new Date('2026-05-01T00:00:00Z'),
-  updatedAt: new Date('2026-05-01T00:00:00Z'),
-  ...overrides,
-})
+const archivedStatus = ExperimentRunStatusSchema.enum
 
 const agentRun = (overrides: Partial<AgentRun> = {}): AgentRun => ({
   id: 'run-agent',
@@ -55,16 +34,11 @@ const agentRun = (overrides: Partial<AgentRun> = {}): AgentRun => ({
 })
 
 const reads = (overrides: {
-  experimentRun?: Record<string, ReturnType<typeof vi.fn>>
+  queryRaw?: ReturnType<typeof vi.fn>
   agentRun?: Record<string, ReturnType<typeof vi.fn>>
 }): ComplianceRunReads =>
   ({
-    experimentRun: {
-      findUnique: vi.fn().mockResolvedValue(null),
-      findFirst: vi.fn().mockResolvedValue(null),
-      findMany: vi.fn().mockResolvedValue([]),
-      ...overrides.experimentRun,
-    },
+    $queryRaw: overrides.queryRaw ?? vi.fn().mockResolvedValue([]),
     agentRun: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
@@ -74,11 +48,9 @@ const reads = (overrides: {
 
 describe('complianceRuns.util', () => {
   describe('findComplianceRun', () => {
-    it('reads the PMF Engine table first and never touches the other', async () => {
+    it('reads the archive first and never touches native runs if found', async () => {
       const client = reads({
-        experimentRun: {
-          findUnique: vi.fn().mockResolvedValue(pmfRun()),
-        },
+        queryRaw: vi.fn().mockResolvedValue([{ runId: 'run-pmf' }]),
       })
 
       const found = await findComplianceRun(client, 'run-pmf')
@@ -108,13 +80,10 @@ describe('complianceRuns.util', () => {
   describe('findComplianceRunStatuses', () => {
     it('answers for ids on either table and normalizes the gp-api status', async () => {
       const client = reads({
-        experimentRun: {
-          findMany: vi
-            .fn()
-            .mockResolvedValue([
-              { runId: 'run-pmf', status: ExperimentRunStatus.COMPLETED },
-            ]),
-        },
+        queryRaw: vi.fn().mockResolvedValue([
+          { runId: 'run-pmf', status: archivedStatus.COMPLETED },
+          { runId: 'run-agent', status: archivedStatus.FAILED },
+        ]),
         agentRun: {
           findMany: vi
             .fn()
@@ -129,22 +98,22 @@ describe('complianceRuns.util', () => {
         'run-agent',
       ])
 
-      expect(statuses.get('run-pmf')).toBe(ExperimentRunStatus.COMPLETED)
-      expect(statuses.get('run-agent')).toBe(ExperimentRunStatus.SUPERSEDED)
+      expect(statuses.get('run-pmf')).toBe(archivedStatus.COMPLETED)
+      expect(statuses.get('run-agent')).toBe(archivedStatus.SUPERSEDED)
     })
 
     it('skips both queries for an empty id list', async () => {
       const client = reads({})
 
       expect((await findComplianceRunStatuses(client, [])).size).toBe(0)
-      expect(client.experimentRun.findMany).not.toHaveBeenCalled()
+      expect(client.$queryRaw).not.toHaveBeenCalled()
       expect(client.agentRun.findMany).not.toHaveBeenCalled()
     })
   })
 
-  describe('toExperimentRun', () => {
+  describe('toStaffAgentRun', () => {
     it('normalizes a gp-api run into the staff surface shape', () => {
-      const normalized = toExperimentRun(
+      const normalized = toStaffAgentRun(
         agentRun({
           input: {
             campaign_id: 42,
@@ -155,7 +124,7 @@ describe('complianceRuns.util', () => {
 
       expect(normalized.runId).toBe('run-agent')
       expect(normalized.experimentType).toBe('compliance_setup')
-      expect(normalized.status).toBe(ExperimentRunStatus.RUNNING)
+      expect(normalized.status).toBe(archivedStatus.RUNNING)
       expect(normalized.resumeAttempts).toBe(4)
       expect(normalized.durationSeconds).toBe(100)
       // The gp-api engine stores no cost on the run row.
@@ -165,12 +134,12 @@ describe('complianceRuns.util', () => {
 
     it('reads a snake_case resume_attempts and tolerates a non-object input', () => {
       expect(
-        toExperimentRun(
+        toStaffAgentRun(
           agentRun({ input: { resume_attempts: 2 } as Prisma.JsonValue }),
         ).resumeAttempts,
       ).toBe(2)
       expect(
-        toExperimentRun(agentRun({ input: 'oops' as Prisma.JsonValue }))
+        toStaffAgentRun(agentRun({ input: 'oops' as Prisma.JsonValue }))
           .resumeAttempts,
       ).toBe(0)
     })
@@ -178,16 +147,16 @@ describe('complianceRuns.util', () => {
 
   describe('status maps', () => {
     it('maps every PMF status that has a gp-api equivalent', () => {
-      expect(agentStatusesFor(ExperimentRunStatus.QUEUED)).toEqual([
+      expect(agentStatusesFor(archivedStatus.QUEUED)).toEqual([
         AgentRunStatus.queued,
       ])
-      expect(agentStatusesFor(ExperimentRunStatus.SUPERSEDED)).toEqual([
+      expect(agentStatusesFor(archivedStatus.SUPERSEDED)).toEqual([
         AgentRunStatus.superseded,
       ])
     })
 
     it('maps AWAITING_RESUME to no gp-api status at all', () => {
-      expect(agentStatusesFor(ExperimentRunStatus.AWAITING_RESUME)).toEqual([])
+      expect(agentStatusesFor(archivedStatus.AWAITING_RESUME)).toEqual([])
     })
   })
 })

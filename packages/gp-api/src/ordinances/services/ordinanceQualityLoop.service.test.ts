@@ -543,7 +543,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(qcMessage(ordinance, runId))
@@ -594,7 +594,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(qcMessage(ordinance, runId))
@@ -630,7 +630,7 @@ describe('handleStep qc', () => {
         tokens: 111,
         inputTokens: 100,
         outputTokens: 11,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
       }
     })
 
@@ -663,7 +663,7 @@ describe('handleStep qc', () => {
         tokens: 111,
         inputTokens: 100,
         outputTokens: 11,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
       }
     })
 
@@ -818,7 +818,7 @@ describe('handleStep qc', () => {
       tokens: 40,
       inputTokens: 30,
       outputTokens: 10,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const first = await loop.handleStep(qcMessage(ordinance, runId))
@@ -932,7 +932,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -987,7 +987,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1008,7 +1008,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1055,7 +1055,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1100,7 +1100,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1147,7 +1147,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1199,7 +1199,7 @@ describe('handleStep qc', () => {
       tokens: 111,
       inputTokens: 100,
       outputTokens: 11,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     }))
 
     const result = await loop.handleStep(
@@ -1445,7 +1445,7 @@ describe('handleStep revise', () => {
     tokens: 20,
     inputTokens: 16,
     outputTokens: 4,
-    model: 'claude-sonnet-4-6',
+    model: 'bedrock.anthropic.claude-sonnet-4-6',
   }
 
   it('applies the revision, bumps the frontier, and enqueues the next qc', async () => {

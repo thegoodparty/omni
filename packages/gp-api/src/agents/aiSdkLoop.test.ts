@@ -1,4 +1,4 @@
-import { simulateReadableStream } from 'ai'
+import { APICallError, RetryError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { SpanStatusCode, trace } from '@opentelemetry/api'
 import {
@@ -11,6 +11,8 @@ import { z } from 'zod'
 import { type AgentMessageRow, toModelMessages } from './agentMessages'
 import {
   type AgentLoopArgs,
+  modelCallFailure,
+  type ModelCallFailure,
   runAgentLoop,
   RunBudgetError,
   RunStoppedError,
@@ -708,5 +710,182 @@ describe('the trace of a run', () => {
       'error.type': 'rejected',
     })
     expect(toolSpan('queryDatabricks').status.code).toBe(SpanStatusCode.ERROR)
+  })
+
+  // The refusal that dead-lettered twelve briefings on 2026-12-08 (ENG-11846)
+  // reached the logs only as "Model generation failed", which is why the
+  // diagnosis took a Tempo trace. The prompt is in the provider error's own
+  // request body, so what the loop reports is fields, never the error.
+  it('reports the entitlement refusal a private-tools run replaces, without the prompt', async () => {
+    const promptMarker = 'PRIVATE-ROW-7f3a'
+    const reported: ModelCallFailure[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new APICallError({
+          message:
+            'Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions',
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: { prompt: promptMarker },
+          responseBody: promptMarker,
+          statusCode: 403,
+          isRetryable: false,
+          cause: new Error(
+            'Your AWS Marketplace subscription cannot be completed',
+          ),
+        })
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          tools: {
+            query_people_data: {
+              description: 'Read people rows.',
+              input: z.object({}),
+              execute: async () => 'rows',
+            },
+          },
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model generation failed')
+
+    expect(reported).toHaveLength(1)
+    expect(reported[0]).toEqual({
+      name: 'AI_APICallError',
+      status: 403,
+      message: expect.stringContaining('Marketplace actions'),
+      cause: 'Error: Your AWS Marketplace subscription cannot be completed',
+    })
+    expect(JSON.stringify(reported)).not.toContain(promptMarker)
+  })
+
+  // Provider text is withheld for every other failure: a validation error
+  // quotes the value it refused, a parse error quotes the stream, and a retry
+  // wrapper repeats its last error. A refusal is the one class whose text names
+  // the fix and carries no prompt content.
+  it('reports only the type and status of a failure whose text may quote the prompt', async () => {
+    const marker = 'PRIVATE-ROW-7f3a'
+    const reported: ModelCallFailure[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new APICallError({
+          message: `messages.1.content: ${marker}`,
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+          cause: new Error(marker),
+        })
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          tools: {
+            query_people_data: {
+              description: 'Read people rows.',
+              input: z.object({}),
+              execute: async () => 'rows',
+            },
+          },
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model generation failed')
+
+    expect(reported).toEqual([{ name: 'AI_APICallError', status: 400 }])
+    expect(JSON.stringify(reported)).not.toContain(marker)
+  })
+
+  // Everything else already reaches the queue's dead-letter log as itself, so
+  // there is nothing to report and nothing to mask.
+  it('leaves a failure outside the private-tools mask as the provider threw it', async () => {
+    const reported: ModelCallFailure[] = []
+    const providerError = new APICallError({
+      message: 'Model access is denied',
+      url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-4-6/invoke-with-response-stream',
+      requestBodyValues: {},
+      statusCode: 403,
+      isRetryable: false,
+    })
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw providerError
+      },
+    })
+
+    await expect(
+      runAgentLoop(
+        loopArgs(model, [], {
+          onModelCallError: (failure) => reported.push(failure),
+        }),
+      ),
+    ).rejects.toThrow('Model access is denied')
+    expect(reported).toEqual([])
+  })
+})
+
+// The SDK wraps a retryable failure, so the wrapper repeats its last error and
+// only that call's status decides whether provider text is logged.
+describe('modelCallFailure', () => {
+  it('unwraps a retry to the refused call it repeats', () => {
+    const retryError = new RetryError({
+      message: 'Failed after 3 attempts',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message:
+            'Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions',
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: {},
+          statusCode: 403,
+          isRetryable: true,
+          cause: new Error(
+            'Your AWS Marketplace subscription cannot be completed',
+          ),
+        }),
+      ],
+    })
+
+    expect(modelCallFailure(retryError)).toEqual({
+      name: 'AI_APICallError',
+      status: 403,
+      message: expect.stringContaining('Marketplace actions'),
+      cause: 'Error: Your AWS Marketplace subscription cannot be completed',
+    })
+  })
+
+  it('withholds the text of a retry that is not a refusal', () => {
+    const marker = 'PRIVATE-ROW-7f3a'
+    const retryError = new RetryError({
+      message: `Failed after 2 attempts: ${marker}`,
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: `messages.1.content: ${marker}`,
+          url: 'https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.claude-sonnet-5-5/invoke-with-response-stream',
+          requestBodyValues: { prompt: marker },
+          statusCode: 400,
+          isRetryable: true,
+          cause: new Error(marker),
+        }),
+      ],
+    })
+
+    const failure = modelCallFailure(retryError)
+
+    expect(failure).toEqual({ name: 'AI_APICallError', status: 400 })
+    expect(JSON.stringify(failure)).not.toContain(marker)
+  })
+
+  it('reads the status of an error that is no provider call from the error', () => {
+    const refused = Object.assign(new Error('the request was refused'), {
+      status: 403,
+    })
+
+    expect(modelCallFailure(refused)).toEqual({ name: 'Error', status: 403 })
   })
 })

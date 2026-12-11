@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { ExperimentRunStatus } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { AdminBriefingsService } from './services/adminBriefings.service'
 
@@ -24,20 +23,13 @@ const seedBriefing = async ({
   const eo = await service.prisma.electedOffice.create({
     data: { organizationSlug: orgSlug, userId },
   })
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   return service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eo.id,
       meetingDate: new Date(meetingDate + 'T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: 'b',
       artifactKey: `${meetingDate}.json`,
       artifact: meetingName ? { meeting_name: meetingName } : undefined,
@@ -59,20 +51,13 @@ const seedBriefingForOffice = async (
   orgSlug: string,
   meetingDate: string,
 ) => {
-  const run = await service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'meeting_briefing',
-      status: ExperimentRunStatus.COMPLETED,
-    },
-  })
   return service.prisma.meetingBriefing.create({
     data: {
       electedOfficeId: eoId,
       meetingDate: new Date(meetingDate + 'T00:00:00Z'),
       meetingTime: '19:00',
       meetingTimezone: 'America/Denver',
-      experimentRunId: run.runId,
+      experimentRunId: `historical-briefing-${orgSlug}`,
       artifactBucket: 'b',
       artifactKey: `${meetingDate}.json`,
     },

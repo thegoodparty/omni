@@ -89,6 +89,25 @@ describe('CommunityIssueReadAdapter', () => {
     })
   })
 
+  it('leaves out issues the official dismissed', async () => {
+    const kept = await seedIssue(CommunityIssueList.top_community, 1, 'Roads')
+    const dismissed = await seedIssue(
+      CommunityIssueList.top_community,
+      2,
+      'Parks',
+    )
+    await service.prisma.communityIssue.update({
+      where: { id: dismissed.id },
+      data: { dismissedAt: new Date() },
+    })
+
+    const result = await buildTool().execute({})
+
+    expect(result).toEqual({
+      issues: [expect.objectContaining({ id: kept.id })],
+    })
+  })
+
   it('returns an empty list for an office with no issues', async () => {
     expect(await buildTool().execute({})).toEqual({ issues: [] })
   })

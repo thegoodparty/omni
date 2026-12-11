@@ -3,9 +3,10 @@ import type { SuiteStop } from './stop'
 // The verdict, read case by case rather than pooled. A suite compares two
 // builds of one agent, so the evidence for a change is a case whose behavior
 // moved the same way more than once. Nothing here is a significance test: two
-// attempts of one case agreeing on one criterion is the bar for a change, and
-// a regression must then repeat on a re-check of the same case. The bar is
-// about repetition of an observed behavior, not about a p-value.
+// attempts of one case agreeing on one criterion is the bar for a regression,
+// which must then repeat on a re-check of the same case, and all three
+// first-pass attempts are the bar for an improvement. The bar is about
+// repetition of an observed behavior, not about a p-value.
 
 export type ChangeDirection = 'better' | 'worse'
 
@@ -29,7 +30,8 @@ export type PairReading = {
   disagreements: readonly string[]
 }
 
-// A change two or more attempts of one case agreed on.
+// A change enough attempts of one case agreed on: two for a regression, all
+// three of the first pass for an improvement.
 export type ConfirmedChange = {
   caseId: string
   criterion: string
@@ -38,12 +40,14 @@ export type ConfirmedChange = {
   attempts: { attempt: number; evidence: string[] }[]
 }
 
-// The fewest attempts of one case that confirm a change. Two of three: a single
-// attempt cannot tell a repeated behavior from one reading that happened to
-// move, and requiring all three would let one flaky attempt bury a defect.
+// The fewest attempts of one case that confirm a regression. Two of three: a
+// single attempt cannot tell a repeated behavior from one reading that happened
+// to move, and requiring all three would let one flaky attempt bury a defect.
 export const CONFIRMING_ATTEMPTS = 2
 
-// Attempts of one case in one pass, on each arm.
+// Attempts of one case in one pass, on each arm. Also the fewest first-pass
+// attempts that confirm an improvement: nothing re-checks one, and on identical
+// code about one Campaign Assistant run in ten read BETTER on two of three.
 export const ATTEMPTS_PER_PASS = 3
 
 // Of the six attempts across a case's two passes, the fewest that must read a
@@ -81,6 +85,13 @@ export type PossibleRegression = ConfirmedChange & {
   reason?: RecheckSkip
 }
 
+// An improvement read in at least CONFIRMING_ATTEMPTS but fewer than
+// ATTEMPTS_PER_PASS first-pass attempts: shown, never BETTER.
+export type PossibleImprovement = ConfirmedChange & {
+  worseAttempts: number
+  outOf: number
+}
+
 export type CaseRecheck = {
   outcome: RecheckOutcome
   reason?: RecheckSkip
@@ -95,6 +106,7 @@ export type CaseTally = {
   notJudged: number
   confirmed: ConfirmedChange[]
   possible: PossibleRegression[]
+  possibleImprovements: PossibleImprovement[]
   // Both orders read no material change on any criterion.
   ties: number
   // Attempts where the two orders disagreed, by criterion.
@@ -151,9 +163,26 @@ export const readCaseVerdict = ({
   notJudged?: number
 }): CaseTally => {
   const tally = tallyOf(caseId, readings)
-  const confirmed = [...tally.values()]
+  const repeated = [...tally.values()]
     .filter(({ attempts }) => attempts.length >= CONFIRMING_ATTEMPTS)
     .sort((left, right) => left.criterion.localeCompare(right.criterion))
+  // The count is absolute, not "every judged attempt", so a case with two
+  // judged attempts cannot read BETTER on two of two.
+  const confirmed = repeated.filter(
+    ({ direction, attempts }) =>
+      direction === 'worse' || attempts.length >= ATTEMPTS_PER_PASS,
+  )
+  const possibleImprovements = repeated
+    .filter(
+      ({ direction, attempts }) =>
+        direction === 'better' && attempts.length < ATTEMPTS_PER_PASS,
+    )
+    .map((change) => ({
+      ...change,
+      worseAttempts:
+        tally.get(changeKey(change.criterion, 'worse'))?.attempts.length ?? 0,
+      outOf: ATTEMPTS_PER_PASS,
+    }))
   return {
     caseId,
     verdict: verdictOf(confirmed),
@@ -161,6 +190,7 @@ export const readCaseVerdict = ({
     notJudged,
     confirmed,
     possible: [],
+    possibleImprovements,
     ties: readings.filter(
       (reading) =>
         reading.changes.length === 0 && reading.disagreements.length === 0,
@@ -202,6 +232,8 @@ const attemptsReading = (
 // the same criterion, at least REPEAT_ATTEMPTS of the six attempts read it
 // worse, none reads it better, and it is not on the noise list. Every other one
 // moves to `possible`, and the case verdict is read again from what is left.
+// Improvements, confirmed or possible, are pass 1's alone: pass 2's tally is
+// kept in `recheck.second` for the record and never read for one.
 export const readRecheckedCase = ({
   caseId,
   first,
@@ -320,6 +352,8 @@ export type SuiteVerdict = {
   // Regressions pass 1 confirmed and the re-check did not. Never WORSE, and
   // never a pass either: each is a reading to look at.
   possible: PossibleRegression[]
+  // Improvements read in 2 of 3 first-pass attempts. Never BETTER.
+  possibleImprovements: PossibleImprovement[]
   cases: CaseTally[]
   judged: number
   // Pairs that did not receive a grade, across both passes.
@@ -344,9 +378,10 @@ const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
 // unanswered. Only the re-check cap is exempt, because it is a spend bound the
 // suite chose, not a failure.
 //
-// Otherwise BETTER if some case confirmed an improvement — no confirmed
-// regression exists by this point — and NO DIFFERENCE FOUND when nothing was
-// confirmed. Neither direction pools votes across cases.
+// Otherwise BETTER if some case confirmed an improvement in all three
+// first-pass attempts — no confirmed regression exists by this point — and NO
+// DIFFERENCE FOUND when nothing was confirmed, possible improvements included.
+// Neither direction pools votes across cases.
 export const readVerdict = ({
   cases,
   notJudged,
@@ -362,13 +397,14 @@ export const readVerdict = ({
     0,
   )
   const confirmed = cases.flatMap((tally) => tally.confirmed).sort(bySeverity)
-  const possible = cases
-    .flatMap((tally) => tally.possible)
-    .sort((left, right) =>
-      `${left.caseId} ${left.criterion}`.localeCompare(
-        `${right.caseId} ${right.criterion}`,
-      ),
+  const byCase = (left: ConfirmedChange, right: ConfirmedChange) =>
+    `${left.caseId} ${left.criterion}`.localeCompare(
+      `${right.caseId} ${right.criterion}`,
     )
+  const possible = cases.flatMap((tally) => tally.possible).sort(byCase)
+  const possibleImprovements = cases
+    .flatMap((tally) => tally.possibleImprovements)
+    .sort(byCase)
   const unanswered = cases.some(
     ({ recheck }) =>
       recheck?.outcome === 'not_rechecked' &&
@@ -390,6 +426,7 @@ export const readVerdict = ({
     ...(stopped === undefined ? {} : { stopped }),
     confirmed,
     possible,
+    possibleImprovements,
     cases: [...cases],
     judged,
     notJudged,

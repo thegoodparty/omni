@@ -7,6 +7,7 @@ enum ExperimentRunStatus {
   SUPERSEDED
 }
 
+/// Deprecated: Kept for reporting only. Do not read or write in application code.
 model ExperimentRun {
   // Primary key, not just @unique: a table without one has no replica identity,
   // so Postgres refuses every DELETE once a logical-replication publication
@@ -45,11 +46,6 @@ model ExperimentRun {
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
-
-  meetingBriefings         MeetingBriefing[]
-  meetingResourceLocations MeetingResourceLocation[]
-  userAgendaUploads        UserAgendaUpload[]
-  ordinanceCodeRecords     OrdinanceCodeRecord[]
 
   @@index([organizationSlug, experimentType])
   @@index([status, resumeScheduledFor])

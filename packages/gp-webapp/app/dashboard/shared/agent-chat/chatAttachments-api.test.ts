@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CHAT_ATTACHMENT_MAX_PAGES } from '@goodparty_org/contracts'
 import {
   resolveMimeType,
   isSupportedAttachmentFile,
   linkErrorMessage,
+  uploadErrorMessage,
   uploadChatAttachment,
   linkChatAttachment,
   listChatAttachments,
@@ -117,9 +119,40 @@ describe('linkErrorMessage', () => {
 })
 
 // ---------------------------------------------------------------------------
-// uploadChatAttachment
+// uploadErrorMessage
 // ---------------------------------------------------------------------------
 
+describe('uploadErrorMessage', () => {
+  const rejection = (message: string): Error =>
+    Object.assign(new Error('Request failed'), { data: { message } })
+
+  it('names the page limit instead of the generic failure', () => {
+    expect(uploadErrorMessage(rejection('too_many_pages'))).toBe(
+      `Too many pages (limit ${CHAT_ATTACHMENT_MAX_PAGES})`,
+    )
+  })
+
+  it.each([
+    ['upload_too_large', 'File is too large'],
+    ['unreadable_pdf', "Couldn't read that PDF"],
+    ['content_type_mismatch', "Doesn't match its file type"],
+    ['attachment_limit_reached', 'Attachment limit reached'],
+  ])('maps %s to the correct message', (code, expected) => {
+    expect(uploadErrorMessage(rejection(code))).toBe(expected)
+  })
+
+  it('falls back to the generic failure for an unreasoned rejection', () => {
+    expect(uploadErrorMessage(new Error('boom'))).toBe('Upload failed')
+    expect(uploadErrorMessage(rejection('some_future_code'))).toBe(
+      'Upload failed',
+    )
+    expect(uploadErrorMessage(null)).toBe('Upload failed')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// uploadChatAttachment
+// ---------------------------------------------------------------------------
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,

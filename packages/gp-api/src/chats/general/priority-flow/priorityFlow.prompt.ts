@@ -23,6 +23,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import type {
   PriorityFlowContext,
@@ -948,6 +949,7 @@ export const buildPriorityFlowSystemPrompt = (args: {
     has('query_people_data')
       ? PEOPLE_DATA_PROMPT_RULES
       : PERSON_LOOKUP_UNAVAILABLE,
+    ...(has('web_search') ? [`WEB SEARCH RULES\n${PUBLIC_SEARCH_RULES}`] : []),
     `TOOLS AVAILABLE TO YOU\n${args.toolNames.map((n) => `- ${n}`).join('\n')}`,
     todayLine(args.ctx.state),
     priorityBlock(args.ctx),

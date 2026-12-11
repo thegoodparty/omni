@@ -1,6 +1,6 @@
 ---
 title: The PMF Engine is retired and gp-api's agents are the only engine
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-12-05
 code: ['#4267']
@@ -13,7 +13,7 @@ scope:
 supersedes:
   - 2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md
   - 2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md
-superseded_by:
+superseded_by: 2026-12-08-retain-the-legacy-run-table-for-reporting.md
 ---
 
 # The PMF Engine is retired and gp-api's agents are the only engine
