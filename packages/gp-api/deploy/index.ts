@@ -418,8 +418,8 @@ export = async () => {
     dev: 'gp-api-db-cdc',
     prod: 'gp-api-db-prod-cdc',
   })
-  // Half of this is the slot-lag alert's threshold
-  // (components/alerting/replication-alerts.ts). Prod starts at 20 GiB and is
+  // Aurora invalidates a slot whose WAL passes this, and the pipeline then
+  // needs a full refresh. Prod starts at 20 GiB and is
   // resized against its measured WAL rate to hold at least 3 days.
   const cdcMaxSlotWalKeepSizeMb = select({
     preview: undefined,
