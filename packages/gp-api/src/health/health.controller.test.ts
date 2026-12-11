@@ -26,7 +26,14 @@ describe('GET /v1/health/live', () => {
       .spyOn(service.app.get(HealthService), 'checkHealth')
       .mockResolvedValue(false)
 
-    const res = await service.client.get('/v1/health/live')
+    // The harness client attaches a valid token to every request that leaves
+    // `Authorization` unset, so a bare request would still be authenticated and
+    // a route that started requiring auth would keep answering 200. A bad
+    // token is ignored by a public route and 401s a guarded one, which is the
+    // distinction the ALB probe depends on: it sends no credentials at all.
+    const res = await service.client.get('/v1/health/live', {
+      headers: { Authorization: 'Bearer invalid.token.value' },
+    })
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data).toBe('OK')
