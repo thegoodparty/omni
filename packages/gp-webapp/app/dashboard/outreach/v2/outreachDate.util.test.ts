@@ -58,9 +58,22 @@ describe('shortOutreachDateTexts', () => {
     })
   })
 
+  it('keeps a bare date-only email row on its written day for a western viewer', () => {
+    // `instant` routes a bare date through `format`, which reads it as UTC
+    // midnight: west of UTC that is the day before, so the first-pass text
+    // would differ from the server's and hydrate the same mismatch again.
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      expect(shortOutreachDateTexts('2026-09-07', { instant: true })).toEqual({
+        stable: 'Sep 7',
+        local: 'Sep 7',
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('keeps a bare date-only email row stable east of UTC too', () => {
-    // A legacy bare date parsed in Tokyo is the previous UTC day, so deriving
-    // the stable text from the parsed instant would diverge there instead.
     vi.stubEnv('TZ', 'Asia/Tokyo')
     try {
       expect(shortOutreachDateTexts('2026-09-07', { instant: true })).toEqual({

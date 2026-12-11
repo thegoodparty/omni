@@ -32,10 +32,10 @@ const utcCalendarDay = (raw: string | Date): string => {
   )
 }
 
-// A bare `yyyy-MM-dd` has no time, so it names the same day in every zone. It
-// is also a legacy date-only shape (`instant` skips that reading for email
-// rows), and parsing it in an eastern zone lands on the previous UTC day, so
-// it must never be routed through `utcCalendarDay`.
+// A bare `yyyy-MM-dd` has no time, so it names the same day in every zone.
+// Parsed as an instant it is UTC midnight (`new Date('2026-09-07')`), which a
+// western viewer reads as the day before, so it must not be routed through
+// `utcCalendarDay` or through `shortOutreachDate`'s instant branch.
 const isBareDate = (raw: string | Date): boolean =>
   typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)
 
@@ -51,7 +51,12 @@ export const shortOutreachDateTexts = (
   raw: string | Date,
   { instant = false }: { instant?: boolean } = {},
 ): DateTexts => {
-  const local = shortOutreachDate(raw, { instant })
-  const stable = isBareDate(raw) ? local : utcCalendarDay(raw)
+  // A bare `yyyy-MM-dd` names a day, not an instant, so the `instant` reading
+  // does not apply: parsed as an instant it is UTC midnight, which moves the
+  // day back one for any viewer west of UTC. Keep both texts on the written
+  // day, which date-fns reads at local midnight and so prints everywhere.
+  const bareDate = isBareDate(raw)
+  const local = shortOutreachDate(raw, { instant: instant && !bareDate })
+  const stable = bareDate ? local : utcCalendarDay(raw)
   return { stable, local }
 }
