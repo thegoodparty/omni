@@ -2616,6 +2616,45 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
     )
   })
 
+  // A resident row is not a team seat, so it cannot keep `team_role` alive on
+  // the contact. Counting it did: a removed volunteer who also joined any
+  // office's civic panel through /join kept the property set forever.
+  it('clears team_role when the only remaining row is a resident panel', async () => {
+    await createOrg()
+    await createCampaignWithHubspotId('company-remove-3')
+    const member = await createMemberUser({ email: 'also-a-resident@x.com' })
+    await addMembership(member.id, OrganizationRole.volunteer)
+    const panelOwner = await createMemberUser({ email: 'panel-owner@x.com' })
+    await service.prisma.organization.create({
+      data: { slug: 'resident-panel-org', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'resident-panel-org',
+        userId: member.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const removeTeamMemberAssociation = vi
+      .spyOn(stubCrmTeamMembers(), 'removeTeamMemberAssociation')
+      .mockResolvedValue(undefined)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${member.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(204)
+    await vi.waitFor(() =>
+      expect(removeTeamMemberAssociation).toHaveBeenCalledWith({
+        email: 'also-a-resident@x.com',
+        role: 'volunteer',
+        crmCompanyId: 'company-remove-3',
+        clearTeamRole: true,
+      }),
+    )
+  })
+
   it('does not fail removal when the HubSpot sync throws', async () => {
     await createOrg()
     const member = await createMemberUser({ email: 'remove-resilient@x.com' })

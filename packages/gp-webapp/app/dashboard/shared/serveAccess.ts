@@ -4,6 +4,7 @@ import { apiRoutes } from 'gpApi/routes'
 import { serverFetch } from 'gpApi/serverFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
+import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { isServeRoutePath } from './serveRoutes'
 
 export default async function serveAccess(): Promise<void> {
@@ -25,7 +26,12 @@ export default async function serveAccess(): Promise<void> {
     headers(),
   ])
   const currentSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value
-  const electedOfficeOrg = organizations.find((org) => org.electedOfficeId)
+  // A resident panel also carries an electedOfficeId, but it is not the
+  // viewer's office: picking it would send them to /post-auth-redirect with a
+  // `next` that makes it the ambient org, and every org-scoped call would 403.
+  const electedOfficeOrg = organizations.find(
+    (org) => org.electedOfficeId && canBeAmbientOrg(org),
+  )
 
   // Only redirect when switching to a *different* org could actually help.
   // If the elected-office org is already selected (or none exists), fall back

@@ -37,7 +37,8 @@ this the only way into the team was a dead end — a resident always has an
 account, so the invite 409'd on a row the team list does not show.
 `changeMemberRole` and `removeMember` go the other way and refuse a resident row
 as "not a member" (404): residents are not team seats, so a hidden row must not
-be mutable either.
+be mutable either. `syncRemovalToHubspot` counts only non-resident rows, so a
+panel membership cannot keep `team_role` alive on a removed member's contact.
 
 **The active-org cookie never names a panel.** The org-slug cookie is the
 ambient organization for every request's `X-Organization-Slug`, and a resident
@@ -130,6 +131,10 @@ role, audit these and decide each one explicitly:
   are keyed on `=== volunteer` on purpose (they scope a volunteer to their own
   assignments), so a new non-staff role is not scoped by them; the guard above
   is what keeps it out.
+- `OutreachAssignmentService.assignValidated` / `listAssigneeDetails` — a
+  manager-only assign route, so it resolves the assignee's role itself rather
+  than inheriting a guard. A non-team role gets the same 422 a non-member gets,
+  so the route cannot be used to learn who holds one.
 - `OrganizationTeamService.listTeam` / `TeamStatsService` /
   `CrmTeamMembersService` — a role that is not a team seat must be excluded
   from all three, or the owner gets controls and CRM labels that do not apply.

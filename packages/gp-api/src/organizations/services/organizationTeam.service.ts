@@ -596,14 +596,14 @@ export class OrganizationTeamService {
   private async findTeamMembershipOrThrow(
     organizationSlug: string,
     userId: number,
-  ): Promise<Exclude<OrganizationMembership, 'resident'>> {
+  ): Promise<OrganizationMembership> {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
     if (!existing || existing.role === OrganizationRole.resident) {
       throw new NotFoundException('Member not found')
     }
-    return existing as Exclude<OrganizationMembership, 'resident'>
+    return existing
   }
 
   private async addExistingUserAsMember(params: {
@@ -908,7 +908,13 @@ export class OrganizationTeamService {
     try {
       const [crmCompanyId, remainingMemberships] = await Promise.all([
         this.resolveCrmCompanyId(organizationSlug),
-        this.membership.model.count({ where: { userId } }),
+        // A resident row is not a team seat (see `listTeam`), so it does not
+        // keep `team_role` alive on the HubSpot contact. Counting it would
+        // leave the property set for a removed member who also joined any
+        // office's civic panel through /join.
+        this.membership.model.count({
+          where: { userId, role: { not: OrganizationRole.resident } },
+        }),
       ])
       await this.crmTeamMembers.removeTeamMemberAssociation({
         email,

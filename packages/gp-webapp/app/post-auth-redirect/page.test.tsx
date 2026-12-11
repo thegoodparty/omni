@@ -734,6 +734,49 @@ describe('PostAuthRedirectPage', () => {
     await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/dashboard'))
   })
 
+  // A panel is an `eo-` org with an electedOfficeId, so the serve deep-link
+  // branch used to take it for the viewer's own office and write its slug into
+  // the cookie — the slug that then 403s every org-scoped call on the
+  // destination. `canBeAmbientOrg` is what keeps it out.
+  it('does not adopt a panel as the serve org for a serve deep link', async () => {
+    setLocation('?next=%2Fdashboard%2Fbriefings')
+    const residentOrg = {
+      ...orgFixture,
+      slug: 'eo-resident-panel',
+      electedOfficeId: 'eo-1',
+      role: 'resident' as const,
+    }
+    const campaignOrg = {
+      ...orgFixture,
+      slug: 'campaign-1',
+      role: 'owner' as const,
+    }
+    api.mock('GET /v1/organizations', {
+      status: 200,
+      data: { organizations: [residentOrg, campaignOrg] },
+    })
+    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/campaigns/mine/status', {
+      status: 200,
+      data: { status: 'candidate' },
+    })
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'none' },
+    })
+    api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
+
+    render(<PostAuthRedirectPage />)
+
+    await waitFor(() =>
+      expect(replaceSpy).toHaveBeenCalledWith('/dashboard/briefings'),
+    )
+    expect(mockSetCookie).not.toHaveBeenCalledWith(
+      'organization-slug',
+      'eo-resident-panel',
+    )
+  })
+
   it('routes a resident-only account to its panel page', async () => {
     const residentOrg = {
       ...orgFixture,

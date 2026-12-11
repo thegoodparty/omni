@@ -193,6 +193,28 @@ describe('POST /v1/outreach/:id/assignments', () => {
     ).toBe(0)
   })
 
+  // A resident is a row on somebody else's office, not a team seat, so it is
+  // not an eligible assignee — and it must answer with the same 422 a
+  // non-member gets, not a 200 that tells a manager which users joined a panel.
+  it('422s assigning a resident, like a non-member', async () => {
+    const outreach = await createOutreach()
+    const resident = await createMemberUser({ email: 'panel@example.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.post(
+      `/v1/outreach/${outreach.id}/assignments`,
+      { assigneeUserId: resident.id },
+      orgHeaders(),
+    )
+
+    expect(result.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY)
+    expect(
+      await service.prisma.outreachAssignment.count({
+        where: { outreachId: outreach.id, assigneeUserId: resident.id },
+      }),
+    ).toBe(0)
+  })
+
   it('404s assigning against an outreach in another organization, without leaking that it exists', async () => {
     const otherOwner = await createMemberUser({
       email: 'other-owner@example.com',

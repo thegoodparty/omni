@@ -15,6 +15,7 @@ import {
 import { getCookie, setCookie } from 'helpers/cookieHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
 import { resolveSlug } from '@shared/hooks/useSelectedOrgSlug'
+import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { trackRegistrationCompleted } from 'helpers/analyticsHelper'
 import { getReadyAnalytics } from '@shared/utils/analytics'
 import { isSafeInternalPath } from 'helpers/isSafeInternalPath'
@@ -82,7 +83,13 @@ const PostAuthRedirectPage = () => {
         // link points there, select that org explicitly — otherwise
         // `resolveSlug` falls back to the first org and those pages can't find
         // the elected office, bouncing the user to /dashboard.
-        const electedOrg = organizations.find((o) => o.electedOfficeId)
+        // `canBeAmbientOrg`: a resident panel is an `eo-` org with an
+        // electedOfficeId, so without the role filter a panel would be taken
+        // for the user's own office and written into the cookie — the slug that
+        // 403s every org-scoped call afterwards.
+        const electedOrg = organizations.find(
+          (o) => o.electedOfficeId && canBeAmbientOrg(o),
+        )
         // Only switch to the elected-office org for actual serve routes. The
         // public /serve/welcome redemption page is deliberately excluded by
         // isServeRoutePath so landing there can't overwrite the org-slug cookie
@@ -95,7 +102,10 @@ const PostAuthRedirectPage = () => {
         )
         const serveOrg =
           organizations.find(
-            (o) => o.electedOfficeId && o.slug === handedOffSlug,
+            (o) =>
+              o.electedOfficeId &&
+              o.slug === handedOffSlug &&
+              canBeAmbientOrg(o),
           ) ?? electedOrg
         const slug =
           wantsServe && serveOrg ? serveOrg.slug : resolveSlug(organizations)

@@ -141,7 +141,11 @@ export class OutreachAssignmentService extends createPrismaBase(
       organizationSlug,
       assigneeUserId,
     )
-    if (!resolved) {
+    // A resident is a membership row on somebody else's office, not a team
+    // seat, so it is not an eligible assignee — the same 422 a non-member gets,
+    // so a manager cannot use this route to learn who joined a panel. Residents
+    // hold no seat and no assignment by design (organizations/AGENTS.md).
+    if (!resolved || resolved.role === OrganizationRole.resident) {
       throw new UnprocessableEntityException(
         'Assignee is not a member of this organization',
       )
@@ -223,7 +227,13 @@ export class OutreachAssignmentService extends createPrismaBase(
       // caller that needs the full row, not just the org slug.
       this.client.outreach.findUniqueOrThrow({ where: { id: outreachId } }),
     ])
-    const roleByUserId = new Map(memberships.map((m) => [m.userId, m.role]))
+    // Matches `assignValidated`: a resident row is not an assignable member, so
+    // an assignment left behind by an role change must not list them either.
+    const roleByUserId = new Map(
+      memberships
+        .filter((m) => m.role !== OrganizationRole.resident)
+        .map((m) => [m.userId, m.role]),
+    )
     const native = isNativeOutreachType(outreach.outreachType)
     const loggedCountByUserId = native
       ? await this.loggedCountsByAssignee(
