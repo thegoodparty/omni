@@ -697,13 +697,20 @@ describe('PeopleDbxStatementClient', () => {
       )
     })
 
-    // The other direction, and the false 503 the review found: one task's idle
-    // minutes are not evidence about a warehouse the whole fleet shares. Prod
-    // runs 4 to 24 tasks and every deploy replaces them all, so a fresh process
-    // knows nothing -- and the release train's burst after that deploy queues
-    // reads for up to a minute without the warehouse being cold (ENG-11574).
-    // Failing such a read at 10s is a hard failure for work that would have
-    // run, and it pages. With no evidence the client keeps the full budget.
+    // The population a deploy creates, and the false 503 an earlier round of
+    // review found: a process that has never served a read has no record to
+    // spend, and a missing record is not evidence about a warehouse the whole
+    // fleet shares. Prod runs 4 to 24 tasks and every deploy replaces them
+    // all, while the release train's burst after that deploy queues reads for
+    // up to a minute without the warehouse being cold (ENG-11574). Failing
+    // such a read at 10s is a hard failure for work that would have run, and
+    // it pages. With no record the client keeps the full budget.
+    //
+    // The limit this leaves, and why it is accepted: a task idle past the
+    // window looks the same as a warehouse that stopped, so it does take the
+    // short ceiling. That half of the heuristic is documented in AGENTS.md
+    // ("Two ceilings") rather than fixed here, because closing it needs a
+    // timestamp shared across tasks.
     it('keeps the full budget for a queued statement it has no evidence about', async () => {
       vi.useFakeTimers()
       const startedAt = Date.now()

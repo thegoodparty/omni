@@ -58,9 +58,12 @@ const NOT_EXECUTING_STATES = new Set(['PENDING', 'QUEUED'])
 // service principal is not granted (CAN MONITOR is denied: the analysis could
 // not read the endpoint's own state either).
 //
-// It only ever argues one way. Recent execution buys the full budget; the
-// absence of it is not evidence of a boot, because one task's idle minutes say
-// nothing about a warehouse the whole fleet shares (`evidenceSaysCold`).
+// The rule is two-sided, and only as good as one process's view. Execution
+// inside this window buys the full budget. A record older than the window is
+// spent as evidence that the warehouse stopped, and the statement takes the
+// short ceiling -- which is a guess, because a task that has served nothing
+// for the window and a warehouse that stopped leave the same old timestamp
+// (`evidenceSaysCold`).
 const WAREHOUSE_SERVING_WINDOW_MS = 60_000
 
 // The API's hard ceiling on the statement field, measured against it directly:
@@ -623,23 +626,23 @@ export class PeopleDbxStatementClient {
     return this.lastExecutionAt >= when - WAREHOUSE_SERVING_WINDOW_MS
   }
 
-  // True only on evidence, never on its absence.
+  // Spends this process's stale witness. A missing witness is never spent.
   //
   // `lastExecutionAt` is one task's witness of a warehouse every task shares,
   // and prod runs 4 to 24 of them, all of them replaced by a deploy. A process
-  // that has just started, and one that has served no read for longer than the
-  // window, therefore know nothing about the warehouse -- and knowing nothing
-  // is not the same as knowing it is cold. Failing a queued statement on that
-  // gap is a hard failure for a read that would have run (ENG-11574 measured
-  // those queue waits at up to a minute), and it pages, because a cold-start
-  // 503 is an operator's signal (AGENTS.md, "Two ceilings").
+  // that has just started knows nothing about the warehouse, and knowing
+  // nothing is not the same as knowing it is cold: failing a queued statement
+  // there would be a hard failure for a read that would have run (ENG-11574
+  // measured those queue waits at up to a minute), so the zero is excluded and
+  // `awaitCompletion` keeps the full budget.
   //
-  // So the short ceiling needs the process to have watched the warehouse serve
-  // and then go silent, which is the signature of a warehouse that stopped
-  // rather than one that is busy. With no such observation, `awaitCompletion`
-  // keeps the full budget and only the wait is longer: the answer a boot gets
-  // is unchanged, because the full-budget branch classifies by whether the
-  // statement ever executed.
+  // Past that, staleness is the only signal there is, and it cannot tell a
+  // warehouse that stopped from a task that has served nothing for the window:
+  // both leave an old timestamp. A task idle past the window that submits
+  // while another task's reads hold the queue therefore cancels at about 10.5s
+  // and answers the 503 that pages, for a read that would have run. That is
+  // the accepted cost of answering a real boot in seconds (AGENTS.md, "Two
+  // ceilings"); closing it needs a timestamp shared across tasks.
   private evidenceSaysCold(when: number): boolean {
     return this.lastExecutionAt > 0 && !this.servedSince(when)
   }

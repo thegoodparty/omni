@@ -242,27 +242,29 @@ one fires is what the caller is told:
 The two states are indistinguishable in the statement status and need opposite
 answers: a boot has no compute to give, while a queued statement on a busy
 warehouse is about to run and has historically waited up to a minute for it
-(ENG-11574). The client separates them with the only evidence available, a
-record of when this process last watched a statement execute, and it reads that
-record one way only: a recent execution buys the full budget, and its absence
-proves nothing.
+(ENG-11574). The client separates them with the only evidence available, the
+timestamp of when this process last watched a statement execute
+(`evidenceSaysCold`):
 
-That asymmetry is the point (`evidenceSaysCold`). The record is one task's
-witness of a warehouse every task shares -- prod runs 4 to 24 of them, every
-deploy replaces them all, and a task with no voter traffic for longer than
-`WAREHOUSE_SERVING_WINDOW_MS` (60s) loses it too. Treating that silence as
-"cold" fails a statement that is merely queued behind a warm warehouse's burst,
-which is a hard failure plus a page for a read that would have run. So the
-short ceiling needs the process to have seen the warehouse serve and then go
-quiet for the window, which is what a warehouse that _stopped_ looks like from
-one task. With no such observation the full budget applies: a fresh process
-after a deploy waits the minute and is answered 503 if the warehouse never
-started the statement, rather than being failed in six seconds on a guess. The
-one case this cannot rule out is a task that has itself gone quiet for longer
-than the window while the warehouse is busy with another task's reads; closing
-that needs a last-executed timestamp shared across tasks, which needs a shared
-store gp-api does not have (no Redis, and a Postgres row would join the
-deploy's CDC publication for a 60s heartbeat).
+- **Execution inside `WAREHOUSE_SERVING_WINDOW_MS` (60s) buys the full
+  budget.**
+- **No record at all is not evidence.** A process that has never served a read
+  knows nothing about the warehouse, so it waits the full budget and is
+  answered 503 if the statement never started, rather than failed at ten
+  seconds on a guess. A deploy replaces all 4 to 24 tasks, so this is the
+  population a release-train burst lands on first.
+- **A record older than the window is spent as evidence** that the warehouse
+  stopped, and the statement takes the short ceiling.
+
+The third rule is the heuristic's limit, not a distinction the client can
+draw: a task that has served nothing for the window and a warehouse that
+_stopped_ leave the same old timestamp. So a task idle past the window that
+submits while another task's reads hold the queue cancels at about 10.5s and
+answers the 503 that pages, for a read that would have run. That is the
+accepted cost of answering a real boot in seconds; closing it needs a
+last-executed timestamp shared across tasks, which needs a shared store gp-api
+does not have (no Redis, and a Postgres row would join the deploy's CDC
+publication for a 60s heartbeat).
 
 There is no warehouse-state API to ask instead -- `CAN MONITOR` is not granted
 to the service principal.
