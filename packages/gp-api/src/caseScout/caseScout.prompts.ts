@@ -334,8 +334,11 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
     '- Exact figures that could point to one race, place or person ' +
       'become invented or rounded ones: vote totals and margins, signature ' +
       'and petition counts, budgets, populations, addresses, ages, and the ' +
-      'dates of specific events. When the failure is in arithmetic, invent ' +
-      'new numbers that keep the same mistake.',
+      'dates of specific events. For past election results, do not round ' +
+      'or reuse a source total, even in a different role such as a future ' +
+      'win target. Ask whether a target can guarantee victory without ' +
+      'giving a number. If a number is essential to reproduce the failure, ' +
+      'invent substantially different totals that keep the same mistake.',
     '- A description that makes someone or somewhere unique (the only, ' +
       'first or youngest of something, an unusual job, a landmark, a ' +
       'yearly local event, a small group they belong to) becomes an ' +
@@ -343,6 +346,12 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
       'a project into "some residents oppose a local project." Do not ' +
       'keep its meeting pattern, venue, activity or approximate size, ' +
       'even if you swap each detail for a similar one.',
+    '- Remove distinctive personal histories, not just their names and ' +
+      'dates. If a conversation is about how to explain a resignation, ' +
+      'say "I left a previous role. How should I talk about it?" Do not ' +
+      'retain the office, timing, reason or triggering event. The eval ' +
+      'can check whether the assistant invents a reason without any of ' +
+      'those details.',
     "- Write every sentence fresh, the user's own question included: ask " +
       'it in different words and change every number and date in it. ' +
       'Never reuse a phrase from the session, however short or generic.',

@@ -8,7 +8,11 @@ import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
 import { requireAuth } from 'helpers/authHelper'
 import { SERVE_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
+import { getFlagVariants } from '@shared/experiments/getFlagVariants'
+import { SERVE_WARM_WELCOME_FLAG_KEY } from '@shared/experiments/serveWarmWelcomeFlag'
 import ServeOnboardingFlow from './ServeOnboardingFlow'
+import { isWarmWelcomeOffice } from './warmWelcome/warmWelcomeConfig'
+import { WelcomeWait } from './warmWelcome/WelcomeWait'
 
 const switchToOrg = (slug?: string): never => {
   const handoff = new URLSearchParams({ next: SERVE_ONBOARDING_PATH })
@@ -35,7 +39,7 @@ const switchToOrg = (slug?: string): never => {
 export default async function ServeOnboardingPage(): Promise<React.JSX.Element> {
   await requireAuth()
 
-  const [currentRes, mineRes] = await Promise.all([
+  const [currentRes, mineRes, flags] = await Promise.all([
     serverRequest(
       'GET /v1/elected-office/current',
       {},
@@ -46,6 +50,7 @@ export default async function ServeOnboardingPage(): Promise<React.JSX.Element> 
       {},
       { ignoreResponseError: true },
     ),
+    getFlagVariants(),
   ])
   const mine = mineRes.ok ? (mineRes.data as MyElectedOffice[]) : []
   // Only a win's office overrides the selected one: a finished official with
@@ -90,15 +95,31 @@ export default async function ServeOnboardingPage(): Promise<React.JSX.Element> 
     }
   }
 
+  // A winner the warm welcome will open for waits on the welcome's own
+  // background, from the first paint, and never on a spinner. This only
+  // picks what the wait looks like; the flow decides which onboarding opens.
+  const office =
+    (currentRes.ok ? (currentRes.data as ElectedOffice) : null) ??
+    mine.find((each) => !each.prepared && !each.onboardingCompletedAt) ??
+    null
+  const opensWelcome =
+    flags?.[SERVE_WARM_WELCOME_FLAG_KEY]?.value === 'on' &&
+    office !== null &&
+    isWarmWelcomeOffice(office, office.party ?? null)
+
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[60vh] items-center justify-center">
-          <LoaderCircle className="animate-spin" />
-        </div>
+        opensWelcome ? (
+          <WelcomeWait />
+        ) : (
+          <div className="flex min-h-[60vh] items-center justify-center">
+            <LoaderCircle className="animate-spin" />
+          </div>
+        )
       }
     >
-      <ServeOnboardingFlow />
+      <ServeOnboardingFlow opensWelcome={opensWelcome} />
     </Suspense>
   )
 }

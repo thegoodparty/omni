@@ -14,7 +14,7 @@ import { Button } from '@styleguide/components/ui/button'
 import { Input } from '@styleguide/components/ui/input'
 import { Label } from '@styleguide/components/ui/label'
 import { GoodPartyOrgLogo } from '@styleguide/components/ui/good-party-org-logo'
-import type { Paths, Screens, States } from 'gp-flow'
+import type { Affected, Asides, Paths, Screens, States, Steps } from 'gp-flow'
 
 // The flow step title, copied from Intro.tsx in app/dashboard/outreach/v2/social.
 const Intro = ({ title, body }: { title: string; body: string }) => (
@@ -72,7 +72,7 @@ export const screens: Screens = {
     <div className="flex min-h-dvh flex-col">
       <div
         className="flex lg:hidden items-center justify-between h-16 px-4 bg-sidebar border-b border-sidebar-border"
-        data-source="packages/gp-webapp/app/dashboard/shared/DashboardLayout.tsx:296"
+        data-source="packages/gp-webapp/app/dashboard/shared/DashboardLayout.tsx:307"
       >
         <div className="flex items-center gap-3 min-w-0">
           <GoodPartyOrgLogo size="small" />
@@ -114,11 +114,38 @@ export const screens: Screens = {
   ),
 }
 
-// Other states: every state the build will need, each one screen with a one-line label.
+// The happy path in order, entry first, each with the label the canvas shows.
+export const steps: Steps = [
+  { key: 'entry', label: 'Where the user starts' },
+  { key: '1', label: 'Step label' },
+  { key: '2', label: 'Landing label' },
+]
+
+// Screens off the happy path (a drawer, an edit opened from review), each with
+// the label the canvas shows and of, the step it hangs off. Leave it empty when
+// every screen is a step.
+export const asides: Asides = {}
+
+// Other states: every state the build will need, each one screen with a one-line label
+// and of, the step key it belongs to.
 export const states: States = {
   error: {
     label: 'State label',
+    of: '1',
     screen: () => <div className="p-6">State screen</div>,
+  },
+}
+
+// Screens elsewhere in the product this change touches (a list that shows the new
+// field, a menu that gains an item): label, where it lives, and the screen as it
+// will look, and of, the step after which the user sees it. shoot.mjs screenshots
+// each at 375 and 1280.
+export const affected: Affected = {
+  elsewhere: {
+    label: 'Affected screen label',
+    where: 'Menu item > Page',
+    of: '1',
+    screen: () => <div className="p-6">Affected screen</div>,
   },
 }
 

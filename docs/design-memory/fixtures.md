@@ -102,6 +102,31 @@ like a sample brief on a locked page, call them "Example candidate".
 Dec 2" (a social post she wrote herself, named with the day it was
 started).
 
+**Her texting opt-out list:** 12 voters who asked not to be texted, newest
+first. All numbers use the reserved 555-010x range; addresses are in
+Maplewood.
+
+| Name           | Mobile         | Address         |
+| -------------- | -------------- | --------------- |
+| Gerald Moss    | (555) 010-0118 | 41 Birch Ln     |
+| Teresa Quinn   | (555) 010-0127 | 9 Cedar Ct      |
+| Owen Hart      | (555) 010-0133 | 220 Main St     |
+| Maria Delacruz | (555) 010-0146 | 17 Elm St       |
+| Kevin Brandt   | (555) 010-0152 | 88 Lakeview Dr  |
+| Rosa Lin       | (555) 010-0161 | 5 Orchard Way   |
+| Samuel Ortega  | (555) 010-0174 | 302 Maple Ave   |
+| Janet Fields   | (555) 010-0189 | 61 Spruce St    |
+| Derek Woo      | (555) 010-0193 | 14 Hillcrest Rd |
+| Beatrice Cole  | (555) 010-0105 | 7 Willow Pl     |
+| Luis Navarro   | (555) 010-0112 | 150 Park Ave    |
+| Helen Ward     | (555) 010-0124 | 33 Lincoln St   |
+
+Linda Park, the sample voter, has mobile (555) 010-0142 and lives at 12 Oak
+St; she is not on the list until a design adds her. Linda Moreno (76 Ridge Rd,
+age 63, nonpartisan) is the sample voter with no mobile number. A text to
+"Likely supporters" reaches 4,812 people after duplicate numbers are dropped
+and the opt-out list is scrubbed.
+
 Jared stays her candidate success contact, the same as for Serve.
 
 ## Scale

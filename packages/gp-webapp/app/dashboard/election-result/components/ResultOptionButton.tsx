@@ -11,6 +11,8 @@ interface ResultOptionButtonProps {
   option: ResultOption
   selected: boolean
   submitting: boolean
+  // The wait has its own screen, so the pressed answer shows no spinner.
+  quiet?: boolean
   onSelect: (key: string) => void
 }
 
@@ -18,6 +20,7 @@ export default function ResultOptionButton({
   option,
   selected,
   submitting,
+  quiet = false,
   onSelect,
 }: ResultOptionButtonProps): React.JSX.Element {
   return (
@@ -35,7 +38,7 @@ export default function ResultOptionButton({
         {option.icon}
         <span className="font-bold">{option.label}</span>
       </div>
-      {submitting && selected ? (
+      {submitting && selected && !quiet ? (
         <LuLoaderCircle className="ml-auto animate-spin" size={20} />
       ) : (
         <LuArrowRight className="ml-auto pointer-events-none" size={20} />

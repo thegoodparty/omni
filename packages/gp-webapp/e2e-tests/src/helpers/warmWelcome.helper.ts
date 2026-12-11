@@ -29,12 +29,14 @@ export type WelcomeScreen =
   | 'first-meeting'
   | 'calendar'
   | 'meeting-briefing'
-  | 'civic-panel-ask'
-  | 'invite'
-  | 'invite-day'
-  | 'civic-panel-set'
   | 'priorities'
   | 'priorities-picked'
+  | 'civic-panel-ask'
+  | 'invite'
+  | 'invite-first-name'
+  | 'invite-another-day'
+  | 'invite-day'
+  | 'civic-panel-set'
   | 'recap'
 
 // The flag the welcome sits behind. Mirrors SERVE_WARM_WELCOME_FLAG_KEY in
@@ -74,6 +76,10 @@ export interface WelcomeWinner {
   // When the welcome first opened and asked gp-api to start the search that
   // finds issues and rates the cards (the runner's clock, in ms).
   openedAt: number
+  // What showed between "I won" and the welcome, in order, with how long,
+  // and the same for the page load that comes back to it.
+  handoff: string
+  comingBack: string
 }
 
 // "Wednesday, December 16", as the welcome writes a day.
@@ -115,19 +121,115 @@ export const listMeetings = async (
   return data.meetings
 }
 
+// What a winner sees from "I won" until the welcome is up, and again when
+// they come back to it. A recorder in the page notes it every 30ms and keeps
+// it in session storage, which a full page load does not clear. The wait is
+// the welcome's own background and nothing else (Olly Farshi, Dec 9: no
+// spinner): a spinner, the election result page's grey loading skeleton or
+// any other screen's heading fails the test.
+const HANDOFF_KEY = 'e2e-welcome-handoff'
+const RETURN_KEY = 'e2e-welcome-return'
+
+interface HandoffRun {
+  shows: string
+  ms: number
+}
+
+const recordHandoff = (key: string): void => {
+  if (window.top !== window || sessionStorage.getItem(`${key}-over`)) return
+  const kept = sessionStorage.getItem(key)
+  const runs = kept ? (JSON.parse(kept) as HandoffRun[]) : []
+  const shows = (): string => {
+    if (document.querySelector('.ww .shell')) return 'welcome'
+    const backdrop = document.getElementById('gp-welcome-backdrop')
+    if (
+      document.querySelector('[data-testid="welcome-wait"]') ||
+      (backdrop && Number(getComputedStyle(backdrop).opacity) > 0.98)
+    ) {
+      return 'background'
+    }
+    if (document.querySelector('[data-testid="election-result-loading"]')) {
+      return 'skeleton'
+    }
+    if (document.querySelector('.animate-spin')) return 'spinner'
+    if (document.querySelector('#election-results-heading')) return 'question'
+    const heading = document.querySelector('h1')?.textContent
+    return heading ? `heading "${heading.slice(0, 40)}"` : 'blank'
+  }
+  let current: HandoffRun | null = null
+  let since = 0
+  const timer = setInterval(() => {
+    const now = shows()
+    if (current?.shows === now) {
+      current.ms = Math.round(performance.now() - since)
+    } else {
+      since = performance.now()
+      current = { shows: now, ms: 0 }
+      runs.push(current)
+    }
+    sessionStorage.setItem(key, JSON.stringify(runs))
+    if (now === 'welcome') {
+      sessionStorage.setItem(`${key}-over`, '1')
+      clearInterval(timer)
+    }
+  }, 30)
+}
+
+// Reads a recording back once the welcome is up, and holds it to what may
+// show: `allowed`, the welcome's background, and the welcome.
+const readHandoff = async (
+  page: Page,
+  key: string,
+  allowed: string[],
+  what: string,
+): Promise<string> => {
+  await page.waitForFunction(
+    (name) => sessionStorage.getItem(`${name}-over`) !== null,
+    key,
+    { timeout: 30_000 },
+  )
+  const kept = await page.evaluate((name) => sessionStorage.getItem(name), key)
+  const runs = JSON.parse(kept ?? '[]') as HandoffRun[]
+  const seen = runs.map((run) => run.shows)
+  const expected = [...allowed, 'blank', 'background', 'welcome']
+  expect(
+    seen.filter((shows) => !expected.includes(shows)),
+    `${what}: ${seen.join(' > ')}`,
+  ).toEqual([])
+  return runs.map((run) => `${run.shows} ${run.ms}ms`).join(' > ')
+}
+
 // With the flag on, "I won" is the whole handoff: the office is created and
 // the welcome opens on You won. The election result flow's own celebration
 // and its "Start preparing to serve" step never show, so nothing else is
 // pressed here, and a winner is congratulated once.
-const winStraightToWelcome = async (page: Page): Promise<void> => {
-  await page.goto('/dashboard/election-result')
-  await page
-    .getByRole('button', { name: 'I won', exact: true })
-    .click({ timeout: 10_000 })
+const winStraightToWelcome = async (
+  page: Page,
+  from: 'page' | 'chat',
+): Promise<string> => {
+  if (from === 'chat') {
+    // The chat's and the Home card's "I won" open this address.
+    await page.addInitScript(recordHandoff, HANDOFF_KEY)
+    await page.goto('/dashboard/election-result?result=won')
+  } else {
+    await page.goto('/dashboard/election-result')
+    const won = page.getByRole('button', { name: 'I won', exact: true })
+    await expect(won).toBeVisible({ timeout: 10_000 })
+    await page.evaluate(recordHandoff, HANDOFF_KEY)
+    await won.click()
+  }
   await page.waitForURL('**/serve/onboarding', { timeout: 30_000 })
   await expect(
     page.getByRole('button', { name: 'Start preparing to serve' }),
   ).toHaveCount(0)
+  // An answer pressed on the page fades out under the background; one from
+  // the chat is already answered, so the question never shows.
+  return readHandoff(
+    page,
+    HANDOFF_KEY,
+    from === 'page' ? ['question'] : [],
+    'between "I won" and the welcome',
+  )
 }
 
 // A Pro candidate who has just pressed "I won" and sits on the welcome's
@@ -136,7 +238,7 @@ const winStraightToWelcome = async (page: Page): Promise<void> => {
 // Civic Panel to on dev and previews.
 export const setupWelcomeWinner = async (
   page: Page,
-  { staff }: { staff: boolean },
+  { staff, from = 'page' }: { staff: boolean; from?: 'page' | 'chat' },
 ): Promise<WelcomeWinner> => {
   // Before sign-in, so the first server render already has the flag on.
   await setFlagOverrides(page, { [WELCOME_FLAG_KEY]: 'on' })
@@ -163,7 +265,7 @@ export const setupWelcomeWinner = async (
       searchAskedAt = Date.now()
     }
   })
-  await winStraightToWelcome(page)
+  const handoff = await winStraightToWelcome(page, from)
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
   const openedAt = searchAskedAt ?? Date.now()
 
@@ -185,10 +287,17 @@ export const setupWelcomeWinner = async (
       ],
     }),
   )
+  await page.addInitScript(recordHandoff, RETURN_KEY)
   await page.reload()
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
+  const comingBack = await readHandoff(
+    page,
+    RETURN_KEY,
+    [],
+    'coming back to the welcome',
+  )
 
-  return { client, office, meetingDay, openedAt }
+  return { client, office, meetingDay, openedAt, handoff, comingBack }
 }
 
 export const wonHeading = (page: Page): Locator =>
@@ -286,7 +395,9 @@ export const takePicture = async (
 }
 
 // What was on screen at one moment after Done: how see-through each part
-// is, whether anything is drawn over the stage, and the frame's two bars.
+// is, the stage's gradient coming up over the whole frame (`wash`; the
+// gradient only, the stage's drifting tints are not part of it), whether
+// any other cover is drawn, and the frame's two bars.
 interface DoneSample {
   ms: number
   ending: boolean
@@ -294,6 +405,9 @@ interface DoneSample {
   header: number
   footer: number
   confetti: number
+  wash: number
+  washFillsTheScreen: boolean
+  washIsTheStageGradient: boolean
   covers: number
   stageKeepsItsBackground: boolean
   headerHeight: number
@@ -308,7 +422,7 @@ interface DoneRecord {
 }
 
 const DONE_RECORD_KEY = 'e2e-welcome-done'
-const FADED = { step: 0, header: 0, footer: 0, confetti: 0 }
+const FADED = { step: 0, header: 0, footer: 0, confetti: 0, wash: 1 }
 
 export interface DoneTiming {
   // From the press on Done, in ms.
@@ -410,6 +524,8 @@ export const doneToHome = async (
       document.querySelector(selector)?.getBoundingClientRect().height ?? -1
     const sample = (): void => {
       const stage = document.querySelector('.ww .stage')
+      const wash = document.querySelector('.ww .wash')
+      const washBox = wash?.getBoundingClientRect()
       record.samples.push({
         ms: Date.now() - record.pressed,
         ending:
@@ -419,6 +535,18 @@ export const doneToHome = async (
         header: opacity('.ww .topbar > *'),
         footer: opacity('.ww .foot > div'),
         confetti: opacity('.ww .confetti'),
+        wash: opacity('.ww .wash'),
+        washFillsTheScreen: washBox
+          ? washBox.left <= 0 &&
+            washBox.top <= 0 &&
+            washBox.right >= window.innerWidth &&
+            washBox.bottom >= window.innerHeight
+          : false,
+        washIsTheStageGradient:
+          wash && stage
+            ? getComputedStyle(wash).backgroundImage ===
+              getComputedStyle(stage).backgroundImage
+            : false,
         covers: document.querySelectorAll('.ww .exit').length,
         stageKeepsItsBackground: stage
           ? getComputedStyle(stage).backgroundImage.includes('gradient')
@@ -499,7 +627,19 @@ export const doneToHome = async (
   ).toEqual([])
   expect(
     after.filter((each) => each.covers > 0 || !each.stageKeepsItsBackground),
-    'nothing covers the stage, and it keeps its own background',
+    'no other cover is drawn, and the stage keeps its own background',
+  ).toEqual([])
+  expect(
+    after.filter(
+      (each) => !each.washFillsTheScreen || !each.washIsTheStageGradient,
+    ),
+    'the gradient that comes up is the stage’s, from edge to edge',
+  ).toEqual([])
+  expect(
+    after.filter(
+      (each, at) => each.wash < (after[at - 1] ?? atPress).wash - 0.01,
+    ),
+    'the gradient only comes up',
   ).toEqual([])
   expect(
     after.filter(
@@ -528,7 +668,9 @@ export const doneToHome = async (
 
   return {
     fadedMs:
-      after.find((each) => parts.every((part) => each[part] === 0))?.ms ?? -1,
+      after.find(
+        (each) => each.wash === 1 && parts.every((part) => each[part] === 0),
+      )?.ms ?? -1,
     welcomeLeftMs,
     saveHeldMs: saveSentAt - saveHeldAt,
     saveMs: savedAt - saveSentAt,
@@ -661,10 +803,12 @@ export interface OffLadderText {
   selector: string
 }
 
-// Every size of text on the screen that is not on the ladder. Two things are
-// sized from their neighbor and left out: the small "th" and "pm" that hang
-// off a date word (.sfx, .ap), and the name handwritten on the briefing
-// folder, which is scaled to fit its tag.
+// Every size of text on the screen that is not on the ladder. Three things
+// are sized from what is around them and left out: the small "th" and "pm"
+// that hang off a date word (.sfx, .ap), the name handwritten on the
+// briefing folder, which is scaled to fit its tag, and the You won number
+// once it has been shrunk to leave room in its card (it carries its own
+// font size then; at the design's size it is still checked).
 export const offLadderText = (
   page: Page,
   width: keyof typeof LADDER,
@@ -678,7 +822,13 @@ export const offLadderText = (
       const text = (node.textContent ?? '').trim()
       const element = node.parentElement
       if (!text || !element) continue
-      if (element.closest('.sfx, .ap, .sticker, .maplibregl-map')) continue
+      if (
+        element.closest(
+          '.sfx, .ap, .sticker, .maplibregl-map, .bignum[style*="font-size"]',
+        )
+      ) {
+        continue
+      }
       const style = getComputedStyle(element)
       const box = element.getBoundingClientRect()
       if (

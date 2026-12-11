@@ -7,8 +7,8 @@ Runs scripts/flow/build.mjs on <work>/flow/option-[abc].tsx (<work> is the folde
 above src.html's), which needs node and the repo's node_modules (npm ci). Then
 writes <out-dir>/index.html from <src.html>: /*GP_FLOW_CSS*/ gets the compiled CSS
 (gp-webapp's globals.css through Tailwind, the product font inlined), the flows'
-script goes in before </body>, and each option's screens and states go in as
-<template data-gp-snapshot="option-x screen|state <key>"> static HTML after its
+script goes in before </body>, and each option's screens, states and affected screens go in as
+<template data-gp-snapshot="option-x screen|state|affected <key>"> static HTML after its
 [data-gp-flow] element, for check.py. Inlined blocks end with /*GP_<NAME> end*/,
 so check.py reads only the page's own CSS and script. Fails if any {{placeholder}}
 is left, including {{PRODUCT}} on <main> ("win", "serve" or "both"). Works the
@@ -59,7 +59,8 @@ def flows(work):
 
 def snapshot_templates(oid, snap):
     parts = []
-    for kind, items in (('screen', snap.get('screens', {})), ('state', snap.get('states', {}))):
+    for kind, items in (('screen', snap.get('screens', {})), ('state', snap.get('states', {})),
+                        ('affected', snap.get('affected', {}))):
         for key, value in items.items():
             body = value if kind == 'screen' else value['html']
             label = '' if kind == 'screen' else f' data-gp-label="{htmllib.escape(value["label"])}"'

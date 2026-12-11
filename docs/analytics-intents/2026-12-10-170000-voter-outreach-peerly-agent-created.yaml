@@ -1,0 +1,4 @@
+event: Voter Outreach - Peerly Agent Created
+intent: added
+reason: Fires when gp-api creates a candidate's Peerly agent login on their first text send, carrying the candidate's identifiers, so Accounts and Candidate Success can pipe it into HubSpot and run email lifecycles telling the candidate to reset their password, where to log in and what else to do.
+date: '2026-12-10'

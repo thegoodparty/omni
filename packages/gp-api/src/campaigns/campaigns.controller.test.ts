@@ -77,6 +77,7 @@ const userDefaults = {
   passwordResetToken: null,
   clerkId: null,
   personId: null,
+  peerlyAgentId: null,
 }
 
 const mockUser: User = {

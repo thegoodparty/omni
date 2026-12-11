@@ -15,6 +15,7 @@ import { SlackModule } from '../slack/slack.module'
 import { P2pController } from './p2p.controller'
 import { P2pPhoneListUploadService } from './services/p2pPhoneListUpload.service'
 import { PeerlyAccountService } from './services/peerlyAccount.service'
+import { PeerlyAgentService } from './services/peerlyAgent.service'
 import { PeerlyErrorHandlingService } from './services/peerlyErrorHandling.service'
 import { PeerlyHttpService } from './services/peerlyHttp.service'
 import { PeerlyIdentityService } from './services/peerlyIdentity.service'
@@ -47,6 +48,7 @@ import { PeerlyTestListService } from './services/peerlyTestList.service'
     PeerlyErrorHandlingService,
     PeerlyHttpService,
     PeerlyAccountService,
+    PeerlyAgentService,
     PeerlyIdentityService,
     PeerlyPhoneListService,
     PeerlyPhoneListCaptureService,
@@ -59,6 +61,7 @@ import { PeerlyTestListService } from './services/peerlyTestList.service'
   ],
   exports: [
     PeerlyAccountService,
+    PeerlyAgentService,
     PeerlyIdentityService,
     PeerlyPhoneListService,
     PeerlyPhoneListCaptureService,

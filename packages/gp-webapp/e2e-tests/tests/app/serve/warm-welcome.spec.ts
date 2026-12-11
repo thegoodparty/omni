@@ -128,6 +128,41 @@ test.afterEach(async ({ page }, testInfo) => {
   ).catch(() => undefined)
 })
 
+// The focus as the save answered it, which is what the next screen names.
+interface SavedFocus {
+  title: string
+  recapLine: string
+}
+
+const savedFocus = async (
+  page: Page,
+  save: () => Promise<void>,
+): Promise<SavedFocus> => {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname.endsWith(
+        '/v1/priorities/onboarding/focus',
+      ) &&
+      response.ok(),
+    { timeout: 30_000 },
+  )
+  await save()
+  return (await (await saved).json()) as SavedFocus
+}
+
+// The Civic Panel ask names the focus by its phrase. gp-api answers the
+// title for a card with no phrase, as on a preview whose search has not
+// rated the cards yet, and then the ask leaves the sentence out.
+const expectAskNames = async (page: Page, focus: SavedFocus): Promise<void> => {
+  const lede = page.locator('.ww .stage .step:not(.leave) .lede')
+  await (focus.recapLine !== focus.title
+    ? expect(lede).toContainText(
+        `Your first one could be about ${focus.recapLine}. Want to set that up?`,
+      )
+    : expect(lede).not.toContainText('Your first one could be about'))
+}
+
 // One click inside the invite, on the blank line between its two paragraphs,
 // starts editing. Only the letters used to take the click, so a click there
 // did nothing and the next one, on a word, worked.
@@ -184,7 +219,16 @@ const yesToEverything = async (
     page.locator('.ww .foot').getByRole('button', { name: 'You got it' }),
   ).toBeVisible()
 
+  const arrival = await expectFocusCards(page, openedAt)
+  await onScreen('priorities')
+  await pressWhenIn(focusCards(page).first())
+  await expect(page.locator('.ww .verdict')).toBeVisible()
+  await expect(dockButton(page, 'Start with this')).toBeVisible()
+  await onScreen('priorities-picked')
+  const focus = await savedFocus(page, () => pressDock(page, 'Start with this'))
+
   await expect(heading(page, ASK)).toBeVisible()
+  await expectAskNames(page, focus)
   await onScreen('civic-panel-ask')
   await pressDock(page, 'Yes')
 
@@ -194,7 +238,25 @@ const yesToEverything = async (
       name: 'The part of the invitation you can change',
     }),
   ).toBeVisible()
+  // The text is the Civic Panel page's own, and the resident's first name
+  // is a pill that says what it is without starting an edit.
+  await expect(page.locator('.ww .bubble')).toContainText(
+    'I want to hear from people across',
+  )
+  await expect(page.locator('.ww .bubble')).toContainText(
+    'Replies only come to me.',
+  )
   await onScreen('invite')
+  const firstName = page.getByRole('button', { name: 'First name' })
+  await firstName.click()
+  await expect(firstName).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('tooltip')).toHaveText(
+    'Each resident sees their own first name.',
+  )
+  await expect(dockButton(page, 'Edit message')).toBeVisible()
+  await onScreen('invite-first-name')
+  await page.keyboard.press('Escape')
+  await expect(firstName).toHaveAttribute('aria-expanded', 'false')
   await startEditingFromBlankLine(page)
   await pressDock(page, 'Done editing')
   await pressDock(page, 'Pick a day')
@@ -202,29 +264,28 @@ const yesToEverything = async (
   await expect(
     heading(page, 'When should the first invites go out?'),
   ).toBeVisible()
-  await pressWhenIn(
-    page
-      .getByRole('radiogroup', { name: 'Start day' })
-      .getByRole('radio')
-      .first(),
-  )
+  // "Another day" is one date with two arrows, and a day is showing as soon
+  // as it is picked.
+  const days = page.getByRole('radiogroup', { name: 'Start day' })
+  const anotherDay = days.getByRole('radio', { name: /Another day/ })
+  await pressWhenIn(anotherDay)
+  await expect(dockButton(page, 'Set it up')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Earlier day' })).toBeVisible()
+  await page.getByRole('button', { name: 'Later day' }).click()
+  await expect(anotherDay).not.toContainText('Any weekday')
+  await expect(page.locator('.ww input[type="date"]')).toHaveCount(0)
+  await onScreen('invite-another-day')
+  await pressWhenIn(days.getByRole('radio').first())
+  await expect(anotherDay).toContainText('Any weekday at 11 am')
   await expect(dockButton(page, 'Set it up')).toBeVisible()
   await onScreen('invite-day')
   await pressDock(page, 'Set it up')
 
-  await expect(heading(page, /All set! We’ll start texting on/)).toBeVisible({
+  await expect(heading(page, /All set\. We’ll start texting on/)).toBeVisible({
     timeout: 30_000,
   })
   await onScreen('civic-panel-set')
   await pressDock(page, 'Let’s keep going')
-
-  const arrival = await expectFocusCards(page, openedAt)
-  await onScreen('priorities')
-  await pressWhenIn(focusCards(page).first())
-  await expect(page.locator('.ww .verdict')).toBeVisible()
-  await expect(dockButton(page, 'Start with this')).toBeVisible()
-  await onScreen('priorities-picked')
-  await pressDock(page, 'Start with this')
 
   await expect(heading(page, /You’re all set/)).toBeVisible()
   await expect(page.locator('.ww .recap .rline')).toHaveCount(3)
@@ -350,10 +411,17 @@ test.describe('the warm welcome, yes to everything', () => {
     expect((await currentOffice(client)).briefingTextReminderAt).toEqual(
       expect.any(String),
     )
-    const { data: managed } = await client.get<{ panel: object | null }>(
-      '/v1/contacts/civic-panel/managed',
+    const { data: managed } = await client.get<{
+      panel: { inviteMessage: string } | null
+    }>('/v1/contacts/civic-panel/managed')
+    // What was shown is what is saved: the first name is the merge field,
+    // never one of the sample names on screen.
+    expect(managed.panel?.inviteMessage).toMatch(
+      /^Hi \{\{first_name\}\}, this is .+ I want to hear from people across /,
     )
-    expect(managed.panel).not.toBeNull()
+    expect(managed.panel?.inviteMessage).toMatch(
+      /Replies only come to me\.\n\nReply JOIN to share your perspectives\.\nReply STOP to opt out\.$/,
+    )
     const { data: focus } = await client.get<{
       saved: { shown: object[] } | null
     }>('/v1/priorities/onboarding/focus')
@@ -365,7 +433,12 @@ test.describe('the warm welcome, yes to everything', () => {
     await expect(wonHeading(page)).toBeHidden()
 
     rating.stop()
-    recordTiming(testInfo, 'yes-desktop', { ...arrival, ...rating.reading })
+    recordTiming(testInfo, 'yes-desktop', {
+      ...arrival,
+      ...rating.reading,
+      handoff: winner.handoff,
+      comingBack: winner.comingBack,
+    })
     expect(pageErrors.errors).toEqual([])
   })
 
@@ -411,9 +484,9 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
-  const { client, meetingDay, openedAt } = await setupWelcomeWinner(page, {
-    staff: true,
-  })
+  // This winner answered in the campaign manager chat, not on the page.
+  const { client, meetingDay, openedAt, handoff, comingBack } =
+    await setupWelcomeWinner(page, { staff: true, from: 'chat' })
   const rating = watchRating(client, openedAt, RATING_WATCH_MS)
   const corrected = addDays(meetingDay, -1)
   const savedDate = { meetingDate: isoDay(corrected), meetingTime: '18:00' }
@@ -446,10 +519,10 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   await expect(heading(page, BRIEFING)).toBeVisible()
 
   // "That's okay": no reminder is saved.
-  await untilCheckpoint(page, 'warm-residents', () =>
+  await untilCheckpoint(page, 'warm-priorities', () =>
     pressDock(page, 'That’s okay'),
   )
-  await expect(heading(page, ASK)).toBeVisible()
+  const arrival = await expectFocusCards(page, openedAt)
   expect(
     (await currentOffice(client)).briefingTextReminderAt ?? null,
   ).toBeNull()
@@ -457,7 +530,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   // They leave and come back, and the date they gave is the one asked about.
   // Saying yes to it keeps it.
   await page.reload()
-  await expect(heading(page, ASK)).toBeVisible({ timeout: 30_000 })
+  await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
   await goBack(page)
   await expect(heading(page, BRIEFING)).toBeVisible()
   await goBack(page)
@@ -470,13 +543,17 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   await pressDock(page, 'Let’s keep going')
   await expect(heading(page, BRIEFING)).toBeVisible()
   await pressDock(page, 'That’s okay')
+  await expectFocusCards(page, openedAt)
+  await pressWhenIn(focusCards(page).first())
+  const focus = await savedFocus(page, () => pressDock(page, 'Start with this'))
+
+  // Residents opens on "One last thing", which gives way to the ask.
+  await expect(heading(page, 'One last thing')).toBeVisible()
   await expect(heading(page, ASK)).toBeVisible()
+  await expectAskNames(page, focus)
 
   // "Skip for now": no panel, and the Recap offers it again.
   await pressDock(page, 'Skip for now')
-  const arrival = await expectFocusCards(page, openedAt)
-  await pressWhenIn(focusCards(page).first())
-  await pressDock(page, 'Start with this')
 
   await expect(heading(page, /You’re all set/)).toBeVisible()
   const recap = page.locator('.ww .recap')
@@ -505,11 +582,6 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   // nothing covers the stage, and home is the next page: the welcome's empty
   // frame stays up until home takes over.
   await pressDock(page, 'Skip for now')
-  await expect(focusCards(page).first()).toBeVisible({ timeout: 30_000 })
-  if ((await page.locator('.ww .picks .pk.on').count()) === 0) {
-    await pressWhenIn(focusCards(page).first())
-  }
-  await pressDock(page, 'Start with this')
   await expect(heading(page, /You’re all set/)).toBeVisible()
   await expect(recap.locator('.rline').last()).toHaveCSS('opacity', '1', {
     timeout: 30_000,
@@ -518,7 +590,12 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
   recordTiming(testInfo, 'done-to-home', { ...done })
 
   rating.stop()
-  recordTiming(testInfo, 'other-answers', { ...arrival, ...rating.reading })
+  recordTiming(testInfo, 'other-answers', {
+    ...arrival,
+    ...rating.reading,
+    handoff,
+    comingBack,
+  })
   expect(pageErrors.errors).toEqual([])
 })
 
@@ -555,7 +632,7 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   await expect(meetingAsk(page, meetingDay)).toBeVisible({ timeout: 30_000 })
 
   // "I don't know yet" leaves Meeting Briefing out, so the next screen is
-  // Residents, and that is where they come back to.
+  // Priorities, and that is where they come back to.
   await pressDock(page, 'That’s not right')
   await expect(heading(page, 'No problem. When is it?')).toBeVisible()
 
@@ -574,11 +651,11 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   await expect(
     heading(page, 'That’s okay. We’ll find it and let you know.'),
   ).toBeVisible()
-  await untilCheckpoint(page, 'warm-residents', () =>
+  await untilCheckpoint(page, 'warm-priorities', () =>
     pressDock(page, 'Keep going'),
   )
   await page.reload()
-  await expect(heading(page, ASK)).toBeVisible({ timeout: 30_000 })
+  const arrival = await expectFocusCards(page, openedAt)
 
   // Back to the meeting, this time a yes, to reach Meeting Briefing by a
   // forward move: only those save where they are.
@@ -593,19 +670,19 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   await page.reload()
   await expect(heading(page, BRIEFING)).toBeVisible({ timeout: 30_000 })
 
-  await untilCheckpoint(page, 'warm-residents', () =>
+  await untilCheckpoint(page, 'warm-priorities', () =>
     pressDock(page, 'That’s okay'),
   )
-  await expect(heading(page, ASK)).toBeVisible()
-  await untilCheckpoint(page, 'warm-priorities', () =>
-    pressDock(page, 'Skip for now'),
+  await expectFocusCards(page, openedAt)
+  await pressWhenIn(focusCards(page).first())
+  await untilCheckpoint(page, 'warm-residents', () =>
+    pressDock(page, 'Start with this'),
   )
   await page.reload()
-  const arrival = await expectFocusCards(page, openedAt)
+  await expect(heading(page, ASK)).toBeVisible({ timeout: 30_000 })
 
-  await pressWhenIn(focusCards(page).first())
   await untilCheckpoint(page, 'warm-recap', () =>
-    pressDock(page, 'Start with this'),
+    pressDock(page, 'Skip for now'),
   )
   await page.reload()
   await expect(heading(page, /You’re all set/)).toBeVisible({ timeout: 30_000 })
@@ -636,7 +713,7 @@ test('the Priorities rating lands, and its two facts show on the cards', async (
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
   // No Civic Panel for an ordinary test user, so Residents is not in the
-  // flow and Meeting Briefing leads straight to Priorities.
+  // flow.
   const { client, meetingDay, openedAt } = await setupWelcomeWinner(page, {
     staff: false,
   })

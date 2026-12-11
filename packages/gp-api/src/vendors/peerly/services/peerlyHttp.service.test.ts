@@ -211,3 +211,41 @@ describe('PeerlyHttpService token renewal', () => {
     )
   })
 })
+
+describe('PeerlyHttpService request logging', () => {
+  it('never logs a password from the request body', async () => {
+    const logger = createMockLogger()
+    const mockHttp = {
+      request: vi.fn().mockReturnValue(of(ok({ id: 'a@1' }))),
+      post: vi.fn().mockReturnValue(of(ok(authBody))),
+    }
+    const module = await Test.createTestingModule({
+      providers: [
+        PeerlyHttpService,
+        { provide: PinoLogger, useValue: logger },
+        { provide: HttpService, useValue: mockHttp },
+        {
+          provide: JwtService,
+          useValue: {
+            decode: () => ({ exp: getUnixTime(addDays(new Date(), 1)) }),
+          },
+        },
+      ],
+    }).compile()
+    const peerlyHttp = module.get(PeerlyHttpService)
+
+    await peerlyHttp.post('/1to1/agents', {
+      email: 'jane@example.com',
+      password: 'super-secret-password',
+    })
+
+    const logged = JSON.stringify(vi.mocked(logger.debug).mock.calls)
+    expect(logged).toContain('jane@example.com')
+    expect(logged).not.toContain('super-secret-password')
+    expect(mockHttp.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ password: 'super-secret-password' }),
+      }),
+    )
+  })
+})

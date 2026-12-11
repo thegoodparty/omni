@@ -15,6 +15,7 @@ import {
   STEP_ENTRANCE_OFFSET_MS,
 } from './Reveal'
 import { Btn, cx, FoilLogo, Tap, vars, type BtnKind } from './parts'
+import { hideWelcomeBackdrop } from './welcomeBackdrop'
 import {
   WARM_WELCOME_COPY,
   WARM_WELCOME_STEP_LABELS,
@@ -40,6 +41,7 @@ interface Dock {
   id: string
   delay: number
   actions: DockAction[]
+  back?: () => void
 }
 
 const DockContext = createContext<(dock: Dock) => void>(() => undefined)
@@ -58,14 +60,22 @@ const signature = (actions: DockAction[]): string =>
 // screen on show names them here; `id` is the screen (or the state inside
 // it), so a new id hands the footer over and the same id updates in place.
 // `delay` is when they arrive, counted like every other entrance.
+//
+// `back` is for a state inside a step that Back should leave first: with it,
+// the footer's Back runs it and stays on the step. Without it, Back goes to
+// the step before.
 export const useDock = (
   id: string,
   delay: number,
   actions: DockAction[],
+  back?: () => void,
 ): void => {
   const setDock = useContext(DockContext)
   const latest = useRef(actions)
   latest.current = actions
+  const latestBack = useRef(back)
+  latestBack.current = back
+  const hasBack = back !== undefined
   const shape = signature(actions)
 
   useEffect(() => {
@@ -81,8 +91,9 @@ export const useDock = (
             .find(({ key }) => key === action.key)
             ?.onElement?.(element),
       })),
+      back: hasBack ? () => latestBack.current?.() : undefined,
     })
-  }, [setDock, id, delay, shape])
+  }, [setDock, id, delay, shape, hasBack])
 }
 
 // The frame's own element. On phones the date menus open as sheets pinned to
@@ -154,6 +165,9 @@ export const WarmWelcomeShell = ({
   const dockRef = useRef<Dock | null>(null)
   const footerRef = useRef<HTMLDivElement>(null)
   const [shell, setShell] = useState<HTMLElement | null>(null)
+
+  // The frame is up, on the same background an "I won" laid over the screen.
+  useEffect(() => hideWelcomeBackdrop(), [])
 
   useEffect(() => {
     let second = 0
@@ -306,8 +320,11 @@ export const WarmWelcomeShell = ({
                   kind="ghost"
                   className="back"
                   aria-label={WARM_WELCOME_COPY.back}
-                  disabled={!previous || exiting}
-                  onClick={() => previous && onGoTo(previous)}
+                  disabled={(!previous && !dock?.back) || exiting}
+                  onClick={() => {
+                    if (dock?.back) dock.back()
+                    else if (previous) onGoTo(previous)
+                  }}
                 >
                   <ChevronLeftIcon className="i bi" aria-hidden />
                   <span className="bt">{WARM_WELCOME_COPY.back}</span>
@@ -329,6 +346,7 @@ export const WarmWelcomeShell = ({
                 </div>
               </div>
             </footer>
+            <div className="wash" aria-hidden />
           </div>
         </ShellContext.Provider>
       </ConfettiLayer>
