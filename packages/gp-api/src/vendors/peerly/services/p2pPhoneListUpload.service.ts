@@ -607,7 +607,7 @@ export class P2pPhoneListUploadService {
   // suppression can still trim the uploaded list below this.
   async countPhoneList(
     campaign: Campaign,
-    voterFileFilterId: number,
+    voterFileFilterId: number | undefined,
   ): Promise<number> {
     const resolvedFilterInput = await this.resolveFilterInput(
       { voterFileFilterId },

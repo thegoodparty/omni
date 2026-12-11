@@ -211,7 +211,7 @@ describe('OutreachAudienceStep — the whole-constituency row', () => {
         universeCount={55_538}
         selectedId={77}
         reachableCount={55_519}
-        selectedReadsReach
+        countedReach={() => ({ state: 'counted', count: 55_519 })}
       />,
     )
     await userEvent.click(
@@ -219,6 +219,48 @@ describe('OutreachAudienceStep — the whole-constituency row', () => {
     )
 
     expect((await screen.findAllByText(/Message 55,519 voters/)).length).toBe(2)
+    expect(screen.queryByText(/55,538/)).toBeNull()
+  })
+
+  it('reads the step count on the universe before it is picked', async () => {
+    render(
+      <OutreachAudienceStep
+        {...baseProps()}
+        universeListId={null}
+        universeCount={55_538}
+        countedReach={(listId) =>
+          listId === null ? { state: 'counted', count: 55_519 } : undefined
+        }
+      />,
+    )
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /View your lists here|Choose a voter list/,
+      }),
+    )
+
+    expect(await screen.findByText(/Message 55,519 voters/)).toBeInTheDocument()
+    expect(screen.queryByText(/55,538/)).toBeNull()
+  })
+
+  it('says a failed count on the universe rather than its own number', async () => {
+    render(
+      <OutreachAudienceStep
+        {...baseProps()}
+        universeListId={null}
+        universeCount={55_538}
+        countedReach={() => ({ state: 'failed' })}
+      />,
+    )
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /View your lists here|Choose a voter list/,
+      }),
+    )
+
+    expect(
+      await screen.findByText("We couldn't count this list right now."),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/55,538/)).toBeNull()
   })
 

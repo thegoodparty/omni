@@ -2,9 +2,11 @@ import { z } from 'zod'
 
 // A text's audience as its phone list would build it: one per cell phone,
 // with the opt-out list scrubbed out. The audience step and review show this.
+// No voterFileFilterId counts the whole district, so the "All voters" option
+// shows its counted number before its list is saved.
 export const TextAudienceCountRequestSchema = z
   .object({
-    voterFileFilterId: z.coerce.number().int().positive(),
+    voterFileFilterId: z.coerce.number().int().positive().optional(),
   })
   .strict()
 

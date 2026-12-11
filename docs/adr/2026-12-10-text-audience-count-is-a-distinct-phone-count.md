@@ -16,7 +16,8 @@ superseded_by:
 ## Decision
 
 The Win text flow's audience step and review show the count from
-`POST /v1/p2p/phone-list/count`: one Databricks count over the saved list,
+`POST /v1/p2p/phone-list/count`: one Databricks count over the saved list
+(or the whole district, with no list named),
 cell phone forced, opted-out people and opted-out numbers excluded, counting
 distinct cell numbers of people with a state, city and zip. It mirrors what
 `buildPhoneList` loads (the cell filter, `resolveOptOutScrub`, the

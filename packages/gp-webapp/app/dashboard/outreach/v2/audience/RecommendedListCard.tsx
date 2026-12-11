@@ -25,8 +25,15 @@ interface RecommendedListCardProps {
   // The step's own count for this audience, when it counts differently
   // from the recommendation (a Win text counts distinct numbers with
   // opt-outs scrubbed), so the card and the row under it agree.
-  countOverride?: { count: number; estimatedCostCents?: number }
+  countOverride?: { reach: CountedReach; pricePerContact: number }
 }
+
+// A channel's own count of one audience: what the audience step shows
+// wherever that audience appears, in place of the list's size.
+export type CountedReach =
+  | { state: 'counting' }
+  | { state: 'failed' }
+  | { state: 'counted'; count: number }
 
 // Dollars from the server's own cents. The client never derives a money
 // figure from a per-contact price of its own — gp-api computes this from the
@@ -48,10 +55,22 @@ export const RecommendedListCard = ({
   countOverride,
 }: RecommendedListCardProps) => {
   const { copy, voteGoalShare } = recommendation
-  const count = countOverride?.count ?? recommendation.count
-  const estimatedCostCents = countOverride
-    ? countOverride.estimatedCostCents
-    : recommendation.estimatedCostCents
+  const reach = countOverride?.reach
+  const countLine = !reach
+    ? `${recommendation.count.toLocaleString()} people`
+    : reach.state === 'counting'
+      ? 'Counting…'
+      : reach.state === 'failed'
+        ? "We couldn't count this list right now."
+        : `${reach.count.toLocaleString()} people`
+  const estimatedCostCents = !countOverride
+    ? recommendation.estimatedCostCents
+    : countOverride.reach.state === 'counted' &&
+        countOverride.pricePerContact > 0
+      ? Math.round(
+          countOverride.reach.count * countOverride.pricePerContact * 100,
+        )
+      : undefined
 
   return (
     <Card
@@ -77,9 +96,7 @@ export const RecommendedListCard = ({
       {overline}
       <p className="font-medium text-foreground">{copy.title}</p>
       <p className="text-sm text-muted-foreground">{copy.criteriaSummary}</p>
-      <p className="text-sm text-muted-foreground">
-        {count.toLocaleString()} people
-      </p>
+      <p className="text-sm text-muted-foreground">{countLine}</p>
       {voteGoalShare !== undefined && (
         <p className="text-sm text-muted-foreground">
           {/* A real list rounding to 0% reads as an empty one — and door and

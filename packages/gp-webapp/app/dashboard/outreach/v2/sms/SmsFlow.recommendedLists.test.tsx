@@ -5,6 +5,7 @@ import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { createP2pPhoneList } from 'helpers/createP2pPhoneList'
+import { TEXT_OPT_OUTS_QUERY_KEY } from 'app/dashboard/shared/textOptOutList/TextOptOutList'
 import { SmsFlow } from './SmsFlow'
 
 // The gate has its own tests; here the flow's own path is under test, so the
@@ -486,24 +487,72 @@ describe('SmsFlow — recommended lists', () => {
         outreachHistory: [],
       },
     })
-    api.mock('POST /v1/p2p/phone-list/count', {
-      status: 200,
-      data: { count: 14990 },
+    const counted: (number | undefined)[] = []
+    api.mock('POST /v1/p2p/phone-list/count', ({ body }) => {
+      counted.push(body.voterFileFilterId)
+      return {
+        status: 200,
+        data: { count: body.voterFileFilterId === 501 ? 14990 : 55519 },
+      }
     })
     await openToAudience()
 
+    // Counted before it is picked, so picking it changes no number.
     const card = await screen.findByTestId('recommended-list-card')
-    expect(within(card).getByText('19,000 people')).toBeInTheDocument()
+    expect(await within(card).findByText('14,990 people')).toBeInTheDocument()
+    expect(
+      within(card).getByText('About $524.65 to reach them'),
+    ).toBeInTheDocument()
+    expect(within(card).queryByText('19,000 people')).toBeNull()
     await userEvent.click(card)
 
     expect(
       await screen.findByText(/Message 14,990 voters for \$524\.65/),
     ).toBeInTheDocument()
     expect(within(card).getByText('14,990 people')).toBeInTheDocument()
-    expect(
-      within(card).getByText('About $524.65 to reach them'),
-    ).toBeInTheDocument()
     expect(within(card).queryByText('19,000 people')).toBeNull()
+    // One call per audience: the selected list reads the card's count.
+    expect(counted.filter((id) => id === 501)).toHaveLength(1)
+  })
+
+  it('shows no number on the selected list once its count fails', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 14990 },
+    })
+    await openToAudience()
+    const card = await screen.findByTestId('recommended-list-card')
+    await userEvent.click(card)
+    expect(
+      await screen.findByText(/Message 14,990 voters for \$524\.65/),
+    ).toBeInTheDocument()
+
+    // An opt-out add refetches every count; this one fails.
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 500,
+      data: { message: 'Databricks timed out' },
+    })
+    await testQueryClient.invalidateQueries({
+      queryKey: [TEXT_OPT_OUTS_QUERY_KEY],
+    })
+
+    expect(
+      await screen.findByText(
+        "We couldn't count who this text reaches. Try again.",
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByText("We couldn't count this list right now.").length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/14,990/)).toBeNull()
   })
 
   // QA (Sep 9): internal accounts have no Peerly identity on their TCR

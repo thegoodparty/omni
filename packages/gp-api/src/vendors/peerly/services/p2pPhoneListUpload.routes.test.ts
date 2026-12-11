@@ -880,6 +880,26 @@ describe('POST /v1/p2p/phone-list/count', () => {
     stubDistrict()
   })
 
+  it('counts the whole district when no list is named', async () => {
+    await seedWinCampaign()
+    const findPeople = stubPeopleApiHonoringIdFilter([
+      personPayload({ id: '00000000-0000-0000-0000-0000000000d1' }),
+      personPayload({ id: '00000000-0000-0000-0000-0000000000d2' }),
+    ])
+
+    const result = await service.client.post(
+      '/v1/p2p/phone-list/count',
+      {},
+      { headers: { [ORG_SLUG_HEADER]: WIN_SLUG } },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({ count: 2 })
+    expect(findPeople.mock.calls[0]?.[0]).toMatchObject({
+      distinctGeoTargetableCellPhone: true,
+    })
+  })
+
   it('400s a list another organization owns', async () => {
     await seedWinCampaign()
     await service.prisma.organization.create({

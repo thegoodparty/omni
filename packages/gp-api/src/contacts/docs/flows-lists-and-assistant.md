@@ -68,7 +68,8 @@ count is persisted on `PeerlyPhoneList.excludedDuplicatePhoneCount`, alongside
 `excludedOptedOutCount`, for the same ENG-10808 UI to surface.
 
 **The audience count matches the build.** `POST /v1/p2p/phone-list/count`
-(`P2pPhoneListUploadService.countPhoneList`, body `{ voterFileFilterId }`) is
+(`P2pPhoneListUploadService.countPhoneList`, body `{ voterFileFilterId }`, or
+`{}` for the whole district) is
 the number the text flow's audience step and review show. It does not resolve
 the list: it is one warehouse count over the same filter, `hasCellPhone`
 forced, the same opt-out scrub excluded, counting distinct cell numbers of

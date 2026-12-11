@@ -12,7 +12,12 @@ import {
   startOfWeek,
 } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import type {
   OutreachDetail,
   OutreachEventDetails,
@@ -113,6 +118,7 @@ import {
   type ProposedAudience,
 } from '../audience/useOutreachAudience'
 import { purposeForRecommendedVariant } from '../audience/recommendedListMapping.util'
+import type { CountedReach } from '../audience/RecommendedListCard'
 import { outreachLandingStep } from '../landingStep'
 import { REVIEW_GATE_CTA, planReviewGateCta } from '../gate/gateCopy'
 import { useLockedAtOpen } from '../gate/useLockedAtOpen'
@@ -1249,24 +1255,73 @@ export const SmsFlow = ({
     optOutListOffered &&
     audience.selectedListId !== null &&
     !audience.selectedRecommendation
+  // The universe list has no criteria, so it is counted as the whole
+  // district under one key, before and after its list is saved.
+  const textAudienceCountOptions = (listId: number | null) => {
+    const universe = listId === null || listId === audience.universeListId
+    return {
+      queryKey: [
+        TEXT_OPT_OUTS_QUERY_KEY,
+        'audience-count',
+        universe ? 'universe' : listId,
+      ],
+      queryFn: () =>
+        clientRequest(
+          'POST /v1/p2p/phone-list/count',
+          universe || listId === null ? {} : { voterFileFilterId: listId },
+        ).then((res) => res.data.count),
+    }
+  }
   const textAudienceCountQuery = useQuery({
-    queryKey: [
-      TEXT_OPT_OUTS_QUERY_KEY,
-      'audience-count',
-      audience.selectedListId,
-    ],
-    queryFn: () =>
-      clientRequest('POST /v1/p2p/phone-list/count', {
-        voterFileFilterId: audience.selectedListId!,
-      }).then((res) => res.data.count),
+    ...textAudienceCountOptions(audience.selectedListId),
     enabled: textAudienceCounted,
   })
-  // A failed count never falls back to the per-person reach: that number
-  // includes the opt-outs and shared numbers the send leaves out.
+  // Every option on the step is counted up front, not only the selected
+  // one, so an option shows the same number before and after it is picked.
+  // A card not saved as a list yet has nothing to count and keeps its own.
+  const textAudienceOptionIds: (number | null)[] =
+    optOutListOffered && audience.mode === 'picker'
+      ? [
+          ...(audience.universeName !== null ? [audience.universeListId] : []),
+          ...[
+            ...audience.recommendations,
+            ...(audience.preselectedRecommendation
+              ? [audience.preselectedRecommendation]
+              : []),
+          ].flatMap((recommendation) =>
+            recommendation.existingFilterId === null
+              ? []
+              : [recommendation.existingFilterId],
+          ),
+        ]
+      : []
+  const textAudienceOptionCounts = useQueries({
+    queries: textAudienceOptionIds.map(textAudienceCountOptions),
+  })
+  const countedReach = (listId: number | null): CountedReach | undefined => {
+    const index = textAudienceOptionIds.indexOf(listId)
+    const query = index === -1 ? undefined : textAudienceOptionCounts[index]
+    if (!query) return undefined
+    if (query.isError) return { state: 'failed' }
+    if (query.data === undefined) return { state: 'counting' }
+    return { state: 'counted', count: query.data }
+  }
+  // A failed count never falls back to the per-person reach, nor to a count
+  // from before the failure: either can disagree with what the send reaches.
   const textAudienceCountFailed =
     textAudienceCounted && textAudienceCountQuery.isError
+  // The error adds a line, which pushes the opt-out list button under the
+  // footer on a short window.
+  const optOutListActionsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (textAudienceCountFailed) {
+      optOutListActionsRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [textAudienceCountFailed])
   const reachableCount = textAudienceCounted
-    ? (textAudienceCountQuery.data ?? null)
+    ? textAudienceCountQuery.isError
+      ? null
+      : (textAudienceCountQuery.data ?? null)
     : audience.reachableCount
   const reachableLoading =
     audience.reachableLoading ||
@@ -3383,10 +3438,13 @@ export const SmsFlow = ({
             builderCounting={audience.builderCounting}
             builderCapError={audience.builderCapError}
             builderCountErrorMessage={audience.builderCountErrorMessage}
-            selectedReadsReach={textAudienceCounted}
+            countedReach={optOutListOffered ? countedReach : undefined}
             belowPrice={
               optOutListOffered && audience.mode === 'picker' ? (
-                <>
+                <div
+                  ref={optOutListActionsRef}
+                  className="flex flex-col items-start gap-3"
+                >
                   {/* Under the price rather than at the step's foot, where
                       the sticky footer covers it on a short window. */}
                   {textAudienceCountFailed && (
@@ -3401,7 +3459,7 @@ export const SmsFlow = ({
                   >
                     {TEXT_OPT_OUT_LIST_COPY.title}
                   </Button>
-                </>
+                </div>
               ) : undefined
             }
           />

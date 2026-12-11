@@ -38,7 +38,7 @@ import { savedRecommendedListName } from 'app/dashboard/shared/robocallFreeOffer
 import { FreeOfferLabel } from 'app/dashboard/shared/robocallFreeOffer/FreeOfferLabel'
 import { FREE_OFFER_CARD_CLASS } from 'app/dashboard/shared/robocallFreeOffer/freeOfferStyles'
 import { RecommendedListNameDrawer } from './RecommendedListNameDrawer'
-import { RecommendedListCard } from './RecommendedListCard'
+import { type CountedReach, RecommendedListCard } from './RecommendedListCard'
 import { WIN_NEW_CONTACTS_LABELS } from 'app/dashboard/shared/contactsLabels'
 import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import type { CivicPanelAudience } from './useCivicPanelAudience'
@@ -243,11 +243,12 @@ interface OutreachAudienceStepProps {
   // A secondary action under the price, on its own row (the Win text's
   // opt-out list).
   belowPrice?: ReactNode
-  // The selected audience's card and universe row read reachableCount
-  // rather than their own counts, for a channel whose reach is not the
-  // list's size (the Win text's distinct, opt-out-scrubbed numbers), so one
-  // audience never shows two numbers.
-  selectedReadsReach?: boolean
+  // For a channel whose reach is not the list's size (the Win text's
+  // distinct, opt-out-scrubbed numbers): the count of a saved list, or of the
+  // universe for null. The cards and the universe row read it, selected or
+  // not, and reachableCount must come from the same count, so one audience
+  // shows one number. Undefined keeps an option's own count.
+  countedReach?: (listId: number | null) => CountedReach | undefined
 }
 
 const money = (n: number): string =>
@@ -316,7 +317,7 @@ export const OutreachAudienceStep = ({
   builderCapError,
   builderCountErrorMessage,
   belowPrice,
-  selectedReadsReach = false,
+  countedReach,
 }: OutreachAudienceStepProps) => {
   const [open, setOpen] = useState(false)
   const { enabled: citizenPanelsEnabled } =
@@ -397,29 +398,23 @@ export const OutreachAudienceStep = ({
           ? `${copy.reachVerb} ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
           : `${copy.reachVerb} ${(count - newContactsCount).toLocaleString()} ${copy.reachNoun} and ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
 
-  const selectedReach =
-    selectedReadsReach && !reachableLoading && reachableCount !== null
-      ? reachableCount
-      : null
-  const universeCountLine =
-    universeSelected && selectedReach !== null
-      ? reachLine(selectedReach, reachableNewContactsCount)
-      : universeLoading || universeCount === null
-        ? 'Counting…'
-        : reachLine(universeCount, universeNewContactsCount)
-  // A card whose saved list is the selected one is that same audience.
-  const cardCountOverride = (recommendation: RecommendedList) =>
-    selectedReach !== null &&
-    recommendation.existingFilterId !== null &&
-    recommendation.existingFilterId === selectedId
-      ? {
-          count: selectedReach,
-          estimatedCostCents:
-            pricePerContact > 0
-              ? Math.round(selectedReach * pricePerContact * 100)
-              : undefined,
-        }
-      : undefined
+  const universeReach = countedReach?.(universeListId)
+  const universeCountLine = universeReach
+    ? universeReach.state === 'counting'
+      ? 'Counting…'
+      : universeReach.state === 'failed'
+        ? "We couldn't count this list right now."
+        : reachLine(universeReach.count, universeNewContactsCount)
+    : universeLoading || universeCount === null
+      ? 'Counting…'
+      : reachLine(universeCount, universeNewContactsCount)
+  const cardCountOverride = (recommendation: RecommendedList) => {
+    const reach =
+      recommendation.existingFilterId === null
+        ? undefined
+        : countedReach?.(recommendation.existingFilterId)
+    return reach ? { reach, pricePerContact } : undefined
+  }
 
   // The carried-in recommendation, applied once the picker can act on it:
   // its saved list selected when the picker has that row, the card itself
@@ -823,7 +818,9 @@ export const OutreachAudienceStep = ({
                 </p>
                 {!active &&
                   universeSelected &&
-                  (universeLoading || universeCount !== null) && (
+                  (universeReach !== undefined ||
+                    universeLoading ||
+                    universeCount !== null) && (
                     <p className="text-sm text-muted-foreground">
                       {universeCountLine}
                     </p>
