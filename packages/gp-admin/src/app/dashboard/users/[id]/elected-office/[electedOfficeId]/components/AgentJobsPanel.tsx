@@ -38,11 +38,15 @@ interface AgentJobsPanelProps {
   organizationSlug: string
 }
 
+// The panel reads native runs only, so "no row" is not the same as "never ran"
+// — an office dispatched before the native engine has history this query cannot
+// see. Claiming it never ran sends staff to re-dispatch work that already
+// exists.
 function RunStatus({ run }: { run: BackgroundAgentRunListItem | null }) {
   if (!run) {
     return (
       <Text size="2" color="gray">
-        Never run
+        No native run recorded
       </Text>
     )
   }
@@ -349,7 +353,8 @@ function AgentJobsPanelInner({
         description={
           issuesHaveCompleted
             ? 'This office already has completed community-issue runs. Dispatching will re-run both jobs and replace the current results with fresh ones. Continue?'
-            : 'Dispatch top community issues and trending issues for this office?'
+            : 'Dispatch top community issues and trending issues for this office? ' +
+              'Any existing community-issue results are replaced with fresh ones.'
         }
         confirmLabel="Dispatch"
         color="blue"

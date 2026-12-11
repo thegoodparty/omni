@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentRunStatus } from '../../generated/prisma'
 import {
   findComplianceRunStatuses,
+  findComplianceRunStores,
   type ComplianceRunReads,
 } from './complianceRuns.util'
 
@@ -57,6 +58,34 @@ describe('findComplianceRunStatuses', () => {
 
     expect(statuses.get('run-archived')).toBe('COMPLETED')
     expect(statuses.get('run-agent')).toBe('SUPERSEDED')
+  })
+
+  it('records which store holds each id so callers can tell what is linkable', async () => {
+    const client = reads({
+      queryRaw: vi
+        .fn()
+        .mockResolvedValue([{ runId: 'run-archived', status: 'FAILED' }]),
+      agentRun: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { id: 'run-agent', status: AgentRunStatus.failed },
+          ]),
+      },
+    })
+
+    const stores = await findComplianceRunStores(client, [
+      'run-archived',
+      'run-agent',
+      'run-missing',
+    ])
+
+    expect(stores.get('run-archived')).toEqual({
+      status: 'FAILED',
+      native: false,
+    })
+    expect(stores.get('run-agent')).toEqual({ status: 'FAILED', native: true })
+    expect(stores.get('run-missing')).toBeUndefined()
   })
 
   it('skips both queries for an empty id list', async () => {
