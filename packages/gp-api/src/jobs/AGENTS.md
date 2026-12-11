@@ -427,6 +427,14 @@ cannot express, so it stays a route until it takes its cohort as a payload.
 `winReplyBackfill` and duplicates the Jobs page; fold it in when the SMS
 console next changes.
 
+`userClerkIdBackfill` is the reference for a backfill whose scope is a query
+rather than a record id: its payload carries `cohort` and `limit`, so one
+dispatch covers a page of rows, and `mode: count` is the dry run that writes
+nothing. A payload combination that is unsafe to run is refused in the worker
+rather than left to the operator — it throws on `mint` + `unresolvable` +
+`lock: false`, because an identity minted on a domain that cannot receive mail
+must not be left redeemable.
+
 ## Dead letters
 
 Every job's queue has a dead-letter queue, `<name>-dlq`, that no worker

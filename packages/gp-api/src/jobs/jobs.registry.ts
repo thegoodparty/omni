@@ -58,6 +58,11 @@ import { OutreachDraftExpiryService } from '@/outreach/services/outreachDraftExp
 import { OutreachPollReviewOverdueService } from '@/outreach/services/outreachPollReviewOverdue.service'
 import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { UsersService } from '@/users/services/users.service'
+import {
+  ClerkIdBackfillCohort,
+  ClerkIdBackfillMode,
+  UserClerkIdBackfillService,
+} from '@/users/services/userClerkIdBackfill.service'
 import { OutreachRobocallBacklogAlertService } from '@/outreach/services/outreachRobocallBacklogAlert.service'
 import { OutreachRobocallCallhubCleanupService } from '@/outreach/services/outreachRobocallCallhubCleanup.service'
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
@@ -906,6 +911,30 @@ export const JOBS = {
     // 30-second webhook call and the Slack note.
     timeoutMinutes: 30,
     maxConcurrent: 1,
+  }),
+  // Staff-run from gp-admin: gives every user with no Clerk identity one, so
+  // User.clerkId can become NOT NULL. Dispatch `count` first — it writes
+  // nothing — then `mint` with a limit. Resumable: every write is conditioned
+  // on clerk_id IS NULL, so a retry covers only what the last attempt missed.
+  userClerkIdBackfill: defineJob({
+    schema: z.object({
+      mode: z.enum(['count', 'mint'] as const satisfies ClerkIdBackfillMode[]),
+      cohort: z.enum([
+        'unresolvable',
+        'all',
+      ] as const satisfies ClerkIdBackfillCohort[]),
+      limit: z.number().int().positive().max(5000),
+      lock: z.boolean(),
+    }),
+    worker: (job, { get }) => get(UserClerkIdBackfillService).runBackfill(job),
+    // Nobody is waiting on this, but a stuck run holds the fan-out nobody
+    // asked for, so an hour is generous already.
+    alertAfterWaitingMinutes: 60,
+    // 1,000 Clerk calls at one task's share of the Backend API budget.
+    timeoutMinutes: 60,
+    attempts: 2,
+    maxConcurrent: 1,
+    dispatchable: true,
   }),
 }
 
