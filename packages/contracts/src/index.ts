@@ -921,6 +921,15 @@ export {
 } from './jobs/JobDeadLetter.schema'
 
 export {
+  DispatchableJobSchema,
+  type DispatchableJob,
+  DispatchableJobsSchema,
+  type DispatchableJobs,
+  DispatchJobResultSchema,
+  type DispatchJobResult,
+} from './jobs/DispatchableJob.schema'
+
+export {
   BRIEFING_DATE_RANGE_VALUES,
   BriefingDateRangeFilterSchema,
   type BriefingDateRangeFilter,

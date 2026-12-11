@@ -35,6 +35,7 @@ If logic only runs once and lives elsewhere, it doesn't belong here. If it's reu
 
 - **Run with `tsx`**: `npx tsx scripts/<name>.ts` (or via the matching `npm run` alias). Don't compile to `dist/` first. **Exception: a script that boots the Nest container must not use `tsx`** — esbuild drops `emitDecoratorMetadata`, so every provider is constructed with undefined dependencies. Run those with `node -r @swc-node/register -r tsconfig-paths/register` (see `backfill-user-avatars-from-clerk.ts`).
 - **Operational scripts must be safe to run twice.** Idempotency or an explicit `--dry-run` flag is the convention — see `backfill-voter-file-filter-orgs.ts`.
+- **A backfill staff trigger is a dispatchable job, not a script here** (`src/jobs/AGENTS.md` § Dispatchable jobs). Mark the `JOBS` entry `dispatchable: true` and gp-admin's Jobs page dispatches it, so nobody needs prod secrets to run it. A script here is for work that needs a local checkout: a migration helper, a drift report, a one-shot with no job behind it.
 - **`scripts/output/`** is the agreed-upon dump path for generated artefacts. Add new outputs there, not at the repo root.
 - **Don't import controllers/services from `src/`** unless you genuinely need the Nest container. Most scripts construct a `PrismaClient` directly.
 

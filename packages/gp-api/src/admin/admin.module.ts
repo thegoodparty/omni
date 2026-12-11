@@ -17,6 +17,7 @@ import { AdminBackgroundAgentRunsService } from './backgroundAgentRuns/services/
 import { AdminBriefingsController } from './briefings/adminBriefings.controller'
 import { AdminBriefingsService } from './briefings/services/adminBriefings.service'
 import { AdminJobDeadLettersController } from './jobDeadLetters/adminJobDeadLetters.controller'
+import { AdminJobDispatchController } from './jobDispatch/adminJobDispatch.controller'
 import { AdminJobDeadLettersService } from './jobDeadLetters/services/adminJobDeadLetters.service'
 
 @Module({
@@ -38,6 +39,7 @@ import { AdminJobDeadLettersService } from './jobDeadLetters/services/adminJobDe
     AdminBackgroundAgentRunsController,
     AdminBriefingsController,
     AdminJobDeadLettersController,
+    AdminJobDispatchController,
   ],
   providers: [
     AdminCampaignsService,
