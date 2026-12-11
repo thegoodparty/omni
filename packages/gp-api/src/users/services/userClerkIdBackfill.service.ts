@@ -19,14 +19,6 @@ const UNRESOLVABLE_MISTYPED_TLD =
 // The providers worth testing a mistyped TLD against. A name that is not one
 // of these has its own domain, and a bare typo there is a judgment call rather
 // than a typo shape.
-// A short second-level label under a two-letter country code, which is a real
-// registrable domain rather than a typo: `co.uk`, `com.au`, `ne.jp`, `or.jp`,
-// `go.jp`, `ed.jp`, `web.id`. Expressed as a shape rather than an enumerated
-// list because the list is unbounded and a miss reads `true`, which locks a
-// reachable person out. `con`/`vom` are three letters, so `gmail.com.con`
-// still falls through to the typo test below.
-const REAL_MULTI_LABEL_SUFFIX = /^[a-z]{2,3}\.[a-z]{2}$/
-
 const MAJOR_EMAIL_PROVIDER =
   /^(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)$/i
 
@@ -58,13 +50,17 @@ export const isUnresolvableDomain = (email: string): boolean => {
   const tld = rest.join('.')
 
   if (rest.length > 1) {
-    // Real multi-label suffixes first: `hotmail.co.uk`, `yahoo.com.au` and
-    // `live.com.au` all deliver, and flagging one locks out a person who can
-    // reach their account. The cctld shape is checked before any typo test.
-    if (REAL_MULTI_LABEL_SUFFIX.test(tld)) return false
-
-    if (normalised.endsWith('.con') || normalised.endsWith('.vom')) return true
-    return tld.length > 3 && MAJOR_EMAIL_PROVIDER.test(provider)
+    // Only the LAST label can carry the typo. A known provider name sitting on
+    // a real multi-label domain is not a typo: `live.unc.edu` and
+    // `me.example.com` are real mailboxes, and flagging them locks a reachable
+    // person out. The earlier version tested the provider name against the
+    // whole suffix length, which got exactly those wrong.
+    const lastLabel = normalised.slice(normalised.lastIndexOf('.') + 1)
+    return (
+      UNRESOLVABLE_MISTYPED_TLD.test(lastLabel) ||
+      normalised.endsWith('.con') ||
+      normalised.endsWith('.vom')
+    )
   }
 
   if (UNRESOLVABLE_MISTYPED_TLD.test(tld)) return true
@@ -213,7 +209,13 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
           wouldTouch: candidates.length,
           unresolvable: unresolvable.length,
           wouldLock: lock ? unresolvable.length : 0,
-          wouldStayUnlocked: wouldStayUnlocked.map((c) => c.email),
+          // Paired, because `mint` acknowledges by id but a human reviews by
+          // email. Printing one without the other makes the staged flow
+          // impossible to complete from the count output alone.
+          wouldStayUnlocked: wouldStayUnlocked.map((c) => ({
+            id: c.id,
+            email: c.email,
+          })),
           // Pass this back as `maxUserId` on the mint so the batch cannot grow
           // on a retry.
           maxUserId: candidates.at(-1)?.id ?? null,

@@ -6,6 +6,7 @@ import {
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
 import { useTestService } from '@/test-service'
+import { UserClerkIdBackfillService } from './userClerkIdBackfill.service'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 
 const service = useTestService({ jobs: true })
@@ -261,6 +262,30 @@ describe('the userClerkIdBackfill job', () => {
       maxUserId: 1_000_000,
     })
     await expectRefusal(/Refusing to mint without lock/)
+  })
+
+  // A provider name on a real multi-label domain is a real mailbox, not a
+  // typo. The earlier classifier tested the provider against the whole suffix
+  // and flagged all of these.
+  it.each([
+    'live.unc.edu',
+    'me.example.com',
+    'students.wcde.org',
+    'hotmail.co.uk',
+  ])('treats the multi-label domain in %s as reachable', async (domain) => {
+    const user = await makeUser(`someone@${domain}`)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: [user.id],
+    })
+    await service.jobs.settle()
+
+    expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
   })
 
   // The typo wins over the suffix exemption: three letters, not a ccTLD shape.
@@ -612,6 +637,36 @@ describe('the userClerkIdBackfill job', () => {
 
     expect(count.status).toBe(HttpStatus.ACCEPTED)
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  // The mint acknowledges by id and the operator reviews by email. A count
+  // that printed one without the other would make the staged flow impossible
+  // to complete from its own output.
+  it('gives the count payload the ids a mint acknowledges', async () => {
+    const user = await makeUser('review.me@custom-domain.com')
+
+    const backfill = service.app.get(UserClerkIdBackfillService)
+    const info = vi.spyOn(backfill.logger, 'info')
+
+    await dispatch({
+      mode: 'count',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+    })
+    await service.jobs.settle()
+
+    const countLine = info.mock.calls.find((call) =>
+      call.some((arg) => arg === '[ClerkIdBackfill] count'),
+    )
+    const payload = countLine?.find(
+      (arg) => typeof arg === 'object' && arg !== null,
+    )
+    expect(payload).toMatchObject({
+      wouldStayUnlocked: [
+        { id: user.id, email: 'review.me@custom-domain.com' },
+      ],
+    })
   })
 
   it('reports what a count would touch without writing', async () => {

@@ -42,7 +42,9 @@ a `maxUserId` reads that window whole and refuses if it is over `limit`
 rather than truncating it silently.
 
 `mint` also requires `allowUnlockedUserIds`: the ids the classifier could not
-clear, which `count` lists as `wouldStayUnlocked`. No fixed list can name a
+clear, which `count` lists as `wouldStayUnlocked` paired with their emails, so
+the preview can be pasted straight into the mint payload. Printing one without
+the other made the staged flow impossible to finish from the count output. No fixed list can name a
 custom domain, and minting one verified and unlocked is unrecoverable once
 bound, so the operator has to look at those rows and accept them explicitly.
 Locking alone does not cover this — it only ever applies to rows the classifier
