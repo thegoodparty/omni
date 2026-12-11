@@ -233,7 +233,11 @@ going out?"), `ServeSmsScheduleStep` with its `variant` (its own words,
 tomorrow to 30 days out with weekends closed, and a ready-week line in place
 of the send-time lines), opening on the earliest day so starting now is one
 tap, for an official not yet sworn in to start after they take office. No purpose, audience, image,
-checkout or payment, and it never creates an Outreach row. The
+checkout or payment. The words save as a draft as they are written (on
+leaving the message and on close, which says Draft saved): one Serve `text`
+row per office, `draftState.channel: 'managed_invite'`, read back by
+`GET /v1/outreach/serve/drafts/managed-invite` and reopened from the chat
+card or the hub's Your outreach (Review the invite). Set up deletes it. The
 editable body is `initialScript` (the first name merge tag a chip at its
 start; `managedInviteDraft` writes it from the official's full name, office
 and place in two paragraphs, and never names the civic panel). The JOIN line and the opt-out sit

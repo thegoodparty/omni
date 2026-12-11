@@ -775,3 +775,145 @@ describe("a Serve card's text draft", () => {
     ).toEqual([])
   })
 })
+
+describe('the civic panel invite draft', () => {
+  const INVITE_BODY =
+    'Hi {{firstName}}, this is Mayor Post. I want to hear from you.'
+  const inviteForm = (overrides: Record<string, string> = {}) => {
+    const fields: Record<string, string> = {
+      outreachType: 'text',
+      name: 'Civic panel invite',
+      script: INVITE_BODY,
+      draftState: JSON.stringify({ channel: 'managed_invite' }),
+      ...overrides,
+    }
+    const form = new FormData()
+    for (const [key, value] of Object.entries(fields)) form.append(key, value)
+    return form
+  }
+  const readInvite = () =>
+    service.client.get('/v1/outreach/serve/drafts/managed-invite', {
+      headers: { 'x-organization-slug': slug },
+    })
+
+  it('reads null before anything is saved', async () => {
+    const res = await readInvite()
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data).toEqual({ draft: null })
+  })
+
+  it('saves with no list or image, and saving again updates the one row', async () => {
+    const first = await postDraft(inviteForm())
+    const second = await postDraft(
+      inviteForm({
+        script: `${INVITE_BODY} Thanks.`,
+        plannedSendAt: '2026-12-20T15:00:00.000Z',
+      }),
+    )
+
+    expect(first.status).toBe(HttpStatus.CREATED)
+    expect(second.data.id).toBe(first.data.id)
+    expect(uploadFile).not.toHaveBeenCalled()
+    const res = await readInvite()
+    expect(res.data.draft).toMatchObject({
+      id: first.data.id,
+      status: OutreachStatus.draft,
+      name: 'Civic panel invite',
+      script: `${INVITE_BODY} Thanks.`,
+      imageUrl: null,
+      voterFileFilterId: null,
+      draftState: { channel: 'managed_invite' },
+    })
+    expect(res.data.draft.plannedSendAt).toBe('2026-12-20T15:00:00.000Z')
+  })
+
+  it('keeps one row when first saves race', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () => postDraft(inviteForm())),
+    )
+
+    expect(results.map((r) => r.status)).toEqual(
+      Array(4).fill(HttpStatus.CREATED),
+    )
+    expect(new Set(results.map((r) => r.data.id)).size).toBe(1)
+    expect(
+      await service.prisma.outreach.count({
+        where: {
+          organizationSlug: slug,
+          draftState: { path: ['channel'], equals: 'managed_invite' },
+        },
+      }),
+    ).toBe(1)
+  })
+
+  it('updates in place through its id', async () => {
+    const created = await postDraft(inviteForm())
+    const form = inviteForm({ script: 'New words' })
+
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${created.data.id}`,
+      form,
+      { headers: { 'x-organization-slug': slug, ...form.getHeaders() } },
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.script).toBe('New words')
+    expect(res.data.draftState).toEqual({ channel: 'managed_invite' })
+  })
+
+  it.each<Record<string, string>>([
+    { voterFileFilterId: '41' },
+    { plannedRecipientCount: '5000' },
+  ])('refuses a list or count on an update: %o', async (extra) => {
+    const created = await postDraft(inviteForm())
+    const form = inviteForm(extra)
+
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${created.data.id}`,
+      form,
+      {
+        headers: { 'x-organization-slug': slug, ...form.getHeaders() },
+        validateStatus: () => true,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+  })
+
+  it('never turns an ordinary text draft into the invite', async () => {
+    const text = await postDraft(textForm())
+    const form = inviteForm()
+
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${text.data.id}`,
+      form,
+      {
+        headers: { 'x-organization-slug': slug, ...form.getHeaders() },
+        validateStatus: () => true,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('is behind the civic panel rollout, not texting', async () => {
+    isFeatureEnabled.mockImplementation(
+      async ({ feature }: { feature: string }) =>
+        feature === 'serve-citizen-panels',
+    )
+
+    const saved = await postDraft(inviteForm())
+    expect(saved.status).toBe(HttpStatus.CREATED)
+
+    isFeatureEnabled.mockResolvedValue(false)
+    const res = await service.client.get(
+      '/v1/outreach/serve/drafts/managed-invite',
+      {
+        headers: { 'x-organization-slug': slug },
+        validateStatus: () => true,
+      },
+    )
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+})

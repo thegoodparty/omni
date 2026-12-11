@@ -21,6 +21,12 @@ export const isEmailRow = (row: HistoryRow | null | undefined): boolean => {
   return type === 'email'
 }
 
+// The civic panel invite the official saved while writing it. It reopens in
+// the invite's own flow, never the text flow, and has no copy to duplicate.
+export const isManagedInviteRow = (
+  row: HistoryRow | null | undefined,
+): boolean => row?.draftState?.channel === 'managed_invite'
+
 type StatusKey =
   | 'pending'
   | 'approved'

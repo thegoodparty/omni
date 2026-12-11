@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   MANAGED_CIVIC_PANEL_HOW_IT_WORKS,
   SHOW_MANAGED_CIVIC_PANEL_INVITE,
   type ChatClarifyQuestion,
+  type OutreachDetail,
 } from '@goodparty_org/contracts'
 import { Button } from '@styleguide'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -26,7 +27,11 @@ import {
   CompactCardUnavailable,
 } from '../../../shared/agent-chat/cards/cardShell'
 import { civicPanelHref } from '../../../contacts/citizens-panel/citizensPanelCopy'
-import { managedCivicPanelQueryOptions } from '../../../contacts/citizens-panel/civicPanelSummary.query'
+import {
+  managedCivicPanelQueryOptions,
+  managedInviteDraftQueryOptions,
+} from '../../../contacts/citizens-panel/civicPanelSummary.query'
+import type { OutreachFlowSource } from '../../../outreach/util/outreachAnalytics'
 import {
   MANAGED_PANEL_COPY,
   useServePlace,
@@ -122,6 +127,54 @@ const isSetUp = (status: string | undefined): boolean =>
 type InviteReview = 'pending' | 'open' | 'closed'
 const inviteReviews = new Map<string, InviteReview>()
 
+// The invite's review, opened on the words saved last time when there are
+// any. The chat card and the outreach hub's history both open it here.
+export const ManagedPanelInviteFlow = ({
+  savedDraft,
+  source,
+  onSetUp,
+  onClose,
+}: {
+  savedDraft: OutreachDetail | null
+  source: OutreachFlowSource
+  onSetUp: () => void
+  onClose: () => void
+}) => {
+  const place = useServePlace()
+  const draft = useManagedInviteDraft()
+  const orgSlug = useOrganization()?.slug
+  const queryClient = useQueryClient()
+  // Held from the open: a refetch while it is open would reset the flow.
+  const [openedOn] = useState(savedDraft)
+  const refreshDraft = async () => {
+    await queryClient.invalidateQueries({
+      queryKey: managedInviteDraftQueryOptions(orgSlug).queryKey,
+    })
+  }
+  return (
+    <SmsFlow
+      open
+      surface={SERVE_SMS_SURFACE}
+      source={source}
+      initialScript={draft}
+      resumeDraft={openedOn}
+      managedInvite={{
+        place,
+        onSetUp: () => {
+          void refreshDraft()
+          void queryClient.invalidateQueries({
+            queryKey: managedCivicPanelQueryOptions(orgSlug).queryKey,
+          })
+          onSetUp()
+        },
+      }}
+      onDraftSaved={refreshDraft}
+      onClose={onClose}
+      onScheduled={async () => undefined}
+    />
+  )
+}
+
 // Like the other text cards in chat: what it is, who it goes to, and the one
 // way forward. The words are on the review step, where they can be changed.
 export const ManagedPanelInviteCard = ({
@@ -150,6 +203,12 @@ export const ManagedPanelInviteCard = ({
     ...managedCivicPanelQueryOptions(orgSlug),
     enabled: Boolean(orgSlug),
   })
+  // The words saved from an earlier review, which it opens on. A read that
+  // fails opens the fresh draft: there is one slot, so nothing is doubled.
+  const savedDraft = useQuery({
+    ...managedInviteDraftQueryOptions(orgSlug),
+    enabled: Boolean(orgSlug),
+  })
   // The official already picked Review the invite to get this turn, so a
   // fresh card opens the review itself; replayed history waits for a press.
   const [review, setReview] = useState<InviteReview>(() => {
@@ -168,6 +227,31 @@ export const ManagedPanelInviteCard = ({
       inviteReviews.set(toolCallId, review)
     }
   }, [toolCallId, review])
+  // The flow opens on a read made after the press, never on a cached copy
+  // that the hub's saves may have outdated, and keeps it once open. A read
+  // that fails opens the fresh draft.
+  const [flowDraft, setFlowDraft] = useState<{
+    draft: OutreachDetail | null
+  } | null>(null)
+  const refetchDraft = savedDraft.refetch
+  const waitingForDraft = open && flowDraft === null
+  useEffect(() => {
+    if (!open) setFlowDraft(null)
+  }, [open])
+  useEffect(() => {
+    if (!waitingForDraft) return
+    if (!orgSlug) {
+      setFlowDraft({ draft: null })
+      return
+    }
+    let current = true
+    void refetchDraft().then((read) => {
+      if (current) setFlowDraft({ draft: read.data ?? null })
+    })
+    return () => {
+      current = false
+    }
+  }, [waitingForDraft, refetchDraft, orgSlug])
   const setUp = isSetUp(panel?.status)
   useEffect(() => {
     if (review !== 'pending' || !isSuccess) return
@@ -207,24 +291,18 @@ export const ManagedPanelInviteCard = ({
           )
         }
       />
-      {open ? (
-        <SmsFlow
-          open
-          surface={SERVE_SMS_SURFACE}
+      {open && flowDraft ? (
+        <ManagedPanelInviteFlow
+          savedDraft={flowDraft.draft}
           source="deep_link"
-          initialScript={draft}
-          managedInvite={{
-            place,
-            onSetUp: () => {
-              setOpen(false)
-              onClosed(true)
-            },
+          onSetUp={() => {
+            setOpen(false)
+            onClosed(true)
           }}
           onClose={() => {
             setOpen(false)
             onClosed(false)
           }}
-          onScheduled={async () => undefined}
         />
       ) : null}
     </div>

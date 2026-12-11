@@ -45,6 +45,7 @@ import {
 import {
   getHistoryStatusLabel,
   isEmailRow,
+  isManagedInviteRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
 import {
@@ -65,6 +66,7 @@ import { EmailFlow } from 'app/dashboard/outreach/v2/email/EmailFlow'
 import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
 import { PollFlow } from 'app/dashboard/outreach/v2/poll/PollFlow'
+import { ManagedPanelInviteFlow } from 'app/dashboard/chief-of-staff/components/chat/managedPanelWidgets'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -222,6 +224,8 @@ const ConstituentOutreachContent = () => {
   const [pollResumeDraft, setPollResumeDraft] = useState<OutreachDetail | null>(
     null,
   )
+  // The civic panel invite reopens in its own review, never the text flow.
+  const [inviteDraft, setInviteDraft] = useState<OutreachDetail | null>(null)
   const resumeFlowDraft = async (row: HistoryRow) => {
     try {
       const detail = await fetchServeOutreachDetail(row.id)
@@ -230,6 +234,10 @@ const ConstituentOutreachContent = () => {
         return
       }
       seedOutreachDetail(detail)
+      if (detail.draftState?.channel === 'managed_invite') {
+        setInviteDraft(detail)
+        return
+      }
       const text = detail.outreachType === 'text'
       const social = detail.outreachType === 'socialMedia'
       const poll = detail.outreachType === 'poll'
@@ -278,9 +286,10 @@ const ConstituentOutreachContent = () => {
       await resumeFlowDraft(row)
       return
     }
-    // A text draft only exists if the office was let into texting.
+    // A text draft only exists if the office was let into texting. The
+    // civic panel invite rides the civic panel's rollout instead.
     if (row.outreachType === 'text') {
-      if (smsMounted) await resumeFlowDraft(row)
+      if (smsMounted || isManagedInviteRow(row)) await resumeFlowDraft(row)
       return
     }
     // Likewise a poll draft and the polls flag.
@@ -496,7 +505,9 @@ const ConstituentOutreachContent = () => {
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
     (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
       row.status !== 'draft') ||
-    (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
+    (smsMounted &&
+      row.outreachType === OUTREACH_TYPES.text &&
+      !isManagedInviteRow(row)) ||
     (pollsMounted && row.outreachType === 'poll' && row.status !== 'draft') ||
     (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
@@ -729,6 +740,21 @@ const ConstituentOutreachContent = () => {
                 ? 'duplicate'
                 : 'outreach_page'
           }
+        />
+      )}
+      {inviteDraft && (
+        <ManagedPanelInviteFlow
+          key={inviteDraft.id}
+          savedDraft={inviteDraft}
+          source="draft"
+          onSetUp={() => {
+            setInviteDraft(null)
+            void refetchOutreaches()
+          }}
+          onClose={() => {
+            setInviteDraft(null)
+            void refetchOutreaches()
+          }}
         />
       )}
       {emailMounted && (
