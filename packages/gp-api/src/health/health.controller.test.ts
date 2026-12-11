@@ -1,41 +1,51 @@
 import { useTestService } from '@/test-service'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpStatus } from '@nestjs/common'
-import { HealthController } from './health.controller'
+import type { MockInstance } from 'vitest'
 import { HealthService } from './health.service'
 
 const service = useTestService()
 
+// The spy is restored explicitly rather than with `vi.restoreAllMocks()`: that
+// also restores the harness's own spies, and the next request then arrives
+// unauthenticated (401) for reasons that have nothing to do with this file.
+let checkHealth: MockInstance | undefined
+
+afterEach(() => {
+  checkHealth?.mockRestore()
+  checkHealth = undefined
+})
+
 describe('GET /v1/health/live', () => {
-  it('answers 200 without auth', async () => {
+  it('answers 200 without auth and without asking the database', async () => {
+    // The property the ALB health check depends on, asserted through the route
+    // rather than inferred from a 200: if this handler ever asks the database
+    // again, a restart of that database takes every task out of service
+    // (ENG-11891).
+    checkHealth = vi
+      .spyOn(service.app.get(HealthService), 'checkHealth')
+      .mockResolvedValue(false)
+
     const res = await service.client.get('/v1/health/live')
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data).toBe('OK')
-  })
-
-  // The property the ALB health check depends on, asserted directly rather
-  // than inferred from a 200: if this handler ever asks the database again, a
-  // restart of that database takes every task out of service (ENG-11891).
-  it('never calls the database check', () => {
-    let askedTheDatabase = false
-    const controller = new HealthController({
-      checkHealth: () => {
-        askedTheDatabase = true
-        return Promise.resolve(true)
-      },
-    } as unknown as HealthService)
-
-    expect(controller.getLiveness()).toBe('OK')
-    expect(askedTheDatabase).toBe(false)
+    expect(checkHealth).not.toHaveBeenCalled()
   })
 })
 
 describe('GET /v1/health', () => {
-  it('stays the readiness signal: 200 while the database answers', async () => {
-    const res = await service.client.get('/v1/health')
+  it('stays the readiness signal and fails when the database does', async () => {
+    // Readiness keeps its database check, which is what makes it different
+    // from the liveness path above.
+    checkHealth = vi
+      .spyOn(service.app.get(HealthService), 'checkHealth')
+      .mockResolvedValue(false)
 
-    expect(res.status).toBe(HttpStatus.OK)
-    expect(res.data).toBe('OK')
+    const res = await service.client.get('/v1/health', {
+      validateStatus: () => true,
+    })
+
+    expect(res.status).toBe(HttpStatus.SERVICE_UNAVAILABLE)
   })
 })

@@ -186,8 +186,25 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       statusCode = HttpStatus.INTERNAL_SERVER_ERROR
       message = 'An unknown error occured while processing the request.'
     } else if (isPrismaError(exception, 'PrismaClientInitializationError')) {
-      statusCode = HttpStatus.INTERNAL_SERVER_ERROR
-      message = 'A database error occurred. Please try again later.'
+      // Prisma raises THIS class, not PrismaClientKnownRequestError, when it
+      // cannot open a connection at all — a database that is down or still
+      // starting up is exactly that case — and carries the same code in
+      // `errorCode`. Reading only the known-request branch left the most
+      // common shape of a database restart answering 500, which is what
+      // ENG-11891 is about (the repo's own
+      // electionDb/shared/util/retryUnreachable.util.ts documents both shapes).
+      const initializationCode = (exception as { errorCode?: unknown })
+        .errorCode
+      if (
+        typeof initializationCode === 'string' &&
+        TRANSIENT_FAULTS.has(initializationCode)
+      ) {
+        statusCode = HttpStatus.SERVICE_UNAVAILABLE
+        message = 'The database was briefly unavailable. Please try again.'
+      } else {
+        statusCode = HttpStatus.INTERNAL_SERVER_ERROR
+        message = 'A database error occurred. Please try again later.'
+      }
     }
 
     if (!statusCode || !message) {
