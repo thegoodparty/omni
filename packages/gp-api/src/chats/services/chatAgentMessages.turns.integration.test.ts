@@ -15,7 +15,7 @@ import {
   PrioritySource,
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
-import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/publicSearch.rules'
 
 import {
   bedrockEventStream,
@@ -118,6 +118,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
   afterEach(() => {
     ;(service.app.get(LlmService) as unknown as ProviderSlot).resolveModel =
       originalProvider
+    vi.unstubAllGlobals()
   })
 
   const mockModel = (script: ScriptStep[]) => {
@@ -409,26 +410,30 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       const isOrdinance = scope === ChatScope.ordinance_flow
       const name = isOrdinance ? 'brave_search' : 'web_search'
       const privateText = 'Synthetic confidential contact note: fixture-person'
+      const brave = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const request = new Request(input, init)
+        expect(request.url).toBe(
+          `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: '2', extra_snippets: 'true' })}`,
+        )
+        expect(request.headers.get('X-Subscription-Token')).toBe(
+          'fake-brave-key',
+        )
+        return Response.json({
+          web: {
+            results: [
+              {
+                title: 'Tree ordinance',
+                url,
+                description: 'Protects street trees.',
+              },
+            ],
+          },
+        })
+      })
+      vi.stubGlobal('fetch', brave)
       const get = vi
         .spyOn(axios, 'get')
         .mockImplementation(async (requestUrl) => {
-          const request = new URL(requestUrl)
-          if (request.hostname === 'api.search.brave.com') {
-            return {
-              status: HttpStatus.OK,
-              data: JSON.stringify({
-                web: {
-                  results: [
-                    {
-                      title: 'Tree ordinance',
-                      url,
-                      description: 'Protects street trees.',
-                    },
-                  ],
-                },
-              }),
-            }
-          }
           expect(requestUrl).toBe(url)
           return {
             status: HttpStatus.OK,
@@ -466,20 +471,11 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       expect(JSON.stringify(turn.prompts[0])).toContain(
         JSON.stringify(PUBLIC_SEARCH_RULES).slice(1, -1),
       )
-      expect(get).toHaveBeenNthCalledWith(
-        1,
-        `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: '2', extra_snippets: 'true' })}`,
-        expect.objectContaining({
-          headers: {
-            Accept: 'application/json',
-            'X-Subscription-Token': 'fake-brave-key',
-          },
-        }),
-      )
-      expect(JSON.stringify(get.mock.calls)).not.toContain(privateText)
+      expect(brave).toHaveBeenCalledOnce()
+      expect(JSON.stringify(brave.mock.calls)).not.toContain(privateText)
       expect(JSON.stringify(turn.prompts[1])).toContain(url)
       if (isOrdinance) {
-        expect(get).toHaveBeenNthCalledWith(2, url, expect.any(Object))
+        expect(get).toHaveBeenCalledWith(url, expect.any(Object))
         expect(JSON.stringify(turn.prompts[2])).toContain(
           'Section 9 requires a permit',
         )
@@ -520,7 +516,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       expect(JSON.stringify(followUp.prompts[0])).not.toMatch(
         /(web|brave)_search/,
       )
-      expect(get).toHaveBeenCalledTimes(isOrdinance ? 2 : 1)
+      expect(get).toHaveBeenCalledTimes(isOrdinance ? 1 : 0)
     },
   )
 
@@ -590,23 +586,27 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
           s3.mockRestore()
         })
       }
-      const search = vi.spyOn(axios, 'get').mockResolvedValue({
-        status: HttpStatus.OK,
-        data: JSON.stringify({
-          web: {
-            results: [{ url, title: 'Trees', description: 'Plant trees.' }],
-          },
-        }),
-      })
-      onTestFinished(() => {
-        search.mockRestore()
-      })
+      const braveCalls: unknown[] = []
       const toolName =
         scope === ChatScope.ordinance_flow ? 'brave_search' : 'web_search'
       const bodies: z.infer<ReturnType<typeof z.json>>[] = []
       const answer = `See ${url} for public details.`
       const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const request = new Request(input, init)
+        if (request.url.startsWith('https://api.search.brave.com/')) {
+          braveCalls.push(input)
+          return Response.json({
+            web: {
+              results: [
+                {
+                  url,
+                  title: 'Trees',
+                  description: 'Plant trees.',
+                },
+              ],
+            },
+          })
+        }
         expect(request.url).toBe(
           `https://bedrock-runtime.us-west-2.amazonaws.com/model/${profileId}/invoke-with-response-stream`,
         )
@@ -713,11 +713,11 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       expect(JSON.stringify(bodies[0])).toContain('cache_control')
       expect(JSON.stringify(bodies[0])).not.toContain('web_search_20250305')
       expect(JSON.stringify(bodies[1])).toContain(url)
-      expect(search).toHaveBeenCalledExactlyOnceWith(
-        expect.stringContaining(new URLSearchParams({ q: query }).toString()),
-        expect.any(Object),
+      expect(braveCalls).toHaveLength(1)
+      expect(String(braveCalls[0])).toContain(
+        new URLSearchParams({ q: query }).toString(),
       )
-      expect(JSON.stringify(search.mock.calls)).not.toContain(privateText)
+      expect(JSON.stringify(braveCalls)).not.toContain(privateText)
       const rows = await service.prisma.agentMessage.findMany({
         where: { conversationId },
       })
@@ -758,9 +758,10 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
 
   it('keeps the web_search request cap within one turn', async () => {
     vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
-    const get = vi
-      .spyOn(axios, 'get')
-      .mockResolvedValue({ status: HttpStatus.OK, data: '{}' })
+    const brave = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ web: { results: [] } }),
+    )
+    vi.stubGlobal('fetch', brave)
     const turn = await send(
       [
         {
@@ -774,7 +775,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       ],
       'Find the public council meeting dates.',
     )
-    expect(get).toHaveBeenCalledTimes(5)
+    expect(brave).toHaveBeenCalledTimes(5)
     expect(turn.sse).toContain('search_limit')
     await send(
       [
@@ -792,15 +793,15 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       'Try another search.',
       { conversationId: turn.conversationId },
     )
-    expect(get).toHaveBeenCalledTimes(6)
+    expect(brave).toHaveBeenCalledTimes(6)
   })
 
   it('surfaces a failed search as unavailable and keeps the turn usable', async () => {
     vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
-    const get = vi.spyOn(axios, 'get').mockResolvedValue({
-      status: HttpStatus.TOO_MANY_REQUESTS,
-      data: 'rate limited',
-    })
+    const brave = vi.fn<typeof globalThis.fetch>(
+      async () => new Response('rate limited', { status: 429 }),
+    )
+    vi.stubGlobal('fetch', brave)
     const answer = 'I could not verify the meeting date.'
     const turn = await send(
       [
@@ -817,7 +818,7 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       ],
       'When does Example City council meet?',
     )
-    expect(get).toHaveBeenCalledOnce()
+    expect(brave).toHaveBeenCalledOnce()
     expect(turn.sse).toContain('http_error')
     expect(turn.sse).toContain(answer)
     expect(turn.sse).toContain('"type":"done"')
@@ -828,19 +829,22 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     vi.stubEnv('BRAVE_API_KEY', 'fake-brave-key')
     const started = Promise.withResolvers<void>()
     const cancelled = Promise.withResolvers<void>()
-    vi.spyOn(axios, 'get').mockImplementation(
-      (_url, config) =>
-        new Promise((_, reject) => {
-          config?.signal?.addEventListener?.(
-            'abort',
-            () => {
-              cancelled.resolve()
-              reject(new Error('aborted'))
-            },
-            { once: true },
-          )
-          started.resolve()
-        }),
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>(
+        (_input, init) =>
+          new Promise((_, reject) => {
+            init?.signal?.addEventListener?.(
+              'abort',
+              () => {
+                cancelled.resolve()
+                reject(new Error('aborted'))
+              },
+              { once: true },
+            )
+            started.resolve()
+          }),
+      ),
     )
     const conversationId = await openSearchConversation(COS)
     const { model } = mockModel([

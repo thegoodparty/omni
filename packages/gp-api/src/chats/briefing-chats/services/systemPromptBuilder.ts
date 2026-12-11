@@ -2,7 +2,7 @@ import {
   PEOPLE_DATA_PROMPT_RULES,
   PERSON_LOOKUP_UNAVAILABLE,
 } from '@/llm/tools/peopleData.tools'
-import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/publicSearch.rules'
 import { formatInTimeZone } from 'date-fns-tz'
 import type { Annotation, MeetingBriefing } from '../../../generated/prisma'
 import { z } from 'zod'

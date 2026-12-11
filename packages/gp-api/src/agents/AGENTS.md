@@ -135,12 +135,17 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 ## Web tools
 
 `webSearch` is Brave Web Search, the endpoint and `BRAVE_API_KEY` the
-ordinance flow already uses. The key is read at call time, so a missing key
+ordinance flow already uses. It is one schema, one executor and one Brave
+client for every caller: the background agents below, the interactive chats,
+and the one-off research flows in `llm/webGroundedCompletion.service.ts`. The
+key is read at call time, so a missing key
 is a tool result the model can work around rather than a boot failure. It is
 the only search an agent gets: there is no provider-side web search, which
 hands back opaque content the agent could not fetch and therefore could not
 check a claim against. Its results are URLs and snippets only — a candidate
-to read, never a source.
+to read, never a source. An agent has no per-search cap: its run's step
+budget is the bound. Interactive chat adds the five-search cap, in
+`chats/services/chatWebSearch.tool.ts`, scoped to one turn.
 
 `fetchPage` and `checkLink` go through `AgentWebService`: plain HTTP, no
 browser, 10 MB at most, five redirects, 30 seconds a request start to end. Redirects are followed by hand so

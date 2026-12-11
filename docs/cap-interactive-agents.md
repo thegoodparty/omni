@@ -58,7 +58,9 @@ then retry; 4xx errors `bail()` immediately.
 - **Client tools** (`LlmStreamTool = { description, inputSchema (Zod), execute }`) are
   wrapped in `tool()`, with `onToolCallStart`/`onToolCallEnd` instrumentation.
 - **Public web search** is a client tool backed by Brave in all five chat
-  scopes. It is registered and described in the prompt only when
+  scopes, on the same tool the background agents and the one-off research
+  flows use (`src/agents/tools/webSearch.ts`: one schema, one executor, one
+  Brave client). It is registered and described in the prompt only when
   `BRAVE_API_KEY` is set. The request contains only the model's short public
   search terms and result-count options, never attached documents, chat
   history, or people-tool results. The model is instructed not to put
