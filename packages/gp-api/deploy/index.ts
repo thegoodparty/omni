@@ -265,12 +265,12 @@ export = async () => {
     : undefined
 
   // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
-  // RDS Proxy cannot carry replication. Dev only for now. See
-  // components/databricks-replication.ts.
+  // RDS Proxy cannot carry replication. Dev and prod; previews use the shared
+  // preview cluster. See components/databricks-replication.ts.
   const databricksReplicationName = select({
     preview: undefined,
     dev: 'gp-api-db-dev-replication',
-    prod: undefined,
+    prod: 'gp-api-db-prod-replication',
   })
 
   // Created ahead of the RDS security group, whose inline ingress names it.
@@ -407,14 +407,29 @@ export = async () => {
       })
 
   // Logical replication for the Databricks Lakeflow Connect CDC pipeline.
-  // Dev only for now; other environments keep the engine default. The static
+  // Dev and prod; previews keep the engine default. The static
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
+  // Parameter group names are account-wide, and dev already owns
+  // `gp-api-db-cdc`, so prod's carries the environment.
+  const cdcParameterGroupName = select({
+    preview: undefined,
+    dev: 'gp-api-db-cdc',
+    prod: 'gp-api-db-prod-cdc',
+  })
+  // Half of this is the slot-lag alert's threshold
+  // (components/alerting/replication-alerts.ts). Prod starts at 20 GiB and is
+  // resized against its measured WAL rate to hold at least 3 days.
+  const cdcMaxSlotWalKeepSizeMb = select({
+    preview: undefined,
+    dev: '10240',
+    prod: '20480',
+  })
   const cdcParameterGroup =
-    environment === 'dev'
+    cdcParameterGroupName && cdcMaxSlotWalKeepSizeMb
       ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
-          name: 'gp-api-db-cdc',
+          name: cdcParameterGroupName,
           family: 'aurora-postgresql16',
           description:
             'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
@@ -441,7 +456,7 @@ export = async () => {
             },
             {
               name: 'max_slot_wal_keep_size',
-              value: '10240',
+              value: cdcMaxSlotWalKeepSizeMb,
               applyMethod: 'immediate',
             },
           ],
