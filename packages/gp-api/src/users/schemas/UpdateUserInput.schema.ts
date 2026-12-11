@@ -1,6 +1,6 @@
-import { CreateUserInputSchema } from './CreateUserInput.schema'
 import {
   ChangeUserEmailInputSchema as ChangeUserEmailContractSchema,
+  CreateUserInputSchema,
   UserMetaDataSchema,
 } from '@goodparty_org/contracts'
 import { createZodDto } from 'nestjs-zod'
