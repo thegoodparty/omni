@@ -2385,13 +2385,15 @@ export const SmsFlow = ({
 
   // What every save of this text writes, a full replace on an update. The
   // name falls back to the list's until the schedule step names the send.
+  // The planned count is the number the audience step showed, so the draft
+  // in the history never shows a second number for the same audience.
   const draftFields = (voterFileFilterId: number) => ({
     outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
     name: name.trim() || selectedList?.name || 'Text campaign',
     voterFileFilterId,
     script: composedMessage,
-    ...(audience.reachableCount !== null
-      ? { plannedRecipientCount: audience.reachableCount }
+    ...(reachableCount !== null
+      ? { plannedRecipientCount: reachableCount }
       : {}),
     ...(tracker && !surface.isServe
       ? { trackerTaskId: tracker.trackerTaskId }

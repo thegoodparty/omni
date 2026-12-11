@@ -384,8 +384,11 @@ same query key the selected list reads, and passes them as
 number and switching away keeps it. All voters is counted as the whole
 district (no `voterFileFilterId`) before and after its list is saved. A card
 not saved as a list yet keeps its own count.
-`recipientCount` analytics and the draft's planned count still read the
-list-detail reach count.
+The draft's `plannedRecipientCount` is that same counted number, so its
+history row and drawer read what the step showed; a draft saved before
+this reads its old figure until it is saved again. `Outreach - Draft Saved`
+and the gated save's `Campaign Created` `recipientCount` still read the list-detail reach
+count; `Draft Resumed` and the draft delete read the row's planned count.
 
 ## SMS compliance cutoff
 

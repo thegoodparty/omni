@@ -4647,6 +4647,25 @@ describe('SmsFlow', () => {
       )
     })
 
+    it('saves the counted audience as the planned count, not the list reach', async () => {
+      mockTextAudienceCount(1184)
+      await reachSchedule()
+
+      expect(vi.mocked(createOutreachDraft).mock.calls[0]?.[0]).toMatchObject({
+        plannedRecipientCount: 1184,
+      })
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() =>
+        expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+          77,
+          expect.objectContaining({ plannedRecipientCount: 1184 }),
+          null,
+        ),
+      )
+    })
+
     it('saves no planned day from the message, so the draft reopens on the preview', async () => {
       winSmsPreviewRef.enabled = true
       mockDraft()
