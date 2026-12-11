@@ -1,11 +1,8 @@
-// packages/runbooks/experiments/meeting_schedule/instruction.md (manifest
-// version 2) with the PMF Engine's runtime replaced by this agent's: the input
-// is the first message, `webSearch` and `fetchPage` replace `WebSearch` and
-// `pmf_runtime.http.get`, `renderPage` replaces the Chromium render as a last
-// resort, and `submitOutput` replaces the file, `validate_output.py` and
-// `qa_checks.py`. The deterministic checker's own rule — a hint that is a
-// placeholder or a per-meeting deep link is a warning — is folded into the
-// spot-check so the run does not lose it with the file.
+// The meeting-schedule prompt: the input is the first message, `webSearch` and
+// `fetchPage` are the web tools, `renderPage` is the browser last resort, and
+// `submitOutput` is the only artifact write. The deterministic checker's hint
+// rule — a placeholder or per-meeting deep link is a warning — is folded into
+// the spot-check so the run does not lose it.
 export const MEETING_SCHEDULE_PROMPT = `# Meeting Schedule
 
 Given a state + position/office name, find the **regular recurring public meeting schedule** for that body — the body \`office\` itself names, never a different body the same jurisdiction publishes (Step 2b) — and emit it as an iCalendar RRULE artifact. Output drives the gp-api meetings list endpoint, which projects future + past meetings deterministically from the RRULE. Both signals are required: the recurrence rule itself plus official-source citations proving it.

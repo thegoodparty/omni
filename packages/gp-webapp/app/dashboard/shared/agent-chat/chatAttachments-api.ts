@@ -4,6 +4,7 @@
  * link-paste, list, and delete flows.
  */
 
+import { CHAT_ATTACHMENT_MAX_PAGES } from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 
 export type AttachmentStatus = 'pending' | 'processing' | 'ready' | 'failed'
@@ -188,5 +189,40 @@ export const linkErrorMessage = (error: string): string => {
       return "That link's content type isn't supported. Try a PDF or plain-text URL."
     default:
       return "Couldn't attach that link. Try again."
+  }
+}
+
+// Nest puts a BadRequestException's coded reason in `message`, and ofetch hangs
+// the parsed error body on `data`. Read it structurally rather than by class so
+// any rejection that carries a body maps, and so a test double needs no ofetch.
+const uploadRejectionCode = (err: unknown): string | null => {
+  if (typeof err !== 'object' || err === null || !('data' in err)) return null
+  const body: unknown = err.data
+  if (typeof body !== 'object' || body === null) return null
+  const { message } = body as { message?: unknown }
+  return typeof message === 'string' ? message : null
+}
+
+/**
+ * Short label for a rejected upload, shown on the attachment chip (which
+ * truncates past ~180px). The server rejects a file with a coded reason (page
+ * cap, size cap, unreadable PDF) and the composer used to throw all of them
+ * away for a bare "Upload failed" — which is what made a deliberate page-limit
+ * rejection look like a broken feature.
+ */
+export const uploadErrorMessage = (err: unknown): string => {
+  switch (uploadRejectionCode(err)) {
+    case 'too_many_pages':
+      return `Too many pages (limit ${CHAT_ATTACHMENT_MAX_PAGES})`
+    case 'upload_too_large':
+      return 'File is too large'
+    case 'unreadable_pdf':
+      return "Couldn't read that PDF"
+    case 'content_type_mismatch':
+      return "Doesn't match its file type"
+    case 'attachment_limit_reached':
+      return 'Attachment limit reached'
+    default:
+      return 'Upload failed'
   }
 }

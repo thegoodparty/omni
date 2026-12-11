@@ -9,6 +9,7 @@ import { createDatabricksReplication } from './components/databricks-replication
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
+import { createLokiExportBucket } from './components/loki-export-bucket'
 import { createMeetingPipelineBucket } from './components/meeting-pipeline-bucket'
 import {
   createPreviewSharedAlb,
@@ -24,12 +25,18 @@ import {
 import { emailEventsBucketName } from './components/email-events'
 import { createEmailOutreach } from './components/email-outreach'
 import { createElectionDb } from './components/election-db'
+import {
+  createDataPlatformJobsCluster,
+  createDataPlatformJobsSecurityGroup,
+  dataPlatformJobsElectionDbIngress,
+} from './components/data-platform-jobs'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
-import { agentsOnGpApi } from './agentsOnGpApi'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
+import type { BedrockModelId } from '../src/llm/modelCatalog'
+import { createBedrockModelAgreements } from './components/bedrock-model-agreements'
 
 export = async () => {
   const config = new pulumi.Config()
@@ -79,6 +86,9 @@ export = async () => {
     // creates it (same single-owner pattern as the preview shared cluster
     // on the dev stack).
     createSitemapsBucket()
+    // Grafana's log archiver writes here. One bucket for the prod cell, so
+    // only the prod stack creates it; dev and preview share nothing with it.
+    createLokiExportBucket()
   }
 
   const secretName = select({
@@ -195,22 +205,19 @@ export = async () => {
       ? 'robocall-audio-dev'
       : createRobocallAudioBucket({ environment }).bucket.bucket
 
-  // Private bucket for user-supplied inputs to agent experiment runs (first
-  // use: agenda packets uploaded from /briefings). Browser PUTs via presigned
-  // URL; the broker reads on the runner's behalf via /inputs/read. Created
-  // and owned by gp-ai Terraform (modules/agent-run-inputs); gp-api
-  // references by name only. Preview environments share the dev bucket.
+  // Private bucket for user-supplied inputs to agent runs (first use: agenda
+  // packets uploaded from /briefings). Browser PUTs via presigned URL;
+  // gp-api's readAgenda tool reads it back. Created and owned by gp-ai
+  // Terraform (modules/agent-run-inputs); gp-api references by name only.
+  // Preview environments share the dev bucket.
   const agentRunInputsBucketName = `gp-agent-run-inputs-${
     environment === 'preview' ? 'dev' : environment
   }`
 
-  // Agent experiment RESULT artifacts. Written by the external agent runner
-  // (gp-ai); gp-api reads them back in
-  // CampaignStrategyService.onExperimentRunCompleted (e.g. the campaign
-  // tracker's dynamic tasks) via s3.getFile. gp-api references by name only;
-  // preview shares the dev bucket. Without the read grant below the SQS
-  // completion handler 403s and requeues forever, so dynamic tracker tasks
-  // never persist.
+  // Historical agent artifacts. The retired runner wrote them and gp-api
+  // reads them for staff history; the Universal Judge also uses the bucket
+  // under its own reserved prefix. gp-api references it by name only, and
+  // preview shares the dev bucket.
   const agentArtifactsBucketName = `gp-agent-artifacts-${
     environment === 'preview' ? 'dev' : environment
   }`
@@ -258,12 +265,12 @@ export = async () => {
     : undefined
 
   // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
-  // RDS Proxy cannot carry replication. Dev only for now. See
-  // components/databricks-replication.ts.
+  // RDS Proxy cannot carry replication. Dev and prod; previews use the shared
+  // preview cluster. See components/databricks-replication.ts.
   const databricksReplicationName = select({
     preview: undefined,
     dev: 'gp-api-db-dev-replication',
-    prod: undefined,
+    prod: 'gp-api-db-prod-replication',
   })
 
   // Created ahead of the RDS security group, whose inline ingress names it.
@@ -275,6 +282,13 @@ export = async () => {
         vpcId,
       })
     : undefined
+
+  // gp-data-platform's in-VPC jobs. Created ahead of the RDS security group,
+  // whose inline ingress names it; see components/data-platform-jobs.ts.
+  const dataPlatformJobsSecurityGroup =
+    environment !== 'preview'
+      ? createDataPlatformJobsSecurityGroup(environment, vpcId)
+      : undefined
 
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
@@ -329,6 +343,10 @@ export = async () => {
                 },
               ]
             : []),
+          ...dataPlatformJobsElectionDbIngress(
+            environment,
+            dataPlatformJobsSecurityGroup?.id,
+          ),
           ...(databricksReplicationNlbSecurityGroup
             ? [
                 {
@@ -389,14 +407,28 @@ export = async () => {
       })
 
   // Logical replication for the Databricks Lakeflow Connect CDC pipeline.
-  // Dev only for now; other environments keep the engine default. The static
+  // Dev and prod; previews keep the engine default. The static
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
+  // Parameter group names are account-wide, so each carries its environment.
+  const cdcParameterGroupName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-cdc',
+    prod: 'gp-api-db-prod-cdc',
+  })
+  // Aurora invalidates a slot whose WAL passes this, and the pipeline then
+  // needs a full refresh. Prod starts at 20 GiB and is
+  // resized against its measured WAL rate to hold at least 3 days.
+  const cdcMaxSlotWalKeepSizeMb = select({
+    preview: undefined,
+    dev: '10240',
+    prod: '20480',
+  })
   const cdcParameterGroup =
-    environment === 'dev'
+    cdcParameterGroupName && cdcMaxSlotWalKeepSizeMb
       ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
-          name: 'gp-api-db-cdc',
+          name: cdcParameterGroupName,
           family: 'aurora-postgresql16',
           description:
             'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
@@ -423,7 +455,7 @@ export = async () => {
             },
             {
               name: 'max_slot_wal_keep_size',
-              value: '10240',
+              value: cdcMaxSlotWalKeepSizeMb,
               applyMethod: 'immediate',
             },
           ],
@@ -518,8 +550,11 @@ export = async () => {
       : undefined
 
   // Previews read the shared dev election cluster and must not own it.
+  // The data-platform jobs cluster sits beside it because its only door is
+  // into that database.
   if (environment !== 'preview') {
     createElectionDb(environment)
+    createDataPlatformJobsCluster(environment)
   }
 
   // The dev stack owns the always-on shared preview Aurora cluster. Every PR
@@ -577,6 +612,21 @@ export = async () => {
   // not every bucket/queue in the account.
   const region = 'us-west-2'
   const accountId = '333022194791'
+  const bedrockInvocations = {
+    Effect: 'Allow' as const,
+    Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+    Resource: [
+      'arn:aws:bedrock:*::foundation-model/*',
+      `arn:aws:bedrock:*:${accountId}:application-inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:inference-profile/*`,
+      `arn:aws:bedrock:*:${accountId}:custom-model-deployment/*`,
+      `arn:aws:bedrock:*:${accountId}:imported-model/*`,
+      `arn:aws:bedrock:*:${accountId}:provisioned-model/*`,
+      `arn:aws:bedrock:*:${accountId}:default-prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:prompt-router/*`,
+      `arn:aws:bedrock:*:${accountId}:smart-router/*`,
+    ],
+  }
 
   // Previews send through the vendor mock and get no SES resources.
   const emailOutreach =
@@ -620,18 +670,15 @@ export = async () => {
   )
 
   // Buckets gp-api only reads (externally written), granted GetObject/ListBucket
-  // but not write/delete. The agent-artifacts bucket is written by the agent
-  // runner (gp-ai); gp-api only reads results in
-  // onExperimentRunCompleted.
-  //
-  // The Universal Judge also uses this bucket, under its own reserved
-  // top-level prefix, to cache baseline agent outputs between runs. No write
-  // is granted here on purpose: a judge run is a CI job that checks out the PR
-  // head and its base side by side, so whatever writes those objects
-  // authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`), never as
-  // this ECS task. The bucket is not Pulumi-owned either — gp-ai Terraform
-  // creates it in `modules/pmf-engine-control-plane` — and the read below is
-  // already whole-bucket, so no judge prefix needs widening on this side.
+  // but not write/delete. The agent-artifacts bucket holds historical runs
+  // and the Universal Judge's baseline cache under its own reserved top-level
+  // prefix. No write is granted here on purpose: a judge run is a CI job that
+  // checks out the PR head and its base side by side, so whatever writes those
+  // objects authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`),
+  // never as
+  // this ECS task. The bucket is retained outside this Pulumi stack, and the
+  // read below is already whole-bucket, so no judge prefix needs widening on
+  // this side.
   const taskRoleReadOnlyBucketNames: pulumi.Input<string>[] = [
     agentArtifactsBucketName,
     ...(environment !== 'preview'
@@ -674,16 +721,7 @@ export = async () => {
           },
         ]
 
-  // The Universal Judge's background runner also sends to this queue, but as a
-  // GitHub Actions job under the CI OIDC role rather than as a task, so it is
-  // out of this role's scope. The sqs:SendMessage grant below already covers
-  // every message gp-api itself sends here; it needs no judge-specific copy.
-  const agentDispatchQueueName = select({
-    preview: '',
-    dev: 'agent-dispatch-dev.fifo',
-    prod: 'agent-dispatch-prod.fifo',
-  })
-  const taskRoleQueueArns = [queueName, dlqName, agentDispatchQueueName]
+  const taskRoleQueueArns = [queueName, dlqName]
     .filter((name) => name !== '')
     .map((name) => `arn:aws:sqs:${region}:${accountId}:${name}`)
 
@@ -734,7 +772,11 @@ export = async () => {
     }).map((key) => [key, pulumi.interpolate`${secretInfo.arn}:${key}::`]),
   )
 
+  const modelAgreements =
+    environment === 'dev' ? await createBedrockModelAgreements(region) : []
+
   const service = createService({
+    modelAgreements,
     dependsOn: rdsInstance ? [rdsInstance] : [],
     environment,
     stage,
@@ -862,7 +904,7 @@ jwIDAQAB
         dev: 'https://gp-marketing-git-develop-good-party.vercel.app/api/revalidate-person',
         prod: '',
       }),
-      AI_MODELS: 'claude-sonnet-4-6',
+      AI_MODELS: 'bedrock.anthropic.claude-sonnet-4-6' satisfies BedrockModelId,
       SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
       // select()-ed by environment on purpose: gp-admin is a single
@@ -871,12 +913,6 @@ jwIDAQAB
       // and prod all send staff to the same console.
       GP_ADMIN_BASE_URL: 'https://admin.goodparty.org',
       SQS_QUEUE_BASE_URL: 'https://sqs.us-west-2.amazonaws.com/333022194791',
-      AGENT_DISPATCH_QUEUE_NAME: select({
-        // Preview intentionally omitted — dispatch fails at runtime with a log
-        preview: '',
-        dev: 'agent-dispatch-dev.fifo',
-        prod: 'agent-dispatch-prod.fifo',
-      }),
       MEETINGS_AUTOMATION_ENABLED: select({
         preview: '',
         dev: '',
@@ -904,9 +940,11 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      // The bucket belongs to gp-ai's case-scout module. Dev and prod send
-      // each night's handoff to Delegate; previews never run it or send, and
-      // hold no webhook keys (deploy/gp-api-secret-keys.ts).
+      // The bucket belongs to gp-ai's case-scout module. Sending to Delegate
+      // is paused in dev and prod while the pairwise suites it appends to are
+      // skipped, so each night's handoff is held in the bucket. Dev and prod
+      // keep the webhook keys; previews never run it or send, and hold none
+      // (deploy/gp-api-secret-keys.ts).
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
@@ -918,8 +956,8 @@ jwIDAQAB
       }),
       CASE_SCOUT_SEND_TO_DELEGATE: select({
         preview: 'false',
-        dev: 'true',
-        prod: 'true',
+        dev: 'false',
+        prod: 'false',
       }),
       CASE_SCOUT_BUCKET: caseScoutName,
       CASE_SCOUT_SPEND_CAP_USD: select({
@@ -1013,12 +1051,6 @@ jwIDAQAB
       ...(driftProbePeerlyIdentityId
         ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
         : {}),
-      // Background agents that dispatch to gp-api's own agents instead of
-      // the PMF Engine. Every environment names every agent gp-api has; a
-      // preview must, because it is the judge's candidate arm and an agent it
-      // left out would run the PMF Engine on both arms
-      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
-      AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
       {
@@ -1155,6 +1187,7 @@ jwIDAQAB
           'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
         ],
       },
+      bedrockInvocations,
       ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0
@@ -1202,5 +1235,6 @@ jwIDAQAB
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
     databricksReplicationHost: databricksReplication?.nlb.dnsName,
+    dataPlatformJobsSecurityGroupId: dataPlatformJobsSecurityGroup?.id,
   }
 }

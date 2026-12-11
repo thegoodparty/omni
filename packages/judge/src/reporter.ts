@@ -2,8 +2,14 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import type { Reporter, TestCase, TestModule } from 'vitest/node'
 import type { suiteVerdictAnnotation } from './annotation'
 import type { ArmsSeen } from './armVersion'
-import type { HandledValue, MaterialChange, OrientedChange } from './grade'
-import type { NotJudgedAttempt } from './pairwise'
+import type {
+  FailedTry,
+  HandledValue,
+  MaterialChange,
+  OrientedChange,
+  OrientedOrder,
+} from './grade'
+import type { ArmReply, NotJudgedAttempt, PairwiseReply } from './pairwise'
 import {
   ATTEMPTS_PER_PASS,
   type CaseTally,
@@ -105,16 +111,72 @@ const recheckWords = ({ recheck }: CaseTally): string => {
   }
 }
 
+// Why a suite's pairs went unjudged, by side. A base or candidate that did not
+// answer is about that build; a grader that could not grade, after its
+// retries, is about the judge. Kept apart so a reader can tell a finding from
+// a judge failure without reading every row of the not-judged table.
+export type NotJudgedBy = {
+  // Attempts on which that arm produced no usable output.
+  base: number
+  candidate: number
+  // Attempts both arms answered that the grader could not grade.
+  grader: number
+  // Attempts never run because the invocation stopped.
+  notRun: number
+  // How the grader's last try ended on each pair it could not grade, counted:
+  // the AI SDK's finish reason (`length` is the output cap), `rate limited`, or
+  // `other error` when the call threw an error that is never retried.
+  graderLastTry: Record<string, number>
+}
+
+const lastTryEnding = (failedTries: readonly FailedTry[] | undefined) => {
+  const last = failedTries?.at(-1)
+  if (last === undefined) return 'other error'
+  if (last.failure === 'rate_limited') return 'rate limited'
+  return last.finishReason ?? 'no finish reason'
+}
+
+export const countNotJudged = (
+  attempts: readonly NotJudgedAttempt[],
+  notJudged: number,
+): NotJudgedBy => {
+  const key = ({ caseId, attempt }: NotJudgedAttempt) =>
+    JSON.stringify([caseId, attempt])
+  const pairs = (side?: NotJudgedAttempt['side']) =>
+    new Set(
+      attempts
+        .filter((attempt) => side === undefined || attempt.side === side)
+        .map(key),
+    ).size
+  const graderLastTry: Record<string, number> = {}
+  const counted = new Set<string>()
+  for (const attempt of attempts) {
+    if (attempt.side !== 'grader' || counted.has(key(attempt))) continue
+    counted.add(key(attempt))
+    const ending = lastTryEnding(attempt.failedTries)
+    graderLastTry[ending] = (graderLastTry[ending] ?? 0) + 1
+  }
+  return {
+    base: pairs('base'),
+    candidate: pairs('candidate'),
+    grader: pairs('grader'),
+    notRun: Math.max(0, notJudged - pairs()),
+    graderLastTry,
+  }
+}
+
 export const renderPairwiseVerdicts = (
   modules: ReadonlyArray<TestModule>,
 ): string => {
   const rows: string[] = []
   const changeRows: string[] = []
   const possibleRows: string[] = []
+  const possibleImprovementRows: string[] = []
   const caseRows: string[] = []
   const notJudgedRows: string[] = []
   const armRows: string[] = []
   const stopRows: string[] = []
+  const causeRows: string[] = []
   let anyVoid = false
   for (const module of modules) {
     for (const suite of module.children.allSuites()) {
@@ -139,8 +201,8 @@ export const renderPairwiseVerdicts = (
             ].join(' | '),
           )
       }
+      let attempts: NotJudgedAttempt[] = []
       if (pairwiseNotJudged) {
-        let attempts: NotJudgedAttempt[] = []
         try {
           attempts = JSON.parse(pairwiseNotJudged.message)
         } catch (error) {
@@ -169,7 +231,20 @@ export const renderPairwiseVerdicts = (
       if (!pairwiseVerdict) continue
       const verdict = JSON.parse(pairwiseVerdict.message) as SuiteVerdict
       const { confirmed, cases, judged, notJudged } = verdict
+      if (notJudged > 0) {
+        const by = countNotJudged(attempts, notJudged)
+        causeRows.push(
+          [
+            escapeCell(suite.fullName),
+            by.base,
+            by.candidate,
+            by.grader,
+            by.notRun,
+          ].join(' | '),
+        )
+      }
       const possible = verdict.possible ?? []
+      const possibleImprovements = verdict.possibleImprovements ?? []
       const label = pairwiseVoid ? VOID_LABEL : verdict.label
       if (pairwiseVoid) anyVoid = true
       const arms = pairwiseArms ?? NO_ARMS
@@ -205,6 +280,7 @@ export const renderPairwiseVerdicts = (
           regressions,
           improvements,
           possible.length,
+          possibleImprovements.length,
           ties,
           disagreements,
         ].join(' | '),
@@ -217,7 +293,7 @@ export const renderPairwiseVerdicts = (
             escapeCell(change.criterion),
             change.direction === 'worse' ? 'regression' : 'improvement',
             // A confirmed regression has been through the re-check, so it was
-            // read over both passes; an improvement over pass 1 alone.
+            // read over both passes; an improvement in all of pass 1 alone.
             `${change.attempts.length} of ${change.direction === 'worse' ? 2 * ATTEMPTS_PER_PASS : ATTEMPTS_PER_PASS}`,
             escapeCell(
               shorten(
@@ -239,6 +315,25 @@ export const renderPairwiseVerdicts = (
             `${entry.attempts.length} of ${entry.outOf}`,
             entry.betterAttempts,
             possibleWords(entry),
+          ].join(' | '),
+        )
+      for (const entry of possibleImprovements)
+        possibleImprovementRows.push(
+          [
+            escapeCell(suite.fullName),
+            escapeCell(entry.caseId),
+            escapeCell(entry.criterion),
+            `${entry.attempts.length} of ${entry.outOf}`,
+            entry.worseAttempts,
+            escapeCell(
+              shorten(
+                entry.attempts
+                  .flatMap(({ evidence }) =>
+                    evidence.filter((line) => line.length > 0),
+                  )
+                  .join(' / '),
+              ),
+            ),
           ].join(' | '),
         )
       for (const tally of cases)
@@ -271,13 +366,25 @@ export const renderPairwiseVerdicts = (
     '',
     '## Pairwise eval verdicts',
     '',
-    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Possible regressions | Ties | Disagreements |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Possible regressions | Possible improvements | Ties | Disagreements |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...rows.sort().map((row) => `| ${row} |`),
     '',
     ...(anyVoid
       ? [
           'VOID: the candidate arm changed while the suite ran, so its pairs compare more than one candidate.',
+          '',
+        ]
+      : []),
+    ...(causeRows.length
+      ? [
+          '### Why pairs were not judged',
+          '',
+          'A base or candidate that failed to answer is about that build: on a PR, the candidate is its preview and the base is dev. A grader that failed to grade, after its retries, is about the judge and says nothing about either build. Each error is in **Not judged attempts**.',
+          '',
+          '| Suite | Base failed to answer | Candidate failed to answer | Judge failed to grade | Not run (stopped) |',
+          '| --- | ---: | ---: | ---: | ---: |',
+          ...causeRows.sort().map((row) => `| ${row} |`),
           '',
         ]
       : []),
@@ -293,7 +400,7 @@ export const renderPairwiseVerdicts = (
       ? [
           '### Confirmed changes',
           '',
-          'A change is confirmed when both grading orders read the same criterion in the same direction in at least two attempts of one case. A regression must then repeat on a re-check of that case, with at least five of the six attempts reading it worse and none better.',
+          'A change is confirmed when both grading orders read the same criterion in the same direction in attempts of one case: at least two for a regression, all three of the first pass for an improvement. A regression must then repeat on a re-check of that case, with at least five of the six attempts reading it worse and none better.',
           '',
           '| Suite | Case | Criterion | Direction | Attempts | Evidence |',
           '| --- | --- | --- | --- | --- | --- |',
@@ -310,6 +417,18 @@ export const renderPairwiseVerdicts = (
           '| Suite | Case | Criterion | Attempts worse | Attempts better | Re-check |',
           '| --- | --- | --- | --- | ---: | --- |',
           ...possibleRows.map((row) => `| ${row} |`),
+          '',
+        ]
+      : []),
+    ...(possibleImprovementRows.length
+      ? [
+          '### Possible improvements',
+          '',
+          'Read in two of the three first-pass attempts, not all three. Never BETTER: read the attempts before deciding.',
+          '',
+          '| Suite | Case | Criterion | Attempts better | Attempts worse | Evidence |',
+          '| --- | --- | --- | --- | ---: | --- |',
+          ...possibleImprovementRows.map((row) => `| ${row} |`),
           '',
         ]
       : []),
@@ -356,6 +475,11 @@ export type PairwiseOrderResult = {
   reasoning: string
   handledWhen: { base: HandledValue; candidate: HandledValue } | null
   changes: OrientedChange[]
+  // More than 1 is a retry that recovered, which no other record shows.
+  tries: OrientedOrder['tries']
+  // Of the call that returned this reading.
+  finishReason: OrientedOrder['finishReason']
+  usage: OrientedOrder['usage']
 }
 
 export type PairwiseAttemptResult = {
@@ -381,6 +505,7 @@ export type PairwiseSuiteResult = {
   verdict: SuiteVerdict
   cases: PairwiseCaseResult[]
   notJudged: NotJudgedAttempt[]
+  notJudgedBy: NotJudgedBy
 }
 
 // An annotation is JSON this reporter writes, but a run can hand it one it
@@ -393,9 +518,8 @@ const parseJson = (message: string): unknown => {
   }
 }
 
-// The default reporter is what prints the per-attempt readings, and only on a
-// local run: under `--reporter=github-actions` nothing does, so this file is
-// where CI keeps them.
+// Vitest's default reporter prints a test's annotations only when the test
+// fails, so a passing case's per-attempt readings are kept here or nowhere.
 const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
   const decisions = new Map<
     number,
@@ -405,14 +529,11 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
   for (const { type, message } of test.annotations()) {
     if (type !== 'pairwise-decision' && type !== 'pairwise-order') continue
     const parsed = parseJson(message) as
-      | {
+      | (Omit<PairwiseOrderResult, 'changes'> & {
           attempt: number
-          aArm: Arm
-          reasoning: string
-          handledWhen: PairwiseOrderResult['handledWhen']
           changes: unknown
           disagreements: string[]
-        }
+        })
       | undefined
     if (!parsed) continue
     if (type === 'pairwise-decision')
@@ -428,6 +549,9 @@ const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
           reasoning: parsed.reasoning,
           handledWhen: parsed.handledWhen,
           changes: (parsed.changes ?? []) as PairwiseOrderResult['changes'],
+          tries: parsed.tries,
+          finishReason: parsed.finishReason,
+          usage: parsed.usage,
         },
       ])
   }
@@ -453,6 +577,10 @@ export const collectPairwiseResults = (
         | SuiteVerdict
         | undefined
       if (!verdict) continue
+      const notJudged =
+        ((pairwiseNotJudged
+          ? parseJson(pairwiseNotJudged.message)
+          : undefined) as NotJudgedAttempt[] | undefined) ?? []
       results.push({
         suite: suite.fullName,
         label: pairwiseVoid ? VOID_LABEL : verdict.label,
@@ -462,13 +590,114 @@ export const collectPairwiseResults = (
           case: test.name,
           attempts: readAttempts(test),
         })),
-        notJudged:
-          ((pairwiseNotJudged
-            ? parseJson(pairwiseNotJudged.message)
-            : undefined) as NotJudgedAttempt[] | undefined) ?? [],
+        notJudged,
+        notJudgedBy: countNotJudged(notJudged, verdict.notJudged),
       })
     }
   return results.sort((left, right) => left.suite.localeCompare(right.suite))
+}
+
+type CaseMeta = { pairwiseReplies?: PairwiseReply[] }
+
+const ARM_TITLES: Record<Arm, string> = { base: 'Base', candidate: 'Candidate' }
+
+// A quote renders the reply's own markdown as the chat would, without its
+// headings joining this file's outline.
+const quote = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .map((line) => (line === '' ? '>' : `> ${line}`))
+    .join('\n')
+
+const replyLines = (arm: Arm, reply: ArmReply): string[] => [
+  `#### ${ARM_TITLES[arm]}`,
+  '',
+  reply.output === undefined
+    ? `No reply: ${reply.error ?? 'none recorded'}`
+    : quote(reply.output),
+  '',
+]
+
+const readingLines = (
+  reading: PairwiseAttemptResult | undefined,
+  missed: readonly NotJudgedAttempt[],
+): string[] => {
+  if (reading === undefined)
+    return [
+      '#### Grader',
+      '',
+      ...(missed.length
+        ? missed.map(({ side, error }) => `Not graded: ${side}: ${error}`)
+        : ['Not graded.']),
+      '',
+    ]
+  const { changes, disagreements, orders } = reading
+  return [
+    '#### Grader',
+    '',
+    ...changes.map(
+      ({ criterion, direction }) =>
+        `Both orders read the candidate ${direction} on ${criterion}.`,
+    ),
+    ...(disagreements.length
+      ? [`The orders disagreed on ${disagreements.join(', ')}.`]
+      : []),
+    ...(changes.length === 0 && disagreements.length === 0
+      ? ['Neither order read a material difference.']
+      : []),
+    '',
+    ...orders.flatMap(({ aArm, reasoning, handledWhen }, index) => [
+      `**Order ${index + 1}, A is the ${aArm}.**` +
+        (handledWhen === null
+          ? ''
+          : ` handledWhen: base ${handledWhen.base}, candidate ${handledWhen.candidate}.`),
+      '',
+      reasoning,
+      '',
+    ]),
+  ]
+}
+
+// Every attempt's whole output from both arms, next to the grader's reading of
+// the pair: what a reader needs to audit a verdict without the arms' logs.
+export const renderPairwiseReplies = (
+  modules: ReadonlyArray<TestModule>,
+): string => {
+  const lines = ['# Replies', '']
+  for (const module of modules)
+    for (const suite of module.children.allSuites()) {
+      const { pairwiseVerdict, pairwiseNotJudged } = suite.meta() as SuiteMeta
+      if (!pairwiseVerdict) continue
+      const notJudged =
+        ((pairwiseNotJudged
+          ? parseJson(pairwiseNotJudged.message)
+          : undefined) as NotJudgedAttempt[] | undefined) ?? []
+      for (const test of suite.children.allTests()) {
+        const { pairwiseReplies } = test.meta() as CaseMeta
+        if (pairwiseReplies === undefined) continue
+        lines.push(`## ${suite.fullName} > ${test.name}`, '')
+        if (pairwiseReplies.length === 0) lines.push('No attempt ran.', '')
+        const readings = readAttempts(test)
+        for (const reply of [...pairwiseReplies].sort(
+          (left, right) => left.attempt - right.attempt,
+        ))
+          lines.push(
+            `### Attempt ${reply.attempt}`,
+            '',
+            ...replyLines('base', reply.base),
+            ...replyLines('candidate', reply.candidate),
+            ...readingLines(
+              readings.find(({ attempt }) => attempt === reply.attempt),
+              notJudged.filter(
+                ({ caseId, attempt }) =>
+                  caseId === test.name && attempt === reply.attempt,
+              ),
+            ),
+          )
+      }
+    }
+  if (lines.length === 2) lines.push('No pairwise case ran.', '')
+  return lines.join('\n')
 }
 
 export default class PairwiseReporter implements Reporter {
@@ -479,21 +708,32 @@ export default class PairwiseReporter implements Reporter {
       // The guard reads only the label, the arm commits and how many possible
       // regressions to mention; nothing about the evidence belongs in a file
       // whose one consumer is a switch.
-      const verdicts = results.map(({ suite, label, arms, verdict }) => ({
-        suite,
-        label,
-        arms,
-        possible: verdict.possible?.length ?? 0,
-        // Why the invocation stopped, when it did. The guard names it in the
-        // PR comment, so a reader does not have to open the run to learn which
-        // side failed.
-        ...(verdict.stopped === undefined ? {} : { stopped: verdict.stopped }),
-      }))
+      const verdicts = results.map(
+        ({ suite, label, arms, verdict, notJudgedBy }) => ({
+          suite,
+          label,
+          arms,
+          possible: verdict.possible?.length ?? 0,
+          // Which side left pairs unjudged, so the guard can say whether a build
+          // failed to answer or the judge failed to grade.
+          notJudgedBy,
+          // Why the invocation stopped, when it did. The guard names it in the
+          // PR comment, so a reader does not have to open the run to learn which
+          // side failed.
+          ...(verdict.stopped === undefined
+            ? {}
+            : { stopped: verdict.stopped }),
+        }),
+      )
       writeFileSync(verdictsFile, JSON.stringify(verdicts))
     }
     const resultsFile = process.env.JUDGE_RESULTS_FILE
     if (resultsFile)
       writeFileSync(resultsFile, `${JSON.stringify(results, null, 2)}\n`)
+    // Only the case stability check sets this: its artifact is where a flaky
+    // verdict is audited, and no other run's artifact needs the replies.
+    const repliesFile = process.env.JUDGE_REPLIES_FILE
+    if (repliesFile) writeFileSync(repliesFile, renderPairwiseReplies(modules))
     const table = renderPairwiseVerdicts(modules)
     if (!table) return
     process.stdout.write(table)

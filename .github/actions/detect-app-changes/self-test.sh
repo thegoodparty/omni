@@ -43,7 +43,7 @@ app tsconfig.base.json
 app patches/x.patch
 app .github/actions/setup-node-workspace/action.yml
 app .github/workflows/gp-api.yml
-app packages/runbooks/experiments/x/manifest.json
+app packages/runbooks/scripts/x.py
 app packages/gp-ai/infrastructure/x.tf
 app packages/candidate-sites/app/x.tsx
 app packages/gp-api/AGENTS.md

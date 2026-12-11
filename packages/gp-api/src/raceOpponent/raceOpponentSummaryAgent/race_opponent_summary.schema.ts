@@ -46,7 +46,7 @@ export type RaceOpponentSummaryInput = z.infer<
   typeof RaceOpponentSummaryInputSchema
 >
 
-// The manifest's output_schema, unchanged. `raceOpponentPersist.mapSummary`
+// The original output contract, unchanged. `raceOpponentPersist.mapSummary`
 // reads exactly these keys, so the persisted `RaceOpponentSummary.sections` is
 // the same document whichever engine produced it.
 const RichSourceSchema = z.strictObject({

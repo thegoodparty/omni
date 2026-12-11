@@ -1,8 +1,6 @@
-// packages/runbooks/experiments/race_opponent_collection/instruction.md
-// (manifest version 1) with the PMF Engine's runtime replaced by this agent's:
-// the input is the first message, `webSearch` finds a page and `fetchPage` reads
-// it, and `submitOutput` stands in for the output file, the validator and the
-// milestones. The rules are the instruction's own. The one thing that changes is
+// The opponent-collection prompt: the input is the first message, `webSearch`
+// finds a page and `fetchPage` reads it, and `submitOutput` is the artifact.
+// The one thing that matters is
 // how a page is read: the old runtime fetched every page through a
 // Chromium-rendering broker, so the instruction could assume a JS page came back
 // as text. Here `fetchPage` reads plain HTTP, `renderPage` is the browser and

@@ -246,7 +246,7 @@ export const MeetingStep = ({
       {
         key: 'unknown',
         label: copy.unknown,
-        kind: 'link',
+        kind: 'outline',
         disabled: saving,
         onClick: () => void answer({ kind: 'unknown', meeting: null }, 'find'),
       },

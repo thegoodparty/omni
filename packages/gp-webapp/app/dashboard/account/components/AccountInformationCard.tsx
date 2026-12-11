@@ -9,7 +9,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Separator,
 } from '@styleguide'
 import { useState } from 'react'
 import Image from 'next/image'
@@ -112,7 +111,7 @@ export const AccountInformationCard = ({
         )}
       </div>
 
-      {isPro && !!subscriptionCancelAt && (
+      {isPro && onSubscription && !!subscriptionCancelAt && (
         <SubscriptionPendingCancellationAlert
           subscriptionCancelAt={subscriptionCancelAt}
         />
@@ -162,10 +161,10 @@ export const AccountInformationCard = ({
                     <IconButton
                       type="button"
                       variant="ghost"
-                      size="small"
+                      size="xSmall"
                       aria-label="How this date is set"
                     >
-                      <InfoIcon />
+                      <InfoIcon aria-hidden />
                     </IconButton>
                   </PopoverTrigger>
                   <PopoverContent>
@@ -189,36 +188,25 @@ export const AccountInformationCard = ({
           )}
         </>
       ) : freePlan ? (
-        <>
-          <Separator />
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-4">
-              <Badge variant="soft">Free</Badge>
-              <span className="text-sm font-semibold text-foreground">$0</span>
-            </div>
-            <p className="m-0 text-sm text-muted-foreground">
-              Campaign plan, your campaign agent, your story and public profile.
-            </p>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">
+            Account type
+          </span>
+          <div>
+            <Badge variant="soft">Free</Badge>
           </div>
           <p className="m-0 text-sm text-foreground">
-            Pro and Team add voter data, texts and robocalls, door knocking and
-            phone banking. From {formatPlanCents(PLAN_PRICING.proCents)}, one
-            payment for your whole campaign, with{' '}
-            {formatPlanCents(PLAN_PRICING.includedCreditCents)} in outreach
-            credit.
-          </p>
-          <div className="flex justify-end">
-            <Button asChild>
+            Need voter data?{' '}
+            <Button asChild variant="link" size="inline">
               <Link
                 href={plansHrefWithBackTo('/dashboard/account')}
                 onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
               >
-                See plans
+                Upgrade
               </Link>
             </Button>
-          </div>
-          <Separator />
-        </>
+          </p>
+        </div>
       ) : (
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">

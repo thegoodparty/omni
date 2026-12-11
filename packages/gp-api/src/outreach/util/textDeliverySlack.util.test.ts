@@ -84,7 +84,7 @@ describe('textDeliverySlack.util', () => {
 
       const payload = callPayload()
       expect(payload.channel_id).toBe(
-        SLACK_CHANNEL_IDS[SlackChannel.botTevynApi].channelId,
+        SLACK_CHANNEL_IDS[SlackChannel.botTevynApi].apiChannelId,
       )
       expect(payload.filename).toBe('outreach-abc-123-1.csv')
       expect(payload.file).toBeInstanceOf(Buffer)

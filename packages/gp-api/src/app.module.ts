@@ -1,5 +1,4 @@
 import { AgentMcpMarkerModule } from '@/authentication/agentMcpMarker'
-import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
 import { BriefingChatsModule } from '@/chats/briefing-chats/briefing-chats.module'
 import { McpModule } from '@/mcp/mcp.module'
 import { AdminModule } from '@/admin/admin.module'
@@ -58,7 +57,6 @@ import { SubscribeModule } from '@/subscribe/subscribe.module'
 import { TopIssuesModule } from '@/topIssues/topIssues.module'
 import { SessionsService } from '@/users/services/sessions.service'
 import { UsersModule } from '@/users/users.module'
-import { BraintrustModule } from '@/vendors/braintrust/braintrust.module'
 import { ContentfulModule } from '@/vendors/contentful/contentful.module'
 import { GeminiModule } from '@/vendors/google/gemini.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
@@ -88,7 +86,6 @@ import { DevEnvModule } from '@/devEnv/devEnv.module'
 import { VendorMocksModule } from '@/vendorMocks/vendorMocks.module'
 import { JobsModule } from '@/jobs/jobs.module'
 import { CaseScoutModule } from '@/caseScout/caseScout.module'
-import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult.module'
 
 @Module({
   imports: [
@@ -107,7 +104,6 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
         return { cronJobs: enabled, intervals: enabled, timeouts: enabled }
       },
     }),
-    BraintrustModule,
     GeminiModule,
     CampaignStrategyModule,
     RaceOpponentModule,
@@ -126,7 +122,6 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     ElectionsModule,
     TopIssuesModule,
     AdminModule,
-    AgentExperimentsModule,
     McpModule,
     SharedModule,
     PaymentsModule,
@@ -183,9 +178,6 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     TestModeModule,
     DevEnvModule,
     VendorMocksModule,
-    // The agentExperimentResult job's handler. Loaded in tests too, unlike
-    // the SQS consumer that forwards to it.
-    AgentExperimentResultModule,
   ]
     // Today, the QueueConsumerModule can't really work in the unit test environment,
     // because it needs a real SQS queue to work.

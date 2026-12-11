@@ -1,22 +1,22 @@
 Turn a campaign's persisted opponent summaries plus the candidate's own platform into up to 5 "stand out" action cards: each card names one opponent, one issue where the candidate and that opponent diverge, a short body grounded in district Haystaq sentiment when the district has coverage, and a preset SMS message the candidate could send as-is. Degrades gracefully to numberless cards when the district is unknown or Haystaq has no coverage.
 
-This is the source runbook for the future `experiments/race_opponent_actions/` PMF experiment (Know Your Opponent Phase 6, a chained step after `race_opponent_summary`). The recipe is proven here on real data before the schema is locked into a manifest. The paired Phase 5 runbook is `books/find-race-opponent-analysis.md`; the Databricks mechanics mirror `books/find-district-issue-pulse.md`.
+This is the source runbook for the native `race_opponent_actions` agent in `packages/gp-api/src/raceOpponent/` (Know Your Opponent Phase 6, a chained step after `race_opponent_summary`). The paired Phase 5 runbook is `books/find-race-opponent-analysis.md`; the Databricks mechanics mirror `books/find-district-issue-pulse.md`.
 
 ## Prerequisites
 
 **books/.env variables**: none
 **scripts/.env variables**: `DATABRICKS_API_KEY`, `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`
 **Tools**: `cd scripts/python && uv sync`, then run SQL via `scripts/python/databricks_query.py`
-**Inputs** (mirroring what gp-api will hydrate for the experiment):
+**Inputs** (mirroring what gp-api hydrates for the native agent):
 
 - `opponents` — the persisted `RaceOpponentSummary` sections per opponent, structured text, NOT raw collected pages: `{ opponent_name, threat_tier, overview, background, issues_that_matter: [ ... ] }`. The `overview`/`background` values here are the section text strings (the summary artifact's `.text`); `issues_that_matter` is the flat bullet list (the artifact's `.items`). Sources are not needed by this step.
 - `candidate_platform` — the candidate's own `{ bio?, issues?: [{ title, description }] }`, exactly as gp-api's `buildCandidatePlatform` produces it from `Website.content.about`. May be absent.
 - `district` — `{ state, l2DistrictType, l2DistrictName }`, the shape gp-api's `DistrictResolverService.resolveByOrgSlug` returns (e.g. `{ "state": "NC", "l2DistrictType": "City", "l2DistrictName": "HENDERSONVILLE CITY" }`). May be `null` when the org has no resolvable position; that triggers the degrade path.
 - `race_context` — `{ office_name?, state?, city?, election_date? }`, phrasing context only.
 
-**Output**: `{ generated_at, cards: [...] }` with up to 5 cards. Each card: `{ rank, opponent_name, issue, title, body, sms_message, haystaq }` where `haystaq` is `{ hs_column, position_phrase, position_dir, total_active, voter_count_ge50, voter_percentage_ge50, voter_count_ge70, voter_percentage_ge70 }` (`position_phrase` is a short phrase for the candidate's pole of the issue axis, `position_dir` is `high`/`low` for whether the candidate aligns with high scorers on `hs_column`) or `null` when the card has no usable sentiment data. The proven shape is under "Validated sample output" below; it becomes the `output_schema` for the follow-up experiment ticket.
+**Output**: `{ generated_at, cards: [...] }` with up to 5 cards. Each card: `{ rank, opponent_name, issue, title, body, sms_message, haystaq }` where `haystaq` is `{ hs_column, position_phrase, position_dir, total_active, voter_count_ge50, voter_percentage_ge50, voter_count_ge70, voter_percentage_ge70 }` (`position_phrase` is a short phrase for the candidate's pole of the issue axis, `position_dir` is `high`/`low` for whether the candidate aligns with high scorers on `hs_column`) or `null` when the card has no usable sentiment data. The proven shape is under "Validated sample output" below; it is the native agent's `output_schema`.
 
-## Card constraints (these become the experiment's copy rules)
+## Card constraints (the agent's copy rules)
 
 - **Up to 5 cards.** Fewer when the field or the platform supports fewer distinct angles. Never pad.
 - **`title` under 100 characters**, action-framed and naming the opponent and issue (e.g. "Stand out against Jeff Groh on housing affordability").
@@ -29,7 +29,7 @@ This is the source runbook for the future `experiments/race_opponent_actions/` P
   - No adjective inflation and no motive-guessing ("out of touch", "doesn't care", "only in it for...").
   - No em dash (U+2014) anywhere in the output.
 
-## Haystaq step — the rules that become the experiment's CRITICAL RULES
+## Haystaq step — the agent's CRITICAL RULES
 
 All sentiment comes from ONE table: `goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq`.
 
@@ -48,8 +48,8 @@ All sentiment comes from ONE table: `goodparty_data_catalog.dbt.int__l2_nationwi
   ORDER BY column_name
   ```
 
-  (Port note: if the broker build for the experiment blocks `information_schema`, ship an inline column catalog in the instruction the way `experiments/top_community_issues/` does.)
-- **District scoping is two columns**: `Residence_Addresses_State = '<state>'` plus the backtick-quoted L2 district column, where the COLUMN NAME is the value of `l2DistrictType` and the value to match is `l2DistrictName`: `` `City` = 'HENDERSONVILLE CITY' ``. Running locally you add both clauses yourself. (Port note: in the cloud the broker auto-injects the state/city predicates and adding them yourself returns HTTP 422 `ScopeViolation: scope_predicate_override`; the experiment adds only the L2 district clause and `Voters_Active = 'A'`.)
+  (Port note: if the agent's people-data tools block `information_schema`, ship an inline column catalog in the prompt the way the `top_community_issues` agent does.)
+- **District scoping is two columns**: `Residence_Addresses_State = '<state>'` plus the backtick-quoted L2 district column, where the COLUMN NAME is the value of `l2DistrictType` and the value to match is `l2DistrictName`: `` `City` = 'HENDERSONVILLE CITY' ``. Running locally you add both clauses yourself. (Port note: the agent's data tools scope the read to the run's own district, so the prompt adds no state or city predicate; adding one yourself is a policy violation, and the prompt adds only the L2 district clause and `Voters_Active = 'A'`.)
 - **Scope by the L2 district column, NOT the mailing city.** `Residence_Addresses_City = 'HENDERSONVILLE'` matches 46,071 active NC voters (mailing addresses, mostly outside city limits); `` `City` = 'HENDERSONVILLE CITY' `` matches 9,449 (the actual council electorate). If the count looks like the whole metro area, your district clause did not hit.
 - **Verify the L2 district value before trusting it.** The resolver's `l2DistrictName` should match the L2 value verbatim, but confirm with `SELECT DISTINCT` on the column if the scoped count looks wrong (`'HENDERSONVILLE'` vs `'HENDERSONVILLE CITY'` is exactly the kind of mismatch that silently matches zero rows).
 - **Coverage rule + cell-size floor.** In the batched query also select `COUNT(col)` per column. Drop any column whose coverage is below ~80% of `total_active` (whole Haystaq models can be absent for a given state and return 0% coverage there). Also treat the result as no-coverage when `total_active < 50` or a per-column `>= 50` count is under ~25 voters: below that floor the percentage is noise, not sentiment. No coverage never kills the card; it removes its numbers (see the degrade path).

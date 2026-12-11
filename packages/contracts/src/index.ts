@@ -83,9 +83,6 @@ export {
   type WebsiteStatus,
   WEBSITE_STATUS_VALUES,
   WebsiteStatusSchema,
-  type ExperimentRunStatus,
-  EXPERIMENT_RUN_STATUS_VALUES,
-  ExperimentRunStatusSchema,
   type ArtifactReviewVerdict,
   ARTIFACT_REVIEW_VERDICT_VALUES,
   ArtifactReviewVerdictSchema,
@@ -768,6 +765,11 @@ export {
 } from './campaigns/UpdateFilingUrl.schema'
 
 export {
+  ResubmitComplianceOutputSchema,
+  type ResubmitComplianceOutput,
+} from './campaigns/ResubmitCompliance.schema'
+
+export {
   RaceListItemSchema,
   RaceListItemArraySchema,
   type RaceListItem,
@@ -881,6 +883,9 @@ export * from './recommendedLists'
 export * from './experiments'
 
 export {
+  type ExperimentRunStatus,
+  EXPERIMENT_RUN_STATUS_VALUES,
+  ExperimentRunStatusSchema,
   AgentRunCandidateSummarySchema,
   type AgentRunCandidateSummary,
   AgentRunListItemSchema,
@@ -1420,6 +1425,8 @@ export {
   type ServeSocialSaveRequest,
   OutreachSocialDetailSchema,
   type OutreachSocialDetail,
+  TextDraftStateSchema,
+  type TextDraftState,
   SocialDraftStateSchema,
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
@@ -1683,6 +1690,7 @@ export {
   type SmsReplyBackfillResponse,
 } from './outreach/SmsAdminConsole.schema'
 export * from './outreach/CandidateSms.schema'
+export * from './outreach/SmsReview.schema'
 export {
   MAX_WIDE_RATIO,
   MAX_TALL_RATIO,
@@ -1727,6 +1735,13 @@ export {
   ResidentVoicesResponseSchema,
   type ResidentVoicesResponse,
 } from './residentVoices/ResidentVoices.schema'
+
+export {
+  ContactStatsBucketSchema,
+  type ContactStatsBucket,
+  ContactsStatsSchema,
+  type ContactsStats,
+} from './people/ContactsStats.schema'
 
 export {
   MAX_OVERLAP_SAVED_FILTER_SETS,

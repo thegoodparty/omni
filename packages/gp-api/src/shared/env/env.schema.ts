@@ -148,10 +148,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'degradable',
     feature: 'slack-notifications',
   },
-  SLACK_BOT_TEVYN_API_CHANNEL_TOKEN: {
-    tier: 'degradable',
-    feature: 'slack-notifications',
-  },
   SLACK_CAS_CLICKUP_TASKS_CHANNEL_ID: {
     tier: 'degradable',
     feature: 'slack-notifications',
@@ -177,11 +173,8 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     placeholder: 'some_key',
   },
 
-  // LlmService only checks presence, so the .env.example placeholder boots
-  // fine and every chat then 401s. Declaring it lets setup name the gap.
   ANTHROPIC_API_KEY: {
-    tier: 'degradable',
-    feature: 'ai-chat',
+    tier: 'optional',
     placeholder: 'your-anthropic-key',
   },
 
@@ -289,12 +282,9 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   AI_MODELS: { tier: 'optional' },
   AI_FALLBACK_MODEL: { tier: 'optional' },
-  // Not read directly by our code; the `ai` SDK's provider registry checks
-  // this name automatically when resolving a together.ai-hosted model id
-  // out of AI_MODELS. Stubbed out in llm.service tests to keep them
-  // deterministic regardless of the host's ambient env.
+  FIREWORKS_API_KEY: { tier: 'optional' },
+  // Still injected by existing stacks; the inference resolver does not use it.
   TOGETHER_AI_KEY: { tier: 'optional' },
-  BRAINTRUST_API_KEY: { tier: 'optional' },
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },
@@ -327,7 +317,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   CAMPAIGN_PLAN_SHARES_BUCKET: { tier: 'optional' },
 
-  AGENT_DISPATCH_QUEUE_NAME: { tier: 'optional' },
   AGENT_RUN_INPUTS_BUCKET: { tier: 'optional' },
 
   // Read only by seed/seed.ts, outside src/ — kept here so the contract
@@ -394,9 +383,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   CAMPAIGN_TRACKER_AUTOMATION_ENABLED: { tier: 'optional' },
   MEETINGS_AUTOMATION_ENABLED: { tier: 'optional' },
-  // Experiment ids that run on gp-api's own agents (src/agents) instead of
-  // the PMF Engine, comma-separated. Unset sends every one to the PMF Engine.
-  AGENTS_ON_GP_API: { tier: 'optional' },
   ORDINANCES_AUTOMATION_ENABLED: { tier: 'optional' },
   CAMPAIGN_MANAGER_DATE_CHECK_LINE_ENABLED: { tier: 'optional' },
   ORDINANCE_RESOLVE_TIMEOUT_MS: { tier: 'optional' },

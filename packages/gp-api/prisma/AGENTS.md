@@ -20,12 +20,75 @@ Postgres schema, migrations, and the Prisma client surface. Schema is split per-
 - **Pending-migration check** runs on every `npm run start:dev` via `scripts/check-pending-migrations.ts`. If you see the yellow warning banner, run `migrate:dev` before continuing.
 - **`prisma-json-types-generator`** turns `Json` columns into typed fields if you have a matching `<model>.jsonTypes.d.ts` and a `///` comment annotation in the `.prisma` file (e.g. `/// [CampaignData]`). The generator is run as part of `npm run generate`.
 
+## Legacy run compatibility
+
+The historical backfills preserved tracker coverage, research outcomes, agenda
+publication, and briefing and ordinance run timestamps on product rows. The
+opposition backfill recovered roster counts from current or archived inputs and
+matched generated opponents against valid artifacts. Ambiguous rows stayed
+unmarked.
+
+The schema still enforces run ownership and protects manual opponents. Current
+writers set generated provenance explicitly. Intentional manual deletes use
+`app.allow_manual_opponent_delete`; writers using `app.compat_dispatch`
+must enforce their own dispatch, persistence, or reset checks. Set either
+transaction-locally. Neither bypasses the outcome triggers or the Pro and
+Peerly compliance gates. FK cascades can still remove protected rows.
+
+Agenda publication retains its evidence if a run FK is cleared. The publication
+check uses the submission ID when present; a new submission or replacement run
+can clear publication, but a stale archive link cannot override a current
+publication.
+
+The four historical `experiment_run_id` fields are provenance, not foreign
+keys. The native relations are unchanged. Native write guards read `agent_run`
+and product evidence: the filing's matching `tcr_compliance_legacy_agentic_run`
+for ownership ordering, the campaign's saved tracker coverage, and stored
+briefing and ordinance publication stamps. Terminal superseded PMF runs do not
+block native dispatch. The ordinance trigger stamps native link changes only.
+
+Strategy publication and race-opponent delete fences also consult
+`legacy_run_guard.protected_owner`. It preserves only the compatibility IDs
+bound to those product rows at cutover and their organization, for cascade.
+It is outside the public publication and inaccessible to Databricks.
+
+The native guard and archive fixtures run in gp-api CI's `Checks` job against
+its migrated `cdc_guard` database. The fence fixture also runs
+`legacy-run-detachment.test.sql`. To run them against a disposable migrated database:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 \
+  -f packages/gp-api/prisma/runtime-compatibility-guards.test.sql \
+  -f packages/gp-api/prisma/runtime-compatibility-fences.test.sql \
+  -f packages/gp-api/prisma/legacy-run-archive.test.sql
+```
+
+Each file opens its own transaction and ends in `ROLLBACK`.
+
+## Legacy run preservation
+
+`experiment_run`, its schema, and its existing analytics access are retained
+for historical reporting. Application code must not read or write it.
+
+`staff_agent_history.archived_run` is the private staff snapshot. It keeps
+original IDs, parameters, status, metadata and S3 pointers, and follows
+organization deletion. The archive is outside the public Lakeflow publication
+and inaccessible to Databricks. Staff run lookups and 10DLC reports read the
+archive alongside native runs; product gates use bounded product evidence.
+Do not release pre-native images or rerun the old cutover deploy hooks.
+
+The hook-retirement migration retries its `NOWAIT` lock for about 25 seconds
+before aborting with `55P03`. If Prisma records a failed migration, have an
+authorized operator confirm the failure and transaction rollback in the
+affected environment, address the cause, and resolve that migration as rolled
+back before redeploying.
+
 ## Gotchas
 
 - **Migrations are immutable.** Editing a file in `schema/migrations/<timestamp>/` after it's been applied will desync prod from dev. If you need to fix a bad migration, write a new one.
 - **Drop a column or table one deploy after the code stops using it.** `prisma migrate deploy` runs when each new task boots (`packages/gp-api/deploy/docker-entrypoint.sh`), and prod keeps the previous deploy's tasks serving until the new ones are healthy, then drains them for 120s (`deploymentMinimumHealthyPercent` and `deregistrationDelay` in `packages/gp-api/deploy/components/service.ts`). So for minutes the old code runs against the new schema. Prisma names every mapped column in its SELECT and in a `create`'s or `update`'s RETURNING, so an old task fails on a dropped column even when nothing reads its value and the table is empty. Ship it in two PRs: first remove every use from the code and the Prisma model with no migration, then, once that is live in prod, the drop migration. The same holds for a rename and for a new NOT NULL column without a default. #3891 and #3893 are the worked example.
-- **The additive mirror is its own release too.** A new nullable column and a `DROP NOT NULL` are invisible to the old release, but the *reader* that depends on them is not: the old release is what serves during the drain, so if it only understands the old shape (a NOT NULL pointer pair, one engine's provenance column) a row the new code writes is one it cannot read. Land the additive schema and the two-shape readers in a compatibility release that changes no behavior, then the writer and its switch
-  ([`../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+- **The additive mirror is its own release too.** A new nullable column and a `DROP NOT NULL` are invisible to the old release, but the _reader_ that depends on them is not: the old release is what serves during the drain, so if it only understands the old shape (a required pointer pair, a prior provenance column) it may be unable to read what new writers persist. Land additive schema and readers that accept both shapes before changing the writer
+  ([deploy-order decision](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
 - **Secrets stay out of Databricks.** The `databricks_federation` role reads every table in `public`, including future ones, except `user.password`, `user.password_reset_token`, `peerly_phone_list.token` and `outreach_email_sender.pending_forward_token_hash`. Those three tables have column-level grants instead, so a new column on either is unreadable until a migration runs `GRANT SELECT (<column>) ON <table> TO databricks_federation`. A migration that adds a secret column (token, hash, key) to any other table must revoke that table, grant its other columns, and add the column to the federation check in `scripts/check-databricks-lakeflow.sql`, which fails CI while the role can read a listed secret column. See `deploy/databricks/federation/README.md`. The `databricks_lakeflow` role (CDC to Databricks) reads every column of `public` on purpose, and the pipeline's `exclude_columns` in gp-terraform-dataplatform is what keeps secrets out of `raw`. A migration that adds a secret column must add it to that `exclude_columns` local and run a full refresh of the table in the same update; `scripts/check-databricks-lakeflow.sql` fails CI on a new column whose name looks like a secret until someone decides. Every table in `public` also needs a primary key; see `deploy/AGENTS.md`, "Postgres objects".
 - **`map:` and snake_case** — DB columns are `snake_case`, Prisma fields are `camelCase`, joined by `@map()`. Match the existing style on adjacent fields when adding columns.
 - **`Json` columns are an anti-pattern** for known-shape data (Rule 25). Several legacy models (`Campaign.data`, `Campaign.details`) use them — don't replicate that for new models. Prefer proper columns or relations.

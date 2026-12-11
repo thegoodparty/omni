@@ -70,7 +70,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "x86_64" ]; then NODE_ARCH="x64"; \
     elif [ "$ARCH" = "aarch64" ]; then NODE_ARCH="arm64"; fi && \
-    curl -fsSL "https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-${NODE_ARCH}.tar.xz" -o node.tar.xz && \
+    curl -fsSL "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-${NODE_ARCH}.tar.xz" -o node.tar.xz && \
     tar -xJf node.tar.xz -C /usr/local --strip-components=1 && \
     rm node.tar.xz
 
@@ -199,8 +199,9 @@ ENV PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
 #
 # Pinned, not `@latest` (ENG-11598): a floating tag made the build depend on
 # npm having propagated the newest playwright-core (a fresh release returned
-# ETARGET and blocked the dev deploy). Keep this in step with the Playwright
-# pin in broker/pyproject.toml / uv.lock (1.59.x).
+# ETARGET and blocked the dev deploy). It is now the only pin on the browser
+# this image bakes, so it and PLAYWRIGHT_MCP_VERSION below have to agree
+# (1.59.x) — nothing in the gp-ai uv workspace pins playwright any more.
 #
 # PLAYWRIGHT_MCP_VERSION is the @playwright/mcp release the agent runs at
 # container start (workspace.pin_playwright_mcp_version swaps it into the

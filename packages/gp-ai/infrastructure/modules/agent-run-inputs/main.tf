@@ -44,8 +44,9 @@ locals {
 # Inputs bucket
 # Holds user-supplied files consumed by agent experiment runs (first use:
 # meeting-briefing agenda PDFs uploaded from /briefings). gp-api issues
-# presigned PUTs for browser uploads; the broker reads at runtime via
-# /inputs/read (auth gated by ScopeTicket.input_files allowlist).
+# presigned PUTs for browser uploads and reads the objects back itself, under
+# the task-role grant it already carries for this bucket; an agent run's input
+# is passed as an ordinary S3 key.
 # ---------------------------------------------------------------------------
 
 resource "aws_s3_bucket" "inputs" {
@@ -119,14 +120,13 @@ resource "aws_s3_bucket_cors_configuration" "inputs" {
 }
 
 # ---------------------------------------------------------------------------
-# IAM: managed policy for read access. The broker module attaches this via
-# remote_state lookup of `read_policy_arn`. Mirrors the agent-experiment-
-# metadata pattern so future stacks that need to read this bucket attach the
-# same policy rather than each rebuilding it inline.
+# IAM: managed policy for read access. Nobody attaches this today — gp-api's
+# task role grants itself GetObject on the bucket in Pulumi
+# (`packages/gp-api/deploy/index.ts`) — so it is here for the next stack that
+# reads run inputs, rather than each rebuilding the policy inline.
 #
-# GetObject only — explicit, no ListBucket. The /inputs/read endpoint always
-# fetches an exact key authorized by the ScopeTicket; nothing in the agent
-# flow ever enumerates the bucket.
+# GetObject only — explicit, no ListBucket. Consumers fetch exact keys they
+# were handed; nothing in the agent flow ever enumerates the bucket.
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_policy" "inputs_read" {
@@ -160,6 +160,6 @@ output "bucket_arn" {
 }
 
 output "read_policy_arn" {
-  description = "Managed IAM policy ARN granting GetObject on the inputs bucket. Attach to: broker task role (for /inputs/read). Add other consumers here as they appear."
+  description = "Managed IAM policy ARN granting GetObject on the inputs bucket. Attach to a runtime task role that reads run inputs. Add consumers here as they appear."
   value       = aws_iam_policy.inputs_read.arn
 }

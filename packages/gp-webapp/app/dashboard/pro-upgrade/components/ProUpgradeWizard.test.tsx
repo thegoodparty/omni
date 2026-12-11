@@ -38,6 +38,7 @@ const PLAN = {
   heldPlan: 'free',
   isPaid: false,
   onSubscription: false,
+  onOneTimePlan: false,
   planEndsAt: null,
   creditCents: 0,
 } as const

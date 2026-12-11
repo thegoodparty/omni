@@ -1,6 +1,6 @@
 import { CampaignTaskType } from '../../generated/prisma'
 
-// The CAP experiment id (matches the runbooks manifest + AgentJobContracts key).
+// The agent name and AgentJobContracts key.
 export const CAMPAIGN_TRACKER_EXPERIMENT_TYPE = 'campaign_tracker_tasks'
 
 // Catalog / artifact channel -> CampaignTaskType enum. Events use 'events';

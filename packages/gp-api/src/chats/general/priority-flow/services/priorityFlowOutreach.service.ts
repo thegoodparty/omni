@@ -72,6 +72,20 @@ export interface PastOutreachRow {
   replyRate: number | null
 }
 
+// A text the official saved from a chat card and has not sent. Read by the
+// card's key, which the draft holds until its send is paid for.
+export interface CardDraftRow {
+  draftId: number
+  name: string | null
+  message: string | null
+  audience: string
+  // How many people the list reached when the draft was last saved.
+  recipients: number | null
+  // yyyy-MM-dd: the day they plan to send it, and the day it was last saved.
+  plannedSendOn: string | null
+  lastSavedOn: string
+}
+
 export interface OutreachVerbatim {
   said: string
   // A door or call note is a volunteer's account the official may not have
@@ -209,6 +223,50 @@ export class PriorityFlowOutreachService extends createPrismaBase(
       },
     })
     return matching === ids.length
+  }
+
+  // Newest first. An office's drafts are scoped by campaignId null, a
+  // campaign's by its id, and a priority's by the card context the draft
+  // keeps (never the priority column, which only a send carries).
+  async cardDrafts(
+    scope:
+      | { organizationSlug: string; priorityId: string | null }
+      | { campaignId: number },
+    timeZone: string,
+  ): Promise<CardDraftRow[]> {
+    const rows = await this.findMany({
+      where: {
+        status: OutreachStatus.draft,
+        proposalKey: { not: null },
+        ...('campaignId' in scope
+          ? { campaignId: scope.campaignId }
+          : {
+              organizationSlug: scope.organizationSlug,
+              campaignId: null,
+              ...(scope.priorityId !== null && {
+                draftState: {
+                  path: ['priorityId'],
+                  equals: scope.priorityId,
+                },
+              }),
+            }),
+      },
+      include: WITH_AUDIENCE,
+      orderBy: { updatedAt: Prisma.SortOrder.desc },
+      take: MAX_ROWS,
+    })
+    return rows.map((row) => ({
+      draftId: row.id,
+      name: row.name,
+      message: row.message ?? row.script,
+      audience: audienceOf(row),
+      recipients: row.plannedRecipientCount,
+      plannedSendOn:
+        row.plannedSendAt === null
+          ? null
+          : formatInTimeZone(row.plannedSendAt, timeZone, 'yyyy-MM-dd'),
+      lastSavedOn: formatInTimeZone(row.updatedAt, timeZone, 'yyyy-MM-dd'),
+    }))
   }
 
   async summarizeAnchors(

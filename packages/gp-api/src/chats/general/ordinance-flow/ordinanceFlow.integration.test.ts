@@ -282,7 +282,7 @@ describe('ordinance_flow chat (integration)', () => {
           outputTokens: 0,
           totalTokens: 0,
         }),
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
       }
     })
 
@@ -300,7 +300,7 @@ describe('ordinance_flow chat (integration)', () => {
         headers,
       )
       expect(res.status).toBe(HttpStatus.OK)
-      expect(searchSpy).toHaveBeenCalledWith(query, undefined)
+      expect(searchSpy).toHaveBeenCalledWith(query, undefined, undefined)
       const body = String(res.data)
       expect(body).toContain('brave_search')
       expect(body).toContain(finalText)

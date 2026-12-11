@@ -47,14 +47,12 @@ The seed is restricted data, so it lives in a private dev bucket and is
 never committed; how it is built and refreshed is in
 `packages/gp-api/src/electionDb/AGENTS.md`.
 
-A local stack can't run agent experiments (community issues, briefings,
-opponent research, compliance setup). A run's result comes back on dev's
-shared results queue to dev gp-api, so no `LOCAL_DEV_ENV` key or AWS
-credential fixes it. Seed the data locally (community issues have
-`POST /v1/community-issues/seed`) and test real runs on dev. Dev doesn't
-dispatch anything gated by `MEETINGS_AUTOMATION_ENABLED` on its own, because
-that flag is prod-only. Previews can't run agent experiments at all. See
-`packages/gp-api/src/communityIssues/AGENTS.md`.
+Background agents run in gp-api's pg-boss worker, including locally and in
+PR previews. A real run needs the agent's configured model and tool credentials;
+local tests can substitute a model. Scheduled product dispatch may be off in
+non-prod. For manual test runs, see [CAP's run and inspect paths](cap.md#read-by-task).
+For UI work without a model call, use the community issues seed route
+(`POST /v1/community-issues/seed`).
 
 Once the stack is healthy, it finishes by seeding a login: a QA fixture user
 (`packages/gp-api/src/testFixtures/`) in product state `--user-state`

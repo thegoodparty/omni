@@ -53,54 +53,6 @@ describe('QueueConsumerService - message type routing', () => {
     expect(mockJobs.sendMany).not.toHaveBeenCalled()
   })
 
-  it('forwards agentExperimentResult to its job, grouped by run', async () => {
-    const data = { runId: 'run-1', status: 'started' }
-
-    const result = await service.processMessage({
-      MessageId: 'msg-agent-result',
-      Body: JSON.stringify({ type: QueueType.AGENT_EXPERIMENT_RESULT, data }),
-    })
-
-    expect(result).toBe(true)
-    expect(mockJobs.sendMany).toHaveBeenCalledExactlyOnceWith(
-      'agentExperimentResult',
-      [{ data, key: 'msg-agent-result', group: 'run-1' }],
-    )
-  })
-
-  it.each([
-    ['an unknown status', { runId: 'run-1', status: 'weird' }],
-    ['no runId', { status: 'success' }],
-  ])(
-    'throws an agentExperimentResult with %s toward the DLQ',
-    async (_case, data) => {
-      await expect(
-        service.processMessage({
-          MessageId: 'msg-agent-result-bad',
-          Body: JSON.stringify({
-            type: QueueType.AGENT_EXPERIMENT_RESULT,
-            data,
-          }),
-        }),
-      ).rejects.toThrow()
-      expect(mockJobs.sendMany).not.toHaveBeenCalled()
-    },
-  )
-
-  it('lets a failed send propagate so the message redelivers', async () => {
-    mockJobs.sendMany.mockRejectedValue(new Error('db down'))
-
-    await expect(
-      service.processMessage({
-        MessageId: 'msg-agent-result-db-down',
-        Body: JSON.stringify({
-          type: QueueType.AGENT_EXPERIMENT_RESULT,
-          data: { runId: 'run-1', status: 'started' },
-        }),
-      }),
-    ).rejects.toThrow('db down')
-  })
-
   it.each([
     'someUnknownFutureType',
     'outreachTextSend',

@@ -1,4 +1,12 @@
-import { generateObject, type LanguageModel } from 'ai'
+import {
+  APICallError,
+  generateObject,
+  NoObjectGeneratedError,
+  RetryError,
+  type FinishReason,
+  type LanguageModel,
+  type LanguageModelUsage,
+} from 'ai'
 import { z } from 'zod'
 
 // One grading call, through the Vercel AI SDK: never a provider SDK, so
@@ -81,6 +89,10 @@ export type TokenUsage = {
 export type GradedOrder = {
   verdict: SlotReading
   usage: TokenUsage
+  // Why the call that returned this reading ended. `length` is the output cap.
+  finishReason: FinishReason
+  // Calls this order made, the one that returned the reading included.
+  tries: number
 }
 
 export const gradingSchema = (
@@ -184,7 +196,22 @@ export type GenerateObjectFn = (options: {
   model: LanguageModel
   schema: z.ZodType
   prompt: string
-}) => Promise<{ object: unknown; usage: TokenUsage }>
+}) => Promise<{
+  object: unknown
+  usage: TokenUsage
+  finishReason: FinishReason
+}>
+
+// claude-sonnet-5-5's documented maximum. Its thinking cannot be turned off and
+// counts against this cap, and a provider that does not know the model id
+// sends its own fallback instead (4096 in @ai-sdk/anthropic 3.0.86, which
+// truncated gradings until they no longer parsed).
+export const GRADING_MAX_OUTPUT_TOKENS = 128_000
+
+const tokenUsage = (usage: LanguageModelUsage): TokenUsage => ({
+  inputTokens: usage.inputTokens ?? 0,
+  outputTokens: usage.outputTokens ?? 0,
+})
 
 const defaultGenerateObject: GenerateObjectFn = async ({
   model,
@@ -195,16 +222,15 @@ const defaultGenerateObject: GenerateObjectFn = async ({
     model,
     schema,
     prompt,
+    maxOutputTokens: GRADING_MAX_OUTPUT_TOKENS,
     // Newer Claude models refuse the forced tool call @ai-sdk/anthropic falls
     // back to for a model id it does not know, so ask for native JSON output.
     providerOptions: { anthropic: { structuredOutputMode: 'outputFormat' } },
   })
   return {
     object: result.object,
-    usage: {
-      inputTokens: result.usage.inputTokens ?? 0,
-      outputTokens: result.usage.outputTokens ?? 0,
-    },
+    usage: tokenUsage(result.usage),
+    finishReason: result.finishReason,
   }
 }
 
@@ -216,23 +242,150 @@ export type Grader = {
 export type GraderOptions = {
   model: LanguageModel
   generateObjectFn?: GenerateObjectFn
+  // A test's stand-in for the wait between tries.
+  sleep?: (ms: number) => Promise<void>
 }
+
+// A grading call can fail for a reason the next call is unlikely to meet: the
+// model's answer did not parse, it left a criterion out, or the provider is
+// rate limiting. A suite makes 50 to 100+ calls, so one try per call left
+// most suites with an unjudged pair. Every other error is thrown on its first
+// try: a refused credential must still stop the run.
+export type GradingFailure = 'unparseable' | 'incomplete' | 'rate_limited'
+
+export const GRADING_TRIES = 3
+
+const FAILURE_WORDS: Record<GradingFailure, string> = {
+  unparseable: 'an answer that did not parse',
+  incomplete: 'an answer that did not read each criterion once',
+  rate_limited: 'a rate limit',
+}
+
+const BACKOFF_MS = 2_000
+// The AI SDK has already retried a 429 twice, 2 and 4 seconds apart, by the
+// time it reaches here, so a rate limit waits longer than a bad answer.
+const RATE_LIMIT_BACKOFF_MS = 15_000
+const MAX_WAIT_MS = 60_000
+
+// `readSlotVerdict`'s refusal, typed so a retry can tell it from a crash.
+export class IncompleteGradingError extends Error {
+  override name = 'IncompleteGradingError'
+}
+
+// A try that returned no usable reading. A call that got no answer at all, as
+// on a rate limit, has no finish reason and no usage.
+export type FailedTry = {
+  failure: GradingFailure
+  finishReason?: FinishReason
+  usage?: TokenUsage
+}
+
+const tryWords = ({ failure, finishReason, usage }: FailedTry): string =>
+  failure === 'rate_limited'
+    ? 'rate limited'
+    : `${finishReason ?? 'no finish reason'} ${usage === undefined ? 'no usage' : `${usage.inputTokens}/${usage.outputTokens}`}`
+
+// The tries come before the last error because the report shortens the
+// message, and the provider's own message can be long.
+export class GradingFailedError extends Error {
+  override name = 'GradingFailedError'
+  readonly failedTries: FailedTry[]
+  constructor(failedTries: FailedTry[], cause: unknown) {
+    super(
+      `The grader failed ${failedTries.length} tries, the last on ${FAILURE_WORDS[failedTries.at(-1)!.failure]}. ` +
+        `Finish reason and input/output tokens per try: ${failedTries.map(tryWords).join(', ')}. ` +
+        `Last error: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    )
+    this.failedTries = failedTries
+  }
+}
+
+const rateLimit = (error: unknown): APICallError | undefined => {
+  const last = RetryError.isInstance(error) ? error.lastError : error
+  return APICallError.isInstance(last) && last.statusCode === 429
+    ? last
+    : undefined
+}
+
+export const gradingFailure = (error: unknown): GradingFailure | undefined => {
+  if (NoObjectGeneratedError.isInstance(error)) return 'unparseable'
+  if (error instanceof IncompleteGradingError) return 'incomplete'
+  if (rateLimit(error) !== undefined) return 'rate_limited'
+  return undefined
+}
+
+const headerMs = (headers: Record<string, string> | undefined) => {
+  const ms = headers?.['retry-after-ms']
+  if (ms !== undefined) return Number(ms)
+  const after = headers?.['retry-after']
+  if (after === undefined) return undefined
+  const seconds = Number(after)
+  return Number.isNaN(seconds) ? Date.parse(after) - Date.now() : seconds * 1000
+}
+
+// `retry` counts from 1. The provider's own wait wins when it sends one.
+export const retryDelayMs = (
+  error: unknown,
+  failure: GradingFailure,
+  retry: number,
+): number => {
+  const fromHeader = headerMs(rateLimit(error)?.responseHeaders)
+  if (fromHeader !== undefined && Number.isFinite(fromHeader))
+    return Math.min(Math.max(fromHeader, 0), MAX_WAIT_MS)
+  const base = failure === 'rate_limited' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS
+  return Math.min(base * 2 ** (retry - 1), MAX_WAIT_MS)
+}
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 export const createGrader = ({
   model,
   generateObjectFn = defaultGenerateObject,
+  sleep = wait,
 }: GraderOptions): Grader => {
+  // Each order retries only its own call, and a call that returned a usable
+  // reading is never made again, so a retry cannot change or double a reading.
   const gradeOrder = async (request: OrderRequest): Promise<GradedOrder> => {
     const schema = gradingSchema(
       request.dimensions,
       !!request.grading.handledWhen,
     )
-    const { object, usage } = await generateObjectFn({
-      model,
-      schema,
-      prompt: buildGradingPrompt(request),
-    })
-    return { verdict: readSlotVerdict(object, request.dimensions), usage }
+    const prompt = buildGradingPrompt(request)
+    const failedTries: FailedTry[] = []
+    for (;;) {
+      let answered: Omit<FailedTry, 'failure'> = {}
+      try {
+        const { object, usage, finishReason } = await generateObjectFn({
+          model,
+          schema,
+          prompt,
+        })
+        answered = { finishReason, usage }
+        return {
+          verdict: readSlotVerdict(object, request.dimensions),
+          usage,
+          finishReason,
+          tries: failedTries.length + 1,
+        }
+      } catch (error) {
+        const failure = gradingFailure(error)
+        if (failure === undefined) throw error
+        failedTries.push({
+          failure,
+          ...(NoObjectGeneratedError.isInstance(error)
+            ? {
+                finishReason: error.finishReason,
+                usage: error.usage && tokenUsage(error.usage),
+              }
+            : answered),
+        })
+        if (failedTries.length >= GRADING_TRIES)
+          throw new GradingFailedError(failedTries, error)
+        await sleep(retryDelayMs(error, failure, failedTries.length))
+      }
+    }
   }
 
   return {
@@ -252,15 +405,19 @@ export const readSlotVerdict = (
   const wanted = new Set(dimensions.map((dimension) => dimension.name))
   const read = new Set(parsed.changes.map((change) => change.criterion))
   if (read.size !== parsed.changes.length) {
-    throw new Error('Grading returned a criterion twice')
+    throw new IncompleteGradingError('Grading returned a criterion twice')
   }
   const unknown = [...read].filter((name) => !wanted.has(name))
   if (unknown.length > 0) {
-    throw new Error(`Grading returned unknown criteria: ${unknown.join(', ')}`)
+    throw new IncompleteGradingError(
+      `Grading returned unknown criteria: ${unknown.join(', ')}`,
+    )
   }
   const missing = [...wanted].filter((name) => !read.has(name))
   if (missing.length > 0) {
-    throw new Error(`Grading returned no reading for: ${missing.join(', ')}`)
+    throw new IncompleteGradingError(
+      `Grading returned no reading for: ${missing.join(', ')}`,
+    )
   }
   return {
     reasoning: parsed.reasoning,
@@ -295,6 +452,8 @@ export type OrientedOrder = {
   reasoning: string
   handled: { base: HandledValue; candidate: HandledValue } | null
   usage: TokenUsage
+  finishReason: FinishReason
+  tries: number
 }
 
 // A criterion both orders read as a material change in the same direction.
@@ -320,8 +479,7 @@ export type GradedPair = {
 }
 
 export const orientOrder = (
-  verdict: SlotReading,
-  usage: TokenUsage,
+  { verdict, usage, finishReason, tries }: GradedOrder,
   // True when the candidate was shown as A.
   candidateIsA: boolean,
 ): OrientedOrder => {
@@ -347,6 +505,8 @@ export const orientOrder = (
         }
       : null,
     usage,
+    finishReason,
+    tries,
   }
 }
 
@@ -383,8 +543,8 @@ export const gradePair = async (
     b: request.baseOutput,
   })
   const orders = [
-    orientOrder(baseFirst.verdict, baseFirst.usage, false),
-    orientOrder(candidateFirst.verdict, candidateFirst.usage, true),
+    orientOrder(baseFirst, false),
+    orientOrder(candidateFirst, true),
   ]
 
   const changes: MaterialChange[] = []

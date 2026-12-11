@@ -34,7 +34,7 @@ export type RaceOpponentActionsInput = z.infer<
   typeof RaceOpponentActionsInputSchema
 >
 
-// The manifest's output_schema, unchanged: RaceOpponentPersistService's
+// The original output contract, unchanged: RaceOpponentPersistService's
 // parseHaystaq and the contract's RaceOpponentStandoutActionHaystaqSchema read
 // these keys, so a gp-api run writes the same card columns the PMF Engine does.
 const HaystaqSchema = z

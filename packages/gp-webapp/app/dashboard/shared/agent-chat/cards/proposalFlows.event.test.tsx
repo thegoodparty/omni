@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ChatCard } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
 import { ProposalFlowsProvider, useProposalFlows } from './proposalFlows'
 
 const mounted = vi.hoisted(() => ({
@@ -69,6 +70,10 @@ describe('ProposalFlowsProvider, an event invite', () => {
   ] as const)(
     'opens the %s flow with the event details filled in',
     async (channel, flow) => {
+      api.mock('GET /v1/outreach/by-proposal-key/:proposalKey/draft', {
+        status: 404,
+        data: { message: 'Not found' },
+      })
       render(
         <ProposalFlowsProvider>
           <Opener proposal={card(channel)} />

@@ -4,6 +4,7 @@ import { FeaturesService } from '@/features/services/features.service'
 import { PositionsService } from '@/electionDb/positions/positions.service'
 import { Organization, type Prisma } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
+import { isTestUser } from '@/users/util/users.util'
 import {
   type PeopleDataScope,
   validPeopleDataScope,
@@ -58,6 +59,12 @@ export class PeopleDatasetService {
       ...(includeOverlay && {
         overlay: { organizationSlug: organization.slug, districtId },
       }),
+      // Eval output is published from this public repo, so a synthetic
+      // owner's agent must never carry a real voter's identity into it.
+      // The owner, not the caller, so nothing a request sends can change it.
+      ...(isTestUser({ email: organization.owner.email }) && {
+        fakeIdentities: true,
+      }),
     } satisfies PeopleDataScope
     return validPeopleDataScope(scope) ? scope : null
   }
@@ -86,6 +93,7 @@ export class PeopleDatasetService {
       include: {
         campaign: { select: { isPro: true } },
         electedOffice: { select: { winSource: true } },
+        owner: { select: { email: true } },
       },
     })
     if (!organization) return noAuthorizedTarget()

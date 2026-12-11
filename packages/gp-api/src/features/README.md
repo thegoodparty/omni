@@ -8,7 +8,7 @@ gp-api evaluates through its own `gp-api` server deployment in each Amplitude pr
 
 ## Flags that roll out by organization
 
-`ORGANIZATION_FLAGS` (today only `issue-capture`) follow the org, not the person. Amplitude buckets by user id, so a percentage or cohort rollout read per person would split a candidate from their own volunteers. Two rules keep them consistent:
+`ORGANIZATION_FLAGS` (`issue-capture`, `serve-import-contacts`, `win-sms-auto-review`, `win-sms-auto-approve`) follow the org, not the person. Amplitude buckets by user id, so a percentage or cohort rollout read per person would split a candidate from their own volunteers. Two rules keep them consistent:
 
 - A route gated on one passes the org's owner, `isFeatureEnabled({ user: organization.ownerId, feature })`, never the requester (`constituentFeedback.controller.ts`).
 - `GET /v1/experiment/variants` takes the request's org (`@UseOrganization({ continueIfNotFound: true })`, `@AllowVolunteer()`), and `getAllVariants(user, organization)` returns these flags from the owner's evaluation and every other flag from the user's. A slug the user is no member of reads as no org. A failed owner evaluation leaves the flag out, which reads off. The webapp re-resolves on an org switch (gp-webapp `docs/feature-flags.md`, Org-scoped flags).

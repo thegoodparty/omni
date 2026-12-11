@@ -36,16 +36,16 @@ const toolRunInput = (ctx: ToolContext) => {
   return input
 }
 
-// The top_community_issues experiment on gp-api's own agents. The manifest's
+// The top_community_issues agent on gp-api's runtime. The original
 // model is "sonnet" with thinking off.
 export const topCommunityIssuesAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: TopCommunityIssuesInputSchema,
   output: TopCommunityIssuesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: TOP_COMMUNITY_ISSUES_PROMPT,
-  // The manifest's scope.data_required_unless, which the PMF Engine broker
-  // enforces at publish: a run that read no data may not report findings
-  // unless it declares it found insufficient signal.
+  // The retired broker's scope rule: a run that read no data may not report
+  // findings unless it declares it found insufficient signal.
   dataRequiredUnless: {
     field: 'data_quality',
     values: ['insufficient_signal'],

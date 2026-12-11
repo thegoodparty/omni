@@ -7,6 +7,7 @@ import {
 import { TracingInstrumentation } from '@grafana/faro-web-tracing'
 import { isProductRoute } from 'app/shared/utils/isProductRoute'
 import { deploymentEnvironment } from 'app/shared/observability/deploymentEnvironment'
+import { interceptUncaughtChunkLoadErrors } from 'app/shared/observability/reportChunkLoadFailure'
 
 // Every automated browser would start its own billed Faro session, and the
 // test-user pause in app/shared/observability/ObservabilityIdentifier.tsx only
@@ -27,6 +28,8 @@ if (process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL && !isAutomatedBrowser) {
   if (gitSha) {
     Object.assign(globalThis, { '__faroBundleId_gp-webapp': gitSha })
   }
+
+  interceptUncaughtChunkLoadErrors()
 
   initializeFaro({
     // Same-origin relay to the collector, see app/fx/route.ts.

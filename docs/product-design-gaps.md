@@ -2718,8 +2718,7 @@ next free C-ID and status `proposed`.
   move onto it: `DrawerTitle` and `AlertDialogTitle` 20 to 18px,
   `ContentCard` title 18 to 14px, overlay descriptions 16 to 14px.
   `gp-design` prototypes render the styleguide components, so they follow
-  with no extra change; add the matching classes to the `ux-review-options`
-  prototype CSS (`gp-ui.css`), which defaults to 16px today.
+  with no extra change.
 - **Replaces today:** `@shared/typography` and hand-picked `text-*` sizes on
   titles.
 - **Also (audit 2026-11-12):** `onboarding/components/OnboardingFlow.tsx:1393`, `sign-up/SignUpForm.tsx:248`, `dashboard/chief-of-staff/components/TaskStack.tsx:403`, `dashboard/chief-of-staff/components/chat/ChiefOfStaffChatBody.tsx:2032`, and 23 more, see `product-design-gaps-locations.md`.
@@ -3223,6 +3222,25 @@ next free C-ID and status `proposed`.
 - **Exists in DS?** No.
 - **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
   2026-12-03): keep `min-h-7` until then · ClickUp: —
+- **Owner:** design
+
+### C-55 IconButton xSmall
+
+- **Solves:** the info or help trigger beside text was built 7 ways in 7
+  places: IconButton shrunk by `className`, 32px IconButtons, three
+  hand-built triggers and a bare lucide icon.
+- **Job:** `IconButton` `size="xSmall"`, a 24px button with a 16px icon, for
+  every variant. Each place keeps its color and its icon (i stays i, ? stays
+  ?): grey is `ghostMuted`, dark is `ghost`. Field help
+  (`shared/InputHelpIcon`) is not this job: it shares the field's status slot
+  with the 24px check and cross, so it stays as it is until the field status
+  icons get one size together.
+- **Replaces today:** `contacts/crm/DistrictStatCard`, `LikelyVotersMeter`,
+  `AccountInformationCard`, `chief-of-staff/SupportHero`, `PriorityResultsView` signal badge,
+  `serve/onboarding/districtStory/DistrictStoryStep`,
+  `campaignManager/ProgressSection`.
+- **Exists in DS?** Added with the info tooltip refactor.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

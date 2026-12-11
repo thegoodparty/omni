@@ -1,10 +1,4 @@
-import {
-  appendFileSync,
-  existsSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
-import path from 'node:path'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { NoObjectGeneratedError } from 'ai'
 import { z } from 'zod'
 import { createJudgeModel } from '../judgeModel'
@@ -12,11 +6,7 @@ import { CODE_MAP } from './codeMap'
 import { PICKER_MODEL, PickerOutputSchema } from './picker'
 import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'
 import { runPicker, type CallPicker } from './runPicker'
-import { parsePreviewAgents, unsweepableReasonFor } from './sweepable'
-
-const REPO_ROOT = path.resolve(__dirname, '../../../..')
-
-const PREVIEW_AGENTS_FILE = 'packages/gp-api/deploy/agentsOnGpApi.ts'
+import { unsweepableReasonFor } from './sweepable'
 
 const EnvSchema = z.object({
   GUARD_CHANGED_PATHS_FILE: z.string().min(1),
@@ -64,31 +54,6 @@ export const main = async (): Promise<void> => {
   const registryIds = evalFiles.map(suiteOfEvalFile)
   const suiteDirectories = suiteDirectoriesFrom(evalFiles)
 
-  const readEvalAtHead = (suite: string): string | undefined => {
-    const file = evalFiles.find((f) => suiteOfEvalFile(f) === suite)
-    if (file === undefined) return undefined
-    // Paths are repo-relative; the CLI runs from packages/judge.
-    const absolute = path.resolve(REPO_ROOT, file)
-    try {
-      return readFileSync(absolute, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    }
-  }
-
-  const previewAgents = parsePreviewAgents(
-    existsSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE))
-      ? readFileSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE), 'utf8')
-      : '',
-  )
-  if (previewAgents === undefined) {
-    console.log(
-      `::warning::could not read PREVIEW_AGENTS_ON_GP_API from ${PREVIEW_AGENTS_FILE}; ` +
-        'suites a preview cannot run are not skipped',
-    )
-  }
-
   const result = await runPicker(
     {
       changedPaths,
@@ -100,7 +65,7 @@ export const main = async (): Promise<void> => {
     },
     {
       callPicker,
-      unsweepableReason: unsweepableReasonFor(readEvalAtHead, previewAgents),
+      unsweepableReason: unsweepableReasonFor(new Set(registryIds)),
     },
   )
 

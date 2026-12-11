@@ -149,6 +149,9 @@ export class CommunityIssueUpsertService extends createPrismaBase(
           organizationSlug: artifact.organization_slug,
           list,
           archivedAt: null,
+          // A dismissed row stays live so the agent keeps seeing it as
+          // dismissed; archived, it would vanish and come back as a new row.
+          dismissedAt: null,
           id: { notIn: [...updatedIds] },
         },
         data: { archivedAt: new Date() },

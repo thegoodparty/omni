@@ -42,7 +42,7 @@ const llmResult = (
   tokens: 10,
   inputTokens: 5,
   outputTokens: 5,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
 })
 
 // The AI SDK throws this when the model's output can't be parsed as JSON
@@ -54,7 +54,7 @@ const unparseableModelError = () =>
     response: {
       id: 'resp_1',
       timestamp: new Date(),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     },
     usage: {
       inputTokens: 10,

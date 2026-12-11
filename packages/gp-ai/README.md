@@ -2,45 +2,45 @@
 
 AI-powered tools for political campaign planning, message analysis, and voter data matching at GoodParty.org.
 
-## Projects Overview
+## What is here
 
-### 1. Serve Pipeline (`serve/`)
-Production message analysis system deployed on AWS ECS Fargate with Step Functions orchestration.
+A `uv` workspace. Each workspace member is its own deployable; the infrastructure
+that runs them is Terraform under `infrastructure/`.
 
-- **`v1_pipeline/`** - Complete pipeline: message consolidation, classification, clustering, DynamoDB upload
-- **`hierarchical_discovery/`** - Multi-cluster analysis with Gemini AI, verbatim quote extraction, action items
-- **`classify/`** - High-throughput civic message classification
+### Serve Pipeline (`serve/`)
+Production message analysis system deployed on AWS ECS Fargate.
 
-### 2. HubSpot-DDHQ Matcher (`hubspot_ddhq_match/`)
-High-performance semantic matching system linking HubSpot candidates to DDHQ election races.
+- **`v1_pipeline/`** — workspace member. Message consolidation, classification,
+  clustering, DynamoDB upload.
+- **`hierarchical_discovery/`** — not a member, but ships inside the
+  `v1_pipeline` image: the Dockerfile COPYs it and the pipeline's clustering
+  adapter imports it.
 
-- City-contextualized embeddings with FAISS indices
-- LLM-based federal/state/local race classification
-- 10K+ matches/minute with 1500 concurrent workers
+### Autopilot (`autopilot/`)
+The conductor Lambda plus its stage-runner agent: scheduled sweeps that drive
+work across ClickUp and the product, and the Playwright-installed agent image
+variant that does the browser work.
 
-### 3. AI Campaign Plan Generator (`ai_generated_campaign_plan/`)
-Generates comprehensive political campaign plans using Gemini LLM.
-
-- 6-section campaign plan orchestration
-- Web search integration via Tavily API
-- Parallel processing with cost tracking
-
-### 4. Infrastructure (`infrastructure/`)
-Terraform modules for AWS deployment (ECS Fargate, Step Functions, Lambda triggers, Secrets Manager).
+### Infrastructure (`infrastructure/`)
+Terraform modules and per-environment roots for everything above, including the
+`case-scout` bucket that the in-gp-api case scout writes to.
 
 ## Setup
 
 ### Prerequisites
 ```bash
-# Install uv package manager
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ### Environment Setup
 ```bash
-uv sync
+uv sync --all-packages
 source .venv/bin/activate
 ```
+
+`--all-packages` is required. A bare `uv sync` at the workspace root installs
+only the root project's dependencies, and the first member test that imports a
+member-only dep fails with `ModuleNotFoundError`.
 
 ### Required API Keys
 Create a `.env` file:
@@ -53,7 +53,7 @@ DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/your-warehouse-id
 BRAINTRUST_API_KEY=your_braintrust_api_key  # For LLM tracing
 ```
 
-## Running the Projects
+## Running
 
 ### Serve Pipeline
 ```bash
@@ -64,45 +64,25 @@ uv run serve/v1_pipeline/scripts/run_pipeline.py --campaign berkley --test
 ENVIRONMENT=development uv run serve/v1_pipeline/scripts/run_pipeline.py --campaign berkley --test
 ```
 
-### HubSpot-DDHQ Matching
-```bash
-cd hubspot_ddhq_match/google_sheets_matcher
+## Workspace Structure
 
-# Generate embeddings
-ENVIRONMENT=production BATCH_SIZE=150 MAX_WORKERS=400 uv run generate_embeddings.py
-
-# Run matching
-ENVIRONMENT=production BATCH_SIZE=1000 MAX_WORKERS=1500 uv run parallel_production_matcher.py
-```
-
-### Campaign Plan Generation
-```bash
-# Test individual sections
-uv run ai_generated_campaign_plan/sections/one_overview.py
-
-# Generate complete plan
-uv run ai_generated_campaign_plan/orchestrator.py
-```
-
-## Workspace Structure (Monorepo)
-
-This is a **uv workspace** with multiple packages optimized for minimal Docker image sizes:
+This is a **uv workspace** with multiple packages, so each image installs only
+what it needs:
 
 ```
 packages/gp-ai/
-├── pyproject.toml                 # Root: ALL deps for local development
+├── pyproject.toml                 # Root: deps for local development across all members
 ├── shared/
 │   └── pyproject.toml             # gp-shared: core utilities
 ├── serve/v1_pipeline/
 │   └── pyproject.toml             # gp-v1-pipeline: pipeline-specific deps
-└── hubspot_ddhq_match/
-    └── pyproject.toml             # gp-ddhq-matcher: matcher-specific deps
+└── autopilot/
+    └── pyproject.toml             # autopilot Lambda and stage-runner agent
 ```
 
 **Adding dependencies:**
 - Shared utilities (llm, logger, braintrust) → `shared/pyproject.toml`
 - Pipeline-specific (matplotlib, scipy) → `serve/v1_pipeline/pyproject.toml`
-- Matcher-specific (faiss, pyarrow) → `hubspot_ddhq_match/pyproject.toml`
 
 Docker builds use `uv sync --package <name>` to install only required dependencies.
 
@@ -110,26 +90,18 @@ Docker builds use `uv sync --package <name>` to install only required dependenci
 
 ```
 packages/gp-ai/
-├── serve/                         # Message analysis pipelines
+├── serve/                        # Message analysis
 │   ├── v1_pipeline/              # Main pipeline (Docker-deployed)
-│   ├── hierarchical_discovery/   # Multi-cluster analysis
-│   ├── classify/                 # Message classification
-│   └── input/                    # Input data files
-├── hubspot_ddhq_match/           # Race matching system
-│   └── google_sheets_matcher/    # Production matcher
-├── ai_generated_campaign_plan/   # Campaign planning
-│   ├── orchestrator.py           # Main orchestrator
-│   ├── sections/                 # Plan section generators
-│   └── schema/                   # Pydantic models
+│   └── hierarchical_discovery/   # Multi-cluster analysis, COPYd into the pipeline image
+├── autopilot/                    # Conductor Lambda + stage-runner agent
 ├── shared/                       # Shared libraries
-│   ├── llm_gemini.py            # Gemini client (primary)
-│   ├── braintrust.py            # LLM tracing integration
-│   ├── logger.py                # Environment-aware logging
-│   └── databricks_client.py     # Databricks connector
-├── infrastructure/               # Terraform modules
-│   ├── environments/            # dev/prod configs
-│   └── modules/                 # Reusable modules
-└── stitch_golden_data/          # vector-store generator (prod_gold_data/vector_store_generator.py)
+│   ├── llm_gemini.py             # Gemini client (primary)
+│   ├── braintrust.py             # LLM tracing integration
+│   ├── logger.py                 # Environment-aware logging
+│   └── databricks_client.py      # Databricks connector
+└── infrastructure/               # Terraform
+    ├── environments/             # dev/prod roots
+    └── modules/                  # Reusable modules
 ```
 
 ## Key Libraries
@@ -139,13 +111,11 @@ packages/gp-ai/
 | `google-genai` | Gemini LLM completions and embeddings |
 | `braintrust` | LLM call tracing and monitoring |
 | `pandas`, `pyarrow` | Data processing |
-| `faiss-cpu` | Vector similarity search |
 | `tavily-python` | Web search integration |
 | `boto3` | AWS services (S3, DynamoDB) |
 
 ## Debug Mode
 
-Enable detailed logging:
 ```bash
 ENVIRONMENT=development uv run <script>
 ```
@@ -153,10 +123,9 @@ ENVIRONMENT=development uv run <script>
 ## Deployment
 
 Docker images are built for ARM64 (Graviton) and deployed via:
-- **ECS Fargate** - Container execution
-- **Step Functions** - Pipeline orchestration with retry logic
-- **Lambda** - S3 trigger for automatic pipeline execution
-- **Secrets Manager** - API key management
+- **ECS Fargate** — container execution
+- **Lambda** — triggers and scheduled jobs
+- **Secrets Manager** — API key management
 
 See `infrastructure/` for Terraform configurations.
 

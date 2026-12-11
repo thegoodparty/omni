@@ -62,6 +62,31 @@ const PRO_CHECKOUT_ERROR_MESSAGES: Record<string, string> = {
     'Another checkout is already in progress. Please wait a moment and try again.',
 }
 
+// A guard refusal gp-api answers with a typed errorCode and copy the buyer can
+// act on, rather than a failure nobody can fix. Kept as its own type so the
+// provider can tell the two apart when it reports to Faro: a refusal is a
+// state of the buyer's account, so it must not page as a defect in what we
+// shipped (ENG-11837).
+export class CheckoutGuardError extends Error {
+  readonly errorCode: string
+
+  constructor(errorCode: string, message: string) {
+    super(message)
+    this.name = 'CheckoutGuardError'
+    this.errorCode = errorCode
+  }
+}
+
+// CHECKOUT_IN_PROGRESS is the guard refusal the buyer is walked through: a
+// previous session was still live a moment ago, the copy tells them to try
+// again, and retrying is what clears it. It is a state of the buyer's own
+// account, so the provider reports it as an interruption. A genuine second tab
+// still gets the 409 and the guard still refuses the sale; only the report
+// changes.
+export const isCheckoutInterruption = (error: unknown): boolean =>
+  error instanceof CheckoutGuardError &&
+  error.errorCode === 'CHECKOUT_IN_PROGRESS'
+
 export async function createProSubscriptionCheckoutSession(
   returnUrl?: string,
 ): Promise<CheckoutSessionResponse> {
@@ -78,7 +103,7 @@ export async function createProSubscriptionCheckoutSession(
         : undefined
     const message = errorCode && PRO_CHECKOUT_ERROR_MESSAGES[errorCode]
     if (message) {
-      throw new Error(message)
+      throw new CheckoutGuardError(errorCode, message)
     }
     throw err
   }

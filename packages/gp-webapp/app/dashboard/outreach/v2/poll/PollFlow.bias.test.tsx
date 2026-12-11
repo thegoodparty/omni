@@ -101,7 +101,7 @@ describe('PollFlow bias check', () => {
       status: 200,
       data: {
         districtId: 'd1',
-        computedAt: '2026-09-01T00:00:00Z',
+        updatedAt: '2026-09-01T00:00:00Z',
         totalConstituents: 12000,
         totalConstituentsWithCellPhone: 10000,
         districtPopulation: null,

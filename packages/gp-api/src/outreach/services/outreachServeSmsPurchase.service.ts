@@ -25,6 +25,10 @@ import {
 } from 'src/vendors/slack/slackService.types'
 import { trackForOffice } from '@/priorities/util/priorityAnalytics.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
+import {
+  sameLineage,
+  UNBOOKED_STATUSES,
+} from '../util/createUnderProposalKey.util'
 
 /**
  * The Serve SMS purchase handler: paying for a text send from an elected
@@ -186,6 +190,7 @@ export class OutreachServeSmsPurchaseHandlerService
         textCount: true,
         reportBackForOutreachId: true,
         sourceDraftOutreachId: true,
+        cardProposalKey: true,
         outreachType: true,
         voterFileFilter: { select: { sampleSize: true, sampledAt: true } },
         roundTwo: { select: { id: true, textCount: true, status: true } },
@@ -233,19 +238,30 @@ export class OutreachServeSmsPurchaseHandlerService
           claimData,
           sessionId,
         )
-      : row.roundTwo?.status === OutreachStatus.pending_payment
-        ? await this.claimWithFollowUp(
+      : row.sourceDraftOutreachId || row.cardProposalKey
+        ? await this.claimFromSourceDraft(
+            outreachId,
+            organizationSlug,
+            row,
             claimWhere,
             claimData,
             row.roundTwo,
             sessionId,
           )
-        : await this.model.updateMany({ where: claimWhere, data: claimData })
+        : row.roundTwo?.status === OutreachStatus.pending_payment
+          ? await this.claimWithFollowUp(
+              claimWhere,
+              claimData,
+              row.roundTwo,
+              sessionId,
+            )
+          : await this.model.updateMany({ where: claimWhere, data: claimData })
 
     const isPoll = row.outreachType === OutreachType.poll
 
     if (claimed.count === 0) {
       await this.confirmClaimed(outreachId, organizationSlug, isPoll)
+      await this.takeCardKey(outreachId, row)
       // A redelivery records it again, which is how a status write that
       // failed after the send was enqueued gets another try.
       if (!isPoll) await this.priorityStatus.recordOutreachSent(outreachId)
@@ -324,7 +340,9 @@ export class OutreachServeSmsPurchaseHandlerService
       { outreachId, organizationSlug, sessionId },
       'Serve SMS send claimed and enqueued after payment',
     )
-    // The saved draft the office built this from is now a paid send.
+    // The saved draft the office built this from is now a paid send, and a
+    // chat card's draft hands its key to it, so the card reads as sent.
+    await this.takeCardKey(outreachId, row)
     await this.deleteSourceDraft(row, organizationSlug)
     if (row.reportBackForOutreachId) {
       void this.trackReportBackSent(
@@ -337,6 +355,19 @@ export class OutreachServeSmsPurchaseHandlerService
     // above: the send stands even if this write fails, and the throw makes
     // Stripe redeliver, which lands in the lost-claim branch and records it.
     await this.priorityStatus.recordOutreachSent(outreachId)
+  }
+
+  private async takeCardKey(
+    outreachId: number,
+    row: Pick<Outreach, 'cardProposalKey' | 'outreachType'>,
+  ): Promise<void> {
+    if (
+      row.cardProposalKey === null ||
+      row.outreachType !== OutreachType.text
+    ) {
+      return
+    }
+    await this.drafts.takeCardKey(outreachId)
   }
 
   // A text's draft is a text and a poll's is a poll.
@@ -693,6 +724,95 @@ export class OutreachServeSmsPurchaseHandlerService
     )
   }
 
+  // Two sends of one card, or of one saved draft, can both pass checkout
+  // when they are paid at once (checkout's sibling check runs before either
+  // is claimed). The claim is serialized per card (else per draft), and
+  // only the first goes out: the other is canceled unsent and refunded, as
+  // a report back is.
+  private async claimFromSourceDraft(
+    outreachId: number,
+    organizationSlug: string,
+    lineage: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
+    where: Prisma.OutreachWhereInput,
+    data: Prisma.OutreachUpdateManyMutationInput,
+    roundTwo: {
+      id: number
+      textCount: number | null
+      status: OutreachStatus | null
+    } | null,
+    sessionId: string,
+  ): Promise<{ count: number }> {
+    const outcome = await this.client.$transaction(async (tx) => {
+      // Both locks, in a fixed order, so a send that predates
+      // cardProposalKey still serializes against a keyed send of its draft.
+      const lockKeys = [
+        ...(lineage.sourceDraftOutreachId !== null
+          ? [`source_draft:${lineage.sourceDraftOutreachId}`]
+          : []),
+        ...(lineage.cardProposalKey ? [`card:${lineage.cardProposalKey}`] : []),
+      ]
+      for (const lockKey of lockKeys) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      }
+      const sibling = await tx.outreach.findFirst({
+        where: {
+          organizationSlug,
+          campaignId: null,
+          id: { not: outreachId },
+          status: { notIn: UNBOOKED_STATUSES },
+          OR: sameLineage(lineage),
+        },
+        select: { id: true },
+      })
+      if (!sibling) {
+        return {
+          claimed:
+            roundTwo?.status === OutreachStatus.pending_payment
+              ? await this.claimRowWithFollowUp(
+                  tx,
+                  where,
+                  data,
+                  roundTwo,
+                  sessionId,
+                )
+              : await tx.outreach.updateMany({ where, data }),
+          duplicateOf: null,
+        }
+      }
+      const canceled = await tx.outreach.updateMany({
+        where,
+        data: {
+          ...data,
+          status: OutreachStatus.canceled,
+          canceledAt: new Date(),
+          canceledBy: 'source_draft_already_sent',
+        },
+      })
+      // A redelivery of the loser finds it already canceled and refunded.
+      if (canceled.count === 0) return { claimed: canceled, duplicateOf: null }
+      if (roundTwo?.status === OutreachStatus.pending_payment) {
+        await tx.outreach.updateMany({
+          where: { id: roundTwo.id, status: OutreachStatus.pending_payment },
+          data: {
+            status: OutreachStatus.canceled,
+            canceledAt: new Date(),
+            canceledBy: 'source_draft_already_sent',
+          },
+        })
+      }
+      return { claimed: null, duplicateOf: sibling.id }
+    })
+    if (outcome.claimed) return outcome.claimed
+    this.logger.error(
+      { outreachId, duplicateOf: outcome.duplicateOf, sessionId },
+      'Serve text paid after another from its draft went out; canceled unsent',
+    )
+    await this.refundDuplicate(outreachId, sessionId)
+    throw new BadRequestException(
+      'A send built from this card or draft already went out',
+    )
+  }
+
   // A priority text's follow-up is paid for in its first send's checkout,
   // so both are claimed in one write: a paid first send never leaves its
   // follow-up unpaid, and the follow-up then waits on its draw like any
@@ -703,26 +823,36 @@ export class OutreachServeSmsPurchaseHandlerService
     followUp: { id: number; textCount: number | null },
     sessionId: string,
   ): Promise<{ count: number }> {
-    return this.client.$transaction(async (tx) => {
-      const claimed = await tx.outreach.updateMany({
-        where: claimWhere,
-        data: claimData,
-      })
-      if (claimed.count === 0) return claimed
-      await tx.outreach.updateMany({
-        where: { id: followUp.id, status: OutreachStatus.pending_payment },
-        data: {
-          status: OutreachStatus.pending,
-          ...(followUp.textCount === null
-            ? {}
-            : { billableTextCount: followUp.textCount }),
-          ...(sessionId.startsWith('cs_')
-            ? { stripeCheckoutSessionId: sessionId }
-            : {}),
-        },
-      })
-      return claimed
+    return this.client.$transaction((tx) =>
+      this.claimRowWithFollowUp(tx, claimWhere, claimData, followUp, sessionId),
+    )
+  }
+
+  private async claimRowWithFollowUp(
+    tx: Prisma.TransactionClient,
+    claimWhere: Prisma.OutreachWhereInput,
+    claimData: Prisma.OutreachUpdateManyMutationInput,
+    followUp: { id: number; textCount: number | null },
+    sessionId: string,
+  ): Promise<{ count: number }> {
+    const claimed = await tx.outreach.updateMany({
+      where: claimWhere,
+      data: claimData,
     })
+    if (claimed.count === 0) return claimed
+    await tx.outreach.updateMany({
+      where: { id: followUp.id, status: OutreachStatus.pending_payment },
+      data: {
+        status: OutreachStatus.pending,
+        ...(followUp.textCount === null
+          ? {}
+          : { billableTextCount: followUp.textCount }),
+        ...(sessionId.startsWith('cs_')
+          ? { stripeCheckoutSessionId: sessionId }
+          : {}),
+      },
+    })
+    return claimed
   }
 
   // The same refund a cancel-before-send issues, keyed on the row so a
@@ -789,6 +919,8 @@ export class OutreachServeSmsPurchaseHandlerService
         status: true,
         textCount: true,
         reportBackForOutreachId: true,
+        sourceDraftOutreachId: true,
+        cardProposalKey: true,
         roundTwo: { select: { status: true, textCount: true } },
       },
     })
@@ -825,6 +957,27 @@ export class OutreachServeSmsPurchaseHandlerService
       if (paid) {
         throw new BadRequestException(
           `A report back on outreach ${draft.reportBackForOutreachId} already went out`,
+        )
+      }
+    }
+
+    // Two sends of one card or one saved draft can both reach checkout (a
+    // reload, a second tab, a card reopened on its draft); only the first
+    // paid may go out.
+    if (draft.sourceDraftOutreachId || draft.cardProposalKey) {
+      const paidSibling = await this.model.findFirst({
+        where: {
+          organizationSlug,
+          campaignId: null,
+          id: { not: draft.id },
+          status: { notIn: UNBOOKED_STATUSES },
+          OR: sameLineage(draft),
+        },
+        select: { id: true },
+      })
+      if (paidSibling) {
+        throw new BadRequestException(
+          'A send built from this card or draft already went out',
         )
       }
     }

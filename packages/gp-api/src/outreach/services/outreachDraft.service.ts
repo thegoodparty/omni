@@ -17,6 +17,7 @@ import { serializeError } from 'serialize-error'
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
 import {
   Campaign,
+  ElectedOffice,
   Outreach,
   OutreachEmail,
   OutreachRobocall,
@@ -28,7 +29,12 @@ import {
 import { OutreachSocialService } from './outreachSocial.service'
 import { RobocallComplianceResultService } from './robocallComplianceResult.service'
 import { requireBoundPassingCompliance } from '../util/robocallComplianceGate.util'
-import { proposalHolderRefusal } from '../util/createUnderProposalKey.util'
+import {
+  proposalHolderRefusal,
+  UNBOOKED_STATUSES,
+  UNSENT_PROPOSAL_STATUSES,
+} from '../util/createUnderProposalKey.util'
+import { resolveProposalLink } from '@/priorities/util/proposalLink.util'
 
 class DraftAlreadyConverted extends Error {}
 
@@ -264,23 +270,204 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   // or `scheduledLocalDate`, which the purchase prices from and the send
   // reads. Returns the id once committed; reading it back is the caller's.
   async createServeTextDraft(
-    organizationSlug: string,
+    electedOffice: Pick<ElectedOffice, 'id' | 'organizationSlug'>,
     input: CreateOutreachDraftRequest,
     imageUrl: string,
   ): Promise<number> {
+    const { organizationSlug } = electedOffice
     await this.requireOrgFilter(organizationSlug, input.voterFileFilterId)
+    const card = input.draftState?.channel === 'text' ? input.draftState : null
+    // The card's check is the one its send will put out, so it has to be a
+    // check on this office's own priority, exactly as the send requires.
+    if (card) {
+      await resolveProposalLink(
+        this.client,
+        {
+          proposalKey: input.proposalKey,
+          priorityId: card.priorityId,
+          stepId: card.stepId,
+          side: card.side,
+        },
+        electedOffice.id,
+      )
+    }
+    const fields = {
+      imageUrl,
+      ...this.serveTextDraftFields(input),
+      draftState: card ?? Prisma.DbNull,
+    }
+    if (input.proposalKey) {
+      return this.saveProposalServeTextDraft(
+        organizationSlug,
+        input.proposalKey,
+        fields,
+      )
+    }
     const created = await this.model.create({
       data: {
         campaignId: null,
         organizationSlug,
         outreachType: OutreachType.text,
         status: OutreachStatus.draft,
-        imageUrl,
-        ...this.serveTextDraftFields(input),
+        ...fields,
       },
       select: { id: true },
     })
     return created.id
+  }
+
+  // An official's text written from a chat card holds that card's key, the
+  // way a Win card's text does (saveProposalP2pDraft): saving the card's text
+  // again updates its own draft, a card whose earlier text was canceled or
+  // left unpaid hands the key to this draft, and a text already paid for is
+  // a 409. The key stays on the draft until the send built from it is paid.
+  private async saveProposalServeTextDraft(
+    organizationSlug: string,
+    proposalKey: string,
+    fields: Omit<
+      Prisma.OutreachUncheckedCreateInput,
+      'organizationSlug' | 'outreachType' | 'status'
+    > & { imageUrl: string },
+  ): Promise<number> {
+    const attempt = async (): Promise<{
+      id: number
+      replacedImageUrl: string | null
+    }> =>
+      this.client.$transaction(async (tx) => {
+        const holder = await tx.outreach.findUnique({
+          where: { proposalKey },
+          select: {
+            id: true,
+            organizationSlug: true,
+            outreachType: true,
+            status: true,
+            imageUrl: true,
+            campaignId: true,
+          },
+        })
+        if (holder) {
+          const refusal =
+            holder.campaignId !== null
+              ? new ConflictException('Proposal key is already in use')
+              : proposalHolderRefusal(
+                  holder,
+                  organizationSlug,
+                  OutreachType.text,
+                )
+          if (refusal) throw refusal
+          if (holder.status === OutreachStatus.draft) {
+            const { count } = await tx.outreach.updateMany({
+              where: { id: holder.id, status: OutreachStatus.draft },
+              data: fields,
+            })
+            if (count === 0) {
+              throw new ConflictException('This proposal is already being sent')
+            }
+            return { id: holder.id, replacedImageUrl: holder.imageUrl }
+          }
+          await tx.outreach.update({
+            where: { id: holder.id },
+            data: { proposalKey: null },
+          })
+        }
+        const created = await tx.outreach.create({
+          data: {
+            ...fields,
+            campaignId: null,
+            organizationSlug,
+            outreachType: OutreachType.text,
+            status: OutreachStatus.draft,
+            proposalKey,
+          },
+          select: { id: true },
+        })
+        return { id: created.id, replacedImageUrl: null }
+      })
+    let saved: Awaited<ReturnType<typeof attempt>>
+    try {
+      saved = await attempt()
+    } catch (err) {
+      // Two saves raced past the read and the unique index let one through.
+      // The row that won holds the key now, so this one updates it.
+      if (
+        !(err instanceof Prisma.PrismaClientKnownRequestError) ||
+        err.code !== 'P2002'
+      ) {
+        throw err
+      }
+      saved = await attempt()
+    }
+    if (saved.replacedImageUrl && saved.replacedImageUrl !== fields.imageUrl) {
+      await this.deleteReplacedImage(saved.id, saved.replacedImageUrl)
+    }
+    return saved.id
+  }
+
+  // A paid send takes its card's key, so the card reads as sent from then
+  // on. Until now the key sat on whatever row last held it for that card:
+  // its saved draft, or an unpaid send another tab started. A draft holding
+  // it goes, since the paid send replaces it; an unpaid send just gives it
+  // up. Idempotent, so a redelivery can run it again.
+  async takeCardKey(outreachId: number): Promise<void> {
+    const draftHolderId = await this.client.$transaction(async (tx) => {
+      const paid = await tx.outreach.findUniqueOrThrow({
+        where: { id: outreachId },
+        select: {
+          organizationSlug: true,
+          cardProposalKey: true,
+          proposalKey: true,
+          status: true,
+        },
+      })
+      const key = paid.cardProposalKey
+      // A redelivery can reach a send that has since failed or been
+      // canceled; it must not take the card back from the work after it.
+      if (
+        key === null ||
+        paid.proposalKey === key ||
+        UNBOOKED_STATUSES.some((status) => status === paid.status)
+      ) {
+        return null
+      }
+      const holder = await tx.outreach.findUnique({
+        where: { proposalKey: key },
+        select: { id: true, organizationSlug: true, status: true },
+      })
+      if (holder) {
+        if (
+          holder.organizationSlug !== paid.organizationSlug ||
+          !UNSENT_PROPOSAL_STATUSES.some((status) => status === holder.status)
+        ) {
+          return null
+        }
+        // The holder keeps the card, so a tab still on it is tied to it
+        // even if the teardown below never lands.
+        await tx.outreach.update({
+          where: { id: holder.id },
+          data: { proposalKey: null, cardProposalKey: key },
+        })
+      }
+      await tx.outreach.updateMany({
+        where: { id: outreachId, proposalKey: null },
+        data: { proposalKey: key },
+      })
+      return holder?.status === OutreachStatus.draft ? holder.id : null
+    })
+    // A draft holder goes through the full teardown, so its image and any
+    // reserved credit go with it. Best effort: the paid send stands.
+    if (draftHolderId === null) return
+    try {
+      const row = await this.model.findFirst({
+        where: { id: draftHolderId, status: OutreachStatus.draft },
+        include: { robocall: true, email: { select: { imageUrl: true } } },
+      })
+      if (row) await this.deleteDraftRow(row)
+    } catch (error) {
+      this.logger.error(
+        { error: serializeError(error), outreachId: draftHolderId },
+        "a paid card send left the card's draft behind",
+      )
+    }
   }
 
   // A full replace on every save. The image stays unless a new one rides

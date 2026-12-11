@@ -1,0 +1,8 @@
+model CampaignLegacyComplianceCompletion {
+  campaignId   Int      @id @map("campaign_id")
+  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  runId        String   @map("run_id")
+  runCreatedAt DateTime @map("run_created_at")
+
+  @@map("campaign_legacy_compliance_completion")
+}

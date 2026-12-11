@@ -10,11 +10,12 @@ import {
 // link, turning the persisted summaries into stand-out action cards. It
 // does not have web tools.
 export const raceOpponentActionsAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: RaceOpponentActionsInputSchema,
   output: RaceOpponentActionsOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_ACTIONS_PROMPT,
-  // The manifest's scope.data_required_unless. A run that read no warehouse data
+  // The original scope rule. A run that read no warehouse data
   // may not submit cards claiming district numbers unless it declares one of
   // these, which is exactly the skip-Databricks degrade path.
   dataRequiredUnless: {

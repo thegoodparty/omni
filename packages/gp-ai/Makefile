@@ -3,8 +3,8 @@
 # Single source of truth for which suites run. CI (.github/workflows/gp-ai.yml)
 # invokes `make test`, so the two cannot drift. There is no repo-root tests/;
 # bare `pytest` would also sweep script-style dirs that ship no runnable suite.
-TEST_PATHS := broker/tests pmf_engine/tests shared/tests serve/v1_pipeline/tests \
-              autopilot/tests alert_filter/tests
+TEST_PATHS := shared/tests serve/v1_pipeline/tests \
+              autopilot/tests
 
 help:
 	@echo "Available commands:"

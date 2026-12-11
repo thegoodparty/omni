@@ -74,6 +74,11 @@ describe('CaseScoutModelService', () => {
       { role: 'system', content: SCORING_PROMPT, providerOptions: CACHED },
     ])
     expect(lastCall()?.prompt).toBe('# session s')
+    expect(lastCall()?.providerOptions).toEqual({
+      anthropic: { structuredOutputMode: 'outputFormat' },
+    })
+    expect(lastCall()?.tools).toBeUndefined()
+    expect(lastCall()?.maxRetries).toBe(0)
   })
 
   it('drafts from its instructions alone, without the product map', async () => {
@@ -85,6 +90,8 @@ describe('CaseScoutModelService', () => {
     )
     expect(lastCall()?.system).toBe('the drafting instructions')
     expect(lastCall()?.prompt).toBe('# session s')
+    expect(lastCall()?.tools).toBeUndefined()
+    expect(lastCall()?.maxRetries).toBe(0)
   })
 
   it('gives the second read the draft and the real chat', async () => {
@@ -101,6 +108,7 @@ describe('CaseScoutModelService', () => {
       secondReadMessage('the draft', 'the real chat'),
     )
     expect(lastCall()?.tools).toBeUndefined()
+    expect(lastCall()?.maxRetries).toBe(0)
   })
 
   it('turns a failed second read call into a SecondReadCallError', async () => {

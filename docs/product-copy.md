@@ -191,7 +191,6 @@ to", "Here you can", "We're excited to". Start with the point.
 
 The same rules apply to text an agent writes for a candidate: outreach
 drafts, briefings, plan sections, chat replies. When you write or edit an
-agent instruction in `packages/runbooks/experiments/*/instruction.md` or a
-prompt in `packages/gp-api/src/`, put these constraints in the prompt.
-Sentence limits and a banned-words list in the instruction do more than any
-amount of editing after the fact.
+agent prompt in `packages/gp-api/src/` (each native agent's `*.prompt.ts`),
+put these constraints in the prompt. Sentence limits and a banned-words list
+in the prompt do more than any amount of editing after the fact.

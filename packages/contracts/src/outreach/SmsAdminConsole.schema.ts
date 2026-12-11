@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { zCoerceDate } from '../shared/Date.schema'
 import { P2P_SCRIPT_MAX_LENGTH } from './OutreachScript.const'
+import { SMS_STANDARDS_RULE_VALUES } from './SmsStandardsRules.const'
+import { AdminSmsQueueReviewSchema } from './SmsReview.schema'
 import {
   mergeTagToken,
   type MergeTagChannel,
@@ -10,6 +12,8 @@ import {
   findCivicPanelJoinLine,
   findCivicPanelLeaveLine,
 } from './CivicPanelJoin'
+
+export { SMS_STANDARDS_RULE_VALUES }
 
 // The CAS SMS console (gp-admin): approval queue, per-campaign monitor,
 // and the message-standards verdict. gp-admin consumes these through the
@@ -39,16 +43,6 @@ export type SmsApprovalStatus = z.infer<typeof SmsApprovalStatusSchema>
 // 2026-09-02: opt-out text, recipient name, candidate name, and the
 // "Paid for by <committee>" disclaimer. Rule ids are stable identifiers
 // the UI maps to copy.
-export const SMS_STANDARDS_RULE_VALUES = [
-  'opt_out_line',
-  'first_name_token',
-  'candidate_name',
-  'paid_for_by',
-  'length',
-  'link_shortener',
-  'restricted_word',
-  'invalid_url',
-] as const
 export const SmsStandardsRuleSchema = z.enum(SMS_STANDARDS_RULE_VALUES)
 export type SmsStandardsRule = z.infer<typeof SmsStandardsRuleSchema>
 
@@ -594,6 +588,7 @@ export const SmsApprovalQueueItemSchema = z.object({
   jobId: z.string().nullable(),
   jobReplaceReason: z.string().nullable(),
   standards: SmsStandardsVerdictSchema.nullable(),
+  review: AdminSmsQueueReviewSchema,
   // Live Peerly job readiness; null when the live read failed (the queue
   // must not 502 because one identity's vendor read did).
   job: z

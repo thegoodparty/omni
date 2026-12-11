@@ -1,6 +1,6 @@
 {
  "meta": {
-  "backend_not_examined": 94,
+  "backend_not_examined": 95,
   "signals": "ok",
   "thresholds": {
    "agreement": 0.8,
@@ -9,24 +9,24 @@
    "min_coverage": 0.5,
    "min_users": 5
   },
-  "traced": 371,
+  "traced": 384,
   "unmapped_prefixes": {
    "Campaign Manager": 1,
    "Constituent Data": 2,
-   "Issue Capture": 2,
+   "Issue Capture": 5,
    "Win": 1
   },
   "verdicts": {
-   "consistent": 192,
-   "dashboard_wide": 60,
-   "flow": 59,
-   "moved": 16,
-   "moved_then_quiet": 7,
-   "stale_area_name": 25,
+   "consistent": 210,
+   "dashboard_wide": 58,
+   "flow": 61,
+   "moved": 7,
+   "moved_then_quiet": 5,
+   "stale_area_name": 28,
    "unclear": 34,
-   "unmapped": 9
+   "unmapped": 12
   },
-  "web_events": 402
+  "web_events": 415
  },
  "rows": {
   "Campaign Story - Rewrite Accepted": {
@@ -185,7 +185,7 @@
    "disposition": "accepted",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/campaign-story",
     "/onboarding/office-selection"
@@ -280,7 +280,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -292,13 +292,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.993,
-    "attributed": 140,
-    "coverage": 0.959,
-    "fires": 146,
+    "agreement": 0.992,
+    "attributed": 126,
+    "coverage": 0.962,
+    "fires": 131,
     "impersonated": 1,
-    "on_reached": 139,
-    "users": 62
+    "on_reached": 125,
+    "users": 51
    },
    "source": "detector",
    "surface_options": [
@@ -315,8 +315,8 @@
    "areas": [
     "Voter Data"
    ],
-   "claimed": "civic-panel",
-   "claimed_kind": "tag",
+   "claimed": "Contacts",
+   "claimed_kind": "prefix",
    "confidence": "proposed",
    "dead_routes": [],
    "dismissed_areas": [
@@ -326,7 +326,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-11-19",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/citizens-panel"
    ],
@@ -338,13 +338,13 @@
    "reason": "Civic Panel is a Serve feature; Voter Data is a Win noun on a shared route (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.468,
-    "attributed": 79,
-    "coverage": 0.859,
-    "fires": 92,
-    "impersonated": 25,
-    "on_reached": 37,
-    "users": 17
+    "agreement": 0.49,
+    "attributed": 102,
+    "coverage": 0.879,
+    "fires": 116,
+    "impersonated": 35,
+    "on_reached": 50,
+    "users": 20
    },
    "source": "detector",
    "surface_options": [
@@ -372,7 +372,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -384,13 +384,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.93,
-    "attributed": 4169,
-    "coverage": 0.924,
-    "fires": 4512,
-    "impersonated": 298,
-    "on_reached": 3876,
-    "users": 655
+    "agreement": 0.929,
+    "attributed": 3460,
+    "coverage": 0.922,
+    "fires": 3751,
+    "impersonated": 293,
+    "on_reached": 3215,
+    "users": 593
    },
    "source": "detector",
    "surface_options": [
@@ -418,7 +418,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -431,12 +431,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 505,
-    "coverage": 0.979,
-    "fires": 516,
+    "attributed": 407,
+    "coverage": 0.978,
+    "fires": 416,
     "impersonated": 30,
-    "on_reached": 505,
-    "users": 141
+    "on_reached": 407,
+    "users": 121
    },
    "source": "detector",
    "surface_options": [
@@ -497,7 +497,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-11-19",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/constituent-outreach",
     "/dashboard/contacts/[[...attr]]",
@@ -514,12 +514,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 4,
-    "coverage": 0.8,
-    "fires": 5,
-    "impersonated": 1,
-    "on_reached": 4,
-    "users": 5
+    "attributed": 11,
+    "coverage": 0.917,
+    "fires": 12,
+    "impersonated": 2,
+    "on_reached": 11,
+    "users": 9
    },
    "source": "detector",
    "verdict": "stale_area_name"
@@ -576,7 +576,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-11-19",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/constituent-outreach",
     "/dashboard/contacts/[[...attr]]",
@@ -593,12 +593,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 3,
+    "attributed": 6,
     "coverage": 1.0,
-    "fires": 3,
+    "fires": 6,
     "impersonated": 1,
-    "on_reached": 3,
-    "users": 3
+    "on_reached": 6,
+    "users": 6
    },
    "source": "detector",
    "verdict": "stale_area_name"
@@ -655,7 +655,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-11-19",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/constituent-outreach",
     "/dashboard/contacts/[[...attr]]",
@@ -672,12 +672,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 3,
+    "attributed": 9,
     "coverage": 1.0,
-    "fires": 3,
+    "fires": 9,
     "impersonated": 1,
-    "on_reached": 3,
-    "users": 3
+    "on_reached": 9,
+    "users": 6
    },
    "source": "detector",
    "verdict": "stale_area_name"
@@ -701,7 +701,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -714,11 +714,11 @@
    "removal_commit": null,
    "signal": {
     "agreement": 0.988,
-    "attributed": 343,
-    "coverage": 0.958,
-    "fires": 358,
+    "attributed": 427,
+    "coverage": 0.962,
+    "fires": 444,
     "impersonated": 31,
-    "on_reached": 339,
+    "on_reached": 422,
     "users": 98
    },
    "source": "detector",
@@ -747,7 +747,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -759,12 +759,12 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.987,
-    "attributed": 396,
-    "coverage": 0.952,
-    "fires": 416,
+    "agreement": 0.988,
+    "attributed": 482,
+    "coverage": 0.954,
+    "fires": 505,
     "impersonated": 35,
-    "on_reached": 391,
+    "on_reached": 476,
     "users": 105
    },
    "source": "detector",
@@ -793,7 +793,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -805,13 +805,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.986,
-    "attributed": 444,
-    "coverage": 0.951,
-    "fires": 467,
-    "impersonated": 35,
-    "on_reached": 438,
-    "users": 124
+    "agreement": 0.987,
+    "attributed": 470,
+    "coverage": 0.955,
+    "fires": 492,
+    "impersonated": 34,
+    "on_reached": 464,
+    "users": 105
    },
    "source": "detector",
    "surface_options": [
@@ -839,7 +839,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -851,13 +851,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.986,
-    "attributed": 776,
-    "coverage": 0.937,
-    "fires": 828,
-    "impersonated": 88,
-    "on_reached": 765,
-    "users": 168
+    "agreement": 0.987,
+    "attributed": 768,
+    "coverage": 0.945,
+    "fires": 813,
+    "impersonated": 83,
+    "on_reached": 758,
+    "users": 146
    },
    "source": "detector",
    "surface_options": [
@@ -885,7 +885,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -897,13 +897,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.985,
-    "attributed": 715,
-    "coverage": 0.941,
-    "fires": 760,
-    "impersonated": 80,
-    "on_reached": 704,
-    "users": 160
+    "agreement": 0.986,
+    "attributed": 712,
+    "coverage": 0.949,
+    "fires": 750,
+    "impersonated": 74,
+    "on_reached": 702,
+    "users": 136
    },
    "source": "detector",
    "surface_options": [
@@ -931,7 +931,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -943,13 +943,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.986,
-    "attributed": 1080,
-    "coverage": 0.951,
-    "fires": 1136,
-    "impersonated": 98,
-    "on_reached": 1065,
-    "users": 174
+    "agreement": 0.989,
+    "attributed": 991,
+    "coverage": 0.955,
+    "fires": 1038,
+    "impersonated": 93,
+    "on_reached": 980,
+    "users": 145
    },
    "source": "detector",
    "surface_options": [
@@ -977,7 +977,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -989,13 +989,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.986,
-    "attributed": 369,
-    "coverage": 0.953,
-    "fires": 387,
-    "impersonated": 30,
-    "on_reached": 364,
-    "users": 112
+    "agreement": 0.985,
+    "attributed": 396,
+    "coverage": 0.961,
+    "fires": 412,
+    "impersonated": 29,
+    "on_reached": 390,
+    "users": 92
    },
    "source": "detector",
    "surface_options": [
@@ -1023,7 +1023,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1036,12 +1036,56 @@
    "removal_commit": null,
    "signal": {
     "agreement": 0.988,
-    "attributed": 405,
-    "coverage": 0.957,
-    "fires": 423,
-    "impersonated": 32,
-    "on_reached": 400,
-    "users": 117
+    "attributed": 427,
+    "coverage": 0.962,
+    "fires": 444,
+    "impersonated": 31,
+    "on_reached": 422,
+    "users": 98
+   },
+   "source": "detector",
+   "surface_options": [
+    "constituents",
+    "voter-data"
+   ],
+   "verdict": "stale_area_name"
+  },
+  "Contacts - Outreach Channel Selected": {
+   "applied_date": "",
+   "area_keys": [
+    "/dashboard/contacts"
+   ],
+   "areas": [
+    "Voter Data"
+   ],
+   "claimed": "Contacts",
+   "claimed_kind": "prefix",
+   "confidence": "proposed",
+   "dead_routes": [],
+   "dismissed_areas": [],
+   "display_name": "Contacts - Outreach Channel Selected",
+   "disposition": "new",
+   "first_seen": "2026-12-07",
+   "gap_files": [],
+   "last_seen": "2026-12-10",
+   "live_routes": [
+    "/dashboard/contacts/[[...attr]]"
+   ],
+   "okr": false,
+   "proposed_display_name": "Voter Data - Outreach Channel Selected",
+   "proposed_fires_on": "Voter Data (/dashboard/contacts/[[...attr]])",
+   "proposed_surface": "voter-data",
+   "proposed_url": "/dashboard/contacts/[[...attr]]",
+   "reason": "",
+   "removal_commit": null,
+   "signal": {
+    "agreement": 0.979,
+    "attributed": 47,
+    "coverage": 1.0,
+    "fires": 47,
+    "impersonated": 0,
+    "on_reached": 46,
+    "users": 28
    },
    "source": "detector",
    "surface_options": [
@@ -1069,7 +1113,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1081,13 +1125,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.971,
-    "attributed": 68,
+    "agreement": 0.957,
+    "attributed": 23,
     "coverage": 1.0,
-    "fires": 68,
-    "impersonated": 3,
-    "on_reached": 66,
-    "users": 12
+    "fires": 23,
+    "impersonated": 2,
+    "on_reached": 22,
+    "users": 9
    },
    "source": "detector",
    "surface_options": [
@@ -1115,7 +1159,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1128,12 +1172,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 93,
+    "attributed": 73,
     "coverage": 1.0,
-    "fires": 93,
+    "fires": 73,
     "impersonated": 4,
-    "on_reached": 93,
-    "users": 27
+    "on_reached": 73,
+    "users": 25
    },
    "source": "detector",
    "surface_options": [
@@ -1161,7 +1205,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1174,12 +1218,12 @@
    "removal_commit": null,
    "signal": {
     "agreement": 1.0,
-    "attributed": 231,
-    "coverage": 0.996,
-    "fires": 232,
+    "attributed": 158,
+    "coverage": 0.994,
+    "fires": 159,
     "impersonated": 2,
-    "on_reached": 231,
-    "users": 30
+    "on_reached": 158,
+    "users": 27
    },
    "source": "detector",
    "surface_options": [
@@ -1207,7 +1251,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1219,13 +1263,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.988,
-    "attributed": 1381,
-    "coverage": 0.982,
-    "fires": 1407,
-    "impersonated": 92,
-    "on_reached": 1364,
-    "users": 183
+    "agreement": 0.989,
+    "attributed": 1253,
+    "coverage": 0.987,
+    "fires": 1270,
+    "impersonated": 84,
+    "on_reached": 1239,
+    "users": 156
    },
    "source": "detector",
    "surface_options": [
@@ -1253,7 +1297,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/contacts/[[...attr]]"
    ],
@@ -1265,13 +1309,13 @@
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.914,
-    "attributed": 105,
-    "coverage": 0.955,
-    "fires": 110,
-    "impersonated": 15,
-    "on_reached": 96,
-    "users": 38
+    "agreement": 0.938,
+    "attributed": 65,
+    "coverage": 0.985,
+    "fires": 66,
+    "impersonated": 11,
+    "on_reached": 61,
+    "users": 27
    },
    "source": "detector",
    "surface_options": [
@@ -1587,7 +1631,7 @@
    "disposition": "open",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard",
     "/dashboard/campaign-plan"
@@ -1600,13 +1644,13 @@
    "reason": "",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.993,
-    "attributed": 3744,
+    "agreement": 0.992,
+    "attributed": 3552,
     "coverage": 0.959,
-    "fires": 3903,
+    "fires": 3702,
     "impersonated": 2,
-    "on_reached": 3716,
-    "users": 423
+    "on_reached": 3525,
+    "users": 420
    },
    "source": "detector",
    "verdict": "stale_area_name"
@@ -1628,7 +1672,7 @@
    "disposition": "applied",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard"
    ],
@@ -1640,13 +1684,162 @@
    "reason": "relabeled to Home - Path to Victory: Exit Understand Path to Victory, surface:home, prod+dev (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.929,
-    "attributed": 28,
-    "coverage": 0.903,
-    "fires": 31,
-    "impersonated": 4,
-    "on_reached": 26,
-    "users": 27
+    "agreement": 1.0,
+    "attributed": 3,
+    "coverage": 1.0,
+    "fires": 3,
+    "impersonated": 0,
+    "on_reached": 3,
+    "users": 3
+   },
+   "source": "detector",
+   "verdict": "stale_area_name"
+  },
+  "Issue Capture - Notes Downloaded": {
+   "applied_date": "",
+   "area_keys": [
+    "/dashboard/constituent-outreach",
+    "/dashboard/issue-capture/[outreachId]",
+    "/dashboard/outreach"
+   ],
+   "area_options": [
+    {
+     "area": "Outreach",
+     "display_name": "Outreach - Notes Downloaded",
+     "fires_on": "Outreach (/dashboard/constituent-outreach)",
+     "surface": "outreach",
+     "url": "/dashboard/constituent-outreach"
+    },
+    {
+     "area": "What we heard",
+     "display_name": "What we heard - Notes Downloaded",
+     "fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
+     "surface": "what-we-heard",
+     "url": "/dashboard/issue-capture/[outreachId]"
+    },
+    {
+     "area": "Voter Outreach",
+     "display_name": "Voter Outreach - Notes Downloaded",
+     "fires_on": "Voter Outreach (/dashboard/outreach)",
+     "surface": "voter-outreach",
+     "url": "/dashboard/outreach"
+    }
+   ],
+   "areas": [
+    "Outreach",
+    "What we heard",
+    "Voter Outreach"
+   ],
+   "claimed": "Issue Capture",
+   "claimed_kind": "prefix",
+   "confidence": "proposed",
+   "dead_routes": [],
+   "dismissed_areas": [],
+   "display_name": "Issue Capture - Notes Downloaded",
+   "disposition": "new",
+   "first_seen": "2026-12-07",
+   "gap_files": [],
+   "last_seen": "2026-12-10",
+   "live_routes": [
+    "/dashboard/constituent-outreach",
+    "/dashboard/issue-capture/[outreachId]",
+    "/dashboard/outreach"
+   ],
+   "okr": false,
+   "proposed_display_name": "",
+   "proposed_fires_on": "",
+   "proposed_surface": "",
+   "proposed_url": "",
+   "reason": "",
+   "removal_commit": null,
+   "signal": {
+    "agreement": 0.333,
+    "attributed": 3,
+    "coverage": 1.0,
+    "fires": 3,
+    "impersonated": 0,
+    "on_reached": 1,
+    "users": 3
+   },
+   "source": "detector",
+   "verdict": "stale_area_name"
+  },
+  "Issue Capture - Report Viewed": {
+   "applied_date": "",
+   "area_keys": [
+    "/dashboard/issue-capture/[outreachId]"
+   ],
+   "areas": [
+    "What we heard"
+   ],
+   "claimed": "Issue Capture",
+   "claimed_kind": "prefix",
+   "confidence": "proposed",
+   "dead_routes": [],
+   "dismissed_areas": [],
+   "display_name": "Issue Capture - Report Viewed",
+   "disposition": "new",
+   "first_seen": "2026-12-07",
+   "gap_files": [],
+   "last_seen": "2026-12-10",
+   "live_routes": [
+    "/dashboard/issue-capture/[outreachId]"
+   ],
+   "okr": false,
+   "proposed_display_name": "What we heard - Report Viewed",
+   "proposed_fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
+   "proposed_surface": "what-we-heard",
+   "proposed_url": "/dashboard/issue-capture/[outreachId]",
+   "reason": "",
+   "removal_commit": null,
+   "signal": {
+    "agreement": 0.0,
+    "attributed": 10,
+    "coverage": 1.0,
+    "fires": 10,
+    "impersonated": 2,
+    "on_reached": 0,
+    "users": 5
+   },
+   "source": "detector",
+   "verdict": "stale_area_name"
+  },
+  "Issue Capture - Synthesis Requested": {
+   "applied_date": "",
+   "area_keys": [
+    "/dashboard/issue-capture/[outreachId]"
+   ],
+   "areas": [
+    "What we heard"
+   ],
+   "claimed": "Issue Capture",
+   "claimed_kind": "prefix",
+   "confidence": "proposed",
+   "dead_routes": [],
+   "dismissed_areas": [],
+   "display_name": "Issue Capture - Synthesis Requested",
+   "disposition": "new",
+   "first_seen": "2026-12-07",
+   "gap_files": [],
+   "last_seen": "2026-12-10",
+   "live_routes": [
+    "/dashboard/issue-capture/[outreachId]"
+   ],
+   "okr": false,
+   "proposed_display_name": "What we heard - Synthesis Requested",
+   "proposed_fires_on": "What we heard (/dashboard/issue-capture/[outreachId])",
+   "proposed_surface": "what-we-heard",
+   "proposed_url": "/dashboard/issue-capture/[outreachId]",
+   "reason": "",
+   "removal_commit": null,
+   "signal": {
+    "agreement": 0.0,
+    "attributed": 1,
+    "coverage": 1.0,
+    "fires": 1,
+    "impersonated": 1,
+    "on_reached": 0,
+    "users": 1
    },
    "source": "detector",
    "verdict": "stale_area_name"
@@ -1668,7 +1861,7 @@
    "disposition": "accepted",
    "first_seen": "2026-11-19",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/issue-capture/[outreachId]/theme/[themeId]"
    ],
@@ -1806,7 +1999,7 @@
    "disposition": "open",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/serve/welcome",
     "/win/welcome"
@@ -1819,13 +2012,13 @@
    "reason": "",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.556,
-    "attributed": 9,
-    "coverage": 0.75,
-    "fires": 12,
+    "agreement": 0.571,
+    "attributed": 7,
+    "coverage": 0.778,
+    "fires": 9,
     "impersonated": 0,
-    "on_reached": 5,
-    "users": 9
+    "on_reached": 4,
+    "users": 8
    },
    "source": "detector",
    "verdict": "moved"
@@ -1992,7 +2185,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2046,7 +2239,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2059,13 +2252,13 @@
    "reason": "Outreach is the nav label; Door knocking and Walk a route are pages inside it (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.349,
-    "attributed": 2100,
-    "coverage": 0.896,
-    "fires": 2344,
+    "agreement": 0.536,
+    "attributed": 3168,
+    "coverage": 0.796,
+    "fires": 3978,
     "impersonated": 0,
-    "on_reached": 733,
-    "users": 32
+    "on_reached": 1697,
+    "users": 29
    },
    "source": "detector",
    "verdict": "moved"
@@ -2089,7 +2282,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking"
    ],
@@ -2101,13 +2294,13 @@
    "reason": "Outreach is the nav label; Door knocking and Walk a route are pages inside it (triage 2026-12-03)",
    "removal_commit": "242a0f042 2026-10-19",
    "signal": {
-    "agreement": 0.965,
-    "attributed": 573,
-    "coverage": 0.702,
-    "fires": 816,
-    "impersonated": 4,
-    "on_reached": 553,
-    "users": 90
+    "agreement": 0.979,
+    "attributed": 426,
+    "coverage": 0.832,
+    "fires": 512,
+    "impersonated": 3,
+    "on_reached": 417,
+    "users": 70
    },
    "source": "detector",
    "verdict": "moved"
@@ -2131,7 +2324,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking"
    ],
@@ -2184,7 +2377,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2238,7 +2431,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2300,7 +2493,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2354,7 +2547,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2367,13 +2560,13 @@
    "reason": "Outreach is the nav label; Door knocking and Walk a route are pages inside it (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.798,
-    "attributed": 322,
-    "coverage": 0.936,
-    "fires": 344,
-    "impersonated": 1,
-    "on_reached": 257,
-    "users": 60
+    "agreement": 0.769,
+    "attributed": 238,
+    "coverage": 0.933,
+    "fires": 255,
+    "impersonated": 0,
+    "on_reached": 183,
+    "users": 51
    },
    "source": "detector",
    "verdict": "moved"
@@ -2416,7 +2609,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2429,13 +2622,13 @@
    "reason": "Outreach is the nav label; Door knocking and Walk a route are pages inside it (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.542,
-    "attributed": 24,
-    "coverage": 0.774,
-    "fires": 31,
+    "agreement": 0.48,
+    "attributed": 25,
+    "coverage": 0.735,
+    "fires": 34,
     "impersonated": 0,
-    "on_reached": 13,
-    "users": 19
+    "on_reached": 12,
+    "users": 17
    },
    "source": "detector",
    "verdict": "moved"
@@ -2478,7 +2671,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/door-knocking",
     "/volunteer/door-knocking/[turfId]"
@@ -2491,13 +2684,13 @@
    "reason": "Outreach is the nav label; Door knocking and Walk a route are pages inside it (triage 2026-12-03)",
    "removal_commit": null,
    "signal": {
-    "agreement": 0.542,
-    "attributed": 982,
-    "coverage": 0.952,
-    "fires": 1031,
-    "impersonated": 9,
-    "on_reached": 532,
-    "users": 105
+    "agreement": 0.522,
+    "attributed": 837,
+    "coverage": 0.97,
+    "fires": 863,
+    "impersonated": 8,
+    "on_reached": 437,
+    "users": 91
    },
    "source": "detector",
    "verdict": "moved"
@@ -3208,8 +3401,8 @@
    "areas": [
     "Profile"
    ],
-   "claimed": "campaign-details",
-   "claimed_kind": "tag",
+   "claimed": "Settings",
+   "claimed_kind": "prefix",
    "confidence": "proposed",
    "dead_routes": [],
    "dismissed_areas": [
@@ -3219,7 +3412,7 @@
    "disposition": "dismissed",
    "first_seen": "2026-10-02",
    "gap_files": [],
-   "last_seen": "2026-12-03",
+   "last_seen": "2026-12-10",
    "live_routes": [
     "/dashboard/profile"
    ],
@@ -3229,22 +3422,22 @@
    "proposed_surface": "profile",
    "proposed_url": "/dashboard/profile",
    "reason": "Shared Win/Serve route; Win calls it Voter Data/Profile, Serve calls it Constituents/My Profile, so no single area name fits",
-   "removal_commit": null,
+   "removal_commit": "9a406cc38 2026-07-08",
    "signal": {
-    "agreement": 0.906,
-    "attributed": 32,
-    "coverage": 0.914,
-    "fires": 35,
+    "agreement": 0.9,
+    "attributed": 30,
+    "coverage": 0.909,
+    "fires": 33,
     "impersonated": 1,
-    "on_reached": 29,
-    "users": 31
+    "on_reached": 27,
+    "users": 30
    },
    "source": "detector",
    "surface_options": [
     "my-profile",
     "profile"
    ],
-   "verdict": "stale_area_name"
+   "verdict": "moved"
   },
   "Win - Opponent Activity Viewed": {
    "applied_date": "2026-10-21",
@@ -3345,5 +3538,5 @@
    "verdict": "relabel"
   }
  },
- "run_date": "2026-12-03"
+ "run_date": "2026-12-10"
 }

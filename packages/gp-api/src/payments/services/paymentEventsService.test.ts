@@ -129,7 +129,7 @@ describe('PaymentEventsService', () => {
     })
     campaignsService.findBySubscriptionId.mockResolvedValue(mockCampaign)
     campaignsService.patchCampaignDetails.mockResolvedValue(undefined)
-    campaignsService.persistCampaignProCancellation.mockResolvedValue(undefined)
+    campaignsService.persistCampaignProCancellation.mockResolvedValue(true)
     emailService.sendCancellationRequestConfirmationEmail.mockResolvedValue(
       undefined,
     )
@@ -601,6 +601,31 @@ describe('PaymentEventsService', () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ subscriptionId: 'sub_test_unmatched' }),
         expect.stringContaining('no longer exists'),
+      )
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
+    it('acknowledges a cancellation whose campaign row was deleted before the write landed instead of returning a 500', async () => {
+      // The account deletion commits while the callback is between its reads
+      // and its write: both reads saw the row, the write blocks on the
+      // deletion's row lock and then finds nothing (ENG-11832, prod
+      // 2026-12-02T22:24:31Z). Same fact as a missing user, one statement
+      // later, so it takes the same acknowledgement.
+      campaignsService.persistCampaignProCancellation.mockResolvedValue(false)
+
+      await expect(
+        service.customerSubscriptionDeletedHandler(deletedEvent()),
+      ).resolves.toBeUndefined()
+
+      expect(campaignsService.patchCampaignDetails).not.toHaveBeenCalled()
+      expect(analytics.track).not.toHaveBeenCalled()
+      expect(slackService.message).not.toHaveBeenCalled()
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subscriptionId: 'sub_test_unmatched',
+          campaignId: mockCampaign.id,
+        }),
+        expect.stringContaining('account deletion'),
       )
       expect(logger.error).not.toHaveBeenCalled()
     })

@@ -12,6 +12,7 @@ import {
   Heading,
   Text,
 } from '@radix-ui/themes'
+import { SMS_REVIEW_RULE_COPY } from '@goodparty_org/contracts'
 import { PERMISSIONS } from '@/lib/permissions'
 import {
   formatDate,
@@ -20,7 +21,13 @@ import {
   formatLocalTimeString,
 } from '@/lib/utils/date'
 import { getSmsDetail } from '../actions'
-import { STANDARDS_RULE_LABELS, STATUS_COLORS, STATUS_LABELS } from '../types'
+import {
+  REVIEW_VERDICT_COLORS,
+  REVIEW_VERDICT_LABELS,
+  STANDARDS_RULE_LABELS,
+  STATUS_COLORS,
+  STATUS_LABELS,
+} from '../types'
 import { ApproveDenyActions } from '../components/ApproveDenyActions'
 import { CancelAction } from '../components/CancelAction'
 import { EditDateAction } from '../components/EditDateAction'
@@ -155,6 +162,55 @@ export default async function Page({ params }: PageProps) {
               </Flex>
             )}
           </Card>
+
+          {item.review && (
+            <Card mt="4">
+              <Flex align="center" gap="2" mb="2">
+                <Heading size="3">Automated review</Heading>
+                <Badge color={REVIEW_VERDICT_COLORS[item.review.verdict]}>
+                  {REVIEW_VERDICT_LABELS[item.review.verdict]}
+                </Badge>
+                {item.review.shadow && (
+                  <Badge color="gray" variant="soft">
+                    shadow
+                  </Badge>
+                )}
+              </Flex>
+              {item.review.findings.filter(
+                (finding) => finding.verdict !== 'pass' || finding.note
+              ).length === 0 ? (
+                <Text size="2" color="gray">
+                  No findings.
+                </Text>
+              ) : (
+                <Flex direction="column" gap="2">
+                  {item.review.findings
+                    .filter(
+                      (finding) => finding.verdict !== 'pass' || finding.note
+                    )
+                    .map((finding) => (
+                      <Flex key={finding.rule} direction="column">
+                        <Text
+                          size="2"
+                          color={REVIEW_VERDICT_COLORS[finding.verdict]}
+                        >
+                          • {SMS_REVIEW_RULE_COPY[finding.rule].staff}
+                        </Text>
+                        {finding.note && (
+                          <Text size="1" color="gray" ml="3">
+                            {finding.note}
+                          </Text>
+                        )}
+                      </Flex>
+                    ))}
+                </Flex>
+              )}
+              <Text size="1" color="gray" mt="2" as="p">
+                Reviewed {formatDateTime(item.review.createdAt)}. Advisory;
+                approval is still yours to make.
+              </Text>
+            </Card>
+          )}
         </Box>
 
         <Box width={{ initial: '100%', md: '320px' }} flexShrink="0">

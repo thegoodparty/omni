@@ -99,10 +99,19 @@ const TrendingCard = ({ feed }: { feed: CommunityIssueListResponse }) => {
   )
 }
 
-const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
+const TopSection = ({
+  feed,
+  dismissible,
+}: {
+  feed: CommunityIssueListResponse
+  dismissible: boolean
+}) => {
+  // Dismissed issues are already gone, so renumber to keep the ranks
+  // unbroken.
   const issues = [...feed.issues]
     .filter((i) => i.rank !== null)
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
+    .map((issue, index) => ({ ...issue, rank: index + 1 }))
 
   return (
     <section className="flex flex-col gap-3">
@@ -118,7 +127,11 @@ const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
         <div className="overflow-hidden rounded-lg border border-border bg-card">
           <div className="divide-y divide-border">
             {issues.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} />
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                dismissible={dismissible}
+              />
             ))}
             <Link
               href="/dashboard/community-issues/all"
@@ -134,18 +147,30 @@ const TopSection = ({ feed }: { feed: CommunityIssueListResponse }) => {
   )
 }
 
+const withoutDismissed = (
+  feed: CommunityIssueListResponse,
+): CommunityIssueListResponse => ({
+  ...feed,
+  issues: feed.issues.filter((issue) => !issue.dismissed),
+})
+
 const IssueFeedList = ({
-  topCommunity,
-  trending,
+  topCommunity: topFeed,
+  trending: trendingFeed,
   devPreview,
 }: Props): React.JSX.Element => {
+  const topCommunity = withoutDismissed(topFeed)
+  const trending = withoutDismissed(trendingFeed)
+
   useEffect(() => {
     if (devPreview) return
     trackEvent(EVENTS.CommunityIssues.ListViewed, {
       topCount: topCommunity.issues.length,
       trendingCount: trending.issues.length,
     })
-  }, [topCommunity.issues.length, trending.issues.length])
+    // Keyed on the unfiltered feeds: a dismissal refreshes the page with one
+    // fewer visible issue, and that is not another view.
+  }, [topFeed.issues.length, trendingFeed.issues.length])
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -167,7 +192,7 @@ const IssueFeedList = ({
           />
           <TrendingCard feed={trending} />
         </section>
-        <TopSection feed={topCommunity} />
+        <TopSection feed={topCommunity} dismissible={!devPreview} />
       </div>
       <CommunityIssuesChatDock />
     </div>

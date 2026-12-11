@@ -682,11 +682,28 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     ).catch(translate('Failed to set the email in Clerk'))
   }
 
+  // The id currently tracked for the user's open Pro checkout, re-read from
+  // the row rather than from a user object fetched earlier in the request: a
+  // caller that lost the compare-and-swap has to tell a rival checkout from
+  // its own cleanup, and only the stored value says which.
+  async getCheckoutSessionId(userId: number): Promise<string | null> {
+    const user = await this.model.findUnique({
+      where: { id: userId },
+      select: { metaData: true },
+    })
+    return user?.metaData?.checkoutSessionId ?? null
+  }
+
   // Atomic compare-and-swap on the single tracked checkout session id: the
   // write only lands when the stored id still matches what the caller read,
   // so concurrent checkout creations and expiry webhooks can't clobber each
   // other's session tracking. Raw SQL because a conditional single-key JSON
   // update can't be expressed as a Prisma merge.
+  //
+  // It bumps updated_at because that is the version patchUserMetaData and
+  // updateUser lock on. Without the bump, a whole-object metadata write that
+  // read the row before this swap still commits after it and puts the old id
+  // back.
   async compareAndSwapCheckoutSessionId(
     userId: number,
     expectedSessionId: string | null,
@@ -694,11 +711,13 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   ): Promise<boolean> {
     const updatedCount = await this.client.$executeRaw`
       UPDATE "user"
-      SET meta_data = jsonb_set(
-        COALESCE(meta_data, '{}'::jsonb),
-        '{checkoutSessionId}',
-        COALESCE(to_jsonb(${nextSessionId}::text), 'null'::jsonb)
-      )
+      SET
+        meta_data = jsonb_set(
+          COALESCE(meta_data, '{}'::jsonb),
+          '{checkoutSessionId}',
+          COALESCE(to_jsonb(${nextSessionId}::text), 'null'::jsonb)
+        ),
+        updated_at = NOW()
       WHERE id = ${userId}
         AND meta_data->>'checkoutSessionId'
           IS NOT DISTINCT FROM ${expectedSessionId}::text

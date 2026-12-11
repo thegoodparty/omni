@@ -40,9 +40,9 @@ Most product code now lives in a single npm-workspaces monorepo: **omni** (`theg
 
 | Project              | Location                         | Stack                      | Purpose                                                                                                                            |
 | -------------------- | -------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| **gp-ai-projects**   | `$PROJECT_ROOT/gp-ai-projects`   | Python/FastAPI, Gemini     | AI/ML pipeline: campaign-plan generation, civic message analysis, HubSpot-DDHQ matching, engineer agent. ALBs: `ai-prod`, `ai-dev` |
+| **gp-ai-projects**   | `$PROJECT_ROOT/gp-ai-projects`   | Python/FastAPI, Gemini     | AI/ML pipeline: campaign-plan generation, civic message analysis, engineer agent. ALBs: `ai-prod`, `ai-dev` |
 | **gp-data-platform** | `$PROJECT_ROOT/gp-data-platform` | Airbyte + dbt + Databricks | Full data pipeline: ingest 9+ sources, transform with 460+ dbt models, write back to all PG databases                              |
-| **runbooks**         | `$PROJECT_ROOT/runbooks`         | Markdown + scripts         | Agent runbooks (this repo). PMF Engine experiment runs execute these via gp-api's `agentExperiments` dispatch                      |
+| **runbooks**         | `$PROJECT_ROOT/runbooks`         | Markdown + scripts         | Agent runbooks (this repo). gp-api's agents are authored from these and registered in `src/agents/agents.registry.ts`                      |
 | **gp-marketing**     | `thegoodparty/gp-marketing`      | Next.js                    | Public marketing site (moved out of gp-webapp)                                                                                     |
 | **ops**              | `thegoodparty/ops`               | —                          | Operational scripts + Delegate agent/review framework                                                                              |
 
@@ -75,10 +75,7 @@ gp-api (53 controllers, 20+ Prisma models)
   │
   ├── SQS inbox (single FIFO queue; other systems send, each message becomes a pg-boss job)
   │     POLL_ANALYSIS_COMPLETE   → Process poll results from gp-ai-projects
-  │     AGENT_EXPERIMENT_RESULT, FEEDBACK_SYNTHESIS_COMPLETE, PANEL_REPLIES_UPLOADED
-  │
-  ├── SQS agent dispatch (agent-dispatch-{env}.fifo)
-  │     experiment_run           → PMF Engine: dispatch a runbook to the agent worker
+  │     FEEDBACK_SYNTHESIS_COMPLETE, PANEL_REPLIES_UPLOADED
   │
   ├── pg-boss jobs and schedules (src/jobs/, queues in the gp-api database)
   │     pollCreation             → Sample contacts + send CSV to Tevyn via Slack
@@ -95,7 +92,6 @@ gp-api (53 controllers, 20+ Prisma models)
 gp-ai-projects (external — uv workspace monorepo)
   ├── Campaign Plan API          (FastAPI, Gemini, Tavily web search)
   ├── Serve-Analyze Pipeline     (consolidate → cluster → SQS publish)
-  ├── DDHQ Matcher               (HubSpot-DDHQ race matching)
   └── SQS → gp-api              (PollAnalysisCompleteEvent)
 
 gp-data-platform (external — dbt + Databricks)
@@ -137,7 +133,6 @@ Guard detail and decorators: `gp-api/src/authentication/CLAUDE.md`.
 | Domain                  | Routes                                                                                                                                     | Purpose                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Campaigns               | `/campaigns`, `/public-campaigns`, `/campaigns/:id/positions`, `/campaigns/tasks`, `/campaigns/mine/update-history`, `/campaigns/map`      | Core campaign CRUD, positions, weekly tasks, history, map                                                                                                                         |
-| Agent Experiments       | `/agent-experiments` (PMF Engine)                                                                                                          | Dispatches `experiment_run` to SQS; a Lambda/Fargate worker runs the matching runbook and returns results on the agent-results queue. See `gp-api/src/agentExperiments/CLAUDE.md` |
 | Auth                    | `/authentication`                                                                                                                          | Login, social login (Google OAuth), JWT tokens                                                                                                                                    |
 | Users                   | `/users`, `/admin/users`                                                                                                                   | User management, admin user operations                                                                                                                                            |
 | Elections               | `/elections`                                                                                                                               | District and turnout data from the election database                                                                                                                              |
@@ -159,7 +154,7 @@ Guard detail and decorators: `gp-api/src/authentication/CLAUDE.md`.
 
 **Services**: Prisma-backed services extend `createPrismaBase(MODELS.ModelName)`.
 
-**Vendor services** in `src/vendors/`: aws (S3, SQS), braintrust, contentful, forwardEmail, google, peerly (5 sub-services), segment, slack, stripe, vercel
+**Vendor services** in `src/vendors/`: aws (S3, SQS), contentful, forwardEmail, google, peerly (5 sub-services), segment, slack, stripe, vercel
 
 **Observability**: emits OpenTelemetry (OTLP) to Grafana Cloud. Dashboards + alert rules defined as code in `gp-api/deploy/components/grafana.ts` and `components/alerting/`.
 
@@ -201,7 +196,6 @@ District (state + L2 type/name, unique constraint)
 | ------------------------------- | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Campaign Plan API**           | FastAPI     | HTTP from gp-api | Generate 6-section campaign plans (overview, strategy, timeline, budget, community, voter contact). Gemini + Tavily web search. Returns PDF/JSON.                                      |
 | **Serve-Analyze (V1 Pipeline)** | ECS Fargate | Lambda trigger   | Analyze constituent poll messages — consolidate → hierarchical clustering (embeddings, UMAP/PCA, HDBSCAN) → LLM ranking of top 3 clusters → publish `PollAnalysisCompleteEvent` to SQS |
-| **DDHQ Matcher**                | ECS Fargate | Lambda trigger   | Match HubSpot contacts to DDHQ election results via Google Sheets                                                                                                                      |
 
 **Campaign plan generation flow**:
 
@@ -211,7 +205,7 @@ District (state + L2 type/name, unique constraint)
 4. Assembly: Header + 6 sections → PDF/JSON output
 5. Cost tracking per section (LLM + Tavily)
 
-**Deployment**: Containers share one ECR repo (`gp-ai-projects`) with different tags, all `linux/arm64` (Graviton). CI: GitHub Actions builds Docker → ECR. On-demand ECS clusters: `serve-analyze-{env}`, `ddhq-matcher-{env}`.
+**Deployment**: Containers share one ECR repo (`gp-ai-projects`) with different tags, all `linux/arm64` (Graviton). CI: GitHub Actions builds Docker → ECR. On-demand ECS clusters: `serve-analyze-{env}`.
 
 ### gp-webapp — Product Frontend
 
@@ -613,7 +607,7 @@ Tests load `.env.test`.
 
 ### Key Env Vars by Service (names only)
 
-**gp-api**: DATABASE*URL, ELECTION_DATABASE_URL, PEOPLE_DATABRICKS_WAREHOUSE_ID, PEOPLE_DATABRICKS_CLIENT_ID, PEOPLE_DATABRICKS_CLIENT_SECRET, AUTH_SECRET, CONTENTFUL_SPACE_ID, CONTENTFUL_ACCESS_TOKEN, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, SQS_QUEUE, HUBSPOT_TOKEN, MAILGUN_API_KEY, STRIPE_SECRET_KEY, BALLOT_READY_KEY, SLACK_BOT*_*TOKEN, VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_TEAM_ID, PEERLY*_, CLERK_SECRET_KEY, GP_API_MACHINE_SECRET, BRAINTRUST_API_KEY
+**gp-api**: DATABASE*URL, ELECTION_DATABASE_URL, PEOPLE_DATABRICKS_WAREHOUSE_ID, PEOPLE_DATABRICKS_CLIENT_ID, PEOPLE_DATABRICKS_CLIENT_SECRET, AUTH_SECRET, CONTENTFUL_SPACE_ID, CONTENTFUL_ACCESS_TOKEN, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, SQS_QUEUE, HUBSPOT_TOKEN, MAILGUN_API_KEY, STRIPE_SECRET_KEY, BALLOT_READY_KEY, SLACK_BOT*_*TOKEN, VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_TEAM_ID, PEERLY*_, CLERK_SECRET_KEY, GP_API_MACHINE_SECRET
 
 **gp-ai-projects**: GEMINI_API_KEY, TAVILY_API_KEY, DATABRICKS_API_KEY, DATABRICKS_SERVER_HOSTNAME, DATABRICKS_HTTP_PATH, GOODPARTY_API_TOKEN, BRAINTRUST_API_KEY, ANTHROPIC_API_KEY, CLICKUP_API_KEY
 
@@ -636,7 +630,7 @@ Backend infra for gp-api is provisioned via **Pulumi** from `omni/packages/<app>
 | `gp-pr-*-fargateCluster`    | `gp-api-pr-*` (ephemeral PR previews) | 1 each       |
 | `vpn-cluster`               | `vpn-service`                         | 1            |
 
-On-demand ECS (Lambda-triggered, gp-ai-projects): `serve-analyze-{dev,prod}`, `ddhq-matcher-{dev,prod}`
+On-demand ECS (Lambda-triggered, gp-ai-projects): `serve-analyze-{dev,prod}`
 
 > PR-preview clusters/DBs are ephemeral — enumerate live ones with `aws ecs list-clusters` rather than trusting a static list. Stale gp-api preview stacks are cleaned up by `gp-api-cleanup-preview.yml`.
 
@@ -661,7 +655,6 @@ On-demand ECS (Lambda-triggered, gp-ai-projects): `serve-analyze-{dev,prod}`, `d
 | `goodparty-warehouse-databricks`        | Databricks warehouse data                 |
 | `tevyn-poll-csvs-{stage}`               | Poll CSV data per environment             |
 | `serve-analyze-data-{env}`              | Serve-analyze pipeline data               |
-| `ddhq-matcher-output-{env}`             | DDHQ matcher results                      |
 | `goodparty-terraform-state-$AWS_REGION` | Terraform state (gp-ai-projects)          |
 | `goodparty-iac-state`                   | IaC state                                 |
 
@@ -675,21 +668,19 @@ aws s3 ls | grep -i assets
 
 ### SQS (FIFO queues)
 
-Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews. Per-developer: `{DevName}-campaign-queue.fifo` + DLQ (one per team member). Plus agent-experiment / agent-results queues for the PMF Engine.
+Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews. Per-developer: `{DevName}-campaign-queue.fifo` + DLQ (one per team member).
 
 ### Lambda Functions
 
 | Function                           | Purpose                                                       |
 | ---------------------------------- | ------------------------------------------------------------- |
 | `serve-analyze-trigger-{dev,prod}` | Trigger serve-analyze ECS tasks                               |
-| `ddhq-matcher-trigger-{dev,prod}`  | Trigger DDHQ matcher ECS tasks                                |
 | `databricks-s3-ingest` (x2)        | S3 → Databricks ingestion                                     |
 | `s3-ballotready`                   | BallotReady S3 processing                                     |
-| agent-experiment worker            | PMF Engine: runs the matching runbook for an `experiment_run` |
 
 ### ECR Repositories
 
-`gp-api`, `gp-ai-projects` (shared by serve-analyze, ddhq-matcher with different tags), `vpn-repo`. ECR tags are **immutable** (keyed to commit SHA) — re-running a deploy job skips build/push if the tag already exists.
+`gp-api`, `gp-ai-projects` (tagged per service), `vpn-repo`. ECR tags are **immutable** (keyed to commit SHA) — re-running a deploy job skips build/push if the tag already exists.
 
 ### Route53 Hosted Zones
 
@@ -697,7 +688,7 @@ Per-stage: `{stage}-campaign-queue.fifo` + DLQ for develop, master, PR previews.
 
 ### SNS Topics (failure alerts)
 
-`ddhq-matcher-failures-{dev,prod}`, `serve-analyze-pipeline-failures-{dev,prod}`, `GP-Prod-SNS`
+`serve-analyze-pipeline-failures-{dev,prod}`, `GP-Prod-SNS`
 
 ### DynamoDB
 
@@ -759,17 +750,17 @@ aws ec2 describe-security-groups --filters "Name=vpc-id,Values=<vpc-id>" --query
 
 | Service         | Used By                                                                                          | Key/Config Location                                                        |
 | --------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| HubSpot         | gp-api (CRM sync), gp-data-platform (Airbyte source), gp-ai-projects (DDHQ matcher)              | `HUBSPOT_TOKEN` in gp-api .env and Secrets Manager                         |
+| HubSpot         | gp-api (CRM sync), gp-data-platform (Airbyte source)                                             | `HUBSPOT_TOKEN` in gp-api .env and Secrets Manager                         |
 | Stripe          | gp-api (payments, pro upgrade)                                                                   | `STRIPE_SECRET_KEY` in gp-api .env                                         |
 | Contentful      | gp-api (CMS), gp-webapp (rich text rendering)                                                    | `CONTENTFUL_SPACE_ID`, `CONTENTFUL_ACCESS_TOKEN` in gp-api .env            |
 | BallotReady     | gp-data-platform (primary election data source via Airbyte + dbt) → election DB                  | `BALLOT_READY_KEY` in gp-api .env; GraphQL API                             |
-| DDHQ            | gp-ai-projects (matcher), gp-data-platform (Airbyte source)                                      | Via Databricks tables                                                      |
+| DDHQ            | gp-data-platform (Airbyte source)                                                                | Via Databricks tables                                                      |
 | L2 (voter data) | gp-data-platform → Databricks `mart_gp_api` (200M+ voter records)                                | SFTP → S3 → Databricks                                                     |
 | Databricks      | gp-data-platform (warehouse), gp-ai-projects (read-only queries)                                 | `DATABRICKS_API_KEY`, `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH` |
 | Gemini AI       | gp-ai-projects (all LLM calls — no OpenAI)                                                       | `GEMINI_API_KEY`                                                           |
-| Anthropic       | gp-ai-projects/broker (Anthropic proxy for PMF engine runs)                                      | `ANTHROPIC_API_KEY`                                                        |
+| Anthropic       | gp-api `LlmService` and the gp-ai services that call Anthropic directly                            | `ANTHROPIC_API_KEY`                                                        |
 | Tavily          | gp-ai-projects (web search for campaign plans)                                                   | `TAVILY_API_KEY`                                                           |
-| Braintrust      | gp-api, gp-ai-projects (LLM eval/observability)                                                  | `BRAINTRUST_API_KEY`                                                       |
+| Braintrust      | gp-ai-projects (LLM eval/observability)                                                          | `BRAINTRUST_API_KEY`                                                       |
 | Vercel          | gp-webapp, gp-admin, candidate-sites (hosting), gp-api (domain registration/DNS)                 | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`                      |
 | Clerk           | gp-api (M2M auth guard), gp-admin (M2M + org-per-env), gp-webapp                                 | `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`                                |
 | Grafana Cloud   | gp-api (OTel logs/metrics/traces), gp-webapp (Frontend Observability, server errors)             | `GRAFANA_SERVICE_ACCOUNT_TOKEN` (MCP); dashboards as code in gp-api deploy |
@@ -782,7 +773,6 @@ aws ec2 describe-security-groups --filters "Name=vpc-id,Values=<vpc-id>" --query
 | Segment         | gp-api (analytics tracking), gp-webapp (analytics-next)                                          | Via segment module                                                         |
 | Google OAuth    | gp-webapp (social login)                                                                         | `@react-oauth/google`                                                      |
 | Google Maps     | gp-webapp (candidate directory map)                                                              | `@react-google-maps/api`                                                   |
-| Google Sheets   | gp-ai-projects (DDHQ matcher data source)                                                        | `google-api-python-client`                                                 |
 
 ---
 
@@ -817,7 +807,7 @@ npx vitest run packages/gp-api/src/path/to/file.test.ts
 npm run infra <diff|deploy> <env> -w gp-api
 
 # External repos
-cd $PROJECT_ROOT/gp-ai-projects && uv sync && uv run ai_generated_campaign_plan/orchestrator.py
+cd $PROJECT_ROOT/omni/packages/gp-ai && uv sync --all-packages
 cd $PROJECT_ROOT/gp-data-platform/airflow/astro && astro dev start  # :8080
 ```
 
@@ -829,9 +819,9 @@ cd $PROJECT_ROOT/gp-data-platform/airflow/astro && astro dev start  # :8080
 | -------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Grafana Cloud  | gp-api logs, metrics, traces; gp-webapp front-end errors     | https://goodparty.grafana.net; `GRAFANA_SERVICE_ACCOUNT_TOKEN`. Datasource UIDs: Loki `grafanacloud-logs`, Tempo `grafanacloud-traces`, Prometheus `grafanacloud-prom` |
 | Amplitude      | Product analytics + feature flags (Experiment)               | Via gp-webapp                                                                                                                                                          |
-| Braintrust     | LLM eval/observability for AI services                       | `BRAINTRUST_API_KEY`                                                                                                                                                   |
+| Braintrust     | LLM eval/observability for gp-ai services                    | `BRAINTRUST_API_KEY`                                                                                                                                                   |
 | Slack channels | Deploy notifications, AI failures, P2V issues, poll delivery | Configured in gp-api                                                                                                                                                   |
-| SNS            | Pipeline failure alerts                                      | ddhq-matcher, serve-analyze                                                                                                                                            |
+| SNS            | Pipeline failure alerts                                      | serve-analyze                                                                                                                                                          |
 
 **Narrowing Grafana logs** — filter by `service_name` (`gp-api`) and `deployment_environment_name` (`dev` | `prod`):
 

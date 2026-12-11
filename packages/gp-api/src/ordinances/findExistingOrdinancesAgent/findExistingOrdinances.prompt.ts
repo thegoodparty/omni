@@ -1,5 +1,4 @@
-// packages/runbooks/experiments/find_existing_ordinances/instruction.md with the
-// PMF Engine's runtime swapped for this agent's: the input is the first message,
+// The ordinance-sourcing prompt: the input is the first message,
 // `webSearch` / `fetchPage` / `checkLink` / `renderPage` are the same web tools
 // every agent has, `readCodePdf` replaces `http.download` plus pypdf,
 // `submitOutput` replaces the output file and `validate_output.py`, and the

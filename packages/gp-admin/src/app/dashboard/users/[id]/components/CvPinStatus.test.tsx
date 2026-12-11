@@ -453,14 +453,14 @@ describe('CvPinStatus', () => {
         expect(mockOverrideCvValidationAndResubmit).toHaveBeenCalledWith(7)
       )
       expect(mockShowToast).toHaveBeenCalledWith(
-        'Hold cleared — registration resubmitted'
+        'Hold cleared. Compliance run run-1 queued.'
       )
       expect(
         await screen.findByText('10DLC: Not yet submitted')
       ).toBeInTheDocument()
     })
 
-    it('says the sweep will resubmit when no failed run exists', async () => {
+    it('does not promise a resubmit when no run was confirmed', async () => {
       mockOverrideCvValidationAndResubmit.mockResolvedValue({
         retriedRunId: null,
         retryError: null,
@@ -477,7 +477,7 @@ describe('CvPinStatus', () => {
 
       await waitFor(() =>
         expect(mockShowToast).toHaveBeenCalledWith(
-          'Hold cleared — the next sweep will resubmit'
+          'Hold cleared. No compliance run was confirmed.'
         )
       )
       // The hold view is still mounted (no refreshed state in this test) —
@@ -586,7 +586,7 @@ describe('CvPinStatus', () => {
         )
       )
       expect(mockShowToast).toHaveBeenCalledWith(
-        'Filing link updated — registration resubmitted'
+        'Filing link updated. Compliance run run-2 queued.'
       )
       expect(
         await screen.findByText('10DLC: Not yet submitted')
@@ -720,7 +720,7 @@ describe('CvPinStatus', () => {
 
       await waitFor(() =>
         expect(mockShowToast).toHaveBeenCalledWith(
-          'Filing link updated — registration resubmitted'
+          'Filing link updated. Compliance run run-2 queued.'
         )
       )
       await waitFor(() =>

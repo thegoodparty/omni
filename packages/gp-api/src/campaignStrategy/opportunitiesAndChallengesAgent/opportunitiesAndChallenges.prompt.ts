@@ -1,9 +1,7 @@
-// packages/runbooks/experiments/opportunities_and_challenges/instruction.md
-// (manifest version 8) with the PMF Engine's runtime replaced by this agent's:
-// the input is the first message, `webSearch` and `fetchPage` are the web, and
-// `submitOutput` stands in for the output file, the validator and the
-// milestones. The rules are the instruction's own, tightened where the judge
-// read a straight port as worse on sourcing and precision than on arithmetic:
+// The opportunities-and-challenges prompt: the input is the first message,
+// `webSearch` and `fetchPage` are the web, and `submitOutput` is the artifact.
+// The rules are tightened where the judge read an earlier pass as worse on
+// sourcing and precision than on arithmetic:
 // a figure comes from the input or a page this run read, a citation names a URL
 // this run opened, a runway is a day count, a thin input is named not padded,
 // and the win number is a planning target rather than a rule about who wins.

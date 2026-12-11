@@ -1,0 +1,4 @@
+event: Voter Outreach - Campaign Review Completed
+intent: changed
+reason: Also fire the event from the submitted-text review job, with stage submitted and a shadow flag, so shadow verdicts can be compared with the staff outcome before auto-approve is switched on.
+date: '2026-12-09'

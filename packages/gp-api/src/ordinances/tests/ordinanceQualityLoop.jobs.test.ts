@@ -53,7 +53,7 @@ const qcResult = (record: Ordinance, flaggedId?: string) => ({
   tokens: 100,
   inputTokens: 90,
   outputTokens: 10,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
 })
 
 let orgSlug: string
@@ -121,7 +121,7 @@ describe('ordinanceQualityLoopStep', () => {
       tokens: 50,
       inputTokens: 40,
       outputTokens: 10,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
     })
 
     const id = await startLoopOnDraft()

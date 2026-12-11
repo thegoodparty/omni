@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common'
-import { LlmModule } from '@/llm/llm.module'
 import { CampaignStrategyContextModule } from '@/electionDb/campaignStrategyContext/campaign-strategy-context.module'
 import { CandidaciesModule } from '@/electionDb/candidacies/candidacies.module'
 import { DistrictsModule } from '@/electionDb/districts/districts.module'
@@ -51,7 +50,6 @@ import { RacesService } from './services/races.service'
   ],
   exports: [RacesService, ElectionsService, BallotReadyService],
   imports: [
-    LlmModule,
     EmailModule,
     CampaignStrategyContextModule,
     CandidaciesModule,

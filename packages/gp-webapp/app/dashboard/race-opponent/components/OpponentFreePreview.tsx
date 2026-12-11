@@ -2,16 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Skeleton } from '@styleguide'
+import { Button, IconButton, Skeleton } from '@styleguide'
 import { Alert, AlertAction, AlertTitle } from '@styleguide/components/ui/alert'
 import {
-  FlagIcon,
+  ChartColumnIncreasingIcon,
+  FileTextIcon,
   LockIcon,
-  SearchIcon,
-  SendIcon,
-  ShieldIcon,
+  StarIcon,
   TriangleAlertIcon,
-  UserPlusIcon,
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -39,25 +37,20 @@ const PRO_BENEFITS: ReadonlyArray<{
   description: string
 }> = [
   {
-    icon: SearchIcon,
-    label: 'A brief on everyone who files',
+    icon: FileTextIcon,
+    label: 'A brief on every opponent',
     description:
-      "Their background, the issues they care about and why they're running, with sources.",
+      "Their background, issues and why they're running, with sources, even before they file.",
   },
   {
-    icon: ShieldIcon,
+    icon: ChartColumnIncreasingIcon,
     label: 'A threat level for each',
     description: 'Know who to spend against and who to ignore.',
   },
   {
-    icon: SendIcon,
+    icon: StarIcon,
     label: 'Ways to stand out',
     description: 'Actions that help you show voters where you stand out.',
-  },
-  {
-    icon: UserPlusIcon,
-    label: 'Add candidates you expect',
-    description: "Research anyone running who hasn't filed yet.",
   },
 ]
 
@@ -97,7 +90,7 @@ const FieldList = ({
 }): React.JSX.Element => (
   <section className="flex flex-col gap-4">
     <div className="flex flex-col gap-0.5">
-      <h2 className="text-lg font-semibold text-foreground">
+      <h2 className="text-base font-semibold text-foreground">
         {candidates.length}{' '}
         {candidates.length === 1 ? 'candidate' : 'candidates'} filed for this
         seat
@@ -112,8 +105,8 @@ const FieldList = ({
       {candidates.map((candidate, index) => (
         // The whole row opens the gate: the button's after: overlay covers
         // the row, so it stays one real button for keyboards and readers.
-        // On a phone that button is just a lock, so the name and descriptor
-        // keep the width; only one of the two is ever displayed.
+        // It shows only ProLockedLockup's round lock, so the row reads as
+        // locked without a sales button on every name.
         <li
           key={`${candidate.name}-${index}`}
           className="relative flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 transition-all hover:border-foreground/30 md:px-4 md:py-3"
@@ -127,51 +120,54 @@ const FieldList = ({
           <IconButton
             variant="ghostMuted"
             size="small"
-            className="after:absolute after:inset-0 md:hidden"
+            className="after:absolute after:inset-0"
             aria-label={`Join Pro to read ${candidate.name}'s brief`}
             onClick={onRead}
           >
-            <LockIcon className="size-4" aria-hidden />
+            <span
+              aria-hidden
+              className="inline-flex size-6 items-center justify-center rounded-full bg-primary-light text-muted-foreground"
+            >
+              <LockIcon className="size-3.5" />
+            </span>
           </IconButton>
-          <Button
-            variant="outline"
-            size="small"
-            className="hidden after:absolute after:inset-0 md:inline-flex"
-            aria-label={`Join Pro to read ${candidate.name}'s brief`}
-            onClick={onRead}
-          >
-            Join Pro to read
-          </Button>
         </li>
       ))}
     </ul>
   </section>
 )
 
-const StandoutLocked = ({
-  onUpgrade,
+// The one locked card on the free page, under the candidates or under the
+// empty field: what Pro adds, and the button that opens the gate.
+const ResearchLockedCard = ({
+  onResearch,
 }: {
-  onUpgrade: () => void
+  onResearch: () => void
 }): React.JSX.Element => (
-  <section className="flex flex-col gap-4">
-    <div className="flex flex-col gap-0.5">
-      <h2 className="text-lg font-semibold text-foreground">
-        Ways to stand out
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        These actions will help you show voters where you stand out against the
-        opposition.
-      </p>
-    </div>
-    <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-6">
-      <ProLockedLockup />
-      <p className="text-sm text-muted-foreground">
-        Upgrade to see the moves that set you apart from your opponents.
-      </p>
-      <Button size="small" onClick={onUpgrade}>
-        Upgrade
-      </Button>
-    </div>
+  <section
+    aria-label="Research everyone running against you"
+    className="flex flex-col items-start gap-4 rounded-2xl border border-dashed border-border bg-card p-6"
+  >
+    <ProLockedLockup />
+    <h3 className="text-base font-semibold text-foreground">
+      Research everyone running against you
+    </h3>
+    <ul className="flex list-none flex-col gap-4 pl-0">
+      {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
+        <li key={label} className="flex items-start gap-3">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground">
+            <Icon className="size-4" aria-hidden />
+          </span>
+          <span className="flex min-w-0 flex-col gap-0.5 text-sm">
+            <span className="font-semibold text-foreground">{label}</span>
+            <span className="text-muted-foreground">{description}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+    <Button size="small" onClick={onResearch}>
+      Unlock with Pro
+    </Button>
   </section>
 )
 
@@ -181,35 +177,40 @@ const FieldEmpty = ({
   onResearch: () => void
 }): React.JSX.Element => (
   <>
-    <EmptyState
-      icon={<FlagIcon className="size-6" aria-hidden />}
-      title="No one else has filed for this seat yet"
-      message="Join Pro to research everyone who files and add the candidates you expect."
-      action={
-        <Button size="small" onClick={onResearch}>
-          Join Pro to research
-        </Button>
-      }
-    />
+    {/* The filled page's structure with nobody in it: its header, then two
+        outlined rows where candidates will appear. */}
     <section className="flex flex-col gap-4">
-      {/* h3: it follows EmptyState's own h3 title, with no h2 above. */}
-      <h3 className="text-lg font-semibold text-foreground">
-        What you get with Pro
-      </h3>
-      <ul className="flex list-none flex-col gap-4 pl-0">
-        {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
-          <li key={label} className="flex items-start gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground">
-              <Icon className="size-4" aria-hidden />
+      <div className="flex flex-col gap-0.5">
+        <h2 className="text-base font-semibold text-foreground">
+          No one else has filed for this seat yet
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Your opponents will show up here when they file.
+        </p>
+      </div>
+      <div
+        className="flex flex-col gap-3"
+        aria-hidden="true"
+        data-testid="opponent-field-placeholders"
+      >
+        {[
+          ['w-40', 'w-30'],
+          ['w-32', 'w-24'],
+        ].map(([nameWidth, detailWidth]) => (
+          <div
+            key={nameWidth}
+            className="flex items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-2.5 md:px-4 md:py-3"
+          >
+            <span className="size-12 shrink-0 rounded-full bg-muted" />
+            <span className="flex flex-col gap-2">
+              <span className={`h-3 rounded-md bg-muted ${nameWidth}`} />
+              <span className={`h-2.5 rounded-md bg-muted ${detailWidth}`} />
             </span>
-            <span className="flex min-w-0 flex-col gap-0.5 text-sm">
-              <span className="font-semibold text-foreground">{label}</span>
-              <span className="text-muted-foreground">{description}</span>
-            </span>
-          </li>
+          </div>
         ))}
-      </ul>
+      </div>
     </section>
+    <ResearchLockedCard onResearch={onResearch} />
   </>
 )
 
@@ -284,7 +285,7 @@ const OpponentFreePreview = (): React.JSX.Element => {
       ) : candidates.length > 0 ? (
         <>
           <FieldList candidates={candidates} onRead={() => openGate('brief')} />
-          <StandoutLocked onUpgrade={() => openGate('standout')} />
+          <ResearchLockedCard onResearch={() => openGate('research')} />
         </>
       ) : (
         <FieldEmpty onResearch={() => openGate('research')} />

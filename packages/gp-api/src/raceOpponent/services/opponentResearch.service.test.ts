@@ -93,8 +93,6 @@ describe('OpponentResearchService.buildParams', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
-      {} as never,
     )
     Object.assign(raceOpponent, {
       _prisma: {
@@ -105,7 +103,6 @@ describe('OpponentResearchService.buildParams', () => {
     })
     service = new OpponentResearchService(
       raceOpponent,
-      {} as never,
       {} as never,
       {} as never,
       raceContextService as never,

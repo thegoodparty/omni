@@ -123,6 +123,20 @@ set upstream and apply the scrub in-process through `resolveFilterAudience`'s
 dedupe/cap. `PeerlyPhoneList.excludedOptedOutCount` still has the old wart;
 do not copy it.
 
+**The phone scrub.** A STOP revokes texts to a number, but the opt-out
+scrub above is by person, and the voter file can put more than one person on
+one number. So every send also drops anyone whose cell is a number that
+opted out to the org (`ContactInteractionTextService.findOptedOutPhones`:
+`outreach_text_recipient` joined to its opted-out interaction row), counted
+in `excludedOptedOutCount`. A send with `asksToJoinCivicPanel` also drops any
+number an earlier invite of the org's texted, counted in
+`excludedDuplicateCount`, because the managed panel's invite criteria
+exclude people and a second record on the same number would be invited
+again. Both run in `isEligible` beside the person scrub, and after the draw
+on the sample branch (people-api cannot filter by number), so a sample can
+come back short by those numbers. Decision:
+`docs/adr/2026-12-09-text-sends-scrub-opt-outs-and-invites-by-number.md`.
+
 **The CSV key is deterministic**: `${outreachId}-${sendSeq}.csv`, so a
 redelivered message reuses the object rather than resampling a different
 audience. A reused CSV reports `audienceResolved: false` with a real
@@ -145,6 +159,14 @@ travels with it instead of being retyped, and posts to the existing
 `SlackChannel.botTevynApi` rather than a new channel constant — a new channel
 env var is `undefined` until it is configured in three environments, and the
 preview smoke test then fails for a reason that looks nothing like its cause.
+
+**Every gp-api post to `#tevyn-api` goes through the bot Web API.**
+`SlackChannel.botTevynApi` is an `apiChannelId` channel, so
+`SlackService.message` sends with `chat.postMessage` and the hand-off post
+uploads with `filesUploadV2`, both as the goodparty app, which is a member.
+`SLACK_BOT_TEVYN_API_CHANNEL_ID` holds the real channel id (`C…`). Don't put
+it back on a webhook pair: a webhook URL needs a `B…` id, and a webhook post
+that fails is dropped with only a warning.
 
 **An agent wave's post carries a fenced block** (`outreachId`, `sendAt`,
 `timeZone`, `mode`, `handler`, `env`, `repliesKey`) the swarm reads to schedule

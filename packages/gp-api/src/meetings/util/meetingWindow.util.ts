@@ -1,8 +1,8 @@
 import { addDays, isBefore, parseISO } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
-import { rrulestr } from 'rrule'
 import { DateFormats } from '@/shared/util/date.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
+import { parseMeetingRecurrence } from './meetingRecurrence.util'
 
 export type MeetingOnDay = {
   meetingDate: string
@@ -57,9 +57,7 @@ export const recurrenceDays = (
   fromDay: string,
   toDay: string,
 ): string[] =>
-  rrulestr(
-    `DTSTART:${fromDay.replaceAll('-', '')}T${schedule.time.replace(':', '')}00\nRRULE:${schedule.rrule}`,
-  )
+  parseMeetingRecurrence(schedule, fromDay)
     .between(
       parseISO(`${fromDay}T00:00:00Z`),
       parseISO(`${toDay}T23:59:59Z`),

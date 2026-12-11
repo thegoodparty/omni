@@ -13,7 +13,6 @@ export enum QueueType {
   // EventBridge's translation of the swarm's S3 upload of a wave's reply
   // export. Shape: PanelRepliesUploadedEventSchema in @goodparty_org/contracts.
   PANEL_REPLIES_UPLOADED = 'panelRepliesUploaded',
-  AGENT_EXPERIMENT_RESULT = 'agentExperimentResult',
 }
 
 export type QueueMessage =
@@ -28,10 +27,6 @@ export type QueueMessage =
   | {
       type: QueueType.PANEL_REPLIES_UPLOADED
       data: PanelRepliesUploadedEvent
-    }
-  | {
-      type: QueueType.AGENT_EXPERIMENT_RESULT
-      data: AgentExperimentResultData
     }
 
 export const PollAnalysisCompleteEventSchema = z.object({
@@ -97,18 +92,4 @@ export type PollResponseJsonRow = z.infer<typeof PollResponseJsonRowSchema>
 export const PollClusterAnalysisJsonSchema = z.array(PollResponseJsonRowSchema)
 export type PollClusterAnalysisJson = z.infer<
   typeof PollClusterAnalysisJsonSchema
->
-
-export const AgentExperimentResultSchema = z.object({
-  runId: z.string(),
-  status: z.enum(['started', 'success', 'failed', 'contract_violation']),
-  artifactKey: z.string().optional(),
-  artifactBucket: z.string().optional(),
-  durationSeconds: z.number().optional(),
-  costUsd: z.number().optional(),
-  error: z.string().optional(),
-})
-
-export type AgentExperimentResultData = z.infer<
-  typeof AgentExperimentResultSchema
 >

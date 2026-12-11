@@ -1,10 +1,16 @@
 import { IncomingRequest } from '@/authentication/authentication.types'
+import {
+  appEnvOverrides,
+  useAppEnvOverrides,
+} from '@/shared/test-utils/appEnvOverrides'
 import { ExecutionContext, ForbiddenException } from '@nestjs/common'
 import { describe, expect, it } from 'vitest'
 import { User } from '../../generated/prisma'
 import { canUseTestMode, TestModeGuard } from './TestMode.guard'
 
 const staff = { id: 1, email: 'staff@goodparty.org' } as User
+
+useAppEnvOverrides({ IS_NON_PROD_DEPLOY: true })
 
 const contextFor = (req: Partial<IncomingRequest>): ExecutionContext =>
   ({
@@ -39,6 +45,13 @@ describe('TestModeGuard', () => {
         contextFor({ m2mToken: {} as IncomingRequest['m2mToken'] }),
       ),
     ).toThrow(ForbiddenException)
+  })
+
+  it('refuses an internal session user on a prod deploy', () => {
+    appEnvOverrides.IS_NON_PROD_DEPLOY = false
+    expect(() => guard.canActivate(contextFor({ user: staff }))).toThrow(
+      ForbiddenException,
+    )
   })
 
   it('refuses an agent token', () => {

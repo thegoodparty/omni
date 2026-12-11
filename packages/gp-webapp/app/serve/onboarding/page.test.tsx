@@ -1,14 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import type { MyElectedOffice } from 'gpApi/api-endpoints'
 import ServeOnboardingPage from './page'
 
-const { mockServerRequest, mockRedirect, mockOrganizations } = vi.hoisted(
-  () => ({
+const { mockServerRequest, mockRedirect, mockOrganizations, mockFlags } =
+  vi.hoisted(() => ({
     mockServerRequest: vi.fn(),
     mockRedirect: vi.fn(),
     mockOrganizations: vi.fn(),
-  }),
-)
+    mockFlags: vi.fn(),
+  }))
+
+vi.mock('@shared/experiments/getFlagVariants', () => ({
+  getFlagVariants: () => mockFlags(),
+}))
 
 vi.mock('gpApi/server-request', () => ({
   serverRequest: (...args: unknown[]) => mockServerRequest(...args),
@@ -29,7 +34,9 @@ vi.mock('helpers/getCurrentUserOrganizations', () => ({
 }))
 
 vi.mock('./ServeOnboardingFlow', () => ({
-  default: () => <div data-testid="serve-onboarding-flow" />,
+  default: ({ opensWelcome }: { opensWelcome?: boolean }) => (
+    <div data-testid="serve-onboarding-flow" data-welcome={opensWelcome} />
+  ),
 }))
 
 const office = (overrides: Partial<MyElectedOffice> = {}): MyElectedOffice => ({
@@ -57,6 +64,7 @@ const office = (overrides: Partial<MyElectedOffice> = {}): MyElectedOffice => ({
 describe('ServeOnboardingPage with an office prepared ahead of a result', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockFlags.mockResolvedValue(null)
     mockOrganizations.mockResolvedValue([])
     mockRedirect.mockImplementation((path: string) => {
       throw new Error(`redirect:${path}`)
@@ -102,5 +110,60 @@ describe('ServeOnboardingPage with an office prepared ahead of a result', () => 
     await ServeOnboardingPage()
 
     expect(mockRedirect).not.toHaveBeenCalledWith('/dashboard/election-result')
+  })
+
+  // What the wait looks like before either onboarding is up: the welcome's
+  // own background for a winner it opens for, the spinner for everyone else.
+  describe('the wait before onboarding shows', () => {
+    const winner = office({ party: 'independent' })
+    const waitFor = async (
+      current: MyElectedOffice,
+      flag: 'on' | 'off',
+    ): Promise<void> => {
+      mockFlags.mockResolvedValue({ 'serve-warm-welcome': { value: flag } })
+      mockResponses([current], current)
+      const page = await ServeOnboardingPage()
+      const fallback = (page.props as { fallback: React.ReactNode }).fallback
+      render(<>{fallback}</>)
+    }
+
+    it('is the welcome background for a winner the welcome opens for', async () => {
+      await waitFor(winner, 'on')
+
+      expect(screen.getByTestId('welcome-wait')).toBeInTheDocument()
+      expect(document.querySelector('.animate-spin')).toBeNull()
+    })
+
+    it.each([
+      ['the flag is off', winner, 'off' as const],
+      [
+        'the party is a major one',
+        office({ party: 'democratic' }),
+        'on' as const,
+      ],
+      ['the office has no party yet', office(), 'on' as const],
+      [
+        'the office did not come from a win',
+        office({ party: 'independent', campaignId: null }),
+        'on' as const,
+      ],
+    ])('stays the spinner when %s', async (_, current, flag) => {
+      await waitFor(current, flag)
+
+      expect(screen.queryByTestId('welcome-wait')).not.toBeInTheDocument()
+      expect(document.querySelector('.animate-spin')).not.toBeNull()
+    })
+
+    it('tells the flow which wait it chose', async () => {
+      mockFlags.mockResolvedValue({ 'serve-warm-welcome': { value: 'on' } })
+      mockResponses([winner], winner)
+
+      render(await ServeOnboardingPage())
+
+      expect(screen.getByTestId('serve-onboarding-flow')).toHaveAttribute(
+        'data-welcome',
+        'true',
+      )
+    })
   })
 })

@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import {
-  AgentRunStatus,
-  ExperimentRunStatus,
-  Prisma,
-} from '../../../generated/prisma'
+import { AgentRunStatus, Prisma } from '../../../generated/prisma'
 import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
 import { hasRecentTrackerRun } from './campaignTrackerRun'
 
@@ -44,26 +40,7 @@ const since = (daysAgo: number) =>
   new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000)
 
 describe('hasRecentTrackerRun', () => {
-  it('sees a run the PMF Engine stored', async () => {
-    const campaign = await seedCampaign()
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: campaign.organizationSlug ?? '',
-        experimentType: 'campaign_tracker_tasks',
-        status: ExperimentRunStatus.COMPLETED,
-      },
-    })
-
-    expect(
-      await hasRecentTrackerRun(
-        service.prisma,
-        campaign.organizationSlug,
-        since(6),
-      ),
-    ).toBe(true)
-  })
-
-  it('sees a run gp-api agents stored', async () => {
+  it('sees a run already stored', async () => {
     const campaign = await seedCampaign()
     await service.prisma.agentRun.create({
       data: {
@@ -85,15 +62,8 @@ describe('hasRecentTrackerRun', () => {
     ).toBe(true)
   })
 
-  it('ignores a failed run on either engine so a stuck week retries', async () => {
+  it('ignores a failed run so a stuck week retries', async () => {
     const campaign = await seedCampaign()
-    await service.prisma.experimentRun.create({
-      data: {
-        organizationSlug: campaign.organizationSlug ?? '',
-        experimentType: 'campaign_tracker_tasks',
-        status: ExperimentRunStatus.FAILED,
-      },
-    })
     await service.prisma.agentRun.create({
       data: {
         agentName: 'campaign_tracker_tasks',
@@ -116,11 +86,14 @@ describe('hasRecentTrackerRun', () => {
 
   it('ignores a run older than the coverage window', async () => {
     const campaign = await seedCampaign()
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        agentName: 'campaign_tracker_tasks',
         organizationSlug: campaign.organizationSlug ?? '',
-        experimentType: 'campaign_tracker_tasks',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape',
+        input: { organizationSlug: campaign.organizationSlug },
         createdAt: since(10),
       },
     })
@@ -137,11 +110,14 @@ describe('hasRecentTrackerRun', () => {
   it('ignores another org runs', async () => {
     const campaign = await seedCampaign()
     const other = await seedCampaign()
-    await service.prisma.experimentRun.create({
+    await service.prisma.agentRun.create({
       data: {
+        agentName: 'campaign_tracker_tasks',
         organizationSlug: other.organizationSlug ?? '',
-        experimentType: 'campaign_tracker_tasks',
-        status: ExperimentRunStatus.COMPLETED,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape',
+        input: { organizationSlug: other.organizationSlug },
       },
     })
 
@@ -155,7 +131,7 @@ describe('hasRecentTrackerRun', () => {
   })
 })
 
-describe('the weekly coverage gate reads both engines', () => {
+describe('the weekly coverage gate', () => {
   beforeEach(() => {
     vi.stubEnv('CAMPAIGN_TRACKER_AUTOMATION_ENABLED', 'true')
   })
@@ -164,9 +140,6 @@ describe('the weekly coverage gate reads both engines', () => {
     vi.restoreAllMocks()
   })
 
-  // The gate's rollback case: after a revert the run this week is on gp-api's
-  // table and the switch points at the PMF Engine. Reading the switched table
-  // alone would find nothing and dispatch a duplicate paid run.
   it('skips a campaign whose run this week is an AgentRun', async () => {
     const campaign = await seedCampaign()
     await service.prisma.agentRun.create({

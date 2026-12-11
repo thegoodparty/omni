@@ -10,21 +10,13 @@ dependencies = [
     "python-dotenv>=1.1.1",
     "pydantic>=2.0.0",
     "tavily-python>=0.7.8",
-    "openai>=1.93.1",
-    "fastapi>=0.116.0",
-    "uvicorn>=0.35.0",
-    "reportlab>=4.4.2",
     "google-genai>=1.56.0",
     "databricks-sql-connector>=4.0.5",
     "pandas>=2.2.3",
     "pyarrow>=21.0.0",
     "tqdm>=4.67.1",
     "httpx>=0.28.1",
-    "jinja2>=3.1.6",
-    "python-multipart>=0.0.20",
-    "faiss-cpu>=1.12.0",
     "numpy>=2.3.1",
-    "tabulate>=0.9.0",
     "pyyaml>=6.0.0",
     "scikit-learn>=1.6.1",
     "matplotlib>=3.10.0",
@@ -32,10 +24,6 @@ dependencies = [
     "umap-learn>=0.5.7",
     "plotly>=5.27.0",
     "seaborn>=0.13.2",
-    "google-auth>=2.40.3",
-    "google-auth-oauthlib>=1.2.2",
-    "google-auth-httplib2>=0.2.0",
-    "google-api-python-client>=2.184.0",
     "hdbscan>=0.8.40",
     "aiohttp>=3.11.11",
     "boto3>=1.40.50",
@@ -57,14 +45,14 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["shared", "serve/v1_pipeline", "hubspot_ddhq_match", "pmf_engine", "broker", "autopilot"]
+members = ["shared", "serve/v1_pipeline", "autopilot"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["ai_generated_campaign_plan", "shared"]
+packages = ["shared"]
 
 [tool.ruff]
 line-length = 120
@@ -80,21 +68,12 @@ target-version = "py311"
 # here is deployed except the three marked DEPLOYED, which are the priority.
 #
 # Every entry is anchored: a pattern with no slash matches a directory of that
-# name at ANY depth, so a bare "shared" would silently exempt a nested
-# helpers package such as stitch_golden_data/prod_gold_data/shared/ while
-# `ruff check .` still reported green. The `serve/*` entries already contain a
-# slash and are anchored by that.
+# name at ANY depth, so a bare "shared" would silently exempt a nested helpers
+# package while `ruff check .` still reported green. The `serve/*` entries
+# already contain a slash and are anchored by that.
 extend-exclude = [
     "./shared",                     # 623 (80 manual) — DEPLOYED, imported by every service; fix first
     "serve/hierarchical_discovery", # 469 (98 manual) — DEPLOYED, ships in the serve-analyze image
-    "./hubspot_ddhq_match",         # 377 (24 manual) — DEPLOYED, the ddhq-matcher service
-    "./ai_generated_campaign_plan", # 833 — not deployed, older module
-    "./bronze_data",                # 478 — not deployed, data drop / config
-    "serve/classify",               # 237 — not deployed, script-style
-    "serve/analyze_texts",          # 150 — not deployed, script-style
-    "./silver-to-gold-migration",   # 131 — not deployed, script-style
-    "./braintrust_eval_sandbox",    # not deployed, experiment sandbox
-    "./llm_deployment",             # not deployed
 ]
 
 [tool.ruff.lint]
@@ -136,7 +115,6 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
-    "braintrust[cli]>=0.12.1",
     "pre-commit>=4.3.0",
     "pytest>=8.4.2",
     "pytest-asyncio>=0.24.0",

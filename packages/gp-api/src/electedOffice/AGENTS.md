@@ -21,9 +21,11 @@ jobs, no dashboard redirect except the Pro winner's, and it never leads the
 org list (`sortOrganizations`). `create` fires the paid create-time
 dispatches (meeting schedule, community issues, ordinance sourcing) only for
 an office created onboarded; `update` fires them when a write stamps
-`onboardingCompletedAt` on an office that had none. All three skip an org
-that already has a run, so a retry is safe. Leads, net-new onboarding and
-win offices all get their first runs at the pledge.
+`onboardingCompletedAt` on an office that had none. The dispatchers check for
+prior work so a retry is safe. Meeting schedule discovery skips an office with
+an in-flight run or a usable answer; a completed run with an unusable result
+allows rediscovery. Leads, net-new onboarding and win offices all get their
+first runs at the pledge.
 
 ## What the pledge needs of the term
 

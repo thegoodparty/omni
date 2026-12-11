@@ -192,6 +192,19 @@ export const SMS_LOCKED_LINES_AND_STYLE_RULE = [
   '  End the sentence before the link or leave the link last on its line.',
 ].join('\n')
 
+// What a carrier or an election rule bars in the body of a political text.
+// The draft and Improve prompts write to it and the automated review prompt
+// judges against it, so the three say the same thing.
+export const SMS_CONTENT_SAFETY_RULE = [
+  '- Never use content carriers prohibit: sex, hate, alcohol, firearms or',
+  '  tobacco (SHAFT), or anything that reads as threatening or abusive.',
+  '- Never make a claim about voting that could mislead a voter: a wrong',
+  '  date, place or eligibility rule, or any suggestion that someone must',
+  '  or must not vote.',
+  '- Never speak as someone other than the candidate, such as an election',
+  '  office, an agency, or another campaign.',
+].join('\n')
+
 // The flow wraps the body in system-owned regions (identification intro
 // and opt-out footer), so the model must produce ONLY the middle and
 // leave headroom inside the composed cap. The structure and length rules
@@ -224,6 +237,7 @@ const DRAFT_SYSTEM_PROMPT = [
   '- Do NOT add any opt-out or paid-for-by language: the app appends',
   '  both.',
   SMS_LOCKED_LINES_AND_STYLE_RULE,
+  SMS_CONTENT_SAFETY_RULE,
   "- Ground positions, issues, and specifics in the candidate's own",
   '  campaign materials when they are provided; never invent policy',
   '  positions, issue stances, endorsements, statistics, dates, places,',
@@ -251,6 +265,7 @@ const IMPROVE_SYSTEM_PROMPT = [
   PROTECTED_MARKER_RULE,
   SMS_IMPROVE_IDENTIFICATION_RULE,
   SMS_LOCKED_LINES_AND_STYLE_RULE,
+  SMS_CONTENT_SAFETY_RULE,
   '- Never add policy positions, issue stances, endorsements,',
   '  statistics, dates, places, or events the original text does not',
   '  contain. Campaign materials, when provided, are context for tone',

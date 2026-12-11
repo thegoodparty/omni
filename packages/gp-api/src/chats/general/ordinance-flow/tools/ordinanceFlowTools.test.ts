@@ -45,10 +45,10 @@ describe('buildBraveSearchTool', () => {
       .mockResolvedValue({ ok: true, query: 'q', results: [] })
 
     await buildBraveSearchTool(deps).execute({ query: 'q' })
-    expect(spy).toHaveBeenCalledWith('q', undefined)
+    expect(spy).toHaveBeenCalledWith('q', undefined, undefined)
 
     await buildBraveSearchTool(deps).execute({ query: 'q', count: 3 })
-    expect(spy).toHaveBeenCalledWith('q', 3)
+    expect(spy).toHaveBeenCalledWith('q', 3, undefined)
   })
 })
 

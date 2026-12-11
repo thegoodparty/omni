@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ATTEMPTS_PER_PASS,
   CONFIRMING_ATTEMPTS,
   REPEAT_ATTEMPTS,
   readCaseVerdict,
@@ -100,7 +101,7 @@ describe('readCaseVerdict', () => {
     expect(tally.confirmed).toEqual([])
   })
 
-  it('confirms an improvement two attempts agreed on', () => {
+  it('confirms an improvement all three attempts agreed on', () => {
     const tally = readCaseVerdict({
       caseId: 'a1',
       readings: [
@@ -110,6 +111,63 @@ describe('readCaseVerdict', () => {
       ],
     })
     expect(tally.verdict).toBe('BETTER')
+    expect(tally.confirmed[0]?.attempts).toHaveLength(ATTEMPTS_PER_PASS)
+    expect(tally.possibleImprovements).toEqual([])
+  })
+
+  it('calls an improvement two of three attempts agreed on possible', () => {
+    const tally = readCaseVerdict({
+      caseId: 'a1',
+      readings: [
+        reading(1, [change('specificity', 'better')]),
+        reading(2, [change('specificity', 'worse')]),
+        reading(3, [change('specificity', 'better')]),
+      ],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.confirmed).toEqual([])
+    expect(tally.possibleImprovements).toEqual([
+      {
+        caseId: 'a1',
+        criterion: 'specificity',
+        direction: 'better',
+        attempts: [
+          {
+            attempt: 1,
+            evidence: ['base no, candidate yes on specificity'],
+          },
+          {
+            attempt: 3,
+            evidence: ['base no, candidate yes on specificity'],
+          },
+        ],
+        worseAttempts: 1,
+        outOf: 3,
+      },
+    ])
+  })
+
+  it('needs three attempts for an improvement even when only two were judged', () => {
+    const tally = readCaseVerdict({
+      caseId: 'a1',
+      readings: [
+        reading(1, [change('specificity', 'better')]),
+        reading(2, [change('specificity', 'better')]),
+      ],
+      notJudged: 1,
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.possibleImprovements).toMatchObject([
+      { criterion: 'specificity', outOf: 3 },
+    ])
+  })
+
+  it('does not call a single improving attempt possible', () => {
+    const tally = readCaseVerdict({
+      caseId: 'a1',
+      readings: [reading(1, [change('specificity', 'better')]), none, none],
+    })
+    expect(tally.possibleImprovements).toEqual([])
   })
 
   it('will not confirm two attempts pulling in opposite directions', () => {
@@ -149,7 +207,7 @@ describe('readCaseVerdict', () => {
           change('grounding', 'worse'),
           change('specificity', 'better'),
         ]),
-        none,
+        reading(3, [change('specificity', 'better')]),
       ],
     })
     expect(tally.confirmed.map(({ direction }) => direction)).toEqual([
@@ -204,10 +262,56 @@ describe('REPEAT_ATTEMPTS', () => {
 
 describe('readRecheckedCase', () => {
   it('leaves a case pass 1 did not flag alone', () => {
-    const tally = rechecked({ first: [better(), better(), []] })
+    const tally = rechecked({ first: [better(), better(), better()] })
     expect(tally.verdict).toBe('BETTER')
     expect(tally.recheck).toBeUndefined()
     expect(tally.possible).toEqual([])
+  })
+
+  it('keeps a possible improvement beside a possible regression', () => {
+    const tally = rechecked({
+      first: [
+        [...worse(), ...better('specificity')],
+        [...worse(), ...better('specificity')],
+        [],
+      ],
+      second: [[], [], []],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.confirmed).toEqual([])
+    expect(tally.possible).toMatchObject([
+      { criterion: 'grounding', outcome: 'not_repeated' },
+    ])
+    expect(tally.possibleImprovements).toMatchObject([
+      { criterion: 'specificity', worseAttempts: 0, outOf: 3 },
+    ])
+  })
+
+  it('never reads an improvement from pass 2', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), []],
+      second: [
+        better('specificity'),
+        better('specificity'),
+        better('specificity'),
+      ],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.confirmed).toEqual([])
+    expect(tally.possibleImprovements).toEqual([])
+    expect(tally.recheck?.second?.verdict).toBe('BETTER')
+  })
+
+  it('does not count a possible improvement from pass 2 either', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), []],
+      second: [better('specificity'), better('specificity'), []],
+    })
+    expect(tally.possibleImprovements).toEqual([])
+    expect(tally.recheck?.second?.possibleImprovements).toHaveLength(1)
+    expect(
+      readVerdict({ cases: [tally], notJudged: 0 }).possibleImprovements,
+    ).toEqual([])
   })
 
   it('confirms a regression read worse in all six attempts', () => {
@@ -354,7 +458,7 @@ describe('readRecheckedCase', () => {
       first: [
         [...worse(), ...better('specificity')],
         [...worse(), ...better('specificity')],
-        [],
+        better('specificity'),
       ],
       second: [[], [], []],
     })
@@ -455,16 +559,77 @@ describe('readVerdict', () => {
       cases: [
         readCaseVerdict({
           caseId: 'a1',
-          readings: [
-            reading(1, [change('specificity', 'better')]),
-            reading(2, [change('specificity', 'better')]),
-            none,
-          ],
+          readings: pass(1, [better(), better(), better()]),
         }),
       ],
       notJudged: 0,
     })
     expect(verdict.label).toBe('BETTER')
+    expect(verdict.possibleImprovements).toEqual([])
+  })
+
+  it('is NO DIFFERENCE FOUND with only possible improvements, and lists them', () => {
+    const verdict = readVerdict({
+      cases: [
+        readCaseVerdict({
+          caseId: 'a2',
+          readings: pass(1, [better('tone'), better('tone'), []]),
+        }),
+        readCaseVerdict({
+          caseId: 'a1',
+          readings: pass(1, [better(), [], better()]),
+        }),
+      ],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.confirmed).toEqual([])
+    expect(
+      verdict.possibleImprovements.map(({ caseId, criterion }) => [
+        caseId,
+        criterion,
+      ]),
+    ).toEqual([
+      ['a1', 'grounding'],
+      ['a2', 'tone'],
+    ])
+    expect(verdict.possible).toEqual([])
+  })
+
+  it('is BETTER when one case holds an improvement in three and another in two', () => {
+    const verdict = readVerdict({
+      cases: [
+        readCaseVerdict({
+          caseId: 'a1',
+          readings: pass(1, [better(), better(), better()]),
+        }),
+        readCaseVerdict({
+          caseId: 'a2',
+          readings: pass(1, [better('tone'), better('tone'), []]),
+        }),
+      ],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('BETTER')
+    expect(verdict.possibleImprovements).toHaveLength(1)
+  })
+
+  it('is still WORSE when a possible improvement sits beside a confirmed regression', () => {
+    const verdict = readVerdict({
+      cases: [
+        rechecked({
+          first: [
+            [...worse(), ...better('tone')],
+            [...worse(), ...better('tone')],
+            worse(),
+          ],
+          second: [worse(), worse(), worse()],
+        }),
+      ],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('WORSE')
+    expect(verdict.possibleImprovements).toMatchObject([{ criterion: 'tone' }])
   })
 
   it('is NO DIFFERENCE FOUND when nothing was confirmed', () => {
@@ -511,7 +676,7 @@ describe('readVerdict', () => {
     expect(verdict.judged).toBe(0)
   })
 
-  it("is CAN'T JUDGE when an improvement was confirmed but one pair was missed", () => {
+  it("is CAN'T JUDGE when two judged attempts read an improvement and one pair was missed", () => {
     const verdict = readVerdict({
       cases: [
         readCaseVerdict({
@@ -526,7 +691,9 @@ describe('readVerdict', () => {
       notJudged: 1,
     })
     expect(verdict.label).toBe("CAN'T JUDGE")
-    expect(verdict.confirmed[0]?.direction).toBe('better')
+    expect(verdict.confirmed).toEqual([])
+    expect(verdict.cases[0]?.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.possibleImprovements[0]?.criterion).toBe('specificity')
   })
 
   it("is CAN'T JUDGE when one case has no judgments despite coverage elsewhere", () => {
@@ -589,11 +756,7 @@ describe('readVerdict', () => {
           : label === 'BETTER'
             ? readCaseVerdict({
                 caseId: 'a1',
-                readings: [
-                  reading(1, [change('specificity', 'better')]),
-                  reading(2, [change('specificity', 'better')]),
-                  none,
-                ],
+                readings: pass(1, [better(), better(), better()]),
               })
             : readCaseVerdict({ caseId: 'a1', readings: [none, none, none] })
       const verdict = readVerdict({

@@ -1,39 +1,36 @@
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { FetchError } from 'ofetch'
+import {
+  ContactsStatsSchema,
+  type ContactStatsBucket,
+} from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
 import { VOTER_DATA_UNAVAILABLE_ERROR_CODE } from 'app/dashboard/contacts/crm/shared/constants'
 import { useDistrictResolution } from 'app/dashboard/shared/useDistrictResolution'
 
-export type ContactStatsBucket = {
-  label: string
-  count: number
-  percent: number
-}
+// The payload's shape lives in contracts (it is a cross-service shape): the
+// hand-written type this file used to carry required a `computedAt` the API
+// has never sent, which is how it went unchecked for so long.
+export type {
+  ContactsStats,
+  ContactStatsBucket,
+} from '@goodparty_org/contracts'
 export type ContactStatsCategory = ContactStatsBucket[]
 
-export type ContactsStats = {
-  districtId: string
-  computedAt: string
-  totalConstituents: number
-  totalConstituentsWithCellPhone: number
-  districtPopulation: number | null
-  // Of totalConstituents, the new contacts only an import added (Win shows
-  // them beside its voters). Absent without one.
-  newContactsCount?: number
-  buckets: {
-    age: ContactStatsCategory
-    homeowner: ContactStatsCategory
-    education: ContactStatsCategory
-    presenceOfChildren: ContactStatsCategory
-    estimatedIncomeRange: ContactStatsCategory
-  }
-}
-
+// The one place the payload is trusted. Everything downstream of this query
+// (the universe row, DistrictStatCard, CountsInfoModal, the poll gates) reads
+// the pixels it was written against, so a 200 that is not the agreed shape
+// has to fail HERE, as a query error each reader already degrades, rather
+// than at whichever reader formats a field first — that is how a body with
+// no voter total threw during render and replaced the contacts page with the
+// dashboard's error screen (ENG-11792).
 export const districtStatsQueryOptions = queryOptions({
   queryKey: ['contacts-stats'],
-  queryFn: () =>
-    clientRequest('GET /v1/contacts/stats', {}).then((res) => res.data),
+  queryFn: async () => {
+    const res = await clientRequest('GET /v1/contacts/stats', {})
+    return ContactsStatsSchema.parse(res.data)
+  },
 })
 
 // Only the polls gate needs this: it branches on the failure, so a

@@ -25,24 +25,19 @@ A **`uv` workspace** for GoodParty's Python AI / data services. Members are most
 
 | Member                | Type                  | What it does                                                                                                                                                     |
 | --------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `braintrust`, `clickup_client`, `databricks_client`, `google_sheets_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
+| `shared/`             | Library               | Cross-cutting clients: `aws_clients`, `braintrust`, `clickup_client`, `databricks_client`, `llm_gemini_3` / `llm_gemini`, plus utilities |
 | `serve/v1_pipeline/`  | FastAPI / SQS service | Main pipeline service — strict mypy                                                                                                                              |
-| `hubspot_ddhq_match/` | Lambda                | Match HubSpot contacts to DDHQ records                                                                                                                           |
-| `pmf_engine/`         | Lambda                | Product/market-fit engine                                                                                                                                        |
-| `broker/`             | Service               | Message broker service                                                                                                                                           |
+| `autopilot/`          | Lambda + agent        | Conductor Lambda and the stage-runner agent (plus its Playwright image variant)                                                                                   |
 
 Members are listed under `[tool.uv.workspace] members` in the root `pyproject.toml`.
 
 ## Non-member directories
 
-These are part of the repo but **not** workspace members. Their deps come from the root project's `dependencies` (or their own `requirements.txt` for the legacy ones):
+These are part of the repo but **not** workspace members. Their deps come from
+the root project's `dependencies`:
 
-- `ai_generated_campaign_plan/` — older module, has tests at `tests/ai_generated_campaign_plan/`.
-- `api/` — top-level entry points.
-- `llm_deployment/` — LLM hosting / deployment helpers.
-- `serve/hierarchical_discovery/`, `serve/analyze_texts/`, `serve/classify/` — siblings to `serve/v1_pipeline/` but **not** workspace members. They live under `serve/` for historical/topical reasons; only `serve/v1_pipeline/` is in `[tool.uv.workspace] members`.
+- `serve/hierarchical_discovery/` — not a workspace member, but not a stray: `serve/v1_pipeline/Dockerfile` COPYs it and `serve/v1_pipeline/adapters/clustering_adapter.py` imports it, so it ships inside the serve-analyze image.
 - `infrastructure/` — Terraform (modules + per-environment configs) for the AWS resources behind the lambdas.
-- `stitch_golden_data/`, `silver-to-gold-migration/`, `bronze_data/` — script-style data movers / configs.
 
 When in doubt about whether a directory is a workspace member, check `pyproject.toml` `[tool.uv.workspace] members`.
 
@@ -59,7 +54,7 @@ When in doubt about whether a directory is a workspace member, check `pyproject.
 └── README.md                   # member-specific runbook
 ```
 
-`pmf_engine/` is a good example: it pairs the member code (`pyproject.toml`, handler, `Dockerfile`, `tests/`) with a matching `infrastructure/modules/<name>/` Terraform module.
+`autopilot/` is a good example: it pairs the member code (`pyproject.toml`, handler, `Dockerfile`, `tests/`) with a matching `infrastructure/modules/<name>/` Terraform module.
 
 ## Adding a workspace member
 
@@ -82,13 +77,13 @@ When in doubt about whether a directory is a workspace member, check `pyproject.
 Trigger (SQS / S3 event / HTTP / cron)
    │
    ▼
-Lambda handler (e.g. pmf_engine/control_plane/dispatch_handler.py)
+Lambda handler (e.g. autopilot/lambda/handler.py)
    │
    ├─ inject_secrets() ← AWS Secrets Manager (AI_SECRETS_<ENV>)
    │
    ├─ shared.* (clients to AWS, Databricks, Braintrust, LLM providers)
    │
-   ├─ member-specific logic (broker/, pmf_engine/, autopilot/, ...)
+   ├─ member-specific logic (autopilot/, serve/, ...)
    │
    ├─ LLM calls (anthropic / openai / google-genai)
    │

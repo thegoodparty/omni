@@ -9,8 +9,8 @@
  * Motion rule for these screens: nothing snaps. Content fades and rises in,
  * buttons last; a step slides out sideways as the next slides in; a change
  * inside a step rises away before the next rises in; the frame itself slides
- * open and closed. Reduced motion turns the animations off and leaves every
- * end state in place.
+ * open, and on Done everything fades out where it is. Reduced motion turns
+ * the animations off and leaves every end state in place.
  *
  * Three of the design's class names are spelled differently because Tailwind
  * owns the originals: .ol (outline), .locked (fixed) and .hring (ring).
@@ -41,6 +41,16 @@
   to {
     opacity: 0;
     transform: translateX(calc(var(--s-slide) * -1));
+  }
+}
+@keyframes ww-stepfade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ww-stepback {
+  from {
+    opacity: 0;
   }
 }
 @keyframes ww-stepin {
@@ -103,6 +113,11 @@
 @keyframes ww-bgHue {
   50% {
     filter: hue-rotate(var(--bg-hue));
+  }
+}
+@keyframes ww-tintin {
+  from {
+    opacity: 0;
   }
 }
 @keyframes ww-zin {
@@ -345,6 +360,7 @@
   --s-out: 360ms;
   --s-in: 520ms;
   --s-slide: 40px;
+  --s-end: 240ms;
 }
 .ww .w {
   display: inline-block;
@@ -366,6 +382,43 @@
 .ww .step.enter {
   animation: ww-stepin var(--s-in) cubic-bezier(0, 0, 0.2, 1) both;
   animation-delay: 120ms;
+}
+/* Done: everything on screen fades out in place (the step, what is in the
+   header and footer, the confetti), then home loads. Nothing slides. A save
+   that fails fades it all back. */
+.ww .step.fadeout {
+  animation: ww-stepfade var(--s-end) ease both;
+  pointer-events: none;
+}
+.ww .step.fadeback {
+  animation: ww-stepback var(--s-end) ease both;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell.ending .notice {
+  opacity: 0;
+  pointer-events: none;
+}
+.ww .shell.ending .topbar > *,
+.ww .shell.ending .foot > div,
+.ww .shell .notice {
+  transition: opacity var(--s-end) ease;
+}
+/* The header and footer are white bands around the stage. As the screen
+   fades, the stage's gradient comes up over the whole frame, so what is left
+   until home paints is that gradient from edge to edge. It is the gradient
+   alone, as in the design: the stage's two drifting tints end under it. */
+.ww .wash {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--s-end) ease;
+}
+.ww .shell.ending .wash {
+  opacity: 1;
 }
 .ww .ui {
   opacity: 0;
@@ -391,8 +444,13 @@
     transform: none;
   }
   .ww .step.leave,
-  .ww .step.enter {
+  .ww .step.enter,
+  .ww .step.fadeout,
+  .ww .step.fadeback {
     animation: none;
+  }
+  .ww .wash {
+    transition: none;
   }
   .ww .wi.rip {
     animation: none;
@@ -410,6 +468,13 @@
 .ww .confetti.fade {
   opacity: 0;
 }
+/* Done: the canvas fades out with everything else on screen. The confetti
+   script sets the canvas's own opacity each time pieces start, so this has
+   to outrank an inline style. */
+.ww .confetti.leave {
+  opacity: 0 !important;
+  transition: opacity var(--s-end) ease;
+}
 .ww .stage {
   background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
   overflow: clip;
@@ -420,6 +485,14 @@
   --bg-grow: 1.15;
   --bg-hue: 15deg;
   --bg-op: 0.95;
+}
+/* The wait before the welcome is up: the stage's gradient over the whole
+   screen and nothing on it. The stage opens on the same gradient, and its
+   two drifting tints fade in from there, so nothing swaps when it arrives. */
+.ww .wait {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(138deg, #dbeafe 25%, #ffebd8 100%);
 }
 .ww .stage::before,
 .ww .stage::after {
@@ -438,7 +511,8 @@
   );
   animation:
     ww-bgA var(--bg-speed) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite;
+    ww-bgHue calc(var(--bg-speed) * 1.7) ease-in-out infinite,
+    ww-tintin 0.9s ease both;
 }
 .ww .stage::after {
   background: radial-gradient(
@@ -448,7 +522,8 @@
   );
   animation:
     ww-bgB calc(var(--bg-speed) * 1.35) ease-in-out infinite,
-    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse;
+    ww-bgHue calc(var(--bg-speed) * 2.1) ease-in-out infinite reverse,
+    ww-tintin 0.9s ease both;
 }
 @media (prefers-reduced-motion: reduce) {
   .ww .stage::before,
@@ -500,6 +575,7 @@
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ww .plabel {
   font-family: var(--outfit);
@@ -631,13 +707,15 @@
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }
+/* The secondary button, the one beside the primary: always a white pill
+   with a dark border, at every width. Back is the only ghost. */
 .ww .btn.ol {
-  background: transparent;
+  background: #fff;
   color: var(--tertiary-dark);
   border-color: var(--tertiary-dark);
 }
 .ww .btn.ol:hover {
-  background: rgba(15, 23, 42, 0.05);
+  background: #f1f3f6;
 }
 .ww .btn.ghost {
   background: transparent;
@@ -1680,7 +1758,9 @@
   height: 20px;
   background: var(--bub);
   border-bottom-left-radius: 16px;
-  transition: background 0.35s;
+  transition:
+    background 0.35s,
+    opacity 0.35s;
 }
 .ww .bubble .locked {
   transition: opacity 0.3s;
@@ -1694,11 +1774,181 @@
   color: #1c1c1e;
   box-shadow: 0 0 0 2px var(--primary);
 }
+/* While editing, the bubble is a white field with a blue outline. The tail
+   would cut into that outline at the bottom right, so it fades out. */
+.ww .bubble.editing::before,
+.ww .bubble.editing::after {
+  opacity: 0;
+}
 .ww .bubble.editing .locked {
   opacity: 0.5;
 }
 .ww .bubble.editing .chunk {
   caret-color: var(--primary);
+}
+/* The greeting dims by color, not opacity, so the explanation that opens
+   from the pill stays at full strength. */
+.ww .bubble .locked.hi {
+  color: #fff;
+  transition: color 0.35s;
+}
+.ww .bubble.editing .locked.hi {
+  opacity: 1;
+  color: rgba(28, 28, 30, 0.5);
+}
+/* The first name is a merge field: a pill whose sample names change in
+   place. Every name sits in one grid cell, so the pill is as wide as the
+   widest name and the sentence never moves. A tap opens one line that says
+   what it is. */
+.ww .fn {
+  position: relative;
+  display: inline-grid;
+  vertical-align: baseline;
+  margin: 0;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.15;
+  color: inherit;
+  text-align: center;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9999px;
+  padding: 0 8px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.3s,
+    border-color 0.35s;
+}
+/* One move of a slot machine: the name on show fades as it drops out of the
+   bottom while the next fades in from the top. A name waits above, unseen
+   (no transition back up); .on brings it down to rest; .out carries it on
+   down and away. */
+.ww .roll {
+  display: grid;
+  clip-path: inset(0);
+}
+.ww .roll > span {
+  grid-area: 1 / 1;
+}
+.ww .roll > .n,
+.ww .av.roll > span {
+  opacity: 0;
+  transform: translateY(-85%);
+}
+.ww .roll > .n.on,
+.ww .av.roll > span.on {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.4s ease 0.08s;
+}
+.ww .roll > .n.out,
+.ww .av.roll > span.out {
+  opacity: 0;
+  transform: translateY(85%);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s ease;
+}
+.ww .fn .gen {
+  display: none;
+}
+.ww .fn.still .n {
+  display: none;
+}
+.ww .fn.still .gen {
+  display: block;
+}
+.ww .fn:hover,
+.ww .fn[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.36);
+}
+.ww .fn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.ww .bubble.editing .fn {
+  background: rgba(11, 21, 41, 0.05);
+  border-color: rgba(11, 21, 41, 0.24);
+}
+.ww .bubble.editing .fn:hover,
+.ww .bubble.editing .fn[aria-expanded='true'] {
+  background: rgba(11, 21, 41, 0.1);
+}
+.ww .bubble.editing .fn:focus-visible {
+  outline-color: var(--primary);
+}
+.ww .fntip {
+  position: absolute;
+  left: var(--tl, -31px);
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  background: #fff;
+  color: var(--fg);
+  font-family: var(--opensans);
+  font-size: var(--t-small);
+  line-height: var(--lh-small);
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+  border-radius: 12px;
+  padding: 8px 12px;
+  box-shadow:
+    0 10px 24px -8px rgba(11, 21, 41, 0.35),
+    0 0 0 1px rgba(11, 21, 41, 0.06);
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  transform-origin: var(--ax, 60px) 100%;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 5;
+}
+.ww .fntip::after {
+  content: '';
+  position: absolute;
+  left: var(--ax, 60px);
+  top: 100%;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  transform: translate(-50%, -6px) rotate(45deg);
+  box-shadow: 3px 3px 4px -2px rgba(11, 21, 41, 0.18);
+}
+.ww .fn[aria-expanded='true'] .fntip {
+  opacity: 1;
+  transform: none;
+}
+/* The gray circle stays; its letter makes the same move as the pill's name,
+   and the name under it fades. */
+.ww .ihead .av.roll {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.ww .ihead .av.roll > span {
+  font-size: inherit;
+  color: inherit;
+}
+.ww .ihead .who {
+  transition: opacity 0.2s;
+}
+.ww .ihead.swap .who {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .roll > span,
+  .ww .fntip,
+  .ww .ihead .who {
+    transition: none !important;
+  }
 }
 .ww .bubble::after {
   content: '';
@@ -1709,6 +1959,7 @@
   height: 22px;
   background: #fff;
   border-bottom-left-radius: 10px;
+  transition: opacity 0.35s;
 }
 .ww .iv-send {
   max-width: 200px;
@@ -2055,8 +2306,11 @@
   justify-content: space-between;
   gap: 12px;
 }
+/* The title and the values are in Open Sans, the typeface the rest of the
+   product reads in (Outfit at this size read as a small headline), and each
+   value carries a small meter so three cards compare at a glance. */
 .ww .pk .t {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
   font-size: var(--t-body);
   line-height: var(--lh-heading);
@@ -2094,6 +2348,40 @@
     transition: none;
   }
 }
+/* Long titles (Olly Farshi, Dec 9: titles in full, with the rule and the
+   two facts lined up). Three across, the cards share two rows, so the title
+   row is as tall as the longest title and nothing is cut or shrunk. The gap
+   above the facts is the fold's own padding here, so a row of cards with no
+   facts adds no height. On phones the cards stack and a long title only
+   makes its own card taller. */
+@media (min-width: 960px) {
+  .ww .picks {
+    grid-template-rows: auto auto;
+    row-gap: 0;
+  }
+  .ww .picks .pk {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 0;
+  }
+  .ww .picks .pk .factsfold {
+    padding-top: 12px;
+    transition:
+      grid-template-rows 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      padding-top 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 0.45s ease 0.12s;
+  }
+  .ww .picks .pk .factsfold.off {
+    padding-top: 0;
+    margin-top: 0;
+  }
+}
+@media (min-width: 960px) and (prefers-reduced-motion: reduce) {
+  .ww .picks .pk .factsfold {
+    transition: none;
+  }
+}
 .ww .pk .row {
   display: grid;
   gap: 4px;
@@ -2106,11 +2394,53 @@
   white-space: nowrap;
 }
 .ww .pk .row b {
-  font-family: var(--outfit);
+  font-family: var(--opensans);
   font-weight: 600;
-  font-size: var(--t-body);
+  font-size: var(--t-small);
   line-height: 1.25;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Resident interest: three rising bars, filled to the level. Time to first
+   win: three dots, filled to how long, in the value's own color. */
+.ww .pk .m-interest {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.ww .pk .m-interest i {
+  width: 4px;
+  border-radius: 1px;
+  background: var(--border-subtle);
+}
+.ww .pk .m-interest i:nth-child(1) {
+  height: 6px;
+}
+.ww .pk .m-interest i:nth-child(2) {
+  height: 10px;
+}
+.ww .pk .m-interest i:nth-child(3) {
+  height: 14px;
+}
+.ww .pk .m-interest i.f {
+  background: var(--primary);
+}
+.ww .pk .m-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ww .pk .m-time i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--border-subtle);
+}
+.ww .pk .m-time i.f {
+  background: currentColor;
 }
 .ww .pk .row b.weeks {
   color: var(--success);
@@ -2144,6 +2474,31 @@
 @media (max-width: 640px) {
   .ww .days {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The day cards keep the width they have four across and center as a row,
+   so three of them (no day in office to offer) do not hang to the left.
+   They are sized from the row, not the viewport: a scrollbar or a notch
+   takes room the viewport's width does not know about. A column here is
+   only as wide as what is in it, which would make a share of the row
+   circular, so the day screen's column takes the full width first. The
+   date menu shares the word "days" and is left as it is. */
+.ww .ls-when {
+  width: 100%;
+}
+.ww .days:not(.menu) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.ww .days:not(.menu) .day {
+  flex: 0 0 auto;
+  width: calc((100% - 30px) / 4);
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .ww .days:not(.menu) .day {
+    width: calc((100% - 10px) / 2);
   }
 }
 .ww .day {
@@ -2251,7 +2606,7 @@
 .ww .verdict {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   width: min(470px, 100%);
   background: var(--surface);
   border-radius: var(--r-md);
@@ -2276,6 +2631,30 @@
   font-size: var(--t-body);
   line-height: var(--lh-body);
   text-wrap: pretty;
+}
+/* The box keeps one height: every verdict is laid out in the same cell, and
+   only the one picked is shown. The others are drawn from attributes, so
+   they hold the room without being text on the page. */
+.ww .verdict .vtext {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: center;
+}
+.ww .verdict .vtext > p {
+  grid-area: 1 / 1;
+}
+.ww .verdict .vsize {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ww .verdict .vsize::before {
+  content: attr(data-title);
+  font-family: var(--outfit);
+  font-weight: 600;
+}
+.ww .verdict .vsize::after {
+  content: ' ' attr(data-text);
 }
 .ww .verdict b {
   font-family: var(--outfit);
@@ -2496,12 +2875,7 @@
     display: none;
   }
   .ww .foot .facts .btn.ol {
-    background: transparent;
-    border-color: transparent;
-    color: var(--tertiary-dark);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    padding: 0 6px;
+    padding: 0 12px;
   }
   .ww .menu,
   .ww .menu.up {
@@ -2568,6 +2942,9 @@
     grid-template-columns: 1fr;
     gap: 8px;
   }
+  .ww .days:not(.menu) .day {
+    width: 100%;
+  }
   .ww .day {
     flex-direction: row;
     align-items: baseline;
@@ -2587,11 +2964,13 @@
   }
   .ww .foot .facts .btn {
     font-size: var(--t-small);
-    padding: 0 12px;
+    padding: 0 10px;
   }
-  .ww .foot .facts .btn.link,
-  .ww .foot .facts .btn.ol {
+  .ww .foot .facts .btn.link {
     padding: 0 4px;
+  }
+  .ww .foot .facts .btn.ol {
+    padding: 0 8px;
   }
   .ww .foot .facts .acts .btn.iv-send.out {
     margin-left: -6px;
@@ -2632,26 +3011,6 @@
 .ww .map .maplibregl-ctrl-bottom-right,
 .ww .thumb .maplibregl-ctrl-bottom-right {
   z-index: 3;
-}
-
-/* Done: the frame slides closed and the stage goes dark before the page changes. */
-.ww .exit {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  background: #000;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 1.3s ease;
-}
-.ww .exit.in {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ww .exit {
-    transition: none;
-  }
 }
 
 /* A message outside the flow (impersonation), above the stage. */
@@ -2695,22 +3054,101 @@
   opacity: 1;
 }
 
-.ww .dlab {
+/* Another day (Olly Farshi, Dec 9): one date with an earlier and a later
+   arrow. The arrows are white circles with the dark border, like every
+   secondary control. The date is keyed by its day, so a new one fades and
+   rises in. */
+.ww .stepr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  padding: 6px;
+  width: min(400px, 100%);
+}
+.ww .stepr button {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--tertiary-dark);
+  background: #fff;
+  color: var(--tertiary-dark);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background 0.18s,
+    opacity 0.18s;
+}
+.ww .stepr button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ww .stepr button:hover {
+  background: #f1f3f6;
+}
+.ww .stepr button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ww .stepr button:disabled:hover {
+  background: #fff;
+}
+.ww .stepr button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.ww .stepr .sd {
+  flex: 1;
+  min-width: 0;
+}
+.ww .stepr .sdin {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  line-height: 1.25;
+  animation: ww-stepday 0.24s ease both;
+}
+.ww .stepr .sdin b {
+  font-family: var(--outfit);
+  font-weight: 600;
+  font-size: var(--t-body);
+  white-space: nowrap;
+}
+.ww .stepr .sdin span {
   font-size: var(--t-small);
+  line-height: var(--lh-small);
   color: var(--subtle);
 }
-.ww .dlab input {
-  font: inherit;
-  font-size: var(--t-control);
-  padding: 8px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--fg);
+@keyframes ww-stepday {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .stepr .sdin {
+    animation: none;
+  }
+}
+@media (max-width: 379px) {
+  .ww .stepr .sdin b {
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* The day menu shares the word "days" with the row of day chips, whose
@@ -2724,7 +3162,7 @@
   }
 }
 
-/* The part of the invite they can change is tappable: it starts editing. */
-.ww .bubble:not(.editing) .chunk {
+/* The invite is tappable anywhere on the bubble: it starts editing. */
+.ww .bubble:not(.editing) {
   cursor: text;
 }

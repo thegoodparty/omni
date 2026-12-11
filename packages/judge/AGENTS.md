@@ -6,7 +6,11 @@ and grades the pairs.
 
 For choosing, writing, and running suites, see [Writing agent evals](../../docs/agent-evals.md).
 
-## Rules, enforced by construction
+Expected-result suites use their own checks on one output. Set `skip: true`
+to register the suite as skipped. Pairwise suites currently register as
+skipped; the comparison runner below is retained for when they resume.
+
+## Pairwise runner rules
 
 - **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
   configurable. A case whose completed first pass confirms a regression runs 3
@@ -23,8 +27,7 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 - **No page replay, no pinned data version.** Both arms run at once, so the web
   and the voter mart are the same for both.
 - **A suite never writes an org.** It writes the input shape the run route takes
-  (`organization_slug` included, from `ctx.org.slug`), so one suite judges a run
-  on either engine.
+  (`organization_slug` included, from `ctx.org.slug`) for both arms.
 
 ## Implementation
 
@@ -44,12 +47,13 @@ engine identity today; annotations say `not reported` when it is missing.
 | `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
 | `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
 | `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, the results JSON, and the replies file             |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
 | `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
 | `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
 | `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
 | `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
+| `src/caseConsistencyCli.ts`       | How consistently each case's replies meet its pass rule, read from saved results files   |
 
 ## The grader
 
@@ -60,15 +64,37 @@ material difference. Disagreements are recorded separately. The `handledWhen`
 rule is another source of evidence: one output fully meets it and the other
 does not.
 
+Each grading order is retried on its own, up to `GRADING_TRIES` (3) tries,
+when its answer does not parse (`NoObjectGeneratedError`), does not read each
+criterion once (`IncompleteGradingError` from `readSlotVerdict`), or meets a
+429 the AI SDK's own retries did not clear. The wait is the 429's
+`retry-after-ms` or `retry-after` header, capped at a minute, else backoff
+(2 s and 4 s; 15 s and 30 s for a rate limit). Every other error is thrown on
+its first try, so a refused credential still stops the run. A try that returns
+a usable reading is final: the other order is never re-asked, and only the
+successful call's usage is counted.
+
+Each order keeps its `tries` and the answering call's `finishReason` and token
+usage, and the results file carries them, so a retry that recovered is visible.
+When every try fails, `GradingFailedError` carries each try's failure, finish
+reason and token counts (`failedTries`, also on the not-judged attempt), and its
+message lists them before the last error, because the report shortens it.
+
 `generateObject` from `ai` with a Zod schema — never a provider SDK — so
 `JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
 so `anthropic/claude-sonnet-5-5` needs `ANTHROPIC_API_KEY`; a prefix it does not
 know goes to the AI SDK's default provider, the gateway, which needs
-`AI_GATEWAY_API_KEY`.
+`AI_GATEWAY_API_KEY`. The call sets its own output cap,
+`GRADING_MAX_OUTPUT_TOKENS` (128,000, `claude-sonnet-5-5`'s maximum): thinking
+counts against it and cannot be turned off, and a provider whose model table
+lacks the id sends its own fallback instead (4,096 in `@ai-sdk/anthropic`
+3.0.86, which cut gradings off before they parsed).
 
 The verdict does not pool votes across cases. Both grading orders must
-identify the same criterion and direction, and the change must recur in at
-least two attempts on the same case. A suite is **WORSE** only when some case
+identify the same criterion and direction, and the change must recur on the
+same case: a regression in at least two attempts (`CONFIRMING_ATTEMPTS`), an
+improvement in all three first-pass attempts (`ATTEMPTS_PER_PASS`), since
+nothing re-checks one. A suite is **WORSE** only when some case
 also passes a re-check: a second pass of that case confirms a regression on the
 same criterion, at least 5 of the 6 attempts read it worse and none better
 (`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
@@ -77,7 +103,10 @@ WORSE. A re-check that could not run (the base or candidate changed or the base
 commit could not be read) does not count; one skipped for the cap does not
 invalidate the suite. A suite with any unjudged pair is **CAN'T JUDGE**, even if
 another case confirmed a regression. Otherwise, if nothing is WORSE, a confirmed
-improvement makes it **BETTER**. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
+improvement makes it **BETTER**. An improvement read in two of the three
+first-pass attempts is a **possible improvement** (`possibleImprovements` on the
+case tally and the suite verdict): listed, never BETTER. Pass 2 never counts
+toward an improvement. With neither, it is **NO DIFFERENCE FOUND**. Improvements on
 other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
 holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
 run pairs, so the rule and its published false rate cannot drift apart.
@@ -105,7 +134,7 @@ not substitute `[the run failed: ...]`:
 that lets the grader reward the arm that happened to run (PR #3926).
 
 If either arm cannot produce output, or grading either order still fails after
-any retries, the case throws and the suite reports **CAN'T JUDGE**. This applies
+its retries, the case throws and the suite reports **CAN'T JUDGE**. This applies
 to attempts 1 to 3 and re-check attempts 4 to 6. A fully judged tie counts as a
 judged pair. The report keeps partial evidence and lists the case, attempt, side,
 run IDs and error for every failure. The suite's counts include both passes;
@@ -127,7 +156,8 @@ these:
   401/403. Nothing later can be graded, so no later attempt, test user or
   grading call is started.
 - **A case produced no first-pass judgments.** None of its three first-pass
-  attempts could be judged, so the invocation stops.
+  attempts could be judged, so the invocation stops. The reason names the
+  sides that failed (the base, the candidate, the grader).
 
 A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
 takes the stop before it reads any case, so a WORSE or BETTER reading from an
@@ -158,23 +188,38 @@ finished WORSE.
 
 ## Debugging a CAN'T JUDGE
 
-1. Read the job summary's **Not judged attempts** table. Each row names the
-   case and attempt, which side failed (`base`, `candidate`, or `grader`), its
-   run IDs with status, and the error.
+1. Read the job summary's **Why pairs were not judged** table first: per
+   suite, attempts the base or candidate failed to answer, pairs the grader
+   failed to grade, and attempts a stop never ran. An arm that failed to
+   answer is about that build; a grader failure is about the judge. Then the
+   **Not judged attempts** table: each row names the case and attempt, which
+   side failed (`base`, `candidate`, or `grader`), its run IDs with status,
+   and the error.
 2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
-   `experiment_run`/agent-run row. `superseded` means a deploy requeued it. A
-   401 on a poll while the run is still going is the arm's token past its hour:
+   `AgentRun` row. `superseded` means the run was replaced, for example after
+   its definition changed. A 401 while the run is still going means the arm's
+   token passed its hour:
    `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
    means the renewal itself failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the grading schema or the call
-   errored. Rerun one case locally (`-t <case>`) with base and candidate both set
+   errored. `The grader failed 3 tries` means a retryable failure (unparseable,
+   incomplete or rate limited) recurred on every try; any other error was not
+   retried. After 3 failed tries the message lists each try's finish reason
+   and input/output tokens: `length` is an answer cut off at the output cap
+   (or, rarely, the context window), `content-filter` a refusal, `stop` a
+   finished answer that still failed the schema, and `rate limited` a try that
+   got no answer. The guard comment counts how the last try ended across the
+   pairs the judge failed to grade, with `other error` for one never retried. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
-5. Full per-run records are the `pairwise-run` annotations, printed by the
-   default reporter on a local run; CI does not keep them.
+5. Full per-run records are the `pairwise-run` annotations. Vitest's default
+   reporter prints them only for a failed test (`--reporter=verbose` prints
+   them for every test), and CI keeps none of them. Their `output` is an
+   excerpt; the whole replies are in a local stability run's
+   `run-NN.replies.md` (`--replies`).
 6. The **Re-check** column explains why a re-check did not run or did not count.
    A base or candidate change between passes is fixed by running again; pass 2's
    failed attempts are in the not-judged table as attempts 4 to 6.
@@ -237,42 +282,31 @@ is left out.
 
 ## The PR guard
 
-`.github/workflows/judge-guard.yml` runs `src/guard/` and the suites inline; see [Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
-The picker chooses only inside a bound code computes: a path outside the
-preview's build inputs, or a test, doc or eval file, can add no suite, and a
-path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
-is a bound, not a hint, so widen it only for a real dependency.
-`reporter.ts` writes `{ suite, label, arms, possible }` rows to
-`JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
-base drift, and notes possible regressions from. It also writes
-the full per-case results to
-`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
-becomes the PR comment).
-
-Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
-`JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
-guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
-switch. `JUDGE_RESULTS_FILE` is the only record of a
-suite's per-attempt evidence and both grading orders' reasoning: the verdict
-table truncates evidence to 300 characters, and CI's `github-actions` reporter
-prints no attempt readings at all. `judge-eval.yml` uploads it as the
-`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
-shadow run keeps the same evidence a requested run does. Read either with
-`gh run download <run id> -n <artifact>`.
+[`.github/workflows/judge-guard.yml`](../../.github/workflows/judge-guard.yml) uses the PR diff to select suites. The picker is bounded by
+`src/guard/codeMap.ts` and reads no suite source or skip settings. The guard
+waits for the PR preview and passes its URL in `JUDGE_CANDIDATE_URL`. Vitest
+owns execution, skips, and pass/fail. The guard comment gives counts and
+links to the workflow, not raw outputs. See
+[Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
 
 ## The case stability check
 
-`npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
-new case alone through `npm run eval`, run after run, until it settles:
-**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
-reported but, as on the guard, never fails the case), **flaky** (any counted
-WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
-`stabilityCli.ts` the loop, which between two different servers applies the
-guard's base check to the commits they serve before every run;
-`stabilityReportCli.ts` folds the CI jobs' summaries into one.
-`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
-with dev on both arms: the case is in the eval file the runner executes, so
-neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+Case Scout's pairwise stability workflow defaults off while pairwise suites
+are paused. Do not turn it on until pairwise runs resume. The scout still
+proposes cases, but does not get a stability verdict to clear auto-merge.
+
+## Pass rule consistency
+
+`npm run eval:consistency -w packages/judge -- <results.json>...` reads saved
+saved pairwise results files, including a stability run's `run-NN.results.json`
+and prints, per case, how often the assistant's replies met the case's
+`handledWhen` rule. It is the list of cases where the assistant itself always
+fails or is inconsistent, as opposed to the judge. Each grading order reads both
+replies of its pair, so a reply is the value both orders agree on (yes, partly,
+no), else mixed. Both arms are pooled only when they served the same commits
+(the stability check); otherwise only base readings count, since
+pooling two builds would read a regression as an inconsistent assistant. It
+spends nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
 
 ## Tests
 
@@ -281,5 +315,5 @@ neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-eval
 for the provider and the two arms; nothing here touches a network.
 
 `src/expectedResult.test.ts` drives the expected-result helper through fake
-Vitest globals and a fake model, so it covers the registration, the three
-attempts, the annotations and the `JUDGE_MODEL` failure without a provider.
+Vitest globals and a fake model to cover registration, parallel attempts,
+per-attempt evidence, and failures without a live provider.

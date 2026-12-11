@@ -58,8 +58,17 @@ const campaign = vi.hoisted(() => ({
   current: {
     id: 9,
     details: { electionDate: '2026-11-03' } as Record<string, unknown>,
-  },
+  } as { id: number; isPro?: boolean; details: Record<string, unknown> },
 }))
+const welcomeFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock('@shared/experiments/serveWarmWelcomeFlag', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('@shared/experiments/serveWarmWelcomeFlag')
+  >()),
+  useServeWarmWelcomeFlag: () => welcomeFlag,
+}))
+const backdrop = (): HTMLElement | null =>
+  document.getElementById('gp-welcome-backdrop')
 vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [campaign.current],
 }))
@@ -92,6 +101,8 @@ describe('the campaign manager asks how the election went', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     campaign.current = { id: 9, details: { electionDate: '2026-11-03' } }
+    welcomeFlag.enabled = false
+    backdrop()?.remove()
     vi.mocked(usePathname).mockReturnValue('/dashboard')
   })
 
@@ -121,7 +132,47 @@ describe('the campaign manager asks how the election went', () => {
     expect(router.push).toHaveBeenCalledWith(
       '/dashboard/election-result?result=won',
     )
+    expect(backdrop()).toBeNull()
   })
+
+  it('puts the welcome background up on "I won" when the welcome opens next', async () => {
+    welcomeFlag.enabled = true
+    campaign.current = {
+      id: 9,
+      isPro: true,
+      details: { electionDate: '2026-11-03', party: 'independent' },
+    }
+    setup()
+    await waitFor(() => expect(surface().open).toBe(true))
+
+    act(() => chip('I won').onSelect?.())
+
+    expect(backdrop()).not.toBeNull()
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/election-result?result=won',
+    )
+  })
+
+  it.each([
+    ['in a major party', { isPro: true, party: 'Democratic Party' }],
+    ['who was never Pro', { isPro: false, party: 'independent' }],
+  ])(
+    'puts no welcome background up for a winner %s',
+    async (_who, { isPro, party }) => {
+      welcomeFlag.enabled = true
+      campaign.current = {
+        id: 9,
+        isPro,
+        details: { electionDate: '2026-11-03', party },
+      }
+      setup()
+      await waitFor(() => expect(surface().open).toBe(true))
+
+      act(() => chip('I won').onSelect?.())
+
+      expect(backdrop()).toBeNull()
+    },
+  )
 
   it('saves a loss and thanks them in the chat with the loss survey', async () => {
     vi.mocked(updateCampaign).mockResolvedValue({ id: 9 } as never)

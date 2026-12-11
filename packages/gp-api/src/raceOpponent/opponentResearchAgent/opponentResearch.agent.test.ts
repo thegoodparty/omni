@@ -1,15 +1,14 @@
+import { AgentsService } from '@/agents/agents.service'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { HttpStatus } from '@nestjs/common'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
-import { AgentModels } from '@/agents/agentModels'
+import * as agentModels from '@/agents/agentModels'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import {
   AgentRunStatus,
-  ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
 } from '@/generated/prisma'
@@ -132,13 +131,11 @@ const mockAgent = ({
       }
     },
   })
-  scopedMock(vi.spyOn(service.app.get(AgentModels), 'resolve')).mockReturnValue(
-    {
-      model,
-      modelId: 'claude-sonnet-4-6',
-      provider: 'anthropic',
-    },
-  )
+  scopedMock(vi.spyOn(agentModels, 'resolveAgentModel')).mockReturnValue({
+    model,
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
+    provider: 'anthropic',
+  })
 }
 
 const mockReachability = () =>
@@ -152,7 +149,6 @@ const mockReachability = () =>
   ).mockResolvedValue(new Date())
 
 beforeEach(() => {
-  vi.stubEnv('AGENTS_ON_GP_API', 'opponent_research')
   scopedMock(
     vi.spyOn(service.app.get(RaceContextService), 'getRaceContext'),
   ).mockResolvedValue({
@@ -283,7 +279,6 @@ describe('opponent_research on gp-api agents', () => {
   )
 
   it('dispatches only once when two starts claim the same failed pass', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     const failed = await service.prisma.raceOpponentResearch.create({
       data: {
@@ -300,10 +295,14 @@ describe('opponent_research on gp-api agents', () => {
     vi.mocked(context.getRaceContext).mockImplementation(async () => {
       if (++arrived === 2) ready.resolve()
       await ready.promise
-      return { state: 'NC', candidates: [] } as never
+      return {
+        state: 'NC',
+        officialOfficeName: 'Fayetteville City Council',
+        candidates: [],
+      } as never
     })
     const dispatch = scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     ).mockResolvedValue({ runId: 'winning-run' } as never)
 
     const responses = await Promise.all([start(), start()])
@@ -324,10 +323,9 @@ describe('opponent_research on gp-api agents', () => {
   })
 
   it('leaves a bound run alone when an earlier dispatch fails late', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
     const campaign = await seedCampaign()
     scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+      vi.spyOn(service.app.get(AgentsService), 'run'),
     ).mockImplementationOnce(async () => {
       await service.prisma.raceOpponentResearch.updateMany({
         where: { campaignId: campaign.id, opponentName: OPPONENT },
@@ -443,73 +441,68 @@ describe('opponent_research on gp-api agents', () => {
     expect(release).toHaveBeenCalledWith(research.runId)
   })
 
-  it('dispatches PMF when switched off and binds its run', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', '')
+  it('binds the dispatched run to the opponent row', async () => {
     await seedCampaign()
     const dispatch = scopedMock(
-      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
-    ).mockResolvedValue({ runId: 'pmf-run' } as never)
+      vi.spyOn(service.app.get(AgentsService), 'run'),
+    ).mockResolvedValue({ runId: 'opp-run-1' } as never)
 
     expect((await start()).status).toBe(HttpStatus.CREATED)
-    expect((await profile()).data.research.runId).toBe('pmf-run')
+    expect((await profile()).data.research.runId).toBe('opp-run-1')
     expect(dispatch).toHaveBeenCalledWith(
+      'opponent_research',
       expect.objectContaining({
-        type: 'opponent_research',
-        params: expect.objectContaining({
-          opponent: expect.objectContaining({ full_name: OPPONENT }),
-        }),
+        opponent: expect.objectContaining({ fullName: OPPONENT }),
       }),
+      expect.objectContaining({ tx: expect.anything() }),
     )
-    expect(await service.prisma.agentRun.count()).toBe(0)
   })
 
-  it.each(['native', 'PMF'] as const)(
-    'reconciles a failed %s run across a switch flip',
-    async (engine) => {
-      const campaign = await seedCampaign()
-      vi.stubEnv(
-        'AGENTS_ON_GP_API',
-        engine === 'native' ? '' : 'opponent_research',
-      )
-      const runId =
-        engine === 'native'
-          ? (
-              await service.prisma.agentRun.create({
-                data: {
-                  agentName: 'opponent_research',
-                  organizationSlug: SLUG,
-                  status: AgentRunStatus.failed,
-                  manifest: {},
-                  shapeHash: 'shape',
-                  input: {},
-                },
-              })
-            ).id
-          : (
-              await service.prisma.experimentRun.create({
-                data: {
-                  experimentType: 'opponent_research',
-                  organizationSlug: SLUG,
-                  status: ExperimentRunStatus.FAILED,
-                  runId: 'pmf-failed',
-                },
-              })
-            ).runId
-      await service.prisma.raceOpponentResearch.create({
-        data: {
-          campaignId: campaign.id,
-          kind: RaceOpponentFindingKind.opponent,
-          opponentName: OPPONENT,
-          runId,
-          status: RaceOpponentResearchStatus.running,
-        },
-      })
+  it('reconciles a failed run from the opponent row', async () => {
+    const campaign = await seedCampaign()
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.failed,
+        manifest: {},
+        shapeHash: 'shape',
+        input: {},
+      },
+    })
+    await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: RaceOpponentFindingKind.opponent,
+        opponentName: OPPONENT,
+        runId: run.id,
+        status: RaceOpponentResearchStatus.running,
+      },
+    })
 
-      expect((await profile()).data.research.status).toBe(
-        RaceOpponentResearchStatus.failed,
-      )
-    },
-  )
+    expect((await profile()).data.research.status).toBe(
+      RaceOpponentResearchStatus.failed,
+    )
+  })
+
+  // A row naming a run that is not there is not evidence the run failed: only a
+  // failed run, or the persist that writes findings, settles a pass.
+  it('leaves a row bound to a missing run alone', async () => {
+    const campaign = await seedCampaign()
+    await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: RaceOpponentFindingKind.opponent,
+        opponentName: OPPONENT,
+        runId: 'a-run-that-never-existed',
+        status: RaceOpponentResearchStatus.running,
+      },
+    })
+
+    expect((await profile()).data.research.status).toBe(
+      RaceOpponentResearchStatus.running,
+    )
+  })
 
   it.each(['missing race context', 'test mode'] as const)(
     'does not spend an attempt for %s',

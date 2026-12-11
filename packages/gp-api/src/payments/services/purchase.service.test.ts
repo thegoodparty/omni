@@ -92,6 +92,7 @@ describe('PurchaseService', () => {
     passwordResetToken: null,
     clerkId: null,
     personId: null,
+    peerlyAgentId: null,
   }
 
   const mockCampaign: Campaign = {
@@ -128,6 +129,9 @@ describe('PurchaseService', () => {
     planEndsAtOverride: null,
     planEndedAt: null,
     outreachCreditCents: 0,
+    legacyTrackerRunCreatedAt: null,
+    raceOpponentCollectionClaimedAt: null,
+    raceOpponentCollectionRunId: null,
   }
 
   // Defaults OFF (pre-feature behavior, matching the old env var's default);

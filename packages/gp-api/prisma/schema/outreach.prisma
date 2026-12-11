@@ -53,6 +53,11 @@ model Outreach {
   // chat card resolve "has this proposal been sent?" without mutating chat
   // history. Unique so a double-click cannot mint two sends.
   proposalKey                       String?                            @unique @map("proposal_key")
+  // The card a text send was built for, kept on every send from it while
+  // `proposalKey` moves between the card's draft and its sends. Not unique:
+  // two tabs can each build one, and the purchase claims them under a lock
+  // on this key so only one goes out and it takes `proposalKey` when paid.
+  cardProposalKey                   String?                            @map("card_proposal_key")
   // The priority this outreach belongs to, when it came out of one.
   priorityId                        String?                            @map("priority_id")
   priority                          Priority?                          @relation(fields: [priorityId], references: [id], onDelete: SetNull)
@@ -258,6 +263,7 @@ model Outreach {
   contactInteractionRobocalls       ContactInteractionRobocall[]
   voterFileFilterActivityConditions VoterFileFilterActivityCondition[]
   assignments                       OutreachAssignment[]
+  reviews                           OutreachReview[]
   constituentFeedback               ConstituentFeedback[]
   feedbackSynthesisRuns             FeedbackSynthesisRun[]
   contactInteractionDoorKnocks      ContactInteractionDoorKnock[]
@@ -288,6 +294,7 @@ model Outreach {
   @@index([organizationSlug])
   @@index([campaignOutreachId])
   @@index([reportBackForOutreachId])
+  @@index([cardProposalKey])
   @@map("outreach")
 }
 
@@ -346,4 +353,41 @@ model OutreachTextHandoff {
   @@index([status, sendAt])
   @@index([handler, apiStep])
   @@map("outreach_text_handoff")
+}
+
+enum OutreachReviewVerdict {
+  pass
+  unsure
+  fail
+}
+
+enum OutreachReviewTrigger {
+  finalize
+  candidate_edit
+  staff_edit
+}
+
+model OutreachReview {
+  id           Int                   @id @default(autoincrement())
+  createdAt    DateTime              @default(now()) @map("created_at")
+  outreachId   Int                   @map("outreach_id")
+  outreach     Outreach              @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  trigger      OutreachReviewTrigger
+  verdict      OutreachReviewVerdict
+  // [{ rule, source: 'code' | 'ai', verdict, note? }]
+  findings     Json
+  // sha256 of the exact message reviewed; approve only if the row still matches
+  messageHash  String                @map("message_hash")
+  shadow       Boolean
+  // set when this run called approve()
+  autoApproved Boolean               @default(false) @map("auto_approved")
+  // claims the one candidate email when the deadline sweep cancels this text
+  expiredAt    DateTime?             @map("expired_at")
+  model        String?
+  inputTokens  Int?                  @map("input_tokens")
+  outputTokens Int?                  @map("output_tokens")
+  durationMs   Int                   @map("duration_ms")
+
+  @@index([outreachId, createdAt])
+  @@map("outreach_review")
 }

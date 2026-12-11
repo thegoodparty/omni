@@ -1,3 +1,4 @@
+import { buildChatWebSearchTool } from '@/chats/services/chatWebSearch.tool'
 import { Injectable, Optional } from '@nestjs/common'
 import {
   CAMPAIGN_MANAGER_PRODUCT_OVERVIEW_SENTINEL,
@@ -73,6 +74,7 @@ import {
   type PublicProfileGate,
 } from '@/personProfiles/services/public-profile-address.service'
 import { buildCampaignManagerReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildCampaignManagerReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildCampaignManagerReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import { FeaturesService } from '@/features/services/features.service'
 import {
@@ -84,10 +86,10 @@ import { buildCampaignManagerPresentPastOutreachTool } from '../chat-tools/prese
 import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.tool'
 
 // Sensitive scope: the agent is grounded in the candidate's own campaign data,
-// so it runs Anthropic-only. The registry fails closed on any non-claude model.
+// so it runs only supported Claude models. The registry fails closed on any unsupported model.
 export const CAMPAIGN_MANAGER_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // The scripted opener, seeded as each new conversation's first assistant
@@ -181,10 +183,8 @@ const EMPTY_STORY_STATE: StoryState = {
   missing: ['why', 'background', 'positions'],
 }
 
-// Native web search only exists when the Anthropic key is configured. Read in
-// one place so the prompt's guidance and the tool registration can never
-// disagree about whether the manager can search.
-const webSearchAvailable = (): boolean => !!process.env.ANTHROPIC_API_KEY
+// Read once per turn so prompt guidance and tool registration agree.
+const webSearchAvailable = (): boolean => !!process.env.BRAVE_API_KEY
 
 // The visible date-check line. Off by default: the first week runs log-only
 // so the hits can be read before a candidate sees the line.
@@ -639,12 +639,8 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   buildTools(ctx: CampaignManagerContext): Record<string, LlmTool> {
     const tools: Record<string, LlmTool> = {}
 
-    // Web search runs through Anthropic's native tool (the scope is Claude-only)
-    // so queries stay within the enterprise agreement. Registration reads the
-    // same ctx flag the prompt's ballot guidance reads, so the prompt can never
-    // advertise a search tool that was not registered.
     if (ctx.webSearchEnabled) {
-      tools.web_search = { kind: 'native_web_search', maxUses: 5 }
+      tools.web_search = buildChatWebSearchTool()
     }
 
     // Our own published support articles. Needs no credential and no
@@ -683,6 +679,11 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
 
     if (this.pastOutreach && ctx.campaignId !== null) {
       tools.read_past_outreach = buildCampaignManagerReadPastOutreachTool({
+        outreach: this.pastOutreach,
+        campaignId: ctx.campaignId,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      })
+      tools.read_card_drafts = buildCampaignManagerReadCardDraftsTool({
         outreach: this.pastOutreach,
         campaignId: ctx.campaignId,
         timeZone: resolveSendWindowTimeZone(ctx.state),

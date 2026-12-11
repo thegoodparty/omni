@@ -1,11 +1,14 @@
 // Mounts each option's flow on the review page, or one flow alone in ?view= mode.
-// Page: [data-gp-head="option-a"] gets Restart, Desktop preview, Show how it's built when
-// the option has a build shape, and, with both products, the Serve / Win switch; [data-gp-flow="option-a"] gets the phone frame;
+// Page: [data-gp-head="option-a"] gets Restart, Desktop preview, Canvas when <main data-canvas>
+// names the canvas, Show how it's built when the option has a build shape, and, with both
+// products, the Serve / Win switch; [data-gp-flow="option-a"] gets the phone frame;
 // [data-gp-states="option-a"] gets Other states. Any [data-go] outside a frame drives
 // the flow of the option it sits in.
-// ?view=phone|desktop[&option=b][&step=2|&state=upload-failed] shows one frame alone at
+// ?view=phone|desktop[&option=b][&step=2|&state=upload-failed|&affected=contacts-list] shows one frame alone at
 // the window's size, for the Desktop preview tab and for screenshots.
 // ?view=build[&option=b] shows the option's build shape alone, for the Show how it's built tab.
+// A Claude artifact keeps only a plain #name, so with <main data-publish="artifact"> the
+// buttons link #desktop, #build and #canvas (plus -b, -win) in the same tab instead.
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -20,6 +23,7 @@ import {
   ProductContext,
   StoreContext,
   makeStore,
+  stepOrder,
   type FlowModule,
   type Product,
 } from './index'
@@ -32,6 +36,16 @@ const pageProduct = (): Product =>
   document.querySelector('main')?.getAttribute('data-product') === 'win'
     ? 'win'
     : 'serve'
+
+const artifact = () =>
+  document.querySelector('main[data-publish="artifact"]') !== null
+
+const hashView = () => {
+  const m = location.hash.match(
+    /^#(phone|desktop|build|canvas)(?:-([abc]))?(?:-(win|serve))?$/,
+  )
+  return m ? { view: m[1], option: m[2], product: m[3] } : null
+}
 
 const Missing = ({ what }: { what: string }) => (
   <p className="p-6 text-destructive">No screen "{what}" in this flow.</p>
@@ -107,6 +121,16 @@ const StateScreen = ({ flow, id }: { flow: FlowModule; id: string }) => {
   )
 }
 
+const AffectedScreen = ({ flow, id }: { flow: FlowModule; id: string }) => {
+  const store = useMemo(() => makeStore(), [])
+  const Screen = flow.affected?.[id]?.screen as ComponentType | undefined
+  return (
+    <StoreContext.Provider value={store}>
+      {Screen ? <Screen /> : <Missing what={id} />}
+    </StoreContext.Provider>
+  )
+}
+
 const Option = ({
   oid,
   flow,
@@ -122,17 +146,26 @@ const Option = ({
   const label = (p: Product) => (p === 'win' ? 'Win' : 'Serve')
   const x = oid.slice(-1)
   const one = document.querySelector('main[data-design="one"]') !== null
+  const multi = flow.products && flow.products.length > 1
+  const inPlace = artifact()
   // The tab opens the product the switch shows, not the flow's first one.
-  const preview = `?view=desktop${one ? '' : `&option=${x}`}${
-    flow.products && flow.products.length > 1 ? `&product=${product}` : ''
-  }`
+  const preview = inPlace
+    ? `#desktop${one ? '' : `-${x}`}${multi ? `-${product}` : ''}`
+    : `?view=desktop${one ? '' : `&option=${x}`}${
+        multi ? `&product=${product}` : ''
+      }`
   const build = document.querySelector(`#${oid} .build-shape`)
-    ? `?view=build${one ? '' : `&option=${x}`}`
+    ? inPlace
+      ? `#build${one ? '' : `-${x}`}`
+      : `?view=build${one ? '' : `&option=${x}`}`
     : null
-  // Set at publish, once the overview has its own link.
-  const overview =
-    document.querySelector<HTMLElement>('main[data-overview]')?.dataset
-      .overview ?? null
+  // Set at publish: a link to the canvas, or with data-publish="artifact"
+  // the canvas file in this same artifact.
+  const canvasSrc =
+    document.querySelector<HTMLElement>('main[data-canvas]')?.dataset.canvas ??
+    null
+  const canvas = canvasSrc && inPlace ? '#canvas' : canvasSrc
+  const tab = inPlace ? {} : { target: '_blank', rel: 'noopener' }
   return (
     <ProductContext.Provider value={product}>
       {nodes.head
@@ -152,10 +185,22 @@ const Option = ({
                 size="small"
                 asChild
               >
-                <a href={preview} target="_blank" rel="noopener">
+                <a href={preview} {...tab}>
                   Desktop preview
                 </a>
               </Button>
+              {canvas ? (
+                <Button
+                  id={`${x}-canvas`}
+                  variant="outline"
+                  size="small"
+                  asChild
+                >
+                  <a href={canvas} {...tab}>
+                    Canvas
+                  </a>
+                </Button>
+              ) : null}
               {build ? (
                 <Button
                   id={`${x}-build-shape`}
@@ -163,20 +208,8 @@ const Option = ({
                   size="small"
                   asChild
                 >
-                  <a href={build} target="_blank" rel="noopener">
+                  <a href={build} {...tab}>
                     Show how it&apos;s built
-                  </a>
-                </Button>
-              ) : null}
-              {overview ? (
-                <Button
-                  id={`${x}-overview`}
-                  variant="outline"
-                  size="small"
-                  asChild
-                >
-                  <a href={overview} target="_blank" rel="noopener">
-                    Overview
                   </a>
                 </Button>
               ) : null}
@@ -210,14 +243,30 @@ const Option = ({
         : null}
       {nodes.states
         ? createPortal(
-            Object.entries(flow.states ?? {}).map(([id, s]) => (
-              <figure key={id} id={`${x}-state-${id}`}>
-                <figcaption>{s.label}</figcaption>
-                <Frame className="gp-frame gp-frame--phone">
-                  <StateScreen flow={flow} id={id} />
-                </Frame>
-              </figure>
-            )),
+            // In story order: the states of step 1 first, each captioned with
+            // its step; states on no step last.
+            Object.entries(flow.states ?? {})
+              .map(([id, s]) => ({
+                id,
+                s,
+                at: stepOrder(flow).indexOf(s.of ?? ''),
+              }))
+              .sort(
+                (a, b) =>
+                  (a.at < 0 ? Infinity : a.at) - (b.at < 0 ? Infinity : b.at),
+              )
+              .map(({ id, s, at }) => (
+                <figure key={id} id={`${x}-state-${id}`}>
+                  <figcaption>
+                    {at < 0
+                      ? s.label
+                      : `${at + 1}. ${flow.steps?.find((t) => t.key === s.of)?.label ?? s.of}: ${s.label}`}
+                  </figcaption>
+                  <Frame className="gp-frame gp-frame--phone">
+                    <StateScreen flow={flow} id={id} />
+                  </Frame>
+                </figure>
+              )),
             nodes.states,
           )
         : null}
@@ -241,11 +290,14 @@ const View = ({
     flow.products?.[0] ??
     pageProduct()
   const state = params.get('state')
+  const affected = params.get('affected')
   return (
     <ProductContext.Provider value={product}>
       <Frame className={`gp-frame gp-frame--view-${view}`}>
         {state ? (
           <StateScreen flow={flow} id={state} />
+        ) : affected ? (
+          <AffectedScreen flow={flow} id={affected} />
         ) : (
           <Navigator
             oid={oid}
@@ -264,8 +316,64 @@ export const mount = (flows: Record<string, FlowModule>) => {
     Object.fromEntries(
       Object.entries(flows).map(([oid, f]) => [oid, f.paths ?? {}]),
     )
+  // shoot.mjs lays out the canvas from these: one section per step, with the states and affected screens whose of names it.
+  ;(window as unknown as { gpCanvas: Record<string, unknown> }).gpCanvas =
+    Object.fromEntries(
+      Object.entries(flows).map(([oid, f]) => [
+        oid,
+        {
+          screens: Object.keys(f.screens),
+          asides: Object.entries(f.asides ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            of: s.of,
+          })),
+          steps: stepOrder(f).map((key) => ({
+            key,
+            label: f.steps?.find((s) => s.key === key)?.label ?? key,
+          })),
+          states: Object.entries(f.states ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            of: s.of ?? null,
+          })),
+          affected: Object.entries(f.affected ?? {}).map(([key, s]) => ({
+            key,
+            label: s.label,
+            where: s.where,
+            of: s.of ?? null,
+          })),
+        },
+      ]),
+    )
   const params = new URLSearchParams(location.search)
+  const fromHash = hashView()
+  if (fromHash) {
+    params.set('view', fromHash.view)
+    if (fromHash.option) params.set('option', fromHash.option)
+    if (fromHash.product) params.set('product', fromHash.product)
+  }
+  // The views are chosen once on load, so a hash change loads the page again.
+  if (artifact()) addEventListener('hashchange', () => location.reload())
   const view = params.get('view')
+  if (fromHash) {
+    const back = document.createElement('a')
+    back.href = '#design'
+    back.id = 'gp-view-back'
+    back.textContent = 'Back to the design'
+    document.body.append(back)
+  }
+  if (view === 'canvas') {
+    const src =
+      document.querySelector<HTMLElement>('main[data-canvas]')?.dataset.canvas
+    document.body.dataset.view = view
+    const host = document.createElement('iframe')
+    host.id = 'gp-view'
+    host.title = 'Canvas'
+    if (src) host.src = src
+    document.body.append(host)
+    return
+  }
   if (view === 'build') {
     const shape = document.querySelector(
       `#option-${params.get('option') ?? 'a'} .build-shape`,

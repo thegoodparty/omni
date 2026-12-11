@@ -36,6 +36,7 @@ const mockUser: User = {
   passwordResetToken: null,
   clerkId: null,
   personId: null,
+  peerlyAgentId: null,
 }
 
 const mockCampaign = {
@@ -55,6 +56,7 @@ describe('PurchaseController', () => {
   }
   let usersService: {
     patchUserMetaData: ReturnType<typeof vi.fn>
+    getCheckoutSessionId: ReturnType<typeof vi.fn>
     compareAndSwapCheckoutSessionId: ReturnType<typeof vi.fn>
   }
   let purchaseService: {
@@ -77,6 +79,9 @@ describe('PurchaseController', () => {
     }
     usersService = {
       patchUserMetaData: vi.fn(),
+      // A rival's id by default: the common case after a lost swap is a
+      // concurrent request that already stored its own session.
+      getCheckoutSessionId: vi.fn().mockResolvedValue('cs_rival'),
       compareAndSwapCheckoutSessionId: vi.fn().mockResolvedValue(true),
     }
     purchaseService = {
@@ -284,6 +289,163 @@ describe('PurchaseController', () => {
       await expect(
         controller.createProCheckoutSession(mockUser),
       ).rejects.toThrow(ConflictException)
+    })
+
+    it('reclaims the slot when the expiry webhook cleared it before the swap (ENG-11837)', async () => {
+      // The previous-session expiry this request fires comes back as a Stripe
+      // `checkout.session.expired` webhook, which clears the stored id from
+      // another instance. The swap then misses with no rival anywhere.
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_reclaimed',
+      })
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+      usersService.compareAndSwapCheckoutSessionId
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).resolves.toEqual({ redirectUrl })
+      expect(usersService.getCheckoutSessionId).toHaveBeenCalledWith(userId)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenNthCalledWith(2, userId, null, 'cs_test_reclaimed')
+      expect(stripeService.expireCheckoutSession).not.toHaveBeenCalled()
+    })
+
+    it('retries against the predecessor id when the slot still holds it', async () => {
+      const userWithOpenSession: User = {
+        ...mockUser,
+        metaData: { checkoutSessionId: 'cs_previous_open' },
+      }
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_new',
+      })
+      usersService.getCheckoutSessionId.mockResolvedValue('cs_previous_open')
+      usersService.compareAndSwapCheckoutSessionId
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true)
+
+      await expect(
+        controller.createProCheckoutSession(userWithOpenSession),
+      ).resolves.toEqual({ redirectUrl })
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenNthCalledWith(2, userId, 'cs_previous_open', 'cs_test_new')
+      // Only the predecessor was expired; the reclaimed session is kept.
+      expect(stripeService.expireCheckoutSession).not.toHaveBeenCalledWith(
+        'cs_test_new',
+      )
+    })
+
+    it('keeps the 409 when a rival id holds the slot after the lost swap', async () => {
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValue(false)
+      usersService.getCheckoutSessionId.mockResolvedValue('cs_rival')
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      // A newer id is a real conflict: the swap is never retried and the
+      // losing session is withdrawn.
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(1)
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
+    it('keeps the 409 when the slot is empty but the retried swap loses too', async () => {
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValue(false)
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(2)
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
+    it('refuses to retry when the completion webhook emptied the slot by paying a rival', async () => {
+      // A rival wins the swap, is paid, and the paid-invoice handler flips
+      // isPro and THEN clears the slot — so the loser sees the same empty
+      // slot its own predecessor-expiry cleanup would leave. Retrying there
+      // would make its session payable on a campaign that is already Pro,
+      // double-billing the buyer.
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      campaignsService.findActiveByUserId
+        .mockResolvedValueOnce(mockCampaign)
+        .mockResolvedValueOnce({ ...mockCampaign, isPro: true })
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValueOnce(false)
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(1)
+      // The losing session is still payable, so the refusal withdraws it.
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
+    it('refuses to retry when the campaign re-read after the lost swap fails', async () => {
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      campaignsService.findActiveByUserId
+        .mockResolvedValueOnce(mockCampaign)
+        .mockRejectedValueOnce(new Error('db unavailable'))
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValueOnce(false)
+      usersService.getCheckoutSessionId.mockResolvedValue(null)
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(
+        usersService.compareAndSwapCheckoutSessionId,
+      ).toHaveBeenCalledTimes(1)
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
+    })
+
+    it('keeps the 409 and withdraws the session when the re-read fails', async () => {
+      stripeService.createCheckoutSession.mockResolvedValue({
+        redirectUrl,
+        checkoutSessionId: 'cs_test_loser',
+      })
+      usersService.compareAndSwapCheckoutSessionId.mockResolvedValue(false)
+      usersService.getCheckoutSessionId.mockRejectedValue(
+        new Error('db unavailable'),
+      )
+
+      await expect(
+        controller.createProCheckoutSession(mockUser),
+      ).rejects.toThrow(ConflictException)
+      expect(stripeService.expireCheckoutSession).toHaveBeenCalledWith(
+        'cs_test_loser',
+      )
     })
 
     it('expires the stored open checkout session on the embedded path too', async () => {

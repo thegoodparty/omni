@@ -3,7 +3,7 @@ import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { v7 as uuidv7 } from 'uuid'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { ExperimentRunStatus } from '../../generated/prisma'
+import { AgentRunStatus } from '../../generated/prisma'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
 import { SEED_BUCKET } from '../util/seedBucket'
 
@@ -91,24 +91,34 @@ describe('POST /v1/meetings/briefings/seed', () => {
     expect(res.data.itemIds).toEqual(['seed-item-1', 'seed-item-2'])
     expect(res.data.briefingId.length).toBeGreaterThan(0)
 
-    const run = await service.prisma.experimentRun.findFirstOrThrow({
+    const run = await service.prisma.agentRun.findFirstOrThrow({
       where: { organizationSlug: eoOrgSlug },
     })
-    expect(run.experimentType).toBe('meeting_briefing')
-    expect(run.status).toBe(ExperimentRunStatus.COMPLETED)
+    expect(run.agentName).toBe('meeting_briefing')
+    expect(run.status).toBe(AgentRunStatus.completed)
 
     // Pin the pointers the row advertises, not just that a read succeeds. This
     // is what the bucket-keyed stub above buys: a row carrying the literal
     // bucket "seed" is what made this endpoint fail 768 times in seven days,
     // and with the old key-only store every assertion in this test passed
     // regardless of the bucket written.
+    //
+    // A native run keeps no S3 pointer of its own: the artifact lives on the
+    // run row and the key the seed owns is its own signature, carried in
+    // `input` so a re-seed can tell its run from a real agent's.
     const row = await service.prisma.meetingBriefing.findFirstOrThrow({
       where: { electedOfficeId: eoId },
     })
     expect(row.artifactBucket).toBe(SEED_BUCKET)
     expect(row.artifactKey).toBe(`briefing-seed/${eoId}/${MEETING_DATE}.json`)
-    expect(run.artifactBucket).toBe(SEED_BUCKET)
-    expect(run.artifactKey).toBe(row.artifactKey)
+    expect(row.agentRunId).toBe(run.id)
+    expect(row.experimentRunId).toBeNull()
+    expect(row.sourceRunCreatedAt).toEqual(run.createdAt)
+    expect(run.input).toEqual({
+      organizationSlug: eoOrgSlug,
+      artifactKey: row.artifactKey,
+    })
+    expect(run.artifact).toEqual(row.artifact)
 
     // The read endpoint re-parses the S3 object, so this asserts the seeded
     // artifact survives the real serve path — not just that a row exists.
@@ -181,22 +191,66 @@ describe('POST /v1/meetings/briefings/seed', () => {
       where: { electedOfficeId: eoId },
     })
     expect(rows).toHaveLength(1)
-    const runs = await service.prisma.experimentRun.findMany({
+    const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: eoOrgSlug },
     })
     expect(runs).toHaveLength(1)
   })
 
+  it.each([true, false])(
+    'only reseeds a legacy briefing with its deterministic key (seed: %s)',
+    async (isSeed) => {
+      const objects = stubS3()
+      const artifactKey = isSeed
+        ? `briefing-seed/${eoId}/${MEETING_DATE}.json`
+        : 'real/legacy/artifact.json'
+      const briefing = await service.prisma.meetingBriefing.create({
+        data: {
+          electedOfficeId: eoId,
+          meetingDate: parseIsoDateAsUTC(MEETING_DATE),
+          meetingTime: '18:00',
+          meetingTimezone: 'America/New_York',
+          experimentRunId: `historical-briefing-${eoOrgSlug}`,
+          artifactBucket: SEED_BUCKET,
+          artifactKey,
+        },
+      })
+
+      const res = await service.client.post<{ briefingId: string }>(
+        `${BASE}/briefings/seed`,
+        seedBody(),
+        eoHeaders(),
+      )
+      const row = await service.prisma.meetingBriefing.findUniqueOrThrow({
+        where: { id: briefing.id },
+      })
+      if (isSeed) {
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(res.data.briefingId).toBe(briefing.id)
+        expect(row.experimentRunId).toBeNull()
+        expect(row.agentRunId).not.toBeNull()
+        expect(row.artifact?.meeting_name).toBe(seedBody().meetingName)
+        expect(objects.has(`${SEED_BUCKET}/${artifactKey}`)).toBe(true)
+      } else {
+        expect(res.status).toBe(HttpStatus.CONFLICT)
+        expect(row).toEqual(briefing)
+        expect(objects.size).toBe(0)
+      }
+    },
+  )
+
   it('refuses to seed over a briefing that belongs to a real agent run', async () => {
     const objects = stubS3()
 
-    const realRun = await service.prisma.experimentRun.create({
+    const realRun = await service.prisma.agentRun.create({
       data: {
+        agentName: 'meeting_briefing',
         organizationSlug: eoOrgSlug,
-        experimentType: 'meeting_briefing',
-        status: ExperimentRunStatus.COMPLETED,
-        artifactBucket: 'real-bucket',
-        artifactKey: 'real/agent/artifact.json',
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { organizationSlug: eoOrgSlug },
+        artifact: { meeting_name: 'Real Agent Briefing' },
       },
     })
     await service.prisma.meetingBriefing.create({
@@ -205,7 +259,7 @@ describe('POST /v1/meetings/briefings/seed', () => {
         meetingDate: parseIsoDateAsUTC(MEETING_DATE),
         meetingTime: '18:00',
         meetingTimezone: 'America/New_York',
-        experimentRunId: realRun.runId,
+        agentRunId: realRun.id,
         artifactBucket: 'real-bucket',
         artifactKey: 'real/agent/artifact.json',
         artifact: {},
@@ -221,22 +275,22 @@ describe('POST /v1/meetings/briefings/seed', () => {
 
     // Every pointer on the briefing row survives, not just the ones on the run.
     // Repointing the row is what does the damage: nothing cascades from
-    // MeetingBriefing back to ExperimentRun, so the agent's run and its object
-    // in S3 are left referenced by nothing and the briefing serves seed data
-    // for that (office, date) from then on.
+    // MeetingBriefing back to AgentRun, so the agent's run and its artifact are
+    // left referenced by nothing and the briefing serves seed data for that
+    // (office, date) from then on.
     const briefing = await service.prisma.meetingBriefing.findFirstOrThrow({
       where: { electedOfficeId: eoId },
     })
-    expect(briefing.experimentRunId).toBe(realRun.runId)
+    expect(briefing.agentRunId).toBe(realRun.id)
     expect(briefing.artifactBucket).toBe('real-bucket')
     expect(briefing.artifactKey).toBe('real/agent/artifact.json')
     expect(briefing.artifact).toEqual({})
 
-    const preserved = await service.prisma.experimentRun.findUnique({
-      where: { runId: realRun.runId },
+    const preserved = await service.prisma.agentRun.findUnique({
+      where: { id: realRun.id },
     })
-    expect(preserved?.artifactBucket).toBe('real-bucket')
-    expect(preserved?.artifactKey).toBe('real/agent/artifact.json')
+    expect(preserved?.input).toEqual({ organizationSlug: eoOrgSlug })
+    expect(preserved?.artifact).toEqual({ meeting_name: 'Real Agent Briefing' })
 
     // The refusal lands before any write, so there is no run to strand and no
     // object to leave behind. Uploading first and discovering the conflict
@@ -244,10 +298,10 @@ describe('POST /v1/meetings/briefings/seed', () => {
     // reference or overwrite, because no later seed for this pair gets past
     // this check either.
     expect(objects.size).toBe(0)
-    const runs = await service.prisma.experimentRun.findMany({
+    const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: eoOrgSlug },
     })
-    expect(runs.map((r) => r.runId)).toEqual([realRun.runId])
+    expect(runs.map((r) => r.id)).toEqual([realRun.id])
   })
 
   it('commits neither pointer row when the artifact upload fails', async () => {
@@ -274,7 +328,7 @@ describe('POST /v1/meetings/briefings/seed', () => {
       where: { electedOfficeId: eoId },
     })
     expect(briefings).toEqual([])
-    const runs = await service.prisma.experimentRun.findMany({
+    const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: eoOrgSlug },
     })
     expect(runs).toEqual([])
@@ -307,15 +361,15 @@ describe('POST /v1/meetings/briefings/seed', () => {
     const after = await service.prisma.meetingBriefing.findFirstOrThrow({
       where: { electedOfficeId: eoId },
     })
-    expect(after.experimentRunId).toBe(before.experimentRunId)
+    expect(after.agentRunId).toBe(before.agentRunId)
     expect(after.artifactBucket).toBe(before.artifactBucket)
     expect(after.artifactKey).toBe(before.artifactKey)
     expect(after.artifact).toEqual(before.artifact)
 
-    const runs = await service.prisma.experimentRun.findMany({
+    const runs = await service.prisma.agentRun.findMany({
       where: { organizationSlug: eoOrgSlug },
     })
-    expect(runs.map((r) => r.runId)).toEqual([before.experimentRunId])
+    expect(runs.map((r) => r.id)).toEqual([before.agentRunId])
 
     // The read path still serves the first seed rather than 502ing, which is
     // the whole point of refusing to commit the half-applied update.

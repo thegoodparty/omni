@@ -1,7 +1,7 @@
 name: Case stability
 
 # A new eval case joins its suite only once it reads NO DIFFERENCE FOUND on
-# identical code 10 times (docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md).
+# identical code 10 times (docs/adr/2026-12-07-a-suite-is-better-only-when-an-improvement-holds-in-all-three-pairs.md).
 # This runs that check on the case scout's PRs: for each case the PR adds, the
 # stability script (packages/judge/src/stability/) judges that one case with
 # dev on both arms, run after run, one case at a time. The case lives in the
@@ -17,8 +17,8 @@ name: Case stability
 # ready_for_review: the head is unchanged, so the verdict stands and a rerun
 # would only pay for every case again.
 #
-# OFF SWITCH: set the repository variable JUDGE_CASE_STABILITY_ENABLED to
-# exactly `false` and nothing runs. Unset, or anything else, it runs.
+# Paused while pairwise suites are skipped. It runs only when the repository
+# variable JUDGE_CASE_STABILITY_ENABLED is exactly `true`.
 #
 # Not a required check: this file changes no ruleset.
 on:
@@ -31,7 +31,7 @@ on:
 # and runs no job of its own.
 concurrency:
   group: >-
-    ${{ (vars.JUDGE_CASE_STABILITY_ENABLED != 'false'
+    ${{ (vars.JUDGE_CASE_STABILITY_ENABLED == 'true'
     && github.event.pull_request.head.repo.full_name == github.repository
     && startsWith(github.event.pull_request.head.ref, 'case-scout/')
     && !startsWith(github.event.pull_request.title, '[dev]'))
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: >-
-      vars.JUDGE_CASE_STABILITY_ENABLED != 'false' &&
+      vars.JUDGE_CASE_STABILITY_ENABLED == 'true' &&
       github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'case-scout/') &&
@@ -127,14 +127,19 @@ jobs:
             cat /tmp/case-stability/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Every run's verdicts, results (both grading orders' reasoning) and log
-      # (the replies themselves), for reading a flaky case.
+      # Every run's verdicts and results (both grading orders' reasoning), for
+      # reading a flaky case. No replies: this artifact is public and a reply
+      # can carry individual voter records, so the run above leaves off
+      # --replies, and the logs stay behind because a failed case's log prints
+      # an excerpt of each reply.
       - name: Upload the runs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: case-stability-${{ strategy.job-index }}
-          path: /tmp/case-stability
+          path: |
+            /tmp/case-stability
+            !/tmp/case-stability/**/*.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -185,7 +190,7 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             const body = [
               fs.readFileSync('/tmp/comment.md', 'utf8'),
-              `[Workflow run](${runUrl}) · every run's results and log: \`gh run download ${context.runId} -p 'case-stability-*'\``,
+              `[Workflow run](${runUrl}) · every run's verdicts and results: \`gh run download ${context.runId} -p 'case-stability-*'\``,
             ].join('\n')
             const existing = await github.paginate(
               github.rest.issues.listComments,

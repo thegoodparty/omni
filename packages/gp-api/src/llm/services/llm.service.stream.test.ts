@@ -6,18 +6,14 @@ import type { ToolCallOptions } from 'ai'
 import { requestAbortSignal } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import {
   LlmService,
-  type AnthropicProvider,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
 } from './llm.service'
 
-const stubAnthropicFactory: AnthropicProviderFactory = () =>
-  ({
-    languageModel: (model: string) => ({ modelId: model }) as never,
-    webSearchTool: () => ({}) as never,
-  }) as AnthropicProvider
+const stubModelResolver: ModelResolver = (model) =>
+  ({ modelId: model }) as never
 
 const USER_MSG = { role: 'user' as const, content: 'Hi' }
 
@@ -83,7 +79,7 @@ const buildStreamService = (): {
     streamTextFn as unknown as StreamTextFn,
     vi.fn() as unknown as GenerateTextFn,
     vi.fn() as unknown as GenerateObjectFn,
-    stubAnthropicFactory,
+    stubModelResolver,
   )
   return { service, streamTextFn }
 }
@@ -91,7 +87,10 @@ const buildStreamService = (): {
 describe('LlmService.streamChatCompletion', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6,claude-opus-4-7')
+    vi.stubEnv(
+      'AI_MODELS',
+      'bedrock.anthropic.claude-sonnet-4-6,bedrock.anthropic.claude-opus-4-7',
+    )
     vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
@@ -112,7 +111,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     const result = await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -121,7 +120,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     expect(chunks).toEqual(['Hello', ' ', 'world'])
     expect(await result.finalText).toBe('Hello world')
-    expect(result.model).toBe('claude-sonnet-4-6')
+    expect(result.model).toBe('bedrock.anthropic.claude-sonnet-4-6')
 
     const usage = await result.usage
     expect(usage).toEqual({
@@ -131,6 +130,51 @@ describe('LlmService.streamChatCompletion', () => {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
     })
+  })
+
+  it('rejects private people tools before calling Fireworks', async () => {
+    const { service, streamTextFn } = buildStreamService()
+
+    await expect(
+      service.streamChatCompletion({
+        messages: [USER_MSG],
+        models: ['fireworks.deepseek-v4p1-flash-1017'],
+        tools: {
+          query_people_data: {
+            description: 'Read synthetic people data',
+            inputSchema: z.object({}),
+            execute: async () => ({}),
+          },
+        },
+      }),
+    ).rejects.toThrow('Private people tools require a Claude model')
+    expect(streamTextFn).not.toHaveBeenCalled()
+  })
+
+  it('passes private people tools to Claude', async () => {
+    const { service, streamTextFn } = buildStreamService()
+    streamTextFn.mockReturnValueOnce(fakeStreamResult())
+
+    const result = await service.streamChatCompletion({
+      messages: [USER_MSG],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
+      tools: {
+        query_people_data: {
+          description: 'Read synthetic people data',
+          inputSchema: z.object({}),
+          execute: async () => ({}),
+        },
+      },
+    })
+
+    expect(await result.finalText).toBe('ok')
+    expect(streamTextFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: expect.objectContaining({
+          query_people_data: expect.any(Object),
+        }),
+      }),
+    )
   })
 
   // Anthropic caches nothing unless the request asks, and without it every
@@ -153,7 +197,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     const result = await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -180,7 +224,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       abortSignal: controller.signal,
       temperature: 0.5,
@@ -213,7 +257,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     const result = await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -236,7 +280,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -260,7 +304,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -289,7 +333,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -381,10 +425,14 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
-        web_search: { kind: 'native_web_search', maxUses: 5 },
+        web_search: {
+          description: 'Search the web',
+          inputSchema: z.object({ query: z.string() }),
+          execute: () => ({ results: [] }),
+        },
       },
       maxSteps: 1,
     })
@@ -444,7 +492,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -501,7 +549,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -528,7 +576,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -556,7 +604,7 @@ describe('LlmService.streamChatCompletion', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -579,11 +627,14 @@ describe('LlmService.streamChatCompletion', () => {
 
     const result = await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+      models: [
+        'bedrock.anthropic.claude-sonnet-4-6',
+        'bedrock.anthropic.claude-opus-4-7',
+      ],
       retries: 0,
     })
 
-    expect(result.model).toBe('claude-opus-4-7')
+    expect(result.model).toBe('bedrock.anthropic.claude-opus-4-7')
     expect(await result.finalText).toBe('recovered')
     expect(streamTextFn).toHaveBeenCalledTimes(2)
   })
@@ -598,7 +649,10 @@ describe('LlmService.streamChatCompletion', () => {
     await expect(
       service.streamChatCompletion({
         messages: [USER_MSG],
-        models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+        models: [
+          'bedrock.anthropic.claude-sonnet-4-6',
+          'bedrock.anthropic.claude-opus-4-7',
+        ],
         retries: 0,
       }),
     ).rejects.toThrow('unauthorized')
@@ -615,18 +669,14 @@ describe('LlmService.streamChatCompletion', () => {
       retries: 0,
     })
 
-    expect(result.model).toBe('claude-sonnet-4-6')
+    expect(result.model).toBe('bedrock.anthropic.claude-sonnet-4-6')
   })
 
-  it('routes model names through the anthropic provider', async () => {
-    const anthropicResolve = vi.fn((model: string) => ({
+  it('routes model names through the shared Claude resolver', async () => {
+    const resolver = vi.fn((model: string) => ({
       provider: 'anthropic',
       modelId: model,
     }))
-    const anthropicProviderFactory: AnthropicProviderFactory = vi.fn(() => ({
-      languageModel: anthropicResolve as never,
-      webSearchTool: vi.fn() as never,
-    }))
 
     const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
     const service = new LlmService(
@@ -634,115 +684,19 @@ describe('LlmService.streamChatCompletion', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
+      resolver as never,
     )
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
-    expect(anthropicProviderFactory).toHaveBeenCalledWith({
-      apiKey: 'test-anthropic-key',
-    })
-    expect(anthropicResolve).toHaveBeenCalledWith('claude-sonnet-4-6')
+    expect(resolver).toHaveBeenCalledWith('bedrock.anthropic.claude-sonnet-4-6')
     expect(firstOrThrow(streamTextFn.mock.calls)[0].model).toEqual({
       provider: 'anthropic',
-      modelId: 'claude-sonnet-4-6',
-    })
-  })
-
-  it('registers Anthropic native web search and sets onChunk', async () => {
-    const nativeTool = { __native: true }
-    const webSearchTool = vi.fn(() => nativeTool)
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: webSearchTool as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-
-    const spec = { kind: 'native_web_search' as const, maxUses: 3 }
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: spec },
-      retries: 0,
-    })
-
-    expect(webSearchTool).toHaveBeenCalledWith(spec)
-    const call = firstOrThrow(streamTextFn.mock.calls)[0]
-    expect(call.tools.web_search).toBe(nativeTool)
-    expect(typeof call.onChunk).toBe('function')
-  })
-
-  it('fires tool hooks for native web search from onChunk', async () => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: ((m: string) => ({
-        provider: 'anthropic',
-        modelId: m,
-      })) as never,
-      webSearchTool: (() => ({})) as never,
-    })
-    const streamTextFn = vi.fn().mockReturnValue(fakeStreamResult())
-    const service = new LlmService(
-      createMockLogger(),
-      streamTextFn as unknown as StreamTextFn,
-      vi.fn() as unknown as GenerateTextFn,
-      vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
-    )
-    const onToolCallStart = vi.fn()
-    const onToolCallEnd = vi.fn()
-
-    await service.streamChatCompletion({
-      messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
-      tools: { web_search: { kind: 'native_web_search' } },
-      onToolCallStart,
-      onToolCallEnd,
-      retries: 0,
-    })
-
-    const { onChunk } = firstOrThrow(streamTextFn.mock.calls)[0]
-    onChunk({
-      chunk: {
-        type: 'tool-call',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        toolCallId: 'native-call-1',
-      },
-    })
-    onChunk({
-      chunk: {
-        type: 'tool-result',
-        toolName: 'web_search',
-        input: { q: 'x' },
-        output: { results: [] },
-        toolCallId: 'native-call-1',
-      },
-    })
-
-    expect(onToolCallStart).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      toolCallId: 'native-call-1',
-    })
-    expect(onToolCallEnd).toHaveBeenCalledWith({
-      name: 'web_search',
-      input: { q: 'x' },
-      output: { results: [] },
-      toolCallId: 'native-call-1',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     })
   })
 
@@ -754,13 +708,13 @@ describe('LlmService.streamChatCompletion', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const onStreamError = vi.fn()
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       onStreamError,
     })
@@ -804,7 +758,7 @@ describe('LlmService.streamChatCompletion', () => {
     try {
       const result = await service.streamChatCompletion({
         messages: [USER_MSG],
-        models: ['claude-sonnet-4-6'],
+        models: ['bedrock.anthropic.claude-sonnet-4-6'],
         retries: 0,
       })
       await new Promise((resolve) => setImmediate(resolve))
@@ -820,7 +774,7 @@ describe('LlmService.streamChatCompletion', () => {
 describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+    vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
     vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
@@ -836,7 +790,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const events: Array<{
@@ -848,7 +802,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -895,7 +849,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
     const onToolCallEnd = vi.fn()
     const onToolCallError = vi.fn()
@@ -903,7 +857,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -1009,7 +963,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
     const hookError = new Error('hook broke')
     const onToolCallEnd = vi.fn(() => {
@@ -1019,7 +973,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -1055,12 +1009,12 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         lookup_voter: {
@@ -1104,13 +1058,13 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const upstream = new Error('upstream broke')
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         broken_tool: {
@@ -1154,13 +1108,13 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
       streamTextFn as unknown as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      stubAnthropicFactory,
+      stubModelResolver,
     )
 
     const upstream = new Error('boom')
     await service.streamChatCompletion({
       messages: [USER_MSG],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       tools: {
         bigint_tool: {
@@ -1198,7 +1152,7 @@ describe('LlmService.buildToolSet (via streamChatCompletion)', () => {
 describe('toModelMessages conversion', () => {
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+    vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
     vi.stubEnv('TOGETHER_AI_KEY', undefined)
   })
 
@@ -1212,7 +1166,7 @@ describe('toModelMessages conversion', () => {
 
     await service.streamChatCompletion({
       messages: [{ role: 'user', content: 'hello' }],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -1235,7 +1189,7 @@ describe('toModelMessages conversion', () => {
           ],
         },
       ],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
     })
 
@@ -1258,7 +1212,7 @@ describe('toModelMessages conversion', () => {
         messages: [
           { role: 'function', name: 'old_fn', content: 'legacy' } as never,
         ],
-        models: ['claude-sonnet-4-6'],
+        models: ['bedrock.anthropic.claude-sonnet-4-6'],
         retries: 0,
       }),
     ).rejects.toThrow(

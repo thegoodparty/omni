@@ -1,14 +1,13 @@
 import { Injectable } from '@nestjs/common'
-import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateText,
   NoObjectGeneratedError,
   NoOutputGeneratedError,
   Output,
-  type LanguageModel,
   type LanguageModelUsage,
   type SystemModelMessage,
 } from 'ai'
+import { resolveInferenceModel } from '@/llm/services/inferenceModels'
 import {
   productMapReference,
   SCORING_MODEL,
@@ -37,9 +36,14 @@ export class ScoreParseError extends Error {}
 export type CostMeter = (costUsd: number) => void
 
 const metered =
-  (meter: CostMeter | undefined) =>
+  (meter: CostMeter | undefined, provider: string) =>
   ({ totalUsage }: { totalUsage: LanguageModelUsage }) =>
-    meter?.(measuredCostUsd(totalUsage))
+    meter?.(
+      measuredCostUsd(
+        totalUsage,
+        provider === 'bedrock.anthropic.messages' ? 'bedrock' : 'anthropic',
+      ),
+    )
 
 // Transcripts are in every prompt here, so spans carry neither inputs nor
 // outputs.
@@ -47,6 +51,7 @@ const telemetry = (functionId: string) =>
   ({
     isEnabled: true,
     functionId,
+    metadata: { catalogModelId: SCORING_MODEL },
     recordInputs: false,
     recordOutputs: false,
   }) as const
@@ -75,12 +80,6 @@ export const scoringSystem = (scope: string): SystemModelMessage[] => [
 // Python reader made them; the callers own the retry rules.
 @Injectable()
 export class CaseScoutModelService {
-  private model(): LanguageModel {
-    return createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY })(
-      SCORING_MODEL,
-    )
-  }
-
   async scoreTranscript(
     scope: string,
     transcript: string,
@@ -88,20 +87,22 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<ScoreResponse> {
     try {
+      const abortSignal = withTimeout(signal)
+      const model = resolveInferenceModel(SCORING_MODEL)
       const result = await generateText({
-        model: this.model(),
+        model,
         system: scoringSystem(scope),
         prompt: transcript,
         maxOutputTokens: SCORE_MAX_TOKENS,
         maxRetries: 0,
-        abortSignal: withTimeout(signal),
+        abortSignal,
         output: Output.object({ schema: ScoreResponseSchema }),
         // Never fall back to a JSON tool: the scoring call has no tools.
         providerOptions: {
           anthropic: { structuredOutputMode: 'outputFormat' },
         },
         experimental_telemetry: telemetry('caseScout.score'),
-        onFinish: metered(meter),
+        onFinish: metered(meter, model.provider),
       })
       return result.output
     } catch (err) {
@@ -121,15 +122,17 @@ export class CaseScoutModelService {
     signal: AbortSignal,
     meter?: CostMeter,
   ): Promise<string> {
+    const abortSignal = withTimeout(signal)
+    const model = resolveInferenceModel(SCORING_MODEL)
     const result = await generateText({
-      model: this.model(),
+      model,
       system,
       prompt: transcript,
       maxOutputTokens: DRAFT_MAX_TOKENS,
       maxRetries: 0,
-      abortSignal: withTimeout(signal),
+      abortSignal,
       experimental_telemetry: telemetry('caseScout.draft'),
-      onFinish: metered(meter),
+      onFinish: metered(meter, model.provider),
     })
     return result.text
   }
@@ -141,15 +144,17 @@ export class CaseScoutModelService {
     meter?: CostMeter,
   ): Promise<string> {
     try {
+      const abortSignal = withTimeout(signal)
+      const model = resolveInferenceModel(SCORING_MODEL)
       const result = await generateText({
-        model: this.model(),
+        model,
         system: SECOND_READ_PROMPT,
         prompt: secondReadMessage(draftText, sourceText),
         maxOutputTokens: SECOND_READ_MAX_TOKENS,
         maxRetries: 0,
-        abortSignal: withTimeout(signal),
+        abortSignal,
         experimental_telemetry: telemetry('caseScout.secondRead'),
-        onFinish: metered(meter),
+        onFinish: metered(meter, model.provider),
       })
       return result.text
     } catch (err) {

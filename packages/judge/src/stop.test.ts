@@ -94,3 +94,14 @@ describe('the stop state', () => {
     expect(suiteStopped()).toMatchObject({ caseId: 'a1' })
   })
 })
+
+describe('noPairsStop', () => {
+  it('names each side that failed, once, in a fixed order', () => {
+    expect(noPairsStop('a1', ['grader', 'candidate', 'grader']).reason).toBe(
+      'no pair could be judged for this case (the candidate failed to answer, the grader failed to grade)',
+    )
+    expect(noPairsStop('a1').reason).toBe(
+      'no pair could be judged for this case',
+    )
+  })
+})

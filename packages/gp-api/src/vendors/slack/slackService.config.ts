@@ -22,8 +22,9 @@ export const SLACK_CHANNEL_IDS = {
     channelToken: process.env.SLACK_BOT_10DLC_COMPLIANCE_CHANNEL_TOKEN,
   },
   [SlackChannel.botTevynApi]: {
-    channelId: process.env.SLACK_BOT_TEVYN_API_CHANNEL_ID,
-    channelToken: process.env.SLACK_BOT_TEVYN_API_CHANNEL_TOKEN,
+    // The bot Web API, which the hand-off posts' file uploads already use, so
+    // the goodparty app is a member of this channel.
+    apiChannelId: process.env.SLACK_BOT_TEVYN_API_CHANNEL_ID,
   },
   [SlackChannel.casClickupTasks]: {
     channelId: process.env.SLACK_CAS_CLICKUP_TASKS_CHANNEL_ID,

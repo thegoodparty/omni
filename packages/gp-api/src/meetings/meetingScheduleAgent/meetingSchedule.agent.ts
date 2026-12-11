@@ -9,12 +9,13 @@ import {
   MeetingScheduleOutputSchema,
 } from './meetingSchedule.schema'
 
-// The meeting_schedule experiment on gp-api's own agents. The manifest's model
+// The meeting_schedule agent on gp-api's runtime. The original model
 // is "sonnet" with thinking off.
 export const meetingScheduleAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: MeetingScheduleInputSchema,
   output: MeetingScheduleOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: MEETING_SCHEDULE_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   onArtifact: (output, run, { get }) =>

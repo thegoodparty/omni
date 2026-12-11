@@ -106,6 +106,7 @@ import {
   downloadChatAttachment,
   isSupportedAttachmentFile,
   linkErrorMessage,
+  uploadErrorMessage,
   type ChatAttachmentState,
 } from '../../../shared/agent-chat/chatAttachments-api'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -895,7 +896,11 @@ function ChiefOfStaffChatThread({
         setAttachments((prev) =>
           prev.map((a) =>
             a.id === tempId
-              ? { ...a, status: 'failed', failureReason: 'Upload failed' }
+              ? {
+                  ...a,
+                  status: 'failed',
+                  failureReason: uploadErrorMessage(err),
+                }
               : a,
           ),
         )

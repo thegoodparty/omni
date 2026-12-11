@@ -9,7 +9,13 @@ import {
 import { createArmContext, probeArm, type ArmName, type ArmUser } from './arm'
 import { createArmWatch, type ArmWatch } from './armVersion'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
-import { createGrader, DEFAULT_DIMENSIONS, type GradedPair } from './grade'
+import {
+  createGrader,
+  DEFAULT_DIMENSIONS,
+  GradingFailedError,
+  type FailedTry,
+  type GradedPair,
+} from './grade'
 import { resolveJudgeModel } from './model'
 import { noisyCriteria } from './noiseList'
 import {
@@ -144,6 +150,18 @@ export type NotJudgedAttempt = {
   side: ArmName | 'grader'
   runs: Pick<AgentRunResult, 'runId' | 'status'>[]
   error: string
+  // The grader's tries, when every one of them failed a retryable way.
+  failedTries?: FailedTry[]
+}
+
+// An arm's whole output, or why it has none. The `pairwise-run` annotation
+// carries only an excerpt.
+export type ArmReply = { output?: string; error?: string }
+
+export type PairwiseReply = {
+  attempt: number
+  base: ArmReply
+  candidate: ArmReply
 }
 
 export type PairwiseVitest = VitestGlobals & {
@@ -240,6 +258,10 @@ export const registerPairwiseSuite = <Input>(
         theCase.id,
         async (context) => {
           const annotate = annotateWith(context)
+          // Test meta, not an annotation: Vitest's default reporter prints a
+          // failed test's annotations into the log, and a reply can be long.
+          const replies: PairwiseReply[] = []
+          Object.assign(context.task.meta, { pairwiseReplies: replies })
           const armWatch = watch!
           // A case that arrives after the run stopped schedules nothing: no
           // test user, no agent run, no grading call. Its test fails, because
@@ -285,6 +307,14 @@ export const registerPairwiseSuite = <Input>(
                     ),
                   ),
                 )
+                replies.push({
+                  attempt,
+                  base: { output: base!.output, error: base!.error },
+                  candidate: {
+                    output: candidate!.output,
+                    error: candidate!.error,
+                  },
+                })
                 for (const [side, arm] of [
                   ['base', base!],
                   ['candidate', candidate!],
@@ -327,6 +357,9 @@ export const registerPairwiseSuite = <Input>(
                     reasoning,
                     handled,
                     changes,
+                    tries,
+                    finishReason,
+                    usage,
                   } of pair.orders) {
                     await annotate(
                       JSON.stringify({
@@ -335,6 +368,9 @@ export const registerPairwiseSuite = <Input>(
                         reasoning,
                         handledWhen: handled,
                         changes,
+                        tries,
+                        finishReason,
+                        usage,
                       }),
                       'pairwise-order',
                     )
@@ -357,6 +393,9 @@ export const registerPairwiseSuite = <Input>(
                       ({ runId, status }) => ({ runId, status }),
                     ),
                     error: excerpt(String(error)),
+                    ...(error instanceof GradingFailedError
+                      ? { failedTries: error.failedTries }
+                      : {}),
                   })
                   await annotate(
                     `Attempt ${attempt}: ${excerpt(String(error))}`,
@@ -419,7 +458,12 @@ export const registerPairwiseSuite = <Input>(
           // report and in the suite's coverage, and then stops the run. Nothing
           // was compared, and no later case can improve on that answer.
           if (first.length === 0 && suiteStopped() === undefined)
-            stopRun(noPairsStop(theCase.id))
+            stopRun(
+              noPairsStop(
+                theCase.id,
+                missed.map(({ side }) => side),
+              ),
+            )
           const stopped = suiteStopped()
           if (stopped !== undefined) {
             const message = stopMessage(suite.name, stopped)
@@ -486,8 +530,8 @@ export const definePairwiseAgentEvalSuite = <Input>(
 ): PairwiseAgentEvalSuite<Input> => {
   const suite = createPairwiseAgentEvalSuite(name, definition)
   const vitest = vitestGlobals()
-  const { beforeAll, afterAll } = globalThis as Partial<PairwiseVitest>
-  if (vitest && beforeAll && afterAll)
-    registerPairwiseSuite(suite, { ...vitest, beforeAll, afterAll })
+  vitest?.describe.skip(suite.name, () => {
+    for (const theCase of suite.cases) vitest.it(theCase.id, () => {})
+  })
   return suite
 }

@@ -66,10 +66,12 @@ describe('PUT /v1/campaigns/mine (updateJsonFields)', () => {
     expect(persisted.details).toMatchObject({ state: 'CA', city: 'Oakland' })
   })
 
-  it('tracks the campaign in the CRM on a successful update', async () => {
+  it('queues the CRM sync on a successful update instead of doing it inline', async () => {
     const { org, campaign } = await seedCampaign()
     const crm = service.app.get(CrmCampaignsService)
-    const trackSpy = vi.spyOn(crm, 'trackCampaign').mockResolvedValue(undefined)
+    const trackSpy = vi
+      .spyOn(crm, 'scheduleCampaignTrack')
+      .mockResolvedValue(undefined)
 
     const result = await service.client.put(
       '/v1/campaigns/mine',
@@ -506,14 +508,22 @@ describe('PUT /v1/campaigns/mine — stale election-result reset (ENG-10954)', (
 })
 
 describe('CampaignsService.updateJsonFields — update did not resolve', () => {
-  it('throws and does not track when the campaign is missing', async () => {
+  // WEB-4384 (#804) made this throw because a null return had been ignored and
+  // callers went on to track a campaign that was never saved. The null return
+  // is what fixes that; the 500 additionally turned every vanished-row race
+  // into an internal error (ENG-11832: a Stripe cancellation racing an account
+  // deletion). The caller now decides — the user-facing edit routes 404, and
+  // persistCampaignProCancellation acknowledges.
+  it('returns null and does not track when the campaign is missing', async () => {
     const campaigns = service.app.get(CampaignsService)
     const crm = service.app.get(CrmCampaignsService)
-    const trackSpy = vi.spyOn(crm, 'trackCampaign').mockResolvedValue(undefined)
+    const trackSpy = vi
+      .spyOn(crm, 'scheduleCampaignTrack')
+      .mockResolvedValue(undefined)
 
     await expect(
       campaigns.updateJsonFields(999_999, { details: { city: 'Nowhere' } }),
-    ).rejects.toBeInstanceOf(InternalServerErrorException)
+    ).resolves.toBeNull()
 
     expect(trackSpy).not.toHaveBeenCalled()
   })

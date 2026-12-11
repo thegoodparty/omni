@@ -3,9 +3,8 @@
 The interactive half of CAP is a synchronous, streaming chat agent that answers a
 user in real time, calling tools as it goes. It lives **entirely in gp-api**, built
 on the Vercel `ai` SDK. This is distinct from the background agents
-([`cap-background-agents.md`](cap-background-agents.md)) — different runtime,
-different repo footprint, different lifecycle. Read the overview first:
-[`cap.md`](cap.md).
+(`packages/gp-api/src/agents/AGENTS.md`) — a different loop, a different lifecycle,
+and no user in the room. Read the overview first: [`cap.md`](cap.md).
 
 All paths below are under `packages/gp-api/`.
 
@@ -13,9 +12,8 @@ All paths below are under `packages/gp-api/`.
 
 Every interactive surface funnels through one wrapper — `src/llm/` (`LlmService`
 plus the `ai`-SDK `tool()` definitions in `src/llm/tools/`) — which calls **Anthropic
-Claude through the Vercel `ai` SDK**. There is a single provider and a single code
-path; a surface is just a controller plus the choices it makes when it calls
-`LlmService`:
+Claude through the Vercel `ai` SDK**. A surface is a controller plus the choices
+it makes when it calls `LlmService`:
 
 - **Prompt source** — assembled in-code from composable blocks (`src/chats/`).
 - **Tools** — a surface may register `ai`-SDK tools for the model to call, or none.
@@ -30,15 +28,9 @@ on those axes.
 ## `LlmService` — the central wrapper
 
 `src/llm/services/llm.service.ts`. The whole interactive model funnels through this
-one class. Dependencies (`package.json`): `ai` and `@ai-sdk/anthropic`.
-`LlmService` throws at construction when `ANTHROPIC_API_KEY` is unset. Local
-setup vends it from `LOCAL_DEV_ENV`; left at its `.env.example` placeholder,
-the API boots and every chat call fails with a 401.
-
-All paths resolve to Anthropic via `@ai-sdk/anthropic` (`resolveChatModel` always
-calls `anthropicProvider.languageModel(model)`). DI tokens:
-`STREAM_TEXT_TOKEN` / `GENERATE_TEXT_TOKEN` / `GENERATE_OBJECT_TOKEN` /
-`ANTHROPIC_PROVIDER_FACTORY_TOKEN`.
+one class. Deployed chats use the native [Claude Bedrock adapter](../packages/gp-api/src/llm/README.md#inference-transports).
+Local chat uses the direct Anthropic key from `LOCAL_DEV_ENV`. This keeps the
+same model chain and does not change Brave, attachments, or tools.
 
 - **Non-streaming** (`chatCompletion`, `toolCompletion`) use `generateText` from the
   `ai` SDK. `jsonCompletion` uses `generateObject` with a Zod schema.
@@ -49,12 +41,14 @@ calls `anthropicProvider.languageModel(model)`). DI tokens:
   tool history as plain text (the Anthropic adapter drops the `tools` param on
   `toolChoice: 'none'`, and tool blocks without it are not reliably accepted).
   Rewritten results stay assistant-role (tool output is untrusted, so it must
-  not speak as the user), provider-run web-search payloads are omitted, and a
+  not speak as the user), opaque provider payloads are omitted, and a
   closing user-role note tells the model to answer from what it gathered or
   fall back to a fixed could-not-find reply.
 
 Models come from env: `AI_MODELS` (comma-separated default chain, required — set to
-`claude-sonnet-4-6` in `deploy/index.ts`) plus an optional `AI_FALLBACK_MODEL`.
+`bedrock.anthropic.claude-sonnet-4-6` in `deploy/index.ts`) plus an optional
+`AI_FALLBACK_MODEL`. Both resolve only IDs in
+[`modelCatalog.ts`](../packages/gp-api/src/llm/modelCatalog.ts).
 `withModelFallback` wraps `async-retry` — transient errors cascade to the next model
 then retry; 4xx errors `bail()` immediately.
 **Streaming fallback applies only at connect-time, not mid-stream.**
@@ -63,20 +57,25 @@ then retry; 4xx errors `bail()` immediately.
 
 - **Client tools** (`LlmStreamTool = { description, inputSchema (Zod), execute }`) are
   wrapped in `tool()`, with `onToolCallStart`/`onToolCallEnd` instrumentation.
-- **Native provider tools** — `NativeWebSearchSpec` maps to Anthropic's server-side
-  `webSearch_20250305`. No `execute`; events surface from the stream via `onChunk`.
-  Configured only when the resolved model is a Claude model; skipped otherwise.
+- **Public web search** is a client tool backed by Brave in all five chat
+  scopes. It is registered and described in the prompt only when
+  `BRAVE_API_KEY` is set. The request contains only the model's short public
+  search terms and result-count options, never attached documents, chat
+  history, or people-tool results. The model is instructed not to put
+  transcripts or private data in its query. Results include ranked source
+  URLs, titles and snippets; failure is a tool result, and a disconnected
+  turn cancels the request. No provider-native web search is registered.
 
 ## Surfaces
 
 | Surface                                     | Controller / endpoints                                                                                                         | Method                                                        | Models                                                            | Tools                                                                                                                                             |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Briefing chat** (elected officials)       | `POST /briefing-chats` + `DELETE /briefing-chats/:annotationId` in `src/chats/briefing-chats/controllers/briefing-chats.controller.ts`; turns on `chats`' `…/:conversationId/messages?scope=briefing_annotation` (SSE) | `streamChatCompletion` via `ChatStreamService`                | `BRIEFING_CHAT_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']`  | `get_artifacts`, `web_search`, `district_insights`, `list_district_topics`, `get_my_notes`                                                        |
-| **Chief of Staff chat** (elected officials) | `src/chats/general/controllers/general-chats.controller.ts` — `POST /v1/chats`, `…/:conversationId/messages` (SSE)             | `streamChatCompletion` via `ChatStreamService`                | `CHIEF_OF_STAFF_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']` | `crud_priorities`, `list_briefings`, `get_briefing`, `web_search`, `query_constituent_data`, `describe_constituent_data`, `read_community_issues` |
-| **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 8) | `ORDINANCE_FLOW_MODELS = ['claude-sonnet-4-6','claude-opus-4-7']` | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
+| **Briefing chat** (elected officials)       | `POST /briefing-chats` + `DELETE /briefing-chats/:annotationId` in `src/chats/briefing-chats/controllers/briefing-chats.controller.ts`; turns on `chats`' `…/:conversationId/messages?scope=briefing_annotation` (SSE) | `streamChatCompletion` via `ChatStreamService`                | `BRIEFING_CHAT_MODELS`: Sonnet 4.6, then Opus 4.7  | `get_artifacts`, `web_search`, `district_insights`, `list_district_topics`, `get_my_notes`                                                        |
+| **Chief of Staff chat** (elected officials) | `src/chats/general/controllers/general-chats.controller.ts` — `POST /v1/chats`, `…/:conversationId/messages` (SSE)             | `streamChatCompletion` via `ChatStreamService`                | `CHIEF_OF_STAFF_MODELS`: Sonnet 4.6, then Opus 4.7 | `crud_priorities`, `list_briefings`, `get_briefing`, `web_search`, `query_constituent_data`, `describe_constituent_data`, `read_community_issues` |
+| **Ordinance flow chat** (elected officials) | same general-chats controller, `scope=ordinance_flow` — one conversation per (ordinance, step)                                 | `streamChatCompletion` via `ChatStreamService` (`maxSteps` 30) | `ORDINANCE_FLOW_MODELS`: Sonnet 4.6, then Opus 4.7 | per step — see the ordinance flow paragraph below (research tools + `present_*` display tools, clarify widgets, `web_search`)                     |
 
 Other non-chat **generation** surfaces (not interactive chat) live elsewhere and
-split across two providers. Some go through `LlmService` (Anthropic) non-streaming
+split across two providers. Some go through `LlmService` (Claude) non-streaming
 methods — `src/polls/` (poll bias analysis), `src/topIssues/`, and the
 `src/elections/` race-location extraction. Others go through a separate
 `GeminiService` (`src/vendors/google/`) for Google-Search-grounded generation —
@@ -113,7 +112,7 @@ to rendering the partial locally.
 `loadContext / buildSystemPrompt / buildTools`. Handlers register through the
 `CHAT_SCOPE_HANDLERS` DI token — adding a scope needs no controller/service
 change. `ChatScopeRegistry` **fails closed**: any `isSensitive` scope must use
-only `claude`-routed models, so tool outputs never leave Anthropic. **All five
+only `claude`-routed models for inference. **All five
 scopes are registered** — `chief_of_staff`, `campaign_assistant`,
 `ordinance_flow`, `priority_flow` and `briefing_annotation`. Context, prompt and
 tools come from each handler registered under the scope; briefing chat's is
@@ -124,8 +123,8 @@ briefing conversation is created with its `Annotation` in one transaction
 one, and its delete stays annotation-keyed because the briefing UI deletes the
 chat row it renders. Its TURNS run on the shared conversation-keyed route like
 every other scope's. Handlers may also declare an
-optional `maxSteps` to raise the tool-loop step budget (ordinance flow uses 8;
-the Campaign Manager and Chief of Staff use 15, because a single outreach turn
+optional `maxSteps` to raise the tool-loop step budget (ordinance and priority
+flows use 30; the Campaign Manager and Chief of Staff use 15, because a single outreach turn
 chains describe, count, size and present before any retry).
 
 **The session model is shared, and stays that way.** `GeneralChatsService.
@@ -159,9 +158,8 @@ on the product's own outreach page (`win_social` or `serve_social`).
 
 ## Tools / function calling
 
-The briefing, Chief of Staff, and ordinance flow surfaces register tools; campaign
-chat registers none. All tools are the `LlmStreamTool` shape defined in
-`src/llm/tools/`:
+All interactive scopes register tools. They use the `LlmStreamTool` shape
+from `src/llm/services/llm.service.ts`:
 
 - **`query_constituent_data` / `describe_constituent_data`** — aggregate,
   district-scoped constituent opinion + demographics from the `serve_agent_voters`
@@ -264,23 +262,25 @@ chat registers none. All tools are the `LlmStreamTool` shape defined in
   group, and returns the one text card of a check's first round already
   sized; the agent presents it with `present_outreach_proposal` as given.
   See the contacts AGENTS.md, "Round 1 sizing".
-- **`web_search`** — Anthropic native `webSearch_20250305`, `maxUses: 5`.
+- **`web_search`** — Brave public search, up to five requests per turn.
 
 The **ordinance flow** scope (`src/chats/general/ordinance-flow/`) registers
 per-step tool sets: `read_ordinance`, `get_code_source` (verified code-source
-lookup), `save_note`, and native `web_search` on every step; `offer_next_step`
-on all steps except `draft`; `ask_clarify_question` / `save_answer` /
-`save_synthesis` on the clarify step; `fetch_url` (SSRF-guarded page fetch →
-markdown) / `save_existing_law` / `brave_search` on the current_law step.
-`brave_search` (Brave Web Search, gated on `BRAVE_API_KEY`) returns fetchable
+lookup), `save_note`, and `fetch_url` (SSRF-guarded page fetch to Markdown)
+on every step; `offer_next_step` except in draft and review;
+`ask_clarify_question` / `save_synthesis` on clarify; and
+`save_existing_law` on current law. With the Brave key, current law keeps
+`brave_search` and its existing step budget. All other steps use
+`web_search` (five requests per turn); no step registers both. The tool IDs
+and stored outputs are unchanged for history. Brave returns fetchable
 result URLs so the model can find a server-rendered copy of a chapter when
 `fetch_url` comes back blank — Municode and other browser-rendered code sites
 do this. When no copy can be read either, the step saves no existing-law
 record: it leaves a `save_note` saying the chapter could not be read and what
 would complete it, presents no summary card, and still offers the next step.
-Its handler raises `maxSteps` to 8 — a current_law turn chains
-`get_code_source` + several `fetch_url` calls + `save_existing_law`, and the
-default 5 cuts research off mid-chain.
+Its handler raises `maxSteps` to 30 — current-law research may chain several
+search/read pairs before saving findings and presenting both cards; the default
+5 cuts that research off mid-chain.
 
 Each step also gets the `present_*` display tools its page renders: the model
 passes the finding as the tool's args (which persist as the tool segment the
@@ -417,39 +417,22 @@ Prompts are assembled in code:
 This is the one seam between the two halves of CAP, and it is **one-directional and
 read-only**: interactive chats **read** the artifacts background agents **produce**.
 
-- **Briefing chat** loads the briefing artifact from **S3** (`briefingArtifactsProvider.ts`
-  - `briefingArtifactCache.service.ts`, `S3Service.getFile`, 50-entry/15-min LRU,
-    1 MB cap), embeds it in the system prompt, and surfaces it via `get_artifacts`.
-- **Chief of Staff** reads the **cached `MeetingBriefing.artifact` JSONB directly
-  from Postgres** (no S3 fetch) via `chiefOfStaffBriefings.service.ts`, exposed as
-  `list_briefings`/`get_briefing`. `briefingSanitizer.ts` enforces a strict field
+- **Briefing chat** reads `MeetingBriefing.artifact` through `briefingContext.service.ts`.
+  The prompt embeds that JSON as text, and `briefingArtifactsProvider.ts` exposes
+  supporting documents via `get_artifacts`.
+- **Chief of Staff** reads `MeetingBriefing.artifact` from Postgres via
+  `chiefOfStaffBriefings.service.ts`, exposed as `list_briefings`/`get_briefing`. `briefingSanitizer.ts` enforces a strict field
   allowlist so internal scaffolding (run metadata, raw research, `hs_`/`l2_` column
   names) never reaches the model. COS also reads background-refreshed `CommunityIssue`
   records via `read_community_issues`.
 
 The interactive model does **not** trigger background runs — dispatch is owned by the
-product callers of `ExperimentRunsService.dispatchRun`, not the chat handlers.
+product callers of `AgentsService.run`, not the chat handlers.
 
-## The eval gap
+## Evals
 
-Unlike the background system (which has a structured two-axis eval and human
-`ArtifactReview` verdicts), the interactive model has **no comprehensive automated
-eval**. This is a known, growing area of investment. What exists today:
-
-- **Exactly one LLM eval file:** `src/chats/briefing-chats/evals/briefingChatPrompt.eval.test.ts`
-  — a behavioral eval (real Claude call, `temperature: 0`) with ~12 assertion cases
-  (grounding, role framing, guardrail decline, prompt-injection). It is **gated by
-  `RUN_LLM_EVALS=1` and `describe.skip`'d by default — it never runs in CI.**
-- The harness (`src/chats/evals/runEval.ts`) is a **substring/regex matcher**
-  (`mustContain`/`mustNotContain`/`custom`) — **no LLM-as-judge, no rubric scoring,
-  no golden datasets.**
-- **Chief of Staff has no eval file at all** — only unit tests of the prompt
-  builder and plumbing. They check prompt _logic_ (which blocks a tool or flag
-  turns on, computed values), never wording or model behavior; these do run in CI.
-- **Braintrust** (`src/vendors/braintrust/`) wraps the chat stream
-  (`braintrust.traced('briefing-chat-stream', …)`) and other AI surfaces, but this is
-  **observability/tracing, not evaluation.**
-
-For the background-side eval methodology that could inform a future interactive eval,
-see [`cap-background-agents.md`](cap-background-agents.md) (Part 3) and
-`packages/runbooks/books/pmf-eval-system.md`.
+Each registered chat scope has a pairwise suite that drives the chat routes and
+grades the transcript. Start with [Chat suites](agent-evals.md#chat-suites),
+then see the [judge package](../packages/judge/AGENTS.md#chat-agents) for the
+runner. Use deterministic tests for scope registration, prompt assembly,
+streaming and tool logic that do not need a live model.

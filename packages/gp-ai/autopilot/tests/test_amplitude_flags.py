@@ -1,8 +1,7 @@
 """Tests for autopilot's Amplitude Experiment management API client.
 
-httpx is mocked at the module-level function (httpx.get/post/patch), the same
-pattern pmf_engine/tests/test_broker_client.py uses against
-pmf_engine/control_plane/broker_client.py — this tree has no respx dependency.
+httpx is mocked at the module-level function (httpx.get/post/patch) — this tree
+has no respx dependency.
 """
 
 from unittest.mock import MagicMock, patch

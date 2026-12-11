@@ -10,12 +10,13 @@ import {
 
 // The race_opponent_collection experiment on gp-api's own agents: the first link
 // of the relaxed opponent chain, collecting raw sourced text about each opponent.
-// The manifest's model is "sonnet" with thinking off, and its only outside-world
+// The original model is "sonnet" with thinking off, and its only outside-world
 // tools were WebSearch and the broker's page fetch.
 export const raceOpponentCollectionAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: RaceOpponentCollectionInputSchema,
   output: RaceOpponentCollectionOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: RACE_OPPONENT_COLLECTION_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   // The collection's own persist, shared with the PMF Engine's result consumer:
@@ -31,5 +32,11 @@ export const raceOpponentCollectionAgent = defineAgent({
     await context
       .get(RaceOpponentPersistService)
       .onCollectionArtifact({ runId: run.runId, artifact: output })
+  },
+  onSuperseded: async (oldRunId, newRunId, tx) => {
+    await tx.campaign.updateMany({
+      where: { raceOpponentCollectionRunId: oldRunId },
+      data: { raceOpponentCollectionRunId: newRunId },
+    })
   },
 })

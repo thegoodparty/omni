@@ -7,7 +7,10 @@ const handler = (overrides: Partial<ChatScopeHandler>): ChatScopeHandler =>
   ({
     scope: ChatScope.chief_of_staff,
     isSensitive: true,
-    models: ['claude-sonnet-4-6', 'claude-opus-4-7'],
+    models: [
+      'bedrock.anthropic.claude-sonnet-4-6',
+      'bedrock.anthropic.claude-opus-4-7',
+    ],
     resolveConversation: () =>
       Promise.resolve({ conversationId: 'c', created: true }),
     loadContext: () => Promise.resolve({}),
@@ -17,7 +20,7 @@ const handler = (overrides: Partial<ChatScopeHandler>): ChatScopeHandler =>
   }) as ChatScopeHandler
 
 describe('ChatScopeRegistry', () => {
-  it('registers a sensitive scope with an Anthropic-only chain', () => {
+  it('registers a sensitive scope with an exact Claude chain', () => {
     const registry = new ChatScopeRegistry([handler({})])
     expect(registry.has(ChatScope.chief_of_staff)).toBe(true)
     expect(registry.get(ChatScope.chief_of_staff)?.scope).toBe(
@@ -25,18 +28,21 @@ describe('ChatScopeRegistry', () => {
     )
   })
 
-  it('fails closed when a sensitive scope has a non-claude model', () => {
-    expect(
-      () =>
-        new ChatScopeRegistry([
-          handler({ models: ['claude-sonnet-4-6', 'llama-3-70b'] }),
-        ]),
-    ).toThrowError(/Anthropic-only/)
-  })
+  it.each(['fireworks.deepseek-v4p1-flash-1017'] as const)(
+    'fails closed when a sensitive scope has an unsupported model: %s',
+    (model) => {
+      expect(
+        () =>
+          new ChatScopeRegistry([
+            handler({ models: ['bedrock.anthropic.claude-sonnet-4-6', model] }),
+          ]),
+      ).toThrowError(/non-empty Claude model chain/)
+    },
+  )
 
   it('fails closed when a sensitive scope has an empty model chain', () => {
     expect(() => new ChatScopeRegistry([handler({ models: [] })])).toThrowError(
-      /Anthropic-only/,
+      /non-empty Claude model chain/,
     )
   })
 
@@ -45,7 +51,7 @@ describe('ChatScopeRegistry', () => {
       handler({
         scope: ChatScope.campaign_assistant,
         isSensitive: false,
-        models: ['llama-3-70b'],
+        models: ['fireworks.deepseek-v4p1-flash-1017'],
       }),
     ])
     expect(registry.has(ChatScope.campaign_assistant)).toBe(true)

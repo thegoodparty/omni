@@ -22,15 +22,19 @@ export class CommunityIssueReadAdapter implements CommunityIssueReadPort {
       ),
       this.service.listForOrg(organizationSlug, electedOfficeId, 'trending'),
     ])
-    return [...topCommunity.issues, ...trending.issues].map((issue) => ({
-      id: issue.id,
-      list: issue.list,
-      title: issue.title,
-      summary: issue.summary,
-      category: issue.category,
-      rank: issue.rank,
-      prioritized: issue.prioritized,
-    }))
+    // The official dismissed these as handled or not theirs, so the
+    // assistant should not raise them.
+    return [...topCommunity.issues, ...trending.issues]
+      .filter((issue) => !issue.dismissed)
+      .map((issue) => ({
+        id: issue.id,
+        list: issue.list,
+        title: issue.title,
+        summary: issue.summary,
+        category: issue.category,
+        rank: issue.rank,
+        prioritized: issue.prioritized,
+      }))
   }
 
   getDetail(

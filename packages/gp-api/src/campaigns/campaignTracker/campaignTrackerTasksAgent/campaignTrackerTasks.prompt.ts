@@ -1,9 +1,8 @@
 import { CAMPAIGN_TASK_CATALOG } from '@goodparty_org/contracts'
 
-// The dynamic menu the agent selects from, filtered exactly as the PMF
-// Engine's attachment is (scripts/generate-tracker-catalog.ts): dynamic only,
-// and never the text/robocall sends, because the plan's contact schedule owns
-// those deterministically. gp-api's engine has no attachment channel, so the
+// The dynamic menu the agent selects from: dynamic only, and never the
+// text/robocall sends, because the plan's contact schedule owns those
+// deterministically. There is no attachment channel, so the
 // menu rides in the prompt instead.
 const taskMenu = CAMPAIGN_TASK_CATALOG.filter(
   (task) =>
@@ -20,13 +19,10 @@ const TASK_MENU = taskMenu
   )
   .join('\n')
 
-// packages/runbooks/experiments/campaign_tracker_tasks/instruction.md
-// (manifest version 1) with the PMF Engine's runtime replaced by this agent's:
-// the input is the first message, the task menu is inline instead of
-// /workspace/task_catalog.json, `listCampaignTrackerTasks` replaces the
-// tracker-tasks MCP tool, `webSearch` / `fetchPage` / `checkLink` / `renderPage`
-// replace `WebSearch` and `pmf_runtime.http`, and `submitOutput` replaces the
-// file, `validate_output.py` and the milestones.
+// The weekly tracker prompt: the input is the first message, the task menu is
+// inline, `listCampaignTrackerTasks` reads the candidate's own rows,
+// `webSearch` / `fetchPage` / `checkLink` / `renderPage` are the web, and
+// `submitOutput` is the artifact.
 export const CAMPAIGN_TRACKER_TASKS_PROMPT = `# Campaign Tracker: weekly tasks + local events
 
 You produce the candidate's prioritized task list for the upcoming week. You find a few real local community events and you select and personalize the highest-impact campaign tasks from a fixed menu. Both become one priority-ordered list the candidate works through. You write FOR the candidate: address them as "you", never by name. You never invent task types, dates, dollar figures, or compliance facts.

@@ -51,10 +51,9 @@ variable "autopilot_slack_channel" {
 }
 
 # autopilot-agent-fargate's module has no subnet output, so this is sourced
-# the same way clickup-bot's own prod root sources it: a pinned root
+# the same way clickup-bot's own prod root sourced it: a pinned root
 # variable, not remote state. Prod private subnets, matching every other
-# prod gp-ai Fargate root (e.g. ../pmf-engine-control-plane/main.tf,
-# ../clickup-bot/main.tf).
+# prod gp-ai Fargate root (../serve-analyze-fargate/main.tf).
 variable "private_subnet_ids" {
   description = "Private subnet IDs for the ECS tasks this Lambda launches"
   type        = list(string)
@@ -100,17 +99,17 @@ module "autopilot_bot" {
 }
 
 # ALB wiring lives HERE, not in shared-infra, on purpose. shared-infra's own
-# target-group/listener-rule blocks for clickup-bot/ddhq-matcher/serve-analyze
-# read those Lambdas' state via terraform_remote_state, which only works
-# because those Lambdas' state already existed before shared-infra referenced
-# it. autopilot-bot is new: its state does not exist until this root's first
-# apply, so a shared-infra reference to it would hard-fail "Unable to find
-# remote state" on every plan until this root applies FIRST — a chicken-and-
-# egg shared-infra can't be the one to resolve. Looking the listener up live
-# (not through shared-infra's state) sidesteps the ordering problem entirely:
-# this root creates the Lambda AND its ALB attachment in one state, so the
-# target group attachment can reference module.autopilot_bot's OWN outputs
-# directly, with an ordinary in-graph dependency instead of a cross-state one.
+# target-group/listener-rule block for serve-analyze reads that Lambda's state
+# via terraform_remote_state, which only works because that Lambda's state
+# already existed before shared-infra referenced it. autopilot-bot is new: its
+# state does not exist until this root's first apply, so a shared-infra
+# reference to it would hard-fail "Unable to find remote state" on every plan
+# until this root applies FIRST — a chicken-and-egg shared-infra can't be the
+# one to resolve. Looking the listener up live (not through shared-infra's
+# state) sidesteps the ordering problem entirely: this root creates the Lambda
+# AND its ALB attachment in one state, so the target group attachment can
+# reference module.autopilot_bot's OWN outputs directly, with an ordinary
+# in-graph dependency instead of a cross-state one.
 data "aws_lb" "ai" {
   name = "ai-${local.environment}"
 }
@@ -145,14 +144,15 @@ resource "aws_lambda_permission" "autopilot_bot_alb_invoke" {
   source_arn    = aws_lb_target_group.autopilot_bot.arn
 }
 
-# No x-api-key condition (unlike serve_analyze/ddhq_matcher): auth is the
+# No x-api-key condition (unlike serve_analyze): auth is the
 # HMAC signature the Lambda itself verifies against the request body
 # (AUTOPILOT_CLICKUP_WEBHOOK_SECRET / AUTOPILOT_SLACK_SIGNING_SECRET), the
 # same posture as clickup_bot's single, unconditional listener rule. One rule
 # forwards BOTH paths to the same Lambda/target group — handler.py itself
 # branches on the ALB-supplied `path` to tell ClickUp's webhook from Slack's
 # Events API (ENG-11150). Priority 30: shared-infra's own rules on this
-# listener top out at 25 (dev) / 20 (prod) as of this writing.
+# listener top out at 25 (dev) / 20 (prod), and prod's highest two were the
+# retired ddhq-matcher routes, so nothing there competes above 15 now.
 resource "aws_lb_listener_rule" "autopilot_bot" {
   listener_arn = data.aws_lb_listener.https.arn
   priority     = 30

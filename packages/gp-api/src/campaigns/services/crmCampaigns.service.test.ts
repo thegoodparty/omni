@@ -6,6 +6,7 @@ import { CampaignsService } from './campaigns.service'
 
 describe('CrmCampaignsService.trackCampaign', () => {
   const findUniqueOrThrow = vi.fn()
+  const send = vi.fn()
 
   const buildService = (isConfigured: boolean) =>
     new CrmCampaignsService(
@@ -16,6 +17,7 @@ describe('CrmCampaignsService.trackCampaign', () => {
       {} as never,
       {} as never,
       {} as never,
+      { send } as never,
       createMockLogger(),
     )
 
@@ -37,6 +39,21 @@ describe('CrmCampaignsService.trackCampaign', () => {
       'stop here',
     )
     expect(findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 123 } })
+  })
+
+  // The save path calls this instead of trackCampaign: the HubSpot work has to
+  // run behind the queue, never inside the request that saved the campaign
+  // (ENG-11842). The per-campaign group is what keeps a create from racing the
+  // save that follows it.
+  it('queues the sync instead of doing it, one group per campaign', async () => {
+    await buildService(true).scheduleCampaignTrack(123)
+
+    expect(send).toHaveBeenCalledWith(
+      'crmCampaignSync',
+      { campaignId: 123 },
+      { group: 'crm-campaign:123' },
+    )
+    expect(findUniqueOrThrow).not.toHaveBeenCalled()
   })
 })
 
@@ -80,6 +97,7 @@ describe('CrmCampaignsService 10DLC filing properties', () => {
         findUnique: vi.fn().mockResolvedValue({ testModeCreatedAt: null }),
       } as never,
       { canDownload: vi.fn().mockReturnValue(false) } as never,
+      {} as never,
       createMockLogger(),
     )
 
@@ -186,6 +204,7 @@ describe('CrmCampaignsService association labels (ENG-11031)', () => {
         },
       } as unknown as HubspotService,
       { resolveLabelId } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -297,6 +316,7 @@ describe('CrmCampaignsService.trackCampaign test-user guard', () => {
       {} as never,
       { findUnique: organizationFindUnique } as never,
       {} as never,
+      {} as never,
       createMockLogger(),
     )
 
@@ -348,6 +368,53 @@ describe('CrmCampaignsService.trackCampaign test-user guard', () => {
   })
 })
 
+// updateCrmCompany is private; accessed the same way as associateCompanyWithContact
+// above rather than driving the whole trackCampaign flow to reach one catch block.
+describe('CrmCampaignsService.updateCrmCompany', () => {
+  const companyUpdate = vi.fn()
+  const logger = createMockLogger()
+
+  const buildService = () =>
+    new CrmCampaignsService(
+      {} as never,
+      {} as never,
+      {
+        isConfigured: true,
+        client: { crm: { companies: { basicApi: { update: companyUpdate } } } },
+      } as unknown as HubspotService,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      logger,
+    )
+
+  const updateCompany = (service: CrmCampaignsService) =>
+    (
+      service as unknown as {
+        updateCrmCompany: (
+          hubspotId: string,
+          properties: unknown,
+        ) => Promise<unknown>
+      }
+    ).updateCrmCompany('hs-1', {})
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  // A failed company write used to be logged and forgotten, so the queue's
+  // attempts never ran. It has to reach the job, which dead-letters and pages
+  // once the attempts are spent (ENG-11842).
+  it('rethrows a failed update so the queued sync spends an attempt', async () => {
+    companyUpdate.mockRejectedValue(new Error('hubspot down'))
+
+    await expect(updateCompany(buildService())).rejects.toThrow('hubspot down')
+    expect(logger.error).toHaveBeenCalled()
+  })
+})
+
 describe('CrmCampaignsService.getCrmCompanyOwnerName', () => {
   const companyGetById = vi.fn()
   const ownerGetById = vi.fn()
@@ -366,6 +433,7 @@ describe('CrmCampaignsService.getCrmCompanyOwnerName', () => {
           },
         },
       } as unknown as HubspotService,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

@@ -9,14 +9,15 @@ import {
 } from './opportunitiesAndChallenges.schema'
 
 // The opportunities_and_challenges experiment on gp-api's own agents: the
-// campaign plan's Opportunities and Challenges section. The manifest's model is
+// campaign plan's Opportunities and Challenges section. The original model is
 // "sonnet" with thinking off, and it declares no scope, so there is no warehouse
 // tool: every bullet cites either the race numbers in the input or a page this
 // run fetched.
 export const opportunitiesAndChallengesAgent = defineAgent({
+  allowDeadLetterRedrive: true,
   input: OpportunitiesAndChallengesInputSchema,
   output: OpportunitiesAndChallengesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: OPPORTUNITIES_AND_CHALLENGES_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   // The plan links this run's id immediately after dispatch, so in production

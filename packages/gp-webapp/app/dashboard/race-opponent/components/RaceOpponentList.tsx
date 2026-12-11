@@ -632,14 +632,14 @@ const RaceOpponentList = ({
 
   // Page-state precedence ladder (flag-off and !isPro are resolved upstream in
   // page.tsx, so by here the candidate is flag-on + Pro). This component owns
-  // the remaining four states, in strict precedence:
+  // the remaining states:
   //   1. processing  — a run is in flight (running/discovering, or the
   //      transient idle-mid-run gap). Checked FIRST so a just-upgraded
   //      candidate with an in-flight run paints the progress screen on first
   //      render, never flickering through the empty/manual state below.
-  //   2. report      — opponents.length > 0 (the accordion of findings).
-  //   3. manual form — settled completed with zero opponents (ran, found none).
-  //   4. failed / idle prompts — the remaining settled-empty branches.
+  //   2. failure     — retry remains available alongside any previous report.
+  //   3. report      — opponents.length > 0 (the accordion of findings).
+  //   4. manual form — settled without opponents and no failure.
   // readyHold piggybacks on (1) to hold the "ready" terminal beat before the
   // report or manual form takes over.
   if (isProcessing || readyHold) {
@@ -648,37 +648,30 @@ const RaceOpponentList = ({
 
   return (
     <div className="mx-auto flex w-full max-w-[608px] flex-col gap-8">
-      {data.opponents.length === 0 ? (
-        // No opponents and not processing — a run in flight (incl. the never-ran
-        // auto-start and the idle-mid-run gap) is handled above by the processing
-        // screen early return, so this block only reaches the SETTLED-empty
-        // states. A failed run shows a retry card; every other settled-empty case
-        // (completed-with-zero, or an uncontested race that ran discovery and
-        // settled back to idle) means "we looked and found nobody", so the
-        // manual-entry form is shown directly for the candidate to add opponents
-        // by hand. The full status state-machine is ENG-10611.
-        status === 'failed' ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-6 py-12 text-center">
-            <span className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-              <TriangleAlertIcon className="size-6" aria-hidden />
-            </span>
-            <div className="flex flex-col gap-1">
-              <h2 className="text-base font-semibold text-foreground">
-                Collection failed
-              </h2>
-              <p className="max-w-sm text-sm text-muted-foreground">
-                Something went wrong gathering research on your opponents.
-              </p>
-            </div>
-            <Button
-              onClick={collect}
-              disabled={collecting || isBusy}
-              icon={<RefreshIcon className="size-4" aria-hidden />}
-            >
-              Try again
-            </Button>
+      {status === 'failed' && (
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-6 py-12 text-center">
+          <span className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+            <TriangleAlertIcon className="size-6" aria-hidden />
+          </span>
+          <div className="flex flex-col gap-1">
+            <h2 className="text-base font-semibold text-foreground">
+              Collection failed
+            </h2>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Something went wrong gathering research on your opponents.
+            </p>
           </div>
-        ) : (
+          <Button
+            onClick={collect}
+            disabled={collecting || isBusy}
+            icon={<RefreshIcon aria-hidden />}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+      {data.opponents.length === 0 ? (
+        status !== 'failed' && (
           <AddOpponentsForm
             submitting={submittingManual || collecting}
             onSubmit={submitManualOpponents}
@@ -702,7 +695,7 @@ const RaceOpponentList = ({
             </IconButton>
           </DashboardNavHeaderAction>
           <div className="flex flex-col gap-0.5">
-            <h2 className="text-lg font-semibold text-foreground">
+            <h2 className="text-base font-semibold text-foreground">
               {data.opponents.length}{' '}
               {data.opponents.length === 1 ? 'candidate' : 'candidates'} filed
               for this seat

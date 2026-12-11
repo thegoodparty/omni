@@ -2141,11 +2141,21 @@ describe('SmsFlow', () => {
 
       await waitFor(() =>
         expect(vi.mocked(createOutreach)).toHaveBeenCalledWith(
-          expect.objectContaining({ proposalKey, voterFileFilterId: 41 }),
+          expect.objectContaining({
+            sourceDraftOutreachId: 77,
+            voterFileFilterId: 41,
+          }),
           expect.anything(),
           expect.any(Function),
         ),
       )
+      expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+        expect.objectContaining({ proposalKey }),
+        expect.anything(),
+      )
+      expect(
+        vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
+      ).not.toHaveProperty('proposalKey')
     })
 
     it('tells the card when the create carrying its key is refused', async () => {
@@ -3624,6 +3634,58 @@ describe('SmsFlow', () => {
       )
       expect(payload).not.toHaveProperty('draftOutreachId')
       expect(image).toBe(savedImage)
+    })
+
+    it('reopens a draft on its saved name', async () => {
+      gateRef.set(CLEARED_GATE)
+      render(
+        <SmsFlow
+          source="campaign_manager"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          initialScript="The assistant's original words."
+          resumeDraft={draftDetail({ name: 'My saved name' })}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+
+      expect(screen.getByLabelText('Name')).toHaveValue('My saved name')
+    })
+
+    it("keeps a card's saved words over the card's own when it reopens", async () => {
+      gateRef.set(CLEARED_GATE)
+      vi.mocked(updateOutreachDraft).mockClear()
+      const saved = draftDetail({
+        script:
+          'Hello {first_name}, this is Jane, candidate for City Council. ' +
+          'My edited words.\n\nPaid for by Friends of Jane. Reply STOP to opt out.',
+      })
+      vi.mocked(updateOutreachDraft).mockResolvedValue(saved)
+      render(
+        <SmsFlow
+          source="campaign_manager"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          initialScript="The assistant's original words."
+          resumeDraft={saved}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      const body = await screen.findByRole('textbox', { name: 'Message body' })
+      expect(body).toHaveTextContent('My edited words.')
+      expect(body).not.toHaveTextContent("The assistant's original words.")
+      // The seed's name check runs once the campaign loads; it must not
+      // write the card's words over the saved ones.
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+      )
+      expect(body).toHaveTextContent('My edited words.')
     })
 
     it("waits for a reopened draft's image before review writes the send", async () => {

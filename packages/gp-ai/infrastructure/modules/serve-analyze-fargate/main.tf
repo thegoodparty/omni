@@ -19,7 +19,7 @@ variable "ecr_repository_url" {
 }
 
 variable "docker_image_tag" {
-  description = "Immutable, SHA-pinned image tag (e.g. broker-a1b2c3d). No default on purpose: CI always passes it, and a default silently ships the wrong image — these modules previously defaulted to *-prod tags, so a dev root that omitted the variable would have deployed the prod image."
+  description = "Immutable, SHA-pinned image tag (e.g. serve-analyze-a1b2c3d). No default on purpose: CI always passes it, and a default silently ships the wrong image — these modules previously defaulted to *-prod tags, so a dev root that omitted the variable would have deployed the prod image."
   type        = string
 }
 
@@ -691,9 +691,7 @@ resource "aws_lambda_permission" "allow_sns_invoke_swarm_forwarder" {
 }
 
 # Slack used to be the destination for these failures; the swarm triages them as
-# bugs now. The release train refuses any plan that deletes, so the old
-# subscription is forgotten here rather than unsubscribed: it stays in AWS, still
-# delivering to shared-slack-notifier, until an operator deletes it by hand.
+# bugs now. The old subscription was dropped from state without unsubscribing.
 removed {
   from = aws_sns_topic_subscription.shared_slack_notifier
 

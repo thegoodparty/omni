@@ -1,10 +1,8 @@
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { Injectable } from '@nestjs/common'
 import {
   CommunityIssueList,
   CommunityIssuePriority,
-  ExperimentRun,
   Prisma,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -18,20 +16,8 @@ import {
 } from './communityIssueUpsert.service'
 import { shortTitle, teaser } from '../communityIssueEmailText'
 
-const COMMUNITY_ISSUE_EXPERIMENT_TYPES = new Set([
-  'top_community_issues',
-  'trending_issues',
-])
-
-// JSON.parse returns any; the result is passed straight into Zod safeParse
-// which accepts unknown — no narrower type is available at this boundary.
-const parseJson = (raw: string): Record<string, unknown> =>
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-  JSON.parse(raw) as Record<string, unknown>
-
 // What ingesting an artifact needs of the run that produced it: the id every
-// issue is stamped with, and the org whose feed and cards it writes. A PMF
-// Engine run and an AgentRun both answer these.
+// issue is stamped with, and the org whose feed and cards it writes.
 type GeneratedRun = {
   runId: string
   organizationSlug: string
@@ -88,7 +74,6 @@ export class CommunityIssueService extends createPrismaBase(
   MODELS.CommunityIssue,
 ) {
   constructor(
-    private readonly s3: S3Service,
     private readonly upsert: CommunityIssueUpsertService,
     private readonly analytics: AnalyticsService,
     private readonly dashboardCards: DashboardCardsService,
@@ -96,42 +81,10 @@ export class CommunityIssueService extends createPrismaBase(
     super()
   }
 
-  async onExperimentRunCompleted(run: ExperimentRun): Promise<void> {
-    if (!COMMUNITY_ISSUE_EXPERIMENT_TYPES.has(run.experimentType)) return
-    if (!run.artifactBucket || !run.artifactKey) {
-      this.logger.warn(
-        { runId: run.runId },
-        'community-issue run completed without artifact location',
-      )
-      return
-    }
-    const raw = await this.s3.getFile(run.artifactBucket, run.artifactKey)
-    if (!raw) {
-      this.logger.warn(
-        { runId: run.runId },
-        'community-issue artifact S3 key returned nothing',
-      )
-      return
-    }
-    let parsed: Record<string, unknown>
-    try {
-      parsed = parseJson(raw)
-    } catch (err) {
-      this.logger.error(
-        { runId: run.runId, err },
-        'community-issue artifact is not valid JSON',
-      )
-      return
-    }
-    await this.ingestArtifact(run, parsed)
-  }
-
-  // The trending_issues and top_community_issues agents' onArtifact
-  // (src/agents). Its run is an
-  // AgentRun, not an ExperimentRun, but the artifact, the validation and the
-  // upsert are the PMF Engine's. onArtifact can run twice for one run, and the
-  // upsert is one transaction that stamps every issue it writes with the run,
-  // so a run that already has stamped rows is done.
+  // The trending_issues and top_community_issues agents' `onArtifact`. It can
+  // run twice for one run, and the upsert is one transaction that stamps every
+  // issue it writes with the run, so a run that already has stamped rows is
+  // done.
   async ingestAgentArtifact(
     run: GeneratedRun,
     artifact: unknown,
@@ -328,6 +281,7 @@ export class CommunityIssueService extends createPrismaBase(
           organizationSlug,
           list: CommunityIssueList.top_community,
           archivedAt: null,
+          dismissedAt: null,
         },
         select: { title: true, summary: true, priority: true },
         orderBy: { rank: Prisma.SortOrder.asc },
@@ -337,6 +291,7 @@ export class CommunityIssueService extends createPrismaBase(
           organizationSlug,
           list: CommunityIssueList.trending,
           archivedAt: null,
+          dismissedAt: null,
         },
         select: { title: true, summary: true, priority: true },
         orderBy: { rank: Prisma.SortOrder.asc },

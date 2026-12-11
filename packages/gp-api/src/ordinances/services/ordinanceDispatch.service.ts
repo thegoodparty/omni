@@ -3,14 +3,11 @@ import { isBefore, max, subDays } from 'date-fns'
 import {
   AgentRunStatus,
   ElectedOffice,
-  ExperimentRunStatus,
   OrdinanceConfidence,
   type PrismaClient,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { AgentsService } from '@/agents/agents.service'
-import { runsOnGpApi } from '@/agents/agents.registry'
-import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
@@ -67,161 +64,85 @@ const FAILED_RETRY_BACKOFF_DAYS = 2
 const EXPECTED_VOLUME_WARN_THRESHOLD = 400
 
 // Every in-flight check in this file MUST use this set — the three earlier
-// sites diverged twice during review (AWAITING_RESUME omissions).
-const IN_FLIGHT_STATUSES: readonly ExperimentRunStatus[] = [
-  ExperimentRunStatus.QUEUED,
-  ExperimentRunStatus.RUNNING,
-  ExperimentRunStatus.AWAITING_RESUME,
-]
-
-const AGENT_IN_FLIGHT_STATUSES: readonly AgentRunStatus[] = [
+// sites diverged twice during review.
+const IN_FLIGHT_STATUSES: readonly AgentRunStatus[] = [
   AgentRunStatus.queued,
   AgentRunStatus.running,
 ]
 
 type RunPhase = 'in_flight' | 'completed' | 'failed'
 
-// One run of this agent on whichever engine ran it, reduced to the only three
-// questions this file asks of a run.
-type EngineRun = {
+// One run of this agent, reduced to the only three questions this file asks.
+type AgentRunForOrg = {
   organizationSlug: string
   phase: RunPhase
   updatedAt: Date
 }
 
-// Both engines' runs. A gate that reads one table cannot see a run the other
-// engine stored, so after a rollback it would find nothing and dispatch a
-// duplicate paid run
-// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
-//
-// The predicate is in SQL, not in memory: the sweep below asks this for the
-// whole fleet, so a run older than every question must never be a row the
-// process holds.
-const runsOnEitherEngine = async (
+// This agent's runs. The predicate is in SQL, not in memory: the sweep below
+// asks this for the whole fleet, so a run older than every question must never
+// be a row the process holds.
+const agentRunsFor = async (
   prisma: PrismaClient,
   where: { organizationSlug?: string; failedSince?: Date } = {},
-): Promise<EngineRun[]> => {
-  const org = where.organizationSlug
-    ? { organizationSlug: where.organizationSlug }
-    : {}
+): Promise<AgentRunForOrg[]> => {
   const failedSince = where.failedSince
-  const [agentRuns, experimentRuns] = await Promise.all([
-    prisma.agentRun.findMany({
-      where: {
-        agentName: FIND_EXISTING_ORDINANCES,
-        ...org,
-        OR: [
-          {
-            status: {
-              in: [...AGENT_IN_FLIGHT_STATUSES, AgentRunStatus.completed],
-            },
+  const runs = await prisma.agentRun.findMany({
+    where: {
+      agentName: FIND_EXISTING_ORDINANCES,
+      ...(where.organizationSlug
+        ? { organizationSlug: where.organizationSlug }
+        : {}),
+      OR: [
+        {
+          status: {
+            in: [...IN_FLIGHT_STATUSES, AgentRunStatus.completed],
           },
-          ...(failedSince
-            ? [
-                {
-                  status: AgentRunStatus.failed,
-                  updatedAt: { gte: failedSince },
-                },
-              ]
-            : []),
-        ],
-      },
-      select: { organizationSlug: true, status: true, updatedAt: true },
-    }),
-    prisma.experimentRun.findMany({
-      where: {
-        experimentType: FIND_EXISTING_ORDINANCES,
-        ...org,
-        OR: [
-          {
-            status: {
-              in: [...IN_FLIGHT_STATUSES, ExperimentRunStatus.COMPLETED],
-            },
-          },
-          ...(failedSince
-            ? [
-                {
-                  status: ExperimentRunStatus.FAILED,
-                  updatedAt: { gte: failedSince },
-                },
-              ]
-            : []),
-        ],
-      },
-      select: { organizationSlug: true, status: true, updatedAt: true },
-    }),
-  ])
+        },
+        ...(failedSince
+          ? [
+              {
+                status: AgentRunStatus.failed,
+                updatedAt: { gte: failedSince },
+              },
+            ]
+          : []),
+      ],
+    },
+    select: { organizationSlug: true, status: true, updatedAt: true },
+  })
 
-  const phaseOf = (
-    status: AgentRunStatus | ExperimentRunStatus,
-    inFlight: readonly (AgentRunStatus | ExperimentRunStatus)[],
-    done: AgentRunStatus | ExperimentRunStatus,
-    failed: AgentRunStatus | ExperimentRunStatus,
-  ): RunPhase | null =>
-    inFlight.includes(status)
-      ? 'in_flight'
-      : status === done
-        ? 'completed'
-        : status === failed
-          ? 'failed'
-          : null
-
-  return [
-    ...agentRuns.flatMap((run) => {
-      const phase = phaseOf(
-        run.status,
-        AGENT_IN_FLIGHT_STATUSES,
-        AgentRunStatus.completed,
-        AgentRunStatus.failed,
-      )
-      return phase
-        ? [
-            {
-              organizationSlug: run.organizationSlug,
-              phase,
-              updatedAt: run.updatedAt,
-            },
-          ]
-        : []
-    }),
-    ...experimentRuns.flatMap((run) => {
-      const phase = phaseOf(
-        run.status,
-        IN_FLIGHT_STATUSES,
-        ExperimentRunStatus.COMPLETED,
-        ExperimentRunStatus.FAILED,
-      )
-      return phase
-        ? [
-            {
-              organizationSlug: run.organizationSlug,
-              phase,
-              updatedAt: run.updatedAt,
-            },
-          ]
-        : []
-    }),
-  ]
+  return runs.flatMap((run) => {
+    const phase = IN_FLIGHT_STATUSES.includes(run.status)
+      ? ('in_flight' as const)
+      : run.status === AgentRunStatus.completed
+        ? ('completed' as const)
+        : ('failed' as const)
+    return [
+      {
+        organizationSlug: run.organizationSlug,
+        phase,
+        updatedAt: run.updatedAt,
+      },
+    ]
+  })
 }
 
 type ResolvedDispatchContext = {
-  clerkUserId: string | undefined
   state: string
   positionName: string
 }
 
 type DispatchableOrg = {
-  clerkUserId: string | undefined
   state: string
   office: string
 }
 
 @Injectable()
 export class OrdinanceDispatchService extends createPrismaBase(
-  MODELS.ExperimentRun,
+  MODELS.AgentRun,
 ) {
   constructor(
-    private readonly experimentRuns: ExperimentRunsService,
     private readonly agents: AgentsService,
     private readonly organizations: OrganizationsService,
     private readonly jobs: JobsService,
@@ -230,16 +151,28 @@ export class OrdinanceDispatchService extends createPrismaBase(
   }
 
   private async runInFlight(organizationSlug: string): Promise<boolean> {
-    const runs = await runsOnEitherEngine(this.client, { organizationSlug })
+    const runs = await agentRunsFor(this.client, { organizationSlug })
     return runs.some((run) => run.phase === 'in_flight')
   }
 
-  /**
-   * Called when a new elected office is created. One-time semantic: any live
-   * or COMPLETED prior run blocks re-dispatch — the code corpus for a place
-   * does not change per signup, so a FAILED-only history is the only state
-   * that warrants another attempt.
-   */
+  private async hasSignupSourcing(organizationSlug: string): Promise<boolean> {
+    const [record, run] = await Promise.all([
+      this.client.ordinanceCodeRecord.findUnique({
+        where: { organizationSlug },
+        select: { id: true },
+      }),
+      this.model.findFirst({
+        where: {
+          organizationSlug,
+          agentName: FIND_EXISTING_ORDINANCES,
+          status: { in: [...IN_FLIGHT_STATUSES, AgentRunStatus.completed] },
+        },
+        select: { id: true },
+      }),
+    ])
+    return record !== null || run !== null
+  }
+
   // Final pre-dispatch re-check: the eligibility checks run before the slow
   // serve-context resolve, so a concurrent path (signup hook vs cron tick)
   // can enqueue during that window. This narrows the race to milliseconds;
@@ -266,24 +199,19 @@ export class OrdinanceDispatchService extends createPrismaBase(
 
     const { organizationSlug } = electedOffice
 
-    const existing = await runsOnEitherEngine(this.client, { organizationSlug })
-    if (
-      existing.some(
-        (run) => run.phase === 'in_flight' || run.phase === 'completed',
-      )
-    ) {
+    if (await this.hasSignupSourcing(organizationSlug)) {
       this.logger.info(
         { organizationSlug },
-        'ordinance_dispatch_skipped: run already exists',
+        'ordinance_dispatch_skipped: run or record already exists',
       )
       return
     }
 
     const dispatchable = await this.resolveDispatchableOrg(organizationSlug)
     if (!dispatchable) return
-    if (await this.runAppearedDuringResolve(organizationSlug)) return
+    if (await this.hasSignupSourcing(organizationSlug)) return
 
-    await this.dispatch(organizationSlug, dispatchable, 'HIGH')
+    await this.dispatch(organizationSlug, dispatchable)
   }
 
   /**
@@ -350,35 +278,13 @@ export class OrdinanceDispatchService extends createPrismaBase(
     await this.dispatch(organizationSlug, dispatchable)
   }
 
-  // The run's engine, chosen the way every migrated agent chooses it: gp-api's
-  // own agent when `runsOnGpApi` names this agent, the PMF Engine's dispatchRun
-  // otherwise. The two need the same fields in different spellings — the
-  // manifest's snake_case params, gp-api's camelCase input — and this input also
-  // carries the run's owner.
   private async dispatch(
     organizationSlug: string,
     dispatchable: DispatchableOrg,
-    priority?: 'HIGH',
   ): Promise<void> {
-    if (!runsOnGpApi(FIND_EXISTING_ORDINANCES)) {
-      await this.experimentRuns.dispatchRun({
-        type: FIND_EXISTING_ORDINANCES,
-        organizationSlug,
-        clerkUserId: dispatchable.clerkUserId,
-        ...(priority && { priority }),
-        params: {
-          organization_slug: organizationSlug,
-          state: dispatchable.state,
-          office: dispatchable.office,
-        },
-      })
-      return
-    }
-
-    // The PMF Engine's dispatchRun makes this check and `run` does not: a
-    // synthetic org must not spend a paid run on either engine. An org row that
-    // is missing entirely is refused on its own, rather than dispatching a run
-    // whose owner does not exist.
+    // `run` does not refuse a synthetic org, and one must not spend a paid run.
+    // An org row that is missing entirely is refused on its own, rather than
+    // dispatching a run whose owner does not exist.
     const organization = await this.client.organization.findUnique({
       where: { slug: organizationSlug },
       select: { owner: { select: { email: true } }, testModeCreatedAt: true },
@@ -413,7 +319,7 @@ export class OrdinanceDispatchService extends createPrismaBase(
     const recheckCutoff = subDays(now, LOW_CONFIDENCE_RECHECK_DAYS)
     const failedBackoffCutoff = subDays(now, FAILED_RETRY_BACKOFF_DAYS)
 
-    const [offices, records, runs] = await Promise.all([
+    const [offices, records, nativeRuns, legacyCoverage] = await Promise.all([
       this.client.electedOffice.findMany({
         where: { onboardingCompletedAt: { not: null } },
         select: { organizationSlug: true },
@@ -427,14 +333,43 @@ export class OrdinanceDispatchService extends createPrismaBase(
           codeFound: true,
         },
       }),
-      runsOnEitherEngine(this.client, { failedSince: failedBackoffCutoff }),
+      agentRunsFor(this.client, { failedSince: failedBackoffCutoff }),
+      this.client.organizationLegacyAgentCoverage.findMany({
+        where: {
+          OR: [
+            { ordinanceCompletedAt: { gte: staleCutoff } },
+            { ordinanceFailedAt: { gte: failedBackoffCutoff } },
+          ],
+        },
+        select: {
+          organizationSlug: true,
+          ordinanceCompletedAt: true,
+          ordinanceFailedAt: true,
+        },
+      }),
     ])
 
     const recordBySlug = new Map(records.map((r) => [r.organizationSlug, r]))
     const inFlightSlugs = new Set<string>()
     const recentlyFailedSlugs = new Set<string>()
     const lastCompletedBySlug = new Map<string, Date>()
-    for (const run of runs) {
+    for (const coverage of legacyCoverage) {
+      const { organizationSlug, ordinanceCompletedAt, ordinanceFailedAt } =
+        coverage
+      if (
+        ordinanceCompletedAt &&
+        !isBefore(ordinanceCompletedAt, staleCutoff)
+      ) {
+        lastCompletedBySlug.set(organizationSlug, ordinanceCompletedAt)
+      }
+      if (
+        ordinanceFailedAt &&
+        !isBefore(ordinanceFailedAt, failedBackoffCutoff)
+      ) {
+        recentlyFailedSlugs.add(organizationSlug)
+      }
+    }
+    for (const run of nativeRuns) {
       if (run.phase === 'in_flight') {
         inFlightSlugs.add(run.organizationSlug)
       } else if (run.phase === 'completed') {
@@ -494,7 +429,6 @@ export class OrdinanceDispatchService extends createPrismaBase(
     }
 
     return {
-      clerkUserId: ctx.clerkUserId,
       state,
       office: ctx.positionName.slice(0, OFFICE_MAX_LENGTH),
     }
@@ -506,7 +440,7 @@ export class OrdinanceDispatchService extends createPrismaBase(
     const [eo, organization] = await Promise.all([
       this.client.electedOffice.findFirst({
         where: { organizationSlug },
-        include: { user: true },
+        select: { id: true },
       }),
       this.client.organization.findUnique({
         where: { slug: organizationSlug },
@@ -534,7 +468,6 @@ export class OrdinanceDispatchService extends createPrismaBase(
     }
 
     return {
-      clerkUserId: eo.user?.clerkId ?? undefined,
       state: serveCtx.state,
       positionName: serveCtx.positionName,
     }

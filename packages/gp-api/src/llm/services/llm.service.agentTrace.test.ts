@@ -12,7 +12,7 @@ import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import {
   LlmService,
   type AgentTraceIdentity,
-  type AnthropicProviderFactory,
+  type ModelResolver,
   type GenerateObjectFn,
   type GenerateTextFn,
   type StreamTextFn,
@@ -26,7 +26,7 @@ import {
 const streamingModel = (text: string) =>
   new MockLanguageModelV3({
     provider: 'anthropic.messages',
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     doStream: async () => ({
       stream: new ReadableStream({
         start(controller) {
@@ -39,9 +39,9 @@ const streamingModel = (text: string) =>
             usage: {
               inputTokens: {
                 total: 11,
-                noCache: 11,
-                cacheRead: 0,
-                cacheWrite: 0,
+                noCache: 4,
+                cacheRead: 5,
+                cacheWrite: 2,
               },
               outputTokens: { total: 7, text: 7, reasoning: 0 },
             },
@@ -58,16 +58,13 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   let provider: BasicTracerProvider
 
   const serviceFor = (model: MockLanguageModelV3) => {
-    const anthropicProviderFactory: AnthropicProviderFactory = () => ({
-      languageModel: () => model as LanguageModel,
-      webSearchTool: () => ({}) as never,
-    })
+    const resolveModel: ModelResolver = () => model as LanguageModel
     return new LlmService(
       createMockLogger(),
       realStreamText as StreamTextFn,
       vi.fn() as unknown as GenerateTextFn,
       vi.fn() as unknown as GenerateObjectFn,
-      anthropicProviderFactory,
+      resolveModel,
     )
   }
 
@@ -77,7 +74,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   ) => {
     const result = await service.streamChatCompletion({
       messages: [{ role: 'user', content: 'Hi' }],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       ...(agentTrace && { agentTrace }),
     })
@@ -89,7 +86,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
 
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+    vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
     exporter = new InMemorySpanExporter()
     provider = new BasicTracerProvider({
       spanProcessors: [new SimpleSpanProcessor(exporter)],
@@ -121,10 +118,17 @@ describe('LlmService.streamChatCompletion telemetry', () => {
       'gen_ai.agent.name': 'chief_of_staff',
       'gen_ai.operation.name': 'chat',
       'gen_ai.provider.name': 'anthropic',
-      'gen_ai.request.model': 'claude-sonnet-4-6',
+      'gen_ai.request.model': 'bedrock.anthropic.claude-sonnet-4-6',
       'gen_ai.usage.input_tokens': 11,
       'gen_ai.usage.output_tokens': 7,
+      'ai.usage.inputTokenDetails.cacheReadTokens': 5,
+      'ai.usage.inputTokenDetails.cacheWriteTokens': 2,
     })
+    expect(
+      exporter
+        .getFinishedSpans()
+        .filter((span) => span.attributes['gen_ai.operation.name'] === 'chat'),
+    ).toEqual([generationSpan()])
   })
 
   it('records no prompt or reply text, because prompts carry voter data', async () => {

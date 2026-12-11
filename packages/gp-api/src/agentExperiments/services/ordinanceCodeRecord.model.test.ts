@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
   OrdinanceHostType,
@@ -13,15 +12,6 @@ const service = useTestService()
 const seedOrg = async (slug: string) =>
   service.prisma.organization.create({
     data: { slug, ownerId: service.user.id },
-  })
-
-const seedRun = async (orgSlug: string) =>
-  service.prisma.experimentRun.create({
-    data: {
-      organizationSlug: orgSlug,
-      experimentType: 'find_existing_ordinances',
-      status: ExperimentRunStatus.COMPLETED,
-    },
   })
 
 const recordData = (orgSlug: string, experimentRunId?: string) => ({
@@ -43,10 +33,10 @@ const recordData = (orgSlug: string, experimentRunId?: string) => ({
 describe('OrdinanceCodeRecord model', () => {
   it('persists the current record keyed by organization slug', async () => {
     const org = await seedOrg('ord-rec-create')
-    const run = await seedRun(org.slug)
+    const historicalRunId = 'run-1'
 
     await service.prisma.ordinanceCodeRecord.create({
-      data: recordData(org.slug, run.runId),
+      data: recordData(org.slug, historicalRunId),
     })
 
     const found = await service.prisma.ordinanceCodeRecord.findUnique({
@@ -61,7 +51,7 @@ describe('OrdinanceCodeRecord model', () => {
       url: 'https://library.municode.com/co/leadville',
       place: 'Leadville',
       state: 'CO',
-      experimentRunId: run.runId,
+      experimentRunId: historicalRunId,
       supersededNote: null,
     })
   })
@@ -78,24 +68,6 @@ describe('OrdinanceCodeRecord model', () => {
       .catch((err: Error) => err)
 
     expect(isUniqueConstraintError(await secondCreate)).toBe(true)
-  })
-
-  it('keeps the record but nulls the run link when the run is deleted', async () => {
-    const org = await seedOrg('ord-rec-run-delete')
-    const run = await seedRun(org.slug)
-    await service.prisma.ordinanceCodeRecord.create({
-      data: recordData(org.slug, run.runId),
-    })
-
-    await service.prisma.experimentRun.delete({
-      where: { runId: run.runId },
-    })
-
-    const found = await service.prisma.ordinanceCodeRecord.findUnique({
-      where: { organizationSlug: org.slug },
-    })
-    expect(found?.experimentRunId).toBeNull()
-    expect(found?.codeFound).toBe(true)
   })
 
   it('is deleted when its organization is deleted', async () => {

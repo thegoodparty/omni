@@ -19,7 +19,8 @@ import { z } from 'zod'
 import { AgentMessageRole, AgentRunStatus, Prisma } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
-import { AgentModels } from './agentModels'
+import * as agentModels from './agentModels'
+import { AGENT_RUN_QUEUE } from './agentRunQueue'
 import { AGENTS } from './agents.registry'
 import { AgentsService } from './agents.service'
 import { defineAgent } from './defineAgent'
@@ -38,9 +39,10 @@ let artifacts: { runId: string; topic: string; artifact: unknown }[] = []
 let failures: { runId: string; topic: string; error: string | null }[] = []
 
 const testAgent = defineAgent({
+  allowDeadLetterRedrive: false,
   input: InputSchema,
   output: OutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: 'Look the topic up twice, then summarize it.',
   tools: {
     lookUp: {
@@ -132,9 +134,9 @@ const scriptedModel = (
       }
     },
   })
-  vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+  vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
     model,
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     provider: 'anthropic',
   })
   return calls
@@ -190,7 +192,7 @@ describe('AgentsService', () => {
       const calls = scriptedModel()
       const agents = service.app.get(AgentsService)
       const { runId } = await agents.run('testAgent', input)
-      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+      service.app.get(JobsService).wakeWorkersForTest([AGENT_RUN_QUEUE])
       await vi.waitFor(
         async () => {
           const runs = await service.prisma.agentRun.findMany({
@@ -283,7 +285,7 @@ describe('AgentsService', () => {
       {
         index: 1,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -301,7 +303,7 @@ describe('AgentsService', () => {
       {
         index: 3,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -319,7 +321,7 @@ describe('AgentsService', () => {
       {
         index: 5,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -426,7 +428,7 @@ describe('AgentsService', () => {
     }
   })
 
-  it('reports a people tool message write failure without its payload', async () => {
+  it('logs a people tool message write failure without its payload', async () => {
     const payload = 'SYNTHETIC_ROW_IN_DB_ERROR'
     const name = 'query_people_data'
     AGENTS.privatePeopleWriteTest = {
@@ -439,6 +441,7 @@ describe('AgentsService', () => {
         },
       },
     }
+    const logged = vi.spyOn(service.app.get(AgentsService).logger, 'error')
     const write = vi
       .spyOn(service.prisma.agentMessage, 'createMany')
       .mockRejectedValue(
@@ -457,16 +460,76 @@ describe('AgentsService', () => {
       })
       const error = 'Failed to persist background agent messages (P2000)'
       expect(deadLetters).toEqual([
-        { name: 'agentRun', data: { runId }, error },
+        { name: AGENT_RUN_QUEUE, data: { runId }, error },
       ])
       expect(
         await service.prisma.agentRun.findUniqueOrThrow({
           where: { id: runId },
         }),
       ).toMatchObject({ status: AgentRunStatus.failed, error })
+      // What the refused step was, never what it held: without these fields the
+      // dead letter names no cause at all (ENG-11839).
+      expect(logged).toHaveBeenCalledWith(
+        {
+          runId,
+          agent: 'privatePeopleWriteTest',
+          stepIndex: 1,
+          rows: 2,
+          bytes: expect.any(Number),
+          errName: 'PrismaClientKnownRequestError',
+          errCode: 'P2000',
+        },
+        'agent message write failed',
+      )
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(payload)
     } finally {
+      logged.mockRestore()
       write.mockRestore()
       delete AGENTS.privatePeopleWriteTest
+    }
+  })
+
+  it('stores a tool result carrying a NUL and a lone surrogate', async () => {
+    const snippet = 'Agenda\u0000item 4 \ud83d of 9'
+    AGENTS.unstorableTextTest = {
+      ...testAgent,
+      tools: {
+        webSearch: {
+          description: 'Search the web.',
+          input: z.object({}),
+          execute: async () => ({ ok: true, results: [{ snippet }] }),
+        },
+      },
+    }
+    try {
+      scriptedModel({ tool: { name: 'webSearch', input: {} } })
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('unstorableTextTest', await seedOrg('agents-unstorable-text'))
+      await service.jobs.settle()
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.completed })
+      const persisted = await service.prisma.agentMessage.findFirstOrThrow({
+        where: { agentRunId: runId, index: 2 },
+      })
+      expect(persisted.parts).toMatchObject([
+        {
+          type: 'tool-result',
+          toolName: 'webSearch',
+          output: {
+            type: 'json',
+            value: {
+              ok: true,
+              results: [{ snippet: 'Agenda\uFFFDitem 4 \uFFFD of 9' }],
+            },
+          },
+        },
+      ])
+    } finally {
+      delete AGENTS.unstorableTextTest
     }
   })
 
@@ -520,9 +583,9 @@ describe('AgentsService', () => {
         }
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -567,7 +630,7 @@ describe('AgentsService', () => {
               index: 1,
               role: AgentMessageRole.assistant,
               parts: [{ type: 'text', text: 'an old step' }],
-              model: 'claude-sonnet-4-6',
+              model: 'bedrock.anthropic.claude-sonnet-4-6',
               inputTokens: 1000,
               outputTokens: 100,
               cacheReadTokens: 0,
@@ -651,7 +714,7 @@ describe('AgentsService', () => {
                   input: { output: { summary: 'all about it' } },
                 },
               ],
-              model: 'claude-sonnet-4-6',
+              model: 'bedrock.anthropic.claude-sonnet-4-6',
               inputTokens: 1000,
               outputTokens: 100,
               cacheReadTokens: 0,
@@ -673,13 +736,13 @@ describe('AgentsService', () => {
         },
       },
     })
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('no model call expected')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -719,7 +782,7 @@ describe('AgentsService', () => {
       where: { id: runId },
       data: { status: AgentRunStatus.running, finishedAt: null },
     })
-    await service.app.get(JobsService).send('agentRun', { runId })
+    await service.app.get(JobsService).send(AGENT_RUN_QUEUE, { runId })
     await service.jobs.settle()
 
     expect(calls).toEqual([0, 1, 2])
@@ -798,13 +861,13 @@ describe('AgentsService', () => {
   })
 
   it('fails the run on its last attempt with the error', async () => {
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -816,7 +879,10 @@ describe('AgentsService', () => {
     })
 
     expect(deadLetters).toEqual([
-      expect.objectContaining({ name: 'agentRun', error: 'provider down' }),
+      expect.objectContaining({
+        name: AGENT_RUN_QUEUE,
+        error: 'provider down',
+      }),
     ])
     expect(
       await service.prisma.agentRun.findUniqueOrThrow({ where: { id: runId } }),
@@ -828,17 +894,42 @@ describe('AgentsService', () => {
     expect(artifacts).toEqual([])
   })
 
+  it('records a failure whose error is cut through an emoji', async () => {
+    const message = `${'x'.repeat(999)}\u{1F600} and more`
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
+      model: new MockLanguageModelV3({
+        doStream: async () => {
+          throw new Error(message)
+        },
+      }),
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('testAgent', await seedOrg('agents-fail-cut'))
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(
+      await service.prisma.agentRun.findUniqueOrThrow({ where: { id: runId } }),
+    ).toMatchObject({
+      status: AgentRunStatus.failed,
+      error: `${'x'.repeat(999)}\uFFFD`,
+    })
+  })
+
   // A link whose product chains off its completion needs this: without it a
   // failed run leaves the next one waiting on a run that never lands.
   it('calls the definition onFailure hook with the error, once', async () => {
     failures = []
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -857,9 +948,10 @@ describe('AgentsService', () => {
   // row records or stop the job's own error from reaching the dead letter.
   it('keeps the recorded failure when the onFailure hook throws', async () => {
     const throwing = defineAgent({
+      allowDeadLetterRedrive: false,
       input: InputSchema,
       output: OutputSchema,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       prompt: 'Never mind.',
       tools: {},
       onArtifact: async () => undefined,
@@ -868,13 +960,13 @@ describe('AgentsService', () => {
       },
     })
     AGENTS.testThrowingFailure = throwing
-    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+    vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model: new MockLanguageModelV3({
         doStream: async () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 

@@ -34,7 +34,6 @@ import { districtStatsQueryOptions } from 'app/dashboard/polls/shared/queries'
 import { useDistrictResolution } from 'app/dashboard/shared/useDistrictResolution'
 import {
   resolveSeatContext,
-  winNumberModalIntro,
   winNumberModalLead,
   winNumberShareClause,
 } from 'app/onboarding/components/winNumberCopy'
@@ -44,7 +43,9 @@ export const CONTACTS_PER_LIKELY_VOTER = 5
 export const VOTER_CONTACTS_QUERY_KEY = ['campaign-voter-contacts']
 
 const HELP_LABEL = 'How we calculate this number'
-const TITLE = 'Votes needed to win'
+const TITLE = 'Potential votes'
+const DESCRIPTION =
+  'We can predict how many people will vote, but how many vote for you depends on your outreach.'
 
 interface HowWeCountProps {
   open: boolean
@@ -74,7 +75,6 @@ const HowWeCount = ({
     projectedTurnout,
   })
   const shareClause = winNumberShareClause(seatContext)
-  const description = winNumberModalIntro(seatContext)
   const body = (
     <div className="flex flex-col gap-4">
       <h3 className="text-base font-semibold">{HELP_LABEL}</h3>
@@ -110,10 +110,11 @@ const HowWeCount = ({
           {shareClause ? <> That&rsquo;s {shareClause}.</> : null}
         </li>
         <li>
-          We count <span className="font-semibold">1</span> likely voter for
+          We count <span className="font-semibold">1</span> potential vote for
           every{' '}
           <span className="font-semibold">{CONTACTS_PER_LIKELY_VOTER}</span>{' '}
-          voter contacts you make.
+          voter contacts you make. That&rsquo;s a rule of thumb from campaign
+          professionals who work in the field.
         </li>
       </ol>
     </div>
@@ -145,7 +146,7 @@ const HowWeCount = ({
         >
           <DrawerHeader>
             <DrawerTitle>{TITLE}</DrawerTitle>
-            <DrawerDescription>{description}</DrawerDescription>
+            <DrawerDescription>{DESCRIPTION}</DrawerDescription>
           </DrawerHeader>
           <DrawerBody>{body}</DrawerBody>
           <DrawerFooter>{source}</DrawerFooter>
@@ -165,7 +166,7 @@ const HowWeCount = ({
       >
         <DialogHeader>
           <DialogTitle>{TITLE}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription>{DESCRIPTION}</DialogDescription>
         </DialogHeader>
         {body}
         {source}
@@ -216,18 +217,18 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
   return (
     <Card className="mb-4 gap-3 px-6 py-6">
       <div className="flex items-center gap-1">
-        <h2 className="text-sm font-semibold">Likely votes</h2>
+        <h2 className="text-sm font-semibold">{TITLE}</h2>
         <Tooltip>
           <TooltipTrigger asChild>
             <IconButton
               ref={helpButtonRef}
               type="button"
               variant="ghost"
-              size="small"
+              size="xSmall"
               aria-label={HELP_LABEL}
               onClick={() => setHelpOpen(true)}
             >
-              <CircleHelpIcon className="size-4" aria-hidden />
+              <CircleHelpIcon aria-hidden />
             </IconButton>
           </TooltipTrigger>
           <TooltipContent>{HELP_LABEL}</TooltipContent>
@@ -241,7 +242,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         ) : (
           <Skeleton
             className="inline-block h-7 w-10 align-bottom"
-            aria-label="Loading likely votes"
+            aria-label="Loading potential votes"
           />
         )}
         <span className="text-sm text-muted-foreground">
@@ -249,10 +250,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
           / {numberFormatter(winNumber)} votes needed to win
         </span>
       </div>
-      <Progress
-        value={(likelyVoters / winNumber) * 100}
-        aria-label="Likely votes"
-      />
+      <Progress value={(likelyVoters / winNumber) * 100} aria-label={TITLE} />
       <HowWeCount
         open={helpOpen}
         onOpenChange={setHelpOpen}

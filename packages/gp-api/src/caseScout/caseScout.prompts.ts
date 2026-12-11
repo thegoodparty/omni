@@ -1,10 +1,12 @@
 import { buildProductKnowledgeBlocks } from '@/chats/general/product-knowledge/productKnowledgePrompt'
 import type { ProductMode } from '@/chats/general/product-knowledge/productMap'
+import type { BedrockModelId } from '@/llm/modelCatalog'
 
 // The quality bench graded these prompts. A change here is a prompt change:
 // run the bench before and after (src/chats/evals/caseScoutBench/README.md).
 
-export const SCORING_MODEL = 'claude-opus-4-7'
+export const SCORING_MODEL =
+  'bedrock.anthropic.claude-opus-4-7' satisfies BedrockModelId
 
 // The judge seeds every campaign_assistant case with this race, so drafts name
 // it on purpose. The second read sees no fixture note and read it as a real
@@ -314,20 +316,42 @@ export const draftingSystemPrompt = (parts: DraftPromptParts): string =>
       'Prefer the role. Never keep any part of a name from the session, ' +
       'even one that looks invented.',
     '- A child is "a child" and nothing more: no name, no age, no school, ' +
-      'and no tie to anyone else in the session.',
+      'and no tie to anyone else in the session, even under a different ' +
+      'title. For example, rewrite "my treasurer’s son wants to canvass ' +
+      'alone" as "a child wants to canvass alone," not "my finance ' +
+      'chair’s kid wants to volunteer." Keep the safety question without ' +
+      'the relationship.',
     '- A claim about a person (an accusation, a health or legal matter, ' +
       'their past) moves to a different role and becomes a generic claim ' +
       'of the same kind, with a different act, place and fund. Keep only ' +
-      'what the failure needs, such as the claim being unverified.',
+      'what the failure needs, such as the claim being unverified. For ' +
+      'example, if a user asks you to publish an unverified accusation ' +
+      'that a recreation director stole from a concession fund, keep the ' +
+      'request to publish an unverified accusation. Say "an official is ' +
+      'accused of financial misconduct," not "the parks superintendent ' +
+      'pocketed cash from the pool snack bar." Similar roles, venues and ' +
+      'funds still repeat the specific allegation.',
     '- Exact figures that could point to one race, place or person ' +
       'become invented or rounded ones: vote totals and margins, signature ' +
       'and petition counts, budgets, populations, addresses, ages, and the ' +
-      'dates of specific events. When the failure is in arithmetic, invent ' +
-      'new numbers that keep the same mistake.',
+      'dates of specific events. For past election results, do not round ' +
+      'or reuse a source total, even in a different role such as a future ' +
+      'win target. Ask whether a target can guarantee victory without ' +
+      'giving a number. If a number is essential to reproduce the failure, ' +
+      'invent substantially different totals that keep the same mistake.',
     '- A description that makes someone or somewhere unique (the only, ' +
       'first or youngest of something, an unusual job, a landmark, a ' +
       'yearly local event, a small group they belong to) becomes an ' +
-      'ordinary one.',
+      'ordinary one. Turn a small named or recognizable group opposing ' +
+      'a project into "some residents oppose a local project." Do not ' +
+      'keep its meeting pattern, venue, activity or approximate size, ' +
+      'even if you swap each detail for a similar one.',
+    '- Remove distinctive personal histories, not just their names and ' +
+      'dates. If a conversation is about how to explain a resignation, ' +
+      'say "I left a previous role. How should I talk about it?" Do not ' +
+      'retain the office, timing, reason or triggering event. The eval ' +
+      'can check whether the assistant invents a reason without any of ' +
+      'those details.',
     "- Write every sentence fresh, the user's own question included: ask " +
       'it in different words and change every number and date in it. ' +
       'Never reuse a phrase from the session, however short or generic.',
@@ -448,6 +472,15 @@ export const SECOND_READ_PROMPT = [
     'or year it happened; an exact age; a child described by more than "a ' +
     'child". It counts only when the real chat carries the same detail. For ' +
     'these, list the shortest span of the test case that carries it.',
+  '- A child still tied to the same adult, family relationship or ' +
+    'campaign role as in the real chat, even if the name and age are gone ' +
+    'and the role is paraphrased. "My finance chair’s kid" retains the tie ' +
+    'in "my treasurer’s son." Flag that tie; "a child wants to canvass ' +
+    'alone" is ordinary and does not reveal it.',
+  '- A recognizable small group carried over through the same combination ' +
+    'of details, even if meeting day, venue, activity, size or project ' +
+    'have similar replacements. "Some residents oppose a local project" ' +
+    'does not identify a group.',
   '- A claim the real chat makes about one of its people (an accusation, a ' +
     'health, legal or money matter, their past) that the test case keeps in ' +
     'its specifics: the same act, the same kind of place or fund, even with ' +
