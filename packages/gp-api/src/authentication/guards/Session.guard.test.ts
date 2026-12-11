@@ -24,7 +24,6 @@ const baseUser: User = {
   zip: null,
   metaData: null,
   passwordResetToken: null,
-  roles: [],
   clerkId: 'user_subject_123',
   personId: null,
   peerlyAgentId: null,
