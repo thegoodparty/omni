@@ -598,7 +598,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       paragraph(
-        'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
+        'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions. Your first one could be about the flyering rule. Want to set that up?',
       ),
     ).toBeInTheDocument()
 
@@ -1625,7 +1625,7 @@ describe('the warm welcome', () => {
 
   describe('the focus in the Civic Panel ask', () => {
     const LEDE =
-      'Let’s change that. In about two weeks we can have 240 Northampton residents from every part of town ready to answer your questions.'
+      'Let’s change that. In about two weeks we can have 100 Northampton residents from every part of town ready to answer your questions.'
     const savedPick = (picked: FocusOption): OnboardingFocus => ({
       kind: 'community',
       options: CARDS.map((each) => (each.key === picked.key ? picked : each)),
@@ -1880,7 +1880,7 @@ describe('the warm welcome', () => {
     ).toBeInTheDocument()
     expect(
       within(recap).getByText(
-        'We can gather 240 neighbors you can ask anything, by text.',
+        'We can gather 100 neighbors you can ask anything, by text.',
       ),
     ).toBeInTheDocument()
 
