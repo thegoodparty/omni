@@ -253,6 +253,28 @@ describe('CallhubNumbersService', () => {
       expect(http.post).toHaveBeenCalledTimes(1)
     })
 
+    it('does not repeat the rental when the rented-number list is truncated', async () => {
+      // Every campaign shares the account, so it can hold more numbers than the
+      // page returns; a truncated page can hide the rental the failed POST made.
+      http.get.mockResolvedValue({
+        count: 1001,
+        next: 'https://api.callhub.io/v1/numbers/rented_calling_numbers/?page=2',
+        previous: null,
+        results: [{ phone_number: '+15125550143', is_active: true }],
+      })
+      http.post.mockRejectedValueOnce(
+        createAxiosError(
+          { data: { error: 'Something went wrong, please try again.' } },
+          400,
+        ),
+      )
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
     it('surfaces a 502 when the retryable rejection repeats, retrying only once', async () => {
       http.post.mockRejectedValue(
         createAxiosError(

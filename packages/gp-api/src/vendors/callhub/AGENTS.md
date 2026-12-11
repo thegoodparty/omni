@@ -114,9 +114,10 @@ HTTP routes of its own.
   `data.data.error`) AND the account's rented numbers, read before and after
   the failed POST, show it added none. That 400 is a catch-all, so its text
   alone does not prove CallHub refused before processing: a list that cannot be
-  read, or that gained a number, skips the retry and answers a retryable 502
-  instead. A 5xx or network failure is never retried there: the rental may have
-  gone through, and a retry could rent and bill a second number.
+  read, that is truncated by the page size, or that gained a number, skips the
+  retry and answers a retryable 502 instead. A 5xx or network failure is never
+  retried there: the rental may have gone through, and a retry could rent and
+  bill a second number.
 
 ## Config
 

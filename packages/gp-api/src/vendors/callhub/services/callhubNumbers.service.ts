@@ -102,8 +102,8 @@ export class CallhubNumbersService {
     } catch (error) {
       if (!isRecoverableCallhubError(error)) throw error
       const rentedAfter = await this.rentedNumberSnapshot()
-      // A list we could not read proves nothing either way, and the cheap way
-      // to be wrong is a retryable 502, not a second charge.
+      // A read that proves nothing (unreadable or truncated) has already logged
+      // why; a list that gained a number is the case this guard exists for.
       const nothingRented =
         rentedBefore !== null &&
         rentedAfter !== null &&
@@ -124,13 +124,31 @@ export class CallhubNumbersService {
     }
   }
 
-  // The account's rented phone numbers, or null when the list cannot be read.
-  // The caller reads it as "cannot prove the failed POST rented nothing".
+  // The account's rented phone numbers, or null when the list cannot be read
+  // in full. The caller reads null as "cannot prove the failed POST rented
+  // nothing".
   private async rentedNumberSnapshot(): Promise<Set<string> | null> {
     try {
-      const rented = await this.listRentedNumbers()
-      return new Set(rented.map((number) => number.phone_number))
-    } catch {
+      const data = await this.http.get(RENTED_LIST_PATH, {
+        params: { page_size: RENTED_LIST_PAGE_SIZE },
+      })
+      const page = RentedNumbersPageSchema.parse(data)
+      // Every campaign shares this one CallHub account, so it can hold more
+      // numbers than a single page returns. A truncated read can hide the very
+      // rental the failed POST just made, so it proves nothing.
+      if (page.next !== null || page.count > page.results.length) {
+        this.logger.warn(
+          { count: page.count, read: page.results.length },
+          'CallHub rented-number list is truncated; a rental will not be retried',
+        )
+        return null
+      }
+      return new Set(page.results.map((number) => number.phone_number))
+    } catch (error) {
+      this.logger.warn(
+        { err: error },
+        'CallHub rented-number list unreadable; a rental will not be retried',
+      )
       return null
     }
   }
