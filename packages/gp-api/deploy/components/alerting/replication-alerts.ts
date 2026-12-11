@@ -29,6 +29,15 @@ const CLUSTER: Record<ReplicationEnv, string> = {
 }
 
 /**
+ * Each cluster's CDC parameter group, as named in `cdcParameterGroupName` and
+ * `cdcDevParameterGroup` in deploy/index.ts.
+ */
+const PARAMETER_GROUP: Record<ReplicationEnv, string> = {
+  dev: 'gp-api-db-dev-cdc',
+  prod: 'gp-api-db-prod-cdc',
+}
+
+/**
  * Half of each cluster's `max_slot_wal_keep_size`, in bytes.
  * `OldestReplicationSlotLag` is in bytes. Dev's cap is 10 GiB. Prod's cap is
  * set to 20 GiB before its slot is created (gp-api-cdc plan, step 6.2); until
@@ -79,7 +88,7 @@ const slotLagAlert = (env: ReplicationEnv): Alert => ({
   message: [
     `The \`databricks_lakeflow\` slot on \`${CLUSTER[env]}\` retains more than half of \`max_slot_wal_keep_size\`. When it reaches the cap, Aurora invalidates the slot and the Databricks pipeline \`gp-api-${env}-cdc\` needs a full refresh of every table.`,
     `Check the pipeline first: in Databricks, open \`gp-api-${env}-cdc\` and read its state and latest update. A stopped or failing pipeline leaves the slot inactive, and WAL then grows at the cluster's write rate. On the database, \`SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots\` shows the slot and what it retains.`,
-    'If the pipeline cannot be fixed before the cap, raise `max_slot_wal_keep_size` in the `gp-api-db-cdc` parameter group (it is dynamic). Do not drop the slot unless the pipeline is being removed.',
+    `If the pipeline cannot be fixed before the cap, raise \`max_slot_wal_keep_size\` in the \`${PARAMETER_GROUP[env]}\` parameter group (it is dynamic). Do not drop the slot unless the pipeline is being removed.`,
     RUNBOOK,
   ].join('\n\n'),
 })
@@ -121,13 +130,16 @@ const ipSyncErrorsAlert = (env: ReplicationEnv): Alert => ({
   },
   cloudwatchStatistic: 'Sum',
   threshold: 0,
-  // The Lambda runs every 5 minutes, so this is three failed runs in a row.
-  // One failed run changes nothing while the writer IP is stable.
+  // CloudWatch sums errors in 5-minute buckets, and the Lambda runs about
+  // once per bucket. `for: 10m` needs errors in the buckets of three
+  // evaluations in a row, so one failed run does not page. A run that fails
+  // only now and then may not page either; that is acceptable while the
+  // writer IP is stable.
   for: '10m',
   execErrState: 'KeepLast',
   timeRangeSeconds: 900,
   message: [
-    `The Lambda \`gp-api-db-${env}-replication-ip-sync\` has failed on every run for 15 minutes. While the writer's IP is stable, nothing breaks yet. After the next writer replacement, the replication NLB will point at the wrong IP and the Databricks pipeline \`gp-api-${env}-cdc\` will stop.`,
+    `The Lambda \`gp-api-db-${env}-replication-ip-sync\` has kept failing for about 15 minutes. While the writer's IP is stable, nothing breaks yet. After the next writer replacement, the replication NLB will point at the wrong IP and the Databricks pipeline \`gp-api-${env}-cdc\` will stop.`,
     "Read the Lambda's CloudWatch log group for the error. A DNS failure or an `elasticloadbalancing` access error is the usual cause.",
     RUNBOOK,
   ].join('\n\n'),

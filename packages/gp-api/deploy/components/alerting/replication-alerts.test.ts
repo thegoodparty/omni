@@ -71,4 +71,13 @@ describe('replication alerts', () => {
       expect(alert.execErrState, alert.slug).toBe('KeepLast')
     }
   })
+
+  it("names each environment's own parameter group in the slot page", () => {
+    expect(bySlug('cdc-dev-replication-slot-lag').message).toContain(
+      '`gp-api-db-dev-cdc`',
+    )
+    const prod = bySlug('cdc-prod-replication-slot-lag').message
+    expect(prod).toContain('`gp-api-db-prod-cdc`')
+    expect(prod).not.toContain('dev-cdc')
+  })
 })
