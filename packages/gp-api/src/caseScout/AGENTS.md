@@ -248,8 +248,14 @@ the agent. Decision record:
 ## How a case PR merges
 
 Sending is paused, so Delegate opens no case PRs. Once it resumes, Delegate
-opens each batch's PR as a draft that only appends to `knownFailing`, and a
-person reviews and merges it. Nothing merges a case PR automatically.
+appends each batch to `knownFailing` and opens one PR a night from
+`case-scout/<runId>`. A prod batch's PR turns on GitHub auto-merge (merge
+commit) as soon as it opens, so it merges once the required checks and the
+review bot pass; a dev batch's PR is a draft with `[dev]` in the title that
+never merges. There is no stability step: a known-failing case blocks no PR,
+so nothing has to prove it steady first. Delegate's steps live in its
+`case-scout-handoff` workflow, changed by asking Delegate in Slack. Decision
+record: `docs/adr/2026-12-11-case-scout-prs-merge-themselves.md`.
 
 ## Inference and spend
 
