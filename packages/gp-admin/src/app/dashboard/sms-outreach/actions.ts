@@ -131,12 +131,14 @@ const toActionResult = (error: unknown, fallback: string): SmsActionResult => ({
 })
 
 // Rescheduling moves the vendor send window (and rebooks canvassers on a
-// booked send), so it carries the same org:admin gate as deciding. Refusals
-// come back as data because the dialog shows them (e.g. "already sending").
+// booked send), and now moves the wall-clock start too, so it carries the
+// same org:admin gate as deciding. Refusals come back as data because the
+// dialog shows them (e.g. "already sending").
 export const editSmsDate = async (
   id: number,
   sendAt: string,
-  scheduledLocalDate: string
+  scheduledLocalDate: string,
+  scheduledLocalTime?: string
 ): Promise<SmsActionResult> => {
   try {
     const { email } = await requireApprover()
@@ -144,6 +146,7 @@ export const editSmsDate = async (
       client.smsOutreachAdmin.editDate(id, {
         sendAt: new Date(sendAt),
         scheduledLocalDate,
+        ...(scheduledLocalTime ? { scheduledLocalTime } : {}),
         editedBy: email,
       })
     )

@@ -689,11 +689,15 @@ export type EditSmsOutreachRequest = z.infer<
   typeof EditSmsOutreachRequestSchema
 >
 
-// Staff reschedule: both fields derive from one picker — sendAt is the
+// Staff reschedule: all three fields derive from one picker — sendAt is the
 // instant, scheduledLocalDate the calendar day Peerly's job window and
-// canvasser booking use. Coherence is validated loosely (the day is the
-// picker's own reading of the same choice); the future-send check lives
-// server-side where "now" is authoritative.
+// canvasser booking use, and scheduledLocalTime the wall-clock time that
+// window opens at in each contact's local zone (the same HH:mm the candidate
+// picks in the product, and the value Peerly books). The time is optional so
+// a day-only reschedule still works and leaves the stored time alone; when it
+// is sent it replaces the candidate's choice, which is the point. Coherence is
+// validated loosely (the day is the picker's own reading of the same choice);
+// the future-send check lives server-side where "now" is authoritative.
 export const EditSmsOutreachDateRequestSchema = z.object({
   sendAt: zCoerceDate(),
   scheduledLocalDate: z
@@ -703,6 +707,17 @@ export const EditSmsOutreachDateRequestSchema = z.object({
       (value) => !Number.isNaN(Date.parse(value)),
       'Not a real calendar day',
     ),
+  scheduledLocalTime: z
+    .string()
+    .regex(/^\d{2}:[0-5]\d$/, 'scheduledLocalTime must be HH:mm')
+    // The same 09:00-20:00 window a candidate may pick in, enforced by the
+    // product's own create schema: Peerly's fixed compliance close is 21:00,
+    // so a later start would collapse the window to nothing.
+    .refine(
+      (time) => time >= '09:00' && time <= '20:00',
+      'scheduledLocalTime must be between 09:00 and 20:00',
+    )
+    .optional(),
   editedBy: z.string().min(1).max(255),
 })
 export type EditSmsOutreachDateRequest = z.infer<

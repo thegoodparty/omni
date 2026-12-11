@@ -1225,13 +1225,26 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   }
 
   /**
-   * Staff reschedule: move the send to a new day without touching the
-   * message. Vendor first, then DB — a Peerly failure leaves the row
-   * untouched (the editScript convention). Approval stamps are KEPT (the
-   * editor is the approver, same product decision as the script edit); a
-   * booked row is rebooked on the new day (clear then re-request, since
-   * Peerly allows one open canvasser request per job) and its
-   * canvassRequestedAt re-stamped.
+   * Staff reschedule: move the send to a new day and/or a new wall-clock
+   * start, without touching the message. Vendor first, then DB — a failure on
+   * the schedule write leaves both untouched (the editScript convention).
+   * Approval stamps are KEPT (the editor is the approver, same product decision
+   * as the script edit); a booked row is rebooked on the new day/time (clear
+   * then re-request, since Peerly allows one open canvasser request per job)
+   * and its canvassRequestedAt re-stamped.
+   *
+   * A failure during that rebook is the one case that is NOT atomic: the window
+   * has already moved at Peerly (and, for a failure after clearCanvassers, the
+   * booking is gone) while the row still reads what it did before. Both are
+   * logged as retry-me and retrying the edit is safe — clearCanvassers no-ops
+   * when there is nothing to clear and the schedule write is idempotent — so
+   * the row is left alone rather than half-written.
+   *
+   * The send time is what a candidate picks in the product and what Peerly
+   * opens its window at in each contact's local zone. Until now only the
+   * candidate could set it, so a staff member asked to move a send to 9 a.m.
+   * had to schedule canvassers by hand in Peerly's UI and leave GoodParty
+   * saying something else (incident 2026-12-10, 22:10).
    */
   async editDate(
     outreachId: number,
@@ -1271,21 +1284,40 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     if (!isAfter(input.sendAt, new Date())) {
       throw new BadRequestException('The new send time must be in the future')
     }
-    // The two fields must name the same ET calendar day: the DB stores the
-    // instant while Peerly's window is set from scheduledLocalDate, so an
-    // incoherent pair (possible from a raw M2M caller — the console picker
-    // derives both from one input) would permanently split them. Checked
-    // here, not in contracts: the timezone authority is server-side.
-    if (
-      formatInTimeZone(input.sendAt, EASTERN_TIMEZONE, DATE_FMT) !==
-      input.scheduledLocalDate
-    ) {
+    // Every field must name the same send, read in Eastern: `date` is stored
+    // as the ET reading of the send time (the convention the console's picker
+    // has always used, and the one that makes a day-only edit round-trip to
+    // the same instant), while `scheduledLocalTime` is the contact-local hour
+    // Peerly opens at. Requiring them to agree means one caller cannot split
+    // the two — possible from a raw M2M caller, since the console derives all
+    // of them from one picker. `date` is not just an audit field either: the
+    // queue cutoff, the stats read's window anchor and the review frequency
+    // windows all read it. Checked here, not in contracts: the timezone
+    // authority is server-side.
+    const sendAtEt = formatInTimeZone(
+      input.sendAt,
+      EASTERN_TIMEZONE,
+      'yyyy-MM-dd HH:mm',
+    )
+    // The time Peerly will open at: the request's own, else the row's stored
+    // one (a day-only reschedule keeps it), else the instant's own time for a
+    // legacy row that never stored one.
+    const effectiveTime =
+      input.scheduledLocalTime ?? row.scheduledLocalTime ?? sendAtEt.slice(-5)
+    const requestedEt = `${input.scheduledLocalDate} ${effectiveTime}`
+    if (sendAtEt !== requestedEt) {
       throw new BadRequestException(
-        'scheduledLocalDate must match the Eastern calendar day of sendAt',
+        'sendAt, scheduledLocalDate and scheduledLocalTime must name the ' +
+          'same Eastern send time',
       )
     }
-
-    const startTime = resolveSendWindowStart(row.scheduledLocalTime)
+    // The time staff picked, or the row's own when the request carries none
+    // (a day-only reschedule). resolveSendWindowStart is the same function
+    // approve uses, so the console can never book a window peerly would not
+    // accept: it floors/caps the start inside the fixed 9pm close.
+    const scheduledLocalTime =
+      input.scheduledLocalTime ?? row.scheduledLocalTime
+    const startTime = resolveSendWindowStart(scheduledLocalTime)
     await this.peerlyP2pJobService.updateJobSchedule({
       jobId: row.projectId,
       campaignId: row.campaignId,
@@ -1320,8 +1352,8 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         throw error
       }
       try {
-        // The rebook keeps the candidate's chosen wall-clock window start
-        // (honor-send-time), same as approve — only the day moved.
+        // The rebook keeps the send's wall-clock window start
+        // (honor-send-time), same as approve — the day and/or the time moved.
         await this.peerlyP2pJobService.requestCanvassers(row.projectId, {
           date: input.scheduledLocalDate,
           startTime,
@@ -1347,6 +1379,11 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       data: {
         date: input.sendAt,
         scheduledLocalDate: input.scheduledLocalDate,
+        // Only when staff actually moved the clock, so a day-only reschedule
+        // leaves the candidate's stored choice untouched.
+        ...(input.scheduledLocalTime && {
+          scheduledLocalTime: input.scheduledLocalTime,
+        }),
         ...(wasBooked && { canvassRequestedAt: new Date() }),
         // Any edit wipes a denial and re-queues (the console convention
         // editScript follows) — a date-edited denied row must not stay
@@ -1422,6 +1459,9 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     if (!isAfter(input.sendAt, new Date())) {
       throw new BadRequestException('The new send time must be in the future')
     }
+    // Same coherence rule as the date edit: the new job is created for
+    // scheduledLocalDate while the row stores the instant, so a pair naming
+    // different days would split the row from the job it points at.
     if (
       formatInTimeZone(input.sendAt, EASTERN_TIMEZONE, DATE_FMT) !==
       input.scheduledLocalDate
@@ -1430,7 +1470,6 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
         'scheduledLocalDate must match the Eastern calendar day of sendAt',
       )
     }
-
     const claimedAt = await this.claimForReplacement(outreachId, oldJobId)
     const releaseClaim = () =>
       this.model.updateMany({

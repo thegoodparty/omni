@@ -20,7 +20,8 @@ const OLD_JOB = 'peerly-job-flagged'
 const NEW_JOB = 'peerly-job-new'
 const SEND_AT = addDays(new Date(), 3)
 const NEW_SEND_AT = addDays(new Date(), 4)
-// ET, not runner-local: the route refuses a pair whose ET day disagrees.
+// ET, not runner-local: the route refuses a pair whose ET day disagrees
+// (see "refuses a pair whose Eastern day disagrees").
 const etDay = (instant: Date) =>
   formatInTimeZone(instant, 'America/New_York', 'yyyy-MM-dd')
 
@@ -285,6 +286,27 @@ describe('POST /v1/outreach/admin/sms/:id/replace-job', () => {
 
     expect(res.status).toBe(HttpStatus.CONFLICT)
     expect(JSON.stringify(res.data)).toContain('link it instead')
+    expect(createPeerlyP2pJob).not.toHaveBeenCalled()
+    expect(deleteJob).not.toHaveBeenCalled()
+  })
+
+  // The new job's window is created for scheduledLocalDate while the row stores
+  // sendAt, so a pair naming different days would split the row from the job it
+  // points at -- and this path deletes the old job, so that is hard to undo.
+  // Only a raw M2M caller can disagree with itself; the console derives both
+  // from one picker.
+  it('refuses a pair whose Eastern day disagrees', async () => {
+    const row = await seedSend({})
+
+    const res = await replace(row.id, {
+      sendAt: NEW_SEND_AT.toISOString(),
+      scheduledLocalDate: etDay(addDays(NEW_SEND_AT, 3)),
+    })
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(JSON.stringify(res.data)).toContain(
+      'scheduledLocalDate must match the Eastern calendar day of sendAt',
+    )
     expect(createPeerlyP2pJob).not.toHaveBeenCalled()
     expect(deleteJob).not.toHaveBeenCalled()
   })

@@ -1721,10 +1721,45 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       'America/New_York',
       'yyyy-MM-dd',
     )
-    const payload = () => ({
-      sendAt: NEW_SEND_AT.toISOString(),
+    // `sendAt`'s Eastern time of day is what a day-only request is checked
+    // against: editDate refuses an instant that disagrees with the time Peerly
+    // will actually send at (the request's, else the row's stored one).
+    const payload = (etTime?: string) => ({
+      sendAt: etTime
+        ? fromZonedTime(
+            `${NEW_LOCAL_DATE}T${etTime}:00`,
+            EASTERN_TIMEZONE,
+          ).toISOString()
+        : NEW_SEND_AT.toISOString(),
       scheduledLocalDate: NEW_LOCAL_DATE,
       editedBy: 'cas@goodparty.org',
+    })
+
+    // A day-only request still has to name the send's real time: Peerly opens
+    // at the row's stored scheduledLocalTime, and date drives the queue
+    // cutoff, the stats window and the review windows.
+    it('400s a day-only request whose instant disagrees with the stored time', async () => {
+      const row = await seedOutreach({ scheduledLocalTime: '18:00' })
+
+      const res = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        payload('09:00'),
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(updateJobSchedule).not.toHaveBeenCalled()
+    })
+
+    it('400s a time that disagrees with the instant', async () => {
+      const row = await seedOutreach()
+
+      const res = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        { ...payload(), scheduledLocalTime: '18:00' },
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(updateJobSchedule).not.toHaveBeenCalled()
     })
 
     it('400s a pair whose ET calendar day disagrees', async () => {
@@ -1779,7 +1814,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
       const res = await service.client.patch(
         `/v1/outreach/admin/sms/${row.id}/date`,
-        payload(),
+        payload('18:00'),
       )
 
       expect(res.status).toBe(HttpStatus.OK)
@@ -2071,6 +2106,237 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
       expect(res.status).toBe(HttpStatus.FORBIDDEN)
       expect(updateJobSchedule).not.toHaveBeenCalled()
+    })
+
+    // Until now only the candidate could pick a send time, so staff asked to
+    // move a send to 9 a.m. had to schedule canvassers by hand in Peerly and
+    // leave GoodParty showing something else (2026-12-10, 22:10).
+    describe('moving the wall-clock send time', () => {
+      // Both fields come from one picker in the console, so they must agree:
+      // the instant is the picked ET day at the picked ET time.
+      const withTime = (time: string) => ({
+        sendAt: fromZonedTime(
+          `${NEW_LOCAL_DATE}T${time}:00`,
+          EASTERN_TIMEZONE,
+        ).toISOString(),
+        scheduledLocalDate: NEW_LOCAL_DATE,
+        scheduledLocalTime: time,
+        editedBy: 'cas@goodparty.org',
+      })
+
+      it('opens the vendor window at the new time and rebooks it', async () => {
+        const row = await seedOutreach({ approvedAt: new Date() })
+        await service.prisma.outreach.update({
+          where: { id: row.id },
+          data: {
+            approvedBy: 'cas@goodparty.org',
+            canvassRequestedAt: subDays(new Date(), 1),
+          },
+        })
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(updateJobSchedule).toHaveBeenCalledWith({
+          jobId: 'peerly-job-1',
+          campaignId,
+          date: NEW_LOCAL_DATE,
+          startTime: '09:00',
+          state: null,
+        })
+        // A booked send is rebooked at the new time, not just the new day:
+        // otherwise Peerly's canvassers would work the old window.
+        expect(clearCanvassers).toHaveBeenCalledWith('peerly-job-1')
+        expect(requestCanvassers).toHaveBeenCalledWith('peerly-job-1', {
+          date: NEW_LOCAL_DATE,
+          startTime: '09:00',
+          state: null,
+        })
+        expect(res.data.scheduledLocalTime).toBe('09:00')
+        const updated = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(updated.scheduledLocalTime).toBe('09:00')
+        expect(updated.canvassRequestedAt).not.toBeNull()
+      })
+
+      it('keeps the stored time when the request carries none', async () => {
+        const row = await seedOutreach({ scheduledLocalTime: '18:00' })
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          payload('18:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(updateJobSchedule).toHaveBeenCalledWith(
+          expect.objectContaining({ startTime: '18:00' }),
+        )
+        // A day-only reschedule must not rewrite the candidate's choice.
+        const updated = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(updated.scheduledLocalTime).toBe('18:00')
+      })
+
+      // `date` is the ET reading of the send time, consistently for every
+      // zone: a Central send's picker value is what Peerly opens at, and the
+      // stored instant is its ET reading. Asking for the send's own ET
+      // representation is what keeps a day-only edit round-tripping to the
+      // same instant.
+      it('accepts a non-Eastern send when the instant is its ET reading', async () => {
+        const row = await seedOutreach({
+          scheduledLocalTime: '09:00',
+          didState: 'TX',
+        })
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(updateJobSchedule).toHaveBeenCalledWith({
+          jobId: 'peerly-job-1',
+          campaignId,
+          date: NEW_LOCAL_DATE,
+          startTime: '09:00',
+          state: 'TX',
+        })
+        const updated = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(updated.scheduledLocalTime).toBe('09:00')
+      })
+
+      it('400s a time after the compliance window closes', async () => {
+        const row = await seedOutreach()
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('21:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(updateJobSchedule).not.toHaveBeenCalled()
+      })
+
+      it('400s a time before texts may start', async () => {
+        const row = await seedOutreach()
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('02:00'),
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(updateJobSchedule).not.toHaveBeenCalled()
+      })
+
+      // A day whose window has closed is refused by the future-send check,
+      // which is the same gate approve applies; the time never gets a chance
+      // to move it. Moving to a later day is the fix and still works.
+      it('400s a time on a day that has already begun', async () => {
+        freezeAtEt('21:30')
+        const row = await seedOutreach({
+          date: new Date(),
+          scheduledLocalDate: etDay(0),
+          didState: 'NY',
+        })
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          {
+            sendAt: fromZonedTime(
+              `${etDay(0)}T17:00:00`,
+              EASTERN_TIMEZONE,
+            ).toISOString(),
+            scheduledLocalDate: etDay(0),
+            scheduledLocalTime: '17:00',
+            editedBy: 'cas@goodparty.org',
+          },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(updateJobSchedule).not.toHaveBeenCalled()
+
+        const later = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          {
+            sendAt: fromZonedTime(
+              `${etDay(3)}T17:00:00`,
+              EASTERN_TIMEZONE,
+            ).toISOString(),
+            scheduledLocalDate: etDay(3),
+            scheduledLocalTime: '17:00',
+            editedBy: 'cas@goodparty.org',
+          },
+        )
+        expect(later.status).toBe(HttpStatus.OK)
+        expect(updateJobSchedule).toHaveBeenCalledWith(
+          expect.objectContaining({ date: etDay(3), startTime: '17:00' }),
+        )
+      })
+
+      // The rebook is the one step that is NOT atomic, and the row is left
+      // alone deliberately rather than half-written: by the time
+      // requestCanvassers throws, Peerly's window has already moved and the
+      // booking has been cleared, so the row still describes the OLD send
+      // while the vendor sits on the new day with no canvassers. Retrying the
+      // edit is safe (clearCanvassers no-ops, the schedule write is
+      // idempotent), and that is what the logs tell staff to do.
+      it('leaves the row alone when the rebook fails, though Peerly already moved', async () => {
+        const row = await seedOutreach({ approvedAt: new Date() })
+        await service.prisma.outreach.update({
+          where: { id: row.id },
+          data: {
+            approvedBy: 'cas@goodparty.org',
+            canvassRequestedAt: subDays(new Date(), 1),
+            scheduledLocalTime: '18:00',
+          },
+        })
+        requestCanvassers.mockRejectedValue(new Error('peerly down'))
+
+        const res = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+
+        expect(res.status).toBeGreaterThanOrEqual(500)
+        const unchanged = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(unchanged.scheduledLocalTime).toBe('18:00')
+        expect(unchanged.date?.getTime()).toBe(SEND_DATE.getTime())
+        expect(unchanged.canvassRequestedAt).not.toBeNull()
+
+        // What DID reach the vendor before the failure: the window moved and
+        // the old booking was cleared. Pinned so a regression in the vendor
+        // calls on this path is visible, and so nobody re-reads this test as
+        // "both systems unchanged".
+        expect(updateJobSchedule).toHaveBeenCalledWith(
+          expect.objectContaining({
+            date: NEW_LOCAL_DATE,
+            startTime: '09:00',
+          }),
+        )
+        expect(clearCanvassers).toHaveBeenCalledWith('peerly-job-1')
+
+        // Retrying completes it, which is the recovery the log asks for.
+        requestCanvassers.mockResolvedValue(undefined)
+        const retried = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+        expect(retried.status).toBe(HttpStatus.OK)
+        const moved = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(moved.scheduledLocalTime).toBe('09:00')
+      })
     })
   })
 
