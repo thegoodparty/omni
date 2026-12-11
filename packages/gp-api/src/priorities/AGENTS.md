@@ -57,7 +57,7 @@ and
   `Priority.residentInterest` and `Priority.firstWin`. A fact no search has
   placed yet is null: nothing stands in for a rating that does not exist
   (Olly Farshi, Nov 30). The welcome waits for the rating and shows a card's
-  two facts together or not at all (`isRated`). An unrated card's `recapLine`
+  two facts together on the selected card or not at all (`isRated`). An unrated card's `recapLine`
   (the phrase that completes "We'll help you make progress on \_\_\_.") is its
   title.
 - **Rating what they ran on** (`PriorityFocusRatingService`, beside the
@@ -65,17 +65,19 @@ and
   `communityIssueOnboarding`). Only for an
   office with a `campaignId`, and only while something is unrated: its live
   ran-on priorities, and any top community issue with no first win (a full
-  run's rows). One grounded web research pass
-  (`WebGroundedCompletionService`) over local sources of the last year, then
-  one structured `LlmService.jsonCompletion` call on `WEB_RESEARCH_MODEL`.
-  The model rates every issue; where it found nothing it
-  estimates from the kind of issue, the place and the district issue labels
+  run's rows). One AgentCore Web Answer call
+  (`WebGroundedCompletionService`) over local sources of the last year. It
+  gets the public office and jurisdiction only, not private issue text.
+  One structured `LlmService.jsonCompletion` call on `WEB_RESEARCH_MODEL`
+  matches that evidence to the official's issues and rates each one.
+  Where the model found nothing, it estimates from the kind of issue, the
+  place and the district issue labels
   (`ElectionsService.getVoterIssues`, labels only, since the scores are leans
   and not counts). `residentInterestSource` and `firstWinSource` record
   `local_sources` or `estimate`, and a value is `local_sources` only when the
-  model named a URL the research actually fetched, so an invented or unread
-  URL falls back to an estimate rather than marking the fact sourced.
-  **No route returns the two source columns.** A
+  model named a URL in Web Answer's citation data. Other ratings are
+  estimates. The response includes public citation links for the selected card,
+  but not the two internal basis columns. A
   failed search is logged at error and leaves the cards unrated; the next
   onboarding start tries again.
 - **Saving** (`PUT /v1/priorities/onboarding/focus`,

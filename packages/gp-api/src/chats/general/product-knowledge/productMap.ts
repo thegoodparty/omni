@@ -169,6 +169,9 @@ const WIN_AREAS: ProductArea[] = [
     path: '/dashboard/campaign-plan',
     modes: ['win'],
     does: 'The campaign as a timeline of tasks in three phases (Launch, Active campaign, Get out the vote), with the full written plan under the Campaign strategy card at the top. Every candidate gets one; finishing the Campaign Story personalizes it. A task started from its own button (a text, a robocall, a call list, a social post, door knocking) is marked done on its own once that outreach is scheduled; outreach tasks have no Mark done, and outreach sent from Voter Outreach instead marks no task done, so that task stays open until skipped. Skip on the next task offers Show in 3 days (never past its due date) or, for anything but ballot access, Not for me; either can be brought back with Bring it back in the task menu. Tapping a task’s due date, on the plan or on Home’s card, opens When do you want to schedule it?, a calendar to move the task to another day (Move to the new day); a text or robocall can only move to 2 days out or later, nothing moves past Election Day, and dates set by the election (Election Day, registration and voting deadlines) stay put. A moved task stays on the plan even after the next weekly set of suggestions arrives. While it rolls out, some candidates still see the earlier page: the plan with their tasks grouped by phase below it.',
+    inside: [
+      'In the written plan, the info button beside a sourced press outlet opens its source links. The PDF lists those links under Sources.',
+    ],
     gate: 'No gate. A candidate with no Campaign Story still gets a campaign and outreach plan, just a generic one, and completing the story regenerates it from their own answers.',
   },
   {
@@ -439,6 +442,7 @@ const SERVE_AREAS: ProductArea[] = [
     inside: [
       'View all issues and View all open the full lists',
       'An issue’s detail page shows its category, rank, sources, and the briefings it touches',
+      'An info button on a sourced starter issue opens its source links during sign-up and on Community Issues',
       'Dismiss on an issue in the lists or on its detail page takes it off these lists and Priorities for good, for an issue already handled or not yours',
     ],
   },
@@ -453,6 +457,7 @@ const SERVE_AREAS: ProductArea[] = [
       'An issue from Community Issues can be pulled in as a priority with Make this a priority here, or Add to my priorities on the issue. Either one opens that priority’s conversation',
       'Dismiss on an issue under What your community is raising takes it off this page and Community Issues for good, so the next issue moves up',
       'Issues picked during sign-up, from the campaign or the community, start here as priorities. The sign-up step that asks for them is being rolled out account by account',
+      'During sign-up, the verdict below the selected focus shows an info button when its ratings have source links',
       'Each row shows the step it is on and the next thing to do about it',
       'Opening a priority works it forward one step at a time',
       'Before a step is done, it offers to check it with the constituents it affects most and least, with the lists and the question ready',

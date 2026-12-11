@@ -22,9 +22,15 @@ const INITIALIZE = {
   serverInfo: { name: 'gateway', version: '1.0.0' },
 }
 
-type ToolResult = { result: unknown; isError?: boolean }
+type ToolResult = {
+  result: {
+    content: { type: string; text: string }[]
+    structuredContent?: object
+    isError?: boolean
+  }
+}
 
-const answered = (structuredContent?: unknown): ToolResult => ({
+const answered = (structuredContent?: object): ToolResult => ({
   result: {
     content: [{ type: 'text', text: 'an answer' }],
     ...(structuredContent === undefined ? {} : { structuredContent }),
@@ -66,10 +72,7 @@ const gateway = (
             })),
           })
         case 'tools/call':
-          return rpcResult(request.id, {
-            ...toolResult.result,
-            ...(toolResult.isError ? { isError: true } : {}),
-          })
+          return rpcResult(request.id, toolResult.result)
         default:
           return rpcResult(request.id, null)
       }

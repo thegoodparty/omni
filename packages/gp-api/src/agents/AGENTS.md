@@ -6,27 +6,27 @@ conversation with no stages. For chat, see the [chat architecture](../../../../d
 
 ## Key files
 
-| Path                            | What                                                                                                  |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                      |
-| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                   |
-| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                            |
-| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                |
-| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                             |
-| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                |
-| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                 |
-| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                           |
-| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                           |
-| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets (`searchWeb`)                           |
+| Path                            | What                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                              |
+| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                           |
+| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                    |
+| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                        |
+| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                     |
+| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                        |
+| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                         |
+| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                                   |
+| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                                   |
+| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets (`searchWeb`)                                   |
 | `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date (`readPage`) |
-| `tools/checkLink.ts`            | HEAD status and final URL                                                                             |
-| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run      |
-| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging |
-| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                        |
-| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run            |
-| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                    |
-| `tools/peopleData.ts`           | Shared scoped people reads, metadata and deterministic district topic signals                         |
-| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only  |
+| `tools/checkLink.ts`            | HEAD status and final URL                                                                                     |
+| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run              |
+| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging         |
+| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                                |
+| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                    |
+| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                            |
+| `tools/peopleData.ts`           | Shared scoped people reads, metadata and deterministic district topic signals                                 |
+| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only          |
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
@@ -118,19 +118,19 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 
 ## Dead-letter redrive policy by agent
 
-| Agent | Reopen failed run? | Why |
-| --- | --- | --- |
-| `meeting_briefing` | Yes | The writer rechecks ownership and won’t overwrite a newer briefing. The failure hook only releases cached documents. |
-| `meeting_schedule` | Yes | The schedule write rejects older results before it can chain another briefing. |
-| `find_existing_ordinances` | Yes | The writer takes an organization lock and rejects stale or repeated results. The failure hook only releases cached documents. |
-| `opposition_research`, `opportunities_and_challenges` | Yes | Each section accepts writes only from its current run, and the tracker bootstrap is idempotent. |
-| `race_opponent_collection` | Yes | The writer locks the campaign and checks its current collection run before replacing rows. |
-| `campaign_tracker_tasks` | No | An old result can append as the latest task generation. |
-| `compliance_setup` | No | The product retry checks eligibility and binds a fresh run to the filing. Generic redrive cannot do that. |
-| `top_community_issues`, `trending_issues` | No | An old result can archive issues from a newer generation. |
-| `opponent_research` | No | The failure hook marks the research row failed, and the artifact writer won’t reopen that row. |
-| `race_opponent_actions`, `race_opponent_summary` | No | Failure can trigger replacement work, and old results can overwrite newer rows. |
-| `self_research` | No | The ownership check happens before the findings are fetched and isn’t repeated at the write. |
+| Agent                                                 | Reopen failed run? | Why                                                                                                                           |
+| ----------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `meeting_briefing`                                    | Yes                | The writer rechecks ownership and won’t overwrite a newer briefing. The failure hook only releases cached documents.          |
+| `meeting_schedule`                                    | Yes                | The schedule write rejects older results before it can chain another briefing.                                                |
+| `find_existing_ordinances`                            | Yes                | The writer takes an organization lock and rejects stale or repeated results. The failure hook only releases cached documents. |
+| `opposition_research`, `opportunities_and_challenges` | Yes                | Each section accepts writes only from its current run, and the tracker bootstrap is idempotent.                               |
+| `race_opponent_collection`                            | Yes                | The writer locks the campaign and checks its current collection run before replacing rows.                                    |
+| `campaign_tracker_tasks`                              | No                 | An old result can append as the latest task generation.                                                                       |
+| `compliance_setup`                                    | No                 | The product retry checks eligibility and binds a fresh run to the filing. Generic redrive cannot do that.                     |
+| `top_community_issues`, `trending_issues`             | No                 | An old result can archive issues from a newer generation.                                                                     |
+| `opponent_research`                                   | No                 | The failure hook marks the research row failed, and the artifact writer won’t reopen that row.                                |
+| `race_opponent_actions`, `race_opponent_summary`      | No                 | Failure can trigger replacement work, and old results can overwrite newer rows.                                               |
+| `self_research`                                       | No                 | The ownership check happens before the findings are fetched and isn’t repeated at the write.                                  |
 
 ## Web tools
 

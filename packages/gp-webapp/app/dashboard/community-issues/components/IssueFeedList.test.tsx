@@ -266,9 +266,10 @@ describe('IssueFeedList', () => {
     ).not.toContainElement(sources)
 
     await user.hover(sources)
-    expect(
-      screen.getByRole('link', { name: /Rents rising/ }),
-    ).toHaveAttribute('href', 'https://example.com/rents')
+    expect(screen.getByRole('link', { name: /Rents rising/ })).toHaveAttribute(
+      'href',
+      'https://example.com/rents',
+    )
   })
 
   it('shows no source mark on an issue the search did not cite', () => {

@@ -1,6 +1,5 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { WebCitation } from '@goodparty_org/contracts'
 import { IconButton } from '@styleguide/components/ui/icon-button'
 import {
   Popover,
@@ -13,12 +12,13 @@ import { cn } from '@styleguide/lib/utils'
 // Structurally the contracts' WebCitation, declared here because gp-webapp
 // reads citations off three different responses and the field is optional on
 // all of them.
-export type CitationLink = { url: string; label: string }
+export type CitationLink = WebCitation
 
 // Sources arrive as an optional list on a response, so a card or a row reads
 // them where they exist and shows nothing where they do not.
-export const citationsOf = (value: object): CitationLink[] =>
-  (value as { citations?: CitationLink[] | null }).citations ?? []
+export const citationsOf = (value: {
+  citations?: CitationLink[] | null
+}): CitationLink[] => value.citations ?? []
 
 // Long enough for the pointer to cross the gap between the icon and the
 // popover on its way to a link.
@@ -100,7 +100,7 @@ export const SourceInfo = ({
         align="start"
         sideOffset={6}
         aria-label={label}
-        className="w-72 space-y-2 p-3"
+        className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto overscroll-contain p-3"
         onPointerDownOutside={(event) => {
           // The trigger toggles itself; Radix would otherwise close on its
           // press and the click after it would reopen.
@@ -112,7 +112,7 @@ export const SourceInfo = ({
         onMouseLeave={scheduleClose}
       >
         <p className="text-xs font-medium text-muted-foreground">{label}</p>
-        <ul className="flex flex-col gap-1.5">
+        <ul className="mt-2 flex flex-col gap-1.5">
           {citations.map((citation) => (
             <li key={`${citation.url}-${citation.label}`}>
               <a

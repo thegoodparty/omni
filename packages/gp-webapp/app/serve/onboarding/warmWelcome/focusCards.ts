@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { FocusOption } from '@goodparty_org/contracts'
-import type { CitationLink } from '@shared/citations'
 import { FOCUS_WAIT_LIMIT_MS } from './focusTiming'
 
 // The Priorities step shows up to this many cards before anything else fills
@@ -10,7 +9,6 @@ const FOCUS_CARD_COUNT = 3
 // A card as it is on screen. Its two facts are there together or not at all,
 // and `lateFacts` says they arrived after the card did, so they fade in.
 export interface ShownFocusCard extends FocusOption {
-  citations?: CitationLink[] | null
   lateFacts: boolean
 }
 export const isRated = (

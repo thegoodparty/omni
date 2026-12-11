@@ -57,18 +57,18 @@ describe('OrdinanceFlowSearchService', () => {
 
   it('reports expected failures as values, never throws', async () => {
     vi.stubEnv('BRAVE_API_KEY', undefined)
-    await expect(
-      new OrdinanceFlowSearchService().search('q'),
-    ).resolves.toEqual({ ok: false, reason: 'not_configured' })
+    await expect(new OrdinanceFlowSearchService().search('q')).resolves.toEqual(
+      { ok: false, reason: 'not_configured' },
+    )
 
     vi.stubEnv('BRAVE_API_KEY', 'test-brave-key')
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => braveReply({}, { status: 429 })),
     )
-    await expect(
-      new OrdinanceFlowSearchService().search('q'),
-    ).resolves.toEqual({ ok: false, reason: 'http_error', status: 429 })
+    await expect(new OrdinanceFlowSearchService().search('q')).resolves.toEqual(
+      { ok: false, reason: 'http_error', status: 429 },
+    )
   })
 
   it('ends the step on a cancelled request', async () => {

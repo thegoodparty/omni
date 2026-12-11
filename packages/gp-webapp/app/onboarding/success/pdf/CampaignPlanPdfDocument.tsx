@@ -922,6 +922,11 @@ export const CampaignPlanPdfDocument = ({
   const numberedSections = getNumberedPlanSections(showStrategicLandscape)
   const numberFor = (key: PlanSectionKey): number =>
     numberedSections.find((s) => s.key === key)?.number ?? 0
+  const pressSources = new Map(
+    plan.pressOutlets.flatMap((outlet) =>
+      outlet.citations.map(({ url, label }) => [url, label] as const),
+    ),
+  )
   const tocSections: TocSection[] = numberedSections.map((s) => ({
     id: SECTION_ID[s.key],
     title: `${s.number}. ${s.title}`,
@@ -1213,20 +1218,26 @@ export const CampaignPlanPdfDocument = ({
             { key: 'type', header: 'Type', flex: 1.4 },
             { key: 'angle', header: 'Pitch Angle', flex: 1.8 },
             { key: 'contact', header: 'Contact', flex: 1.5 },
-            ...(plan.pressOutlets.some((o) => o.citations.length > 0)
-              ? [{ key: 'sources', header: 'Sources', flex: 1 }]
-              : []),
           ]}
           rows={plan.pressOutlets.map((o) => ({
             outlet: o.outlet,
             type: o.type,
             angle: o.angle,
             contact: o.contact,
-            sources: o.citations
-              .map((citation) => `[${citation.label}](${citation.url})`)
-              .join(' '),
           }))}
         />
+        {pressSources.size > 0 && (
+          <>
+            <Text style={styles.h3}>Sources</Text>
+            {[...pressSources].map(([url, label]) => (
+              <Text key={url} style={styles.para}>
+                <Link src={url} style={styles.linkInline}>
+                  {label}
+                </Link>
+              </Text>
+            ))}
+          </>
+        )}
       </SectionPage>
 
       <SectionPage

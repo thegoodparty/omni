@@ -68,7 +68,7 @@ const BASELINES = {
   // refactor).
   // -7: delete confirms use AlertDialogAction variant="destructive" (Q6 of
   // the design refactor).
-  restyledComponents: 438,
+  restyledComponents: 437,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

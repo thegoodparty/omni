@@ -24,6 +24,7 @@ model Priority {
   residentInterestSource FocusFactSource?  @map("resident_interest_source")
   firstWin               FirstWinHorizon?  @map("first_win")
   firstWinSource         FocusFactSource?  @map("first_win_source")
+  focusCitationUrls      String[]          @default([]) @map("focus_citation_urls")
   // Completes "We'll help you make progress on ___."
   recapLine              String?           @map("recap_line")
 

@@ -12,6 +12,7 @@ import {
   type PrioritySource,
 } from '@goodparty_org/contracts'
 import type { CommunityIssueCard } from 'gpApi/api-endpoints'
+import { SourceInfo } from '@shared/citations'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import AddPriorityForm from './AddPriorityForm'
 import {
@@ -393,6 +394,10 @@ const PrioritiesHub = ({
                   >
                     Dismiss
                   </Button>
+                  <SourceInfo
+                    citations={issue.citations ?? []}
+                    label={`Sources for ${issue.title}`}
+                  />
                 </div>
               </div>
             ))}

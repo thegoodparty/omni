@@ -112,10 +112,10 @@ describe('webSearch', () => {
       ),
     )
 
-    const result = (await webSearch.execute(
-      { query: 'q', count: 3 },
-      ctx,
-    )) as { ok: true; results: unknown[] }
+    const result = (await webSearch.execute({ query: 'q', count: 3 }, ctx)) as {
+      ok: true
+      results: unknown[]
+    }
     expect(result.results).toHaveLength(3)
   })
 

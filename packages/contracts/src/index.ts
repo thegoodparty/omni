@@ -380,6 +380,19 @@ export { PhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export { PasswordSchema } from './shared/Password.schema'
 export {
+  WebCitationSchema,
+  type WebCitation,
+} from './shared/WebCitation.schema'
+export {
+  localNewsOutletSchema,
+  localNewsPendingResponseSchema,
+  localNewsReadyResponseSchema,
+  localNewsResponseSchema,
+  type LocalNewsOutlet,
+  type LocalNewsReadyResponse,
+  type LocalNewsResponse,
+} from './onboarding/LocalNews.schema'
+export {
   PaginationSchema,
   PaginationOptionsSchema,
   type PaginationOptions,
