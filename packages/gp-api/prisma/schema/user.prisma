@@ -1,11 +1,3 @@
-enum UserRole {
-  admin
-  sales
-  candidate
-  campaignManager
-  demo
-}
-
 model User {
   id                          Int                              @id @default(autoincrement())
   createdAt                   DateTime                         @default(now()) @map("created_at")
@@ -29,7 +21,6 @@ model User {
   peerlyAgentId               String?                          @map("peerly_agent_id")
   phone                       String?
   zip                         String?
-  roles                       UserRole[]                       @default([])
   /// [UserMetaData]
   metaData                    Json?                            @map("meta_data") @db.JsonB
   campaignUpdateHistory       CampaignUpdateHistory[]

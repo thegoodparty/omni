@@ -382,7 +382,9 @@ are widgets in `chief-of-staff/components/chat/managedPanelWidgets.tsx`:
 - **`present_managed_panel_invite`** renders `ManagedPanelInviteCard`, a
   `CompactCardStatic` like the outreach proposal cards: Your civic panel
   invite, Text to <place> residents, and Review the invite (gone once the
-  panel is set up). The card never shows the message. A card drawn by the
+  panel is set up). The card never shows the message. Its button reads the
+  office's saved invite draft first and opens on it, so words written and
+  closed come back (`ManagedPanelInviteFlow`, shared with the Serve hub). A card drawn by the
   turn streaming now (not replayed history) marks its review pending, by
   tool call, and the saved turn's card that replaces it opens the review once
   the enrollment read says no civic panel is set up, since the official

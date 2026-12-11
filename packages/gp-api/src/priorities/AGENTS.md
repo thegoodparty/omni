@@ -50,7 +50,8 @@ and
   the last slot if it ranks below the ones shown. A card with no first win
   yet never counts as a quick win. `kind` is `ran_on`, `community` or `mixed` by
   what the cards are, and `community` when there are none. `searchPending`
-  is the same job state `GET /v1/priorities/onboarding` reads.
+  tracks the browser-started job and any active pre-visit search, not the
+  bulk backlog, like `GET /v1/priorities/onboarding`.
 - **Both facts, or none.** A community issue's resident interest is its
   `priority`; its first win is `CommunityIssue.firstWin`. A ran-on card reads
   `Priority.residentInterest` and `Priority.firstWin`. A fact no search has
@@ -59,8 +60,9 @@ and
   two facts together or not at all (`isRated`). An unrated card's `recapLine`
   (the phrase that completes "We'll help you make progress on \_\_\_.") is its
   title.
-- **Rating what they ran on** (`PriorityFocusRatingService`, inside the
-  `communityIssueOnboarding` job, beside the starter search). Only for an
+- **Rating what they ran on** (`PriorityFocusRatingService`, beside the
+  starter search in `communityIssueWelcomeResearch` or
+  `communityIssueOnboarding`). Only for an
   office with a `campaignId`, and only while something is unrated: its live
   ran-on priorities, and any top community issue with no first win (a full
   run's rows). One Gemini search over local sources of the last year, then

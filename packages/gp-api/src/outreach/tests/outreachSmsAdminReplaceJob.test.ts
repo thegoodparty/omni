@@ -10,8 +10,11 @@ import {
   OutreachStatus,
   OutreachType,
   P2pSmsSettleState,
-  UserRole,
 } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 const service = useTestService()
@@ -70,6 +73,12 @@ const link = (id: number, overrides: Record<string, unknown> = {}) =>
 let campaignId: number
 
 beforeEach(async () => {
+  // The route is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   createPeerlyP2pJob.mockReset().mockResolvedValue(NEW_JOB)
   deleteJob.mockReset().mockResolvedValue(undefined)
   findJob
@@ -91,11 +100,6 @@ beforeEach(async () => {
     service.app.get(S3Service),
     'getFileBytesWithContentType',
   ).mockResolvedValue({ bytes: Buffer.from('img'), contentType: 'image/png' })
-
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
 
   campaignId = 996
   const orgSlug = `campaign-${campaignId}`

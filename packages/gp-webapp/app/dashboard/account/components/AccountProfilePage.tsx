@@ -10,6 +10,7 @@ import { PersonalInformationCard } from './PersonalInformationCard'
 import { AccountInformationCard } from './AccountInformationCard'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import DeleteAccountPage from './DeleteAccountPage'
+import { TextingOptOutListCard } from './TextingOptOutListCard'
 
 interface AccountProfilePageProps {
   user: User
@@ -28,6 +29,10 @@ const AccountProfilePage = ({
 }: AccountProfilePageProps): React.JSX.Element => {
   const organization = useOrganization()
   const isElectedOffice = !!organization?.electedOfficeId
+  // Texting is Win Pro only, so the card waits for the organization: with
+  // none selected yet, an elected official would read as a candidate.
+  const offersTextOptOutList =
+    !!campaign && isPro && !!organization && !isElectedOffice
   const { enabled: sentenceCase } = useWinPerCampaignPricingFlag(false)
 
   return (
@@ -67,6 +72,8 @@ const AccountProfilePage = ({
           )}
 
           {!!campaign && isPro && <ProUpgrade3Compliance />}
+
+          {offersTextOptOutList && <TextingOptOutListCard />}
 
           <DeleteAccountPage />
         </div>

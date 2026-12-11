@@ -1,4 +1,3 @@
-import type { ExperimentRunStatus } from '@goodparty_org/contracts'
 import { randomUUID } from 'node:crypto'
 import type { Prisma, PrismaClient } from '@/generated/prisma'
 
@@ -16,7 +15,13 @@ export const seedArchivedAgentRun = async (
   }: {
     runId?: string
     experimentType?: string
-    status?: ExperimentRunStatus
+    status?:
+      | 'QUEUED'
+      | 'RUNNING'
+      | 'AWAITING_RESUME'
+      | 'COMPLETED'
+      | 'FAILED'
+      | 'SUPERSEDED'
     params?: Prisma.InputJsonObject
     artifactBucket?: string | null
     artifactKey?: string | null

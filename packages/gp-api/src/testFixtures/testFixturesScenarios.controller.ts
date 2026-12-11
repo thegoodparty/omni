@@ -32,7 +32,7 @@ import { TestFixturesService } from './services/testFixtures.service'
 // Scenario building blocks a Playwright spec calls with its own test user's
 // token: resolve the pinned office, then declare the campaign's election
 // state. Separate from TestFixturesController, whose class-level
-// AdminOrM2MGuard would block a test user.
+// M2MOnly would block a test user.
 @Controller('test-fixtures')
 @NonProdDeployOnly()
 export class TestFixturesScenariosController {

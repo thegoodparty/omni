@@ -283,6 +283,33 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
     expect(res.data.panel?.goalMembers).toBe(250)
   })
 
+  it('clears the invite draft it was written in, and no other draft', async () => {
+    const slug = await seedOrg()
+    const draft = (draftState: { channel: string } | null) =>
+      service.prisma.outreach.create({
+        data: {
+          organizationSlug: slug,
+          campaignId: null,
+          outreachType: OutreachType.text,
+          status: OutreachStatus.draft,
+          name: 'Draft',
+          script: 'Hi',
+          ...(draftState ? { draftState } : {}),
+        },
+      })
+    const invite = await draft({ channel: 'managed_invite' })
+    const other = await draft(null)
+
+    await approve(slug)
+
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: invite.id } }),
+    ).toBeNull()
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: other.id } }),
+    ).not.toBeNull()
+  })
+
   it('returns the existing enrollment on a second approval', async () => {
     const slug = await seedOrg()
     const first = await approve(slug)

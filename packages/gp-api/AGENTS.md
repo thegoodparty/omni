@@ -294,13 +294,14 @@ Provides `this.model`, `this.client`, `this.logger`, bound passthroughs (`findMa
 
 ## Auth
 
-Three global guards run in order:
+Two global guards run in order:
 
 1. `NonProdDeployGuard` (`app.module.ts`) — 404s `@NonProdDeployOnly()` test-fixture routes on prod, before any auth
 2. `SessionGuard` — accepts user JWTs from cookies, and verifies Clerk M2M (`mt_*`) tokens
-3. `RolesGuard` — enforces `@Roles(...)`
 
-Decorators: `@PublicAccess()`, `@Roles(UserRole.X)`, `@ReqUser()`. Route-level guards: `AdminOrM2MGuard`, `M2MOnly`.
+Decorators: `@PublicAccess()`, `@ReqUser()`. Route-level guards: `M2MOnly`, `ServiceReadGuard`.
+There are no user roles. Staff access is a machine token (gp-admin over Vercel OIDC) or nothing;
+per-person permissions inside a campaign come from `OrganizationRole`.
 
 ## Zod validation
 

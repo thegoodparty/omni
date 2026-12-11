@@ -17,7 +17,7 @@ import {
   AgentMcpMarker,
   MCP_INTERNAL_MARKER_HEADER,
 } from '@/authentication/agentMcpMarker'
-import { routeIsPublicAndNoRoles } from '@/authentication/util/routeIsPublicAndNoRoles.util'
+import { routeIsPublic } from '@/authentication/util/routeIsPublic.util'
 import { TRANSCRIBE_STREAM_PATH } from '@/speech/ws/speechToText.gateway'
 import { VENDOR_MOCKS_PREFIX } from '@/vendorMocks/vendorMockUrl.util'
 import { UsersService } from '@/users/services/users.service'
@@ -166,7 +166,7 @@ export class SessionGuard implements CanActivate {
   }
 
   private allowPublicOrThrow(context: ExecutionContext): true {
-    if (routeIsPublicAndNoRoles(context, this.reflector)) {
+    if (routeIsPublic(context, this.reflector)) {
       return true
     }
     throw new UnauthorizedException()

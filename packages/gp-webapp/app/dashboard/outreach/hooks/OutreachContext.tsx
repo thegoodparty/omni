@@ -69,6 +69,8 @@ export interface Outreach {
   plannedRecipientCount?: number | null
   // A paid draft's planned send time; null on everything else.
   plannedSendAt?: Date | string | null
+  // A saved flow's state; the civic panel invite's is `managed_invite`.
+  draftState?: { channel: string } | null
   archivedAt?: Date | string | null
   // For a door-knocking sibling: the id of the anchor Outreach whose
   // campaign it belongs to. Null on an anchor and on every non-door-knocking

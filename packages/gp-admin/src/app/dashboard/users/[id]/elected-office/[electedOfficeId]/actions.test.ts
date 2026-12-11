@@ -20,7 +20,7 @@ const mockIssuesDispatch = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
     fn({
-      adminAgentRuns: { list: mockList },
+      adminBackgroundAgentRuns: { list: mockList },
       meetingBriefings: {
         dispatch: mockDispatch,
         dispatchPreview: mockDispatchPreview,
@@ -38,8 +38,8 @@ beforeEach(() => {
 
 describe('getAgentJobsStatus', () => {
   beforeEach(() => {
-    mockList.mockImplementation(async ({ experimentType }) => ({
-      data: [{ runId: `run_${experimentType}` }],
+    mockList.mockImplementation(async ({ agentName }) => ({
+      data: [{ runId: `run_${agentName}` }],
       meta: { total: 1, offset: 0, limit: 1 },
     }))
   })
@@ -52,12 +52,12 @@ describe('getAgentJobsStatus', () => {
     expect(mockList).not.toHaveBeenCalled()
   })
 
-  it('requests one run per experiment type and maps the latest', async () => {
+  it('requests one run per agent name and maps the latest', async () => {
     const status = await getAgentJobsStatus('eo-1')
     expect(mockList).toHaveBeenCalledTimes(4)
     expect(mockList).toHaveBeenCalledWith({
       organizationSlug: 'eo-1',
-      experimentType: 'meeting_schedule',
+      agentName: 'meeting_schedule',
       limit: 1,
     })
     expect(status).toEqual({

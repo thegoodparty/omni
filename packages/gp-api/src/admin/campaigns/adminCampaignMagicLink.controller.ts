@@ -1,5 +1,5 @@
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { APP_ROOT } from '@/shared/util/appEnvironment.util'
 import { UsersService } from '@/users/services/users.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
@@ -20,13 +20,12 @@ import {
   CreateCampaignMagicLinkDto,
 } from './schemas/campaignMagicLink.schema'
 
-// Lives on its own controller (not AdminCampaignsController) because that
-// controller is locked to UserRole.admin via the global RolesGuard, which would
-// reject the HubSpot M2M token. This mirrors AdminElectedOfficeController:
-// AdminOrM2MGuard + no @Roles so the sales tool's M2M bearer is accepted.
+// Lives on its own controller because it is the HubSpot sales tool's entry
+// point, and the M2MOnly guard here is what admits that bearer. This mirrors
+// AdminElectedOfficeController.
 @Controller('admin/campaign')
 @UsePipes(ZodValidationPipe)
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class AdminCampaignMagicLinkController {
   constructor(
     private readonly usersService: UsersService,

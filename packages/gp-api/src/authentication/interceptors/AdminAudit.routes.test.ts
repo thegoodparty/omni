@@ -13,7 +13,6 @@ import {
   vi,
   type MockInstance,
 } from 'vitest'
-import { UserRole } from '../../generated/prisma'
 
 const service = useTestService()
 
@@ -105,51 +104,18 @@ describe('AdminAuditInterceptor', () => {
     })
   })
 
-  describe('staff sessions', () => {
-    beforeEach(() =>
-      service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.admin] },
-      }),
+  it('does not record a session user on the same route', async () => {
+    const res = await service.client.get('/v1/admin/users/search', {
+      params: { email: 'tests' },
+    })
+
+    expect(res.status).toBe(403)
+    expect(info).not.toHaveBeenCalledWith(
+      expect.objectContaining({ msg: AUDIT_MSG }),
     )
-
-    it('records the admin on a @Roles(admin) route', async () => {
-      const res = await service.client.get(`/v1/admin/users/${service.user.id}`)
-
-      expect(res.status).toBe(200)
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          msg: AUDIT_MSG,
-          authSource: 'session',
-          userId: service.user.id,
-          userEmail: service.user.email,
-          endpoint: `/v1/admin/users/${service.user.id}`,
-          httpMethod: 'GET',
-          requiredRoles: [UserRole.admin],
-        }),
-      )
-      expect(info).not.toHaveBeenCalledWith(
-        expect.objectContaining({ msg: AUDIT_MSG, authSource: 'm2m' }),
-      )
-    })
-
-    it('records the admin on a route machines can also call', async () => {
-      const res = await service.client.get('/v1/admin/users/search', {
-        params: { email: 'tests' },
-      })
-
-      expect(res.status).toBe(200)
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          msg: AUDIT_MSG,
-          authSource: 'session',
-          userId: service.user.id,
-        }),
-      )
-    })
   })
 
-  it('does not record a route that is not admin-gated', async () => {
+  it('does not record a route that is not M2M-gated', async () => {
     const res = await service.client.get('/v1/users/me')
 
     expect(res.status).toBe(200)

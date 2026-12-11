@@ -1578,6 +1578,76 @@ describe('POST /v1/organizations/team/invites/accept', () => {
     )
   })
 
+  // An invite naming an org the invitee already holds a resident row on can
+  // never be accepted: `resolvePendingInvite` resolves it to no invite, so
+  // accept 404s before touching it. Nothing is cleared or revoked — the
+  // invitation stays pending for the admin. (The 409 in acceptInvite's
+  // unique-constraint catch remains the backstop for the one way this can
+  // still race: the row lands between this resolve and the create.)
+  it('refuses an accept over an existing resident row and leaves the invite pending', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'panel-first@x.com', clerkId: 'user_panel_first_1' },
+    })
+    const panelOwner = await createMemberUser({ email: 'panel-first-owner@x' })
+    await service.prisma.organization.create({
+      data: { slug: 'panel-first-org', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: ORG_SLUG,
+        userId: invitee.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    // The fallback path carries a real invitation object, so it is the only
+    // one that can prove the revoke never fires either.
+    mockInviteState(null, ['panel-first@x.com'])
+    vi.spyOn(
+      stubClerkInvitations(),
+      'findPendingTeamInvitationsByEmail',
+    ).mockResolvedValue([
+      mockInvitation({
+        id: 'inv_panel_first_1',
+        emailAddress: 'panel-first@x.com',
+        publicMetadata: {
+          organizationSlug: ORG_SLUG,
+          role: 'campaignAdmin',
+          name: 'Panel First',
+          invitedByUserId: service.user.id,
+        },
+      }),
+    ])
+    const clear = vi
+      .spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
+      .mockResolvedValue(undefined)
+    const revoke = vi
+      .spyOn(stubClerkInvitations(), 'revokeInvitation')
+      .mockResolvedValue(mockInvitation({ id: 'inv_panel_first_1' }))
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+
+    const result = await service.client.post(
+      ACCEPT_PATH,
+      {},
+      { headers: authHeaderFor('user_panel_first_1') },
+    )
+
+    expect(result.status).toBe(404)
+    expect(result.data.message).toBe('No pending invitation found')
+    expect(clear).not.toHaveBeenCalled()
+    expect(revoke).not.toHaveBeenCalled()
+
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
   // ENG-11049: the retried call's own transaction throws on the membership
   // create BEFORE ever reaching tryAssignOutreachInTx, so the double-accept
   // recovery path can't rely on this call having set assignedOutreachId —
@@ -2219,6 +2289,77 @@ describe('GET /v1/organizations/team/invites/mine', () => {
     expect(result.status).toBe(200)
     expect(result.data).toEqual({ invite: null })
   })
+
+  // An invite for the org a resident already sits on can never be accepted —
+  // accept refuses that row with a 409 — so offering it as pending would send
+  // the invitee to a screen that must fail on every sign-in, with no way out.
+  // The invitation itself is not retired: the admin still sees it pending.
+  it('returns null for an invite naming an org the user is a resident of', async () => {
+    const invitee = await service.prisma.user.create({
+      data: { email: 'mine-resident@x.com', clerkId: 'user_mine_5' },
+    })
+    await createOrg()
+    await addMembership(invitee.id, OrganizationRole.resident)
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Mine Resident',
+      invitedByUserId: service.user.id,
+    })
+    const clear = vi.spyOn(stubClerkInvitations(), 'clearTeamInviteMetadata')
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_mine_5'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({ invite: null })
+    expect(clear).not.toHaveBeenCalled()
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: invitee.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
+  // The resident row only nulls the invite it actually blocks. A resident of
+  // one panel is still a normal invitee for any other org.
+  it('still returns an invite naming a different org than the resident row', async () => {
+    const invitee = await service.prisma.user.create({
+      data: { email: 'mine-other-org@x.com', clerkId: 'user_mine_6' },
+    })
+    await createOrg()
+    const panelOwner = await createMemberUser({ email: 'mine-panel-owner@x' })
+    await service.prisma.organization.create({
+      data: { slug: 'mine-resident-panel', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'mine-resident-panel',
+        userId: invitee.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Mine Other Org',
+      invitedByUserId: service.user.id,
+    })
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_mine_6'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({
+      invite: { organizationSlug: ORG_SLUG, role: 'campaignAdmin' },
+    })
+  })
 })
 
 describe('PATCH /v1/organizations/team/members/:userId', () => {
@@ -2246,6 +2387,32 @@ describe('PATCH /v1/organizations/team/members/:userId', () => {
     await vi.waitFor(() =>
       expect(stubCrmTeamMembers().syncTeamMember).toHaveBeenCalled(),
     )
+  })
+
+  // A resident row is not a team seat and `listTeam` hides it, so the team
+  // operations must refuse it too: otherwise the owner could mutate a member
+  // their own team view never showed them.
+  it('refuses a resident row as not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.patch(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { role: 'campaignAdmin' },
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: resident.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
   })
 
   it('syncs the new role to the HubSpot contact', async () => {
@@ -2422,6 +2589,24 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
     )
   })
 
+  it('refuses to remove a resident row, which is not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden-remove@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { organizationSlug: ORG_SLUG, userId: resident.id },
+      }),
+    ).toBe(1)
+  })
+
   it('syncs the removal to HubSpot and clears team_role when no membership remains', async () => {
     await createOrg()
     await createCampaignWithHubspotId('company-remove-1')
@@ -2485,6 +2670,45 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
         role: 'campaignAdmin',
         crmCompanyId: 'company-remove-2',
         clearTeamRole: false,
+      }),
+    )
+  })
+
+  // A resident row is not a team seat, so it cannot keep `team_role` alive on
+  // the contact. Counting it did: a removed volunteer who also joined any
+  // office's civic panel through the resident sign-up kept the property set forever.
+  it('clears team_role when the only remaining row is a resident panel', async () => {
+    await createOrg()
+    await createCampaignWithHubspotId('company-remove-3')
+    const member = await createMemberUser({ email: 'also-a-resident@x.com' })
+    await addMembership(member.id, OrganizationRole.volunteer)
+    const panelOwner = await createMemberUser({ email: 'panel-owner@x.com' })
+    await service.prisma.organization.create({
+      data: { slug: 'resident-panel-org', ownerId: panelOwner.id },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'resident-panel-org',
+        userId: member.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const removeTeamMemberAssociation = vi
+      .spyOn(stubCrmTeamMembers(), 'removeTeamMemberAssociation')
+      .mockResolvedValue(undefined)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${member.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(204)
+    await vi.waitFor(() =>
+      expect(removeTeamMemberAssociation).toHaveBeenCalledWith({
+        email: 'also-a-resident@x.com',
+        role: 'volunteer',
+        crmCompanyId: 'company-remove-3',
+        clearTeamRole: true,
       }),
     )
   })

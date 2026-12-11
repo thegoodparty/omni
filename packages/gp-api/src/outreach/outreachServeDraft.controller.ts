@@ -4,6 +4,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -16,6 +17,8 @@ import {
 import {
   CreateOutreachDraftRequest,
   CreateOutreachDraftRequestSchema,
+  ManagedInviteDraftResponse,
+  ManagedInviteDraftResponseSchema,
   OutreachDetail,
   OutreachDetailSchema,
   UpdateOutreachDraftRequest,
@@ -33,6 +36,7 @@ import { FilesInterceptor } from '@/files/interceptors/files.interceptor'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
+import { SERVE_CITIZEN_PANELS_FLAG } from '@/shared/util/serveCitizenPanelsFlag.util'
 import { SERVE_SELF_SERVE_POLLS_FLAG } from '@/shared/util/serveSelfServePollsFlag.util'
 import { SERVE_SMS_FLAG } from '@/shared/util/serveSmsFlag.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -82,6 +86,16 @@ export class OutreachServeDraftController {
         body,
       )
     }
+    // The civic panel invite rides the civic panel's gate, not texting's:
+    // GoodParty sends it, so an office without texting still has one.
+    if (isManagedInvite(body)) {
+      await this.assertCivicPanelsEnabled(user)
+      const id = await this.drafts.saveManagedInviteDraft(
+        organizationSlug,
+        body,
+      )
+      return this.drafts.findServeDraftDetail(organizationSlug, id)
+    }
     await this.assertTextsEnabled(user)
     if (!image) {
       throw new BadRequestException('Image is required for a texting draft')
@@ -98,6 +112,22 @@ export class OutreachServeDraftController {
       throw error
     }
     return this.drafts.findServeDraftDetail(organizationSlug, id)
+  }
+
+  // The office's saved civic panel invite, which the chat card and the hub
+  // both open, or null.
+  @Get('managed-invite')
+  @ResponseSchema(ManagedInviteDraftResponseSchema)
+  async findManagedInvite(
+    @ReqUser() user: User,
+    @ReqElectedOffice() electedOffice: ElectedOffice,
+  ): Promise<ManagedInviteDraftResponse> {
+    await this.assertCivicPanelsEnabled(user)
+    return {
+      draft: await this.drafts.findManagedInviteDraft(
+        electedOffice.organizationSlug,
+      ),
+    }
   }
 
   @Put(':id')
@@ -121,6 +151,16 @@ export class OutreachServeDraftController {
         id,
         body,
       )
+    }
+    if (isManagedInvite(body)) {
+      await this.assertCivicPanelsEnabled(user)
+      await this.drafts.updateServeTextDraft(
+        organizationSlug,
+        id,
+        body,
+        undefined,
+      )
+      return this.drafts.findServeDraftDetail(organizationSlug, id)
     }
     await this.assertTextsEnabled(user)
     if (!image) {
@@ -169,6 +209,14 @@ export class OutreachServeDraftController {
     if (!enabled) throw new NotFoundException()
   }
 
+  private async assertCivicPanelsEnabled(user: User): Promise<void> {
+    const enabled = await this.features.isFeatureEnabled({
+      user,
+      feature: SERVE_CITIZEN_PANELS_FLAG,
+    })
+    if (!enabled) throw new NotFoundException()
+  }
+
   private async assertPollsEnabled(user: User): Promise<void> {
     const enabled = await this.features.isFeatureEnabled({
       user,
@@ -205,6 +253,9 @@ export class OutreachServeDraftController {
     return { imageKey, imageUrl }
   }
 }
+
+const isManagedInvite = (body: CreateOutreachDraftRequest): boolean =>
+  body.outreachType === 'text' && body.draftState?.channel === 'managed_invite'
 
 // Robocalls and Win texts are not Serve channels. A Serve flow has no
 // campaign-plan task to carry.

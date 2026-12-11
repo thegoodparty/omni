@@ -1,5 +1,6 @@
 import { NonProdDeployOnly } from './guards/NonProdDeploy.guard'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { AnyAuthenticatedGuard } from '@/authentication/guards/AnyAuthenticated.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
 import {
@@ -42,7 +43,7 @@ import { TestFixturesService } from './services/testFixtures.service'
 // safety net). Responses carry credentials by contract — never log them.
 @Controller('test-fixtures')
 @NonProdDeployOnly()
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(AnyAuthenticatedGuard)
 export class TestFixturesController {
   constructor(
     private readonly testFixtures: TestFixturesService,
@@ -82,7 +83,13 @@ export class TestFixturesController {
     return this.testFixtures.mintFixtureSession(id, body)
   }
 
+  // Machine-only, unlike the rest of this controller: it writes outreach into
+  // whichever org the slug names with no ownership check (the org's own ownerId
+  // becomes the actor), so a session tier would let any signed-in user on a
+  // preview seed activity into someone else's organization. Nothing calls it
+  // from a browser.
   @Post('organizations/:slug/activity')
+  @UseGuards(M2MOnly)
   @ResponseSchema(SeedTestFixtureActivityResponseSchema)
   seedActivity(
     @Param('slug') slug: string,
@@ -93,7 +100,12 @@ export class TestFixturesController {
     return this.activitySeed.seed(slug, body)
   }
 
+  // Machine-only for the same reason as the activity seed: this runs the job
+  // unscoped, so `robocall.send` and the whole-database sweeps would act over
+  // every campaign on a shared non-prod deploy. The session-tier caller is
+  // `testFixturesVendorMocks`'s scoped route, which passes the caller's id.
   @Post('jobs/:name/run')
+  @UseGuards(M2MOnly)
   @ResponseSchema(RunJobResponseSchema)
   runJob(@Param('name') name: string) {
     this.assertNonProdDeploy()

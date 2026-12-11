@@ -212,6 +212,8 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     and none exceeds the page title (rule 20). Never copy an off-scale size.
     A styleguide component's own text size still ships as is (section 8).
     (earned)
+74. A confirm that deletes is `AlertDialogAction variant="destructive"`,
+    never the default action recolored red through `className`. (earned)
 
 ## Review
 

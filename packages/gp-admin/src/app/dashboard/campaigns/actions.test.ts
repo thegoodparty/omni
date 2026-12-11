@@ -21,8 +21,8 @@ const mockGet = vi.fn()
 const mockUpdate = vi.fn()
 const mockOverrideCvValidation = vi.fn()
 const mockResubmit = vi.fn()
-const mockListLegacyRuns = vi.fn()
-const mockLegacyRetry = vi.fn()
+const mockRetryComplianceRun = vi.fn()
+const mockListFailedRuns = vi.fn()
 vi.mock('@/shared/util/gpClient.util', () => ({
   gpAction: vi.fn(async (fn: (client: unknown) => unknown) =>
     fn({
@@ -32,8 +32,9 @@ vi.mock('@/shared/util/gpClient.util', () => ({
         update: mockUpdate,
         overrideCvValidation: mockOverrideCvValidation,
         resubmitAgenticCompliance: mockResubmit,
+        retryComplianceRun: mockRetryComplianceRun,
       },
-      adminAgentRuns: { list: mockListLegacyRuns, retry: mockLegacyRetry },
+      adminBackgroundAgentRuns: { list: mockListFailedRuns },
     })
   ),
 }))
@@ -151,7 +152,7 @@ describe('overrideCvValidationAndResubmit', () => {
 
     expect(mockOverrideCvValidation).toHaveBeenCalledWith(7)
     expect(mockResubmit).toHaveBeenCalledWith(7)
-    expect(mockListLegacyRuns).not.toHaveBeenCalled()
+    expect(mockListFailedRuns).not.toHaveBeenCalled()
     expect(result).toEqual({ retriedRunId: 'native-run', retryError: null })
     // The hold must be cleared before the run re-walks the gate, or the
     // resubmitted run holds again on the same stored failure.
@@ -161,7 +162,7 @@ describe('overrideCvValidationAndResubmit', () => {
   })
 
   it.each(['failed-run', null])(
-    'on older preview APIs, retries only if the legacy list has a run (%s)',
+    'on older preview APIs, retries only if a failed run is listed (%s)',
     async (runId) => {
       vi.stubEnv('VERCEL_ENV', 'preview')
       const path = '/v1/campaigns/tcr-compliance/admin/7/resubmit-agentic'
@@ -173,31 +174,30 @@ describe('overrideCvValidationAndResubmit', () => {
       mockResubmit.mockRejectedValue(
         new SdkError(404, message, response, { message })
       )
-      mockListLegacyRuns.mockResolvedValue({ data: runId ? [{ runId }] : [] })
-      mockLegacyRetry.mockResolvedValue({
-        status: 'RUNNING',
-        runId: 'legacy-new',
+      mockListFailedRuns.mockResolvedValue({ data: runId ? [{ runId }] : [] })
+      mockRetryComplianceRun.mockResolvedValue({
+        status: 'queued',
+        runId: 'retried-run',
       })
 
       await expect(overrideCvValidationAndResubmit(7)).resolves.toEqual(
         runId
-          ? { retriedRunId: 'legacy-new', retryError: null }
+          ? { retriedRunId: 'retried-run', retryError: null }
           : {
               retriedRunId: null,
               retryError: 'No failed run was found to retry.',
             }
       )
-      expect(mockListLegacyRuns).toHaveBeenCalledExactlyOnceWith({
+      expect(mockListFailedRuns).toHaveBeenCalledExactlyOnceWith({
         organizationSlug: 'campaign-7',
-        experimentType: 'compliance_setup',
-        status: 'FAILED',
+        agentName: 'compliance_setup',
+        status: 'failed',
         limit: 1,
-        offset: 0,
       })
       if (runId) {
-        expect(mockLegacyRetry).toHaveBeenCalledExactlyOnceWith(runId)
+        expect(mockRetryComplianceRun).toHaveBeenCalledExactlyOnceWith(7, runId)
       } else {
-        expect(mockLegacyRetry).not.toHaveBeenCalled()
+        expect(mockRetryComplianceRun).not.toHaveBeenCalled()
       }
     }
   )
@@ -218,8 +218,8 @@ describe('overrideCvValidationAndResubmit', () => {
       retriedRunId: null,
       retryError: message,
     })
-    expect(mockListLegacyRuns).not.toHaveBeenCalled()
-    expect(mockLegacyRetry).not.toHaveBeenCalled()
+    expect(mockListFailedRuns).not.toHaveBeenCalled()
+    expect(mockRetryComplianceRun).not.toHaveBeenCalled()
   })
 
   it('does not mistake an old API response with a filing ID for a run', async () => {

@@ -240,7 +240,7 @@ contracts.
 hot files, once, after everything it wires exists. This is why wave 1 tasks do
 not edit module files.
 
-**B2.** The admin upload endpoint, `AdminOrM2MGuard`, and the server-side
+**B2.** The admin upload endpoint, `M2MOnly`, and the server-side
 route: **SMS only** — parses straight to `ingestReplies`. Poll routing is out
 of scope, and so is retiring the `aws s3 cp` line (scope cut 2026-09-21; see
 below). A poll id 404s on this surface rather than routing anywhere.

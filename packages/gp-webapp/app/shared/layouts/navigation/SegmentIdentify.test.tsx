@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
-import { User, UserRole } from 'helpers/types'
+import { User } from 'helpers/types'
 import { identifyUser } from '@shared/utils/analytics'
 import {
   persistUtmsOnce,
@@ -70,7 +70,6 @@ const fullUser: User = {
   email: 'jane@example.com',
   phone: '555-1234',
   zip: '90210',
-  roles: [UserRole.candidate],
   hasPassword: true,
 }
 

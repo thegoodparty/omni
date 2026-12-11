@@ -172,7 +172,7 @@ export default function PhoneBankingEntryPanel({
               onClick={onPrev}
               disabled={!hasPrev}
               aria-label="Previous contact"
-              className="mt-1 shrink-0 rounded-full"
+              className="mt-1 shrink-0"
             >
               <ChevronLeftIcon size={20} />
             </IconButton>
@@ -198,7 +198,7 @@ export default function PhoneBankingEntryPanel({
               onClick={onNext}
               disabled={!hasNext}
               aria-label="Next contact"
-              className="mt-1 ml-auto shrink-0 rounded-full"
+              className="mt-1 ml-auto shrink-0"
             >
               <ChevronRightIcon size={20} />
             </IconButton>

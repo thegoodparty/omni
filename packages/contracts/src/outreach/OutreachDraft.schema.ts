@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { OutreachDraftStateSchema } from './OutreachSocial.schema'
+import {
+  OutreachDetailSchema,
+  OutreachDraftStateSchema,
+} from './OutreachSocial.schema'
 
 // A candidate who cannot send a text or robocall yet keeps the work instead of
 // losing it at the pay step, and a paid one keeps any of these to finish
@@ -77,6 +80,7 @@ export const CreateOutreachDraftRequestSchema = z
       .optional(),
   })
   .superRefine((data, ctx) => {
+    const managedInvite = data.draftState?.channel === 'managed_invite'
     if (
       data.outreachType !== 'p2p' &&
       data.outreachType !== 'text' &&
@@ -90,7 +94,8 @@ export const CreateOutreachDraftRequestSchema = z
     }
     if (
       COLUMN_DRAFT_TYPES.includes(data.outreachType) &&
-      data.voterFileFilterId === undefined
+      data.voterFileFilterId === undefined &&
+      !managedInvite
     ) {
       ctx.addIssue({
         path: ['voterFileFilterId'],
@@ -99,15 +104,35 @@ export const CreateOutreachDraftRequestSchema = z
       })
     }
     if (data.outreachType === 'text') {
-      // An elected official's card text keeps the card's context.
-      if (data.draftState && data.draftState.channel !== 'text') {
+      // An elected official's card text keeps the card's context; the
+      // managed civic panel invite is the one text with no card.
+      if (managedInvite) {
+        if (data.proposalKey) {
+          ctx.addIssue({
+            path: ['proposalKey'],
+            code: z.ZodIssueCode.custom,
+            message: 'proposalKey is not accepted on the civic panel invite',
+          })
+        }
+        for (const field of [
+          'voterFileFilterId',
+          'plannedRecipientCount',
+        ] as const) {
+          if (data[field] != null) {
+            ctx.addIssue({
+              path: [field],
+              code: z.ZodIssueCode.custom,
+              message: `${field} is not accepted on the civic panel invite`,
+            })
+          }
+        }
+      } else if (data.draftState && data.draftState.channel !== 'text') {
         ctx.addIssue({
           path: ['draftState'],
           code: z.ZodIssueCode.custom,
           message: 'draftState must match the draft channel',
         })
-      }
-      if (data.draftState && !data.proposalKey) {
+      } else if (data.draftState && !data.proposalKey) {
         ctx.addIssue({
           path: ['draftState'],
           code: z.ZodIssueCode.custom,
@@ -184,3 +209,11 @@ export const OutreachDraftConflictSchema = z.object({
   existingId: z.number().int(),
 })
 export type OutreachDraftConflict = z.infer<typeof OutreachDraftConflictSchema>
+
+// The office's saved civic panel invite, or null when it has none.
+export const ManagedInviteDraftResponseSchema = z.object({
+  draft: OutreachDetailSchema.nullable(),
+})
+export type ManagedInviteDraftResponse = z.infer<
+  typeof ManagedInviteDraftResponseSchema
+>

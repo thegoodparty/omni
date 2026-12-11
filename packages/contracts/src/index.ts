@@ -77,9 +77,6 @@ export {
   type CommitteeType,
   COMMITTEE_TYPE_VALUES,
   CommitteeTypeSchema,
-  type UserRole,
-  USER_ROLE_VALUES,
-  UserRoleSchema,
   type WebsiteStatus,
   WEBSITE_STATUS_VALUES,
   WebsiteStatusSchema,
@@ -348,6 +345,17 @@ export {
 } from './people/LogContactInteraction.schema'
 
 export {
+  TEXT_OPT_OUT_LIST_MAX_PAGE_SIZE,
+  ListTextOptOutsQuerySchema,
+  type ListTextOptOutsQuery,
+  type ListTextOptOutsParams,
+  TextOptOutPersonSchema,
+  type TextOptOutPerson,
+  ListTextOptOutsResponseSchema,
+  type ListTextOptOutsResponse,
+} from './people/TextOptOutList.schema'
+
+export {
   ListDetailDemographicsSchema,
   type ListDetailDemographics,
   ListDetailReachabilitySchema,
@@ -371,7 +379,6 @@ export { EmailSchema } from './shared/Email.schema'
 export { PhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export { PasswordSchema } from './shared/Password.schema'
-export { RolesSchema } from './shared/Roles.schema'
 export {
   PaginationSchema,
   PaginationOptionsSchema,
@@ -883,21 +890,6 @@ export * from './recommendedLists'
 export * from './experiments'
 
 export {
-  type ExperimentRunStatus,
-  EXPERIMENT_RUN_STATUS_VALUES,
-  ExperimentRunStatusSchema,
-  AgentRunCandidateSummarySchema,
-  type AgentRunCandidateSummary,
-  AgentRunListItemSchema,
-  type AgentRunListItem,
-  AgentRunsListQuerySchema,
-  type AgentRunsListQuery,
-  AgentRunSchema,
-  type AgentRun,
-  AgentRunDetailSchema,
-  type AgentRunDetail,
-} from './agentRuns/AgentRun.schema'
-export {
   BackgroundAgentRunListItemSchema,
   type BackgroundAgentRunListItem,
   BackgroundAgentRunsListQuerySchema,
@@ -927,6 +919,15 @@ export {
   RedriveJobDeadLetterResultSchema,
   type RedriveJobDeadLetterResult,
 } from './jobs/JobDeadLetter.schema'
+
+export {
+  DispatchableJobSchema,
+  type DispatchableJob,
+  DispatchableJobsSchema,
+  type DispatchableJobs,
+  DispatchJobResultSchema,
+  type DispatchJobResult,
+} from './jobs/DispatchableJob.schema'
 
 export {
   BRIEFING_DATE_RANGE_VALUES,
@@ -1285,6 +1286,7 @@ export * from './ordinances/redline'
 
 export { P2P_SCRIPT_MAX_LENGTH } from './outreach/OutreachScript.const'
 export * from './outreach/PanelRepliesUploaded.schema'
+export * from './outreach/TextAudienceCount.schema'
 export {
   EMAIL_CLASSIC_THEMES,
   EMAIL_LAYOUTS,
@@ -1427,6 +1429,8 @@ export {
   type OutreachSocialDetail,
   TextDraftStateSchema,
   type TextDraftState,
+  ManagedInviteDraftStateSchema,
+  type ManagedInviteDraftState,
   SocialDraftStateSchema,
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
@@ -1562,6 +1566,8 @@ export {
   type UpdateOutreachDraftRequest,
   OutreachDraftConflictSchema,
   type OutreachDraftConflict,
+  ManagedInviteDraftResponseSchema,
+  type ManagedInviteDraftResponse,
 } from './outreach/OutreachDraft.schema'
 export {
   CancelOutreachResponseSchema,
@@ -1735,6 +1741,18 @@ export {
   ResidentVoicesResponseSchema,
   type ResidentVoicesResponse,
 } from './residentVoices/ResidentVoices.schema'
+
+export {
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+  ResidentJoinOfficeSchema,
+  type ResidentJoinOffice,
+  ResidentJoinLookupResponseSchema,
+  type ResidentJoinLookupResponse,
+  ResidentJoinRequestSchema,
+  type ResidentJoinRequest,
+  ResidentJoinResponseSchema,
+  type ResidentJoinResponse,
+} from './residentJoin/ResidentJoin.schema'
 
 export {
   ContactStatsBucketSchema,

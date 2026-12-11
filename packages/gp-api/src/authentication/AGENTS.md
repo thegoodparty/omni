@@ -9,31 +9,27 @@ Auth state is enforced globally via global guards registered in order. Most rout
 | Path                                     | Purpose                                                                                           |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `authentication.module.ts`               | Registers global guards as `APP_GUARD`, requires `AUTH_SECRET` at boot                            |
-| `authentication.controller.ts`           | `POST /authentication/set-password-email`, `/reset-password`, `/recover-password`                 |
 | `authentication.service.ts`              | JWT sign/verify, password reset token issuance, bcrypt compare                                    |
 | `authentication.consts.ts`               | `M2M_TOKEN_PREFIX = 'mt_'`                                                                        |
 | `decorators/PublicAccess.decorator.ts`   | Skip auth on a controller or route                                                                |
-| `decorators/Roles.decorator.ts`          | `@Roles(UserRole.ADMIN, ...)` — role gate via `RolesGuard`                                        |
 | `decorators/ReqUser.decorator.ts`        | Inject the authed `User`                                                                          |
 | `guards/Session.guard.ts`                | `SessionGuard` — accepts user JWTs from cookies; also verifies Clerk M2M tokens (global)          |
-| `guards/Roles.guard.ts`                  | `RolesGuard` — reads `@Roles()` metadata and enforces                                             |
-| `guards/AdminOrM2M.guard.ts`             | Route-level: admin user OR M2M token                                                              |
 | `guards/M2MOnly.guard.ts`                | Route-level: M2M only                                                                             |
-| `guards/ServiceRead.guard.ts`            | Route-level: service reader (Vercel or GitHub OIDC), `mt_*` M2M, or admin                         |
+| `guards/ServiceRead.guard.ts`            | Route-level: service reader (Vercel or GitHub OIDC) or `mt_*` M2M                                  |
 | `vercelOidc.service.ts`                  | Verifies a Vercel deployment's OIDC token against the admin and reader allowlists                 |
 | `githubOidc.service.ts`                  | Verifies a GitHub Actions workflow's OIDC token against the workflow allowlist                    |
 | `guards/ServiceReadOrOwner.guard.ts`     | `ServiceReadGuard` plus the user whose `personId` matches the `personId` query param              |
 | `interceptors/AdminAudit.interceptor.ts` | Logs admin actions for the audit trail                                                            |
 | `util/setTokenCookie.util.ts`            | Cookie writer used after login/refresh                                                            |
-| `util/effectiveUser.util.ts`             | Resolves the acting human (the admin, when impersonating) for global-role checks                  |
+| `util/effectiveUser.util.ts`             | Resolves the acting human (the admin, when impersonating)                                          |
 
 ## Patterns
 
-- **Global guards run in order**: `NonProdDeployGuard` (404s `@NonProdDeployOnly()` routes on prod, before any auth; an `APP_GUARD` in `app.module.ts` declared before `SessionGuard`) → `SessionGuard` → `RolesGuard` (`SessionGuard` wired as `APP_GUARD` in `app.module.ts`, `RolesGuard` in `authentication.module.ts`). M2M `mt_*` tokens are verified inside `SessionGuard`. New guards belong route-level, not global, unless they're truly cross-cutting.
+- **Global guards run in order**: `NonProdDeployGuard` (404s `@NonProdDeployOnly()` routes on prod, before any auth; an `APP_GUARD` in `app.module.ts` declared before `SessionGuard`) → `SessionGuard` (`APP_GUARD` in `app.module.ts`). M2M `mt_*` tokens are verified inside `SessionGuard`. New guards belong route-level, not global, unless they're truly cross-cutting.
 - **Machine callers come in three tiers.** An opaque Clerk `mt_*` token is
   verified by Clerk against `GP_API_MACHINE_SECRET`, which enforces machine
-  scope, and sets `request.m2mToken` — full M2M, trusted by
-  `AdminOrM2MGuard`, `M2MOnly` and `UserOrM2M`. A Vercel or GitHub OIDC token
+  scope, and sets `request.m2mToken` — full M2M, trusted by `M2MOnly` and
+  `UserOrM2M`. A Vercel or GitHub OIDC token
   sets `request.serviceReader` (unless its Vercel project is on the admin
   list, below), never `m2mToken`, and passes `SessionGuard`
   only on `@PublicAccess()` routes (401 elsewhere). Gate a read for a service
@@ -87,7 +83,7 @@ Auth state is enforced globally via global guards registered in order. Most rout
   `serviceReader` with `source: 'github-oidc'`, never `m2mToken`, and behaves
   like the Vercel path otherwise, including the one warn on a bad token. The
   request log `user` reads `github:<repo>:<workflow file basename>`.
-- **Absence of `@Roles()` = "any authenticated user".** `routeIsPublicAndNoRoles.util.ts` is what makes that work; don't rely on the decorator being present to imply auth.
+- **Auth is all-or-nothing per route.** A route without `@PublicAccess()` needs a valid session or machine token; `routeIsPublic.util.ts` is what lets a `@PublicAccess()` route answer anonymously. There is no role tier — admin access is a machine token or nothing.
 - Password resets issue a **short-lived JWT**, not a DB-stored token. Side effects after consumption must be done in the same request.
 - **Org-scoping guards resolve `request.user.id`, never `effectiveUser`.** Four
   of the five guards behind `X-Organization-Slug` — `UseOrganization`,
@@ -104,9 +100,8 @@ Auth state is enforced globally via global guards registered in order. Most rout
   owner-only regardless of any membership row. Switching resolution to
   `effectiveUser` would authorize the impersonating admin instead of the
   impersonated subject, 404ing every org-scoped route for admins
-  mid-impersonation — `RolesGuard`/`AdminOrM2MGuard` use `effectiveUser`
-  deliberately because they check the acting human's _global_ roles, a
-  different question from org membership.
+  mid-impersonation — the audit interceptor and `M2MOnly` deliberately differ
+  from org membership, which is a per-organization question.
 - **The team-role line is `OrganizationRoleGuard`
   (`src/organizations/guards/OrganizationRole.guard.ts`)**, appended to
   `UseOrganization`'s and `UseCampaign`'s own `UseGuards(...)` list so it
@@ -134,9 +129,10 @@ Auth state is enforced globally via global guards registered in order. Most rout
   when an actor claim is present, not the impersonated user. Audit logging
   needs both — pull the real admin from `effectiveUser`, the impersonated
   subject from `req.user`.
-- `AdminAudit.interceptor.ts` is registered **globally** as an `APP_INTERCEPTOR` in `app.module.ts` and fires on every route whose `@Roles()` includes `admin` or whose `@UseGuards()` names `AdminOrM2MGuard` or `M2MOnly` — no opt-in needed. It writes one `Admin route accessed` log line (that log is the audit store; there is no table) with the endpoint, method, IP, user agent and body, plus `authSource`:
-  - `session`: `userId`/`userEmail` from `effectiveUser` (the accountable admin), adding `impersonatedUserId`/`impersonatedUserEmail` only while impersonating, and `unresolvedActorSub` when an `act` claim did not resolve to a local user.
-  - `m2m`: `machineId` is the verified `m2mToken.subject`: the Clerk `mch_` machine for an `mt_` token, `vercel:<project>:<environment>` for a Vercel OIDC admin token. `suppliedActorEmail` is the `actorEmail` the caller put in the body or query string (gp-admin names the staff member that way); nothing verifies it, and it is `null` when none was sent.
+- `AdminAudit.interceptor.ts` is registered **globally** as an `APP_INTERCEPTOR` in `app.module.ts` and fires on every route whose `@UseGuards()` names `M2MOnly` — no opt-in needed. It writes one `Admin route accessed` log line (that log is the audit store; there is no table) with the endpoint, method, IP, user agent and body:
+  - `machineId` is the verified `m2mToken.subject`: the Clerk `mch_` machine for an `mt_` token, `vercel:<project>:<environment>` for a Vercel OIDC admin token. `suppliedActorEmail` is the `actorEmail` the caller put in the body or query string (gp-admin names the staff member that way); nothing verifies it, and it is `null` when none was sent.
+
+  Admin access is machine-only, so this is now the only `authSource` it records.
 
   It logs before pipes and the handler run, so a request that then fails validation is still recorded. A couple of controllers also list it in `@UseInterceptors()`; that is redundant, not load-bearing.
 

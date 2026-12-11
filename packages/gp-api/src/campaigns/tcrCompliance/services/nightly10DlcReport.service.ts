@@ -46,7 +46,7 @@ import {
 } from '../../../vendors/peerly/services/peerly.const'
 import { wouldBePublishableAfterFallbacks } from '../../../websites/services/websites.service'
 import { PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES } from './campaignTcrCompliance.service'
-import { findComplianceRunStatuses } from '../../../shared/util/complianceRuns.util'
+import { findComplianceRunStores } from '../../../shared/util/complianceRuns.util'
 import { REGISTRANT_STAMPING_UNIVERSAL_FROM } from './complianceState.service'
 // Internal staff/test records would page as real incidents — exclude them.
 import { INTERNAL_EMAIL_SUFFIXES } from '../../../users/util/users.util'
@@ -649,14 +649,19 @@ export class Nightly10DlcReportService extends createPrismaBase(
       .map((record) => record.agenticRunId)
       .filter((runId): runId is string => runId !== null)
     // A staff report, so this is read-only history: agenticRunId may name
-    // an archived run or a native compliance run. It is not a live gate.
-    const runStatusById = await findComplianceRunStatuses(this.client, runIds)
-    const stuckSubmissionsWithRun = stuckSubmissions.map((record) => ({
-      record,
-      runStatus: record.agenticRunId
-        ? (runStatusById.get(record.agenticRunId) ?? 'unknown')
-        : null,
-    }))
+    // an archived run or a native compliance run. It is not a live gate. The
+    // store matters to the page: only a native ID has a detail page to open.
+    const runStoreById = await findComplianceRunStores(this.client, runIds)
+    const stuckSubmissionsWithRun = stuckSubmissions.map((record) => {
+      const held = record.agenticRunId
+        ? runStoreById.get(record.agenticRunId)
+        : undefined
+      return {
+        record,
+        runStatus: record.agenticRunId ? (held?.status ?? 'unknown') : null,
+        runInNativeStore: held?.native ?? false,
+      }
+    })
 
     const awaitingPinCutoff = subDays(now, awaitingPinFloorDays)
     const nudgeCutoff = subDays(now, AWAITING_PIN_NUDGE_DAYS)
@@ -771,6 +776,7 @@ export class Nightly10DlcReportService extends createPrismaBase(
       since: since?.toISOString() ?? null,
       agenticRunId: null,
       runStatus: null,
+      runInNativeStore: false,
       domainName: null,
       domainStatus: null,
       escalatedAt: null,
@@ -790,6 +796,7 @@ export class Nightly10DlcReportService extends createPrismaBase(
       since: domain.createdAt.toISOString(),
       agenticRunId: null,
       runStatus: null,
+      runInNativeStore: false,
       domainName: domain.name,
       domainStatus: domain.status,
       escalatedAt: null,
@@ -802,11 +809,13 @@ export class Nightly10DlcReportService extends createPrismaBase(
       buckets: [
         {
           key: keys.stuckSubmission,
-          entries: snapshot.stuckSubmissions.map(({ record, runStatus }) =>
-            entry(record, record.kickoffSentAt ?? record.createdAt, {
-              agenticRunId: record.agenticRunId,
-              runStatus,
-            }),
+          entries: snapshot.stuckSubmissions.map(
+            ({ record, runStatus, runInNativeStore }) =>
+              entry(record, record.kickoffSentAt ?? record.createdAt, {
+                agenticRunId: record.agenticRunId,
+                runStatus,
+                runInNativeStore,
+              }),
           ),
         },
         {

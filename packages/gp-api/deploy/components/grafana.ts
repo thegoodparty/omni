@@ -543,7 +543,10 @@ export const createGrafanaResources = async ({
             expression: 'B',
             conditions: [
               {
-                evaluator: { type: 'gt', params: [alert.threshold] },
+                evaluator: {
+                  type: alert.thresholdType ?? 'gt',
+                  params: [alert.threshold],
+                },
                 operator: { type: 'and' },
                 query: { params: ['B'] },
                 reducer: { type: 'last', params: [] },

@@ -10,7 +10,10 @@ import {
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { communityIssueOnboardingJobName } from '@/communityIssues/services/communityIssueDispatch.service'
+import {
+  communityIssueOnboardingJobName,
+  communityIssueWelcomeResearchJobName,
+} from '@/communityIssues/services/communityIssueDispatch.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
@@ -128,19 +131,26 @@ export class PriorityOnboardingService extends createPrismaBase(
   }
 
   /**
-   * Whether the onboarding step should still say "searching": the queued
-   * starter-issue search for this office is waiting or running. Same job name
-   * and org-slug key CommunityIssueDispatchService.queueOnboardingStart sends.
-   * Anything else counts as over, which is this step's reading and not the
-   * queue's: no row is a finished job pg-boss has since deleted, and a
-   * failed or cancelled row is a search that will not produce issues.
+   * Wait for the interactive job or a pre-visit search that has already
+   * started. A bulk job waiting for a slot or a retry must not hold the step.
    */
   async searchPending(office: OfficeRef): Promise<boolean> {
-    const state = await this.jobs.getJobState(
-      communityIssueOnboardingJobName,
-      office.organizationSlug,
+    const [interactive, preVisit] = await Promise.all([
+      this.jobs.getJobState(
+        communityIssueOnboardingJobName,
+        office.organizationSlug,
+      ),
+      this.jobs.getJobState(
+        communityIssueWelcomeResearchJobName,
+        office.organizationSlug,
+      ),
+    ])
+    return (
+      interactive === 'created' ||
+      interactive === 'retry' ||
+      interactive === 'active' ||
+      preVisit === 'active'
     )
-    return state === 'created' || state === 'retry' || state === 'active'
   }
 
   // Campaign issues are never touched here: they carry over regardless of

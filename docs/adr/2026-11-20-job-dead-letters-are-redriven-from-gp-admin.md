@@ -19,7 +19,7 @@ superseded_by:
 A staff member reads and redrives a pg-boss dead letter from gp-admin, through
 gp-api's `admin/job-dead-letters`, instead of from a shell with
 `DATABASE_URL` for the environment. Both endpoints sit behind
-`AdminOrM2MGuard`, so an admin session or an M2M token; gp-admin gates the
+`M2MOnly`, so a machine token; gp-admin gates the
 page on the existing `org:admin` role rather than a new Clerk permission.
 
 The route a redrive takes is not a parameter. pg-boss records the queue a job

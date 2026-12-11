@@ -10,7 +10,7 @@ import {
   UsePipes,
 } from '@nestjs/common'
 import { ZodValidationPipe } from 'nestjs-zod'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { PaginatedResponseSchema } from '@/shared/schemas/PaginatedResponse.schema'
 import { AdminJobDeadLettersService } from './services/adminJobDeadLetters.service'
@@ -27,7 +27,7 @@ import {
 // from a shell with DATABASE_URL; this is the console path, one job at a
 // time; the console loops for a multi-select.
 @Controller('admin/job-dead-letters')
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 @UsePipes(ZodValidationPipe)
 export class AdminJobDeadLettersController {
   constructor(private readonly deadLetters: AdminJobDeadLettersService) {}

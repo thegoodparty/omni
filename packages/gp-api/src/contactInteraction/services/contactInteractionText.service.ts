@@ -63,17 +63,62 @@ export class ContactInteractionTextService extends createPrismaBase(
     return rows.map((row) => row.personId)
   }
 
+  // The opt-out list a campaign reads: the same people findOptedOutPersonIds
+  // scrubs, a page at a time, newest opt-out first.
+  async findOptedOutPage(
+    organizationSlug: string,
+    page: { skip: number; take: number; personIds?: string[] },
+  ): Promise<{
+    rows: { personId: string; optedOutAt: Date }[]
+    total: number
+  }> {
+    const personFilter = page.personIds
+      ? page.personIds.length === 0
+        ? Prisma.sql`AND FALSE`
+        : Prisma.sql`AND person_id IN (${Prisma.join(page.personIds)})`
+      : Prisma.empty
+    const [rows, counts] = await Promise.all([
+      this.client.$queryRaw<{ personId: string; optedOutAt: Date }[]>(
+        Prisma.sql`
+          SELECT person_id AS "personId", MAX(opted_out_at) AS "optedOutAt"
+          FROM contact_interaction_text
+          WHERE organization_slug = ${organizationSlug}
+          AND opted_out_at IS NOT NULL
+          ${personFilter}
+          GROUP BY person_id
+          ORDER BY "optedOutAt" DESC, person_id ASC
+          LIMIT ${page.take} OFFSET ${page.skip}
+        `,
+      ),
+      this.client.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+        SELECT COUNT(DISTINCT person_id) AS total
+        FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug}
+        AND opted_out_at IS NOT NULL
+        ${personFilter}
+      `),
+    ])
+    return { rows, total: Number(counts[0]?.total ?? 0) }
+  }
+
   // A STOP revokes texts to a number, not to a voter record: anyone else
-  // the voter file puts on that number is opted out too.
+  // the voter file puts on that number is opted out too. A send's opt-out
+  // reads its number off the recipient row; a hand-added one carries it.
   async findOptedOutPhones(organizationSlug: string): Promise<string[]> {
     const rows = await this.client.$queryRaw<{ phone: string }[]>(Prisma.sql`
-      SELECT DISTINCT recipient.phone
+      SELECT recipient.phone
       FROM outreach_text_recipient recipient
       JOIN contact_interaction_text text
         ON text.outreach_id = recipient.outreach_id
         AND text.person_id = recipient.person_id
       WHERE recipient.organization_slug = ${organizationSlug}
       AND text.opted_out_at IS NOT NULL
+      UNION
+      SELECT phone
+      FROM contact_interaction_text
+      WHERE organization_slug = ${organizationSlug}
+      AND opted_out_at IS NOT NULL
+      AND phone IS NOT NULL
     `)
     return rows.map((row) => row.phone)
   }

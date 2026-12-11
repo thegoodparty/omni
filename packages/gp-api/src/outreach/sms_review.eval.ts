@@ -33,7 +33,6 @@ import {
 // with `npm run eval -w packages/gp-api -- sms_review`.
 
 export default defineExpectedResultEvalSuite('sms_review', {
-  skip: true,
   run: async (
     { script, state, committeeName }: SmsReviewCaseInput,
     ctx: ExpectedResultRunContext,

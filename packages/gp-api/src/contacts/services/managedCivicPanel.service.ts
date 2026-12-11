@@ -48,6 +48,7 @@ import {
   managedPanelNextWaveAt,
   managedPanelSchedule,
 } from '../utils/managedPanelSchedule.util'
+import { managedInviteDraftWhere } from '@/outreach/util/managedInviteDraft.util'
 
 const WAVES_INCLUDE = {
   waves: {
@@ -124,7 +125,10 @@ export class ManagedCivicPanelService extends createPrismaBase(
       select: { status: true },
     })
     if (existing && existing.status !== ManagedCivicPanelStatus.stopped) {
-      await this.deletePlan(organization.slug)
+      await this.client.$transaction([
+        this.deletePlan(organization.slug),
+        this.deleteInviteDraft(organization.slug),
+      ])
       return this.read(organization)
     }
     const approval = {
@@ -154,6 +158,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
           },
         }),
         this.deletePlan(organization.slug),
+        this.deleteInviteDraft(organization.slug),
       ])
       if (count === 0) return this.read(organization)
       this.nameDistrictTracts(organization)
@@ -165,6 +170,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
           data: { ...approval, organizationSlug: organization.slug },
         }),
         this.deletePlan(organization.slug),
+        this.deleteInviteDraft(organization.slug),
       ])
       this.nameDistrictTracts(organization)
     } catch (err) {
@@ -180,6 +186,14 @@ export class ManagedCivicPanelService extends createPrismaBase(
   private deletePlan(organizationSlug: string) {
     return this.client.managedCivicPanelPlan.deleteMany({
       where: { organizationSlug },
+    })
+  }
+
+  // The invite saved while it was being written. Once approved, the panel
+  // holds the invite, so the draft would only sit in the outreach history.
+  private deleteInviteDraft(organizationSlug: string) {
+    return this.client.outreach.deleteMany({
+      where: managedInviteDraftWhere(organizationSlug),
     })
   }
 

@@ -1,0 +1,36 @@
+name: release-scripts
+
+# Fixture tests for the release train's shell scripts: no secrets, no GitHub
+# API, no model, just a stubbed `gh` replaying canned replies. Path-filtered,
+# so it is not a required check (docs/deployment.md, "Required checks"). A
+# broken script shows up here instead of as a red release run on main.
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/release-*'
+      - '.github/scripts/record-prod-deployment*'
+      - '.github/workflows/release*.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-scripts-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Release script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Test the prod deployment recorder
+        run: bash .github/scripts/record-prod-deployment.test.sh
+
+      - name: Test the retry decision
+        run: bash .github/scripts/release-retry.test.sh

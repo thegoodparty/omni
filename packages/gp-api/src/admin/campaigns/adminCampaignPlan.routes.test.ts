@@ -574,19 +574,4 @@ describe('isPro on the campaign update routes', () => {
 
     expect((await readCampaign(campaign.id)).isPro).toBe(false)
   })
-
-  it('rejects isPro on the admin PUT', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-    const campaign = await seedCampaign()
-
-    const res = await service.client.put(`/v1/admin/campaigns/${campaign.id}`, {
-      isPro: true,
-    })
-
-    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
-    expect((await readCampaign(campaign.id)).isPro).toBe(false)
-  })
 })

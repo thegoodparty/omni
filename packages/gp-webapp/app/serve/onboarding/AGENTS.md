@@ -154,9 +154,14 @@ residence"), which is how the Civic Panel ask can name their focus.
   `GET /v1/resident-voices` (at most six comments; empty
   until the data team publishes the table) drives a map that flies between
   them, zones never pins, with an asterisk note when any are synthesized.
-  Then the Civic Panel: the ask names the district's own goal
-  (`GET /v1/contacts/civic-panel`) and, in one more sentence before its
-  question, the focus they saved on Priorities ("Your first one could be
+  Then the Civic Panel: the ask and the Recap's row always say 100
+  residents (`WELCOME_PANEL_RESIDENTS`; Olly Farshi, Dec 11: "it should
+  always be we can have 100 (wherever) residents"), whatever goal the
+  district's panel is sized to, which the welcome does not show. That goal
+  is unchanged and is what the Civic Panel page and the home count toward.
+  `GET /v1/contacts/civic-panel` is still read, only to learn whether a
+  panel can be offered. In one more sentence before its question the ask
+  names the focus they saved on Priorities ("Your first one could be
   about the flyering rule."). That sentence takes only the focus's phrase,
   the one that completes "We'll help you make progress on ___.", never its
   title, which does not read after "about". gp-api answers the title where a

@@ -76,6 +76,9 @@ const PrioritiesHub = ({
   const [archivingId, setArchivingId] = useState<string | null>(null)
   const [dismissingId, setDismissingId] = useState<string | null>(null)
   const [dismissedIds, setDismissedIds] = useState<string[]>([])
+  const [pickedIssues, setPickedIssues] = useState<
+    { issueId: string; priorityId: string }[]
+  >([])
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const changedHere = useRef(false)
@@ -132,14 +135,16 @@ const PrioritiesHub = ({
           (issue) =>
             !issue.prioritized &&
             !issue.dismissed &&
-            !dismissedIds.includes(issue.id),
+            !dismissedIds.includes(issue.id) &&
+            !pickedIssues.some((picked) => picked.issueId === issue.id),
         )
         .slice(0, 4),
-    [seedIssues, dismissedIds],
+    [seedIssues, dismissedIds, pickedIssues],
   )
 
-  // Adding a priority is the start of working it, so go straight into its
-  // conversation rather than leaving a new row on the list.
+  // A priority written in the form is the start of working it, so it opens its
+  // conversation. One pulled from the seed lane stays on the list, so an
+  // official can pick up several issues before working any of them.
   const openPriority = (id: string): void => {
     router.push(`/dashboard/priorities/${id}`)
   }
@@ -154,7 +159,13 @@ const PrioritiesHub = ({
       setItems((prev) =>
         prev.some((p) => p.id === created.id) ? prev : [...prev, created],
       )
-      openPriority(created.id)
+      setPickedIssues((prev) => [
+        ...prev,
+        { issueId: issue.id, priorityId: created.id },
+      ])
+      // Drops the router's cached copy of this page, which still offers the
+      // issue in the seed lane.
+      router.refresh()
     } catch {
       setError('Could not add that issue. Please try again.')
     } finally {
@@ -192,6 +203,11 @@ const PrioritiesHub = ({
       await archivePriority(id)
       changedHere.current = true
       setItems((prev) => prev.filter((p) => p.id !== id))
+      // An archived priority frees its issue, so the seed lane offers it again.
+      setPickedIssues((prev) =>
+        prev.filter((picked) => picked.priorityId !== id),
+      )
+      router.refresh()
     } catch {
       setError('Could not remove that priority. Please try again.')
     } finally {
@@ -303,10 +319,7 @@ const PrioritiesHub = ({
                       </div>
                       {step ? (
                         <div className="flex shrink-0 items-center">
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 rounded-full"
-                          >
+                          <Badge variant="outline" className="shrink-0">
                             {step}
                           </Badge>
                         </div>
@@ -364,7 +377,6 @@ const PrioritiesHub = ({
                   <Button
                     size="small"
                     variant="outline"
-                    className="rounded-full"
                     onClick={() => void addFromIssue(issue)}
                     disabled={pendingIssueId !== null || dismissingId !== null}
                     loading={pendingIssueId === issue.id}
