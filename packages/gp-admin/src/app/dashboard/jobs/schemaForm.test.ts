@@ -106,6 +106,17 @@ describe('jobPayload', () => {
     })
   })
 
+  it('treats a switch the operator never touched as off', () => {
+    const { data, missing } = jobPayload(fields, {
+      campaignId: '42',
+      cohort: 'prepared',
+      electionDate: '2026-11-03',
+    })
+
+    expect(missing).toEqual([])
+    expect(data).toMatchObject({ dryRun: false })
+  })
+
   it('leaves an optional blank field out of the payload', () => {
     const { data } = jobPayload(fields, {
       campaignId: '42',

@@ -90,6 +90,11 @@ export const jobFields = (inputSchema: Record<string, unknown>): JobField[] => {
 
 export type FormValues = Record<string, string>
 
+// A switch the operator never touched reads as off, so an unset boolean is
+// false rather than a blank required field.
+const rawValueOf = (field: JobField, values: FormValues): string =>
+  (values[field.name] ?? (field.kind === 'boolean' ? 'false' : '')).trim()
+
 // The payload for the schema, or the names of the fields that cannot be sent
 // yet. A blank optional field is left out of the payload rather than sent as
 // an empty string, which would fail the job's own schema.
@@ -100,7 +105,7 @@ export const jobPayload = (
   const data: Record<string, unknown> = {}
   const missing: string[] = []
   for (const field of fields) {
-    const raw = (values[field.name] ?? '').trim()
+    const raw = rawValueOf(field, values)
     if (raw === '') {
       if (field.required) missing.push(field.name)
       continue
