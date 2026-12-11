@@ -3,6 +3,7 @@ import { Alert } from './alerting/alerts.types'
 import { geoapifyBudgetAlerts } from './alerting/geoapify-budget-alerts'
 import { jobAlerts } from './alerting/job-alerts'
 import { sesReputationAlerts } from './alerting/ses-reputation-alerts'
+import { replicationAlerts } from './alerting/replication-alerts'
 import { vendorDriftAlerts } from './alerting/vendor-drift-alerts'
 import { doorKnockingCredits } from './alerting/door-knocking-spend'
 
@@ -701,6 +702,7 @@ export const GLOBAL_ALERTS: Alert[] = [
   ...geoapifyBudgetAlerts,
   ...vendorDriftAlerts,
   ...sesReputationAlerts,
+  ...replicationAlerts,
   ...jobAlerts,
   {
     slug: 'clerk-dev-user-cap-headroom',
