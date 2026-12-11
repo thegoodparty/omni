@@ -579,7 +579,7 @@ export class PeopleDbxStatementClient {
         elapsed > EXECUTION_START_CEILING_MS &&
         this.evidenceSaysCold(startedAt)
       ) {
-        this.cancel(config, current.statement_id)
+        this.cancel(config, current.statement_id, agentRead)
         throw new PeopleDbxWarehouseNotReadyError(current.status.state, elapsed)
       }
       if (elapsed > STATEMENT_TIMEOUT_MS) {

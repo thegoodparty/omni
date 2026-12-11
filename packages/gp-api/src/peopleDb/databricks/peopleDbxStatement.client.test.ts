@@ -664,6 +664,39 @@ describe('PeopleDbxStatementClient', () => {
       },
     )
 
+    // The cancel is fire-and-forget, but which log it writes decides what an
+    // agent read's diagnostics carry: the non-agent one attaches the vendor's
+    // response body. An agent read can reach this branch -- the warehouse's own
+    // CANCEL on submit is not a client invariant -- so the flag has to travel
+    // with this cancel as it does on the abort and full-budget ones.
+    it("keeps an agent read's cleanup failure out of the vendor log", async () => {
+      vi.useFakeTimers()
+      await serveThenGoQuiet()
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock.mockImplementation((url) =>
+        String(url).includes('/cancel')
+          ? Promise.reject(new Error('synthetic cancel failure'))
+          : Promise.resolve(
+              jsonResponse({
+                statement_id: statementId,
+                status: { state: 'PENDING' },
+              }),
+            ),
+      )
+
+      const failure = client
+        .query(stmt('SELECT 1'), { agentRead: true })
+        .catch((err: Error) => err)
+      await vi.advanceTimersByTimeAsync(15_000)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(await failure).toMatchObject({ code: 'statement_failed' })
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
+    })
+
     // The other direction, and the false 503 the review found: one task's idle
     // minutes are not evidence about a warehouse the whole fleet shares. Prod
     // runs 4 to 24 tasks and every deploy replaces them all, so a fresh process
