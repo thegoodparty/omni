@@ -362,6 +362,35 @@ describe('OrganizationPicker', () => {
     })
   })
 
+  // The dashboard's own picker is the other way in, and it must apply the same
+  // rule: picking a panel navigates to it without making it the ambient org,
+  // or the next /dashboard/* request carries it as X-Organization-Slug and
+  // 403s on every org-scoped call.
+  it('visits a resident panel without writing it into the cookie', async () => {
+    const user = userEvent.setup()
+    const panel = {
+      ...(orgs[0] as Organization),
+      slug: 'eo-panel',
+      name: 'Panel',
+      electedOfficeId: 'eo-1',
+      campaignId: null,
+      role: 'resident' as const,
+    }
+    renderPicker([...orgs, panel])
+    mockSetCookie.mockClear()
+
+    await user.click(screen.getByText('Organization One'))
+    await user.click(screen.getByText('Panel'))
+
+    await waitFor(() => {
+      expect(mockRouterPush).toHaveBeenCalledWith('/resident/eo-panel')
+    })
+    expect(mockSetCookie).not.toHaveBeenCalledWith(
+      'organization-slug',
+      'eo-panel',
+    )
+  })
+
   it('routes to /dashboard when switching to a non-elected-office org', async () => {
     const user = userEvent.setup()
     mockGetCookie.mockImplementation((name: string) =>
@@ -1236,6 +1265,36 @@ describe('ResidentOrgSwitcher', () => {
     await waitFor(() => {
       expect(mockRouterPush).toHaveBeenCalledWith('/dashboard')
     })
+  })
+
+  // The invariant the whole fix rests on: a panel is a place to visit, never
+  // the ambient org. Writing its slug into ORG_SLUG_COOKIE makes every later
+  // /dashboard/* request carry the panel as X-Organization-Slug, and every
+  // org-scoped route 403s — the original lockout, from the other side.
+  it('never writes a panel into the org-slug cookie', async () => {
+    const user = userEvent.setup()
+    // Rendered from the account's own org, so picking the panel is a real
+    // switch and the assertion is about where it lands, not a no-op.
+    render(
+      <OrganizationProvider initialOrganizations={residentOrgs}>
+        <ResidentOrgSwitcher
+          organizations={residentOrgs}
+          activeSlug="campaign-1"
+        />
+      </OrganizationProvider>,
+    )
+
+    await user.click(screen.getByRole('button'))
+    const items = await screen.findAllByTestId('resident-org-picker-item')
+    await user.click(items[0] as HTMLElement)
+
+    await waitFor(() => {
+      expect(mockRouterPush).toHaveBeenCalledWith('/resident/eo-asheville')
+    })
+    expect(mockSetCookie).not.toHaveBeenCalledWith(
+      'organization-slug',
+      'eo-asheville',
+    )
   })
 
   it('sends a volunteer destination to /volunteer and an office to chief of staff', () => {

@@ -247,14 +247,39 @@ export class OrganizationTeamService {
     let assignedOutreachId: number | null = null
     try {
       membership = await this.membership.client.$transaction(async (tx) => {
-        const created = await tx.organizationMembership.create({
-          data: {
-            organizationSlug: metadata.organizationSlug,
-            userId: user.id,
-            role: metadata.role,
-            invitedByUserId: metadata.invitedByUserId,
+        // A resident row is not a team seat, so accepting an invite UPGRADES it
+        // in place instead of hitting @@unique([organizationSlug, userId]).
+        // Without this the create conflicts, the catch below reads the resident
+        // row back, and the accept reports success having applied nothing —
+        // the invitee stays a panel member and never reaches the team.
+        const residentRow = await tx.organizationMembership.findUnique({
+          where: {
+            organizationSlug_userId: {
+              organizationSlug: metadata.organizationSlug,
+              userId: user.id,
+            },
           },
+          select: { id: true, role: true },
         })
+        const upgrading =
+          residentRow?.role === OrganizationRole.resident ? residentRow : null
+
+        const created = upgrading
+          ? await tx.organizationMembership.update({
+              where: { id: upgrading.id },
+              data: {
+                role: metadata.role,
+                invitedByUserId: metadata.invitedByUserId,
+              },
+            })
+          : await tx.organizationMembership.create({
+              data: {
+                organizationSlug: metadata.organizationSlug,
+                userId: user.id,
+                role: metadata.role,
+                invitedByUserId: metadata.invitedByUserId,
+              },
+            })
 
         // Backfills the invite's name and phone onto a blank profile — never
         // overwrites either field the invitee already set for themselves.
@@ -407,7 +432,7 @@ export class OrganizationTeamService {
       )
     }
 
-    const existing = await this.findMembershipOrThrow(
+    const existing = await this.findTeamMembershipOrThrow(
       organization.slug,
       targetUserId,
     )
@@ -453,7 +478,7 @@ export class OrganizationTeamService {
       throw new BadRequestException('Cannot remove the organization owner')
     }
 
-    const existing = await this.findMembershipOrThrow(
+    const existing = await this.findTeamMembershipOrThrow(
       organization.slug,
       targetUserId,
     )
@@ -563,17 +588,22 @@ export class OrganizationTeamService {
     }
   }
 
-  private async findMembershipOrThrow(
+  // A resident row is not a team seat: `listTeam` hides it, so no route may
+  // mutate it either. Refusing it as "not a member" is what keeps the team view
+  // and the team operations describing the same set of people — an owner who
+  // wants this person on the team invites them, and the invite upgrades the
+  // resident row in place.
+  private async findTeamMembershipOrThrow(
     organizationSlug: string,
     userId: number,
-  ): Promise<OrganizationMembership> {
+  ): Promise<Exclude<OrganizationMembership, 'resident'>> {
     const existing = await this.membership.model.findUnique({
       where: { organizationSlug_userId: { organizationSlug, userId } },
     })
-    if (!existing) {
+    if (!existing || existing.role === OrganizationRole.resident) {
       throw new NotFoundException('Member not found')
     }
-    return existing
+    return existing as Exclude<OrganizationMembership, 'resident'>
   }
 
   private async addExistingUserAsMember(params: {
@@ -605,7 +635,21 @@ export class OrganizationTeamService {
             },
           })
 
-    if (existingUser.id === organization.ownerId || existingMembership) {
+    // A resident row is not a team seat, so it never counts as "already a
+    // member": the panel member signed up through /join, and inviting them is
+    // how a resident becomes staff or a volunteer. The row is upgraded IN PLACE
+    // (same row, same unique key) rather than duplicated, so the panel
+    // membership becomes the team membership — `listTeam` then shows them, and
+    // nothing has to clean up the old row.
+    const upgradingResident =
+      existingMembership?.role === OrganizationRole.resident
+        ? existingMembership
+        : null
+
+    if (
+      existingUser.id === organization.ownerId ||
+      (existingMembership && !upgradingResident)
+    ) {
       throw new ConflictException(
         'This person is already a member of the organization',
       )
@@ -626,12 +670,25 @@ export class OrganizationTeamService {
     // transaction as the membership row in both sub-branches — otherwise a
     // crash after the membership commits silently loses the phone with no
     // retry (re-inviting the same email 409s).
+    // An upgrade writes the same fields a create would, onto the row the
+    // resident already holds; both branches below stay identical otherwise.
+    const writeMembership = (
+      tx: Prisma.TransactionClient,
+    ): Promise<OrganizationMembership> =>
+      upgradingResident
+        ? tx.organizationMembership.update({
+            where: { id: upgradingResident.id },
+            data: {
+              role,
+              invitedByUserId,
+            },
+          })
+        : tx.organizationMembership.create({ data: membershipData })
+
     const created =
       outreachId !== undefined
         ? await this.membership.client.$transaction(async (tx) => {
-            const membership = await tx.organizationMembership.create({
-              data: membershipData,
-            })
+            const membership = await writeMembership(tx)
             await this.resolveOutreachAssignments().assign(
               organization.slug,
               outreachId,
@@ -648,9 +705,7 @@ export class OrganizationTeamService {
             return membership
           })
         : await this.membership.client.$transaction(async (tx) => {
-            const membership = await tx.organizationMembership.create({
-              data: membershipData,
-            })
+            const membership = await writeMembership(tx)
             if (phone) {
               await tx.user.updateMany({
                 where: { id: existingUser.id, phone: null },
@@ -685,6 +740,7 @@ export class OrganizationTeamService {
       email: existingUser.email,
       name: getUserFullName(existingUser) || null,
       role,
+      ...(upgradingResident ? { fromRole: upgradingResident.role } : {}),
     })
 
     return {

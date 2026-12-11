@@ -81,6 +81,13 @@ volunteer`); resident is denied.
 - `AgentRunRoutesService.requireMembership` admits staff roles only: the
   judge's run routes carry no org guard chain, so a resident could otherwise
   start background agents on dev and previews.
+- The org-slug cookie never names a panel (`canBeAmbientOrg`). It is the
+  ambient org for every request's `X-Organization-Slug`, so a panel there would
+  403 every dashboard call; the pickers navigate to `/resident/<officeSlug>`
+  without selecting it.
+- A resident becomes staff or a volunteer by being invited: `team/invites` and
+  `team/invites/accept` upgrade the resident row to the invited role in place,
+  while role change and removal refuse it as not a team member.
 
 ## Alternatives rejected
 

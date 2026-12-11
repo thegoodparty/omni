@@ -51,12 +51,18 @@ export const residentOnlyOfficeSlug = async (): Promise<string | null> => {
     getCurrentUserOrganizations(),
     cookies(),
   ])
-  const active = resolveActiveOrg(
-    organizations,
-    cookieStore.get(ORG_SLUG_COOKIE)?.value,
+  // Every org this user holds is a panel (the org list never promotes one to
+  // the head — gp-api's `sortOrganizations` ranks it last), so the resolved
+  // slug is the panel to open. Any real org anywhere means the normal routing
+  // applies and the panel is only reachable from the shell's switcher.
+  if (!organizations.length) return null
+  if (!organizations.every((org) => org.role === 'resident')) return null
+  // The cookie's pick if it names one of their panels, else the first: panels
+  // are never the ambient org, so `resolveOrgSlug` cannot answer this one.
+  const cookieSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value
+  return (
+    organizations.find((org) => org.slug === cookieSlug)?.slug ??
+    organizations[0]?.slug ??
+    null
   )
-  if (active?.role !== 'resident') return null
-  return organizations.every((org) => org.role === 'resident')
-    ? active.slug
-    : null
 }

@@ -28,6 +28,27 @@ is `/resident/<officeSlug>`. Membership rows are still created only by the
 invite/accept paths plus `POST /v1/join`, and the join route can write no role
 but `resident`.
 
+**A resident becomes staff or a volunteer by being invited, and the invite
+upgrades the row.** `POST team/invites` and `POST team/invites/accept` treat a
+`resident` row as no obstacle: `addExistingUserAsMember` and `acceptInvite` both
+update that row in place (same row, same `(organizationSlug, userId)` key) to
+the invited role, where a non-resident row is still a 409 / a read-back. Without
+this the only way into the team was a dead end — a resident always has an
+account, so the invite 409'd on a row the team list does not show.
+`changeMemberRole` and `removeMember` go the other way and refuse a resident row
+as "not a member" (404): residents are not team seats, so a hidden row must not
+be mutable either.
+
+**The active-org cookie never names a panel.** The org-slug cookie is the
+ambient organization for every request's `X-Organization-Slug`, and a resident
+row opens no org-scoped route, so naming it 403s the whole dashboard. The webapp
+enforces this with `canBeAmbientOrg` (`app/shared/organizations/resolveOrgSlug.ts`):
+`resolveOrgSlug` skips a panel even when the cookie names one, `OrganizationProvider`
+resolves and writes only an org that can be ambient, and both switchers
+(`OrganizationPicker` and the resident shell's) navigate to
+`/resident/<officeSlug>` without calling `setSelectedSlug`. A panel is somewhere
+you visit, never where the account lives.
+
 **A resident membership never becomes the ambient org of an account that has
 anything else.** The row lives on somebody else's office, so
 `sortOrganizations` ranks it behind every other org in `listOrganizations`: the

@@ -18,6 +18,7 @@ import type { OrganizationRole } from '@goodparty_org/contracts'
 import { getCookie, setCookie } from 'helpers/cookieHelper'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
+import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { useSelectedOrgSlug } from '@shared/hooks/useSelectedOrgSlug'
 import { useFeatureFlags } from '@shared/experiments/FeatureFlagsProvider'
 import {
@@ -143,9 +144,14 @@ export const OrganizationProvider = ({
     initialSlug,
   )
 
+  // A resident panel is never the ambient org (see `canBeAmbientOrg`), so it
+  // never resolves as the selection: an account that holds one plus anything
+  // else lands on its own org even if the stored slug names the panel.
   const selectedOrganization = useMemo(
     () =>
-      organizations.find((o) => o.slug === selectedSlug) ?? organizations[0],
+      organizations.find(
+        (o) => o.slug === selectedSlug && canBeAmbientOrg(o),
+      ) ?? organizations.find(canBeAmbientOrg),
     [organizations, selectedSlug],
   )
 
@@ -235,11 +241,17 @@ export const OrganizationProvider = ({
   // already in effect.
   const setSelectedSlug = useCallback(
     (slug: string) => {
+      // The cookie is the ambient org for every request's header, so a panel
+      // may never be written into it — it opens no org-scoped route, and the
+      // whole dashboard would answer 403. Callers navigate to `/resident/<slug>`
+      // without selecting it.
+      const target = organizations.find((o) => o.slug === slug)
+      if (target && !canBeAmbientOrg(target)) return
       setRawSelectedSlug(slug)
       setCookie(ORG_SLUG_COOKIE, slug)
       void refreshFlags()
     },
-    [refreshFlags],
+    [organizations, refreshFlags],
   )
 
   const contextValue = useMemo(
@@ -321,7 +333,11 @@ export const ResidentOrgSwitcher = ({
     // its stale-cookie repair would rewrite the old one and bounce the user
     // back. It also refreshes the org-scoped flags and clears the departed
     // org's client cache, both of which a bare cookie write would skip.
-    setSelectedSlug(org.slug)
+    //
+    // A panel is the exception, and never becomes the selection: moving
+    // between panels only navigates, so the cookie keeps naming the org the
+    // account actually lives in.
+    if (canBeAmbientOrg(org)) setSelectedSlug(org.slug)
     startTransition(() => router.push(orgHomePath(org)))
   }
 
@@ -403,6 +419,14 @@ export const OrganizationPicker = () => {
   const handleOrgSwitch = (org: Organization) => {
     if (org.slug === selected.slug) return
     trackOrgSwitch(org)
+    // A panel can be visited but never selected: the cookie stays on the org
+    // the account lives in, or every dashboard call under the panel's header
+    // 403s. `canBeAmbientOrg` is the same rule `resolveOrgSlug` applies to the
+    // cookie, so the two can't disagree.
+    if (!canBeAmbientOrg(org)) {
+      startTransition(() => router.push(orgHomePath(org)))
+      return
+    }
     const isOnSharedPage = SHARED_PATHS.some((p) => pathname?.startsWith(p))
     if (isOnSharedPage) {
       setSelectedSlug(org.slug)

@@ -808,6 +808,45 @@ describe('POST /v1/organizations/team/invites', () => {
       expect(result.status).toBe(409)
     })
 
+    // A resident row is not a team seat, so it must not read as "already a
+    // member": the panel member signed up through /join, and inviting them is
+    // how a resident becomes staff. The row is upgraded in place, so the panel
+    // membership becomes the team membership and nothing has to clean up.
+    it('upgrades a resident row to the invited role in place', async () => {
+      await createOrg()
+      const invitee = await createMemberUser({
+        email: 'panel-member@example.com',
+      })
+      await addMembership(invitee.id, OrganizationRole.resident)
+      vi.spyOn(stubEmail(), 'sendTeamMemberAddedEmail').mockResolvedValue(
+        undefined as never,
+      )
+      vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+      vi.spyOn(stubCrmTeamMembers(), 'syncTeamMember').mockResolvedValue(
+        undefined as never,
+      )
+
+      const result = await service.client.post(
+        INVITES_PATH,
+        {
+          email: 'panel-member@example.com',
+          name: 'Panel Member',
+          role: 'volunteer',
+        },
+        { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+      )
+
+      expect(result.status).toBe(201)
+      const rows = await service.prisma.organizationMembership.findMany({
+        where: { organizationSlug: ORG_SLUG, userId: invitee.id },
+      })
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        role: OrganizationRole.volunteer,
+        invitedByUserId: service.user.id,
+      })
+    })
+
     it('409s when the invitee is the organization owner', async () => {
       await createOrg()
 
@@ -1313,6 +1352,50 @@ describe('DELETE /v1/organizations/team/invites/:id', () => {
 
 describe('POST /v1/organizations/team/invites/accept', () => {
   const ACCEPT_PATH = `${TEAM_PATH}/invites/accept`
+
+  // A resident row is not a team seat, so an accept must upgrade it in place
+  // rather than collide with @@unique([organizationSlug, userId]) — that path
+  // reads the resident row back and reports success having applied nothing,
+  // leaving the invitee a panel member who never reached the team.
+  it('upgrades a resident row to the invited role in place', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'panel-accept@x.com', clerkId: 'user_panel_accept' },
+    })
+    await addMembership(invitee.id, OrganizationRole.resident)
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'volunteer',
+      name: 'Panel Person',
+      invitedByUserId: service.user.id,
+    })
+    vi.spyOn(
+      stubClerkInvitations(),
+      'clearTeamInviteMetadata',
+    ).mockResolvedValue(undefined)
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+
+    const result = await service.client.post(
+      ACCEPT_PATH,
+      {},
+      { headers: authHeaderFor('user_panel_accept') },
+    )
+
+    expect(result.status).toBe(201)
+    expect(result.data).toEqual({
+      organizationSlug: ORG_SLUG,
+      role: 'volunteer',
+      assignment: null,
+    })
+    const rows = await service.prisma.organizationMembership.findMany({
+      where: { organizationSlug: ORG_SLUG, userId: invitee.id },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      role: OrganizationRole.volunteer,
+      invitedByUserId: service.user.id,
+    })
+  })
 
   it('creates a membership row and clears Clerk metadata on the happy path', async () => {
     await createOrg()
@@ -2248,6 +2331,32 @@ describe('PATCH /v1/organizations/team/members/:userId', () => {
     )
   })
 
+  // A resident row is not a team seat and `listTeam` hides it, so the team
+  // operations must refuse it too: otherwise the owner could mutate a member
+  // their own team view never showed them.
+  it('refuses a resident row as not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.patch(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { role: 'campaignAdmin' },
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    const row = await service.prisma.organizationMembership.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: ORG_SLUG,
+          userId: resident.id,
+        },
+      },
+    })
+    expect(row?.role).toBe(OrganizationRole.resident)
+  })
+
   it('syncs the new role to the HubSpot contact', async () => {
     await createOrg()
     await createCampaignWithHubspotId('company-789')
@@ -2420,6 +2529,24 @@ describe('DELETE /v1/organizations/team/members/:userId', () => {
       'Team - Member Removed',
       { role: 'campaignAdmin' },
     )
+  })
+
+  it('refuses to remove a resident row, which is not a team member', async () => {
+    await createOrg()
+    const resident = await createMemberUser({ email: 'hidden-remove@x.com' })
+    await addMembership(resident.id, OrganizationRole.resident)
+
+    const result = await service.client.delete(
+      `${TEAM_PATH}/members/${resident.id}`,
+      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+    )
+
+    expect(result.status).toBe(404)
+    expect(
+      await service.prisma.organizationMembership.count({
+        where: { organizationSlug: ORG_SLUG, userId: resident.id },
+      }),
+    ).toBe(1)
   })
 
   it('syncs the removal to HubSpot and clears team_role when no membership remains', async () => {
