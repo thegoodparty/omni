@@ -411,15 +411,21 @@ export = async () => {
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
-  // Parameter group names are account-wide, and dev already owns
-  // `gp-api-db-cdc`, so prod's carries the environment. Dev keeps that name:
-  // #4469 renamed it in one apply, which Pulumi can only do as a replacement
-  // whose delete is not ordered after the cluster's re-point, and RDS refused
-  // the delete while the cluster was a member, so every release failed
-  // (ENG-11889). Renaming it again is two releases — see "Renaming a
-  // parameter group a cluster consumes" in deploy/AGENTS.md.
+  // Parameter group names are account-wide, so each carries its environment:
+  // `gp-api-db-dev-cdc` and `gp-api-db-prod-cdc`. Dev's group used to be
+  // `gp-api-db-cdc`. A name change on one resource is a replacement, and RDS
+  // refuses to delete a group a cluster still uses, so a one-apply rename
+  // stops every release (ENG-11889). Dev's rename is two releases instead
+  // (see "Renaming a parameter group a cluster consumes" in deploy/AGENTS.md):
+  //
+  // 1. This release adds `cdcDevParameterGroup` and points the dev cluster at
+  //    it. `cdcParameterGroup` keeps dev's old group, so nothing is deleted.
+  //    The dev writer is then `pending-reboot` until someone reboots it.
+  // 2. After that reboot, a second release sets `cdcParameterGroupName.dev`
+  //    to undefined, which deletes `gp-api-db-cdc`.
   const cdcParameterGroupName = select({
     preview: undefined,
+    // Release 2 of the rename: set this to undefined.
     dev: 'gp-api-db-cdc',
     prod: 'gp-api-db-prod-cdc',
   })
@@ -431,41 +437,57 @@ export = async () => {
     dev: '10240',
     prod: '20480',
   })
+  const cdcParameterGroupArgs = (
+    name: string,
+    maxSlotWalKeepSizeMb: string,
+  ): aws.rds.ClusterParameterGroupArgs => ({
+    name,
+    family: 'aurora-postgresql16',
+    description:
+      'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
+    parameters: [
+      {
+        name: 'rds.logical_replication',
+        value: '1',
+        applyMethod: 'pending-reboot',
+      },
+      {
+        name: 'aurora.enhanced_logical_replication',
+        value: '0',
+        applyMethod: 'pending-reboot',
+      },
+      {
+        name: 'aurora.logical_replication_backup',
+        value: '1',
+        applyMethod: 'pending-reboot',
+      },
+      {
+        name: 'aurora.logical_replication_globaldb',
+        value: '1',
+        applyMethod: 'pending-reboot',
+      },
+      {
+        name: 'max_slot_wal_keep_size',
+        value: maxSlotWalKeepSizeMb,
+        applyMethod: 'immediate',
+      },
+    ],
+  })
+  // Prod's group, and dev's old one until release 2 of the rename.
   const cdcParameterGroup =
     cdcParameterGroupName && cdcMaxSlotWalKeepSizeMb
-      ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
-          name: cdcParameterGroupName,
-          family: 'aurora-postgresql16',
-          description:
-            'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
-          parameters: [
-            {
-              name: 'rds.logical_replication',
-              value: '1',
-              applyMethod: 'pending-reboot',
-            },
-            {
-              name: 'aurora.enhanced_logical_replication',
-              value: '0',
-              applyMethod: 'pending-reboot',
-            },
-            {
-              name: 'aurora.logical_replication_backup',
-              value: '1',
-              applyMethod: 'pending-reboot',
-            },
-            {
-              name: 'aurora.logical_replication_globaldb',
-              value: '1',
-              applyMethod: 'pending-reboot',
-            },
-            {
-              name: 'max_slot_wal_keep_size',
-              value: cdcMaxSlotWalKeepSizeMb,
-              applyMethod: 'immediate',
-            },
-          ],
-        })
+      ? new aws.rds.ClusterParameterGroup(
+          'cdcParameterGroup',
+          cdcParameterGroupArgs(cdcParameterGroupName, cdcMaxSlotWalKeepSizeMb),
+        )
+      : undefined
+  // Dev's group. A separate logical resource, so creating it replaces nothing.
+  const cdcDevParameterGroup =
+    environment === 'dev' && cdcMaxSlotWalKeepSizeMb
+      ? new aws.rds.ClusterParameterGroup(
+          'cdcDevParameterGroup',
+          cdcParameterGroupArgs('gp-api-db-dev-cdc', cdcMaxSlotWalKeepSizeMb),
+        )
       : undefined
 
   // The master password is not managed here, so no preview reads it and no
@@ -488,7 +510,8 @@ export = async () => {
           masterUsername: 'gpuser',
           dbSubnetGroupName: subnetGroup!.name,
           dbClusterParameterGroupName:
-            cdcParameterGroup?.name ?? 'default.aurora-postgresql16',
+            (cdcDevParameterGroup ?? cdcParameterGroup)?.name ??
+            'default.aurora-postgresql16',
           vpcSecurityGroupIds: [rdsSecurityGroup!.id],
           storageEncrypted: true,
           serverlessv2ScalingConfiguration: {
