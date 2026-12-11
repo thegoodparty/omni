@@ -31,13 +31,13 @@ import {
 } from '@styleguide/components/ui/icons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { clientRequest } from 'gpApi/typed-request'
-import type { Organization } from 'gpApi/api-endpoints'
 import { useSnackbar } from 'helpers/useSnackbar'
 import AlertDialog from '@shared/utils/AlertDialog'
 import { useUser } from '@shared/hooks/useUser'
 import { useHandleLogOut } from '@shared/user/handleLogOut'
 import {
   ORGANIZATIONS_QUERY_KEY,
+  orgHomePath,
   useOrganization,
   useOrganizations,
   useSetOrganizationSlug,
@@ -72,25 +72,18 @@ const VolunteerSidebar = ({
   // campaign name, but no switch affordance or list).
   const canSwitchCampaigns = organizations.length > 1
 
-  const destinationFor = (destination: Organization | undefined) =>
-    destination?.role === 'volunteer'
-      ? '/volunteer'
-      : destination?.electedOfficeId
-        ? '/dashboard/chief-of-staff'
-        : '/dashboard'
-
   // The list isn't filtered to volunteer-role orgs (a volunteer can also own
   // or manage other campaigns), so picking one can leave the shell that fits
-  // the DESTINATION org's role, not this one — mirrors
-  // OrganizationPicker.handleOrgSwitch's destination rule exactly (this
-  // shell has no SHARED_PATHS-style stay-put case: every /volunteer/* route
-  // is scoped to one org, so always navigating here also clears a stale
-  // deep route like /volunteer/phone-banking/[listId] left over from the
-  // org being switched away from).
+  // the DESTINATION org's role, not this one — `orgHomePath` is the same rule
+  // the dashboard picker and the resident shell's switcher use. This shell has
+  // no SHARED_PATHS-style stay-put case: every /volunteer/* route is scoped to
+  // one org, so always navigating here also clears a stale deep route like
+  // /volunteer/phone-banking/[listId] left over from the org being switched
+  // away from.
   const handleOrgSelect = (slug: string) => {
     setOrganizationSlug(slug)
     setSwitcherOpen(false)
-    router.push(destinationFor(organizations.find((org) => org.slug === slug)))
+    router.push(orgHomePath(organizations.find((org) => org.slug === slug)))
   }
 
   // ENG-11137: self-removal. On success, hop to the next remaining org under
@@ -108,7 +101,7 @@ const VolunteerSidebar = ({
       const next = organizations.find((org) => org.slug !== organization?.slug)
       if (next) {
         setOrganizationSlug(next.slug)
-        router.push(destinationFor(next))
+        router.push(orgHomePath(next))
       } else {
         router.push('/')
       }

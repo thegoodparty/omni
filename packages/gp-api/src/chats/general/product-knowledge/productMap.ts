@@ -583,6 +583,22 @@ const SERVE_AREAS: ProductArea[] = [
     modes: ['serve'],
     does: 'Edit the public page constituents see, including its own "What I’m working on" and priorities.',
   },
+  {
+    // No tab: a resident reaches this from a link the official shares, never
+    // from the left rail, and it is not a surface the official works in.
+    navId: null,
+    name: 'Resident sign-up',
+    path: '/join/[officeSlug]',
+    modes: ['serve'],
+    does: 'The page a resident lands on from your link to sign up to hear from you, then their own small page naming you and your office.',
+    inside: [
+      'The resident makes an account, or continues with Google, and the page returns them to your office when it is done',
+      'Someone who already has an account signs in instead, and keeps whatever access they already had',
+      'After signing up they see one page: you, your office, and a sign-out. They have no dashboard and no outreach tools',
+      'It only works for an office whose civic panel you approved and have not stopped. A paused civic panel still takes sign-ups, since pausing holds the invite texts',
+    ],
+    gate: 'Being rolled out office by office, so not every office has a link yet.',
+  },
 ]
 
 // Reached from inside another area rather than from a tab, and shared by both

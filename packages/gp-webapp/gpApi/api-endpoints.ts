@@ -84,6 +84,9 @@ import type {
   OnboardingFocus,
   OnboardingPriorityOptions,
   ResidentVoicesResponse,
+  ResidentJoinLookupResponse,
+  ResidentJoinRequest,
+  ResidentJoinResponse,
   SetOnboardingFocusInput,
   SetOnboardingFocusResult,
   StatedFirstMeeting,
@@ -1082,6 +1085,22 @@ export type APIEndpoints = {
       organizations: Organization[]
     }
   }
+
+  // The public resident sign-up lookup. `office` is null for any office that
+  // is not open to sign-up, which the page renders as its not-found state.
+  'GET /v1/resident-join': {
+    Request: ResidentJoinRequest
+    Response: ResidentJoinLookupResponse
+  }
+
+  // Idempotent and additive: a caller who is already an owner, manager or
+  // volunteer gets that role back and no row is touched; only a caller with no
+  // membership gets a new `resident` one.
+  'POST /v1/resident-join': {
+    Request: ResidentJoinRequest
+    Response: ResidentJoinResponse
+  }
+
   'GET /v1/organizations/:slug': {
     Request: {}
     Response: Organization

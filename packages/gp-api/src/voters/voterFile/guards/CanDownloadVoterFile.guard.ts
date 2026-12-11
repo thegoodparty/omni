@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common'
 import { CampaignsService } from 'src/campaigns/services/campaigns.service'
-import { OrganizationRole } from 'src/generated/prisma'
 import { OrganizationMembershipService } from 'src/organizations/services/organizationMembership.service'
+import { isManagerOrAbove } from 'src/organizations/util/organizationRole.util'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
 import { VoterFileDownloadAccessService } from '../../../shared/services/voterFileDownloadAccess.service'
 
@@ -31,9 +31,10 @@ export class CanDownloadVoterFileGuard implements CanActivate {
     )
     if (!resolved) return false
 
-    // Fail closed regardless of plan: a volunteer never gets the file, even
-    // on a download-eligible campaign.
-    if (resolved.role === OrganizationRole.volunteer) return false
+    // Fail closed regardless of plan: only a staff role ever gets the file.
+    // A volunteer and a resident (a civic panel member) never do, even on a
+    // download-eligible campaign.
+    if (!isManagerOrAbove(resolved.role)) return false
 
     const campaign = await this.campaignsService.findFirst({
       where: { organizationSlug: slug },

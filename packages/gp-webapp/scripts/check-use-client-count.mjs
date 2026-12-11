@@ -552,11 +552,15 @@ import { dirname, join, relative } from 'node:path'
 // a Dismiss button with its own pending and error state, and the rows also
 // render under the server pages /all and /trending, so the row itself is the
 // client boundary. It was already in the client graph under IssueFeedList.
-// 2026-12-10: 603 -> 604 for TextOptOutListPage, the texting opt-out list
+// 2026-12-10: 603 -> 607. 604 is TextOptOutListPage, the texting opt-out list
 // page's boundary under its server page: it reads the elected office and the
 // router to send an official away and to go back. The list it renders is
-// shared with the text flow and carries no directive of its own.
-const BASELINE = 604
+// shared with the text flow and carries no directive of its own. The other
+// three are the resident sign-up's Clerk components and hooks in a custom flow
+// (`JoinForm`'s useSignUp, `JoinDonePage`'s useUser, `SignOutLink`'s
+// useClerk), which only exist in a client boundary, and the sign-up form has
+// to own its own form state.
+const BASELINE = 607
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

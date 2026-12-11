@@ -98,6 +98,58 @@ describe('membership', () => {
     expect((await readRun(run.id)).status).toBe(HttpStatus.NOT_FOUND)
   })
 
+  // These routes carry no @UseOrganization() chain, so `requireMembership` is
+  // their only role line. A resident is a membership row on somebody else's
+  // office; it opens no agent and no run artifact, on any deployment.
+  it('refuses a resident membership, and starts nothing', async () => {
+    const other = await service.prisma.user.create({
+      data: { clerkId: 'user_resident_owner', email: 'resident-owner@x.org' },
+    })
+    const slug = await seedOrg(other.id, 'resident-panel-org')
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+
+    const res = await startRun('trending_issues', {
+      ...TRENDING_INPUT,
+      organization_slug: slug,
+    })
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+  })
+
+  it('refuses to read a run in an org the caller is only a resident of', async () => {
+    const other = await service.prisma.user.create({
+      data: { clerkId: 'user_resident_owner', email: 'resident-owner@x.org' },
+    })
+    const slug = await seedOrg(other.id, 'resident-panel-org')
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'trending_issues',
+        organizationSlug: slug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape',
+        input: { organizationSlug: slug },
+        artifact: { list: 'trending', issues: [] },
+      },
+    })
+
+    expect((await readRun(run.id)).status).toBe(HttpStatus.NOT_FOUND)
+  })
+
   it('refuses an input that names no org', async () => {
     expect((await startRun('trending_issues', { state: 'NC' })).status).toBe(
       HttpStatus.BAD_REQUEST,
