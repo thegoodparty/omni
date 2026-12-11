@@ -302,24 +302,22 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       }
     }
     if (row.status !== OutreachStatus.completed) return null
-    return this.boundedRead(
-      this.readDeliveryStats(row),
-      statsFallbackTimeoutMs(),
-    )
+    return this.readDeliveryStatsWithin(row, statsFallbackTimeoutMs())
   }
 
   // A send's Peerly stats, the console's one read of them: single-flighted
-  // and cached per job, bounded by the caller, and cooled off after a failure
-  // the way Peerly asks. Public so the inbound sweep copies the same numbers
-  // through the same read rather than a second one. Null on a failed or
-  // stalled read.
+  // and cached per job, and cooled off after a failure the way Peerly asks.
+  // Public so the inbound sweep copies the same numbers through the same read
+  // rather than a second one. Null on a failed or stalled read.
   //
-  // The bound is the CALLER's: the detail page wants an answer or none inside
-  // a page render, while the sweep is a background job that must ride out a
-  // slow read (Peerly's own 45s-4min warning) because whatever it gets is what
-  // the console will show for the next DELIVERY_STATS_INTERVAL_HOURS. Bounding
-  // the shared read at the page's timeout would make every slow job permanently
-  // unreadable on the page.
+  // The DEADLINE is the caller's. The detail page wants an answer or none
+  // inside a page render, so it passes its short fallback; the sweep is a
+  // background job whose answer is all the console shows for the next
+  // DELIVERY_STATS_INTERVAL_HOURS, so it gets this default instead — the
+  // console's generic vendor bound, not the page's. Either way the deadline
+  // only bounds WAITING for the answer: the request registered in
+  // `statsInFlight` keeps running, so a caller that stops waiting never spawns
+  // a duplicate and a later caller can still read the cached answer.
   readDeliveryStats(row: {
     id: number
     projectId: string | null
@@ -328,30 +326,51 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   }): Promise<Awaited<
     ReturnType<PeerlyP2pJobService['getJobDetailedStats']>
   > | null> {
+    return this.readDeliveryStatsWithin(row, vendorReadTimeoutMs())
+  }
+
+  // The same read with an explicit deadline, for the page's short fallback.
+  readDeliveryStatsWithin(
+    row: {
+      id: number
+      projectId: string | null
+      date: Date | null
+      createdAt: Date
+    },
+    timeoutMs: number,
+  ): Promise<Awaited<
+    ReturnType<PeerlyP2pJobService['getJobDetailedStats']>
+  > | null> {
     const jobId = row.projectId
     if (!jobId) return Promise.resolve(null)
-    return this.singleFlightCached(
-      this.statsCache,
-      this.statsInFlight,
-      jobId,
-      (value) => value === null,
-      () =>
-        this.loggedVendorRead(
-          'detailed_stats',
-          { outreachId: row.id },
-          // Scoped to the row's lifetime: Peerly scans the requested
-          // span server-side, and the default THIS_YEAR over a busy
-          // account is what stalled this read for minutes. Window
-          // mirrors the inbound sweep's convention — padded a day each
-          // side (Peerly evaluates the range in its account timezone)
-          // and anchored on the send date (a backdated row's events
-          // can predate createdAt).
-          this.peerlyP2pJobService.getJobDetailedStats(jobId, {
-            startDate: format(subDays(row.date ?? row.createdAt, 1), DATE_FMT),
-            endDate: format(addDays(new Date(), 1), DATE_FMT),
-          }),
-        ),
-      STATS_CACHE_TTL_MS,
+    return this.boundedRead(
+      this.singleFlightCached(
+        this.statsCache,
+        this.statsInFlight,
+        jobId,
+        (value) => value === null,
+        () =>
+          this.loggedVendorRead(
+            'detailed_stats',
+            { outreachId: row.id },
+            // Scoped to the row's lifetime: Peerly scans the requested
+            // span server-side, and the default THIS_YEAR over a busy
+            // account is what stalled this read for minutes. Window
+            // mirrors the inbound sweep's convention — padded a day each
+            // side (Peerly evaluates the range in its account timezone)
+            // and anchored on the send date (a backdated row's events
+            // can predate createdAt).
+            this.peerlyP2pJobService.getJobDetailedStats(jobId, {
+              startDate: format(
+                subDays(row.date ?? row.createdAt, 1),
+                DATE_FMT,
+              ),
+              endDate: format(addDays(new Date(), 1), DATE_FMT),
+            }),
+          ),
+        STATS_CACHE_TTL_MS,
+      ),
+      timeoutMs,
     )
   }
 
