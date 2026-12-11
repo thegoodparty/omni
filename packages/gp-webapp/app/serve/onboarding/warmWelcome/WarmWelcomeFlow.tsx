@@ -57,6 +57,7 @@ import {
   type FirstMeeting,
 } from './firstMeeting'
 import { cardsReady, isRated, useShownFocus } from './focusCards'
+import { citationsOf } from '@shared/citations'
 import { FOCUS_POLL_LIMIT_MS, FOCUS_POLL_MS } from './focusTiming'
 import { MeetingStep, type MeetingAnswer } from './MeetingStep'
 import { canSendOn, readyWeekLabel, sendDayLong } from './panelDays'
@@ -332,7 +333,23 @@ const WarmWelcomeFlow = ({
       : parseDay(panelQuery.data?.plan?.firstSendDate))
 
   const focus = focusQuery.data
-  const options = useMemo(() => focus?.options ?? [], [focus])
+  // A pick saved on an earlier visit keeps the sources it was picked with: the
+  // cards are read again, and what a later search found is not the evidence
+  // the official read when they chose. A saved card from before sources were
+  // kept has none of its own, and falls back to the card on file.
+  const options = useMemo(() => {
+    const fresh = focus?.options ?? []
+    const atPick = focus?.saved?.shown
+    if (!atPick) return fresh
+    return fresh.map((option) => {
+      const saved = atPick.find((each) => each.key === option.key)
+      const kept = citationsOf(saved ?? {})
+      return {
+        ...option,
+        citations: kept.length > 0 ? kept : citationsOf(option),
+      }
+    })
+  }, [focus])
   const hasResidents = voices.length > 0 || offer !== null
   // A search with no cards yet keeps Priorities in the flow. The time limit
   // is for a flow with no Residents step, where the wait is on Priorities

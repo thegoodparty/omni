@@ -459,6 +459,7 @@ export const WARM_WELCOME_COPY = {
       year_or_more: 'A year or more',
     } satisfies Record<FirstWin, string>,
     searching: 'Finding issues in your community',
+    sources: 'Sources',
     start: 'Start with this',
     saveFailed: 'We couldn’t save your focus. Please try again.',
   },

@@ -2660,6 +2660,26 @@
   font-family: var(--outfit);
   font-weight: 600;
 }
+/* Keep the source button independent of the radio cards below the title. */
+.ww .verdict .vsrc {
+  align-self: flex-start;
+  flex: none;
+}
+.ww .verdict .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.ww .verdict .facts .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ww .verdict .vsrc svg {
+  width: 15px;
+  height: 15px;
+}
 .ww .recap {
   display: flex;
   flex-direction: column;

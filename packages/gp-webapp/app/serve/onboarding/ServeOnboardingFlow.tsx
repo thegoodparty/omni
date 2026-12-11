@@ -9,6 +9,7 @@ import {
   AlertDescription,
 } from '@styleguide/components/ui/alert'
 import { InfoIcon } from '@styleguide/components/ui/icons'
+import { SourceInfo, citationsOf, type CitationLink } from '@shared/citations'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { cn } from '@styleguide/lib/utils'
@@ -1852,6 +1853,7 @@ const CheckboxCard = ({
   checked,
   title,
   desc,
+  citations,
   disabled = false,
   onCheckedChange,
 }: {
@@ -1859,33 +1861,45 @@ const CheckboxCard = ({
   checked: boolean
   title: string
   desc?: string
+  citations?: CitationLink[]
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
 }): React.JSX.Element => (
-  <Label
-    htmlFor={id}
+  <div
     className={cn(
-      'flex w-full items-start gap-3 rounded-xl border border-base-border bg-card p-5 text-left transition-all',
-      disabled ? 'cursor-default' : 'cursor-pointer hover:border-primary/50',
+      'rounded-xl border border-base-border bg-card transition-all',
       checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
     )}
   >
-    <Checkbox
-      id={id}
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={(value) => onCheckedChange(value === true)}
-      className="mt-0.5"
-    />
-    <span className="block">
-      <span className="block font-semibold text-foreground">{title}</span>
-      {desc && (
-        <span className="mt-1 block text-sm font-normal text-muted-foreground">
-          {desc}
-        </span>
+    <Label
+      htmlFor={id}
+      className={cn(
+        'flex w-full items-start gap-3 p-5 text-left',
+        disabled ? 'cursor-default' : 'cursor-pointer',
       )}
-    </span>
-  </Label>
+    >
+      <Checkbox
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(value) => onCheckedChange(value === true)}
+        className="mt-0.5"
+      />
+      <span className="block">
+        <span className="block font-semibold text-foreground">{title}</span>
+        {desc && (
+          <span className="mt-1 block text-sm font-normal text-muted-foreground">
+            {desc}
+          </span>
+        )}
+      </span>
+    </Label>
+    {citations && citations.length > 0 ? (
+      <div className="px-5 pb-4 pl-14">
+        <SourceInfo citations={citations} label={`Sources for ${title}`} />
+      </div>
+    ) : null}
+  </div>
 )
 
 const PRIORITY_KIND_ORDER: OnboardingPriorityOption['kind'][] = [
@@ -1972,6 +1986,7 @@ const PrioritiesStep = ({
                   checked={selectedKeys.has(option.key)}
                   title={option.title}
                   desc={option.description || undefined}
+                  citations={citationsOf(option)}
                   disabled={kind === 'ran_on'}
                   onCheckedChange={() => onToggle(option.key)}
                 />
