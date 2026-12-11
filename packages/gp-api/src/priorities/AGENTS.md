@@ -99,9 +99,10 @@ and
   its facts is saved with all four null, even when a rating has landed since:
   the record is of the screen, not of the database). Nothing shows it yet. Other modules read
   it through `PriorityFocusService.savedFor(electedOfficeId)`, exported from
-  `PrioritiesModule`. The GET returns it as `saved`, without the sources, and
-  once it exists the GET returns the cards that were shown rather than a
-  fresh list, so going back never loses the pick to a re-ranked list.
+  `PrioritiesModule`. The GET returns it as `saved` with public citations,
+  not the internal basis values. Once a pick exists the GET returns the
+  cards that were shown rather than a fresh list, so going back never loses
+  the pick to a re-ranked list or replaces its sources.
 
 ## A check's first round
 
