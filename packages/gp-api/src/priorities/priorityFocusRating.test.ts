@@ -223,6 +223,7 @@ describe('rating what a winner ran on', () => {
     expect(focus.options[0]?.citations).toEqual([
       { url: DAY_AVENUE_URL, label: 'news.example.com' },
     ])
+    expect(focus.options[1]?.citations).toBeUndefined()
     expect(
       focus.options.map(({ title, residentInterest, firstWin, recapLine }) => ({
         title,
