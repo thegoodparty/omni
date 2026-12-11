@@ -21,6 +21,25 @@ describe('PhoneSchema (write)', () => {
     expect(PhoneSchema.parse('+447700900123')).toBe('+447700900123')
   })
 
+  // Prependng 1 to a `+`-prefixed number would rewrite a Danish or
+  // Singaporean one into a US number; the '+' means the caller named their own
+  // country code, so it is not ours to add.
+  it.each(['+4520123456', '+4915123456789', '+819012345678'])(
+    'does not assume a country code for %s',
+    (input) => {
+      expect(PhoneSchema.parse(input)).toBe(input)
+    },
+  )
+
+  // validator's locale table rejects a 555 exchange, which a real carrier
+  // delivers, so a US number is checked against NANP itself.
+  it.each(['555-123-4567', '5551234567', '+15551234567'])(
+    'accepts the US number %s',
+    (input) => {
+      expect(PhoneSchema.parse(input)).toBe('+15551234567')
+    },
+  )
+
   // Stripping every non-digit would turn each of these into a valid-looking
   // number, and two of them into a *different* number than the one typed.
   it.each([

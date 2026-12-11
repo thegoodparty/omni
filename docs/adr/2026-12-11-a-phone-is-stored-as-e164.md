@@ -19,12 +19,14 @@ superseded_by:
 
 `PhoneSchema` is the **write** schema: it accepts E.164, bare 10 digits, 11
 digits with a leading 1, and formatted NANP input, and transforms every one of
-them to E.164 (`+1…`). It strips only the separators a formatted number carries,
-so free text or an extension passes through unchanged and is rejected rather
-than collapsing into a different number.
+them to E.164. It only adds a country code when the caller sent none — a `+`
+means the caller named their own — and it strips only the separators a formatted
+number carries, so free text or an extension is rejected rather than collapsing
+into a different number. A US number is checked against NANP's own rule, because
+validator's locale table rejects exchanges a real carrier delivers.
 
-`StoredPhoneSchema` is the **read** schema: it checks shape only, and accepts
-anything the column can already hold — including Clerk's own verified E.164
+`StoredPhoneSchema` is the **read** schema: it checks E.164 shape only, and
+accepts anything the column can already hold — including Clerk's own verified
 number, which need not match any locale pattern `validator` ships, and rows
 written before this rule.
 
@@ -70,5 +72,6 @@ stored shape, but nothing enforced one either.
 
 ## Revisit if
 
-A non-US market opens: `toE164` treats 10 digits as `+1`, so a 10-digit
-national number elsewhere needs a country signal the forms do not send today.
+A non-US market opens: a bare 10-digit number is read as North American, and
+the forms send no country signal today. A value that carries its own `+` is
+already handled.
