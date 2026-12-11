@@ -11,8 +11,15 @@ import {
   Param,
   Post,
   Res,
+  UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
+import {
+  TextAudienceCountRequestSchema,
+  type TextAudienceCountRequest,
+  TextAudienceCountResponseSchema,
+  type TextAudienceCountResponse,
+} from '@goodparty_org/contracts'
 import { ZodValidationPipe } from 'nestjs-zod'
 import { FastifyReply } from 'fastify'
 import {
@@ -41,6 +48,8 @@ import { P2pPhoneListRequestSchema } from './schemas/p2pPhoneListRequest.schema'
 import { P2pPhoneListResponseSchema } from './schemas/p2pPhoneListResponse.schema'
 import { P2pPhoneListUploadService } from './services/p2pPhoneListUpload.service'
 import { PinoLogger } from 'nestjs-pino'
+import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
+import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 
 type ListStatusRow = Pick<
   PeerlyPhoneList,
@@ -94,6 +103,23 @@ export class P2pController {
 
       this.logger.error({ error }, 'Failed to check phone list status')
       throw new BadGatewayException('Failed to check phone list status.')
+    }
+  }
+
+  @Post('phone-list/count')
+  @UseCampaign()
+  @UseInterceptors(ZodResponseInterceptor)
+  @ResponseSchema(TextAudienceCountResponseSchema)
+  async countPhoneList(
+    @ReqCampaign() campaign: Campaign,
+    @Body(new ZodValidationPipe(TextAudienceCountRequestSchema))
+    { voterFileFilterId }: TextAudienceCountRequest,
+  ): Promise<TextAudienceCountResponse> {
+    return {
+      count: await this.p2pPhoneListUploadService.countPhoneList(
+        campaign,
+        voterFileFilterId,
+      ),
     }
   }
 

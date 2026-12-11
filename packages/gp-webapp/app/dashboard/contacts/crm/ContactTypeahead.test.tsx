@@ -11,9 +11,10 @@ import { trackEvent } from 'helpers/analyticsHelper'
 import { makePerson } from './shared/test-fixtures'
 import type { ListContactsResponse, Person } from './shared/contacts-types'
 
-vi.mock('./ContactsTableProvider', () => ({
-  useContactsTable: vi.fn(),
-}))
+vi.mock('./ContactsTableProvider', () => {
+  const useContactsTable = vi.fn()
+  return { useContactsTable, useOptionalContactsTable: useContactsTable }
+})
 vi.mock('./ContactProModal', () => ({
   useShowContactProModal: vi.fn(),
 }))
@@ -339,6 +340,18 @@ describe('ContactTypeahead — selection and dismissal', () => {
 // Event-name strings are asserted as literals on purpose: the CRM brief specs
 // them exactly, so a rename in the EVENTS map must fail here.
 describe('ContactTypeahead — Contact Searched analytics (ENG-10688)', () => {
+  it('fires nothing for a caller outside the CRM', async () => {
+    mockContacts([makePerson()])
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<ContactTypeahead trackSearch={false} />)
+
+    await user.type(screen.getByRole('combobox'), 'Jan')
+    await screen.findByText('Jane Doe')
+    await debounceSettle()
+
+    expect(mockedTrackEvent).not.toHaveBeenCalled()
+  })
+
   it('fires exactly one Voter Data event with resultCount for a resolved Win search', async () => {
     mockContacts([makePerson()])
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -553,5 +566,42 @@ describe('ContactTypeahead — new contacts', () => {
 
     await screen.findByText('Jane Doe')
     expect(screen.queryByText('Not in your voter file')).not.toBeInTheDocument()
+  })
+})
+
+describe('ContactTypeahead — a caller outside Contacts', () => {
+  it('hands a pick to onSelect instead of opening the record', async () => {
+    mockedUseContactsTable.mockReturnValue(null as unknown as ContextValue)
+    const person = makePerson()
+    mockContacts([person])
+    const onSelect = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(<ContactTypeahead onSelect={onSelect} />)
+
+    await user.type(screen.getByRole('combobox'), 'Jane')
+    await user.click(await screen.findByText('Jane Doe'))
+
+    expect(onSelect).toHaveBeenCalledWith(person)
+    expect(selectPerson).not.toHaveBeenCalled()
+    expect(showProModal).not.toHaveBeenCalled()
+  })
+
+  it('shows a disabled reason and does not pick that result', async () => {
+    mockContacts([makePerson()])
+    const onSelect = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(
+      <ContactTypeahead
+        onSelect={onSelect}
+        disabledReason={() => 'On your opt-out list'}
+      />,
+    )
+
+    await user.type(screen.getByRole('combobox'), 'Jane')
+    expect(await screen.findByText('On your opt-out list')).toBeInTheDocument()
+    expect(screen.queryByText(/Age 42/)).not.toBeInTheDocument()
+    await user.click(screen.getByText('Jane Doe'))
+
+    expect(onSelect).not.toHaveBeenCalled()
   })
 })

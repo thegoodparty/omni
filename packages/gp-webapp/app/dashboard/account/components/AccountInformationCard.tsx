@@ -92,8 +92,8 @@ export const AccountInformationCard = ({
 
   return (
     <Card className="w-full max-w-[640px] gap-4 p-6">
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="m-0 text-xl font-semibold text-foreground">
+      <div className="flex flex-col items-start gap-4">
+        <h2 className="m-0 text-sm font-semibold text-foreground">
           {planPricingEnabled ? 'Account information' : 'Account Information'}
         </h2>
         {oneTimePlan ? (
