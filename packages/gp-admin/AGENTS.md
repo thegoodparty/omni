@@ -108,10 +108,18 @@ shows "Retry compliance run" on its detail page to staff with
 `write_agent_runs`. It reads the campaign id out of the run's `input` and calls
 gp-api's campaign-scoped `retryComplianceRun`, then navigates to the new run.
 The action returns its error instead of throwing so the toast can show gp-api's
-refusal. The retry and the campaign page's filing-hold resubmit both call that
-same campaign-scoped route; in preview only, a route-not-found response can
-fall back to a failed-run lookup plus the same route again. A missing run or
-filing never triggers fallback.
+refusal. In preview only, a route-not-found response from that route becomes a
+message pointing staff at the hold override or filing edit, which resubmit
+without it; a real missing-run 404 stays an error.
+
+The campaign page's filing-hold resubmit calls the same campaign-scoped route
+and keeps its own preview fallback: on a route-not-found response it looks up
+the latest failed native `compliance_setup` run for the campaign and retries
+that. A missing run or filing never triggers the fallback.
+
+Archived runs have no page here. A run that only exists in
+`staff_agent_history.archived_run` cannot be opened or retried from gp-admin;
+the 10DLC status page says so on the row rather than linking to a 404.
 
 ## Stripe links on the user and campaign pages
 

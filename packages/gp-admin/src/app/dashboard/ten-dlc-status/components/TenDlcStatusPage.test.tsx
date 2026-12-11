@@ -82,6 +82,7 @@ const entry = (overrides: Partial<TenDlcStatusEntry>): TenDlcStatusEntry => ({
   since: new Date('2026-09-20T00:00:00Z').toISOString(),
   agenticRunId: null,
   runStatus: null,
+  runInNativeStore: false,
   domainName: null,
   domainStatus: null,
   escalatedAt: null,
@@ -490,6 +491,7 @@ describe('TenDlcStatusPage', () => {
             campaignSlug: 'run-camp',
             agenticRunId: 'run-77',
             runStatus: 'FAILED',
+            runInNativeStore: true,
           }),
         ],
         domainNotResolving: [
@@ -555,6 +557,31 @@ describe('TenDlcStatusPage', () => {
     expect(
       screen.getByText(/ident-5 — CV IN_REVIEW: CampaignVerify/)
     ).toBeInTheDocument()
+  })
+
+  it('explains an archived stuck run instead of linking to a page that cannot show it', async () => {
+    mockGetTenDlcStatusSnapshot.mockResolvedValue(
+      snapshot({
+        stuckSubmission: [
+          entry({
+            campaignId: 6,
+            campaignSlug: 'archived-run-camp',
+            agenticRunId: 'run-pmf-99',
+            runStatus: 'FAILED',
+            runInNativeStore: false,
+          }),
+        ],
+      })
+    )
+
+    renderPage()
+
+    expect(
+      await screen.findByText(/predates\s+the native agent engine/)
+    ).toBeInTheDocument()
+    expect(screen.getByText(/run-pmf-99 \(FAILED\)/)).toBeInTheDocument()
+    // The dead link is the regression this test exists to prevent.
+    expect(screen.queryByRole('link', { name: /run-pmf-99/ })).toBeNull()
   })
 
   it('shows the assigned success person, or Unassigned when there is none', async () => {

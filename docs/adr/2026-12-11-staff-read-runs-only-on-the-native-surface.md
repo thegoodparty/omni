@@ -46,10 +46,16 @@ The dual-engine cutover left two staff run pages side by side: the native
 `AgentRun` surface and the retired engine's `ExperimentRun` surface. The second
 existed to read history the migration could not reshape, so it carried the
 retired model's vocabulary into the admin app — experiment types, cost,
-`AWAITING_RESUME`, S3 artifacts and conversation logs. Every question staff
-actually asked of it (what ran, for whom, did it fail, let me retry it) is
-answerable from `agent_run`, and the history it alone could show is already in
-two stores that reporting reads directly.
+`AWAITING_RESUME`, S3 artifacts and conversation logs.
+
+Most of that was redundant. What was not, and what this decision costs, is the
+archive: a run that exists only in `staff_agent_history.archived_run` can no
+longer be opened in gp-admin, so its saved artifact, conversation log, error,
+stage and cost are reachable only through an operator with database and S3
+access. The 10DLC status page states that on the row instead of linking to a
+detail page that would answer not-found. This narrows the staff-access promise
+in [the private archive decision](2026-12-07-historical-agent-runs-live-in-a-private-staff-archive.md);
+that record's data-retention decisions stand unchanged.
 
 ## Alternatives rejected
 

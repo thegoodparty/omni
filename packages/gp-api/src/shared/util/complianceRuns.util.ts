@@ -26,14 +26,23 @@ export const PMF_STATUS_BY_AGENT_STATUS: Record<
   [AgentRunStatus.superseded]: 'SUPERSEDED',
 }
 
+// Which store holds a saved run ID. Staff detail pages read native rows only,
+// so a caller that is about to link to one has to know whether the ID resolves
+// there at all.
+export type ComplianceRunStores = {
+  status: ComplianceRunStatus
+  native: boolean
+}
+
 // The staff 10DLC surfaces resolve the filing's saved ID. Native status wins
-// if both stores return it.
-export const findComplianceRunStatuses = async (
+// if both stores return it, and the row records whether that status came from
+// a native run so a link can tell a readable run from an archived one.
+export const findComplianceRunStores = async (
   reads: ComplianceRunReads,
   runIds: string[],
-): Promise<Map<string, ComplianceRunStatus>> => {
-  const statuses = new Map<string, ComplianceRunStatus>()
-  if (runIds.length === 0) return statuses
+): Promise<Map<string, ComplianceRunStores>> => {
+  const stores = new Map<string, ComplianceRunStores>()
+  if (runIds.length === 0) return stores
 
   const [onPmf, onGpApi] = await Promise.all([
     reads.$queryRaw<{ runId: string; status: ComplianceRunStatus }[]>`
@@ -47,9 +56,25 @@ export const findComplianceRunStatuses = async (
     }),
   ])
 
-  onPmf.forEach((run) => statuses.set(run.runId, run.status))
-  onGpApi.forEach((run) =>
-    statuses.set(run.id, PMF_STATUS_BY_AGENT_STATUS[run.status]),
+  onPmf.forEach((run) =>
+    stores.set(run.runId, { status: run.status, native: false }),
   )
-  return statuses
+  onGpApi.forEach((run) =>
+    stores.set(run.id, {
+      status: PMF_STATUS_BY_AGENT_STATUS[run.status],
+      native: true,
+    }),
+  )
+  return stores
+}
+
+// Status only, for callers that render it and never link to a run page.
+export const findComplianceRunStatuses = async (
+  reads: ComplianceRunReads,
+  runIds: string[],
+): Promise<Map<string, ComplianceRunStatus>> => {
+  const stores = await findComplianceRunStores(reads, runIds)
+  return new Map(
+    [...stores].map(([runId, held]) => [runId, held.status] as const),
+  )
 }

@@ -81,4 +81,40 @@ describe('retryComplianceRun', () => {
       error: 'Compliance run is already active',
     })
   })
+
+  it('tells staff where to resubmit when a preview API lacks the route', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    try {
+      const path = '/v1/campaigns/tcr-compliance/admin/7/agent-runs/run_1/retry'
+      const response = new Response(null, { status: 404 })
+      Object.defineProperty(response, 'url', {
+        value: `https://api.test${path}`,
+      })
+      mockRetryComplianceRun.mockRejectedValue(
+        new SdkError(404, `Cannot POST ${path}`, response, {
+          message: `Cannot POST ${path}`,
+        })
+      )
+
+      const result = await retryComplianceRun(7, 'run_1')
+
+      expect(result.error).toContain('Override hold & resubmit')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('still reports a real 404 in preview as an error, not a version problem', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    try {
+      mockRetryComplianceRun.mockRejectedValue(
+        apiError(404, 'No agent run found with id run_1')
+      )
+      await expect(retryComplianceRun(7, 'run_1')).resolves.toEqual({
+        error: 'No agent run found with id run_1',
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 })

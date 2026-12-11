@@ -72,7 +72,7 @@ function entryExplanation(
       ) : (
         <Text size="1" color="gray">
           No CV hold — it stopped inside the agent run.{' '}
-          {entry.agenticRunId ? (
+          {entry.agenticRunId && entry.runInNativeStore ? (
             <>
               Open{' '}
               <Link
@@ -83,8 +83,15 @@ function entryExplanation(
               </Link>{' '}
               ({entry.runStatus ?? 'unknown'}) to read the blocker
               {entry.runStatus === 'SUPERSEDED'
-                ? ' — a resume run superseded this one; follow it to the latest attempt.'
+                ? ' — another run replaced it, so follow the successor for the latest attempt.'
                 : '.'}
+            </>
+          ) : entry.agenticRunId ? (
+            <>
+              Run {entry.agenticRunId} ({entry.runStatus ?? 'unknown'}) predates
+              the native agent engine, so it has no page to open. Read its
+              blocker from the archived run record, or resubmit from the filing
+              once the blocker is fixed.
             </>
           ) : (
             'No run was ever recorded for the kickoff — check the queue consumer logs.'

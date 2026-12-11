@@ -39,6 +39,11 @@ export const TenDlcStatusEntrySchema = z.object({
   since: z.string().datetime({ offset: true }).nullable(),
   agenticRunId: z.string().nullable(),
   runStatus: z.string().nullable(),
+  // Whether `agenticRunId` resolves on gp-api's native AgentRun table. Only a
+  // native run has a staff detail page, so the page links only when this is
+  // true and otherwise says the run predates the native engine. False when
+  // there is no run ID at all.
+  runInNativeStore: z.boolean(),
   domainName: z.string().nullable(),
   domainStatus: z.string().nullable(),
   escalatedAt: z.string().datetime({ offset: true }).nullable(),
