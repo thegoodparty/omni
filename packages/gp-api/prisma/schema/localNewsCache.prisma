@@ -8,10 +8,10 @@ model LocalNewsCache {
   city  String @default("")
   state String
 
-  // 'pending' | 'ready'
+  // 'pending' | 'ready' | 'failed'
   status String
-  // Epoch ms when the pending fetch was claimed; powers the pending TTL.
-  // Null once the row is 'ready'.
+  // Epoch ms when the pending fetch was claimed, or when it failed; powers
+  // the pending TTL and the failure cooldown. Null once the row is 'ready'.
   startedAt BigInt? @map("started_at")
 
   /// [LocalMediaOutlet[]]

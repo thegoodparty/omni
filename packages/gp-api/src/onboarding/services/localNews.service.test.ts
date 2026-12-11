@@ -14,6 +14,7 @@ import { LocalNewsCacheService } from './localNewsCache.service'
 const service = useTestService()
 
 const PENDING_TTL_MS = 5 * 60 * 1000
+const FAILURE_COOLDOWN_MS = 60 * 60 * 1000
 const OFFICE = 'Denver City Council - District 9'
 const STATE = 'CO'
 const USER_ID = 42
@@ -86,10 +87,9 @@ const setup = () => {
       sourceUrls: RESEARCH_URLS,
       citations: CITATIONS,
     })
-  vi.spyOn(
-    service.app.get(WebGroundedCompletionService),
-    'readCitedPages',
-  ).mockResolvedValue(RESEARCH_PAGES)
+  const readPages = vi
+    .spyOn(service.app.get(WebGroundedCompletionService), 'readCitedPages')
+    .mockResolvedValue(RESEARCH_PAGES)
   const jsonCompletion = vi
     .spyOn(service.app.get(LlmService), 'jsonCompletion')
     .mockResolvedValue(llmResult([aiOutlet('KMGH Denver7')]))
@@ -99,6 +99,7 @@ const setup = () => {
   return {
     localNews: service.app.get(OnboardingLocalNewsService),
     research,
+    readPages,
     jsonCompletion,
     track,
   }
@@ -167,7 +168,7 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     vi.spyOn(
       service.app.get(LocalNewsCacheService),
       'findByJurisdiction',
-    ).mockResolvedValue(null)
+    ).mockResolvedValueOnce(null)
 
     const result = await localNews.getLocalNews({
       state: STATE,
@@ -222,6 +223,15 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
   // at once. The single-statement claim is what keeps that to one research run.
   it('runs one fetch for concurrent callers on the same jurisdiction', async () => {
     const { localNews, research } = setup()
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+    research.mockImplementation(async () => {
+      await gate
+      return {
+        text: RESEARCH_TEXT,
+        sourceUrls: RESEARCH_URLS,
+        citations: CITATIONS,
+      }
+    })
 
     const results = await Promise.all(
       [1, 2, 3].map(() =>
@@ -238,15 +248,19 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
       { status: 'pending' },
       { status: 'pending' },
     ])
+    expect(research).toHaveBeenCalledTimes(1)
+
+    release()
     await vi.waitFor(async () => {
       expect((await readRow()).status).toBe('ready')
     })
     expect(research).toHaveBeenCalledTimes(1)
   })
 
-  it('expires the pending marker when the research fails', async () => {
+  it('records the failure and serves ready-empty during the cooldown', async () => {
     const { localNews, research } = setup()
     research.mockRejectedValue(new Error('Brave search failed'))
+    const before = Date.now()
 
     await localNews.getLocalNews({
       state: STATE,
@@ -255,14 +269,24 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     })
 
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
     })
     const row = await readRow()
-    expect(row.status).toBe('pending')
     expect(row.outlets).toBeNull()
+    expect(Number(row.startedAt)).toBeGreaterThanOrEqual(before)
+
+    const duringCooldown = await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    expect(duringCooldown).toEqual({ status: 'ready', outlets: [] })
+    expect(research).toHaveBeenCalledTimes(1)
+    expect((await readRow()).startedAt).toBe(row.startedAt)
   })
 
-  it('expires the pending marker when the structured stage fails', async () => {
+  it('records the failure when the structured stage fails', async () => {
     const { localNews, jsonCompletion } = setup()
     jsonCompletion.mockRejectedValue(new Error('model unavailable'))
 
@@ -273,9 +297,18 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     })
 
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
     })
-    expect((await readRow()).outlets).toBeNull()
+    const row = await readRow()
+    expect(row.outlets).toBeNull()
+    expect(row.startedAt).toBeGreaterThan(0n)
+    expect(
+      await localNews.getLocalNews({
+        state: STATE,
+        office: OFFICE,
+        userId: USER_ID,
+      }),
+    ).toEqual({ status: 'ready', outlets: [] })
   })
 
   it('writes no ready list when research found nothing it actually read', async () => {
@@ -293,9 +326,8 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     })
 
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
     })
-    expect((await readRow()).status).toBe('pending')
     expect((await readRow()).outlets).toBeNull()
     expect(jsonCompletion).not.toHaveBeenCalled()
   })
@@ -315,13 +347,13 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     })
 
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
     })
     expect((await readRow()).outlets).toBeNull()
     expect(jsonCompletion).not.toHaveBeenCalled()
   })
 
-  it('retries after a failed run once the marker expires', async () => {
+  it('does not retry during the failure cooldown and retries once it expires', async () => {
     const { localNews, research, jsonCompletion } = setup()
     const aiOutlets = [aiOutlet('KMGH Denver7'), aiOutlet('Denver Post')]
     research.mockRejectedValueOnce(new Error('Brave search failed'))
@@ -333,7 +365,22 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
       userId: USER_ID,
     })
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
+    })
+
+    const duringCooldown = await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    expect(duringCooldown).toEqual({ status: 'ready', outlets: [] })
+    expect(research).toHaveBeenCalledTimes(1)
+
+    // Move the recorded failure past the cooldown; a later request claims.
+    await service.prisma.localNewsCache.update({
+      where: { jurisdiction: { office: OFFICE, city: CITY, state: STATE } },
+      data: { startedAt: BigInt(Date.now() - FAILURE_COOLDOWN_MS - 1000) },
     })
 
     const retry = await localNews.getLocalNews({
@@ -506,10 +553,183 @@ describe('OnboardingLocalNewsService.getLocalNews', () => {
     })
 
     await vi.waitFor(async () => {
-      expect((await readRow()).startedAt).toBe(0n)
+      expect((await readRow()).status).toBe('failed')
     })
-    expect((await readRow()).status).toBe('pending')
     expect((await readRow()).outlets).toBeNull()
+  })
+
+  it('gives each retained outlet only the citations that support it', async () => {
+    const { localNews, research, readPages, jsonCompletion } = setup()
+    const postUrl = 'https://www.denverpost.com/contact'
+    const uncitedUrl = 'https://www.westword.com/about'
+    const citations = [
+      { url: RESEARCH_URL, label: 'denver7.com' },
+      { url: postUrl, label: 'denverpost.com' },
+    ]
+    research.mockResolvedValue({
+      text: RESEARCH_TEXT,
+      sourceUrls: new Set(citations.map(({ url }) => url)),
+      citations,
+    })
+    readPages.mockResolvedValue(
+      new Map([
+        [RESEARCH_URL, [RESEARCH_TEXT]],
+        [postUrl, ['Denver Post newsroom.']],
+      ]),
+    )
+    jsonCompletion.mockResolvedValue(
+      llmResult([
+        aiOutlet('KMGH Denver7'),
+        aiOutlet('Denver Post', { outletEvidenceUrl: postUrl }),
+        aiOutlet('Westword', { outletEvidenceUrl: uncitedUrl }),
+      ]),
+    )
+
+    await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    await vi.waitFor(async () => {
+      expect((await readRow()).status).toBe('ready')
+    })
+    expect((await readRow()).outlets).toEqual([
+      {
+        name: 'KMGH Denver7',
+        type: 'TV',
+        description: 'd',
+        email: null,
+        phone: null,
+        address: null,
+        citations: [{ url: RESEARCH_URL, label: 'denver7.com' }],
+      },
+      {
+        name: 'Denver Post',
+        type: 'TV',
+        description: 'd',
+        email: null,
+        phone: null,
+        address: null,
+        citations: [{ url: postUrl, label: 'denverpost.com' }],
+      },
+    ])
+  })
+
+  it('keeps every citation that supports the outlet or a verified contact', async () => {
+    const { localNews, research, readPages, jsonCompletion } = setup()
+    const emailUrl = 'https://www.denver7.com/contact'
+    const phoneUrl = 'https://www.denver7.com/masthead'
+    const addressUrl = 'https://www.denver7.com/visit'
+    const citations = [
+      { url: RESEARCH_URL, label: 'denver7.com' },
+      { url: emailUrl, label: 'denver7.com' },
+      { url: phoneUrl, label: 'denver7.com' },
+      { url: addressUrl, label: 'denver7.com' },
+    ]
+    research.mockResolvedValue({
+      text: RESEARCH_TEXT,
+      sourceUrls: new Set(citations.map(({ url }) => url)),
+      citations,
+    })
+    readPages.mockResolvedValue(
+      new Map([
+        [RESEARCH_URL, ['Denver7 is a TV station.']],
+        [emailUrl, ['Email newsroom@denver7.com.']],
+        [phoneUrl, ['Call (303) 555-0100.']],
+        [addressUrl, ['500 Speer Blvd, Denver, CO']],
+      ]),
+    )
+    jsonCompletion.mockResolvedValue(
+      llmResult([
+        aiOutlet('KMGH Denver7', {
+          email: 'newsroom@denver7.com',
+          emailEvidenceUrl: emailUrl,
+          phone: '(303) 555-0100',
+          phoneEvidenceUrl: phoneUrl,
+          address: '500 Speer Blvd, Denver, CO',
+          addressEvidenceUrl: addressUrl,
+        }),
+      ]),
+    )
+
+    await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    await vi.waitFor(async () => {
+      expect((await readRow()).status).toBe('ready')
+    })
+    expect((await readRow()).outlets).toEqual([
+      {
+        name: 'KMGH Denver7',
+        type: 'TV',
+        description: 'd',
+        email: 'newsroom@denver7.com',
+        phone: '(303) 555-0100',
+        address: '500 Speer Blvd, Denver, CO',
+        citations,
+      },
+    ])
+  })
+
+  it('does not link the page behind a stripped contact value', async () => {
+    const { localNews, research, readPages, jsonCompletion } = setup()
+    const emailUrl = 'https://www.denver7.com/contact'
+    const phoneUrl = 'https://www.denver7.com/masthead'
+    const citations = [
+      { url: RESEARCH_URL, label: 'denver7.com' },
+      { url: emailUrl, label: 'denver7.com' },
+      { url: phoneUrl, label: 'denver7.com' },
+    ]
+    research.mockResolvedValue({
+      text: RESEARCH_TEXT,
+      sourceUrls: new Set(citations.map(({ url }) => url)),
+      citations,
+    })
+    readPages.mockResolvedValue(
+      new Map([
+        [RESEARCH_URL, ['Denver7 is a TV station.']],
+        [emailUrl, ['Email us at the address on our contact form.']],
+        [phoneUrl, ['Call (303) 555-0100.']],
+      ]),
+    )
+    jsonCompletion.mockResolvedValue(
+      llmResult([
+        aiOutlet('KMGH Denver7', {
+          email: 'made.up@denver7.com',
+          emailEvidenceUrl: emailUrl,
+          phone: '(303) 555-0100',
+          phoneEvidenceUrl: phoneUrl,
+        }),
+      ]),
+    )
+
+    await localNews.getLocalNews({
+      state: STATE,
+      office: OFFICE,
+      userId: USER_ID,
+    })
+
+    await vi.waitFor(async () => {
+      expect((await readRow()).status).toBe('ready')
+    })
+    expect((await readRow()).outlets).toEqual([
+      {
+        name: 'KMGH Denver7',
+        type: 'TV',
+        description: 'd',
+        email: null,
+        phone: '(303) 555-0100',
+        address: null,
+        citations: [
+          { url: RESEARCH_URL, label: 'denver7.com' },
+          { url: phoneUrl, label: 'denver7.com' },
+        ],
+      },
+    ])
   })
 
   // Research text is third-party page content, so it enters the structured
