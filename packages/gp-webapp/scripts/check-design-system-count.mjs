@@ -46,7 +46,9 @@ const BASELINES = {
   // of its date sentence is display type with a dotted underline; Button
   // draws neither, and restyling one would hide the same gap in the other
   // count. Both are listed in the PR as component proposals.
-  rawElements: 134,
+  // -3: hidden file inputs use HiddenFileUploadInput (Q15 of the design
+  // refactor); -1 removed earlier on main without lowering the baseline.
+  rawElements: 130,
   hexClasses: 24,
   lucideImporters: 61,
   // 2026-11-11: initial baseline, measured on main.
