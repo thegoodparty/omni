@@ -53,10 +53,18 @@ const kindOf = (node: JsonSchemaNode): JobFieldKind => {
   return 'json'
 }
 
+// zod bounds every integer by the JS safe-integer range, which is noise on a
+// field staff type an id into.
+const MEANINGFUL_MAXIMUM = 9_007_199_254_740_991
+
 const hintOf = (node: JsonSchemaNode): string | undefined => {
   const bounds: string[] = []
-  if (node.minimum !== undefined) bounds.push(`at least ${node.minimum}`)
-  if (node.maximum !== undefined) bounds.push(`at most ${node.maximum}`)
+  if (node.minimum !== undefined && node.minimum !== 0) {
+    bounds.push(`at least ${node.minimum}`)
+  }
+  if (node.maximum !== undefined && node.maximum !== MEANINGFUL_MAXIMUM) {
+    bounds.push(`at most ${node.maximum}`)
+  }
   if (bounds.length > 0) return bounds.join(', ')
   return node.description
 }

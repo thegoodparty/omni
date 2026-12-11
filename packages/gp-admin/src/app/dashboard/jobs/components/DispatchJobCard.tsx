@@ -9,6 +9,7 @@ import {
   Flex,
   Grid,
   Select,
+  Switch,
   Text,
   TextField,
 } from '@radix-ui/themes'
@@ -97,19 +98,17 @@ export function DispatchJobCard({ job }: DispatchJobCardProps) {
                     </Select.Content>
                   </Select.Root>
                 ) : field.kind === 'boolean' ? (
-                  <Select.Root
-                    value={values[field.name] ?? ''}
-                    onValueChange={(next) => set(field.name, next)}
-                  >
-                    <Select.Trigger
-                      placeholder={`Pick ${field.name}`}
-                      style={{ width: '100%', marginTop: 4 }}
+                  <Flex align="center" gap="2" mt="2">
+                    <Switch
+                      checked={values[field.name] === 'true'}
+                      onCheckedChange={(next) =>
+                        set(field.name, next ? 'true' : 'false')
+                      }
                     />
-                    <Select.Content>
-                      <Select.Item value="true">true</Select.Item>
-                      <Select.Item value="false">false</Select.Item>
-                    </Select.Content>
-                  </Select.Root>
+                    <Text size="2" color="gray">
+                      {values[field.name] === 'true' ? 'on' : 'off'}
+                    </Text>
+                  </Flex>
                 ) : field.kind === 'json' ? (
                   <TextField.Root
                     placeholder="JSON"

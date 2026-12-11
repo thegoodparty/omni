@@ -55,6 +55,30 @@ describe('jobFields', () => {
     expect(cohort?.options).toEqual(['confirmed', 'prepared'])
   })
 
+  it('hides the safe-integer bound zod puts on every integer', () => {
+    const unbounded = jobFields({
+      type: 'object',
+      properties: {
+        campaignId: {
+          type: 'integer',
+          exclusiveMinimum: 0,
+          maximum: 9007199254740991,
+        },
+      },
+    })
+
+    expect(unbounded[0]?.hint).toBeUndefined()
+  })
+
+  it('keeps a bound the schema author set', () => {
+    const bounded = jobFields({
+      type: 'object',
+      properties: { minute: { type: 'integer', minimum: 0, maximum: 59 } },
+    })
+
+    expect(bounded[0]?.hint).toBe('at most 59')
+  })
+
   it('offers nothing for a schema with no properties', () => {
     expect(jobFields({ type: 'object' })).toEqual([])
   })
