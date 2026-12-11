@@ -30,6 +30,13 @@ describe('the userClerkIdBackfill job', () => {
 
   const settle = () => service.jobs.settle({ allowDeadLetters: true })
 
+  const countPayload = (info: { mock: { calls: unknown[][] } }) => {
+    const call = info.mock.calls.find((args) =>
+      args.some((a) => a === '[ClerkIdBackfill] count'),
+    )
+    return call?.find((a) => typeof a === 'object' && a !== null)
+  }
+
   const expectRefusal = async (pattern: RegExp) => {
     const { deadLetters } = await settle()
     expect(deadLetters).toHaveLength(1)
@@ -669,9 +676,14 @@ describe('the userClerkIdBackfill job', () => {
     })
   })
 
-  it('reports what a count would touch without writing', async () => {
-    await makeUser('reachable.count@gmail.com')
-    await makeUser('unreachable.count@gmail.com.con')
+  it('reports the numbers an operator decides from, and writes nothing', async () => {
+    const reachable = await makeUser('reachable.count@gmail.com')
+    const runon = await makeUser('unreachable.count@gmail.coms')
+
+    const info = vi.spyOn(
+      service.app.get(UserClerkIdBackfillService).logger,
+      'info',
+    )
 
     await dispatch({
       mode: 'count',
@@ -681,9 +693,43 @@ describe('the userClerkIdBackfill job', () => {
     })
     await service.jobs.settle()
 
+    // Every field an operator reads to pick a window and an acknowledgement.
+    expect(countPayload(info)).toMatchObject({
+      mode: 'count',
+      cohort: 'all',
+      limit: 10,
+      wouldTouch: 2,
+      unresolvable: 1,
+      wouldLock: 1,
+      wouldStayUnlocked: [
+        { id: reachable.id, email: 'reachable.count@gmail.com' },
+      ],
+      maxUserId: runon.id,
+    })
+
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+    expect(clerkClient.users.lockUser).not.toHaveBeenCalled()
     expect(await clerkIdOf('reachable.count@gmail.com')).toBeNull()
-    expect(await clerkIdOf('unreachable.count@gmail.com.con')).toBeNull()
+    expect(await clerkIdOf('unreachable.count@gmail.coms')).toBeNull()
+  })
+
+  it('counts wouldLock as zero when the dispatch will not lock', async () => {
+    await makeUser('unreachable.count@gmail.com.con')
+
+    const info = vi.spyOn(
+      service.app.get(UserClerkIdBackfillService).logger,
+      'info',
+    )
+
+    await dispatch({
+      mode: 'count',
+      cohort: 'all',
+      limit: 10,
+      lock: false,
+    })
+    await service.jobs.settle()
+
+    expect(countPayload(info)).toMatchObject({ unresolvable: 1, wouldLock: 0 })
   })
 
   it('skips test-domain and QA fixture rows', async () => {
