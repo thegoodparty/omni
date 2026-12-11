@@ -350,18 +350,20 @@ prove a deploy stops the run after its current step.
 ## Reading a run from staff tooling
 
 `admin/background-agent-runs` (`src/admin/backgroundAgentRuns`, `M2MOnly`) is
-the read-only admin surface for these runs, and gp-admin's "Agent Run" page is
-its one consumer. `GET /v1/admin/background-agent-runs` lists runs newest
-first, filtered by `agentName`, `status`, `organizationSlug`, `createdAfter`
-and `createdBefore`, paginated with `limit`/`offset`; duration is derived from
+the admin surface for these runs, and gp-admin's pages are its consumers.
+`GET /v1/admin/background-agent-runs` lists runs newest first, filtered by
+`agentName`, `status`, `organizationSlug`, `createdAfter` and `createdBefore`,
+paginated with `limit`/`offset`; duration is derived from
 `startedAt`/`finishedAt` at read time. `GET /v1/admin/background-agent-runs/:runId`
 returns the run plus its `AgentMessage` rows in `index` order, each with its
-`parts` and, on assistant rows, the model and its four token counts. There is
-no retry: re-running an agent from here would bypass the dispatcher's gates.
-`admin/agent-runs` reads current compliance runs and the private staff
-archive (`staff_agent_history.archived_run`), using the same response shape for
-both. Its M2M retry calls the compliance dispatcher. The background-agent surface uses the contracts in
-`backgroundAgentRuns/`.
+`parts` and, on assistant rows, the model and its four token counts. The one
+write here is a retry, and only where a product route already owns that
+dispatch: gp-admin's "Agent Run" detail page retries a failed `compliance_setup`
+run through the campaign-scoped
+`POST /v1/campaigns/tcr-compliance/admin/:campaignId/agent-runs/:runId/retry`,
+gated on `write_agent_runs`. Nothing else is retried from staff tooling,
+because re-running an agent from here would bypass the dispatcher's gates. The
+surface uses the contracts in `backgroundAgentRuns/`.
 
 ## The judge's run routes
 
