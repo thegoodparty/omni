@@ -28,3 +28,9 @@ export const WIN_SMS_HOLD_WINDOW_DAYS = 7
 // minutes is far longer than any live owner holds a claim — it never races a
 // release still in flight (outreachP2pSmsReconcile.service.ts).
 export const P2P_SMS_REFUNDING_STALE_MINUTES = 15
+
+// Win SMS automated review. Both are managed Amplitude flags evaluated per
+// campaign user. `win-sms-auto-review` enqueues the review job, which records
+// verdicts only (shadow). `win-sms-auto-approve` takes the job out of shadow.
+export const WIN_SMS_AUTO_REVIEW_FLAG = 'win-sms-auto-review'
+export const WIN_SMS_AUTO_APPROVE_FLAG = 'win-sms-auto-approve'

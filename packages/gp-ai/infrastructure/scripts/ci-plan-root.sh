@@ -37,6 +37,7 @@ mkdir -p "$plan_dir"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dir="$here/environments/$root"
+. "$here/scripts/ci-tf-init.sh"
 
 if [ ! -d "$dir" ]; then
   echo "no such root: $root" >"$plan_dir/$slug.txt"
@@ -60,8 +61,9 @@ fi
 
 # Providers are pinned by the committed .terraform.lock.hcl in each env wrapper,
 # so init is reproducible. -input=false so a missing variable fails instead of
-# hanging on a prompt.
-if ! terraform init -input=false -no-color >"$plan_dir/$slug.txt" 2>&1; then
+# hanging on a prompt. Retried only on a transient registry error — a config
+# error still fails the plan on the first attempt.
+if ! tf_init_with_retry "$plan_dir/$slug.txt"; then
   echo 1 >"$plan_dir/$slug.code"
   echo 0 >"$plan_dir/$slug.destroy"
   echo 0 >"$plan_dir/$slug.replace"
@@ -73,13 +75,23 @@ fi
 # the root's own state, so planning needs no GetSecretValue on AI_SECRETS_<ENV>.
 # The cost: a key rotated in Secrets Manager shows up in the apply, not in a PR
 # plan. jq's stderr is discarded because its errors can quote the input.
+#
+# ZERO rules is a legal answer, and prod is now that shape: its last x-api-key
+# rule was the ddhq-matcher route, so a state with no match is the expected
+# result of retiring it rather than the missing value this guard was written to
+# catch. Nothing reads the value then, so a placeholder satisfies the required
+# variable. Two or more DISTINCT keys stays an error: that means the rules
+# disagree and there is no single value that plans cleanly.
 if [[ "$root" == */shared-infra ]]; then
   if ! TF_VAR_serve_api_key=$(terraform state pull 2>>"$plan_dir/$slug.txt" | jq -er '
       [.resources[]? | select(.type == "aws_lb_listener_rule")
        | .instances[].attributes.condition[]? | .http_header[]?
        | select(.http_header_name == "x-api-key") | .values[]]
-      | unique | if length == 1 then .[0] else error("") end' 2>/dev/null); then
-    echo "could not read exactly one deployed x-api-key value from state" >>"$plan_dir/$slug.txt"
+      | unique
+      | if length == 1 then .[0]
+        elif length == 0 then "no-listener-rule-holds-a-key"
+        else error("") end' 2>/dev/null); then
+    echo "could not read one consistent deployed x-api-key value from state" >>"$plan_dir/$slug.txt"
     echo 1 >"$plan_dir/$slug.code"
     echo 0 >"$plan_dir/$slug.destroy"
     echo 0 >"$plan_dir/$slug.replace"

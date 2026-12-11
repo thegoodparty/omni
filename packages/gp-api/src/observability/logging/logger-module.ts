@@ -38,6 +38,37 @@ const determineUserId = (req: IncomingMessage): string | undefined => {
 const isLocal =
   process.env.NODE_ENV !== 'production' && process.env.LOG_LEVEL !== 'silent'
 
+/**
+ * What a completed request contributes to its own `Request completed` line.
+ *
+ * `retryAfter` CARRIES THE READ SHED'S IDENTITY, and it is the only thing that
+ * does (ENG-11848). A machine read refused by the election read cap answers
+ * `503` with a `Retry-After` — the answer means "come back later", not "this
+ * route is broken" — and once the response is written, the completion line is
+ * the only line left that knows it. Without the mark the alert counted a
+ * deliberate admission decision exactly like a fault, and paged once per route
+ * on a crawl wave that was working as designed.
+ *
+ * Nothing else in gp-api sets `Retry-After` on a reply (`HttpExceptionFilter`
+ * is the only writer), and a response that tells the caller when to come back
+ * is by definition not a fault. If that ever stops being true, this field is
+ * what hides it: answer a real fault with a status, not with a retry hint.
+ *
+ * OTel promotes every pino field to structured metadata, so in Loki this reads
+ * `response_retryAfter`, and `route-alerts.ts` excludes it from the per-route
+ * error count.
+ */
+export const completionResponse = (res: {
+  statusCode: number
+  headers: Record<string, string | undefined>
+}) => ({
+  statusCode: res.statusCode,
+  bytes: Number(res.headers['content-length']),
+  ...(res.headers['retry-after']
+    ? { retryAfter: res.headers['retry-after'] }
+    : {}),
+})
+
 declare module 'http' {
   interface IncomingMessage {
     route?: string
@@ -87,10 +118,7 @@ export const loggerModule = LoggerModule.forRoot({
     },
     serializers: {
       req: () => undefined,
-      res: (res: { statusCode: number; headers: Record<string, string> }) => ({
-        statusCode: res.statusCode,
-        bytes: Number(res.headers['content-length']),
-      }),
+      res: completionResponse,
     },
   },
 })

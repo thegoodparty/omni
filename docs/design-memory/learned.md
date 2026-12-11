@@ -25,6 +25,11 @@ whose old pitch promised sections the report no longer showed.
 Rule 46 was widened on 2026-11-06 from the civic panel heads-up post review, which
 found 4 invented elements (a made-up flow label, a one-step editor in place of the
 social flow, a chat card showing the whole post, a hidden turn drawn as a message).
+Rules 54 to 66 came from the head of product's Civic Panel sign-up and surveys
+reviews on 2026-12-08 and 2026-12-09 (about 40 corrections across both designs);
+the same reviews rewrote rule 45, widened rule 49 and added rule 38's exception.
+Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
+(16 corrections, 7 kept); the same review widened rule 64.
 
 ---
 
@@ -84,6 +89,17 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
     before writing the pitch, and when that screen drops a section, the pitch
     drops it in the same change. A pitch that promised voting records and
     finance the report never showed is how this rule was earned. (earned)
+54. Say who is speaking. A notice that something finished (a survey closed)
+    reads as a system notice: the product's voice, no signature. A message
+    from the official is all about what they did and what comes next, and
+    never restates results the reader already has. (earned)
+55. A later step echoes what the user chose earlier ("You picked speeding and
+    the crossing guard") in place of a line that fits any answer. (earned)
+56. A button label is a verb and its object. A label that grows to explain
+    itself goes back to the short one; the screen carries the rest. (earned)
+70. One feature, one name. The entry link, the page title and the settings
+    card use the same words, and those words match how sibling features are
+    named ("Texting opt-out list" beside "Texting Compliance"). (earned)
 
 ## Content
 
@@ -95,6 +111,10 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
    A town of 32,000 does not care what the national median is. (seeded)
 10. Every factual claim carries a visible inline citation. Sources are shown, not
     hidden behind a click. (seeded)
+67. A count the user sees before paying is the number they pay for. Show it
+    after duplicates and exclusions are removed, and show that same number on
+    every later step, review included. A bigger number up front that shrinks
+    at checkout reads as a bait and switch. (earned)
 
 ## Hierarchy
 
@@ -114,6 +134,29 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
     text is the failure case. (earned)
 34. Six or more items get grouped under named sections. See `product-design.md` §8. (earned)
 35. Show the top one to three things, then "See more". See `product-design.md` §8. (earned)
+57. The agent drafts, the official approves. Questions, answers and messages
+    come written; the official changes them by talking to the agent, not by
+    filling in an editor. (earned)
+58. A feature lives where the work happens: on the thing it serves (a
+    priority's survey in that priority's rail), not on a page about the
+    audience. An event about a person goes in their record's activity feed
+    and links back to the thing. (earned)
+59. A section with nothing in it yet stays hidden. Only the page's main list
+    gets an empty state. (earned)
+60. Advice we give users is not a product rule. Don't enforce a loose
+    guideline (wait 30 days between updates) in the UI; let them act. (earned)
+68. When a page has more than one part (a search to add people and the
+    list they join), each part gets a short label that says what it holds:
+    "Add someone to your list", "On your opt-out list". Rows with no label
+    under a search read as search results. (earned)
+71. Each number appears once on a screen. Before adding a count or price,
+    search the screen for it, button labels included; when a caption
+    already shows it, the button drops it ("Continue", not "Continue
+    (4,812)"). Reuse the shipped line that pairs count and cost ("Message
+    4,812 voters for $168.42") rather than adding a new one. Read top to
+    bottom: what was picked, how many, what it costs, then any secondary
+    action on its own row. A secondary action never shares a row with a
+    number it doesn't change. (earned)
 
 ## Form
 
@@ -136,10 +179,39 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 37. Buttons go on the right of their row. See `product-design.md` §8. (earned)
 38. Short, consistent flows use a horizontal stepper. Flows where steps need
     explaining use a vertical stepper, so the user always knows where they are.
-    (earned)
+    A one-step sheet has no stepper. (earned)
 39. A long or demanding flow opens with a prep screen that says what the user
     needs before they begin. Never hide instructions as small gray text inside
     accordion items. (earned)
+61. Chrome comes from the flow you're in. A badge, stepper or progress bar
+    copied from another flow (the SMS flow's badge on a one-step sheet) needs
+    a reason here, or it goes. (earned)
+62. No tabs or segmented controls to split a short page: people never see
+    them. Stack the parts on one scroll. (earned)
+63. Breakdowns (shares of answers, counts by group) are charts, not a stack
+    of cards. A new item gets a blue dot, centered on its row. (earned)
+64. Every screen a user can step into has a visible way back out, previews and
+    "try it" modes included. A page opened from the middle of a flow returns
+    to that flow step with the user's choices intact, not to the flow's
+    start or the dashboard. (earned)
+65. Chat inputs are one line with the placeholder "How can I help?", across
+    the product. No long prompt and no tall preview box. (earned)
+66. Pages an official's constituents see carry the official's identity: name,
+    office and avatar in the header, the name linking to their public
+    profile. The name is the link; no "profile" link text. (earned)
+69. A card title never shares a row with a button that squeezes it on a
+    phone. When both won't fit at 375px, the button wraps under the title,
+    left-aligned. (earned)
+72. The external link icon means the link leaves GoodParty or opens a new
+    tab. A button that opens a page inside the product, with Back, carries
+    no icon. (earned)
+73. A new card on an existing page matches its sibling cards there: the
+    same title component, size and weight. If the siblings' titles are
+    headings the page sizes itself and they are off the section 8 scale,
+    bring them onto it in the same change, so every card sits on the scale
+    and none exceeds the page title (rule 20). Never copy an off-scale size.
+    A styleguide component's own text size still ships as is (section 8).
+    (earned)
 
 ## Review
 
@@ -153,13 +225,18 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
     Check every screen to confirm none renders blank. (earned)
 44. When a comment's fix applies to a pattern, apply it everywhere that pattern
     appears and say so, or ask. Never take the narrowest reading. (earned)
-45. Once a direction is picked, drop the other options. Reply to and resolve every
-    open thread, say what is today's and what is new, and ping Slack. (earned)
+45. Once a direction is picked, drop the other options. Reply on every open
+    thread and leave resolving to the person who left it. Say what is today's
+    and what is new. Post nothing for review unless the person asks; the one
+    exception is the styleguide PR for approved new pieces (gp-design §5
+    step 2). (earned)
 46. Nothing on a screen is invented: `product-design.md` §7. (earned)
 49. Draw an existing page whole, as it ships, around the change: read the page's
     composition in code (which components it mounts, in what order) before drawing
     any part of it. Leaving out a shipped element, or adding one the page doesn't
-    mount, redesigns it. (earned)
+    mount, redesigns it. A page that ships from another repo (the
+    goodparty.org/people profile) is rendered from that repo's code with the
+    fixture data, never redrawn. (earned)
 50. Click the change's whole path in the built page before handing it back: every
     step works, and every menu, drawer and dialog stays inside the frame. A menu
     the frame cuts off is a bug, not a rendering quirk. (earned)

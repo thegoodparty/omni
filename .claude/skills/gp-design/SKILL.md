@@ -11,9 +11,25 @@ against the docs that own the rules.
 
 Every run goes in this order: prototype (read the task, rules, code and prior
 art, write how we read the task), design (build the clickable phone and desktop flows
-from the design system and pass the checks), review (the senior design
-review), fix (apply its findings), present (hand it back per §4). Pattern
-research across other products is a separate skill, not part of this one.
+from the design system and pass the checks), present (publish the prototype
+and the canvas, hand it back per §4). A senior design review runs only when
+the person asks for one (§3). Quick pattern research on the web runs only on
+three-option runs, and only when the person says yes to it (§1).
+
+What a person gets, for any design with more than one screen:
+
+- **The prototype:** one page, the phone frame at the top with Restart,
+  Desktop preview, Canvas and Show how it's built; everything we wrote about
+  the design below it, folded.
+- **The canvas:** every screen on one page with no clicking, desktop over
+  phone in flow order, then the states a click can't reach and the screens
+  elsewhere in the product the change touches. Each screen is its own frame,
+  so a comment lands on the screen it is about.
+- **The screens as images** (`<work>/screens/canvas/*.jpg`), attached to the
+  card once the design is approved (§5).
+
+Both pages publish on Vercel, so the team and any agent (Delegate too) can
+open them, comment and read the comments back.
 
 Prototypes draw with the real styleguide components, never a hand copy of
 them. Why, and what not to bring back:
@@ -21,8 +37,9 @@ them. Why, and what not to bring back:
 
 ## The rules come from the repo
 
-Read these before designing, every time. Never restate a rule here; point to the
-doc, so a change there reaches the next design with no edit to this skill.
+This is the one list of them; the reference files point here. Read these
+before designing, every time. Never restate a rule here; point to the doc, so
+a change there reaches the next design with no edit to this skill.
 
 - `docs/product-design.md`: the rulebook. Flows, pages vs overlays, states,
   layout, type and color, mobile, and "Before you design: a feature reaches the
@@ -30,8 +47,12 @@ doc, so a change there reaches the next design with no edit to this skill.
 - `packages/styleguide/COMPONENTS.md`: which component for which job.
 - `docs/design-memory/learned.md`: rules earned from past corrections.
 - `docs/design-memory/fixtures.md`: the standard people, places and mock data.
-- `docs/product-copy.md` and `docs/product-vocabulary.md`: copy, and Win vs Serve
-  words.
+  Read every section except the other product's: for Win skip "Serve", for
+  Serve skip "Win"; for both, read it all.
+- `docs/product-copy.md`: copy.
+- `docs/product-vocabulary.md`: Win vs Serve words. Read it only when
+  `data-product` is `serve` or `both` (the answer to "Win, Serve or both?"
+  in §1).
 
 ## 0. Set up the machine
 
@@ -39,29 +60,15 @@ The build runs node scripts on the repo's own packages, so check before
 anything else, from the repo root, and fix what is missing without asking:
 
 - **First, before anything else:** where to publish. When the person said
-  where (publish as Claude artifacts, don't use Vercel, don't publish), do
-  that, whatever login this machine has: a cloud or headless session can
-  find an old `vercel login` that isn't theirs to use. Skip the Vercel check,
-  and say in the first lines of the hand-back where it published and that
-  the person asked for it. Otherwise, check that publishing works:
-  `VERCEL_TOKEN` is set,
-  or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
-  session has neither unless the person added `VERCEL_TOKEN` to the cloud
-  environment's variables. If neither works, ask the person right away, and
-  wait for the answer:
-  1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
-     `docs/development.md` "Cloud sessions" says, and start again.
-  2. Continue without Vercel: the clickable page and the overview are
-     published only as Claude artifacts, private at first; they share the
-     links from claude.ai, and reviewers comment there, not on Vercel.
-
-  With no one to ask, take 2. When the session has no Claude Artifact tool,
-  say so in the question; 2 then means nothing is published, and the
-  hand-back gives the local paths.
-
+  where (Claude artifacts, not Vercel, not at all), follow
+  `reference/publish-fallbacks.md`, "Where to publish", and skip the Vercel
+  check. Otherwise check that `VERCEL_TOKEN` is set, or
+  `npx -y vercel@latest whoami --scope good-party` prints a user. If neither
+  works, follow the same section before going on.
 - `node -v` is the major version in the root `package.json` `engines`. If not,
   switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
-  tell the user to install that node version.
+  tell the user to install that node version. A switch does not carry over to
+  the next shell call, so run `nvm use` in the same call as each node command.
 - `ls node_modules/esbuild node_modules/@tailwindcss/postcss node_modules/playwright node_modules/axe-core`
   finds all four in this checkout's own `node_modules`. `require.resolve` is
   not enough: in a worktree nested under the main checkout it finds the
@@ -72,15 +79,15 @@ anything else, from the repo root, and fix what is missing without asking:
   Any script you write to render the page launches it the way
   `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
   a plain `launch()` looks for a headless shell that this install skips.
-- Subagents can start: the senior review needs two fresh reviewers. If the
-  session can't start them, tell the person now and use the fallback in
-  `reference/senior-review.md`.
+- Only when the person asked for a senior review: subagents can start, since
+  it needs two fresh reviewers. If the session can't start them, tell the
+  person now and use the fallback in `reference/senior-review.md`.
 - When this run is itself a subagent and can't message the person mid-run,
   "tell the person now" means the first lines of the hand-back: what step 0
   found missing, before anything else.
-- Optional: the `amp` CLI or the Amplitude MCP for the baseline
-  (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
-  baseline is "Unknown" and the run goes on.
+- Optional: the `amp` CLI or the Amplitude MCP for the phone and desktop
+  split (`.claude/skills/query-analytics-data/SKILL.md`). Without either,
+  the run goes on.
 
 ## 1. Take the task
 
@@ -101,9 +108,11 @@ that helps. A ticket is never required. Use each kind of input for what it is:
   summary is not a product brief: when the ticket has a product brief or
   one-pager, build on it rather than restating it.
 
-Make one design unless the ask says options, explore or compare, or the
-trigger is a ticket moved to Committed; then make three options. Ask only when
-that is unclear.
+**One design or three options: the person picks.** Make three when the ask
+says options, explore or compare, and one when it says one design or names
+the direction. When the ask doesn't say, ask "one design or three options?"
+with the other questions below. A ticket moved to Committed with no one to
+ask (Delegate) gets three options.
 
 Ask only what you can't find in the ticket, the code or the docs, in one message:
 
@@ -113,9 +122,11 @@ Ask only what you can't find in the ticket, the code or the docs, in one message
   answer is one product but the code is shared with the other (a component
   both mount), How we read the task states what the change does to the other product.
 - **Where does the user start?** The screen and the thing they tap.
-
-Never ask the user for the measurement baseline: step 4 of
-`reference/options-workflow.md` says where it comes from.
+- **Three options only: any paradigms in mind?** If the person names some,
+  those are the options. If not, ask whether they want quick research on how
+  others solve the same use case to inform the options (step 5 of
+  `reference/options-workflow.md`). When the one-or-three answer isn't in yet,
+  ask this as "if three".
 
 ## 2. Make it
 
@@ -140,54 +151,26 @@ props.
 
 ## 3. Check before showing
 
-These checks run inside steps 1 to 8 of `reference/options-workflow.md`, against the docs
-above, not your memory of them:
+The checks run inside steps 1 to 8 of `reference/options-workflow.md`,
+against the docs above, not your memory of them: ADRs in step 1, every
+ticket claim and task clause in steps 4 and 5 (`<work>/notes/coverage.md`),
+`check.py` and `shoot.mjs` in step 7. They run on every design and hold it to
+the system.
 
-- Step 1: list `docs/adr/`, active and superseded records. An active record
-  a person decided is a constraint: an option reverses it only when a quoted
-  task clause asks for that change.
-- Steps 4 and 5: every ticket claim checked against the code, and every
-  clause of the task (ticket, scope, meeting notes, the designer's
-  direction) in `<work>/notes/coverage.md`, either drawn on a named screen or
-  asked under Decisions needed. Nothing drawn beyond the task: extra scope is
-  a question under Decisions needed.
-- Step 7: `check.py` holds every line of `coverage.md` to a screen, a
-  block or a question, and the fixtures to `.example` emails and future
-  dates; `shoot.mjs` runs axe on every screen, walks every exported path
-  and crops each new control at rest, hover and focus; every accessibility
-  line on markup the design adds is fixed.
-- Where a rulebook vs code conflict goes: "Existing screens" item 2 in
-  `reference/wireframe-build.md`.
-- Step 8, always: the senior design review in
-  `reference/senior-review.md`: the fit to the task, the rules, copy,
-  `learned.md`, states and accessibility. Two fresh subagents review the page once, at the same time (task and
-  rules); fix their findings
-  right away, without asking and without a second review, then build the
-  build shapes (step 9). Nothing is published or shown before the fixes are in.
+**Senior review, only on request:** when the person asks ("with a senior
+review", "review it") or wants a second opinion before the design shape
+review. Step 8 runs it as `reference/senior-review.md` says. Without a
+request, step 9 follows step 7, and the hand-back says "Senior review: not
+requested".
 
 ## 4. Hand it back
 
-After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
-links: the page, `?view=desktop`, `?view=build` and the overview (every
-screen on one page, step 10); published as a Claude artifact, the one link
-to the page, which holds the rest. The page shows the flow in a
-phone frame, with a Desktop preview button that opens the same flow at the
-window's width, and Show how it's built, which opens the build shape: in a
-new tab on Vercel, in place in a Claude artifact. If the person asked not to
-publish, give the local path to `index.html` instead (for a prototype in gp-webapp, the branch and route). Add one line on
-what it is, the gaps and proposed components (or "None"), and every open
-question for a person. Add what the review found and fixed, anything left
-unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
-step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
-unless the person asked not to post.
-
-The page and the overview are what the team comments on and decides from at
-the design shape review. Tell reviewers in the hand-back that they can
-comment on the card, the page or any frame of the overview, and that you
-pick them all up ("Comments" in Revision rounds of
-`reference/options-workflow.md`). The review happens live in the weekly
-product sync, or async in `#design-review` when waiting would block
-(product-os `processes/pm-rituals.md`).
+After step 9 (and the senior review, when asked for), publish per step 10 and
+hand back per step 11 of `reference/options-workflow.md`, which says what the
+hand-back holds. Whether and where the design goes out for review is the
+person's call; post nothing for review unless they ask. The one
+exception: approved new pieces go to #design-system-changes through their
+styleguide PR (§5 step 2).
 
 ## 5. Write the approved design to the card
 
@@ -202,37 +185,57 @@ person's call.
    and mutation the approved design keeps (its Mutations list and every
    `data-gap`), numbered, each with where it appears and why nothing existing
    does the job. The designer, or whoever approved the direction, answers each
-   by number: approved, turned down, or a one-time exception with an end date.
-   Record each answer in its Part 4 entry of `docs/product-design-gaps.md`, as
-   `docs/product-design.md` §7 says, in an omni PR. A turned-down piece is
-   redrawn from existing components before anything is written to the card.
-2. **Pick up the last comments.** Read every open comment on the card, the
-   page and the canvas, as "Comments" in Revision rounds of
+   by number, in the session: approved, turned down, or a one-time exception
+   with an end date. Record each answer in its Part 4 entry of
+   `docs/product-design-gaps.md`, as `docs/product-design.md` §7 says. A
+   turned-down piece is redrawn from existing components before anything is
+   written to the card.
+2. **Ship the approved pieces to the styleguide.** As soon as the designer
+   approves them, with no further ask: when any new component, variant, token
+   or mutation is approved, open one omni PR that builds each in
+   `packages/styleguide` (`packages/styleguide/AGENTS.md`, "Adding a
+   component"; an approved mutation becomes a documented variant or prop of
+   its component) with its Part 4 entry, through the `ship-pr` skill. Open it
+   ready for review, not as a draft: opening it posts it to
+   #design-system-changes (`.github/workflows/design-system-proposal.yml`),
+   which is how the team hears about it. This is the one post a run makes
+   without being asked. Once the PR is approved and green, it merges into the
+   styleguide like any other PR. When nothing is approved, the Part 4
+   entries for exceptions and turned-down pieces still go in one omni PR
+   through `ship-pr`; it changes no styleguide file, so it posts nothing.
+   Put the PR's link in the card's New pieces, or in the hand-back when
+   there is no card.
+3. **Pick up the last comments.** Read every open comment on the card, the
+   prototype and the canvas, as "Comments" in Revision rounds of
    `reference/options-workflow.md` says, and settle each before writing.
-3. **Attach the final screens.** Upload the overview's images of the final
-   design (`<work>/screens/overview/*.jpg`) and the page's `index.html` to the
-   card with `clickup_request_attachment_upload`.
-4. **Fill the card's Design section.** Read the card's description, change
+4. **Attach the final screens.** Upload the canvas images of the final
+   design (`<work>/screens/canvas/*.jpg`) and the prototype's `index.html` to
+   the card with `clickup_request_attachment_upload`.
+5. **Fill the card's Design section.** Read the card's description, change
    only its `## 4. Design` section (on an older card, `## 4. See it`, renamed
    to `## 4. Design`), and write it back with `clickup_update_task`. Every other
    section stays exactly as it is. The section holds:
+   - **Preview**: the key screens as images, so the card shows the design
+     without a click: the main screen on desktop and on phone, and for a
+     flow its first and last step. Use the URLs of the images attached in
+     step 4. If the description does not render them, name them here instead.
+   - **See it**: the clickable prototype (skip it when the design is a
+     single static screen), `?view=desktop`, `?view=build`, and the canvas,
+     which shows every screen on one page, desktop over phone for a flow, so
+     a reviewer can follow the whole design without clicking. Then the names
+     of the attached screens.
    - **How it works**: each moment of the flow in a line or two, phone and
      desktop where they differ.
    - **Not chosen**: one line on each option that lost, and why.
-   - **See it**: the names of the attached screens, and next to them the
-     overview link (the canvas with every screen, desktop above phone, for
-     a flow) and, when the design is something people click through, the
-     clickable prototype (the page) and its `?view=desktop`. Then
-     `?view=build` for engineers.
-   - **New pieces**: the numbered list from step 1 with each answer, or
+   - **New pieces**: the numbered list from step 1 with each answer and step 2's PR link, or
      "None".
    - **Approved by** <name> on <date>.
-5. **Write the design notes.** Add or replace a `## Design notes` section as
+6. **Write the design notes.** Add or replace a `## Design notes` section as
    the last section of the card's description, after `## Agent notes` when
    the card has one. It holds the options as drawn with their tradeoffs, the
    answered "Decisions needed", the build shape links, and the work folder's
    paths. Use `###` headings inside it.
-6. **Comment on the card** with one line saying the design is approved and
+7. **Comment on the card** with one line saying the design is approved and
    written to section 4, with the approver's name.
 
 The card is private, so customer-facing copy and screenshots belong there;
@@ -250,7 +253,9 @@ that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 
 When the person gives final approval ("I'm good with this", "ship it",
 "this is the one"; for options, after the revision rounds, not at the pick),
-capture what this run learned, once per run. Don't wait to be asked.
+capture what this run learned, once per run. Don't wait to be asked. If
+the design keeps any new component, variant, token or mutation, run §5 steps 1
+and 2 first, with or without a card.
 
 1. Reread the whole conversation and list every correction the person gave:
    each time they asked for something other than what you made. Note what

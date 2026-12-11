@@ -442,7 +442,9 @@ hears about it; nothing waits for a vote.** The designer (or whoever runs the
 design check on the branch or PR) picks: use an existing component, add the
 new one, or allow a one-time exception with an end date. The decision goes
 into the proposal's Part 4 entry in the same PR, as `approved by <name>
-<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+<date>`, `rejected: <why>` or `exception until <date>`. In a `gp-design` run the
+designer approves in the session, and the skill opens the styleguide PR for
+what they approved right then. A PR that changes
 styleguide components or tokens posts itself to #design-system-changes in
 Slack when it opens or is marked ready
 (`.github/workflows/design-system-proposal.yml`), so the team reuses what is
@@ -459,6 +461,34 @@ proposal says:
 2. Every place it would replace or be used, with file paths.
 3. The props or variant it adds, as few as possible.
 4. What changes on each of those screens once it lands.
+
+The post is the PR body's `## For designers` section, written for a designer
+who has never seen the component. Put it first in the body; the engineering
+detail goes in the sections after it and stays in the PR. Without it, the post
+is only the PR's title and link.
+
+```md
+## For designers
+
+**New in the design system: one small info button**
+
+**What it is:** the small "i" or "?" icon next to a label that opens an explanation when you tap it.
+**Why:** we'd built it 8 different ways in 10 places, so it looked and behaved differently on each screen. Now there's one.
+**What's new:** an extra-small size of IconButton (24px), and a blue style for help on form fields.
+**Where you'll see it:** Likely votes, the plan date, form field help, Likely supporters.
+**What looks different:**
+- Most info icons get smaller, from 32px to 24px.
+- In Contacts needed, only the icon opens the explanation, not the whole row.
+**See it:** [before and after canvas](https://claude.ai/artifact/...)
+**Approved by:** <name> on <date>
+```
+
+- The headline names the piece by what people see, not its code name. The
+  code name goes once, in What's new.
+- Where you'll see it lists screen names, never file paths.
+- What looks different is what a designer would spot. Leave it out when
+  nothing changes on screen.
+- See it links to the before and after: the canvas, the artifact or Storybook.
 
 ### Invent nothing
 
@@ -620,8 +650,8 @@ change in the styleguide reaches every screen at once.
   - `success`: a check that just passed, like a validated field.
   - `info`: an offer or a neutral notice (`learned.md` #47).
 - **Red means something failed or will be lost.** Never a deadline, a tag or
-  emphasis (`learned.md` #30, #47). GoodParty brand red is for the logo and
-  phone banking's channel tint, nothing else.
+  emphasis (`learned.md` #30, #47). GoodParty brand red is for the logo,
+  nothing else.
 - **Colored text you set yourself uses the `-dark` step.** Base `success` and
   `warning` are too light to read on white. A message panel is `Alert` with
   the tone's variant; don't tint a panel yourself.
@@ -633,8 +663,9 @@ change in the styleguide reaches every screen at once.
   history badges, chat cards and flows all take it from there. Never pick a
   new one per screen, and never use it for status. These tints are brand
   palette colors on purpose; that file is the one place they're allowed.
-  Each channel has its own hue at the 200 step, so no two channels share a
-  color; phone banking is red because every other hue is taken.
+  Each channel has its own hue at the 200 step, and no two channels on the
+  same page share one. Robocall (Win only) and Poll (Serve only) share bright
+  yellow for that reason. No channel uses red: it reads as an error.
 - **Don't use the `secondary` variant** of `Button` or `Badge` (lavender)
   in the product. A quieter button is `outline` or `ghost`; a quiet action in
   blue or red (Regenerate, Remove) is `ghostPrimary` or `ghostDestructive`;

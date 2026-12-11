@@ -1,10 +1,4 @@
-import {
-  appendFileSync,
-  existsSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
-import path from 'node:path'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { NoObjectGeneratedError } from 'ai'
 import { z } from 'zod'
 import { createJudgeModel } from '../judgeModel'
@@ -12,11 +6,7 @@ import { CODE_MAP } from './codeMap'
 import { PICKER_MODEL, PickerOutputSchema } from './picker'
 import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'
 import { runPicker, type CallPicker } from './runPicker'
-import { parseRegistryAgents, unsweepableReasonFor } from './sweepable'
-
-const REPO_ROOT = path.resolve(__dirname, '../../../..')
-
-const AGENTS_REGISTRY_FILE = 'packages/gp-api/src/agents/agents.registry.ts'
+import { unsweepableReasonFor } from './sweepable'
 
 const EnvSchema = z.object({
   GUARD_CHANGED_PATHS_FILE: z.string().min(1),
@@ -64,30 +54,6 @@ export const main = async (): Promise<void> => {
   const registryIds = evalFiles.map(suiteOfEvalFile)
   const suiteDirectories = suiteDirectoriesFrom(evalFiles)
 
-  const readEvalAtHead = (suite: string): string | undefined => {
-    const file = evalFiles.find((f) => suiteOfEvalFile(f) === suite)
-    if (file === undefined) return undefined
-    // Paths are repo-relative; the CLI runs from packages/judge.
-    const absolute = path.resolve(REPO_ROOT, file)
-    try {
-      return readFileSync(absolute, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    }
-  }
-
-  const registryPath = path.resolve(REPO_ROOT, AGENTS_REGISTRY_FILE)
-  const registryAgents = existsSync(registryPath)
-    ? parseRegistryAgents(readFileSync(registryPath, 'utf8'))
-    : undefined
-  if (registryAgents === undefined) {
-    throw new Error(
-      `could not read the AGENTS registry from ${AGENTS_REGISTRY_FILE}; ` +
-        'the guard cannot tell which suites a preview can run',
-    )
-  }
-
   const result = await runPicker(
     {
       changedPaths,
@@ -99,7 +65,7 @@ export const main = async (): Promise<void> => {
     },
     {
       callPicker,
-      unsweepableReason: unsweepableReasonFor(readEvalAtHead, registryAgents),
+      unsweepableReason: unsweepableReasonFor(new Set(registryIds)),
     },
   )
 

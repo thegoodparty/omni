@@ -9,9 +9,10 @@ import {
   CampaignPlanPurchaseKind,
   PlanPricingModel,
 } from '../generated/prisma'
-import { OrganizationRole, Prisma } from '../generated/prisma'
+import { OrganizationRole, Prisma, User } from '../generated/prisma'
 import { PurchaseService } from './services/purchase.service'
 import { PurchaseType } from './purchase.types'
+import { UsersService } from '@/users/services/users.service'
 
 const service = useTestService()
 
@@ -199,6 +200,54 @@ describe('POST /v1/payments/purchase/checkout-session', () => {
     expect(res.status).toBe(400)
     expect(res.data.errorCode).toBe('NO_ACTIVE_CAMPAIGN')
     expect(stripe.redirect).not.toHaveBeenCalled()
+  })
+
+  // A metadata write that read the user before the swap commits after it, as
+  // two requests on two replicas can. Its whole-object write must not put
+  // back the session id the checkout just replaced: that leaves the new
+  // session payable and tracked by nothing.
+  it('keeps the new session id when a metadata write read the user before the swap', async () => {
+    await seedCampaign()
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { metaData: { checkoutSessionId: 'cs_test_previous' } },
+    })
+    const stripe = spyOnStripeCheckout()
+    stripe.redirect.mockResolvedValue({
+      redirectUrl: 'https://stripe.test/checkout',
+      checkoutSessionId: 'cs_test_next',
+    })
+    vi.spyOn(
+      service.app.get(StripeService),
+      'expireCheckoutSession',
+    ).mockResolvedValue('expired')
+
+    const users = service.app.get(UsersService)
+    const lockedUpdate = users.optimisticLockingUpdate.bind(users)
+    let checkout: Promise<{ status: number }> | undefined
+    vi.spyOn(users, 'optimisticLockingUpdate').mockImplementationOnce(
+      (params, modification) =>
+        lockedUpdate(params, async (existing: User) => {
+          const patch = await modification(existing)
+          checkout ??= service.client.post(CHECKOUT_SESSION_ROUTE, {})
+          await checkout
+          return patch
+        }),
+    )
+
+    const res = await service.client.put('/v1/users/me/metadata', {
+      meta: { websiteSunsetModalDismissed: true },
+    })
+
+    expect(res.status).toBe(200)
+    expect((await checkout)?.status).toBe(201)
+    const user = await service.prisma.user.findUniqueOrThrow({
+      where: { id: service.user.id },
+    })
+    expect(user.metaData).toMatchObject({
+      checkoutSessionId: 'cs_test_next',
+      websiteSunsetModalDismissed: true,
+    })
   })
 })
 

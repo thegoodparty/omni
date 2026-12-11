@@ -113,7 +113,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId,
       step: 'clarify',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 1200,
       outputTokens: 300,
     })
@@ -121,7 +121,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId,
       step: 'authority',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 800,
       outputTokens: 150,
     })
@@ -138,7 +138,7 @@ describe('OrdinanceFlowToolsService', () => {
       ordinanceId,
       electedOfficeId: other.electedOfficeId,
       step: 'clarify',
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       inputTokens: 500,
       outputTokens: 100,
     })

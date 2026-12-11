@@ -474,7 +474,7 @@ jobs:
           echo "::error::gp-api deploy succeeded but $API_BASE not serving $EXPECTED_SHA"
           exit 1
 
-      # gp-ai's services (serve-analyze, ddhq-matcher and the autopilot agents)
+      # gp-ai's services (serve-analyze and the autopilot agents)
       # sit behind the same dev stack this suite exercises. If E2E starts while
       # they are still on the previous images, a green run does not mean "this
       # commit works on dev" — which is exactly what the release train gates
@@ -530,7 +530,9 @@ jobs:
       needs.deploy.outputs.url != ''
       && needs.e2e-wait.outputs.skip != 'true'
       && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.61's --with-deps installs font packages Ubuntu 26.04
+    # does not ship, so a shard that lands on the 26.04 ubuntu-latest image fails.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       # One failing shard must not cancel the others — we want the full result

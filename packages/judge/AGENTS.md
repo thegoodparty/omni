@@ -6,7 +6,11 @@ and grades the pairs.
 
 For choosing, writing, and running suites, see [Writing agent evals](../../docs/agent-evals.md).
 
-## Rules, enforced by construction
+Expected-result suites use their own checks on one output. Set `skip: true`
+to register the suite as skipped. Pairwise suites currently register as
+skipped; the comparison runner below is retained for when they resume.
+
+## Pairwise runner rules
 
 - **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
   configurable. A case whose completed first pass confirms a regression runs 3
@@ -278,85 +282,29 @@ is left out.
 
 ## The PR guard
 
-`.github/workflows/judge-guard.yml` runs `src/guard/` and the suites inline; see [Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
-The picker chooses only inside a bound code computes: a path outside the
-preview's build inputs, or a test, doc or eval file, can add no suite, and a
-path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
-is a bound, not a hint, so widen it only for a real dependency.
-`reporter.ts` writes `{ suite, label, arms, possible, notJudgedBy, stopped }`
-rows to `JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict,
-checks for base drift, and notes possible regressions from. `notJudgedBy` is
-reporting only: the comment names the preview or dev failing to answer apart
-from the judge failing to grade, and the outcome never reads it. It also writes
-the full per-case results to
-`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
-becomes the PR comment).
-
-The check fails when any suite's own outcome is WORSE and on nothing else:
-`failsCheck` in `src/guard/resultMapping.ts`, applied per suite by
-`resolveGuardVerdict` (`worseSuites`), so a crash that outranks the WORSE in the
-headline cannot hide it. The verdict step writes it as `fails`, read by the
-job's last step after the comment. A stopped run fails nothing. CAN'T JUDGE,
-VOID, a crash and every other outcome stay green. When it fails,
-`guardVerdictCli.ts` appends `worseSteps` (`resultMapping.ts`) to the comment:
-save the evidence before pushing anything else (the `guard-results` artifact
-into a temp directory, or the job log when the upload failed). When a line of
-this PR's diff produces what the evidence quotes, fix the code, or, if the
-behavior change is intended, update or retire the case. When none does, do not
-edit or retire the case, do not add it to the noise list, and do not push to
-re-roll the guard; hand a person the suite, the case and the evidence. The check
-stays red until they decide. See
-[When the guard fails](../../docs/agent-evals.md#when-the-guard-fails).
-
-Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
-`JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
-guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
-switch. `JUDGE_RESULTS_FILE` is the only record of a
-suite's per-attempt evidence and both grading orders' reasoning: the verdict
-table truncates evidence to 300 characters, and CI's `github-actions` reporter
-prints no attempt readings at all. `judge-eval.yml` uploads it as the
-`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
-guard run keeps the same evidence a requested run does. Read either with
-`gh run download <run id> -n <artifact>`.
-
-`JUDGE_REPLIES_FILE` is the replies file: every attempt's whole output from
-both arms, next to the grader's reading of that pair, rendered from the
-`pairwiseReplies` each case test leaves in its Vitest meta. Test meta rather
-than an annotation, because the default reporter prints a failed test's
-annotations into the log. Only the case stability check sets it, and only
-with `--replies`, so no CI artifact carries replies: a reply can hold the
-voter records `query_people_data` reads, and the artifacts are public.
+[`.github/workflows/judge-guard.yml`](../../.github/workflows/judge-guard.yml) uses the PR diff to select suites. The picker is bounded by
+`src/guard/codeMap.ts` and reads no suite source or skip settings. The guard
+waits for the PR preview and passes its URL in `JUDGE_CANDIDATE_URL`. Vitest
+owns execution, skips, and pass/fail. The guard comment gives counts and
+links to the workflow, not raw outputs. See
+[Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
 
 ## The case stability check
 
-`npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
-new case alone through `npm run eval`, run after run, until it settles:
-**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression or a
-possible improvement is reported but, as on the guard, never fails the case),
-**flaky** (any counted WORSE or BETTER) or **unchecked**.
-`src/stability/stabilityReplay.test.ts` replays the 151 counted runs of
-2026-12-03's Campaign Assistant rounds and holds each run's outcome. `src/stability/stability.ts` holds the rule and the report;
-`stabilityCli.ts` the loop, which between two different servers applies the
-guard's base check to the commits they serve before every run;
-`stabilityReportCli.ts` folds the CI jobs' summaries into one.
-`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
-with dev on both arms: the case is in the eval file the runner executes, so
-neither arm needs the PR's code. Each run keeps its verdicts and results file.
-A local run with `--replies` also writes `run-NN.replies.md`, so a flaky case
-is audited without the arms' logs. The artifact is public and a reply can
-carry voter records, so CI never passes `--replies` and does not upload
-`run-NN.log`, which prints a failed case's reply excerpts. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+Case Scout's pairwise stability workflow defaults off while pairwise suites
+are paused. Do not turn it on until pairwise runs resume. The scout still
+proposes cases, but does not get a stability verdict to clear auto-merge.
 
 ## Pass rule consistency
 
 `npm run eval:consistency -w packages/judge -- <results.json>...` reads saved
-results files (`guard-results.json`, a stability run's `run-NN.results.json`)
+saved pairwise results files, including a stability run's `run-NN.results.json`
 and prints, per case, how often the assistant's replies met the case's
 `handledWhen` rule. It is the list of cases where the assistant itself always
 fails or is inconsistent, as opposed to the judge. Each grading order reads both
 replies of its pair, so a reply is the value both orders agree on (yes, partly,
 no), else mixed. Both arms are pooled only when they served the same commits
-(the stability check); otherwise (a guard run) only base, dev, counts, since
+(the stability check); otherwise only base readings count, since
 pooling two builds would read a regression as an inconsistent assistant. It
 spends nothing and changes no verdict. See [Writing agent evals](../../docs/agent-evals.md#pass-rule-consistency).
 
@@ -367,5 +315,5 @@ spends nothing and changes no verdict. See [Writing agent evals](../../docs/agen
 for the provider and the two arms; nothing here touches a network.
 
 `src/expectedResult.test.ts` drives the expected-result helper through fake
-Vitest globals and a fake model, so it covers the registration, the three
-attempts, the annotations and the `JUDGE_MODEL` failure without a provider.
+Vitest globals and a fake model to cover registration, parallel attempts,
+per-attempt evidence, and failures without a live provider.

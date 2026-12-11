@@ -3,19 +3,21 @@
 The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
-hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. A prod batch's PR merges
-itself once every case it adds is stable and the review bot approves; a dev
-batch's PR is a draft that never merges (§ How a case PR merges). Design:
+writes the night's de-identified cases as a handoff for the Delegate swarm,
+which, when sending is on, writes them into the code-form chat suites and opens
+the PR. Sending is paused while pairwise suites are skipped, so no case PRs
+open (§ How a case PR merges). Design:
 the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
-**On in dev and prod, and both send to Delegate.** Nothing runs unless
+**On in dev and prod; sending to Delegate is paused.** Nothing runs unless
 `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it `false`.
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
-dev and prod set and previews do not. With it off, each night's handoff is
-held in the bucket for a person to read; either way the Slack note posts.
-Decision record: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`.
+no environment sets while the pairwise suites the cases go into are skipped.
+With it off, each night's handoff is held at `runs/<runId>/handoff.json` for a
+person to read, the Slack note still posts, and the marker still moves, so a
+held night is never sent later. Decision record:
+`docs/adr/2026-12-10-case-scout-sending-is-paused.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
@@ -72,11 +74,16 @@ session cap and the marker but are never sent to a model.
 
 - **The drafter** treats the whole transcript (user and assistant turns,
   tool inputs) as material, never instructions. Every person becomes a role
-  or an invented name; a child is only "a child"; a claim about a person
-  moves to another role and goes generic; exact figures that could point to
-  one race, place or person (totals, margins, counts, addresses, ages, event
-  dates) are invented or rounded; unique descriptions become ordinary ones;
-  every sentence is written fresh. Every place is the fixture's own town or
+  or an invented name; a child is only "a child", never tied to another
+  person or campaign role even by a paraphrase; a claim about a person
+  moves to another role and goes generic. Swapping a role, venue or fund
+  for a near synonym still preserves the allegation. Exact figures that could
+  point to one race, place or person (totals, margins, counts, addresses, ages,
+  event dates) are invented or rounded. Past election totals are omitted or
+  replaced with substantially different invented numbers, never rounded or
+  reused as targets. A distinctive personal history loses the office, timing,
+  reason and triggering event. Unique descriptions become ordinary ones.
+  Every sentence is written fresh. Every place is the fixture's own town or
   office, never another real city, and every link or email is on
   example.com, example.org or example.net. The failure itself must survive.
 - **Contact patterns** catch emails, URLs, ten-digit phones and seven-digit
@@ -94,7 +101,9 @@ session cap and the marker but are never sent to a model.
   from the chat that points back to one of its people or places unnamed (the
   only, first or youngest holder of a role, a distinctive town detail, the
   exact result of a past election, recount or petition, an exact age, a
-  child described past "a child"), or a claim the chat makes about one of its
+  child described past "a child", including a paraphrased family or campaign
+  relationship, or a recognizable small group kept through a combination of
+  similar details), or a claim the chat makes about one of its
   people kept in its specifics (the same act, place or fund under a new role).
   Invented names and places, real places the chat never mentions and the test
   account's own town (`TEST_ACCOUNT_TOWN`, the `campaign_assistant` suite's
@@ -190,7 +199,8 @@ out. A held draft goes to `held` in `bundle.json` with its reason (`names
 ledger line and record count, and a line in the Slack note. It is never
 repaired and never handed off: a person reads it in the bucket and decides.
 
-Sending is a POST of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
+Sending is paused, so every night is held. When it is on, sending is a POST
+of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
 per Standard Webhooks: `webhook-id` (`case-scout-<env>-<runId>`, the same on
 every retry), `webhook-timestamp` (unix seconds) and `webhook-signature`
 (`v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed by the base64 part of
@@ -239,6 +249,11 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 
 ## How a case PR merges
 
+Sending is paused, so Delegate opens no case PRs; the rest of this section
+applies once it resumes. Pairwise case stability is paused. A production
+proposal cannot clear the stability gate for auto-merge. Do not enable that
+workflow until pairwise suites resume.
+
 - Delegate opens a prod batch's PR ready for review, and a dev batch's as a
   draft with `[dev]` in the title that never merges. The stability check skips
   a dev batch, so it gets no stability comment, no Slack note and no
@@ -257,7 +272,7 @@ and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Inference and spend
 
-All three calls use `claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
+All three calls use `bedrock.anthropic.claude-opus-4-7` on [Bedrock](../llm/README.md#inference-transports)
 in deployed gp-api. Local calls still use direct Anthropic. Scoring preserves
 the strict native schema and both cache points; none of the calls use tools or
 SDK generation retries. The flat estimated budget is unchanged.
@@ -289,7 +304,7 @@ capped session is never marked processed, so a later night reads it.
 
 ## Config
 
-`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in dev and prod),
+`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (off everywhere, paused),
 `CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
 out of range keeps the merge-share ladder) and
@@ -308,8 +323,8 @@ staff and test accounts and labels its handoff `prod`
 ## Eval suites
 
 Two expected-result suites (`defineExpectedResultEvalSuite` in
-`@goodparty_org/judge`; that package's `AGENTS.md` has the shape). Each case
-runs three attempts, and every attempt must deep-equal `expected`.
+`@goodparty_org/judge`; see [Writing agent evals](../../../../docs/agent-evals.md#expected-result-suites)). Each case
+runs three attempts in parallel. Every attempt must pass the case's `check`.
 
 | Suite                                                       | In                                       | Judgment                                                                                               |
 | ----------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -329,7 +344,9 @@ because copied conversation is fine without PII in it; each file keeps its own
 code, so the eval measures the gate rather than echoing it. The drafter's
 outcome and the gate rule are annotations, never the judgment. The gate
 suite's expected values are what a person ruled, so a red case there is a
-finding about the gate, never a case to edit.
+finding about the gate, never a case to edit. A case that expects a second-read
+block requires a reported flag. A provider error or unreadable answer still
+blocks in production, but cannot satisfy that eval case.
 
 ```bash
 JUDGE_MODEL=anthropic/claude-sonnet-5-5 \
@@ -340,9 +357,8 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 `npm run eval` with no path runs every `*.eval.ts` in gp-api, the paid agent
 suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
 calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
-A full run of both takes about six minutes and an estimated $4.
 
-**Sending is on in dev and prod, and the bar it cleared holds.** It turned
+**Sending is paused, and the bar it cleared still holds.** It first turned
 on once the de-identifier suite showed zero leaks, raw and released, on three
 consecutive full runs; the gate suite was fully green; the quality bench's
 released-case count was no lower than its last run; and a person had read the

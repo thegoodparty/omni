@@ -70,7 +70,7 @@ group (number, job, places, proposal), and mark the ones whose decision needs a
 look at the canvas; the rest can be decided from the line. A comment sent to
 Claude (Send to Claude or @claude) reaches the session at once; plain ones are
 read when the person says to look at the comments (`ArtifactComments`). Act on
-each and update the canvas. Reply on and resolve the ones sent to Claude;
+each and update the canvas. Reply on the ones sent to Claude and leave resolving to the person;
 report the plain ones in chat, since only sent ones take a reply.
 `inventory.md` keeps the same groups as text for agents and the next run.
 Groups waiting on a decision get the full visuals; the rest get their row and
@@ -84,7 +84,9 @@ Apply the decided solution at every place in the group, nothing else, no copy
 or behavior changes. Before the PR, look at each risk on screen. A risk that
 changes the decision goes back to the person (field help left the info tooltip
 group this way: shrunk, it no longer matched the check and cross that share its
-slot). List the risks that remain in the PR body. Lower the CI baseline by what
+slot). List the risks that remain in the PR body. A PR that changes a styleguide
+component or token opens its body with the `## For designers` section in
+`docs/product-design.md` §7. Lower the CI baseline by what
 the group removed. Record the decision where the next run reads it: a Part 4
 entry for a new component or an exception, a `learned.md` rule for a pattern.
 Run `design-check` on the changed files: the group's findings must be gone.

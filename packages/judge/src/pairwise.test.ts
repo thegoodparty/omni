@@ -8,10 +8,12 @@ import { DEFAULT_DIMENSIONS } from './grade'
 import {
   definePairwiseAgentEvalSuite,
   MAX_RECHECKS,
+  registerPairwiseSuite,
   type PairwiseReply,
   type PairwiseVitest,
 } from './pairwise'
 import { forgetStop } from './stop'
+import { createPairwiseAgentEvalSuite } from './suite'
 import { OUTPUT_EXCERPT_LIMIT, type Annotate } from './annotation'
 import type { SuiteVerdict } from './stats'
 
@@ -90,7 +92,10 @@ const collect = (
     'JUDGE_STOP_FILE',
   ])
     vi.stubEnv(key, env[key])
-  definePairwiseAgentEvalSuite('example', { ...definition, cases })
+  registerPairwiseSuite(
+    createPairwiseAgentEvalSuite('example', { ...definition, cases }),
+    globals,
+  )
   return { tests, hooks, skip, describe, meta }
 }
 
@@ -108,7 +113,19 @@ const env = {
   CLERK_SECRET_KEY: 'fake',
 }
 
-describe('definePairwiseAgentEvalSuite', () => {
+it('registers pairwise suite definitions as skipped even with both URLs', () => {
+  const skip = vi.fn((_name: string, body: () => void) => body())
+  const register = vi.fn()
+  vi.stubGlobal('describe', Object.assign(vi.fn(), { skip }))
+  vi.stubGlobal('it', register)
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
+  definePairwiseAgentEvalSuite('example', definition)
+  expect(skip).toHaveBeenCalledWith('example', expect.any(Function))
+  expect(register.mock.calls.map(([id]) => id)).toEqual(['first', 'second'])
+  expect(provision).not.toHaveBeenCalled()
+})
+
+describe('registerPairwiseSuite', () => {
   it('registers a skipped suite with a diagnostic when an arm is missing', () => {
     const log = vi.spyOn(console, 'info').mockImplementation(() => {})
     const { skip, tests, hooks } = collect({

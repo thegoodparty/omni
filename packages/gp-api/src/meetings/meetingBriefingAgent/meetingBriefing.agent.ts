@@ -112,7 +112,7 @@ export const meetingBriefingAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
-  model: 'claude-sonnet-5-5',
+  model: 'bedrock.anthropic.claude-sonnet-5-5',
   prompt: MEETING_BRIEFING_PROMPT,
   dataRequiredUnless: {
     field: 'briefing_status',

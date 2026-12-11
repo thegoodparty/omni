@@ -7,11 +7,11 @@ instead of a human reading a Slack channel.
 Prod only. `SWARM_ALERT_WEBHOOK_URL` and `SWARM_ALERT_WEBHOOK_SECRET` live in
 `AI_SECRETS_PROD`; `AI_SECRETS_DEV` has neither, and dev is not meant to report
 failures to the swarm. `var.environment` is validated to `prod` for that reason.
-The dev `serve-analyze-fargate` and `ddhq-matcher-fargate` roots keep email
+The dev `serve-analyze-fargate` root keeps email
 alerts and subscribe nothing.
 
 One instance per consumer (`var.consumer`), so each environment root owns the
-whole thing: `serve-analyze-fargate` and `ddhq-matcher-fargate` each instantiate
+whole thing: `serve-analyze-fargate` instantiates
 it and pass its ARN into their own module. Nothing reads another root's state.
 
 ## What it sends

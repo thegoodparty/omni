@@ -90,14 +90,14 @@
     },
     {
       "rulePriority": 7,
-      "description": "Keep 300 ddhq-matcher images. See README.md here.",
+      "description": "Keep 5 ddhq-matcher images. Torn down 2026-12. See README.md here.",
       "selection": {
         "tagStatus": "tagged",
         "tagPrefixList": [
           "ddhq-matcher-"
         ],
         "countType": "imageCountMoreThan",
-        "countNumber": 300
+        "countNumber": 5
       },
       "action": {
         "type": "expire"

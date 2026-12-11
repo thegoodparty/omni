@@ -27,7 +27,7 @@ const service = useTestService()
 const streamingModel = () =>
   new MockLanguageModelV3({
     provider: 'anthropic.messages',
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     doStream: async () => ({
       stream: new ReadableStream({
         start(controller) {

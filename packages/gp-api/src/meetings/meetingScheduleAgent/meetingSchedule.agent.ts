@@ -15,7 +15,7 @@ export const meetingScheduleAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: MeetingScheduleInputSchema,
   output: MeetingScheduleOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: MEETING_SCHEDULE_PROMPT,
   tools: { webSearch, fetchPage, renderPage },
   onArtifact: (output, run, { get }) =>

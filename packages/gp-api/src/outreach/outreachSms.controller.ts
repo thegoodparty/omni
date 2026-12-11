@@ -1,9 +1,20 @@
-import { Body, Controller, Post, UseInterceptors } from '@nestjs/common'
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Post,
+  UseInterceptors,
+} from '@nestjs/common'
 import {
   SmsDraftRequest,
   SmsDraftRequestSchema,
   SmsDraftResponse,
   SmsDraftResponseSchema,
+  SmsReviewRequest,
+  SmsReviewRequestSchema,
+  SmsReviewResult,
+  SmsReviewResultSchema,
 } from '@goodparty_org/contracts'
 import { ZodValidationPipe } from 'nestjs-zod'
 import { PinoLogger } from 'nestjs-pino'
@@ -21,6 +32,9 @@ import {
 } from './services/outreachSmsGeneration.service'
 import { OutreachComposeContextService } from './services/outreachComposeContext.service'
 import { ownerCandidateName } from '@/campaigns/util/ownerCandidateName.util'
+import { OutreachSmsReviewService } from './services/outreachSmsReview.service'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 
 @Controller('outreach')
@@ -32,6 +46,8 @@ export class OutreachSmsController {
     private readonly composeContext: OutreachComposeContextService,
     private readonly organizations: OrganizationsService,
     private readonly tcrCompliance: CampaignTcrComplianceService,
+    private readonly reviewService: OutreachSmsReviewService,
+    private readonly analytics: AnalyticsService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(OutreachSmsController.name)
@@ -86,6 +102,43 @@ export class OutreachSmsController {
       ],
       protection,
     )
+  }
+
+  @Post('sms/review')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(SmsReviewResultSchema)
+  async review(
+    @ReqUser() user: User,
+    @ReqCampaign() campaign: CampaignWith<'user'>,
+    @Body(new ZodValidationPipe(SmsReviewRequestSchema))
+    input: SmsReviewRequest,
+  ): Promise<SmsReviewResult> {
+    // Create sends the CRLF-normalized script, so that is what is reviewed.
+    const message = input.script.replace(/\r\n/g, '\n')
+    const { verdict, findings } = await this.reviewService.review({
+      message,
+      script: message,
+      campaign,
+      mode: 'compose',
+      userId: String(user.id),
+    })
+
+    void this.analytics
+      .track(user.id, EVENTS.Outreach.CampaignReviewCompleted, {
+        channel: 'sms',
+        stage: 'compose',
+        verdict,
+        reason:
+          findings.find(
+            (finding) =>
+              finding.verdict !== 'pass' &&
+              finding.rule !== 'engagement_prompt',
+          )?.rule ?? null,
+        shadow: false,
+      })
+      .catch(() => undefined)
+
+    return { verdict, findings }
   }
 
   private async improveProtection(

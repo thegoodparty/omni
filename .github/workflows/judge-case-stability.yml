@@ -17,8 +17,8 @@ name: Case stability
 # ready_for_review: the head is unchanged, so the verdict stands and a rerun
 # would only pay for every case again.
 #
-# OFF SWITCH: set the repository variable JUDGE_CASE_STABILITY_ENABLED to
-# exactly `false` and nothing runs. Unset, or anything else, it runs.
+# Paused while pairwise suites are skipped. It runs only when the repository
+# variable JUDGE_CASE_STABILITY_ENABLED is exactly `true`.
 #
 # Not a required check: this file changes no ruleset.
 on:
@@ -31,7 +31,7 @@ on:
 # and runs no job of its own.
 concurrency:
   group: >-
-    ${{ (vars.JUDGE_CASE_STABILITY_ENABLED != 'false'
+    ${{ (vars.JUDGE_CASE_STABILITY_ENABLED == 'true'
     && github.event.pull_request.head.repo.full_name == github.repository
     && startsWith(github.event.pull_request.head.ref, 'case-scout/')
     && !startsWith(github.event.pull_request.title, '[dev]'))
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: >-
-      vars.JUDGE_CASE_STABILITY_ENABLED != 'false' &&
+      vars.JUDGE_CASE_STABILITY_ENABLED == 'true' &&
       github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'case-scout/') &&

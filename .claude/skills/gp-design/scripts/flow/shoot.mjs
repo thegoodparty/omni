@@ -8,12 +8,19 @@
 //   <option>-screen-<key>-desktop.png      each screen alone at 1280 x 800
 //   <option>-screen-<key>-1023.png, -1024.png  each screen either side of lg:
 //   <option>-state-<key>-phone.png         each state alone at 375 x 812
+//   <option>-state-<key>-desktop.png       each state alone at 1280 x 800
+//   <option>-affected-<key>-phone.png, -desktop.png  each affected screen, the same way
 //   ...-full.png                           the same shot at the screen's full height, when
 //                                          something in the frame scrolls (below the fold)
+//   canvas.html, canvas/*.jpg              every screen on one page (options-workflow.md step 10)
+//   canvas-frames.json                     the canvas's frames, for design-canvas.mjs
 // It clicks every visible data-go on every screen at 375 and checks it opens the
-// screen it names. It waits for open overlays to finish animating, and prints one
-// line per page error, blank icon, sideways scroll, dead data-go, or two different
-// screens that came out identical (none: "clean").
+// screen it names, and lists every data-go, hidden ones included, that names no
+// screen. It waits for fonts and open overlays, and prints one line per page or
+// console error, blank icon, sideways scroll, dead data-go, a screen still
+// scrolling after the frame grew six times (cut off), an open overlay past the
+// full-height frame, two different screens that came out identical, or two states
+// identical at both 375 and 1280 (none: "clean").
 // It runs axe-core inside the frame on every phone and desktop shot and prints one
 // line per serious or critical accessibility rule broken, with the shots and the
 // elements (selector and markup) it broke on.
@@ -38,12 +45,13 @@ import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { launch } from './browser.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../../../..')
@@ -76,15 +84,27 @@ try {
 }
 mkdirSync(out, { recursive: true })
 const html = readFileSync(index, 'utf8')
-const keys = [
-  ...html.matchAll(/data-gp-snapshot="(option-[abc]) (screen|state) ([^"]+)"/g),
-]
-  .map((m) => ({
-    oid: m[1],
-    kind: m[2],
-    key: m[3],
-  }))
-  .filter(({ oid, key }) => !only || only.has(`${oid.slice(-1)}/${key}`))
+const allKeys = [
+  ...html.matchAll(
+    /data-gp-snapshot="(option-[abc]) (screen|state|affected) ([^"]+)"/g,
+  ),
+].map((m) => ({
+  oid: m[1],
+  kind: m[2],
+  // build.py writes the key through html.escape; data-go and data-gp-step are unescaped.
+  key: m[3]
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, '&'),
+}))
+const keys = allKeys.filter(
+  ({ oid, key }) => !only || only.has(`${oid.slice(-1)}/${key}`),
+)
+// Each option's screen keys, for a data-go that opens none.
+const screenKeys = (oid) =>
+  allKeys.filter((k) => k.oid === oid && k.kind === 'screen').map((k) => k.key)
 if (only && keys.length < only.size) {
   console.error(
     `--only names a screen or state the page doesn't have: ${[...only].join(', ')}`,
@@ -156,47 +176,24 @@ const pool = async (jobs, size = Number(process.env.GP_SHOOT_JOBS) || 6) => {
   )
 }
 
-// A cloud session can have a Chromium build other than the one this Playwright
-// version expects; any installed Chromium renders the page the same way.
-const installedChromium = () => {
-  const home = process.env.HOME ?? ''
-  const caches = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    path.join(home, '.cache', 'ms-playwright'),
-    path.join(home, 'Library', 'Caches', 'ms-playwright'),
-  ].filter((d) => d && existsSync(d))
-  const bins = [
-    'chrome-linux/chrome',
-    'chrome-linux64/chrome',
-    'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
-    'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
-    'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-    'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-  ]
-  const found = caches.flatMap((cache) =>
-    readdirSync(cache)
-      .filter((d) => /^chromium-\d+$/.test(d))
-      .flatMap((d) => bins.map((b) => path.join(cache, d, b))),
-  )
-  return [...found, '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(
-    (b) => existsSync(b),
-  )
-}
-let browser
-try {
-  browser = await chromium.launch({ channel: 'chromium' })
-} catch (e) {
-  const fallback = installedChromium()[0]
-  if (!fallback) throw e
-  console.error(`shoot.mjs: using the installed Chromium at ${fallback}`)
-  browser = await chromium.launch({ executablePath: fallback })
-}
+const browser = await launch(chromium)
+// The same console error on every load is one problem, not one per shot.
+const consoleSeen = new Set()
 const open = async (width, height, query) => {
-  const ctx = await browser.newContext({ viewport: { width, height } })
+  // At 2x, so the canvas and the attachments stay sharp on a retina screen.
+  const ctx = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: 2,
+  })
   const page = await ctx.newPage()
   page.on('pageerror', (e) =>
     found.push(`page error at ${query || 'page'} ${width}: ${e.message}`),
   )
+  page.on('console', (m) => {
+    if (m.type() !== 'error' || consoleSeen.has(m.text())) return
+    consoleSeen.add(m.text())
+    found.push(`console error at ${query || 'page'} ${width}: ${m.text()}`)
+  })
   await page.goto(url + query)
   await page
     // A screen renders in the frame's scroll area; an open overlay portals into the frame itself.
@@ -207,6 +204,7 @@ const open = async (width, height, query) => {
     .catch(() => {
       found.push(`nothing rendered at ${query || 'page'} ${width}`)
     })
+  await page.evaluate(() => document.fonts.ready)
   await page.mouse.move(0, 0)
   // Drawers and dialogs slide in: shoot once nothing is still running, up to 3 s.
   await page
@@ -281,11 +279,12 @@ const overflow = (page) =>
     return most
   })
 // Grow the frame until nothing in it scrolls, so a screen that fills the viewport
-// (h-dvh, a scrolling body) shows everything below the fold.
-const shootFull = async (page, file) => {
+// (h-dvh, a scrolling body) shows everything below the fold. One still scrolling
+// after six tries (a fixed height inside) is cut off in the shot, so it is reported.
+const shootFull = async (page, file, where) => {
   let extra = await overflow(page)
   if (extra <= 1) return null
-  for (let i = 0; i < 4 && extra > 1; i++) {
+  for (let i = 0; i < 6 && extra > 1; i++) {
     await page.evaluate((add) => {
       const frame = document.querySelector('[data-gp-frame]')
       const h = frame.getBoundingClientRect().height
@@ -295,6 +294,10 @@ const shootFull = async (page, file) => {
     await page.waitForTimeout(150)
     extra = await overflow(page)
   }
+  if (extra > 1)
+    found.push(
+      `${where}: something inside still scrolls by ${Math.round(extra)}px after the frame grew (a fixed height?), so the shot cuts it off`,
+    )
   const frame = await page.$('[data-gp-frame]')
   return frame.screenshot({ path: file })
 }
@@ -364,6 +367,9 @@ const remember = (buf, name, oid) => {
     )
   else hashes.set(h, name)
 }
+// A state or affected screen is a duplicate only when it matches at both widths:
+// two can differ at one width alone.
+const pairs = new Map()
 const shotJobs = []
 for (const { oid, kind, key } of keys) {
   // 1023 and 1024 sit either side of lg:, where a Drawer becomes a Dialog;
@@ -377,18 +383,64 @@ for (const { oid, kind, key } of keys) {
           ['desktop', '1023', 1023, 800],
           ['desktop', '1024', 1024, 800],
         ]
-      : [['phone', 'phone', 375, 812]]
+      : [
+          ['phone', 'phone', 375, 812],
+          ['desktop', 'desktop', 1280, 800],
+        ]
   for (const [view, label, width, height] of views)
     shotJobs.push(async () => {
-      const query = `?view=${view}&option=${oid.slice(-1)}&${kind === 'screen' ? 'step' : 'state'}=${encodeURIComponent(key)}`
+      const param = kind === 'screen' ? 'step' : kind
+      const query = `?view=${view}&option=${oid.slice(-1)}&${param}=${encodeURIComponent(key)}`
       const { ctx, page } = await open(width, height, query)
       const name = `${oid}-${kind}-${key}-${label}`
+      const where = `${oid} ${kind} ${key} at ${width}`
+      // Hidden ones too (a closed menu's items): the click checks only reach what shows.
+      if (label === 'phone') {
+        const known = screenKeys(oid)
+        const dead = await page.$$eval(
+          '[data-gp-frame] [data-go]',
+          (els, known) =>
+            els
+              .map((e) => e.getAttribute('data-go'))
+              .filter((g) => !known.includes(g)),
+          known,
+        )
+        for (const g of new Set(dead))
+          found.push(`${oid} ${kind} ${key}: data-go="${g}" opens no screen`)
+      }
       const shot = await page.screenshot({
         path: path.join(out, `${name}.png`),
       })
-      const full = await shootFull(page, path.join(out, `${name}-full.png`))
+      const fullFile = path.join(out, `${name}-full.png`)
+      const full = await shootFull(page, fullFile, where)
+      // A -full.png left by an earlier run would be picked up by the canvas.
+      if (!full) rmSync(fullFile, { force: true })
+      // Once the frame is full height: a frame wider than its box, or an open
+      // overlay past the grown frame, is cut off in the shot too.
+      const wide = await page.evaluate(() =>
+        Math.max(
+          0,
+          ...[...document.querySelectorAll('[data-gp-frame-scroll]')].map(
+            (f) => f.scrollWidth - f.clientWidth,
+          ),
+        ),
+      )
+      if (full && wide > 0)
+        found.push(
+          `a frame scrolls sideways by ${wide}px on ${where}, full height`,
+        )
+      for (const o of await overlaysOut(page))
+        found.push(
+          `${where}${full ? ', full height' : ''}: the ${o.name} runs ${o.past}px past the frame`,
+        )
       if (label === 'phone' || label === 'desktop') {
-        remember(full ?? shot, `${name}${full ? '-full' : ''}.png`, oid)
+        const buf = full ?? shot
+        if (kind === 'screen')
+          remember(buf, `${name}${full ? '-full' : ''}.png`, oid)
+        const id = `${oid} ${kind} ${key}`
+        const pair = pairs.get(id) ?? { oid, kind, key }
+        pair[label] = createHash('sha256').update(buf).digest('hex')
+        pairs.set(id, pair)
         await audit(page, name)
       }
       await ctx.close()
@@ -569,6 +621,7 @@ const popupJobs = keys
     }),
   )
 // The controls this design adds, at rest, on hover and on keyboard focus.
+if (!only) rmSync(path.join(out, 'controls'), { recursive: true, force: true })
 mkdirSync(path.join(out, 'controls'), { recursive: true })
 const controlJobs = keys
   .filter((k) => k.kind === 'screen')
@@ -689,20 +742,24 @@ const controlJobs = keys
     await ctx.close()
   })
 // Walk every path the flow exports, from entry, at phone and desktop width.
+if (!only) rmSync(path.join(out, 'paths'), { recursive: true, force: true })
 mkdirSync(path.join(out, 'paths'), { recursive: true })
 const pathsOf = async () => {
   const { ctx, page } = await open(375, 812, '?view=phone')
-  const all = await page.evaluate(() => window.gpPaths ?? {})
+  const all = await page.evaluate(() => [
+    window.gpPaths ?? {},
+    window.gpCanvas ?? {},
+  ])
   await ctx.close()
   return all
 }
 // The screens the walked paths actually land on, as "<option> <key>".
 const reached = new Set()
 const pathJobs = []
-let walkedPaths = {}
+let canvasMeta = {}
 if (!only) {
-  const all = await pathsOf()
-  walkedPaths = all
+  const [all, meta] = await pathsOf()
+  canvasMeta = meta
   for (const [oid, paths] of Object.entries(all))
     for (const [label, steps] of Object.entries(paths))
       for (const [view, width, height] of [
@@ -777,6 +834,11 @@ if (!only) {
                   `${oid}-${slug}-${view}-${String(i + 1).padStart(2, '0')}.png`,
                 ),
               })
+              const wide = await frameWide(page)
+              if (wide > 0)
+                found.push(
+                  `${oid} path "${label}" at ${width}: after step ${i + 1} ${what} the frame scrolls sideways by ${wide}px`,
+                )
               const cut = await overlaysOut(page)
               if (cut.length) {
                 found.push(
@@ -797,6 +859,16 @@ if (!only) {
           await ctx.close()
         })
 }
+// Path steps check the width too: a choice can widen the next screen.
+const frameWide = (page) =>
+  page.evaluate(() =>
+    Math.max(
+      0,
+      ...[...document.querySelectorAll('[data-gp-frame-scroll]')].map(
+        (f) => f.scrollWidth - f.clientWidth,
+      ),
+    ),
+  )
 await pool([
   ...pageJobs,
   ...shotJobs,
@@ -805,34 +877,53 @@ await pool([
   ...controlJobs,
   ...pathJobs,
 ])
-// overview.html, the hand-back's second link: one flat canvas, each path as a row
-// of desktop steps over the same steps on a phone, so a step and the one after it
-// sit side by side, then every state in one row. No inner scroll, links or script:
-// the page is as wide as its longest row and scrolls as a whole. Its images are JPEG copies, small enough to publish as files.
+{
+  const seen = new Map()
+  for (const p of pairs.values()) {
+    if (!p.phone || !p.desktop) continue
+    const both = `${p.oid}/${p.phone}/${p.desktop}`
+    const prev = seen.get(both)
+    if (prev && (p.kind !== 'screen' || prev.kind !== 'screen'))
+      found.push(
+        `${p.oid} ${prev.kind} ${prev.key} and ${p.kind} ${p.key} look exactly the same at 375 and 1280: one of them draws the wrong screen`,
+      )
+    if (!prev) seen.set(both, p)
+  }
+}
+// canvas.html, the hand-back's second link: every screen on one page, no clicking.
+// Summary and Questions first, then per option one section per step in the
+// order the user lives it: the step's screen, then its states and the screens
+// elsewhere it changes, each at 1280 over 375; what has no step comes last
+// (wireframe-build.md, the page tells the story). A frame holds only the
+// screen at full height; its title sits above it. Each frame has its own id, so
+// a Vercel comment pinned to it names the screen. No inner scroll, links or
+// script: the page is as wide as its longest row and scrolls as a whole.
+// canvas-frames.json lists the same frames for design-canvas.mjs.
 if (!only) {
-  mkdirSync(path.join(out, 'overview'), { recursive: true })
+  rmSync(path.join(out, 'canvas'), { recursive: true, force: true })
+  mkdirSync(path.join(out, 'canvas'), { recursive: true })
   const conv = await browser.newContext({ deviceScaleFactor: 1 })
   const cpage = await conv.newPage()
   const jpeg = async (png) => {
     const src = path.join(out, png)
     if (!existsSync(src)) return null
-    const name = `overview/${png.replace(/\//g, '-').replace(/\.png$/, '.jpg')}`
     // A PNG's width and height sit at bytes 16-23. Chromium's image viewer
     // shrinks an image to the window, so the window takes the image's size.
     const head = readFileSync(src).subarray(16, 24)
-    await cpage.setViewportSize({
-      width: head.readUInt32BE(0),
-      height: head.readUInt32BE(4),
-    })
+    const w = head.readUInt32BE(0)
+    const h = head.readUInt32BE(4)
+    // The shot is at 2x (open() above); the canvas lays it out at its CSS size.
+    await cpage.setViewportSize({ width: w, height: h })
     await cpage.goto(pathToFileURL(src).href)
     const img = await cpage.$('img')
     if (!img) return null
+    const file = `canvas/${png.replace(/-full\.png$|\.png$/, '.jpg')}`
     await img.screenshot({
-      path: path.join(out, name),
+      path: path.join(out, file),
       type: 'jpeg',
-      quality: 72,
+      quality: 85,
     })
-    return name
+    return { file, w: Math.round(w / 2), h: Math.round(h / 2) }
   }
   const full = (name) =>
     existsSync(path.join(out, `${name}-full.png`))
@@ -843,95 +934,204 @@ if (!only) {
       /[&<>"]/g,
       (c) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[c]};`,
     )
-  const stepName = (s) =>
-    typeof s === 'string'
-      ? `Opens ${s}`
-      : s.wait
-        ? `${s.wait} opens by itself`
-        : s.key
-          ? `Presses ${s.key}`
-          : `Taps "${s.click}"`
-  const figure = async (png, caption, cls) => {
-    const src = await jpeg(png)
-    return src
-      ? `<figure class="${cls}"><img src="${src}" alt="${esc(caption)}" loading="lazy"><figcaption>${esc(caption)}</figcaption></figure>`
-      : ''
+  const text = (h) =>
+    h
+      .replace(/<(script|style|template)\b[\s\S]*?<\/\1>/gi, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;|&#39;/g, "'")
+      .replace(/&amp;/g, '&')
+      .replace(/\s+/g, ' ')
+      .trim()
+  const slug = (k) =>
+    String(k)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+  // Two keys can slug alike (foo_bar, foo-bar; a screen state-empty and a
+  // state empty): the frame id names the file design-canvas.mjs writes.
+  const used = new Set()
+  const uniq = (id) => {
+    let u = id
+    for (let n = 2; used.has(u); n++) u = `${id}-${n}`
+    used.add(u)
+    return u
   }
-  const sections = []
-  // On a three-option page, paths and states of different options can share
-  // names, so each heading says which option it belongs to.
-  const several = Object.keys(walkedPaths).length > 1
-  const prefix = (oid) =>
-    several ? `Option ${oid.slice(-1).toUpperCase()} · ` : ''
-  for (const [oid, paths] of Object.entries(walkedPaths)) {
-    for (const [label, steps] of Object.entries(paths)) {
-      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-      const rows = []
-      for (const view of ['desktop', 'phone']) {
-        const figs = [
-          await figure(full(`${oid}-screen-entry-${view}`), '1. Start', view),
-        ]
-        for (const [i, s] of steps.entries())
-          figs.push(
-            await figure(
-              `paths/${oid}-${slug}-${view}-${String(i + 1).padStart(2, '0')}.png`,
-              `${i + 2}. ${stepName(s)}`,
-              view,
-            ),
-          )
-        rows.push(
-          `<h3>${view === 'desktop' ? 'Desktop' : 'Phone'}</h3><div class="row">${figs.join('')}</div>`,
-        )
-      }
-      sections.push(
-        `<section><h2>${esc(prefix(oid) + label)}</h2>${rows.join('')}</section>`,
-      )
+  const title = text(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? 'Design')
+  const one = /<main\b[^>]*\bdata-design="one"/.test(html)
+  const brief = [
+    ['User', 'brief-user'],
+    ['Problem', 'brief-problem'],
+    ['Solution', 'brief-solution'],
+    ['Data', 'brief-data'],
+    ['Measurement', 'brief-measure'],
+  ]
+    .map(([label, id]) => {
+      const m = new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</dd>`).exec(html)
+      return m ? { label, text: text(m[1]) } : null
+    })
+    .filter((b) => b?.text)
+  // Decisions needed: the list in #questions before Rulebook vs code.
+  const qBlock =
+    /<div id="questions">([\s\S]*?)(?:<details\b|<\/div>)/.exec(html)?.[1] ?? ''
+  const questions = [...qBlock.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)]
+    .map((m) => text(m[1]))
+    .filter(Boolean)
+  const options = []
+  for (const [oid, meta] of Object.entries(canvasMeta)) {
+    const x = oid.slice(-1)
+    const sec =
+      new RegExp(
+        `<section\\b[^>]*id="${oid}"[^>]*>([\\s\\S]*?)<div\\b[^>]*data-gp-head`,
+      ).exec(html)?.[1] ?? ''
+    const name =
+      text(/<h2\b[^>]*>([\s\S]*?)<\/h2>/.exec(sec)?.[1] ?? '') ||
+      `Option ${x.toUpperCase()}`
+    const sentence = text(/<p>([\s\S]*?)<\/p>/.exec(sec)?.[1] ?? '')
+    const label = (k) => meta.steps.find((s) => s.key === k)?.label ?? k
+    const pair = async (kind, key) => {
+      const base = `${oid}-${kind}-${key}`
+      const desktop = await jpeg(full(`${base}-desktop`))
+      const phone = await jpeg(full(`${base}-phone`))
+      return desktop && phone ? { desktop, phone } : null
     }
-    const states = [
-      ...html.matchAll(
-        new RegExp(
-          `data-gp-snapshot="${oid} state ([^"]+)" data-gp-label="([^"]*)"`,
-          'g',
+    // Which step a state or an affected screen belongs to: its of, else after
+    // the last step.
+    const at = (s) => {
+      const i = meta.steps.findIndex((t) => t.key === s.of)
+      return i < 0 ? meta.steps.length : i
+    }
+    const steps = []
+    for (const [i, s] of meta.steps.entries()) {
+      const p = await pair('screen', s.key)
+      if (p)
+        steps.push({
+          id: uniq(`${x}-${slug(s.key)}`),
+          title: `${i + 1}. ${s.label}`,
+          step: i,
+          ...p,
+        })
+      else found.push(`canvas: no screenshot of ${oid} step ${s.key}`)
+    }
+    // A screen off the happy path (a drawer, a menu's page) sits under the
+    // step its asides entry names, else after the steps.
+    const others = []
+    const onPath = new Set(meta.steps.map((s) => s.key))
+    for (const key of (meta.screens ?? []).filter((k) => !onPath.has(k))) {
+      const p = await pair('screen', key)
+      const aside = (meta.asides ?? []).find((a) => a.key === key)
+      if (p)
+        others.push({
+          id: uniq(`${x}-${slug(key)}`),
+          title: aside?.label ?? key,
+          step: aside ? at(aside) : meta.steps.length,
+          ...p,
+        })
+    }
+    const states = []
+    for (const s of meta.states) {
+      const p = await pair('state', s.key)
+      if (p)
+        states.push({
+          id: uniq(`${x}-state-${slug(s.key)}`),
+          title: s.of ? `${s.label} (on ${label(s.of)})` : s.label,
+          step: at(s),
+          ...p,
+        })
+    }
+    const affected = []
+    for (const s of meta.affected) {
+      const p = await pair('affected', s.key)
+      if (p)
+        affected.push({
+          id: uniq(`${x}-affected-${slug(s.key)}`),
+          title: `${s.label} (${s.where})`,
+          step: at(s),
+          ...p,
+        })
+    }
+    // The canvas tells the story in the order the user lives it: one section
+    // per step, its screen first, then the screens off the path that hang off
+    // it, its states, and the screens elsewhere it changes. What belongs to no
+    // step comes last.
+    const moments = [...meta.steps, null]
+      .map((s, i) => ({
+        title: s ? `${i + 1}. ${s.label}` : 'Not on a step',
+        frames: [...steps, ...others, ...states, ...affected].filter(
+          (f) => f.step === i,
         ),
-      ),
-    ]
-    if (states.length) {
-      const figs = []
-      for (const [, key, lbl] of states)
-        figs.push(
-          await figure(
-            full(`${oid}-state-${key}-phone`),
-            // build.py escapes the label with html.escape, quotes included.
-            lbl
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>')
-              .replace(/&quot;/g, '"')
-              .replace(/&#x27;|&#39;/g, "'")
-              .replace(/&amp;/g, '&'),
-            'phone',
-          ),
-        )
-      sections.push(
-        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row states">${figs.join('')}</div></section>`,
-      )
-    }
+      }))
+      .filter((m) => m.frames.length)
+    options.push({
+      oid,
+      name,
+      sentence,
+      steps,
+      others,
+      states,
+      affected,
+      moments,
+    })
   }
   await conv.close()
-  const title = (/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? 'Design').trim()
   writeFileSync(
-    path.join(out, 'overview.html'),
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} overview</title><style>
-:root{--bg:#fff;--fg:#111;--muted:#666;--line:#ddd}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--muted:#999;--line:#333}}
-:root[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#999;--line:#333}
-body{margin:0;padding:24px 16px;width:max-content;min-width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
-h1{font-size:20px;margin:0 0 4px}.how{margin:0 0 24px;color:var(--muted)}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
-.row{display:flex;gap:16px}
-figure{margin:0;flex:none}figure img{display:block;border:1px solid var(--line);border-radius:8px}
-figure{width:400px}figure.desktop img{width:400px}figure.phone img{width:200px;margin:0 auto}
-.states figure{width:200px}
-figcaption{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
-</style></head><body><h1>${esc(title)}: every screen</h1><p class="how">Comment on any screen. Send it to Claude to have it acted on now, or leave it and say "check the comments" in chat.</p>${sections.join('')}</body></html>\n`,
+    path.join(out, 'canvas-frames.json'),
+    JSON.stringify({ title, one, brief, questions, options }, null, 2),
+  )
+  const frame = (item, view) => {
+    const shot = item[view]
+    return `<div class="cell"><p class="t">${esc(item.title)}, ${view}</p><div class="frame ${view}" id="${view}-${item.id}"><img src="${esc(shot.file.split('/').map(encodeURIComponent).join('/'))}" width="${shot.w}" height="${shot.h}" alt="${esc(item.title)}, ${view}"></div></div>`
+  }
+  // A section's frames wrap every eight, so thirty states don't make a page
+  // 40,000px wide.
+  const rows = (items, per = items.length) => {
+    const out = []
+    for (let i = 0; i < items.length; i += per) {
+      const part = items.slice(i, i + per)
+      out.push(
+        `<div class="rows" style="grid-template-columns:repeat(${part.length},max-content)">${part.map((s) => frame(s, 'desktop')).join('')}${part.map((s) => frame(s, 'phone')).join('')}</div>`,
+      )
+    }
+    return out.join('')
+  }
+  const body = [
+    `<div class="cell"><p class="t">Summary</p><div class="frame text" id="summary"><h1>${esc(title)}</h1>${
+      brief.length
+        ? `<dl>${brief.map((b) => `<dt>${esc(b.label)}</dt><dd>${esc(b.text)}</dd>`).join('')}</dl>`
+        : ''
+    }<ul>${options.map((o) => `<li><strong>${esc(o.name)}</strong>${o.sentence ? `: ${esc(o.sentence)}` : ''}</li>`).join('')}</ul></div></div>`,
+    `<div class="cell"><p class="t">Questions</p><div class="frame text" id="questions"><h2>Decisions needed</h2>${
+      questions.length
+        ? `<ol>${questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ol>`
+        : '<p>None</p>'
+    }</div></div>`,
+  ]
+  const sections = options.map(
+    (o) =>
+      `<section id="${o.oid}"><h2 class="option">${esc(o.name)}</h2>${o.sentence ? `<p class="note">${esc(o.sentence)}</p>` : ''}${o.moments
+        .map((m) => `<h3>${esc(m.title)}</h3>${rows(m.frames, 8)}`)
+        .join('')}</section>`,
+  )
+  writeFileSync(
+    path.join(out, 'canvas.html'),
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}: canvas</title><style>
+body{margin:0;padding:48px;width:max-content;min-width:100%;box-sizing:border-box;background:#f4f4f5;color:#18181b;font:14px/1.5 system-ui,sans-serif}
+.top{display:flex;gap:48px;align-items:flex-start}
+section{margin-top:120px}
+h2.option{font-size:28px;margin:0 0 4px}.note{margin:0;color:#52525b;max-width:80ch}
+h3{font-size:18px;margin:56px 0 0}
+.rows{display:grid;gap:56px 80px;align-items:start;margin-top:8px}.rows+.rows{margin-top:80px}
+.t{margin:0 0 8px;font-size:13px;font-weight:600;color:#3f3f46}
+.frame{background:#fff;overflow:hidden;width:max-content}.frame img{display:block}
+.frame.phone{border-radius:28px;outline:1px solid #d4d4d8;outline-offset:-1px}
+.frame.text{width:640px;box-sizing:border-box;padding:24px;border-radius:12px}
+.text h1{font-size:22px;margin:0 0 16px}.text h2{font-size:18px;margin:0 0 12px}
+.text dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:0 0 16px}.text dt{color:#52525b;font-weight:600}.text dd{margin:0}
+.text ul,.text ol{margin:0;padding-left:20px}.text li+li{margin-top:8px}.text p{margin:0}
+.how{margin:0 0 32px;color:#52525b}
+</style></head><body><p class="how">Comment on any screen. Every comment is picked up in the next revision round, or say "check the comments" in chat.</p><div class="top">${body.join('')}</div>${sections.join('')}</body></html>\n`,
   )
 }
 await browser.close()

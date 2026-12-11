@@ -20,7 +20,7 @@ export const selfResearchAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: SelfResearchInputSchema,
   output: SelfResearchOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: SELF_RESEARCH_PROMPT,
   tools: { webSearch, fetchPage, checkLink, renderPage },
   onArtifact: (output, run, { get }) =>

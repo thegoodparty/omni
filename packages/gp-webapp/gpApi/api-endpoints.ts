@@ -157,6 +157,8 @@ import type {
   PeoplePrecinctsResponse,
   SmsDraftRequest,
   SmsDraftResponse,
+  SmsReviewRequest,
+  SmsReviewResult,
   AcceptInviteResponse,
   MyPendingInviteResponse,
   RecommendedListChannel,
@@ -581,6 +583,11 @@ export type APIEndpoints = {
   'POST /v1/outreach/sms/draft': {
     Request: SmsDraftRequest
     Response: SmsDraftResponse
+  }
+
+  'POST /v1/outreach/sms/review': {
+    Request: SmsReviewRequest
+    Response: SmsReviewResult
   }
 
   // Serve sibling of the SMS draft endpoint above: same shape with the
@@ -1675,6 +1682,13 @@ export type APIEndpoints = {
   // A proposal key names the outreach a chat card WOULD create. A 404 is the
   // normal "not sent yet" answer.
   'GET /v1/outreach/by-proposal-key/:proposalKey': {
+    Request: {}
+    Response: OutreachDetail
+  }
+
+  // The text a chat card saved and has not paid for yet. A 404 is the normal
+  // "nothing saved" answer.
+  'GET /v1/outreach/by-proposal-key/:proposalKey/draft': {
     Request: {}
     Response: OutreachDetail
   }

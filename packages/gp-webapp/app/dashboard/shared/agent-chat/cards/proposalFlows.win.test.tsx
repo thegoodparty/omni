@@ -152,6 +152,10 @@ let saved: Record<string, unknown>[] = []
 const mockSavedLists = () => {
   saved = []
   window.localStorage.clear()
+  api.mock('GET /v1/outreach/by-proposal-key/:proposalKey/draft', {
+    status: 404,
+    data: { message: 'Not found' },
+  })
   api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
     saved.push(body)
     return { status: 200, data: { id: 500 + saved.length, name: 'List' } }

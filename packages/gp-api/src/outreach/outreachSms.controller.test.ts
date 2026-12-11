@@ -5,6 +5,8 @@ import { CampaignWith } from '@/campaigns/campaigns.types'
 import { User } from '../generated/prisma'
 import { OutreachSmsController } from './outreachSms.controller'
 import { OutreachSmsGenerationService } from './services/outreachSmsGeneration.service'
+import { OutreachSmsReviewService } from './services/outreachSmsReview.service'
+import { AnalyticsService } from '@/analytics/analytics.service'
 import { OutreachComposeContextService } from './services/outreachComposeContext.service'
 import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
 
@@ -43,6 +45,8 @@ const buildController = () => {
     composeContext,
     organizations,
     tcrCompliance,
+    {} as unknown as OutreachSmsReviewService,
+    {} as unknown as AnalyticsService,
     createMockLogger(),
   )
   return { controller, generateDraft, findFirst }

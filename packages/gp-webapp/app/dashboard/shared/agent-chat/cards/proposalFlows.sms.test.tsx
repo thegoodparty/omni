@@ -102,6 +102,10 @@ describe('a text card, through the drawer', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(FROZEN_NOW)
+    api.mock('GET /v1/outreach/by-proposal-key/:proposalKey/draft', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
       data: [{ id: 41, name: 'Northside residents' }],

@@ -28,9 +28,16 @@ import { Campaign, OutreachStatus, OutreachType } from '../../generated/prisma'
 import { OutreachDraftService } from '../services/outreachDraft.service'
 import { OutreachService } from '../services/outreach.service'
 import { OutreachPurchaseHandlerService } from '../services/outreachPurchase.service'
+import { format, addDays, parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FeaturesService } from '@/features/services/features.service'
+import {
+  WIN_SMS_AUTO_APPROVE_FLAG,
+  WIN_SMS_AUTO_REVIEW_FLAG,
+} from '@/shared/util/winSmsHold.util'
 import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 // Mirror the production env gate. Tests don't set OTEL_SERVICE_ENVIRONMENT so
 // this resolves to botDev; only the prod deploy resolves to botPolitics.
@@ -67,6 +74,11 @@ beforeEach(async () => {
   vi.spyOn(peerlySvc, 'createPeerlyP2pJob').mockImplementation(
     peerlyCreatePeerlyP2pJob,
   )
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
 
   const tcrSvc = service.app.get(CampaignTcrComplianceService)
   vi.spyOn(tcrSvc, 'findFirstOrThrow').mockImplementation(tcrFindFirstOrThrow)
@@ -577,12 +589,14 @@ describe('Outreach submission flow — single API call contract', () => {
     // (Peerly's job title, gp-admin's Campaign column) must carry the day
     // the candidate picked, not the server's (Danielle Mead, 2026-10-05:
     // titled 10/06 for an Oct 5 7 PM PDT text).
+    const sendDay = format(addDays(new Date(), 10), 'yyyy-MM-dd')
+
     it('names the row for the candidate-local send day, not the UTC day', async () => {
       const res = await submitOutreach({
         outreachType: OutreachType.p2p,
         script: draftScript,
         phoneListId: 3180213,
-        date: '2026-10-05T19:00:00-07:00',
+        date: `${sendDay}T19:00:00-07:00`,
         scheduledLocalTime: '19:00',
         draft: true,
       })
@@ -593,8 +607,77 @@ describe('Outreach submission flow — single API call contract', () => {
           where: { campaignId: campaign.id },
         }),
       )
-      expect(row.name).toBe('jane-doe - 10/05/2026')
-      expect(row.scheduledLocalDate).toBe('2026-10-05')
+      expect(row.name).toBe(
+        `jane-doe - ${format(parseISO(sendDay), 'MM/dd/yyyy')}`,
+      )
+      expect(row.scheduledLocalDate).toBe(sendDay)
+    })
+
+    describe('lead time floor', () => {
+      const hoursOut = (hours: number) =>
+        new Date(Date.now() + hours * 3600_000).toISOString()
+      const submitAt = (hours: number) =>
+        submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: hoursOut(hours),
+          draft: true,
+        })
+      const setFlags = (
+        { review, approve }: { review: boolean; approve: boolean },
+        ownerId?: number,
+      ) =>
+        vi
+          .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+          .mockImplementation(async ({ feature, user }) => {
+            if (ownerId !== undefined && user !== ownerId) return false
+            return (
+              (review && feature === WIN_SMS_AUTO_REVIEW_FLAG) ||
+              (approve && feature === WIN_SMS_AUTO_APPROVE_FLAG)
+            )
+          })
+
+      it('both flags on: 23h out is a 400 and 25h out is created', async () => {
+        setFlags({ review: true, approve: true })
+
+        expect((await submitAt(23)).status).toBe(400)
+        expect((await submitAt(25)).status).toBe(201)
+      })
+
+      it('both flags off: 30h out is a 400 and 49h out is created', async () => {
+        setFlags({ review: false, approve: false })
+
+        expect((await submitAt(30)).status).toBe(400)
+        expect((await submitAt(49)).status).toBe(201)
+      })
+
+      it.each([
+        { review: true, approve: false },
+        { review: false, approve: true },
+      ])('only one flag on (%o): 30h out is a 400', async (flags) => {
+        setFlags(flags)
+
+        expect((await submitAt(30)).status).toBe(400)
+      })
+
+      it('reads the flags for the campaign owner, not the requester', async () => {
+        const owner = await service.prisma.user.create({
+          data: { email: 'owner@example.com', clerkId: 'clerk-owner' },
+        })
+        await service.prisma.campaign.update({
+          where: { id: campaign.id },
+          data: { userId: owner.id },
+        })
+        setFlags({ review: true, approve: true }, owner.id)
+        filesUploadFile.mockClear()
+
+        expect((await submitAt(25)).status).toBe(201)
+
+        setFlags({ review: true, approve: true }, service.user.id)
+        expect((await submitAt(25)).status).toBe(400)
+        expect(filesUploadFile).toHaveBeenCalledTimes(1)
+      })
     })
 
     it.each(['08:00', '20:30', '21:00', '6pm', '19:99'])(
@@ -740,7 +823,7 @@ describe('Outreach submission flow — single API call contract', () => {
         ).not.toBeNull()
       })
 
-      it("never links a draft that isn't this campaign's", async () => {
+      it("refuses a draft that isn't this campaign's", async () => {
         const slug = `other-${campaign.id}`
         await service.prisma.organization.create({
           data: { slug, ownerId: service.user.id },
@@ -750,9 +833,21 @@ describe('Outreach submission flow — single API call contract', () => {
         })
         const foreign = await saveDraft(other.id)
 
-        const send = await sendFrom(foreign.id)
+        const res = await submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          draft: true,
+          sourceDraftOutreachId: foreign.id,
+        })
 
-        expect(send.sourceDraftOutreachId).toBeNull()
+        expect(res.status).toBe(409)
+        expect(
+          await service.prisma.outreach.findUnique({
+            where: { id: foreign.id },
+          }),
+        ).not.toBeNull()
       })
 
       it('refuses the link on a resume', async () => {

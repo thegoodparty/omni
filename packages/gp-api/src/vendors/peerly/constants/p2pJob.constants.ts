@@ -42,6 +42,13 @@ export const P2P_PHONE_LIST_MAP = {
   zip: 6,
 } as const
 
+// Days the candidate can see and answer replies, counting the send day.
+export const P2P_REPLY_WINDOW_DAYS = 14
+
+// An all-hours, all-days schedule CAS made in our prod Peerly account. Dev
+// and preview run Peerly as a mock, so the id only has to exist in prod.
+export const P2P_REPLY_SCHEDULE_ID = 1079910
+
 export const P2P_SCHEDULE_DEFAULTS = {
   IS_GLOBAL: 1,
 } as const

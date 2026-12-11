@@ -100,7 +100,7 @@ const scriptedModel = (output: unknown = FOUND) => {
   spies.push(
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     }),
   )

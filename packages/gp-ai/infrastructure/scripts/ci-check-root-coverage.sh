@@ -25,7 +25,7 @@
 # WHAT THIS DELIBERATELY DOES NOT CHECK is that a root is applied before the
 # roots that read its state, which is the more obvious reading of the failure
 # above. That invariant cannot hold: the dependency graph contains cycles —
-# serve-analyze-fargate and ddhq-matcher-fargate are read by shared-infra while
+# serve-analyze-fargate is read by shared-infra while
 # reading shared state back — so no apply order satisfies it, and a check
 # demanding one fails on pre-existing pairs that are all working fine.
 #

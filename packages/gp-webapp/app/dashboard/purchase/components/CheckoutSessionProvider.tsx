@@ -13,8 +13,12 @@ import { PURCHASE_TYPES } from 'helpers/purchaseTypes'
 import {
   createCheckoutSession,
   CheckoutSessionResponse,
+  isCheckoutInterruption,
 } from 'app/dashboard/purchase/utils/purchaseFetch.utils'
-import { reportClientError } from '@shared/observability/reportClientError'
+import {
+  reportClientError,
+  reportClientInterruption,
+} from '@shared/observability/reportClientError'
 
 export interface CheckoutSessionContextValue {
   checkoutSession: CheckoutSessionResponse | null
@@ -98,9 +102,20 @@ export const CheckoutSessionProvider = ({
                 ? err.message
                 : 'Failed to create checkout session'
             setError(errorMessage)
-            reportClientError(new Error('CheckoutSessionProvider error'), {
-              message: errorMessage,
-            })
+            // A guard refusal is a state the buyer's own account is in (a
+            // previous checkout still settling), with copy that says to try
+            // again — not a defect in what we shipped, so it must not page as
+            // one (ENG-11837). Every other create failure stays on the
+            // exception path.
+            if (isCheckoutInterruption(err)) {
+              reportClientInterruption('Another checkout is in progress', {
+                message: errorMessage,
+              })
+            } else {
+              reportClientError(new Error('CheckoutSessionProvider error'), {
+                message: errorMessage,
+              })
+            }
             throw err
           }
         }

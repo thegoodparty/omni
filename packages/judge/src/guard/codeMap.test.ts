@@ -6,25 +6,18 @@ import { isPreviewBuildInput } from './reach'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 
-const pairwiseSuites = (): string[] =>
-  execFileSync(
-    'git',
-    [
-      'grep',
-      '-l',
-      'definePairwiseAgentEvalSuite',
-      '--',
-      'packages/gp-api/src/*.eval.ts',
-    ],
-    { cwd: REPO_ROOT, encoding: 'utf8' },
-  )
+const evalSuites = (): string[] =>
+  execFileSync('git', ['ls-files', 'packages/gp-api/src/*.eval.ts'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  })
     .split('\n')
     .filter((file) => file.length > 0)
     .map((file) => path.posix.basename(file, '.eval.ts'))
 
 describe('the guard code map', () => {
-  it('has a row for every pairwise suite', () => {
-    const suites = pairwiseSuites()
+  it('has a row for every eval suite', () => {
+    const suites = evalSuites()
     expect(suites.length).toBeGreaterThan(0)
     const covered = codeMapSuites(suites)
     for (const suite of suites) {
@@ -65,8 +58,8 @@ describe('the guard code map', () => {
     expect(covered.has('ordinance_flow')).toBe(false)
   })
 
-  it('names only suites that have a pairwise eval file', () => {
-    const suites = new Set(pairwiseSuites())
+  it('names only suites that have an eval file', () => {
+    const suites = new Set(evalSuites())
     for (const row of CODE_MAP) {
       for (const suite of row.suites) {
         expect(suites.has(suite), `${row.path} -> ${suite}`).toBe(true)
@@ -76,8 +69,14 @@ describe('the guard code map', () => {
 
   it('maps the shared directories to the suites they reach', () => {
     const row = (p: string) => CODE_MAP.find((r) => r.path === p)
-    const all = new Set(pairwiseSuites())
-    expect(new Set(row('packages/gp-api/src/llm/')?.suites)).toEqual(all)
+    const llmSuites = new Set(
+      evalSuites().filter((suite) => suite !== 'priority_focus_rating'),
+    )
+    expect(new Set(row('packages/gp-api/src/llm/')?.suites)).toEqual(llmSuites)
+    expect(row('packages/gp-api/src/caseScout/')?.suites).toEqual([
+      'caseScoutGate',
+      'caseScoutDeidentifier',
+    ])
     expect(row('packages/gp-api/src/agents/')?.suites).toContain(
       'meeting_briefing',
     )

@@ -1,7 +1,4 @@
-export type UnsweepableReason =
-  | 'missing_at_head'
-  | 'not_pairwise'
-  | 'not_on_preview'
+export type UnsweepableReason = 'missing_at_head'
 
 export interface UnsweepableSuite {
   readonly suite: string
@@ -13,39 +10,10 @@ export interface SweepableSplit {
   readonly unsweepable: readonly UnsweepableSuite[]
 }
 
-const RUN_AGENT_PATTERN = /runAgent\(\s*(['"`])([^'"`\s]+)\1/g
-
-export const agentNamesIn = (source: string): readonly string[] => [
-  ...new Set([...source.matchAll(RUN_AGENT_PATTERN)].map((m) => m[2] ?? '')),
-]
-
-const AGENTS_OBJECT_PATTERN = /export const AGENTS\b[^{]*=\s*\{([\s\S]*?)\n\}/
-const REGISTRY_KEY_PATTERN = /^ {2}([A-Za-z0-9_]+):/gm
-
-// Every registered agent runs in previews, so the registry's keys are also the
-// names a preview can start.
-export const parseRegistryAgents = (
-  registrySource: string,
-): readonly string[] | undefined => {
-  const body = AGENTS_OBJECT_PATTERN.exec(registrySource)?.[1]
-  if (body === undefined) return undefined
-  const names = [...body.matchAll(REGISTRY_KEY_PATTERN)].map((m) => m[1] ?? '')
-  return names.length > 0 ? names : undefined
-}
-
 export const unsweepableReasonFor =
-  (
-    readEvalAtHead: (suite: string) => string | undefined,
-    registryAgents: readonly string[],
-  ) =>
-  (suite: string): UnsweepableReason | undefined => {
-    const source = readEvalAtHead(suite)
-    if (source === undefined) return 'missing_at_head'
-    if (!source.includes('definePairwiseAgentEvalSuite')) return 'not_pairwise'
-    return agentNamesIn(source).some((name) => !registryAgents.includes(name))
-      ? 'not_on_preview'
-      : undefined
-  }
+  (suites: ReadonlySet<string>) =>
+  (suite: string): UnsweepableReason | undefined =>
+    suites.has(suite) ? undefined : 'missing_at_head'
 
 export const splitSweepable = (
   suites: readonly string[],
@@ -63,9 +31,6 @@ export const splitSweepable = (
 
 const REASON_TEXT: Readonly<Record<UnsweepableReason, string>> = {
   missing_at_head: 'no eval file at the PR head',
-  not_pairwise: 'not a pairwise suite',
-  not_on_preview:
-    "its agent is not in gp-api's registry, so a PR preview cannot run it",
 }
 
 export const unsweepableNote = (

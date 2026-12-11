@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { resolveAgentModel } from '@/agents/agentModels'
 import { agentRunSpanProcessor, withAgentRunSpan } from '@/agents/agentRunSpans'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
+import { modelCatalog } from '../modelCatalog'
 import { agentTraceTracer } from './agentTrace'
 import { resolveInferenceModel } from './inferenceModels'
 import {
@@ -18,11 +19,10 @@ import {
 } from './inferenceWire.test-utils'
 import { LlmService } from './llm.service'
 
-const sonnet = 'claude-sonnet-4-6'
-const opus = 'claude-opus-4-7'
-const sonnet55 = 'claude-sonnet-5-5'
+const sonnet = 'bedrock.anthropic.claude-sonnet-4-6'
+const opus = 'bedrock.anthropic.claude-opus-4-7'
 const invokeUrl = (modelId: string) =>
-  `https://bedrock-runtime.us-west-2.amazonaws.com/model/us.anthropic.${modelId}/invoke`
+  `https://bedrock-runtime.us-west-2.amazonaws.com/model/us.${modelId.slice('bedrock.'.length)}/invoke`
 
 const telemetry = { isEnabled: true, recordInputs: false, recordOutputs: false }
 const message = {
@@ -100,14 +100,15 @@ it.each(['dev', 'prod', 'preview'])(
       ok('Synthetic answer.'),
     )
     vi.stubGlobal('fetch', fetch)
-    for (const id of [sonnet, sonnet55, opus]) {
+    const ids = modelCatalog.bedrock.map((id) => `bedrock.${id}` as const)
+    for (const id of ids) {
       const resolved = resolveAgentModel(id)
       expect(resolved).toMatchObject({
         provider: 'bedrock',
         modelId: id,
         model: {
           provider: 'bedrock.anthropic.messages',
-          modelId: `us.anthropic.${id}`,
+          modelId: `us.${id.slice('bedrock.'.length)}`,
         },
       })
       await generateText({
@@ -116,9 +117,7 @@ it.each(['dev', 'prod', 'preview'])(
         maxRetries: 0,
       })
     }
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(
-      [sonnet, sonnet55, opus].map(invokeUrl),
-    )
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(ids.map(invokeUrl))
     for (const [input, init] of fetch.mock.calls) {
       const request = new Request(input, init)
       expect(request.headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /)
@@ -129,13 +128,26 @@ it.each(['dev', 'prod', 'preview'])(
   },
 )
 
-it('rejects a provider the SDK registry does not know before invoking it', () => {
+it('rejects models outside the catalog before a deployed call', () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  expect(() => resolveInferenceModel('unregistered:model')).toThrow(
-    /unregistered/,
-  )
+  for (const id of [
+    'bedrock.anthropic.claude-unknown',
+    'fireworks.unknown',
+    'claude-haiku-4-5',
+  ]) {
+    expect(() => resolveInferenceModel(id)).toThrow(
+      /Unsupported gp-api inference model/,
+    )
+  }
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('keeps the direct Anthropic model IDs for local inference', () => {
+  vi.stubEnv('NODE_ENV', 'development')
+  expect(resolveInferenceModel(sonnet)).toMatchObject({
+    modelId: 'claude-sonnet-4-6',
+  })
 })
 
 it('sends the actual 10DLC vision payload and Zod-validated schema through InvokeModel', async () => {
@@ -364,7 +376,7 @@ it.each(['stream', 'generate'] as const)(
       'agento11y.record': true,
       'gen_ai.system': 'bedrock.anthropic.messages',
       'gen_ai.provider.name': 'bedrock',
-      'gen_ai.request.model': `us.anthropic.${sonnet}`,
+      'gen_ai.request.model': 'us.anthropic.claude-sonnet-4-6',
       'gen_ai.response.model': sonnet,
       'gen_ai.usage.input_tokens': 70,
       'gen_ai.usage.output_tokens': 5,
@@ -378,8 +390,8 @@ it.each(['stream', 'generate'] as const)(
 )
 
 it('calls Fireworks only with an explicit hosted model and its own key', async () => {
-  const modelId = 'accounts/fireworks/models/synthetic-open-model'
-  const ref = `fireworks:${modelId}`
+  const modelId = 'accounts/fireworks/models/deepseek-v4p1-flash-1017'
+  const ref = 'fireworks.deepseek-v4p1-flash-1017'
   vi.stubEnv('FIREWORKS_API_KEY', undefined)
   await expect(
     generateText({

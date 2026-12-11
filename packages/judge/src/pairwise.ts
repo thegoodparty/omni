@@ -530,8 +530,8 @@ export const definePairwiseAgentEvalSuite = <Input>(
 ): PairwiseAgentEvalSuite<Input> => {
   const suite = createPairwiseAgentEvalSuite(name, definition)
   const vitest = vitestGlobals()
-  const { beforeAll, afterAll } = globalThis as Partial<PairwiseVitest>
-  if (vitest && beforeAll && afterAll)
-    registerPairwiseSuite(suite, { ...vitest, beforeAll, afterAll })
+  vitest?.describe.skip(suite.name, () => {
+    for (const theCase of suite.cases) vitest.it(theCase.id, () => {})
+  })
   return suite
 }

@@ -1,5 +1,6 @@
 import type {
   SmsApprovalStatus,
+  SmsReviewVerdict,
   SmsStandardsRule,
 } from '@goodparty_org/contracts'
 
@@ -56,3 +57,18 @@ export const TAB_STATUSES: Record<QueueTab, SmsApprovalStatus[]> = {
 // Failures come back as data: Next redacts a thrown server-action message
 // in prod, and gp-api's refusal is what the staff member needs to read.
 export type SmsActionResult = { error: string | null }
+
+export const REVIEW_VERDICT_LABELS: Record<SmsReviewVerdict, string> = {
+  pass: 'Pass',
+  unsure: 'Unsure',
+  fail: 'Fail',
+}
+
+export const REVIEW_VERDICT_COLORS: Record<
+  SmsReviewVerdict,
+  'green' | 'amber' | 'red'
+> = {
+  pass: 'green',
+  unsure: 'amber',
+  fail: 'red',
+}

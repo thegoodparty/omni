@@ -1,6 +1,8 @@
 import type { z } from 'zod'
 import type { Prisma } from '@/generated/prisma'
 import type { WorkerContext } from '@/jobs/jobs.registry'
+import { isFireworksModelId, type InferenceModelId } from '@/llm/modelCatalog'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import type { AgentTool } from './tools/tool'
 
 export type RecordedToolResults = ReadonlyMap<
@@ -29,7 +31,7 @@ export type AgentDefinition<
   // Checked when the model calls submitOutput. The agent schemas and tool
   // contracts are the run's manifest, hashed as shapeHash (manifest.ts).
   output: O
-  model: string
+  model: InferenceModelId
   // The system prompt.
   prompt: string
   // Every tool the agent has, by name. The name is the agent's, not the tool's:
@@ -102,6 +104,12 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
+  if (
+    isFireworksModelId(definition.model) &&
+    Object.keys(definition.tools).some(isPrivatePeopleTool)
+  ) {
+    throw new Error('Agents with private people tools must use a Claude model')
+  }
   const {
     completion,
     onFailure,

@@ -26,7 +26,7 @@ import {
 const streamingModel = (text: string) =>
   new MockLanguageModelV3({
     provider: 'anthropic.messages',
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     doStream: async () => ({
       stream: new ReadableStream({
         start(controller) {
@@ -74,7 +74,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
   ) => {
     const result = await service.streamChatCompletion({
       messages: [{ role: 'user', content: 'Hi' }],
-      models: ['claude-sonnet-4-6'],
+      models: ['bedrock.anthropic.claude-sonnet-4-6'],
       retries: 0,
       ...(agentTrace && { agentTrace }),
     })
@@ -86,7 +86,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
 
   beforeEach(() => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
-    vi.stubEnv('AI_MODELS', 'claude-sonnet-4-6')
+    vi.stubEnv('AI_MODELS', 'bedrock.anthropic.claude-sonnet-4-6')
     exporter = new InMemorySpanExporter()
     provider = new BasicTracerProvider({
       spanProcessors: [new SimpleSpanProcessor(exporter)],
@@ -118,7 +118,7 @@ describe('LlmService.streamChatCompletion telemetry', () => {
       'gen_ai.agent.name': 'chief_of_staff',
       'gen_ai.operation.name': 'chat',
       'gen_ai.provider.name': 'anthropic',
-      'gen_ai.request.model': 'claude-sonnet-4-6',
+      'gen_ai.request.model': 'bedrock.anthropic.claude-sonnet-4-6',
       'gen_ai.usage.input_tokens': 11,
       'gen_ai.usage.output_tokens': 7,
       'ai.usage.inputTokenDetails.cacheReadTokens': 5,

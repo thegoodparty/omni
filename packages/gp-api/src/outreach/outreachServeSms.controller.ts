@@ -231,25 +231,32 @@ export class OutreachServeSmsController {
     ) {
       await this.assertFeatureEnabled(user, SERVE_CITIZEN_PANELS_FLAG)
     }
-    // A saved draft is the office's own text. A card's text, a report back
-    // and a priority's two rounds are written from their card, never saved.
+    // A card's saved text carries the card's link on the draft itself, so a
+    // send built from a draft never names a key, and a report back is
+    // written from its card, never saved.
     if (
       input.sourceDraftOutreachId !== undefined &&
       (input.proposalKey !== undefined ||
-        input.reportBackForOutreachId !== undefined ||
-        input.roundTwoSize !== undefined)
+        input.priorityId !== undefined ||
+        input.reportBackForOutreachId !== undefined)
     ) {
       throw new BadRequestException(
-        'sourceDraftOutreachId is not accepted on a card, report back or two-round text',
+        'sourceDraftOutreachId is not accepted on a card or report back text',
       )
     }
     // The org comes from the ElectedOffice row the guard resolved, never from
     // the body — the same posture every route on this controller takes.
     const { proposalKey, priorityId, stepId, side, ...draft } = input
-    const link = await this.createService.resolveProposalLink(
-      { proposalKey, priorityId, stepId, side },
-      electedOffice.id,
-    )
+    const link =
+      input.sourceDraftOutreachId === undefined
+        ? await this.createService.resolveProposalLink(
+            { proposalKey, priorityId, stepId, side },
+            electedOffice.id,
+          )
+        : await this.createService.resolveSourceDraftLink(
+            electedOffice,
+            input.sourceDraftOutreachId,
+          )
     if (draft.reportBackForOutreachId !== undefined) {
       await this.createService.assertReportBackTarget(
         electedOffice,

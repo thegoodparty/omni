@@ -36,7 +36,7 @@ export const readyWeekLabel = (firstSend: Date): string => {
   return format(addDays(done, -((done.getDay() + 6) % 7)), "MMMM'\u00a0'd")
 }
 
-// Whether a day typed into the date field is one the invites can start on.
+// Whether a day is one the invites can start on.
 export const canSendOn = (
   day: Date,
   today: Date,

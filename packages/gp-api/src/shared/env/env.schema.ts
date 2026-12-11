@@ -283,12 +283,8 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   AI_MODELS: { tier: 'optional' },
   AI_FALLBACK_MODEL: { tier: 'optional' },
   FIREWORKS_API_KEY: { tier: 'optional' },
-  // Not read directly by our code; the `ai` SDK's provider registry checks
-  // this name automatically when resolving a together.ai-hosted model id
-  // out of AI_MODELS. Stubbed out in llm.service tests to keep them
-  // deterministic regardless of the host's ambient env.
+  // Still injected by existing stacks; the inference resolver does not use it.
   TOGETHER_AI_KEY: { tier: 'optional' },
-  BRAINTRUST_API_KEY: { tier: 'optional' },
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },

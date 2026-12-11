@@ -1,4 +1,5 @@
 import type { LanguageModel } from 'ai'
+import type { InferenceModelId } from '@/llm/modelCatalog'
 import { resolveInferenceModel } from '@/llm/services/inferenceModels'
 
 export type AgentModel = {
@@ -7,7 +8,7 @@ export type AgentModel = {
   provider: string
 }
 
-export const resolveAgentModel = (modelId: string): AgentModel => {
+export const resolveAgentModel = (modelId: InferenceModelId): AgentModel => {
   const model = resolveInferenceModel(modelId)
   return {
     model,

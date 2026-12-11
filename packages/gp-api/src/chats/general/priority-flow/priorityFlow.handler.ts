@@ -67,6 +67,7 @@ import { buildPresentPastOutreachTool } from '../chat-tools/presentPastOutreach.
 import { buildSizeOutreachSampleTool } from '../chat-tools/sizeOutreachSample.tool'
 import { buildSizeRoundOneTool } from '../chat-tools/sizeRoundOne.tool'
 import { buildReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import {
   buildReadReportBackTool,
@@ -87,8 +88,8 @@ import { voterFilterBaseSchema } from '@/shared/schemas/voterFilterBase.schema'
 // outreach all flow into the model context, so it runs only supported Claude models. The
 // registry fails closed if an unsupported model is configured.
 export const PRIORITY_FLOW_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // Every draft goes out under the official's name, and the drawer refuses one
@@ -587,6 +588,12 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
         outreach: this.outreach,
         priorityId: ctx.priorityId,
         organizationSlug: ctx.organizationSlug,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      }),
+      read_card_drafts: buildReadCardDraftsTool({
+        outreach: this.outreach,
+        organizationSlug: ctx.organizationSlug,
+        priorityId: ctx.priorityId,
         timeZone: resolveSendWindowTimeZone(ctx.state),
       }),
     }

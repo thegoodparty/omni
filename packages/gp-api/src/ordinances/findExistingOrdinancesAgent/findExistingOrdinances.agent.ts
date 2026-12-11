@@ -24,7 +24,7 @@ export const findExistingOrdinancesAgent = defineAgent({
   allowDeadLetterRedrive: true,
   input: FindExistingOrdinancesInputSchema,
   output: FindExistingOrdinancesOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: FIND_EXISTING_ORDINANCES_PROMPT,
   tools: {
     webSearch,

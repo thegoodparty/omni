@@ -42,7 +42,7 @@ const testAgent = defineAgent({
   allowDeadLetterRedrive: false,
   input: InputSchema,
   output: OutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'bedrock.anthropic.claude-sonnet-4-6',
   prompt: 'Look the topic up twice, then summarize it.',
   tools: {
     lookUp: {
@@ -136,7 +136,7 @@ const scriptedModel = (
   })
   vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
     model,
-    modelId: 'claude-sonnet-4-6',
+    modelId: 'bedrock.anthropic.claude-sonnet-4-6',
     provider: 'anthropic',
   })
   return calls
@@ -285,7 +285,7 @@ describe('AgentsService', () => {
       {
         index: 1,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -303,7 +303,7 @@ describe('AgentsService', () => {
       {
         index: 3,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -321,7 +321,7 @@ describe('AgentsService', () => {
       {
         index: 5,
         role: AgentMessageRole.assistant,
-        model: 'claude-sonnet-4-6',
+        model: 'bedrock.anthropic.claude-sonnet-4-6',
         inputTokens: 1000,
         outputTokens: 100,
         cacheReadTokens: 100,
@@ -428,7 +428,7 @@ describe('AgentsService', () => {
     }
   })
 
-  it('reports a people tool message write failure without its payload', async () => {
+  it('logs a people tool message write failure without its payload', async () => {
     const payload = 'SYNTHETIC_ROW_IN_DB_ERROR'
     const name = 'query_people_data'
     AGENTS.privatePeopleWriteTest = {
@@ -441,6 +441,7 @@ describe('AgentsService', () => {
         },
       },
     }
+    const logged = vi.spyOn(service.app.get(AgentsService).logger, 'error')
     const write = vi
       .spyOn(service.prisma.agentMessage, 'createMany')
       .mockRejectedValue(
@@ -466,7 +467,23 @@ describe('AgentsService', () => {
           where: { id: runId },
         }),
       ).toMatchObject({ status: AgentRunStatus.failed, error })
+      // What the refused step was, never what it held: without these fields the
+      // dead letter names no cause at all (ENG-11839).
+      expect(logged).toHaveBeenCalledWith(
+        {
+          runId,
+          agent: 'privatePeopleWriteTest',
+          stepIndex: 1,
+          rows: 2,
+          bytes: expect.any(Number),
+          errName: 'PrismaClientKnownRequestError',
+          errCode: 'P2000',
+        },
+        'agent message write failed',
+      )
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(payload)
     } finally {
+      logged.mockRestore()
       write.mockRestore()
       delete AGENTS.privatePeopleWriteTest
     }
@@ -568,7 +585,7 @@ describe('AgentsService', () => {
     })
     vi.spyOn(agentModels, 'resolveAgentModel').mockReturnValue({
       model,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -613,7 +630,7 @@ describe('AgentsService', () => {
               index: 1,
               role: AgentMessageRole.assistant,
               parts: [{ type: 'text', text: 'an old step' }],
-              model: 'claude-sonnet-4-6',
+              model: 'bedrock.anthropic.claude-sonnet-4-6',
               inputTokens: 1000,
               outputTokens: 100,
               cacheReadTokens: 0,
@@ -697,7 +714,7 @@ describe('AgentsService', () => {
                   input: { output: { summary: 'all about it' } },
                 },
               ],
-              model: 'claude-sonnet-4-6',
+              model: 'bedrock.anthropic.claude-sonnet-4-6',
               inputTokens: 1000,
               outputTokens: 100,
               cacheReadTokens: 0,
@@ -725,7 +742,7 @@ describe('AgentsService', () => {
           throw new Error('no model call expected')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -850,7 +867,7 @@ describe('AgentsService', () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -885,7 +902,7 @@ describe('AgentsService', () => {
           throw new Error(message)
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -912,7 +929,7 @@ describe('AgentsService', () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 
@@ -934,7 +951,7 @@ describe('AgentsService', () => {
       allowDeadLetterRedrive: false,
       input: InputSchema,
       output: OutputSchema,
-      model: 'claude-sonnet-4-6',
+      model: 'bedrock.anthropic.claude-sonnet-4-6',
       prompt: 'Never mind.',
       tools: {},
       onArtifact: async () => undefined,
@@ -949,7 +966,7 @@ describe('AgentsService', () => {
           throw new Error('provider down')
         },
       }),
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'bedrock.anthropic.claude-sonnet-4-6',
       provider: 'anthropic',
     })
 

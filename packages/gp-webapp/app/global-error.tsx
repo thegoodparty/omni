@@ -2,12 +2,10 @@
 
 import NextError from 'next/error'
 import { useEffect } from 'react'
-import { reportClientError } from '@shared/observability/reportClientError'
+import { recoverOrReportRouteError } from '@shared/observability/recoverOrReportRouteError'
 
 const GlobalError = ({ error }: { error: Error & { digest?: string } }) => {
-  useEffect(() => {
-    reportClientError(error)
-  }, [error])
+  useEffect(() => recoverOrReportRouteError(error), [error])
 
   return (
     <html>

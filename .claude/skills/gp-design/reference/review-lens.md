@@ -29,8 +29,8 @@ the page and put the question in the comment you post back. Never invent a numbe
   come back later to work that finished without them? How do they fix or undo
   it? These go in the Other states appendix, not the main frame.
 - Is everything on the page something the task asks for? A section, step or
-  screen beyond the ask is a question under "Decisions needed", not part of
-  the design.
+  screen beyond the ask is a line under "Not drawn" in `#brief-not-solved`,
+  not part of the design and not a question.
 - Does it change a component other screens use? Which screens, and is that
   asked under "Decisions needed"?
 - Does it work for every product the ticket names? Win and Serve share one frame
@@ -43,8 +43,6 @@ the page and put the question in the comment you post back. Never invent a numbe
 - What metric are we trying to move?
 - What is the primary call to action, and which secondary actions also count as
   success?
-- Is there a current version, and what are its baseline numbers (bounce, scroll
-  depth, completion)? If scroll depth is low, content far down the page barely counts.
 
 ## 4. When will we know?
 
@@ -87,6 +85,9 @@ Check every option against `docs/product-design.md` and
   actions as on the phone (`docs/product-design.md` §10)?
 - Does every Other states screen follow `docs/product-design.md` §6 and §11
   (no bare "...ing..." loading line; AI waits per §11)?
+- Does one fixture case (one issue, survey or message) run through every
+  screen, result, text, email and record, and do dates and states agree
+  across screens ("People and data" in `options-workflow.md`)?
 - Can every screen in Other states really happen for the fixture person,
   with the dates and values the page shows? A failure or loading state needs
   a request the step really makes for this person: read the handler first (a

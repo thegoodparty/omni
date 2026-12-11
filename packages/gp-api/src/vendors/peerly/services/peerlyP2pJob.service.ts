@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common'
 import { isAxiosError } from 'axios'
-import { formatISO } from 'date-fns'
+import { addDays, format, formatISO, parseISO } from 'date-fns'
 import { Headers } from 'http-constants-ts'
 import { Readable } from 'stream'
 import { PinoLogger } from 'nestjs-pino'
@@ -13,6 +13,8 @@ import {
   P2P_ERROR_MESSAGES,
   P2P_JOB_DEFAULTS,
   P2P_JOB_READ_TIMEOUT_MS,
+  P2P_REPLY_SCHEDULE_ID,
+  P2P_REPLY_WINDOW_DAYS,
 } from '../constants/p2pJob.constants'
 import { PeerlyBaseConfig } from '../config/peerlyBaseConfig'
 import { peerlyTestSendRejectionMessage } from '../utils/peerlyTestSendRejection.util'
@@ -31,6 +33,7 @@ import {
   SEND_WINDOW_END,
   resolveSendWindowStart,
 } from '../utils/sendWindowStart.util'
+import { DateFormats } from '@/shared/util/date.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 
 // The schedule name is the only place Peerly echoes a job's window back to
@@ -53,6 +56,17 @@ const buildScheduleName = (
   const marker = scheduleWindowMarker(date, startTime, timeZone)
   return `GP P2P - Campaign ${campaignId}${marker}${formatISO(new Date())}`
 }
+
+// Peerly's end_date is the reply window, not the send window: the candidate
+// can read and answer replies until it passes. Peerly keeps it independent of
+// the canvasser schedule, so a long window does not change the send day.
+// Parsed and formatted in the same local zone, so the result is a calendar
+// day whatever the server's zone or DST.
+const replyWindowEndDate = (sendDate: string): string =>
+  format(
+    addDays(parseISO(sendDate), P2P_REPLY_WINDOW_DAYS - 1),
+    DateFormats.isoDate,
+  )
 
 export interface JobSendWindow {
   campaignId: number
@@ -82,6 +96,8 @@ interface CreateP2pJobParams {
   scheduledDate?: string
   // The candidate's chosen "HH:mm" window open (Outreach.scheduledLocalTime).
   scheduledStartTime?: string
+  // Peerly agents assigned to answer the job's replies (the candidate).
+  agentIds?: string[]
 }
 
 interface UpdateP2pJobParams {
@@ -122,6 +138,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
     didNpaSubset = [],
     scheduledDate,
     scheduledStartTime,
+    agentIds = [],
   }: CreateP2pJobParams): Promise<string> {
     // Peerly returns a 400 for oversized MMS template text; reject before
     // creating media and a schedule that would be orphaned by that failure.
@@ -176,6 +193,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         identityId,
         scheduledDate: dateOnly,
         scheduleId,
+        agentIds,
       })
       this.logger.info(`Job created with ID: ${jobId}`)
 
@@ -264,11 +282,12 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
           },
         ],
         can_use_mms: true,
-        ...(scheduleId && {
-          schedule_id: scheduleId,
-          start_date: rescheduleDate,
-          end_date: rescheduleDate,
-        }),
+        ...(scheduleId &&
+          rescheduleDate && {
+            schedule_id: scheduleId,
+            start_date: rescheduleDate,
+            end_date: replyWindowEndDate(rescheduleDate),
+          }),
       }
 
       this.logger.debug({ body }, `Updating Peerly job ${jobId} with body:`)
@@ -359,8 +378,12 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         ...(realigned && {
           schedule_id: realigned,
           start_date: window?.date,
-          end_date: window?.date,
         }),
+        // Written on every activation, not only a realign, so a job created
+        // before the 14-day window still gets it when it goes live.
+        end_date: replyWindowEndDate(
+          realigned && window ? window.date : job.start_date,
+        ),
         can_use_mms: job.can_use_mms,
         templates: job.templates.map((template) => ({
           is_default: template.is_default,
@@ -454,7 +477,46 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
         })),
         schedule_id: scheduleId,
         start_date: date,
-        end_date: date,
+        end_date: replyWindowEndDate(date),
+      })
+    } catch (error) {
+      await this.peerlyErrorHandling.handleApiError({
+        error,
+        logger: this.logger,
+        context: {
+          customMessage: P2P_ERROR_MESSAGES.JOB_UPDATE_FAILED,
+        },
+      })
+    }
+  }
+
+  // After the send, moves the job off its send-window schedule (which closes
+  // at the 9pm cutoff every day) onto an all-hours one, so the candidate can
+  // answer replies at any hour for the rest of the reply window. Only after
+  // the send: canvassers and CAS read the send-window schedule as the hours
+  // to send in. Echoes status and templates like updateJobSchedule, since
+  // the PUT replaces them.
+  async openReplySchedule(job: PeerlyJob): Promise<void> {
+    try {
+      await this.peerlyHttpService.put(`/1to1/jobs/${job.id}`, {
+        account_id: this.accountNumber,
+        status: job.status,
+        can_use_mms: job.can_use_mms,
+        templates: job.templates.map((template) => ({
+          is_default: template.is_default,
+          title: template.title,
+          text: template.text,
+          ...(template.media && {
+            media: {
+              media_type: template.media.media_type,
+              media_id: template.media.media_id,
+              title: template.media.title,
+            },
+          }),
+        })),
+        schedule_id: P2P_REPLY_SCHEDULE_ID,
+        start_date: job.start_date,
+        end_date: replyWindowEndDate(job.start_date),
       })
     } catch (error) {
       await this.peerlyErrorHandling.handleApiError({
@@ -733,6 +795,7 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
     identityId,
     scheduledDate,
     scheduleId,
+    agentIds = [],
   }: CreateJobParams): Promise<string> {
     const hasMms = templates.some((t) => !!t.media)
 
@@ -745,9 +808,10 @@ export class PeerlyP2pJobService extends PeerlyBaseConfig {
       can_use_mms: hasMms,
       schedule_id: scheduleId,
       ...(identityId && { identity_id: identityId }),
+      ...(agentIds.length > 0 && { agent_ids: agentIds }),
       ...(scheduledDate && {
         start_date: scheduledDate,
-        end_date: scheduledDate,
+        end_date: replyWindowEndDate(scheduledDate),
       }),
     }
 

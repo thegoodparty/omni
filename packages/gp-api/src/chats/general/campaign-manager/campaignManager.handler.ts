@@ -74,6 +74,7 @@ import {
   type PublicProfileGate,
 } from '@/personProfiles/services/public-profile-address.service'
 import { buildCampaignManagerReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildCampaignManagerReadCardDraftsTool } from '../chat-tools/readCardDrafts.tool'
 import { buildCampaignManagerReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
 import { FeaturesService } from '@/features/services/features.service'
 import {
@@ -87,8 +88,8 @@ import { buildAskClarifyQuestionTool } from '../chat-tools/askClarifyQuestion.to
 // Sensitive scope: the agent is grounded in the candidate's own campaign data,
 // so it runs only supported Claude models. The registry fails closed on any unsupported model.
 export const CAMPAIGN_MANAGER_MODELS = [
-  'claude-sonnet-4-6',
-  'claude-opus-4-7',
+  'bedrock.anthropic.claude-sonnet-4-6',
+  'bedrock.anthropic.claude-opus-4-7',
 ] as const
 
 // The scripted opener, seeded as each new conversation's first assistant
@@ -678,6 +679,11 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
 
     if (this.pastOutreach && ctx.campaignId !== null) {
       tools.read_past_outreach = buildCampaignManagerReadPastOutreachTool({
+        outreach: this.pastOutreach,
+        campaignId: ctx.campaignId,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
+      })
+      tools.read_card_drafts = buildCampaignManagerReadCardDraftsTool({
         outreach: this.pastOutreach,
         campaignId: ctx.campaignId,
         timeZone: resolveSendWindowTimeZone(ctx.state),

@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { TIME_OPTIONS, timeZoneCaption } from './SmsScheduleStep'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  SmsScheduleStep,
+  TIME_OPTIONS,
+  timeZoneCaption,
+} from './SmsScheduleStep'
 
 describe('timeZoneCaption', () => {
   it('names the zone generically, without a daylight/standard split', () => {
@@ -26,5 +31,41 @@ describe('TIME_OPTIONS', () => {
 
   it('never offers a slot at or past the 9 PM window close', () => {
     expect(TIME_OPTIONS.some((o) => o.time === '21:00')).toBe(false)
+  })
+})
+
+describe('SmsScheduleStep lead-time copy', () => {
+  const renderStep = (leadTimeHours: number, violatesLeadTime: boolean) =>
+    render(
+      <SmsScheduleStep
+        name="Spring push"
+        onNameChange={vi.fn()}
+        date={undefined}
+        onDateChange={vi.fn()}
+        timeSlot="10"
+        onTimeSlotChange={vi.fn()}
+        customTime="10:00"
+        onCustomTimeChange={vi.fn()}
+        timeZone="America/Chicago"
+        earliestSend={Date.now() + leadTimeHours * 3600_000}
+        calendarFloor={Date.now() + leadTimeHours * 3600_000}
+        violatesLeadTime={violatesLeadTime}
+        leadTimeHours={leadTimeHours}
+        outsideWindow={false}
+      />,
+    )
+
+  it('names 24 hours when automated review is on', () => {
+    renderStep(24, true)
+
+    expect(screen.getByText(/at least 24 hours' notice/)).toBeInTheDocument()
+    expect(screen.getByText(/need at least 24 hours/)).toBeInTheDocument()
+    expect(screen.queryByText(/48/)).toBeNull()
+  })
+
+  it('names 48 hours when it is off', () => {
+    renderStep(48, false)
+
+    expect(screen.getByText(/at least 48 hours' notice/)).toBeInTheDocument()
   })
 })

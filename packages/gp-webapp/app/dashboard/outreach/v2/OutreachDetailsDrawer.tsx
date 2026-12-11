@@ -8,8 +8,10 @@ import type {
   PhoneBankCallOutcome,
   PhoneBankingOutreachDetail,
 } from '@goodparty_org/contracts'
-import { PRICE_PER_TEXT } from '@goodparty_org/contracts'
+import { PRICE_PER_TEXT, SMS_REVIEW_RULE_COPY } from '@goodparty_org/contracts'
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -18,6 +20,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertTitle,
   Button,
   Card,
   DropdownMenu,
@@ -37,6 +40,7 @@ import {
   ArchiveIcon,
   CalendarIcon,
   CheckCircleIcon,
+  CircleAlertIcon,
   ClockIcon,
   CreditCardIcon,
   DollarSignIcon,
@@ -476,6 +480,13 @@ export const OutreachDetailsDrawer = ({
     detailQuery.data !== undefined &&
     !isLockedForEdit
   const showTestSend = isCancelableSms && !isServe && editFlagOn
+  // The API sends a review only for an unapproved Win text its review held.
+  const heldReview =
+    isCancelableSms && !isServe ? detailQuery.data?.review : null
+  const heldFindings = (heldReview?.findings ?? []).filter(
+    (finding) =>
+      finding.verdict !== 'pass' && finding.rule !== 'engagement_prompt',
+  )
   // Delete is reserved for canceled campaigns — cancel already unwound the
   // vendor job and the charge, so the row is pure history. The backend
   // rejects every other status.
@@ -1035,6 +1046,21 @@ export const OutreachDetailsDrawer = ({
               surface="drawer"
             />
           </div>
+        )}
+        {heldFindings.length > 0 && (
+          <Alert variant="destructive" icon={<CircleAlertIcon />}>
+            <AlertTitle>Fix this before it can go out</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {heldFindings.map((finding) => (
+                  <li key={finding.rule}>
+                    {SMS_REVIEW_RULE_COPY[finding.rule].candidate}
+                    {finding.note ? ` ${finding.note}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
         )}
         <div className="flex gap-3">
           {/* A candidate can edit the text until staff approve it (flag

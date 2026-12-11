@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { isBedrockModelId } from '@/llm/modelCatalog'
 import { ChatScope } from '../../generated/prisma'
 import {
   afterAll,
@@ -105,9 +106,7 @@ describe('BriefingAnnotationHandler', () => {
     expect(handler.scope).toBe(ChatScope.briefing_annotation)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...BRIEFING_CHAT_MODELS])
-    expect(handler.models.every((m) => m.startsWith('claude'))).toBe(true)
-    // Braintrust filters key on this; the registry default would rename it.
-    expect(handler.traceName).toBe('briefing-chat-stream')
+    expect(handler.models.every(isBedrockModelId)).toBe(true)
     // A briefing chat is named by its annotation, and never was titled from
     // the first user message.
     expect(handler.setsTitle).toBe(false)

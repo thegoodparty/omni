@@ -78,6 +78,9 @@ import { OutreachP2pSmsCaptureService } from '@/outreach/services/outreachP2pSms
 import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pSmsReconcile.service'
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
 import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
+import { OutreachSmsAdminService } from '@/outreach/services/outreachSmsAdmin.service'
+import { OutreachSmsReviewExpireService } from '@/outreach/services/outreachSmsReviewExpire.service'
+import { OutreachSmsReviewJobService } from '@/outreach/services/outreachSmsReviewJob.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
 import { RunIdSchema } from '@/caseScout/schemas/caseScoutBucket.schema'
@@ -774,6 +777,31 @@ export const JOBS = {
     timeoutMinutes: 30,
     concurrency: 4,
   }),
+  // The automated review of a paid Win text, after finalize and after every
+  // edit of an unapproved one. messageHash is not an id: it lets the worker
+  // see that the text changed since this job was sent. No PII.
+  outreachSmsReview: defineJob({
+    schema: z.object({
+      outreachId: z.number().int().positive(),
+      messageHash: z.string().min(1),
+      trigger: z.enum(['finalize', 'candidate_edit', 'staff_edit']),
+    }),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewJobService).run(job, (id, input, reviewedText) =>
+        get(OutreachSmsAdminService).approve(id, input, reviewedText),
+      ),
+    // Staff and the candidate wait on the verdict once approval depends on it.
+    alertAfterWaitingMinutes: 15,
+    concurrency: 4,
+  }),
+  // One flagged Win text past its send window, fanned out by the
+  // outreachSmsReviewExpire schedule. The worker reads the row again.
+  outreachSmsReviewExpireRow: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachSmsReviewExpireService).expireRow(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   // A Win P2P phone list built and uploaded to Peerly; the candidate waits
   // on the review step. Sent keyed on (build, attempt), grouped per build.
   p2pPhoneListBuild: defineJob({
@@ -1147,6 +1175,14 @@ export const SCHEDULES = {
   outreachDraftExpiry: defineSchedule({
     cron: '37 9 * * *',
     worker: (job, { get }) => get(OutreachDraftExpiryService).fanOut(job),
+    alertAfterWaitingMinutes: 30,
+  }),
+  // :49 past every hour. Cancels each unapproved Win text a live review
+  // flagged once its send window has closed, and emails the candidate. One
+  // outreachSmsReviewExpireRow job per candidate text.
+  outreachSmsReviewExpire: defineSchedule({
+    cron: '49 * * * *',
+    worker: (job, { get }) => get(OutreachSmsReviewExpireService).fanOut(job),
     alertAfterWaitingMinutes: 30,
   }),
   // :33 past every hour. Logs each poll past its review SLA for the
