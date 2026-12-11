@@ -24,12 +24,11 @@ export const dynamic = 'force-dynamic'
 //
 // The switcher is the way back. A person can be a resident of one office and a
 // candidate, an official or a volunteer somewhere else, so the shell renders
-// `ResidentOrgSwitcher`, which reads the org list from the root provider
-// (`PageWrapper` mounts it for every authed page) and renders nothing when
-// there is only one org to pick from — a resident-only account gets no control
-// at all. Deliberately not seeded with this page's own slug: visiting a panel
-// must not make it the ambient org, so the selection stays whatever the cookie
-// resolves to, which for a multi-org account is the user's own org.
+// `ResidentOrgSwitcher`, which renders nothing when there is only one org to
+// pick from — a resident-only account gets no control at all. It is given this
+// page's own org list and the panel's slug, so the trigger names the panel
+// being viewed; the selection the rest of the app acts on is untouched here,
+// because visiting a panel must never make it the ambient org.
 export default async function ResidentPage({
   params,
 }: PageProps<'/resident/[officeSlug]'>): Promise<React.JSX.Element> {
