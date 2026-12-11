@@ -63,8 +63,15 @@ export class CommunityIssuePrioritizeService extends createPrismaBase(
         e instanceof Prisma.PrismaClientKnownRequestError &&
         e.code === 'P2002'
       ) {
-        return this.client.priority.findFirstOrThrow({
+        const existing = await this.client.priority.findFirstOrThrow({
           where: { sourceCommunityIssueId: issueId, electedOfficeId },
+        })
+        // An archived priority frees its issue for the seed lane again, so
+        // picking it there brings the same priority back.
+        if (existing.archivedAt === null) return existing
+        return this.client.priority.update({
+          where: { id: existing.id },
+          data: { archivedAt: null },
         })
       }
       throw e
