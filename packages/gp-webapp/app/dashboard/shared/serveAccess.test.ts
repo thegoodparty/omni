@@ -1,12 +1,20 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Organization } from 'gpApi/api-endpoints'
+import serveAccess from './serveAccess'
 
-const { mockServerFetch, mockGetCurrentUserOrganizations, mockRedirect } =
-  vi.hoisted(() => ({
-    mockServerFetch: vi.fn(),
-    mockGetCurrentUserOrganizations: vi.fn(),
-    mockRedirect: vi.fn(),
-  }))
+const {
+  mockServerFetch,
+  mockGetCurrentUserOrganizations,
+  mockCookiesGet,
+  mockHeadersGet,
+  mockRedirect,
+} = vi.hoisted(() => ({
+  mockServerFetch: vi.fn(),
+  mockGetCurrentUserOrganizations: vi.fn(),
+  mockCookiesGet: vi.fn(),
+  mockHeadersGet: vi.fn(),
+  mockRedirect: vi.fn(),
+}))
 
 vi.mock('gpApi/serverFetch', () => ({
   serverFetch: (...args: unknown[]) => mockServerFetch(...args),
@@ -16,66 +24,192 @@ vi.mock('helpers/getCurrentUserOrganizations', () => ({
   getCurrentUserOrganizations: () => mockGetCurrentUserOrganizations(),
 }))
 
-// Real `isServeRoutePath` — the redirect's `next` is built from it.
-vi.mock('next/navigation', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next/navigation')>()
-  return { ...actual, redirect: (url: string) => mockRedirect(url) }
-})
-
 vi.mock('next/headers', () => ({
-  cookies: () => Promise.resolve({ get: () => undefined }),
+  cookies: () =>
+    Promise.resolve({
+      get: (name: string) => mockCookiesGet(name),
+    }),
   headers: () =>
     Promise.resolve({
-      get: (name: string) =>
-        name === 'x-pathname' ? '/dashboard/briefings' : '',
+      get: (name: string) => mockHeadersGet(name),
     }),
 }))
 
-import serveAccess from './serveAccess'
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => mockRedirect(url),
+}))
 
-const org = (slug: string, role: Organization['role']): Organization => ({
-  slug,
-  name: slug,
+const campaignOrg: Organization = {
+  slug: 'campaign-1',
+  name: '2026 Campaign',
   positionName: null,
   position: null,
   district: null,
-  electedOfficeId: role === 'resident' ? 'eo-1' : null,
-  campaignId: role === 'resident' ? null : 1,
+  electedOfficeId: null,
+  campaignId: 1,
   status: 'active',
-  role,
-})
+}
+
+const electedOfficeOrg: Organization = {
+  ...campaignOrg,
+  slug: 'serve-org',
+  name: 'Serve Org',
+  electedOfficeId: 'eo-123',
+}
+
+// A resident panel is an `eo-` org too, so an unfiltered elected-office
+// lookup picks it and would send the user through /post-auth-redirect on its
+// slug — making the panel the ambient org, which 403s every org-scoped call.
+const residentPanelOrg: Organization = {
+  ...campaignOrg,
+  slug: 'eo-resident-panel',
+  name: 'Resident Panel',
+  electedOfficeId: 'eo-panel',
+  campaignId: null,
+  role: 'resident',
+}
+
+const setCookieSlug = (slug?: string) =>
+  mockCookiesGet.mockImplementation((name: string) =>
+    name === 'organization-slug' && slug ? { value: slug } : undefined,
+  )
+
+const setPathname = (pathname: string, search = '') =>
+  mockHeadersGet.mockImplementation((name: string) => {
+    if (name === 'x-pathname') return pathname
+    if (name === 'x-search') return search
+    return null
+  })
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // The selected org's office does not resolve — that is the branch that looks
-  // for another org to switch to.
-  mockServerFetch.mockResolvedValue({ ok: false, status: 404, data: null })
   mockRedirect.mockImplementation(() => undefined as never)
+  mockGetCurrentUserOrganizations.mockResolvedValue([campaignOrg])
+  setCookieSlug(undefined)
+  setPathname('/dashboard/briefings')
 })
 
 describe('serveAccess', () => {
-  // A panel is an `eo-` org with an electedOfficeId, so an unfiltered
-  // `find((o) => o.electedOfficeId)` picks it. Redirecting through
-  // /post-auth-redirect on that slug makes the panel the ambient org, and every
-  // org-scoped call on the way back 403s.
-  it('does not adopt a resident panel as the elected-office org', async () => {
-    mockGetCurrentUserOrganizations.mockResolvedValue([
-      org('campaign-1', 'owner'),
-      org('eo-resident-panel', 'resident'),
-    ])
+  it('returns without redirecting when the elected-office lookup succeeds', async () => {
+    mockServerFetch.mockResolvedValue({ ok: true, data: { id: 'eo-123' } })
 
     await serveAccess()
 
-    // No own office to switch to, so it falls back to the dashboard rather
-    // than routing through the panel.
+    expect(mockRedirect).not.toHaveBeenCalled()
+    expect(mockGetCurrentUserOrganizations).not.toHaveBeenCalled()
+  })
+
+  it('switches org via post-auth-redirect when an elected-office org is not selected', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      campaignOrg,
+      electedOfficeOrg,
+    ])
+    setCookieSlug('campaign-1')
+    setPathname('/dashboard/briefings')
+
+    await serveAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith(
+      '/post-auth-redirect?next=%2Fdashboard%2Fbriefings',
+    )
+  })
+
+  it('preserves the requested serve path (polls / specific briefing) as next', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      campaignOrg,
+      electedOfficeOrg,
+    ])
+    setCookieSlug('campaign-1')
+    setPathname('/dashboard/polls/42')
+
+    await serveAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith(
+      '/post-auth-redirect?next=%2Fdashboard%2Fpolls%2F42',
+    )
+  })
+
+  it('preserves query parameters on serve routes as next', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      campaignOrg,
+      electedOfficeOrg,
+    ])
+    setCookieSlug('campaign-1')
+    setPathname('/dashboard/polls', '?tab=open')
+
+    await serveAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith(
+      '/post-auth-redirect?next=%2Fdashboard%2Fpolls%3Ftab%3Dopen',
+    )
+  })
+
+  it('falls back to the Chief of Staff home when the requested path is not a serve route', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      campaignOrg,
+      electedOfficeOrg,
+    ])
+    setCookieSlug('campaign-1')
+    setPathname('/dashboard/account')
+
+    await serveAccess()
+
+    // Chief of Staff is the default Serve landing page.
+    expect(mockRedirect).toHaveBeenCalledWith(
+      '/post-auth-redirect?next=%2Fdashboard%2Fchief-of-staff',
+    )
+  })
+
+  it('falls back to /dashboard (no loop) when the elected-office org is already selected', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([electedOfficeOrg])
+    setCookieSlug('serve-org')
+
+    await serveAccess()
+
     expect(mockRedirect).toHaveBeenCalledWith('/dashboard')
   })
 
-  it('still switches to the viewer own elected-office org', async () => {
+  it('bounces to /dashboard when the user has no elected-office org', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([campaignOrg])
+    setCookieSlug('campaign-1')
+
+    await serveAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('never takes a resident panel for the viewer elected-office org', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
     mockGetCurrentUserOrganizations.mockResolvedValue([
-      org('campaign-1', 'owner'),
-      { ...org('eo-mine', 'owner'), electedOfficeId: 'eo-9' },
+      campaignOrg,
+      residentPanelOrg,
     ])
+    setCookieSlug('campaign-1')
+
+    await serveAccess()
+
+    // No office of their own to switch to, so it falls back rather than
+    // routing through the panel.
+    expect(mockRedirect).toHaveBeenCalledWith('/dashboard')
+    expect(mockRedirect).not.toHaveBeenCalledWith(
+      expect.stringContaining('eo-resident-panel'),
+    )
+  })
+
+  it('still switches to a real elected-office org when a panel is also held', async () => {
+    mockServerFetch.mockResolvedValue({ ok: false, data: null })
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      campaignOrg,
+      residentPanelOrg,
+      electedOfficeOrg,
+    ])
+    setCookieSlug('campaign-1')
 
     await serveAccess()
 

@@ -338,7 +338,29 @@ export class OrganizationTeamService {
       if (!existing) {
         throw err
       }
-      membership = existing
+      // A resident row the invitee created by signing up through /join while
+      // this accept was in flight: `join` reads-then-creates with no lock, so
+      // its row can land between this call's own read and its create. The
+      // conflict is real but the accept did NOT happen, and treating the
+      // resident row as the winning accept would clear the invite metadata and
+      // report success while leaving them a panel member with the invite used
+      // up. Upgrade the row to the invited role instead, which is what the
+      // accept was for.
+      if (existing.role === OrganizationRole.resident) {
+        const upgraded = await this.membership.model.update({
+          where: { id: existing.id },
+          data: {
+            role: metadata.role,
+            invitedByUserId: metadata.invitedByUserId,
+          },
+        })
+        membership = upgraded
+        void this.analytics
+          .track(user.id, EVENTS.Team.InviteAccepted, { role: metadata.role })
+          .catch(() => undefined)
+      } else {
+        membership = existing
+      }
 
       // The retried call's own transaction throws on the membership
       // create BEFORE tryAssignOutreachInTx ever runs, so this branch

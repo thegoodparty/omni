@@ -34,7 +34,11 @@ upgrades the row.** `POST team/invites` and `POST team/invites/accept` treat a
 update that row in place (same row, same `(organizationSlug, userId)` key) to
 the invited role, where a non-resident row is still a 409 / a read-back. Without
 this the only way into the team was a dead end — a resident always has an
-account, so the invite 409'd on a row the team list does not show.
+account, so the invite 409'd on a row the team list does not show. The accept's
+unique-conflict catch does the same when the conflicting row is a `resident` one
+a concurrent `POST /v1/join` just created: that conflict means the accept did
+not happen, so reading the row back as the winning accept would clear the invite
+metadata and report success with the invite used up.
 `changeMemberRole` and `removeMember` go the other way and refuse a resident row
 as "not a member" (404): residents are not team seats, so a hidden row must not
 be mutable either. `syncRemovalToHubspot` counts only non-resident rows, so a

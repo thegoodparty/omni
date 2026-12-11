@@ -1353,6 +1353,73 @@ describe('DELETE /v1/organizations/team/invites/:id', () => {
 describe('POST /v1/organizations/team/invites/accept', () => {
   const ACCEPT_PATH = `${TEAM_PATH}/invites/accept`
 
+  // A join sign-up can commit its resident row between this accept's own read
+  // and its create, so the unique conflict is real even though the accept did
+  // not happen. Reading that row back as if it were the winning accept would
+  // clear the invite metadata and report success while leaving them a panel
+  // member with the invite used up. The catch upgrades it instead.
+  it('upgrades a resident row that a concurrent join created mid-accept', async () => {
+    await createOrg()
+    const invitee = await service.prisma.user.create({
+      data: { email: 'raced@x.com', clerkId: 'user_raced_accept' },
+    })
+    mockInviteState({
+      organizationSlug: ORG_SLUG,
+      role: 'campaignAdmin',
+      name: 'Raced Person',
+      invitedByUserId: service.user.id,
+    })
+    vi.spyOn(
+      stubClerkInvitations(),
+      'clearTeamInviteMetadata',
+    ).mockResolvedValue(undefined)
+    vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+
+    // Simulate the interleaving: the row appears only AFTER the accept's
+    // transaction read, so the accept's create hits the unique index.
+    const realFindUnique = service.prisma.organizationMembership.findUnique
+    let readCount = 0
+    const findUniqueSpy = vi
+      .spyOn(service.prisma.organizationMembership, 'findUnique')
+      .mockImplementation((async (args: unknown) => {
+        // First read inside the transaction sees nothing (the join has not
+        // committed yet); then the join lands; later reads see it.
+        if (readCount++ === 0) {
+          await service.prisma.organizationMembership.create({
+            data: {
+              organizationSlug: ORG_SLUG,
+              userId: invitee.id,
+              role: OrganizationRole.resident,
+            },
+          })
+          return null
+        }
+        return realFindUnique(args as never)
+      }) as never)
+
+    try {
+      const result = await service.client.post(
+        ACCEPT_PATH,
+        {},
+        { headers: authHeaderFor('user_raced_accept') },
+      )
+
+      expect(result.status).toBe(201)
+      expect(result.data).toEqual({
+        organizationSlug: ORG_SLUG,
+        role: 'campaignAdmin',
+        assignment: null,
+      })
+      const rows = await service.prisma.organizationMembership.findMany({
+        where: { organizationSlug: ORG_SLUG, userId: invitee.id },
+      })
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.role).toBe(OrganizationRole.campaignAdmin)
+    } finally {
+      findUniqueSpy.mockRestore()
+    }
+  })
+
   // A resident row is not a team seat, so an accept must upgrade it in place
   // rather than collide with @@unique([organizationSlug, userId]) — that path
   // reads the resident row back and reports success having applied nothing,
