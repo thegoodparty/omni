@@ -1440,7 +1440,13 @@ export const SmsFlow = ({
       setStepId('compose')
       // A saved invite reopens on its own words and the start day picked,
       // while that day can still be the first.
-      const plannedKickoff = resumeDraft?.plannedSendAt ?? null
+      // Saved as noon UTC on the picked day, so it reads back as that day in
+      // any time zone.
+      const plannedKickoff = resumeDraft?.plannedSendAt
+        ? parseISO(
+            formatInTimeZone(resumeDraft.plannedSendAt, 'UTC', 'yyyy-MM-dd'),
+          )
+        : null
       setKickoffDate(
         plannedKickoff && kickoffStillOpen(plannedKickoff)
           ? plannedKickoff
@@ -2457,7 +2463,13 @@ export const SmsFlow = ({
     outreachType: 'text' as const,
     name: MANAGED_PANEL_COPY.flow.header,
     script: message,
-    ...(kickoffDate ? { plannedSendAt: kickoffDate } : {}),
+    ...(kickoffDate
+      ? {
+          plannedSendAt: new Date(
+            `${format(kickoffDate, 'yyyy-MM-dd')}T12:00:00Z`,
+          ),
+        }
+      : {}),
     draftState: { channel: 'managed_invite' as const },
   })
 

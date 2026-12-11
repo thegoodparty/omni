@@ -227,6 +227,31 @@ export const ManagedPanelInviteCard = ({
       inviteReviews.set(toolCallId, review)
     }
   }, [toolCallId, review])
+  // The flow opens on a read made after the press, never on a cached copy
+  // that the hub's saves may have outdated, and keeps it once open. A read
+  // that fails opens the fresh draft.
+  const [flowDraft, setFlowDraft] = useState<{
+    draft: OutreachDetail | null
+  } | null>(null)
+  const refetchDraft = savedDraft.refetch
+  const waitingForDraft = open && flowDraft === null
+  useEffect(() => {
+    if (!open) setFlowDraft(null)
+  }, [open])
+  useEffect(() => {
+    if (!waitingForDraft) return
+    if (!orgSlug) {
+      setFlowDraft({ draft: null })
+      return
+    }
+    let current = true
+    void refetchDraft().then((read) => {
+      if (current) setFlowDraft({ draft: read.data ?? null })
+    })
+    return () => {
+      current = false
+    }
+  }, [waitingForDraft, refetchDraft, orgSlug])
   const setUp = isSetUp(panel?.status)
   useEffect(() => {
     if (review !== 'pending' || !isSuccess) return
@@ -266,9 +291,9 @@ export const ManagedPanelInviteCard = ({
           )
         }
       />
-      {open && savedDraft.isFetched ? (
+      {open && flowDraft ? (
         <ManagedPanelInviteFlow
-          savedDraft={savedDraft.data ?? null}
+          savedDraft={flowDraft.draft}
           source="deep_link"
           onSetUp={() => {
             setOpen(false)

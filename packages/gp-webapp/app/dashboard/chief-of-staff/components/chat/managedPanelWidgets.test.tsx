@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   CIVIC_PANEL_JOIN_LINE,
@@ -266,6 +266,46 @@ describe('the managed civic panel in the Chief of Staff chat', () => {
 
     await waitFor(() =>
       expect(flowProps.current?.resumeDraft).toMatchObject({ id: 77 }),
+    )
+  })
+
+  it('opens on a fresh read, not the copy it read before a save elsewhere', async () => {
+    let reads = 0
+    let savedElsewhere = false
+    api.mock('GET /v1/outreach/serve/drafts/managed-invite', () => {
+      reads += 1
+      return {
+        status: 200,
+        data: {
+          draft: !savedElsewhere
+            ? null
+            : ({
+                id: 78,
+                status: 'draft',
+                script: 'Hi {{first_name}}, saved from the hub.',
+                draftState: { channel: 'managed_invite' },
+              } as unknown as OutreachDetail),
+        },
+      }
+    })
+    const user = userEvent.setup()
+    render(<ChiefOfStaffChatBody active conversationIdOverride="conv" />)
+    const review = await screen.findByRole('button', {
+      name: 'Review the invite',
+    })
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    // A review already open from this card stays on what it opened with.
+    if (flowProps.current) {
+      const close = flowProps.current.onClose
+      act(() => close())
+      flowProps.current = null
+    }
+    savedElsewhere = true
+
+    await user.click(review)
+
+    await waitFor(() =>
+      expect(flowProps.current?.resumeDraft).toMatchObject({ id: 78 }),
     )
   })
 

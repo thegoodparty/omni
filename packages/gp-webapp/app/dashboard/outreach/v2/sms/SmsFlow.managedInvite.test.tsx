@@ -401,7 +401,7 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
       id: SAVED_ID,
       status: 'draft',
       script: `${DRAFT} My own words.`,
-      plannedSendAt: day,
+      plannedSendAt: new Date(`${format(day, 'yyyy-MM-dd')}T12:00:00Z`),
       draftState: { channel: 'managed_invite' },
     } as unknown as OutreachDetail
     const { onClose } = open(saved)
@@ -414,7 +414,9 @@ describe('SmsFlow in its managed civic panel invite mode', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(draftSaves.map((save) => save.method)).toEqual(['PUT', 'PUT'])
-    expect(draftSaves[1]?.form.plannedSendAt).toBe(day.toISOString())
+    expect(draftSaves[1]?.form.plannedSendAt).toBe(
+      `${format(day, 'yyyy-MM-dd')}T12:00:00.000Z`,
+    )
   })
 
   it('stays open and says so when the draft cannot be saved', async () => {
