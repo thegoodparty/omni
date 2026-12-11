@@ -75,6 +75,26 @@ export default async function JoinPage({
               <Link href={residentPath(officeSlug)}>Go to your account</Link>
             </Button>
           </div>
+        ) : signedInMembership ? (
+          // The viewer already holds a seat with this office as a team member
+          // or its owner. Signing up would add nothing, so send them where
+          // their own access lives.
+          <div className="flex flex-col items-center gap-4">
+            <p className="text-center text-sm leading-5 text-base-foreground">
+              You already have access to this office&rsquo;s account.
+            </p>
+            <Button asChild className="w-full">
+              <Link
+                href={
+                  signedInMembership.role === 'volunteer'
+                    ? '/volunteer'
+                    : '/dashboard'
+                }
+              >
+                Go to your dashboard
+              </Link>
+            </Button>
+          </div>
         ) : userId ? (
           // Already signed in: no second account and no second password. The
           // done page makes the one request that records the membership, the
