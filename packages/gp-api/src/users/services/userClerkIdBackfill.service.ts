@@ -19,6 +19,11 @@ const UNRESOLVABLE_MISTYPED_TLD =
 // The providers worth testing a mistyped TLD against. A name that is not one
 // of these has its own domain, and a bare typo there is a judgment call rather
 // than a typo shape.
+// A second-level label under a country code, which is a real registrable
+// domain rather than a typo: `co.uk`, `com.au`, `co.in`, `ne.jp`.
+const REAL_MULTI_LABEL_SUFFIX =
+  /^(?:co|com|org|net|ac|gov|edu|ltd|plc)\.[a-z]{2}$/
+
 const MAJOR_EMAIL_PROVIDER =
   /^(?:gmail|yahoo|hotmail|outlook|icloud|msn|aol|live|me|mac|proton|protonmail|comcast|att|verizon|sbcglobal)$/i
 
@@ -48,8 +53,13 @@ export const isUnresolvableDomain = (email: string): boolean => {
   const tld = rest.join('.')
 
   if (rest.length > 1) {
-    // `gmail.coms`, `goodparty.og`: a known provider name followed by
-    // something that is not its domain.
+    // Real multi-label suffixes first: `hotmail.co.uk`, `yahoo.com.au` and
+    // `live.com.au` all deliver, and flagging one locks out a person who can
+    // reach their account. The cctld shape is checked before any typo test.
+    if (REAL_MULTI_LABEL_SUFFIX.test(tld)) return false
+
+    // A known provider name followed by something that is not its domain:
+    // `gmail.con`, `gmail.comrainylois`, `goodparty.og`.
     if (normalised.endsWith('.con') || normalised.endsWith('.vom')) return true
     return tld.length > 3 && MAJOR_EMAIL_PROVIDER.test(provider)
   }
@@ -99,6 +109,15 @@ export type ClerkIdBackfillPayload = {
    * it would use, so the operator passes back what they previewed.
    */
   maxUserId?: number
+  /**
+   * The rows the classifier could not clear, acknowledged by id. Minting
+   * leaves them verified and unlocked, so whoever can receive mail at that
+   * address can sign in; for a domain that lapses, that is whoever registers
+   * it next. Required when such rows are in scope, because no fixed list can
+   * name a custom domain and the operator has to look at the count's
+   * `wouldStayUnlocked` and accept them.
+   */
+  allowUnlockedUserIds?: number[]
 }
 
 type Candidate = {
@@ -148,7 +167,7 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
    * mail is ever locked, and that is a property of the address.
    */
   async runBackfill(job: JobRun<ClerkIdBackfillPayload>): Promise<void> {
-    const { mode, cohort, limit, lock } = job.data
+    const { mode, cohort, limit, lock, allowUnlockedUserIds } = job.data
 
     const candidates = await this.findCandidates({
       cohort,
@@ -160,6 +179,12 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       const unresolvable = candidates.filter((candidate) =>
         isUnresolvableDomain(candidate.email),
       )
+      // The rows no list classifier could name still get minted verified and
+      // unlocked, so a count has to show them. An aggregate would let the one
+      // risky set through unread.
+      const wouldStayUnlocked = candidates.filter(
+        (candidate) => !isUnresolvableDomain(candidate.email),
+      )
       this.logger.info(
         {
           mode,
@@ -168,6 +193,7 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
           wouldTouch: candidates.length,
           unresolvable: unresolvable.length,
           wouldLock: lock ? unresolvable.length : 0,
+          wouldStayUnlocked: wouldStayUnlocked.map((c) => c.email),
           // Pass this back as `maxUserId` on the mint so the batch cannot grow
           // on a retry.
           maxUserId: candidates.at(-1)?.id ?? null,
@@ -187,6 +213,26 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       throw new Error(
         `Refusing to mint without lock: ${unreachable.length} candidate(s) are ` +
           'on domains that cannot receive mail and are only safe while locked.',
+      )
+    }
+
+    // Fail closed on the addresses the classifier cannot clear. The fixed list
+    // names most mistyped domains and never names a reachable one, but a custom
+    // domain it has never seen looks exactly like a real one, and minting those
+    // verified-and-unlocked is unrecoverable once bound. The operator
+    // acknowledges them by id, having seen the count's `wouldStayUnlocked`.
+    // Independent of `lock`: locking only ever covers rows the classifier
+    // named, so `lock: true` does nothing for the rows it could not. Those are
+    // the ones that need acknowledging.
+    const unacknowledged =
+      allowUnlockedUserIds === undefined
+        ? usable
+        : usable.filter((c) => !allowUnlockedUserIds.includes(c.id))
+    if (unacknowledged.length > 0) {
+      throw new Error(
+        `Refusing to mint ${unacknowledged.length} address(es) the classifier ` +
+          'cannot clear without allowUnlockedUserIds. Run count, review ' +
+          'wouldStayUnlocked, and pass those ids back to accept them.',
       )
     }
 
@@ -230,15 +276,19 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
   }
 
   /**
-   * The users this dispatch covers, inside the closed window `maxUserId` sets.
+   * The users this dispatch covers.
    *
-   * `maxUserId` is what keeps a retry inside the batch the operator reviewed:
-   * the rows attempt one bound drop out of `clerk_id IS NULL`, so without a
-   * ceiling the next attempt starts further down the table and a batch of ten
-   * can process nineteen. The window is therefore selected **whole**, with no
-   * `take`, and a window holding more rows than `limit` is refused rather than
-   * truncated. Truncating is the thing being prevented: the operator approved
-   * a bounded set, and `limit` alone cannot say which rows those are.
+   * Two shapes, and the difference is what makes the staged flow work:
+   *
+   * - **No `maxUserId`** (the `count` preview): take the first `limit` rows in
+   *   cohort order and report the highest id as `maxUserId`. A preview has to
+   *   be able to describe a batch smaller than the cohort, or there is nothing
+   *   for the operator to pass back and staging is impossible.
+   * - **With `maxUserId`** (the mint, and any count over a known window): read
+   *   the window whole, with no `take`, and refuse if it holds more rows than
+   *   `limit`. The rows attempt one bound drop out of `clerk_id IS NULL`, so a
+   *   ceiling is the only thing keeping a retry inside the batch the operator
+   *   reviewed. Truncating here would silently process a different set.
    */
   private async findCandidates({
     cohort,
@@ -262,6 +312,8 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
     const inCohort = rows
       .filter((row) => !isTestUser({ email: row.email }))
       .filter((row) => cohort === 'all' || isUnresolvableDomain(row.email))
+
+    if (maxUserId === undefined) return inCohort.slice(0, limit)
 
     if (inCohort.length > limit) {
       throw new Error(

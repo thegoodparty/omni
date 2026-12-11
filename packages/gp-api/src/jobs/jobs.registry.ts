@@ -930,6 +930,7 @@ export const JOBS = {
         limit: z.number().int().positive().max(1000),
         lock: z.boolean(),
         maxUserId: z.number().int().positive().optional(),
+        allowUnlockedUserIds: z.array(z.number().int().positive()).optional(),
       })
       // A mint must carry the window its count run reported. Otherwise a retry
       // re-selects `clerk_id IS NULL` further down the table, so one limited

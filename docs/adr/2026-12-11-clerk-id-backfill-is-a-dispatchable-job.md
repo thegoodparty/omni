@@ -36,6 +36,17 @@ retry cannot mint a second credential for one person.
 `mint` requires `maxUserId`, the window `count` reported. `limit` alone does not
 bound a retry: the rows attempt one bound drop out of `clerk_id IS NULL`, so the
 next attempt starts further down the table and a batch of 10 can process 19.
+A `count` with no `maxUserId` takes the first `limit` rows and reports the last
+id, so it can describe a batch smaller than the cohort; a dispatch that carries
+a `maxUserId` reads that window whole and refuses if it is over `limit`
+rather than truncating it silently.
+
+`mint` also requires `allowUnlockedUserIds`: the ids the classifier could not
+clear, which `count` lists as `wouldStayUnlocked`. No fixed list can name a
+custom domain, and minting one verified and unlocked is unrecoverable once
+bound, so the operator has to look at those rows and accept them explicitly.
+Locking alone does not cover this — it only ever applies to rows the classifier
+named.
 
 ## Context
 

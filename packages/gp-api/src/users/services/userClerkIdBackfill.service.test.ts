@@ -27,6 +27,14 @@ describe('the userClerkIdBackfill job', () => {
       data: { email, firstName: 'Legacy', lastName: 'User' },
     })
 
+  const settle = () => service.jobs.settle({ allowDeadLetters: true })
+
+  const expectRefusal = async (pattern: RegExp) => {
+    const { deadLetters } = await settle()
+    expect(deadLetters).toHaveLength(1)
+    expect(deadLetters[0]?.error).toMatch(pattern)
+  }
+
   const clerkIdOf = async (email: string) => {
     const user = await service.prisma.user.findFirst({ where: { email } })
     return user?.clerkId ?? null
@@ -57,6 +65,17 @@ describe('the userClerkIdBackfill job', () => {
       async (id) => ({ id, locked: false }) as never,
     )
   })
+
+  // A reachable address is one the classifier cannot clear, so a mint over one
+  // has to acknowledge it. Most cases below use ordinary gmail addresses, so
+  // they acknowledge everything in scope rather than naming ids one at a time.
+  const ackAll = async () => {
+    const rows = await service.prisma.user.findMany({
+      where: { clerkId: null },
+      select: { id: true },
+    })
+    return rows.map((r) => r.id)
+  }
 
   afterEach(() => {
     vi.restoreAllMocks()
@@ -106,6 +125,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -130,6 +150,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -151,7 +172,7 @@ describe('the userClerkIdBackfill job', () => {
       lock: false,
       maxUserId: 1_000_000,
     })
-    await service.jobs.settle({ allowDeadLetters: true })
+    await expectRefusal(/Refusing to mint without lock/)
 
     expect(res.status).toBe(HttpStatus.ACCEPTED)
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
@@ -167,7 +188,76 @@ describe('the userClerkIdBackfill job', () => {
       lock: false,
       maxUserId: 1_000_000,
     })
-    await service.jobs.settle({ allowDeadLetters: true })
+    await expectRefusal(/Refusing to mint without lock/)
+
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  // The classifier cannot name a custom domain, and minting one verified and
+  // unlocked is unrecoverable once bound. It must not happen by default.
+  it('refuses to mint an unclassified address with no acknowledgement', async () => {
+    await makeUser('someone@custom-campaign-domain.com')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await expectRefusal(/allowUnlockedUserIds/)
+
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  it('mints an unclassified address once its id is acknowledged', async () => {
+    const user = await makeUser('someone@custom-campaign-domain.com')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: [user.id],
+    })
+    await service.jobs.settle()
+
+    expect(await clerkIdOf('someone@custom-campaign-domain.com')).toBe(
+      'user_backfill_0',
+    )
+  })
+
+  it('refuses when only some unclassified addresses are acknowledged', async () => {
+    const acknowledged = await makeUser('ok@other-custom-domain.com')
+    await makeUser('left.alone@third-custom-domain.com')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: [acknowledged.id],
+    })
+    await expectRefusal(/Refusing to mint 1 address\(es\)/)
+
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
+  // Real country-code suffixes deliver: locking one takes away an account its
+  // owner can reach.
+  it('treats a real country-code provider domain as reachable', async () => {
+    await makeUser('someone@hotmail.co.uk')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'unresolvable',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+    })
+    await service.jobs.settle()
 
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
   })
@@ -182,6 +272,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -219,6 +310,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle({ allowDeadLetters: true })
 
@@ -240,6 +332,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle({ allowDeadLetters: true })
 
@@ -263,6 +356,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -285,6 +379,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -301,6 +396,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: inWindow.id,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -345,15 +441,33 @@ describe('the userClerkIdBackfill job', () => {
       lock: true,
       maxUserId: 1_000_000,
     })
-    await service.jobs.settle({ allowDeadLetters: true })
-
     // The window holds 3 and the limit is 2, so the run refuses rather than
     // silently processing a subset nobody chose.
+    await expectRefusal(/window holds 3 row\(s\) but limit is 2/)
     expect(clerkClient.users.createUser).not.toHaveBeenCalled()
   })
 
   // `count` is the only preview an operator gets, so its numbers are the
   // contract. This asserts the shape a real dispatch would print.
+  // Without this the staged flow is impossible: a count that refuses a cohort
+  // bigger than the limit can never report the maxUserId a mint needs.
+  it('reports a window smaller than the whole cohort, so a mint can be staged', async () => {
+    await makeUser('one@gmail.com')
+    await makeUser('two@gmail.com')
+    await makeUser('three@gmail.com')
+
+    const count = await dispatch({
+      mode: 'count',
+      cohort: 'all',
+      limit: 2,
+      lock: true,
+    })
+    await service.jobs.settle()
+
+    expect(count.status).toBe(HttpStatus.ACCEPTED)
+    expect(clerkClient.users.createUser).not.toHaveBeenCalled()
+  })
+
   it('reports what a count would touch without writing', async () => {
     await makeUser('reachable.count@gmail.com')
     await makeUser('unreachable.count@gmail.com.con')
@@ -384,6 +498,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
@@ -405,6 +520,7 @@ describe('the userClerkIdBackfill job', () => {
       limit: 10,
       lock: true,
       maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
     })
     await service.jobs.settle()
 
