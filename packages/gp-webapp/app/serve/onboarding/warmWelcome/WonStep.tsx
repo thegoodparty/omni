@@ -15,21 +15,21 @@ import { WARM_WELCOME_COPY } from './warmWelcomeConfig'
 const VOTES_COLOR = '#dc1438'
 const SERVE_COLOR = '#1e63ec'
 
-const POUR_AT_MS = 900
+const POUR_AT_MS = 700
 // Past this many lines the headline drops the winner's name.
 const WON_MAX_LINES = 3
-const CARD_AT_MS = 1300
-const ZEROS_AT_MS = 1750
-const COUNT_AT_MS = 2450
-const COUNT_MS = 1300
+const CARD_AT_MS = 800
+const ZEROS_AT_MS = 1050
+const COUNT_AT_MS = 1450
+const COUNT_MS = 1050
 // From one number landing to the next one starting: the swap out, the swap
 // in with fresh zeros, then the count.
-const SWAP_OUT_AFTER_MS = 4900 - COUNT_AT_MS
-const SWAP_IN_AFTER_MS = 5250 - COUNT_AT_MS
-const NEXT_COUNT_AFTER_MS = 6050 - COUNT_AT_MS
+const SWAP_OUT_AFTER_MS = 3500 - COUNT_AT_MS
+const SWAP_IN_AFTER_MS = 3800 - COUNT_AT_MS
+const NEXT_COUNT_AFTER_MS = 4200 - COUNT_AT_MS
 // After the last number starts counting: when the lede and the button come.
-const LEDE_AFTER_MS = 7600 - 6050
-const BUTTON_AFTER_MS = 8500 - 6050
+const LEDE_AFTER_MS = 5350 - 4200
+const BUTTON_AFTER_MS = 6000 - 4200
 
 interface Tally {
   label: string
@@ -262,7 +262,7 @@ export const WonStep = ({
   return (
     <div className="won-wrap">
       <h1 ref={headlineRef}>
-        <Words stagger={210} duration={900} ripple>
+        <Words stagger={170} duration={800} ripple>
           {title}
         </Words>
       </h1>

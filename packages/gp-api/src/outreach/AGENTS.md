@@ -51,7 +51,9 @@ campaignId }`) is a 400 before anything is written, on a fresh create and a
 resume alike: it is both the list the send goes to and the list the
 checkout is priced from.
 `finalizeOutreachPurchase` → `submitDraftToPeerly` is therefore the only p2p
-path that reaches `createPeerlyP2pJob`. `finalizeOutreachPurchase` DEFERS
+path that reaches `createPeerlyP2pJob`. The create-job response requires a
+job ID and ignores the unused `agents` field; Peerly returns agent objects
+when the create request assigns agents. `finalizeOutreachPurchase` DEFERS
 (SATELLITE-gated, not flag-gated) when the p2p draft has no numeric
 `phoneListId` yet (a draft paid before its phone-list build finished):
 `submitDraftToPeerly` needs the list id, so it peeks before the claim and

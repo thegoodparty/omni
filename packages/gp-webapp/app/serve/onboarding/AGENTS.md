@@ -73,13 +73,20 @@ The handwritten folder name and its label use two fonts loaded only by
 `app/serve/onboarding/layout.tsx`.
 
 Steps, in order: `warm-won`, `warm-meeting`, `warm-briefing`,
-`warm-residents`, `warm-priorities`, `warm-recap`. A step with nothing to
-show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
+`warm-priorities`, `warm-residents`, `warm-recap`. A step with nothing to
+show leaves the flow and the breadcrumb (`warmWelcomeSteps`). Priorities
+comes before Residents (Olly Farshi, Dec 10: "we get them to choose a
+priority, and then we can kind of reflect that in some of the copy around
+residence"), which is how the Civic Panel ask can name their focus.
 
 - **You won**: the people who voted for them (`votesReceived` on the office
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
   vote count on file shows the one number; neither leaves the card out.
+  With both numbers the step takes about six seconds from appearing to its
+  button (Olly Farshi, Dec 10: "Let's try shortening to 6 seconds."); the
+  first number holds for a second before it changes. The timings are the
+  constants at the top of `WonStep.tsx`.
   A number wider than 78% of the room inside its card is shrunk to that
   share (Olly Farshi, Dec 9, on a district of over two million: "those
   numbers are running right to the edge of the container"), so seven digits
@@ -101,50 +108,9 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   the agenda to be published. "Remind me" saves
   `briefingTextReminder: true`; HubSpot sends the one text off the
   briefing-ready event. Left out after "I don't know yet".
-- **Residents**: `GET /v1/resident-voices` (at most six comments; empty
-  until the data team publishes the table) drives a map that flies between
-  them, zones never pins, with an asterisk note when any are synthesized.
-  Then the Civic Panel: the ask names the district's own goal
-  (`GET /v1/contacts/civic-panel`), the invite is the design's wording
-  (greeting, the part they can edit, the nonpartisan promise, then the two
-  locked lines from `composeManagedInvite`), the day is one of
-  `sendOptions`, and "Set it up" posts
-  `/v1/contacts/civic-panel/managed` with its own `consentVersion`. An
-  invite sent on or after their first day in office drops "-elect". Invites
-  cannot be scheduled more than 30 days out, so "After I'm sworn in" beyond
-  that is saved as a plan (`PUT .../managed/plan`), not an approval; the
-  dashboard's `CivicPanelPlanConfirm` asks them to confirm once the day is
-  within reach, and that confirmation is the approval. The day screen has
-  no button back to the text: the footer's Back returns to it, and Back
-  from the text leaves the step (a step hands the footer its own Back as
-  `useDock`'s fourth argument). The last day card is "Another day": picking
-  it folds open, under the cards, one date with an earlier and a later
-  arrow (Olly Farshi, Dec 9, on the browser's date field it replaces:
-  "needlessly complex. And sort of ugly."). It opens on the first weekday
-  after the Tuesday or Thursday on offer (`anotherDayStart`), moves a
-  weekday at a time (`stepWeekday`), and an arrow is disabled where the next
-  day fails `canSendOn`, so a weekend, a past day or a day past the limit
-  cannot be chosen. A day is always showing, so "Set it up" is there as soon
-  as the card is picked, and the card's second line is that day until
-  another card is picked. The date is a polite live region; the folded pill
-  is `inert`. The confirmation reads "All set." Both
-  reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
-  panel is not offered and its recap row is left out. A panel already
-  being built skips the ask. A click anywhere on the invite bubble starts
-  editing, not only on its letters: the editable words are an inline span,
-  so the blank line between its paragraphs and the space beside a short
-  line belong to the bubble. The caret goes where they clicked when that is
-  in the part they can change, else to its end. While editing, the bubble's
-  tail fades out so the outline is whole. The day cards keep their
-  four-across width and center as a row, so three of them (no day in office
-  to offer) sit in the middle. They are sized from the row, never the
-  viewport (a scrollbar or a notch takes room `100vw` does not know about);
-  a column in this flow is only as wide as its contents, so the day
-  screen's column (`.ls-when`) takes the full width to make that share
-  definite.
 - **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
-  it is started when the flow opens). A tease, then the cards with Resident
-  interest and Time to first win. A card is its title, a rule, then two
+  it is started when the flow opens). The cards with Resident interest and
+  Time to first win. A card is its title, a rule, then two
   equal cells with the label above its value, all in Open Sans (Olly
   Farshi, Dec 8). Each value leads with a small meter, decoration only
   (`aria-hidden`; the word is what is read out): three rising bars filled
@@ -180,6 +146,83 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   is reading is not rewritten. The save sends `ratedKeys`, the cards that
   had facts on screen, and First Focus Completed sends null for an unrated
   pick's two values. A card shows both facts or neither.
+- **Residents**: opens on a tease, "One last thing" and three dots, held
+  for about three seconds before the step's first part: the map, or the ask
+  where the district has no comments. The tease plays when they arrive from
+  the step before or reload on this one (`startAt: 'open'`), never for
+  someone who comes back from the Recap, by Back or by its chevron.
+  `GET /v1/resident-voices` (at most six comments; empty
+  until the data team publishes the table) drives a map that flies between
+  them, zones never pins, with an asterisk note when any are synthesized.
+  Then the Civic Panel: the ask names the district's own goal
+  (`GET /v1/contacts/civic-panel`) and, in one more sentence before its
+  question, the focus they saved on Priorities ("Your first one could be
+  about the flyering rule."). That sentence takes only the focus's phrase,
+  the one that completes "We'll help you make progress on ___.", never its
+  title, which does not read after "about". gp-api answers the title where a
+  card has no phrase (one the search has not rated), so a `recapLine` equal
+  to the saved title or to the picked card's title is no phrase
+  (`focusPhrase` in `WarmWelcomeFlow.tsx`; a priority reused for the pick
+  can carry an older title than its card) and the sentence is left out, as
+  it is with no saved pick. The phrase is the one the save answered with,
+  and the ask keeps the focus it opened with, so a rating or a saved pick
+  that is read while they are on it changes nothing on screen. With the sentence the buttons arrive 600ms later, so
+  they still come last. The invite is the Civic Panel page's
+  own text (Olly Farshi, Dec 10: "let's go with Brian's invite text"):
+  `inviteChunk` calls `managedInviteDraft` and the flow saves it through
+  `composeManagedInvite`, as that page does, so there is one invite and one
+  place to change it. The greeting is locked, everything after it up to the
+  two locked reply lines is theirs to change, the day is one of
+  `sendOptions`, and "Set it up" posts
+  `/v1/contacts/civic-panel/managed` with its own `consentVersion`. The
+  welcome adds one thing to that text: "-elect" after the office, dropped
+  from an invite sent on or after their first day in office. The first name
+  in the greeting is a pill (`FirstName` in `ResidentsStep.tsx`; Olly
+  Farshi, Dec 10, after a reviewer asked who "David" was). Four sample
+  names (`SAMPLE_FIRST_NAMES`) change in place every 2.2 seconds, stacked
+  in one grid cell so the pill is as wide as the widest and the sentence
+  never moves, and the contact at the top of the Messages card changes with
+  them. Each change is one move of a slot machine (Olly Farshi, Dec 10:
+  "just like one move of a slot machine"): the name on show fades as it
+  drops while the next fades in from above, clipped to the pill (`.roll`).
+  The contact's gray circle stays and its letter makes the same move; the
+  name under it fades out and in. A tap opens "Each resident sees their own first name." and holds the
+  name; a tap elsewhere or Escape closes it. The tap never starts editing,
+  and while editing the greeting dims by color, not opacity, so the
+  explanation inside it stays full strength. Reduced motion shows "First
+  name" and nothing changes. The sample names are for display only: what is
+  saved carries `{{first_name}}`. Invites
+  cannot be scheduled more than 30 days out, so "After I'm sworn in" beyond
+  that is saved as a plan (`PUT .../managed/plan`), not an approval; the
+  dashboard's `CivicPanelPlanConfirm` asks them to confirm once the day is
+  within reach, and that confirmation is the approval. The day screen has
+  no button back to the text: the footer's Back returns to it, and Back
+  from the text leaves the step (a step hands the footer its own Back as
+  `useDock`'s fourth argument). The last day card is "Another day": picking
+  it folds open, under the cards, one date with an earlier and a later
+  arrow (Olly Farshi, Dec 9, on the browser's date field it replaces:
+  "needlessly complex. And sort of ugly."). It opens on the first weekday
+  after the Tuesday or Thursday on offer (`anotherDayStart`), moves a
+  weekday at a time (`stepWeekday`), and an arrow is disabled where the next
+  day fails `canSendOn`, so a weekend, a past day or a day past the limit
+  cannot be chosen. A day is always showing, so "Set it up" is there as soon
+  as the card is picked, and the card's second line is that day until
+  another card is picked. The date is a polite live region; the folded pill
+  is `inert`. The confirmation reads "All set." Both
+  reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
+  panel is not offered and its recap row is left out. A panel already
+  being built skips the ask. A click anywhere on the invite bubble starts
+  editing, not only on its letters: the editable words are an inline span,
+  so the blank line between its paragraphs and the space beside a short
+  line belong to the bubble. The caret goes where they clicked when that is
+  in the part they can change, else to its end. While editing, the bubble's
+  tail fades out so the outline is whole. The day cards keep their
+  four-across width and center as a row, so three of them (no day in office
+  to offer) sit in the middle. They are sized from the row, never the
+  viewport (a scrollbar or a notch takes room `100vw` does not know about);
+  a column in this flow is only as wide as its contents, so the day
+  screen's column (`.ls-when`) takes the full width to make that share
+  definite.
 - **Recap**: three rows (the briefing, the focus, the Civic Panel), then
   Done. A skipped panel's row carries a chevron back to the ask.
 
@@ -257,7 +300,7 @@ phone) the pieces fall away behind the footer instead of piling against the
 last card.
 
 Events: one Viewed / Completed pair per step (`WARM_WELCOME_EVENTS`: You
-Won, First Meeting, Meeting Briefing, Residents, First Focus, Recap).
+Won, First Meeting, Meeting Briefing, First Focus, Residents, Recap).
 Completed carries: `hasPopulation`, `hasVotes`; `meetingAnswer`,
 `calendar`; `textReminder`; `civicPanel` (set_up, planned, skipped,
 unavailable), `sawComments`, `editedInvite`, `firstSendChoice`; `shown`,

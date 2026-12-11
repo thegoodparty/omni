@@ -129,7 +129,7 @@ const SelfResearchIntakeForm = ({
             value={priorRoles}
             onChange={(e) => setPriorRoles(e.target.value)}
             placeholder="School board member 2018-2022, small business owner"
-            className="min-h-20"
+            autoGrow
           />
         </div>
 
@@ -145,7 +145,7 @@ const SelfResearchIntakeForm = ({
             value={links}
             onChange={(e) => setLinks(e.target.value)}
             placeholder="One per line: your website, social profiles, news coverage"
-            className="min-h-20"
+            autoGrow
           />
         </div>
 

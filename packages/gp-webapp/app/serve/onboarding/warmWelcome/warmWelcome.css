@@ -1786,6 +1786,170 @@
 .ww .bubble.editing .chunk {
   caret-color: var(--primary);
 }
+/* The greeting dims by color, not opacity, so the explanation that opens
+   from the pill stays at full strength. */
+.ww .bubble .locked.hi {
+  color: #fff;
+  transition: color 0.35s;
+}
+.ww .bubble.editing .locked.hi {
+  opacity: 1;
+  color: rgba(28, 28, 30, 0.5);
+}
+/* The first name is a merge field: a pill whose sample names change in
+   place. Every name sits in one grid cell, so the pill is as wide as the
+   widest name and the sentence never moves. A tap opens one line that says
+   what it is. */
+.ww .fn {
+  position: relative;
+  display: inline-grid;
+  vertical-align: baseline;
+  margin: 0;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.15;
+  color: inherit;
+  text-align: center;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 9999px;
+  padding: 0 8px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.3s,
+    border-color 0.35s;
+}
+/* One move of a slot machine: the name on show fades as it drops out of the
+   bottom while the next fades in from the top. A name waits above, unseen
+   (no transition back up); .on brings it down to rest; .out carries it on
+   down and away. */
+.ww .roll {
+  display: grid;
+  clip-path: inset(0);
+}
+.ww .roll > span {
+  grid-area: 1 / 1;
+}
+.ww .roll > .n,
+.ww .av.roll > span {
+  opacity: 0;
+  transform: translateY(-85%);
+}
+.ww .roll > .n.on,
+.ww .av.roll > span.on {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.4s ease 0.08s;
+}
+.ww .roll > .n.out,
+.ww .av.roll > span.out {
+  opacity: 0;
+  transform: translateY(85%);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1),
+    opacity 0.3s ease;
+}
+.ww .fn .gen {
+  display: none;
+}
+.ww .fn.still .n {
+  display: none;
+}
+.ww .fn.still .gen {
+  display: block;
+}
+.ww .fn:hover,
+.ww .fn[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.36);
+}
+.ww .fn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.ww .bubble.editing .fn {
+  background: rgba(11, 21, 41, 0.05);
+  border-color: rgba(11, 21, 41, 0.24);
+}
+.ww .bubble.editing .fn:hover,
+.ww .bubble.editing .fn[aria-expanded='true'] {
+  background: rgba(11, 21, 41, 0.1);
+}
+.ww .bubble.editing .fn:focus-visible {
+  outline-color: var(--primary);
+}
+.ww .fntip {
+  position: absolute;
+  left: var(--tl, -31px);
+  bottom: calc(100% + 11px);
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  background: #fff;
+  color: var(--fg);
+  font-family: var(--opensans);
+  font-size: var(--t-small);
+  line-height: var(--lh-small);
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+  border-radius: 12px;
+  padding: 8px 12px;
+  box-shadow:
+    0 10px 24px -8px rgba(11, 21, 41, 0.35),
+    0 0 0 1px rgba(11, 21, 41, 0.06);
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  transform-origin: var(--ax, 60px) 100%;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 5;
+}
+.ww .fntip::after {
+  content: '';
+  position: absolute;
+  left: var(--ax, 60px);
+  top: 100%;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  transform: translate(-50%, -6px) rotate(45deg);
+  box-shadow: 3px 3px 4px -2px rgba(11, 21, 41, 0.18);
+}
+.ww .fn[aria-expanded='true'] .fntip {
+  opacity: 1;
+  transform: none;
+}
+/* The gray circle stays; its letter makes the same move as the pill's name,
+   and the name under it fades. */
+.ww .ihead .av.roll {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.ww .ihead .av.roll > span {
+  font-size: inherit;
+  color: inherit;
+}
+.ww .ihead .who {
+  transition: opacity 0.2s;
+}
+.ww .ihead.swap .who {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .roll > span,
+  .ww .fntip,
+  .ww .ihead .who {
+    transition: none !important;
+  }
+}
 .ww .bubble::after {
   content: '';
   position: absolute;
