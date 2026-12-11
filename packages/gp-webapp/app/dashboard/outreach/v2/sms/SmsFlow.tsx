@@ -3383,15 +3383,25 @@ export const SmsFlow = ({
             builderCounting={audience.builderCounting}
             builderCapError={audience.builderCapError}
             builderCountErrorMessage={audience.builderCountErrorMessage}
+            selectedReadsReach={textAudienceCounted}
             belowPrice={
               optOutListOffered && audience.mode === 'picker' ? (
-                <Button
-                  variant="outline"
-                  size="small"
-                  onClick={() => setOptOutListOpen(true)}
-                >
-                  {TEXT_OPT_OUT_LIST_COPY.title}
-                </Button>
+                <>
+                  {/* Under the price rather than at the step's foot, where
+                      the sticky footer covers it on a short window. */}
+                  {textAudienceCountFailed && (
+                    <p className="text-sm text-destructive">
+                      We couldn&apos;t count who this text reaches. Try again.
+                    </p>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="small"
+                    onClick={() => setOptOutListOpen(true)}
+                  >
+                    {TEXT_OPT_OUT_LIST_COPY.title}
+                  </Button>
+                </>
               ) : undefined
             }
           />
@@ -3422,11 +3432,6 @@ export const SmsFlow = ({
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
               {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}
-            </p>
-          )}
-          {textAudienceCountFailed && (
-            <p className="mt-4 text-sm text-destructive">
-              We couldn&apos;t count who this text reaches. Try again.
             </p>
           )}
           {audience.createListError && (

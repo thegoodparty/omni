@@ -375,7 +375,10 @@ cell phones with opt-outs scrubbed, the same people the phone list build
 uploads. So a Win text's Continue reads plain "Continue" (Serve keeps
 "Continue (N)") and the step never names how many people are opted out.
 A failed count never falls back to the list-detail reach: the step says so
-and Continue becomes Try again, which refetches it.
+under the price and Continue becomes Try again, which refetches it. The
+selected list's Recommended card and the selected All voters row read the
+same counted number (`OutreachAudienceStep`'s `selectedReadsReach`), so one
+audience never shows two numbers.
 `recipientCount` analytics and the draft's planned count still read the
 list-detail reach count.
 

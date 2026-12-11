@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -460,6 +460,50 @@ describe('SmsFlow — recommended lists', () => {
       modified: false,
       reusedExistingList: true,
     })
+  })
+
+  it('shows the selected saved recommendation with the same count as its row', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    api.mock('GET /v1/contacts/list-detail', {
+      status: 200,
+      data: {
+        demographics: { people: 19000, avgAge: null, avgIncome: null },
+        reachability: {
+          sms: 15000,
+          robocall: null,
+          phoneBanking: null,
+          doorKnocking: null,
+          email: 0,
+          polls: null,
+        },
+        outreachHistory: [],
+      },
+    })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 14990 },
+    })
+    await openToAudience()
+
+    const card = await screen.findByTestId('recommended-list-card')
+    expect(within(card).getByText('19,000 people')).toBeInTheDocument()
+    await userEvent.click(card)
+
+    expect(
+      await screen.findByText(/Message 14,990 voters for \$524\.65/),
+    ).toBeInTheDocument()
+    expect(within(card).getByText('14,990 people')).toBeInTheDocument()
+    expect(
+      within(card).getByText('About $524.65 to reach them'),
+    ).toBeInTheDocument()
+    expect(within(card).queryByText('19,000 people')).toBeNull()
   })
 
   // QA (Sep 9): internal accounts have no Peerly identity on their TCR

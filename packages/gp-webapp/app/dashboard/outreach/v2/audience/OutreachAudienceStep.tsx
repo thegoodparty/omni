@@ -243,6 +243,11 @@ interface OutreachAudienceStepProps {
   // A secondary action under the price, on its own row (the Win text's
   // opt-out list).
   belowPrice?: ReactNode
+  // The selected audience's card and universe row read reachableCount
+  // rather than their own counts, for a channel whose reach is not the
+  // list's size (the Win text's distinct, opt-out-scrubbed numbers), so one
+  // audience never shows two numbers.
+  selectedReadsReach?: boolean
 }
 
 const money = (n: number): string =>
@@ -311,6 +316,7 @@ export const OutreachAudienceStep = ({
   builderCapError,
   builderCountErrorMessage,
   belowPrice,
+  selectedReadsReach = false,
 }: OutreachAudienceStepProps) => {
   const [open, setOpen] = useState(false)
   const { enabled: citizenPanelsEnabled } =
@@ -391,10 +397,29 @@ export const OutreachAudienceStep = ({
           ? `${copy.reachVerb} ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
           : `${copy.reachVerb} ${(count - newContactsCount).toLocaleString()} ${copy.reachNoun} and ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
 
+  const selectedReach =
+    selectedReadsReach && !reachableLoading && reachableCount !== null
+      ? reachableCount
+      : null
   const universeCountLine =
-    universeLoading || universeCount === null
-      ? 'Counting…'
-      : reachLine(universeCount, universeNewContactsCount)
+    universeSelected && selectedReach !== null
+      ? reachLine(selectedReach, reachableNewContactsCount)
+      : universeLoading || universeCount === null
+        ? 'Counting…'
+        : reachLine(universeCount, universeNewContactsCount)
+  // A card whose saved list is the selected one is that same audience.
+  const cardCountOverride = (recommendation: RecommendedList) =>
+    selectedReach !== null &&
+    recommendation.existingFilterId !== null &&
+    recommendation.existingFilterId === selectedId
+      ? {
+          count: selectedReach,
+          estimatedCostCents:
+            pricePerContact > 0
+              ? Math.round(selectedReach * pricePerContact * 100)
+              : undefined,
+        }
+      : undefined
 
   // The carried-in recommendation, applied once the picker can act on it:
   // its saved list selected when the picker has that row, the card itself
@@ -634,6 +659,7 @@ export const OutreachAudienceStep = ({
             channel={recommendedListsChannel}
             className={FREE_OFFER_CARD_CLASS}
             overline={<FreeOfferLabel className="mb-1" />}
+            countOverride={cardCountOverride(freeOffer.recommendation)}
             selected={
               selectedRecommendation?.variant ===
                 freeOffer.recommendation.variant ||
@@ -740,6 +766,7 @@ export const OutreachAudienceStep = ({
                     key={recommendation.variant}
                     recommendation={recommendation}
                     channel={recommendedListsChannel}
+                    countOverride={cardCountOverride(recommendation)}
                     selected={
                       selectedRecommendation?.variant ===
                         recommendation.variant ||

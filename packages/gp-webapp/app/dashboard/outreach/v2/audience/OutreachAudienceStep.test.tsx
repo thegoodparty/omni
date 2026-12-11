@@ -202,6 +202,26 @@ describe('OutreachAudienceStep — the whole-constituency row', () => {
     await waitFor(() => expect(props.onSelect).not.toHaveBeenCalled())
   })
 
+  it('reads the step count on the selected universe when the channel counts its own reach', async () => {
+    render(
+      <OutreachAudienceStep
+        {...baseProps()}
+        lists={[{ id: 77, name: 'All voters' } as never]}
+        universeListId={77}
+        universeCount={55_538}
+        selectedId={77}
+        reachableCount={55_519}
+        selectedReadsReach
+      />,
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: /All voters/ }),
+    )
+
+    expect((await screen.findAllByText(/Message 55,519 voters/)).length).toBe(2)
+    expect(screen.queryByText(/55,538/)).toBeNull()
+  })
+
   // Once resolved it is an ordinary saved list, so picking it again must
   // select that row rather than create a second one.
   it('selects the existing list instead of creating another', async () => {

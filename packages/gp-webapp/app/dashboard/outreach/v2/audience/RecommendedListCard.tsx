@@ -22,6 +22,10 @@ interface RecommendedListCardProps {
   className?: string
   // A tag above the title (the free robocall offer's label).
   overline?: React.ReactNode
+  // The step's own count for this audience, when it counts differently
+  // from the recommendation (a Win text counts distinct numbers with
+  // opt-outs scrubbed), so the card and the row under it agree.
+  countOverride?: { count: number; estimatedCostCents?: number }
 }
 
 // Dollars from the server's own cents. The client never derives a money
@@ -41,8 +45,13 @@ export const RecommendedListCard = ({
   onSelect,
   className,
   overline,
+  countOverride,
 }: RecommendedListCardProps) => {
-  const { copy, count, voteGoalShare, estimatedCostCents } = recommendation
+  const { copy, voteGoalShare } = recommendation
+  const count = countOverride?.count ?? recommendation.count
+  const estimatedCostCents = countOverride
+    ? countOverride.estimatedCostCents
+    : recommendation.estimatedCostCents
 
   return (
     <Card
