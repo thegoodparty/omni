@@ -36,6 +36,10 @@ export default defineExpectedResultEvalSuite('message_classifier', {
 
 See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. The automated SMS review's model half is the `sms_review` suite ([cases](../packages/gp-api/src/outreach/sms_review.cases.ts)); it needs `ANTHROPIC_API_KEY` and an `AI_MODELS` that names a catalog model, and its injection cases sit in the same file. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
 
+### Chat assertion suites
+
+A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Example: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts). Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
+
 ### Run against the preview
 
 An expected-result `run` gets only `{ annotate }`, with no signed-in user. To
