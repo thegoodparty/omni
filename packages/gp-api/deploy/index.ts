@@ -411,11 +411,10 @@ export = async () => {
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
-  // Parameter group names are account-wide, and dev already owns
-  // `gp-api-db-cdc`, so prod's carries the environment.
+  // Parameter group names are account-wide, so each carries its environment.
   const cdcParameterGroupName = select({
     preview: undefined,
-    dev: 'gp-api-db-cdc',
+    dev: 'gp-api-db-dev-cdc',
     prod: 'gp-api-db-prod-cdc',
   })
   // Aurora invalidates a slot whose WAL passes this, and the pipeline then
