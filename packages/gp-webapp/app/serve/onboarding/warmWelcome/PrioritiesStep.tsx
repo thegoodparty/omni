@@ -4,8 +4,11 @@ import { useConfetti } from './ConfettiLayer'
 import { cx, Tap, vars } from './parts'
 import {
   countWords,
+  EntranceOffset,
+  handoffClass,
   prefersReducedMotion,
   useEntranceOffset,
+  useHandoff,
   useRise,
   Words,
 } from './Reveal'
@@ -36,6 +39,9 @@ const LATE_CARD_GAP_MS = 120
 // A card grows as late facts fold in; the confetti is checked after.
 const FACTS_FOLD_MS = 650
 
+// The tease holds the stage on its own before the real page.
+const TEASE_MS = 2900
+const DOT_FIRST_MS = 900
 // When the line under the lede arrives. Cards still not there by then come
 // in late.
 const CAPTION_AT_MS = 1050
@@ -121,15 +127,17 @@ const Title = ({
   )
 }
 
-// Step 4: one thing to start with. Each issue with how much residents care
-// and how soon a first win could come, lined up so the cards can be compared
-// at a glance. Picking one folds the intro away and brings up a short
-// verdict and the button.
+// One thing to start with. Each issue with how much residents care and how
+// soon a first win could come, lined up so the cards can be compared at a
+// glance. Picking one folds the intro away and brings up a short verdict and
+// the button. Where the visit put Residents first this is the last step
+// before the Recap, and it opens on the tease.
 //
 // The two facts are a search's rating. Until the cards are rated the step
 // says it is finding issues; nothing stands in for a rating.
 export const PrioritiesStep = ({
   cards: shownCards,
+  tease,
   kind,
   place,
   words,
@@ -140,6 +148,8 @@ export const PrioritiesStep = ({
 }: {
   // Null while the cards are not ready to show.
   cards: FocusCard[] | null
+  // Open on "One last thing" before the step itself.
+  tease: boolean
   kind: FocusKind
   place: string | null
   words: OfficeWords
@@ -149,7 +159,11 @@ export const PrioritiesStep = ({
   onNext: () => void
 }): React.JSX.Element => {
   const copy = WARM_WELCOME_COPY.priorities
-  const offset = useEntranceOffset()
+  const stepOffset = useEntranceOffset()
+  const [view, setView] = useState<'tease' | 'main'>(tease ? 'tease' : 'main')
+  const handoff = useHandoff(view)
+  const { shown, entered } = handoff
+  const offset = entered ? 0 : stepOffset
   const [verdictRun, setVerdictRun] = useState(0)
   const cardsRef = useRef<HTMLDivElement>(null)
   const confetti = useConfetti()
@@ -180,9 +194,10 @@ export const PrioritiesStep = ({
   // can arrive later still. Either can leave the confetti's pile no room.
   const [captionDue, setCaptionDue] = useState(false)
   useEffect(() => {
+    if (shown !== 'main') return
     const timer = setTimeout(() => setCaptionDue(true), offset + CAPTION_AT_MS)
     return () => clearTimeout(timer)
-  }, [offset])
+  }, [shown, offset])
   const [cameLate, setCameLate] = useState(false)
   useEffect(() => {
     if (captionDue && waiting) setCameLate(true)
@@ -199,10 +214,19 @@ export const PrioritiesStep = ({
     return () => clearTimeout(timer)
   }, [lateLayout, layout, confetti])
 
+  useEffect(() => {
+    if (view !== 'tease') return
+    const timer = setTimeout(
+      () => setView('main'),
+      prefersReducedMotion() ? 0 : stepOffset + TEASE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [view, stepOffset])
+
   useDock(
-    `priorities-${chosen ? 'picked' : 'main'}`,
+    `priorities-${shown === 'main' && chosen ? 'picked' : shown}`,
     0,
-    chosen
+    shown === 'main' && chosen
       ? [
           {
             key: 'start',
@@ -219,89 +243,120 @@ export const PrioritiesStep = ({
 
   return (
     <div className="wrap center" style={{ gap: 22 }}>
-      <div className="col center" style={{ gap: 22, width: '100%' }}>
-        <Title cardsRef={cardsRef} />
-        <div className={cx('fold', chosen && 'off')}>
-          <div>
-            <p className="lede" style={{ maxWidth: '52ch' }}>
-              <Words
-                delay={600}
-                index={
-                  countWords(copy.titleLead) + 1 + countWords(copy.titleTail)
-                }
-              >
-                {lede}
+      <EntranceOffset value={offset}>
+        {shown === 'tease' && (
+          <div className={cx('col center', handoffClass(handoff))}>
+            <h1 className="tease" aria-label={WARM_WELCOME_COPY.tease}>
+              <Words>
+                {WARM_WELCOME_COPY.tease}
+                <span className="dots" aria-hidden>
+                  {[0, 1, 2].map((dot) => (
+                    <i
+                      key={dot}
+                      style={vars({
+                        '--k': dot,
+                        '--dd': `${stepOffset + DOT_FIRST_MS}ms`,
+                      })}
+                    >
+                      .
+                    </i>
+                  ))}
+                </span>
               </Words>
-            </p>
-            <Caption
-              key={waiting ? 'waiting' : 'cards'}
-              delay={cameLate && !waiting ? 0 : CAPTION_AT_MS}
-            >
-              {waiting
-                ? copy.searching
-                : cards.length > 0
-                  ? copy.caption(kind, place)
-                  : ''}
-            </Caption>
+            </h1>
           </div>
-        </div>
-        <div
-          ref={cardsRef}
-          className="picks"
-          role="radiogroup"
-          aria-label={copy.group(kind)}
-        >
-          {cards.map((card, index) => (
-            <Tap
-              key={card.key}
-              className={cx('pk ui', picked === card.key && 'on')}
-              role="radio"
-              aria-checked={picked === card.key}
-              style={vars({
-                '--d': `${cameLate ? LATE_CARD_GAP_MS * index : offset + 1200 + 120 * index}ms`,
-              })}
-              onClick={() => {
-                if (picked && picked !== card.key) {
-                  setVerdictRun((run) => run + 1)
-                }
-                onPick(card.key)
-              }}
-            >
-              <span className="head">
-                <span className="t">{card.title}</span>
-              </span>
-              <CardFacts card={card} />
-            </Tap>
-          ))}
-        </div>
-        <div className={cx('fold', !chosen && 'off')}>
-          <div>
-            <div
-              key={verdictRun}
-              className={cx('verdict', verdictRun > 0 && 'swap')}
-              role="status"
-            >
-              <span className="ic">
-                <SparklesIcon className="i" aria-hidden />
-              </span>
-              <div className="vtext">
-                <p>
-                  <b>{verdict?.title}</b> <span>{verdict?.text}</span>
+        )}
+        {shown === 'main' && (
+          <div
+            className={cx('col center', handoffClass(handoff))}
+            style={{ gap: 22, width: '100%' }}
+          >
+            <Title cardsRef={cardsRef} />
+            <div className={cx('fold', chosen && 'off')}>
+              <div>
+                <p className="lede" style={{ maxWidth: '52ch' }}>
+                  <Words
+                    delay={600}
+                    index={
+                      countWords(copy.titleLead) +
+                      1 +
+                      countWords(copy.titleTail)
+                    }
+                  >
+                    {lede}
+                  </Words>
                 </p>
-                {FOCUS_VERDICTS.map((each) => (
-                  <p
-                    key={each.title + each.text}
-                    className="vsize"
-                    aria-hidden
-                    data-title={each.title}
-                    data-text={each.text}
-                  />
-                ))}
+                <Caption
+                  key={waiting ? 'waiting' : 'cards'}
+                  delay={cameLate && !waiting ? 0 : CAPTION_AT_MS}
+                >
+                  {waiting
+                    ? copy.searching
+                    : cards.length > 0
+                      ? copy.caption(kind, place)
+                      : ''}
+                </Caption>
+              </div>
+            </div>
+            <div
+              ref={cardsRef}
+              className="picks"
+              role="radiogroup"
+              aria-label={copy.group(kind)}
+            >
+              {cards.map((card, index) => (
+                <Tap
+                  key={card.key}
+                  className={cx('pk ui', picked === card.key && 'on')}
+                  role="radio"
+                  aria-checked={picked === card.key}
+                  style={vars({
+                    '--d': `${cameLate ? LATE_CARD_GAP_MS * index : offset + 1200 + 120 * index}ms`,
+                  })}
+                  onClick={() => {
+                    if (picked && picked !== card.key) {
+                      setVerdictRun((run) => run + 1)
+                    }
+                    onPick(card.key)
+                  }}
+                >
+                  <span className="head">
+                    <span className="t">{card.title}</span>
+                  </span>
+                  <CardFacts card={card} />
+                </Tap>
+              ))}
+            </div>
+            <div className={cx('fold', !chosen && 'off')}>
+              <div>
+                <div
+                  key={verdictRun}
+                  className={cx('verdict', verdictRun > 0 && 'swap')}
+                  role="status"
+                >
+                  <span className="ic">
+                    <SparklesIcon className="i" aria-hidden />
+                  </span>
+                  <div className="vtext">
+                    <p>
+                      <b>{verdict?.title}</b> <span>{verdict?.text}</span>
+                    </p>
+                    {FOCUS_VERDICTS.map((each) => (
+                      <p
+                        key={each.title + each.text}
+                        className="vsize"
+                        aria-hidden
+                        data-title={each.title}
+                        data-text={each.text}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        )}
+      </EntranceOffset>
     </div>
   )
 }

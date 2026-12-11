@@ -59,6 +59,7 @@ export const useShownFocus = ({
   current,
   searchOver,
   saved,
+  waited,
 }: {
   // The cards as gp-api has them now.
   options: FocusOption[]
@@ -70,6 +71,9 @@ export const useShownFocus = ({
   searchOver: boolean
   // They picked on an earlier visit, so these are the cards they picked from.
   saved: boolean
+  // The wait for a rating was spent on another step, so the cards show as
+  // they are.
+  waited: boolean
 }): ShownFocusCard[] | null => {
   const [shown, setShown] = useState<ShownFocusCard[] | null>(null)
   const [waitedOut, setWaitedOut] = useState(false)
@@ -90,13 +94,14 @@ export const useShownFocus = ({
     }
     if (
       saved ||
+      waited ||
       waitedOut ||
       cardsReady(options, current && searchOver) ||
       (current && searchOver)
     ) {
       setShown(options.map((option) => asShown(option, false)))
     }
-  }, [active, options, shown, saved, waitedOut, current, searchOver])
+  }, [active, options, shown, saved, waited, waitedOut, current, searchOver])
 
   return shown
 }
