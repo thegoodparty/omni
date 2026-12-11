@@ -13,6 +13,7 @@ import { WITHHELD_NEEDS_SETUP } from './gate.util'
 // and are not sent.
 export const HANDOFF_SUITES: Partial<Record<string, CaseScoutSuite>> = {
   chief_of_staff: 'chief_of_staff_checks',
+  campaign_assistant: 'campaign_assistant_checks',
 }
 
 // The night's handoff to the Delegate swarm, built from bundle.json and

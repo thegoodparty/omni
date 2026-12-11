@@ -70,7 +70,7 @@ describe('CaseScoutCaseListsService.read', () => {
   it('reads only the JSON for an agent with no assertion list', async () => {
     const fetchSpy = stubMain({ suite: SUITE, list: LIST })
 
-    const list = await caseLists().read('campaign_assistant')
+    const list = await caseLists().read('ordinance_flow')
 
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(list.caseIds).toEqual(new Set(['pairwise-case', 'json-only']))

@@ -52,5 +52,5 @@ Delegate's instruction takes version 2.
 
 ## Revisit if
 
-Campaign Assistant gets an assertion suite (add it to `HANDOFF_SUITES` and
-`SUITE_PATHS`), or pairwise suites resume.
+another agent gets an assertion suite (add it to `HANDOFF_SUITES` and
+`SUITE_PATHS`, as Campaign Manager's was), or pairwise suites resume.

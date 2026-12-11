@@ -14,7 +14,10 @@ export const CASE_SCOUT_HANDOFF_VERSION = 2
 // packages/gp-api/src/chats/general/*/<suite>.eval.ts, whose cases live in
 // <suite>.cases.json (AssertionCaseListSchema). Delegate appends each case to
 // that file's `knownFailing` list, never to `active`.
-export const CASE_SCOUT_SUITES = ['chief_of_staff_checks'] as const
+export const CASE_SCOUT_SUITES = [
+  'chief_of_staff_checks',
+  'campaign_assistant_checks',
+] as const
 export const CaseScoutSuiteSchema = z.enum(CASE_SCOUT_SUITES)
 export type CaseScoutSuite = z.infer<typeof CaseScoutSuiteSchema>
 

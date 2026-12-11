@@ -479,7 +479,7 @@ describe('draftLoaderIssue', () => {
   })
 
   it('refuses an agent with no assertion list', () => {
-    expect(draftLoaderIssue('campaign_assistant', draft)).toContain(
+    expect(draftLoaderIssue('ordinance_flow', draft)).toContain(
       'no assertion case list',
     )
   })
