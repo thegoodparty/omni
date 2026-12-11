@@ -288,25 +288,37 @@ const trackOrgSwitch = (org: Organization) => {
 
 // The resident shell's switcher. A resident has no dashboard and no sidebar, so
 // this is a menu in their own header rather than `OrganizationPicker` (a
-// sidebar item) — but it reads the same context and takes the same destination
-// rule, so a resident who also holds a campaign, an office or a volunteer seat
-// has one way back to it from the panel.
+// sidebar item), and it takes the list as props instead of reading the org
+// context: the panel this page is showing is not the ambient org (it must never
+// be, see `residentOnlyOfficeSlug`), so the context would name the wrong one in
+// the trigger. It shares the picker's destination rule (`orgHomePath`), so a
+// resident who also holds a campaign, an office or a volunteer seat has one way
+// back to it from the panel.
 //
 // It renders nothing for a user who holds only their resident membership: there
 // is nothing to switch to, and a control with one item is a dead end.
-export const ResidentOrgSwitcher = (): React.JSX.Element | null => {
-  const ctx = useContext(OrganizationContext)
+export const ResidentOrgSwitcher = ({
+  organizations,
+  activeSlug,
+}: {
+  organizations: Organization[]
+  activeSlug: string
+}): React.JSX.Element | null => {
   const router = useRouter()
 
-  if (!ctx || !ctx.selected || ctx.organizations.length < 2) return null
+  if (organizations.length < 2) return null
 
-  const { organizations, selected, setSelectedSlug } = ctx
+  const selected =
+    organizations.find((org) => org.slug === activeSlug) ?? organizations[0]
 
   const handleOrgSwitch = (org: Organization) => {
-    if (org.slug === selected.slug) return
+    if (!selected || org.slug === selected.slug) return
     trackOrgSwitch(org)
-    startTransition(() => setSelectedSlug(org.slug))
-    router.push(orgHomePath(org))
+    // The cookie is written before the navigation because the destination's
+    // server render reads it for X-Organization-Slug; the push then re-runs the
+    // tree against the org the user picked.
+    setCookie(ORG_SLUG_COOKIE, org.slug)
+    startTransition(() => router.push(orgHomePath(org)))
   }
 
   return (
@@ -314,7 +326,7 @@ export const ResidentOrgSwitcher = (): React.JSX.Element | null => {
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="small" className="gap-1">
           <span className="max-w-[200px] truncate">
-            {selected.name ?? 'Your account'}
+            {selected?.name ?? 'Your account'}
           </span>
           <ChevronDown className="size-4" />
         </Button>
@@ -322,7 +334,7 @@ export const ResidentOrgSwitcher = (): React.JSX.Element | null => {
       <DropdownMenuContent align="end" className="min-w-56">
         <DropdownMenuGroup>
           {organizations.map((org) => {
-            const isSelected = org.slug === selected.slug
+            const isSelected = org.slug === selected?.slug
             const office =
               org.customPositionName ?? org.positionName ?? org.position?.name
             const secondaryLine = [org.ownerName, office]

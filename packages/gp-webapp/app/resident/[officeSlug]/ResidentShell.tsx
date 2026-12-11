@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import type { Organization } from 'gpApi/api-endpoints'
 import { Button, GoodPartyOrgLogoWordmark } from '@styleguide'
 import { ResidentOrgSwitcher } from '@shared/organization-picker'
 import SignOutLink from './SignOutLink'
@@ -13,9 +14,13 @@ import SignOutLink from './SignOutLink'
 export default function ResidentShell({
   officeName,
   officialName,
+  organizations,
+  activeSlug,
 }: {
   officeName: string | null
   officialName: string | null
+  organizations: Organization[]
+  activeSlug: string
 }): React.JSX.Element {
   const office = officeName ?? 'your elected official'
   const official = officialName ?? 'Your elected official'
@@ -27,7 +32,10 @@ export default function ResidentShell({
           <GoodPartyOrgLogoWordmark className="h-7" />
         </Link>
         <div className="flex items-center gap-2">
-          <ResidentOrgSwitcher />
+          <ResidentOrgSwitcher
+            organizations={organizations}
+            activeSlug={activeSlug}
+          />
           <SignOutLink />
         </div>
       </header>

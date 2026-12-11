@@ -1185,12 +1185,10 @@ describe('ResidentOrgSwitcher', () => {
 
   const renderSwitcher = (initialOrganizations: Organization[]) =>
     render(
-      <OrganizationProvider
-        initialOrganizations={initialOrganizations}
-        initialSlug={initialOrganizations[0]?.slug ?? null}
-      >
-        <ResidentOrgSwitcher />
-      </OrganizationProvider>,
+      <ResidentOrgSwitcher
+        organizations={initialOrganizations}
+        activeSlug={initialOrganizations[0]?.slug ?? ''}
+      />,
     )
 
   it('renders nothing for a resident-only account', () => {

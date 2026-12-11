@@ -4,7 +4,6 @@ import type { JoinOfficeLookupResponse } from '@goodparty_org/contracts'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { OrganizationProvider } from '@shared/organization-picker'
 import ResidentShell from './ResidentShell'
 
 const meta = pageMetaData({
@@ -24,10 +23,13 @@ export const dynamic = 'force-dynamic'
 // surface trusts.
 //
 // The switcher is the way back. A person can be a resident of one office and a
-// candidate, an official or a volunteer somewhere else, so the shell hands the
-// full org list to the provider and `ResidentOrgSwitcher` renders a menu only
-// when there is more than one to pick from — a resident-only account gets no
-// control at all.
+// candidate, an official or a volunteer somewhere else, so the shell renders
+// `ResidentOrgSwitcher`, which reads the org list from the root provider
+// (`PageWrapper` mounts it for every authed page) and renders nothing when
+// there is only one org to pick from — a resident-only account gets no control
+// at all. Deliberately not seeded with this page's own slug: visiting a panel
+// must not make it the ambient org, so the selection stays whatever the cookie
+// resolves to, which for a multi-org account is the user's own org.
 export default async function ResidentPage({
   params,
 }: PageProps<'/resident/[officeSlug]'>): Promise<React.JSX.Element> {
@@ -55,14 +57,11 @@ export default async function ResidentPage({
   // real, so the shell renders with what it already knows rather than 404ing
   // the one page this account has.
   return (
-    <OrganizationProvider
-      initialOrganizations={organizations}
-      initialSlug={membership.slug}
-    >
-      <ResidentShell
-        officeName={lookup?.office?.officeName ?? null}
-        officialName={lookup?.office?.officialName ?? null}
-      />
-    </OrganizationProvider>
+    <ResidentShell
+      officeName={lookup?.office?.officeName ?? null}
+      officialName={lookup?.office?.officialName ?? null}
+      organizations={organizations}
+      activeSlug={membership.slug}
+    />
   )
 }
