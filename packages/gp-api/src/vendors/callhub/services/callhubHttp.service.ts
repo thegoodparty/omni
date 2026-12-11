@@ -32,7 +32,8 @@ export class CallhubHttpService extends CallhubBaseConfig {
     return {
       ...config,
       baseURL: this.baseUrl,
-      // A caller may cap the configured timeout; none may extend it.
+      // A caller sets the timeout for its own request; the configured one is
+      // the default. The rental's rented-number read caps it.
       timeout: config?.timeout ?? this.httpTimeoutMs,
       headers: {
         Authorization: `Token ${this.apiKey}`,
