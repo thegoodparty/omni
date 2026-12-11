@@ -17,13 +17,14 @@ describe('replication alerts', () => {
     }
   })
 
-  it('watches the slot on both clusters, and the NLB and Lambda that exist', () => {
+  it('watches the slot, the NLB and the Lambda in both environments', () => {
     expect(replicationAlerts.map((a) => a.slug).sort()).toEqual(
       [
         'cdc-dev-replication-slot-lag',
         'cdc-dev-replication-nlb-no-healthy-target',
         'cdc-dev-replication-ip-sync-errors',
         'cdc-prod-replication-slot-lag',
+        'cdc-prod-replication-nlb-no-healthy-target',
         'cdc-prod-replication-ip-sync-errors',
       ].sort(),
     )

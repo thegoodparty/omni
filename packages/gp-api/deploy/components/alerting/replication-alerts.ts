@@ -42,8 +42,7 @@ const SLOT_LAG_THRESHOLD: Record<ReplicationEnv, number> = {
 
 /**
  * The replication NLB's CloudWatch dimensions. They carry the AWS-generated
- * suffix of each ARN, so an environment is added here once its NLB exists.
- * Prod's NLB is created in step 6.2 of the plan.
+ * suffix of each ARN, so they change if the NLB or target group is replaced.
  */
 const NLB: Partial<
   Record<ReplicationEnv, { LoadBalancer: string; TargetGroup: string }>
@@ -51,6 +50,10 @@ const NLB: Partial<
   dev: {
     LoadBalancer: 'net/gp-api-db-dev-replication/0b9a927dd8f68691',
     TargetGroup: 'targetgroup/gp-api-db-dev-replication/5953425e2b5842e6',
+  },
+  prod: {
+    LoadBalancer: 'net/gp-api-db-prod-replication/67adec702d0ff070',
+    TargetGroup: 'targetgroup/gp-api-db-prod-replication/4de8c5a0ddeefbe9',
   },
 }
 
