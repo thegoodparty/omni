@@ -39,8 +39,8 @@ export const aiLocalNewsOutletSchema = z.object({
 
 // `.min(1)` enforces an outlet floor at validation time. If the model returns
 // zero outlets for an obscure jurisdiction the structured stage throws, the
-// catch in `runFetch` calls `expirePending`, and the next request retries
-// instead of permanently caching `{ status: 'ready', outlets: [] }`.
+// catch in `runFetch` records a failure, and a request after the cooldown
+// retries instead of permanently caching `{ status: 'ready', outlets: [] }`.
 export const aiOutletsToolResultSchema = z.object({
   outlets: z.array(aiLocalNewsOutletSchema).min(1),
 })
