@@ -5,8 +5,8 @@ cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones (turns, a condition and 1 to 4
 statements), runs every draft through the PII gate, and writes the night's
 de-identified cases as a handoff for the Delegate swarm, which, when sending is
-on, appends them to the agent's assertion case list as known-failing cases and
-opens the PR. Only Chief of Staff has an assertion suite
+on, opens a PR per case that adds it to the agent's assertion case list and
+tries to fix the agent. Only Chief of Staff has an assertion suite
 (`chats/general/chief-of-staff/chief_of_staff_checks.cases.json`); other
 agents' drafts stay in the bucket. Design: the Universal Judge Case Iteration
 TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
@@ -219,11 +219,12 @@ many; then the estimate the spend cap counts, tonight against the cap.
 (`SLACK_APP_BOT_TOKEN`) must be a member, or the note fails and the night
 dead-letters.
 
-**A scout case lands known-failing.** It was drafted from a chat that went
-badly, so its statements are false on current code. Delegate appends it to
-`knownFailing`, which runs only with `JUDGE_KNOWN_FAILING=1` and never in the
-PR guard, so the case blocks nothing. It moves to `active` in the PR that fixes
-the agent. Decision record:
+**A scout case lands in `active` only once it passes.** It was drafted from a
+chat that went badly, so its statements are false on current code. `active`
+runs in the PR guard and `knownFailing` never does (`JUDGE_KNOWN_FAILING=1`
+runs it locally). Delegate's PR adds the case with a fix, or the reviewer moves
+it to `knownFailing`, so a merged case never blocks an unrelated PR. Decision
+record:
 `docs/adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md`.
 
 ## Retries
@@ -247,15 +248,16 @@ the agent. Decision record:
 
 ## How a case PR merges
 
-Sending is paused, so Delegate opens no case PRs. Once it resumes, Delegate
-appends each batch to `knownFailing` and opens one PR a night from
-`case-scout/<runId>`. A prod batch's PR turns on GitHub auto-merge (merge
-commit) as soon as it opens, so it merges once the required checks and the
-review bot pass; a dev batch's PR is a draft with `[dev]` in the title that
-never merges. There is no stability step: a known-failing case blocks no PR,
-so nothing has to prove it steady first. Delegate's steps live in its
-`case-scout-handoff` workflow, changed by asking Delegate in Slack. Decision
-record: `docs/adr/2026-12-11-case-scout-prs-merge-themselves.md`.
+Sending is paused, so Delegate opens no case PRs. Once it resumes, Delegate's
+`case-scout-handoff` workflow (changed by asking Delegate in Slack) opens one
+PR per prod case. The PR adds the case to the suite's `active` list and tries
+to fix the agent so the case passes. The PR's "AI Evals" check judges each
+push, with up to 5 fix pushes. If the case still fails, the PR says so and the
+reviewer can move it to `knownFailing` instead. A person reviews and merges
+every case PR; nothing auto-merges. A dev batch opens one draft PR adding its
+cases to `knownFailing`, with no fix attempts. There is no stability step.
+Decision record:
+`docs/adr/2026-12-11-delegate-adds-each-scout-case-and-tries-to-fix-it.md`.
 
 ## Inference and spend
 
