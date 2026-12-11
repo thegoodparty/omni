@@ -415,4 +415,32 @@ describe('WalkListPdf', () => {
     // No grid to head when there are no rows under it.
     expect(text).not.toContain('DO THEY SUPPORT YOU?')
   })
+
+  it('prints the talking points once, on their own first page', async () => {
+    const plain = await render([stop()])
+    const withPoints = await renderWalkListPdf({
+      turfName: 'Elm & Cedar',
+      payload: {
+        ...payload([stop()]),
+        talkingPoints:
+          "Hi, I'm Dana and I'm running for city council.\n• Fix the potholes on Elm\n• Keep the library open on Sundays",
+      },
+    })
+    const text = pdfText(withPoints)
+
+    expect(pageCount(withPoints)).toBe(pageCount(plain) + 1)
+    expect(text.indexOf('Talking points')).toBeLessThan(
+      text.indexOf('DO THEY SUPPORT YOU?'),
+    )
+    expect(text.match(/Fix the potholes on Elm/g)).toHaveLength(1)
+    expect(text).toContain("Hi, I'm Dana and I'm running for city council.")
+    // The marker is drawn as a dot, not printed as a glyph.
+    expect(text).not.toContain('•')
+  })
+
+  it('adds no talking points page to a list with none stored', async () => {
+    const text = await renderText([stop()])
+
+    expect(text).not.toContain('Talking points')
+  })
 })
