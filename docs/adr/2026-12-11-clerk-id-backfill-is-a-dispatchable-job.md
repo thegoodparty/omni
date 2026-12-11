@@ -78,7 +78,7 @@ operator.
   unreachable would lock a person out of an account they can reach — the exact
   failure this record is written to prevent.
 - **A static list that claims completeness.** Measured against production's
-  157, the classifier names 96 of the 144 unreachable addresses and no
+  157, the classifier names 108 of the 144 unreachable addresses and no
   reachable one. The remaining 48 are custom domains and run-on typos that no
   fixed list can see. It is a conservative subset by construction, so the
   `count` output is compared to the expected cohort before the first mint.

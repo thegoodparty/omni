@@ -243,6 +243,26 @@ describe('the userClerkIdBackfill job', () => {
     },
   )
 
+  // A run-on is a single label, so it never reached the multi-label branch.
+  // It is the dominant typo in the cohort and has to be classified.
+  it.each([
+    'gmail.coms',
+    'gmail.comrainylois',
+    'gmail.combriankret',
+    'gmail.comsss',
+  ])('classifies the run-on %s as unreachable', async (domain) => {
+    await makeUser(`runon@${domain}`)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: false,
+      maxUserId: 1_000_000,
+    })
+    await expectRefusal(/Refusing to mint without lock/)
+  })
+
   // The typo wins over the suffix exemption: three letters, not a ccTLD shape.
   it('still flags a typo TLD wrapped in a ccTLD-like suffix', async () => {
     await makeUser('typo@gmail.com.con')
@@ -386,23 +406,18 @@ describe('the userClerkIdBackfill job', () => {
   // could never be retried: the identity would stay redeemable on a domain
   // nobody can reach. Lock runs first, which leaves the row in scope, so the
   // retry (attempts: 2) locks it and binds it.
-  it('retries a lock that failed, reusing the identity the first attempt made', async () => {
+  it('reuses the identity the first attempt made when a lock fails', async () => {
     await makeUser('lockfails@gmail.con')
+
+    // Attempt 1: create succeeds, lock fails. Attempt 2: the identity is found
+    // verified, so it must be bound rather than minted again.
     vi.spyOn(clerkClient.users, 'lockUser')
       .mockRejectedValueOnce(new Error('clerk 503'))
-      .mockResolvedValue({ id: 'user_backfill_0' } as never)
-    // The second attempt's createUser is refused because the first attempt
-    // already made the identity: the retry must reuse it, not mint another.
-    vi.mocked(clerkClient.users.createUser).mockImplementationOnce(async () => {
-      throw Object.assign(new Error('identifier exists'), {
-        status: 422,
-        errors: [{ code: 'form_identifier_exists' }],
-      })
-    })
+      .mockResolvedValue({ id: 'user_first' } as never)
     vi.spyOn(clerkClient.users, 'getUserList')
       .mockResolvedValueOnce({ data: [] } as never)
       .mockResolvedValue({
-        data: [clerkIdentity('user_backfill_0', 'lockfails@gmail.con')],
+        data: [clerkIdentity('user_first', 'lockfails@gmail.con')],
       } as never)
 
     await dispatch({
@@ -415,8 +430,38 @@ describe('the userClerkIdBackfill job', () => {
     })
     await service.jobs.settle({ allowDeadLetters: true })
 
+    // One credential for one person: the retry bound what attempt one minted
+    // instead of minting a second.
+    expect(clerkClient.users.createUser).toHaveBeenCalledTimes(1)
     expect(clerkClient.users.lockUser).toHaveBeenCalledTimes(2)
-    expect(await clerkIdOf('lockfails@gmail.con')).toBe('user_backfill_0')
+    expect(await clerkIdOf('lockfails@gmail.con')).toBe('user_first')
+  })
+
+  it('reuses an identity when create answers form_identifier_exists', async () => {
+    await makeUser('raced.create@gmail.con')
+    vi.mocked(clerkClient.users.createUser).mockRejectedValueOnce(
+      Object.assign(new Error('identifier exists'), {
+        status: 422,
+        errors: [{ code: 'form_identifier_exists' }],
+      }),
+    )
+    vi.spyOn(clerkClient.users, 'getUserList')
+      .mockResolvedValueOnce({ data: [] } as never)
+      .mockResolvedValue({
+        data: [clerkIdentity('user_pre_existing', 'raced.create@gmail.con')],
+      } as never)
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
+    })
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(await clerkIdOf('raced.create@gmail.con')).toBe('user_pre_existing')
   })
 
   // The other half of the same invariant: a lock that keeps failing must not

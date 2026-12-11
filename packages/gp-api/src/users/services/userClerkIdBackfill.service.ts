@@ -42,10 +42,12 @@ const MAJOR_EMAIL_PROVIDER =
  * Errs toward `false`, because the two mistakes are not equal: a wrong `true`
  * locks somebody out of an account they can reach, while a wrong `false` mints
  * an unreachable identity unlocked and leaves it redeemable. Measured against
- * production's 157 rows this classifies 96 of the 144 unreachable addresses
- * with **zero** false positives; the other 48 are custom domains
- * (`lpsols.com`, `joshforwash.com`) that no fixed list can know, which is why
- * the `count` run exists and why its output is checked by hand before a mint.
+ * production's 157 rows this classifies 108 of the 144 unreachable addresses
+ * with **zero** false positives; the other 36 are custom domains
+ * (`lpsols.com`, `joshforwash.com`) and dead addresses no fixed list can know,
+ * which is why the `count` run exists and its `wouldStayUnlocked` list is
+ * checked by hand before a mint. Re-derive the number by running the classifier
+ * over the cohort; never trust a figure written here.
  */
 export const isUnresolvableDomain = (email: string): boolean => {
   const normalised = email.trim().toLowerCase()
@@ -61,13 +63,23 @@ export const isUnresolvableDomain = (email: string): boolean => {
     // reach their account. The cctld shape is checked before any typo test.
     if (REAL_MULTI_LABEL_SUFFIX.test(tld)) return false
 
-    // A known provider name followed by something that is not its domain:
-    // `gmail.con`, `gmail.comrainylois`, `goodparty.og`.
     if (normalised.endsWith('.con') || normalised.endsWith('.vom')) return true
     return tld.length > 3 && MAJOR_EMAIL_PROVIDER.test(provider)
   }
 
-  return UNRESOLVABLE_MISTYPED_TLD.test(tld)
+  if (UNRESOLVABLE_MISTYPED_TLD.test(tld)) return true
+
+  // A run-on: someone kept typing after `.com`, so `gmail.coms` and
+  // `gmail.comrainylois` are a real TLD with a broken domain. This is the
+  // dominant typo in the cohort and a single label, which is why it needs its
+  // own branch rather than the multi-label one above. Scoped to a known
+  // provider and a `com...` tail so a legitimate domain with a long TLD
+  // (`example.museum`) is never touched.
+  return (
+    MAJOR_EMAIL_PROVIDER.test(provider) &&
+    tld.length > 3 &&
+    tld.startsWith('com')
+  )
 }
 
 type ClerkIdentity = { id: string }
