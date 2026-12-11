@@ -33,7 +33,6 @@ const mockUser: User = {
   zip: '12345',
   metaData: null,
   passwordResetToken: null,
-  roles: [],
   clerkId: null,
   personId: null,
   peerlyAgentId: null,

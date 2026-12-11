@@ -1,11 +1,3 @@
-enum UserRole {
-  admin
-  sales
-  candidate
-  campaignManager
-  demo
-}
-
 model User {
   id                          Int                              @id @default(autoincrement())
   createdAt                   DateTime                         @default(now()) @map("created_at")
@@ -29,11 +21,6 @@ model User {
   peerlyAgentId               String?                          @map("peerly_agent_id")
   phone                       String?
   zip                         String?
-  /// Deprecated and unread: no route authorizes on it any more. Dropped, with
-  /// the `UserRole` enum, in the follow-up PR that ships the migration — an old
-  /// task still names this column in every `user` SELECT during a rollout, so
-  /// the column outlives its last reader by one deploy.
-  roles                       UserRole[]                       @default([])
   /// [UserMetaData]
   metaData                    Json?                            @map("meta_data") @db.JsonB
   campaignUpdateHistory       CampaignUpdateHistory[]

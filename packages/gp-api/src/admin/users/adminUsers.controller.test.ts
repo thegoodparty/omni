@@ -22,7 +22,6 @@ const mockUser: User = {
   zip: '12345',
   metaData: null,
   passwordResetToken: null,
-  roles: [],
   clerkId: 'user_admin_clerk_id',
   personId: null,
   peerlyAgentId: null,
