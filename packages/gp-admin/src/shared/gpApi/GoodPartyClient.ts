@@ -1,5 +1,4 @@
 import { HttpClient } from './http/HttpClient'
-import { AdminAgentRunsResource } from './resources/AdminAgentRunsResource'
 import { AdminBackgroundAgentRunsResource } from './resources/AdminBackgroundAgentRunsResource'
 import { AdminJobDeadLettersResource } from './resources/AdminJobDeadLettersResource'
 import { EmailOutreachAdminResource } from './resources/EmailOutreachAdminResource'
@@ -24,7 +23,6 @@ export type GoodPartyClientConfig = {
 
 export class GoodPartyClient {
   readonly admin: AdminResource
-  readonly adminAgentRuns: AdminAgentRunsResource
   readonly adminBackgroundAgentRuns: AdminBackgroundAgentRunsResource
   readonly adminJobDeadLetters: AdminJobDeadLettersResource
   readonly smsOutreachAdmin: SmsOutreachAdminResource
@@ -44,7 +42,6 @@ export class GoodPartyClient {
   private constructor(gpApiRootUrl: string, getToken: () => Promise<string>) {
     const httpClient = new HttpClient(gpApiRootUrl, getToken)
     this.admin = new AdminResource(httpClient)
-    this.adminAgentRuns = new AdminAgentRunsResource(httpClient)
     this.adminBackgroundAgentRuns = new AdminBackgroundAgentRunsResource(
       httpClient
     )

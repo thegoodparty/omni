@@ -17,9 +17,8 @@ export default async function UserLayout({
 }: UserLayoutProps) {
   // gp-api's UserOwnerOrAdminGuard auto-passes any m2mToken-bearing request, so
   // per-staff authz is the admin app's responsibility — enforce READ_USERS here
-  // before fetching, mirroring the gated agent-runs layout. Without this, an
-  // under-privileged staff member could enumerate /dashboard/users/<id> and
-  // server-render any user's PII.
+  // before fetching. Without this, an under-privileged staff member could
+  // enumerate /dashboard/users/<id> and server-render any user's PII.
   const { has } = await auth()
   if (!has?.({ permission: PERMISSIONS.READ_USERS })) {
     notFound()
