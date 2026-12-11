@@ -713,6 +713,64 @@ describe('the userClerkIdBackfill job', () => {
     expect(await clerkIdOf('unreachable.count@gmail.coms')).toBeNull()
   })
 
+  // The staged flow end to end: what count reports is exactly what mint needs.
+  // No test passed one into the other before, so a mismatch between the two
+  // would only have surfaced on the first real production dispatch.
+  it('accepts the window and acknowledgements a count reported', async () => {
+    const staged = await makeUser('staged@gmail.com')
+    await makeUser('left.alone@gmail.com')
+
+    const info = vi.spyOn(
+      service.app.get(UserClerkIdBackfillService).logger,
+      'info',
+    )
+    await dispatch({ mode: 'count', cohort: 'all', limit: 10, lock: true })
+    await service.jobs.settle()
+
+    const reported = countPayload(info) as {
+      maxUserId: number
+      wouldStayUnlocked: { id: number; email: string }[]
+    }
+
+    // The reported window closes on the last row count would touch, which is
+    // inside the batch it previewed.
+    expect(reported.maxUserId).toBeGreaterThanOrEqual(staged.id)
+    expect(reported.wouldStayUnlocked.map((r) => r.email)).toContain(
+      'staged@gmail.com',
+    )
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: reported.maxUserId,
+      allowUnlockedUserIds: reported.wouldStayUnlocked.map((r) => r.id),
+    })
+    await service.jobs.settle()
+
+    // Both rows are inside the window count previewed, so both are processed.
+    expect(await clerkIdOf('staged@gmail.com')).not.toBeNull()
+    expect(await clerkIdOf('left.alone@gmail.com')).not.toBeNull()
+  })
+
+  // A window narrower than its contents is refused, not silently truncated:
+  // the operator previewed a set and gets that set or nothing.
+  it('refuses a window holding more rows than the limit', async () => {
+    const first = await makeUser('narrow.one@gmail.com')
+    await makeUser('narrow.two@gmail.com')
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 1,
+      lock: true,
+      maxUserId: first.id + 1,
+      allowUnlockedUserIds: await ackAll(),
+    })
+    await expectRefusal(/window holds 2 row\(s\) but limit is 1/)
+  })
+
   it('counts wouldLock as zero when the dispatch will not lock', async () => {
     await makeUser('unreachable.count@gmail.com.con')
 
