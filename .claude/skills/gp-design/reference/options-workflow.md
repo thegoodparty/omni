@@ -138,28 +138,34 @@ copying them.
 4. **Write how we read the task.** It is not a product brief: when the ticket
    has a product brief or one-pager, read it, build on it and link it rather
    than restate it. Answer the questions in `reference/review-lens.md` from the
-   ticket, the code and, if you have it, Amplitude (device split, baseline). Write
+   ticket, the code and, if you have it, Amplitude (device split). Write
    "Unknown" where you can't answer, never a guess. Every Unknown, every
    conflict between the rulebook and the code, every ticket claim the code
    doesn't match, every ADR from step 1 an option would reverse or weaken, with the task clause that asks for it (its
    title and `decided_by`), and every decision for a person goes in
    `#questions` on the page and in the post-back, under "Decisions needed".
    Which list a rulebook vs code conflict goes in: "Existing screens" item 2
-   in `reference/wireframe-build.md`. For the baseline, try the
-   `query-analytics-data` skill (`amp` CLI), then the Amplitude MCP; if
-   neither is reachable, write "Unknown". Don't ask the person for it; list
-   it under "Decisions needed" with the query someone should run. When the
-   feature has no traffic yet, use the nearest sibling flow's numbers as a
-   proxy, labelled as a proxy, and put "Unknown" for the feature itself in
-   `#questions`. Before
-   you list a decision, answer it yourself if the rulebook, `learned.md` or
-   the designer's direction already does, and name the rule. When the
+   in `reference/wireframe-build.md`. Before you list a decision, answer it
+   yourself if the rulebook, `learned.md` or the designer's direction
+   already does, and name the rule. When the
    designer's direction and a rule disagree, neither answers it: list it with
    both sources. Rank "Decisions
    needed" with the ones that block the build first, and keep only what a
    person must decide. If this turns out to be a
    product or marketing problem rather than a design one, say so in the post-back.
-5. **Pick three options.** Think about how other products solve the same job (form,
+5. **Pick three options.** Start from the person's answer to "any paradigms in
+   mind?" (`../SKILL.md` §1):
+
+   - **They named paradigms:** build those. If they named fewer than three,
+     pick the rest yourself, each a different model from theirs.
+   - **They said yes to research:** search the web for how others solve the
+     same use case, in any space (gov tech, CRM, consumer apps, anything).
+     Match on the use case, not the vertical. Keep it quick: a few searches,
+     no artifacts, no files, nothing published. Borrow the ideas that fit and
+     say in the proposal below which idea came from where.
+   - **They said no, or no one to ask:** skip research.
+
+   For every option still open, think about how other products solve the same job (form,
    one question at a time, conversation, human-led, calendar, checklist,
    invitation, agent workspace, search). Pick three that are each a different
    model. Write the one-sentence description and the Sends line for each before

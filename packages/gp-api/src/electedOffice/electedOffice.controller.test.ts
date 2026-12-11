@@ -1266,8 +1266,8 @@ describe('ElectedOfficeController', () => {
       'warm-won',
       'warm-meeting',
       'warm-briefing',
-      'warm-residents',
       'warm-priorities',
+      'warm-residents',
       'warm-recap',
     ])(
       'persists the %s checkpoint the warm welcome writes',

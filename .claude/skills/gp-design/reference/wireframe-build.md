@@ -487,8 +487,8 @@ text in What changes from today ("Every option must have").
   a valid answer, and each one is also a line in `#questions`. It holds:
   1. The elevator summary: `#brief-user`, `#brief-problem`,
      `#brief-solution`, `#brief-data` and `#brief-measure`. Measurement names
-     the metric, the primary call to action, the baseline if there is one,
-     and how soon we'd know.
+     the metric, the primary call to action and how soon we'd know, and
+     never a baseline or today's numbers.
   2. `#brief-entry`: where users come from and what they expect when they
      arrive.
   3. `#reach`: the trace from `docs/product-design.md`, "Before you design",

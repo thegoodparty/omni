@@ -284,7 +284,6 @@ describe('briefing chat prompt and tool matrix', () => {
         'bedrock.anthropic.claude-sonnet-4-6',
         'bedrock.anthropic.claude-opus-4-7',
       ])
-      expect(handler.traceName).toBe('briefing-chat-stream')
       // District scoping is keyed on the briefing's own org, not the user.
       if (peopleData) {
         expect(scope).toHaveBeenCalledWith(ORG_SLUG, 'serve')

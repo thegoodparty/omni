@@ -3,6 +3,10 @@ import type {
   OnboardingFocusKind,
   ResidentInterest,
 } from '@goodparty_org/contracts'
+import {
+  MANAGED_INVITE_GREETING,
+  managedInviteDraft,
+} from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import type { ElectedOffice } from 'gpApi/api-endpoints'
 import { isServeMajorParty } from '../serveOnboardingConfig'
 import {
@@ -20,8 +24,8 @@ export const WARM_WELCOME_STEPS = [
   'warm-won',
   'warm-meeting',
   'warm-briefing',
-  'warm-residents',
   'warm-priorities',
+  'warm-residents',
   'warm-recap',
 ] as const
 
@@ -31,16 +35,16 @@ export const WARM_WELCOME_STEP_LABELS: Record<WarmWelcomeStepId, string> = {
   'warm-won': 'You won',
   'warm-meeting': 'First meeting',
   'warm-briefing': 'Meeting Briefing',
-  'warm-residents': 'Residents',
   'warm-priorities': 'Priorities',
+  'warm-residents': 'Residents',
   'warm-recap': 'Recap',
 }
 
 // A step with nothing to show leaves the flow and its breadcrumb. First
 // meeting needs a meeting on the office's schedule to confirm. Meeting
 // Briefing needs a meeting date, from the schedule or from the official.
-// Residents needs comments to show or a Civic Panel to offer. Priorities
-// needs issues to pick from, or a search for them that is still running.
+// Priorities needs issues to pick from, or a search for them that is still
+// running. Residents needs comments to show or a Civic Panel to offer.
 export const warmWelcomeSteps = ({
   foundMeeting,
   meetingKnown,
@@ -55,8 +59,8 @@ export const warmWelcomeSteps = ({
   WARM_WELCOME_STEPS.filter((step) => {
     if (step === 'warm-meeting') return foundMeeting
     if (step === 'warm-briefing') return meetingKnown
-    if (step === 'warm-residents') return residents
     if (step === 'warm-priorities') return priorities
+    if (step === 'warm-residents') return residents
     return true
   })
 
@@ -217,28 +221,40 @@ export const focusVerdict = (
   return { title, text }
 }
 
-// The part of the invite the official can change, as the design words it.
-// Texts sent before the swearing-in say "-elect".
+// Every verdict a pick can bring up. The box they appear in is sized for
+// the longest, so picking a different card never moves the page.
+export const FOCUS_VERDICTS: { title: string; text: string }[] = [
+  ...Object.values(VERDICTS).map(([title, text]) => ({ title, text })),
+  UNRATED_VERDICT,
+]
+
+// The part of the invite the official can change: the Civic Panel page's
+// own text (`managedInviteDraft`) after its greeting, so there is one invite
+// and one place to change it. Texts sent before the swearing-in say "-elect".
 export const inviteChunk = ({
   name,
   title,
+  place,
   elect,
 }: {
   name: string | null
   title: string | null
+  place: string | null
   elect: boolean
-}): string => {
-  const office = title ? `${title}${elect ? '-elect' : ''}` : null
-  const who = [
-    name ? `this is ${name}` : null,
-    office ? `your ${office}` : null,
-  ].filter(Boolean)
-  const opening =
-    who.length > 0
-      ? `${who.join(', ')}.`
-      : 'this is your local elected official.'
-  return `${opening}\n\nI’d like to hear from residents who want a voice in our community. So, I’m inviting a select group of neighbors to share their views. I’ll text you about once a month to ask what you think. If you’d like to be part of this civic panel, please reply with JOIN.`
-}
+}): string =>
+  managedInviteDraft({
+    name: name ?? '',
+    office: title ? `${title}${elect ? '-elect' : ''}` : '',
+    place,
+  }).slice(MANAGED_INVITE_GREETING.length)
+
+// The greeting on either side of the resident's first name ("Hi ", ", ").
+export const INVITE_GREETING_PARTS =
+  MANAGED_INVITE_GREETING.split('{{first_name}}')
+
+// Stand-ins for the first name in the invite preview. Display only: the text
+// that is saved and sent carries the merge field, never one of these.
+export const SAMPLE_FIRST_NAMES = ['David', 'Maria', 'James', 'Priya']
 
 export const WARM_WELCOME_COPY = {
   back: 'Back',
@@ -321,6 +337,7 @@ export const WARM_WELCOME_COPY = {
     ],
   },
   residents: {
+    tease: 'One last thing',
     mapTitle: (place: string | null): string =>
       `Here’s what people in ${place ?? 'your district'} are saying.`,
     mapAlt: (place: string | null): string =>
@@ -332,8 +349,14 @@ export const WARM_WELCOME_COPY = {
     nextMessage: 'Next message',
     next: 'Next',
     askTitle: 'Most officials only hear from the loudest voices.',
-    askLede: (goal: number, place: string | null): string =>
-      `Let’s change that. In about two weeks we can have ${goal.toLocaleString('en-US')} ${place ? `${place} residents` : 'residents'} from every part of ${place ? 'town' : 'your district'} ready to answer your questions. Want to set that up?`,
+    // `focus` is the phrase of the focus they picked on Priorities, the one
+    // that completes "We'll help you make progress on ___.", never a title.
+    askLede: (
+      goal: number,
+      place: string | null,
+      focus: string | null,
+    ): string =>
+      `Let’s change that. In about two weeks we can have ${goal.toLocaleString('en-US')} ${place ? `${place} residents` : 'residents'} from every part of ${place ? 'town' : 'your district'} ready to answer your questions.${focus ? ` Your first one could be about ${focus}.` : ''} Want to set that up?`,
     skip: 'Skip for now',
     yes: 'Yes',
     inviteTitle: 'Here’s the text we’ll send.',
@@ -341,12 +364,10 @@ export const WARM_WELCOME_COPY = {
       'It’s friendly and clear, and the neighbors who answer will tell you what people here need,',
     inviteLedeEnd: 'month after month.',
     inviteAlt: 'The invitation, as a text message',
-    resident: 'David',
-    greeting: (first: string): string => `Hi ${first}, `,
+    firstName: 'First name',
+    firstNameTip: 'Each resident sees their own first name.',
     inviteTime: 'Today 9:41 AM',
     chunkLabel: 'The part of the invitation you can change',
-    pledge:
-      'This is a nonpartisan panel. Your replies come straight to me, and I won’t share them publicly without asking you first.',
     delivered: 'Delivered',
     edit: 'Edit message',
     doneEditing: 'Done editing',
@@ -360,21 +381,21 @@ export const WARM_WELCOME_COPY = {
     tomorrow: 'Tomorrow',
     monday: 'Monday',
     sworn: 'After I’m sworn in',
-    pick: 'Pick a day',
-    anyDay: 'Any day',
+    pick: 'Another day',
+    anyDay: (hour: string): string => `Any weekday at ${hour}`,
+    atHour: (hour: string): string => `at ${hour}`,
+    earlierDay: 'Earlier day',
+    laterDay: 'Later day',
     tipLabel: 'Tip',
     tip: 'Tuesdays and Thursdays tend to get the most replies.',
-    startDate: 'Start date',
-    backToText: 'Back to the text',
     setUp: 'Set it up',
     setUpFailed: 'We couldn’t set up your Civic Panel. Please try again.',
     doneTitle: (day: string): string =>
-      `All set! We’ll start texting on ${day}.`,
+      `All set. We’ll start texting on ${day}.`,
     doneLede: 'We’ll keep you posted as residents join.',
     doneNext: 'Let’s keep going',
   },
   priorities: {
-    tease: 'One last thing',
     titleLead: 'Let’s get another',
     titleAccent: 'win',
     titleTail: 'under your belt.',

@@ -45,7 +45,6 @@ import { RobocallFreeOfferModule } from '../src/robocallFreeOffer/robocallFreeOf
 import { RobocallFreeOfferService } from '../src/robocallFreeOffer/services/robocallFreeOffer.service'
 import { SharedModule } from '../src/shared/shared.module'
 import { UsersModule } from '../src/users/users.module'
-import { BraintrustModule } from '../src/vendors/braintrust/braintrust.module'
 import { GeminiModule } from '../src/vendors/google/gemini.module'
 
 // AppModule is deliberately not used: it registers every @Cron job and the
@@ -62,7 +61,6 @@ import { GeminiModule } from '../src/vendors/google/gemini.module'
     CampaignsModule,
     ElectionDbModule,
     FeaturesModule,
-    BraintrustModule,
     GeminiModule,
     RobocallFreeOfferModule,
   ],
