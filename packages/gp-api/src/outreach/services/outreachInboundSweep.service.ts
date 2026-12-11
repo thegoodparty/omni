@@ -259,7 +259,10 @@ const sendAnchorOf = (outreach: Outreach): Date =>
 
 // Each job's receipts are copied at most this often. The read itself is the
 // staff console's (OutreachSmsAdminService.readDeliveryStats), so its cache,
-// timebox and failure cool-off bound what a slow Peerly costs the sweep.
+// its own (longer) timebox and its failure cool-off bound what a slow Peerly
+// costs this sweep — deliberately the console's default bound, not the page's
+// short fallback, because a read dropped here leaves the console blank until
+// the next pass.
 export const DELIVERY_STATS_INTERVAL_HOURS = 6
 // Aged sends are swept only every 6 hours, so a pass starting a moment early
 // would otherwise find the last read just inside the interval and wait 12.
@@ -676,9 +679,15 @@ export class OutreachInboundSweepService extends createPrismaBase(
       return
     }
     const data = {
+      // Which job these numbers came from: the console refuses to serve them
+      // once the row points at a different (replaced) job.
+      projectId: outreach.projectId,
+      sentTotal: stats.sentTotal,
+      receivedTotal: stats.receivedTotal,
       delivered: stats.delivered,
       failed: stats.deliveryFailed,
       unconfirmed: stats.deliveryUnconfirmed,
+      totalCost: stats.totalCost,
       readAt: now,
     }
     await this.client.outreachSmsDelivery.upsert({

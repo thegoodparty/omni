@@ -3,13 +3,38 @@
 // while the send is in its window. Kept off the outreach row for the same
 // reason as OutreachOptOutReconcile: a write there bumps outreach.updatedAt,
 // which would hold the send inside the sweep's window forever.
+//
+// This IS the console's detail stats: the admin page reads the row here rather
+// than paying a 10s+ Peerly detailedstats call on every open. sentTotal,
+// receivedTotal and totalCost are stored alongside the receipt counters the
+// sweep needed so the page renders the same numbers the live read used to.
+//
+// The three console totals are NULLABLE and default to 0. The default is what
+// makes the migration safe to deploy: it runs as a new task boots while the
+// previous release's tasks keep serving, and that release's upsert omits these
+// columns, so without a default every insert would fail a not-null violation.
+// The sweep always writes real values, so a row it has refreshed is never the
+// default. What keeps an unknown figure off screen is not NULL here but the
+// console's `projectId` check below: a row written before this carries a NULL
+// project_id, is never served as the current job's, and the page reads live.
+//
+// Nothing scopes this row to a Peerly job on purpose beyond projectId below:
+// a replaced job's receipts belong to the job the row pointed at then, so the
+// row records which one it read.
 model OutreachSmsDelivery {
-  outreachId  Int      @id @map("outreach_id")
-  outreach    Outreach @relation(fields: [outreachId], references: [id], onDelete: Cascade)
-  delivered   Int
-  failed      Int
-  unconfirmed Int
-  readAt      DateTime @map("read_at")
+  outreachId    Int      @id @map("outreach_id")
+  outreach      Outreach @relation(fields: [outreachId], references: [id], onDelete: Cascade)
+  // The Peerly job these receipts came from. A replaced job's numbers must
+  // never render as the new job's, so the console compares it to the row's
+  // live projectId before serving them.
+  projectId     String?  @map("project_id")
+  sentTotal     Int?     @default(0) @map("sent_total")
+  receivedTotal Int?     @default(0) @map("received_total")
+  delivered     Int
+  failed        Int
+  unconfirmed   Int
+  totalCost     Float?   @default(0) @map("total_cost")
+  readAt        DateTime @map("read_at")
 
   @@map("outreach_sms_delivery")
 }

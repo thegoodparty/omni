@@ -341,9 +341,15 @@ describe('outreachInboundSweep', () => {
         where: { outreachId: outreach.id },
       })
     expect(await findDelivery()).toMatchObject({
+      // The console serves these only when they belong to the row's CURRENT
+      // job, so which job they came from is part of the stored answer.
+      projectId: 'peerly-job-receipts-1',
+      sentTotal: 3,
+      receivedTotal: 1,
       delivered: 2,
       failed: 1,
       unconfirmed: 0,
+      totalCost: 0.1,
     })
 
     await pointAt('peerly-job-receipts-2')
@@ -367,10 +373,49 @@ describe('outreachInboundSweep', () => {
 
     expect(getJobDetailedStats).toHaveBeenCalledTimes(2)
     expect(await findDelivery()).toMatchObject({
+      // Re-pointed to a new job since the last read, so the stored answer must
+      // follow it: a row still naming the replaced job would be rejected by the
+      // console's current-job check and every open would silently fall back to
+      // the live read this change exists to remove.
+      projectId: 'peerly-job-receipts-3',
+      // The console renders these six numbers, so the sweep stores all of
+      // them and not just the receipt counters it needed itself.
+      sentTotal: 3,
+      receivedTotal: 1,
       delivered: 5,
       failed: 4,
       unconfirmed: 1,
+      totalCost: 0.1,
     })
+  })
+
+  // The console's page-render fallback is bounded to 3s, but the sweep is a
+  // background job: whatever it reads is what the console shows for the next
+  // six hours, so it must ride out a slow read rather than drop it. Peerly
+  // documents this endpoint at 45s-4min on a busy account. Only the PAGE's
+  // short bound is stubbed here; the sweep keeps the console's default vendor
+  // bound, which is what must not shrink to the page's.
+  it('rides out a slow stats read instead of inheriting the page fallback', async () => {
+    vi.stubEnv('STATS_READ_TIMEOUT_MS', '10')
+    const outreach = await createSweepableOutreach()
+    await service.prisma.outreach.update({
+      where: { id: outreach.id },
+      data: { projectId: 'peerly-job-slow-stats' },
+    })
+    getJobDetailedStats.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(DETAILED_STATS), 50)
+        }),
+    )
+
+    await service.jobs.runSchedule('outreachInboundSweep')
+
+    expect(
+      await service.prisma.outreachSmsDelivery.findUnique({
+        where: { outreachId: outreach.id },
+      }),
+    ).toMatchObject({ delivered: 2, failed: 1 })
   })
 
   it('keeps the replies when the stats read fails', async () => {

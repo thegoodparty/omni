@@ -816,12 +816,24 @@ false`: it hands back what was built, not a fresh build. A text holds the
   for that send's flags, kept off the outreach row so it never bumps
   `updatedAt`), `outreachSmsDelivery.prisma` (`OutreachSmsDelivery`:
   `outreachId` primary key, a Win text's Peerly delivery receipts
-  `delivered` / `failed` / `unconfirmed` and `readAt`, upserted by the inbound
-  sweep after each job's replies (at most every 6 hours a job, through the
-  staff console's own `OutreachSmsAdminService.readDeliveryStats`, so both
-  share one cached, timeboxed read and its numbers; a failed read skips the
-  job's receipts until a later pass) because Peerly keeps a job's stats for about
-  90 days; off the outreach row for the same `updatedAt` reason.
+  `delivered` / `failed` / `unconfirmed`, the `sentTotal` / `receivedTotal` /
+  `totalCost` the console renders, the `projectId` they were read from, and
+  `readAt`, upserted by the inbound sweep after each job's replies (at most
+  every 6 hours a job, through the staff console's own
+  `OutreachSmsAdminService.readDeliveryStats`, so both share one cached read and
+  its numbers; a failed read skips the job's receipts until a later pass)
+  because Peerly keeps a job's stats for about 90 days; off the outreach row for
+  the same `updatedAt` reason. This row is what the console's detail page
+  renders, so opening a send reads no vendor: a `detailedstats` call costs
+  11-18s at prod p90 and used to block every view (2026-12-10). It is served
+  only when its `projectId` matches the row's live job, so a replaced job's
+  receipts and a row written before this (NULL `projectId`) never read as
+  current; those, and a completed send the sweep has not reached, fall back to
+  the live read bounded to 3s — a bound on the PAGE's call only; `readDeliveryStats`
+  keeps the console's default vendor bound for the sweep, which stores what it
+  reads. A page-triggered read is stored too, so an older send (the sweep only
+  covers 14 days, the Sent tab lists 90, and a send without a captured phone
+  list is never swept) pays that read once rather than on every open.
   `getSmsResults` reports `notDelivered` as the failed share of receipts
   applied to the people texted, capped at those with no reply and no opt-out,
   because Peerly counts receipts per message for the whole job and never per
