@@ -413,10 +413,11 @@ export = async () => {
   // deploy/AGENTS.md before changing any of them.
   // Parameter group names are account-wide, and dev already owns
   // `gp-api-db-cdc`, so prod's carries the environment. Dev keeps that name:
-  // #4469 renamed it in one apply, which Pulumi can only do as create, delete,
-  // then re-point, and RDS refused the delete while the cluster was a member,
-  // so every release failed (ENG-11889). Renaming it again is two releases —
-  // see "Renaming a parameter group a cluster consumes" in deploy/AGENTS.md.
+  // #4469 renamed it in one apply, which Pulumi can only do as a replacement
+  // whose delete is not ordered after the cluster's re-point, and RDS refused
+  // the delete while the cluster was a member, so every release failed
+  // (ENG-11889). Renaming it again is two releases — see "Renaming a
+  // parameter group a cluster consumes" in deploy/AGENTS.md.
   const cdcParameterGroupName = select({
     preview: undefined,
     dev: 'gp-api-db-cdc',
