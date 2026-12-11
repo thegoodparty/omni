@@ -769,6 +769,55 @@ describe('the email fixture hooks', () => {
   })
 })
 
+describe('POST /v1/test-fixtures/vendor-mocks/outreach/:id/admin-actions', () => {
+  beforeEach(() => {
+    appEnvOverrides.IS_NON_PROD_DEPLOY = true
+  })
+
+  const seedText = async (data: { approvedAt?: Date; deniedAt?: Date }) => {
+    const campaign = await seedCampaign(service.user.id)
+    return service.prisma.outreach.create({
+      data: {
+        outreachType: OutreachType.p2p,
+        campaignId: campaign.id,
+        organizationSlug: campaign.organizationSlug,
+        status: OutreachStatus.pending,
+        projectId: 'fixture-job',
+        approvedBy: data.approvedAt ? 'automated-review' : null,
+        ...data,
+      },
+    })
+  }
+
+  const approve = (outreachId: number) =>
+    service.client.post(
+      `/v1/test-fixtures/vendor-mocks/outreach/${outreachId}/admin-actions`,
+      { action: 'cas.approve' },
+      { validateStatus: () => true },
+    )
+
+  it('reports a text the automated review already booked as approved', async () => {
+    const outreach = await seedText({ approvedAt: new Date() })
+
+    const res = await approve(outreach.id)
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data).toMatchObject({ action: 'cas.approve', status: 'applied' })
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: outreach.id },
+    })
+    expect(row.approvedBy).toBe('automated-review')
+  })
+
+  it('still refuses a denied text', async () => {
+    const outreach = await seedText({ deniedAt: new Date() })
+
+    const res = await approve(outreach.id)
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
+  })
+})
+
 describe('POST /v1/test-fixtures/vendor-mocks/jobs/robocall.send/run', () => {
   beforeEach(async () => {
     appEnvOverrides.IS_NON_PROD_DEPLOY = true
