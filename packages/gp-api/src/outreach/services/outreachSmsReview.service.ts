@@ -8,6 +8,7 @@ import {
   worstVerdict,
 } from '@goodparty_org/contracts'
 import { z } from 'zod'
+import { type InferenceModelId } from '@/llm/modelCatalog'
 import { LlmService } from '@/llm/services/llm.service'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
@@ -37,6 +38,8 @@ export type SmsReviewOutput = SmsReviewResult & {
   outputTokens?: number
   durationMs: number
 }
+
+const REVIEW_MODEL: InferenceModelId = 'bedrock.anthropic.claude-sonnet-5-5'
 
 const MODEL_TIMEOUT_MS: Record<SmsReviewMode, number> = {
   compose: 8_000,
@@ -92,8 +95,11 @@ const REVIEW_SYSTEM_PROMPT = [
   '  disclaimer in political texts. Judge only whether a disclaimer that',
   '  names who paid for the message appears. You do not know any state',
   '  registration or committee ID number, so never fail a message for',
-  '  lacking one. Use "unsure" when the state clearly needs more than a',
-  '  "Paid for by" line and you cannot tell if the text has it.',
+  '  lacking one. A disclaimer that names who paid is "pass", even where a',
+  '  state may also ask for an address or other wording: a person checks',
+  '  that. Use "fail" when no line names who paid, including a line that',
+  '  says only who authorized the text. Use "unsure" only when you cannot',
+  '  tell whether a line names who paid.',
   '- prohibited_content_context: the text must not contain content carriers',
   '  prohibit, judged in context. Taking a position on a policy that touches',
   '  one of those topics, such as a business license or a safety course, is',
@@ -107,7 +113,8 @@ const REVIEW_SYSTEM_PROMPT = [
   '  The candidate mentioning an endorsement in their own voice is "pass".',
   '  Use "fail" for a claim that a voting date or rule changed, or about who',
   '  can, must or must not vote. Use "unsure" when the text states a voting',
-  '  time, place or deadline you cannot verify.',
+  '  time, place or deadline you cannot verify. Judge threats under',
+  '  prohibited_content_context, not here.',
   '- engagement_prompt: advisory only. Say "pass" and add a note only if',
   '  the text gives voters no way or reason to reply, such as a question.',
   '',
@@ -280,8 +287,9 @@ export class OutreachSmsReviewService extends createPrismaBase(
         this.llm.jsonCompletion({
           messages,
           schema: AiReviewSchema,
+          models: [REVIEW_MODEL],
           temperature: 0,
-          maxTokens: 400,
+          maxTokens: 1200,
           userId,
           abortSignal: controller.signal,
         }),
