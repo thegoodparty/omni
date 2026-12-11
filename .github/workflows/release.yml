@@ -1367,20 +1367,18 @@ jobs:
       contents: read
       deployments: write
     steps:
+      # The record is found or created, marked successful, and read back by the
+      # script, so a reply that cannot be read cannot abort the step and leave a
+      # status-less deployment (ENG-11879). Sparse like release-retry.yml: one
+      # file, no repo-wide checkout on the release train.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - name: Record production deployment for the promoted SHA
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ needs.await-checks.outputs.sha }}
-        run: |
-          dep_id=$(jq -n --arg ref "$SHA" '{
-              ref: $ref,
-              environment: "production",
-              production_environment: true,
-              auto_merge: false,
-              required_contexts: [],
-              description: "Automated promotion"
-            }' | gh api "repos/$REPO/deployments" --input - --jq '.id')
-          gh api "repos/$REPO/deployments/$dep_id/statuses" \
-            -f state=success -f environment=production \
-            -f description="Promoted to prod"
+        run: bash .github/scripts/record-prod-deployment.sh
