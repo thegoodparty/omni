@@ -373,6 +373,11 @@ describe('outreachInboundSweep', () => {
 
     expect(getJobDetailedStats).toHaveBeenCalledTimes(2)
     expect(await findDelivery()).toMatchObject({
+      // Re-pointed to a new job since the last read, so the stored answer must
+      // follow it: a row still naming the replaced job would be rejected by the
+      // console's current-job check and every open would silently fall back to
+      // the live read this change exists to remove.
+      projectId: 'peerly-job-receipts-3',
       // The console renders these six numbers, so the sweep stores all of
       // them and not just the receipt counters it needed itself.
       sentTotal: 3,
