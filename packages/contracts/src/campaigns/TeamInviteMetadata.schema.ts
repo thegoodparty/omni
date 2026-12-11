@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PhoneSchema } from '../shared/Phone.schema'
+import { StoredPhoneSchema } from '../shared/Phone.schema'
 
 // Roles an invite can carry. Owner is excluded on purpose: ownership is
 // unique per org and only changes via the dedicated transfer endpoint, never
@@ -22,16 +22,18 @@ export const TeamInviteRoleSchema = z.enum(TEAM_INVITE_ROLE_VALUES)
 // only when it's present.
 //
 // phone (ENG-11058) is optional and, on accept, is written to the invitee's
-// profile only when they don't already have one — see acceptInvite. It parses
-// through the write schema so an invite created before the canonical form
-// existed still lands E.164 on the profile at accept.
+// profile only when they don't already have one — see acceptInvite. This is a
+// value read back off Clerk metadata some earlier write persisted, so it parses
+// as stored: an invite from before the canonical form existed carries a shape
+// PhoneSchema no longer accepts, and a single bad field fails the whole object,
+// which would make that invite vanish instead of just skipping its phone.
 export const TeamInviteMetadataSchema = z.object({
   organizationSlug: z.string(),
   role: TeamInviteRoleSchema,
   name: z.string(),
   invitedByUserId: z.number(),
   outreachId: z.number().optional(),
-  phone: PhoneSchema.optional(),
+  phone: StoredPhoneSchema.optional(),
 })
 
 export type TeamInviteMetadata = z.infer<typeof TeamInviteMetadataSchema>

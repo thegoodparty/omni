@@ -12,6 +12,7 @@ describe('PhoneSchema (write)', () => {
     ['a formatted NANP number', '(555) 123-4567'],
     ['digits padded with whitespace', ' 5551234567 '],
     ['dashes', '555-123-4567'],
+    ['dots', '555.123.4567'],
   ])('canonicalizes %s to E.164', (_label, input) => {
     expect(PhoneSchema.parse(input)).toBe('+15551234567')
   })
@@ -20,11 +21,16 @@ describe('PhoneSchema (write)', () => {
     expect(PhoneSchema.parse('+447700900123')).toBe('+447700900123')
   })
 
+  // Stripping every non-digit would turn each of these into a valid-looking
+  // number, and two of them into a *different* number than the one typed.
   it.each([
     ['free text', 'not-a-phone'],
     ['an empty string', ''],
     ['whitespace only', '   '],
     ['too few digits', '555-1234'],
+    ['digits with words around them', 'call 5551234567'],
+    ['an extension', '555-123-4567 ext 9'],
+    ['a number with a note', '5551234567 (cell)'],
   ])('rejects %s', (_label, input) => {
     expect(PhoneSchema.safeParse(input).success).toBe(false)
   })
@@ -37,6 +43,8 @@ describe('StoredPhoneSchema (read)', () => {
     ['11 digits with a leading 1', '15551234567'],
     ['a formatted NANP number', '(555) 123-4567'],
     ['a separator style the write schema never produced', '+1.3126851162'],
+    ['a leading-0 national number no locale this repo targets', '07700900123'],
+    ['an E.164 number whose digits match no locale validator ships', '+881612345678'],
   ])('accepts %s, which the column can already hold', (_label, input) => {
     expect(StoredPhoneSchema.safeParse(input).success).toBe(true)
   })

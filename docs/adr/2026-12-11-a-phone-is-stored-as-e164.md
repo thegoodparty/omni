@@ -19,9 +19,14 @@ superseded_by:
 
 `PhoneSchema` is the **write** schema: it accepts E.164, bare 10 digits, 11
 digits with a leading 1, and formatted NANP input, and transforms every one of
-them to E.164 (`+1…`). `StoredPhoneSchema` is the **read** schema: it accepts
-anything the column can already hold, which includes rows written before this
-rule.
+them to E.164 (`+1…`). It strips only the separators a formatted number carries,
+so free text or an extension passes through unchanged and is rejected rather
+than collapsing into a different number.
+
+`StoredPhoneSchema` is the **read** schema: it checks shape only, and accepts
+anything the column can already hold — including Clerk's own verified E.164
+number, which need not match any locale pattern `validator` ships, and rows
+written before this rule.
 
 The split exists because the two questions are different. A request body is
 ours to canonicalize; a stored row is not, and a response that rejects one
@@ -54,7 +59,10 @@ stored shape, but nothing enforced one either.
   boundaries keep re-deriving the same value.
 - **One relaxed schema for both directions.** A read that accepts a shape the
   write can produce hides a typo on the way in; the write refines, the read
-  tolerates.
+  tolerates. The team-invite metadata parses as stored for the same reason:
+  a pending invite written before this rule carries a phone the write schema no
+  longer accepts, and one bad field fails the whole object, which would make
+  the invitation vanish instead of just dropping its phone.
 - **`libphonenumber-js` instead of `validator`.** It is the better parser and
   the vendor paths already use it, but it is a new dependency in contracts,
   which today has one (`validator`). Revisit if country-aware parsing is
