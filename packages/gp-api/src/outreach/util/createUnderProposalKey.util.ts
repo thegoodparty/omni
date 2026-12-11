@@ -54,7 +54,12 @@ export const createUnderProposalKey = async <T>(
     organizationSlug: string
     outreachType: OutreachType
   },
-  create: (tx: Prisma.TransactionClient) => Promise<T>,
+  // Given the card's saved draft this create replaced, if any, so the new
+  // row names it: a tab still open on that draft then finds its send taken.
+  create: (
+    tx: Prisma.TransactionClient,
+    supersededDraftId: number | null,
+  ) => Promise<T>,
   load: (id: number) => Promise<T>,
 ): Promise<T> => {
   const { proposalKey, organizationSlug, outreachType } = args
@@ -74,6 +79,7 @@ export const createUnderProposalKey = async <T>(
 
   return client
     .$transaction(async (tx) => {
+      let supersededDraftId: number | null = null
       const holder = await holderOf(tx)
       if (holder) {
         const refusal = refusalFor(holder)
@@ -83,17 +89,18 @@ export const createUnderProposalKey = async <T>(
         // the hub's one slot, so it goes (its image is left in the bucket,
         // the lesser harm); any other unpaid row just gives up the key.
         if (holder.status === OutreachStatus.draft) {
-          await tx.outreach.deleteMany({
+          const { count } = await tx.outreach.deleteMany({
             where: { id: holder.id, status: OutreachStatus.draft },
           })
+          if (count > 0) supersededDraftId = holder.id
         } else {
           await tx.outreach.update({
             where: { id: holder.id },
-            data: { proposalKey: null },
+            data: { proposalKey: null, cardProposalKey: proposalKey },
           })
         }
       }
-      return create(tx)
+      return create(tx, supersededDraftId)
     })
     .catch(async (err: Error) => {
       // Two taps raced past the read above and the unique index let one
@@ -112,3 +119,28 @@ export const createUnderProposalKey = async <T>(
       return load(winner.id)
     })
 }
+
+// A send in any other status was paid for and booked.
+export const UNBOOKED_STATUSES: OutreachStatus[] = [
+  OutreachStatus.draft,
+  OutreachStatus.pending_payment,
+  OutreachStatus.canceled,
+  OutreachStatus.denied,
+  OutreachStatus.failed,
+]
+
+// The rows a send would duplicate: the other sends of its card, and those
+// built from the same saved draft.
+export const sameLineage = (
+  row: Pick<Outreach, 'sourceDraftOutreachId' | 'cardProposalKey'>,
+): Prisma.OutreachWhereInput[] => [
+  ...(row.sourceDraftOutreachId === null
+    ? []
+    : [{ sourceDraftOutreachId: row.sourceDraftOutreachId }]),
+  ...(row.cardProposalKey === null
+    ? []
+    : [
+        { cardProposalKey: row.cardProposalKey },
+        { proposalKey: row.cardProposalKey },
+      ]),
+]

@@ -15,6 +15,7 @@ import { OUTREACH_COMPLETION_MAX_AGE_DAYS } from './outreachCompletion.service'
 const service = useTestService({ jobs: true })
 
 const getJob = vi.fn<(jobId: string) => Promise<PeerlyJob>>()
+const openReplySchedule = vi.fn<(job: PeerlyJob) => Promise<void>>()
 
 const DEFAULT_PROJECT_ID = 'peerly-job'
 
@@ -73,6 +74,8 @@ beforeEach(async () => {
   getJob.mockReset()
   const peerlySvc = service.app.get(PeerlyP2pJobService)
   vi.spyOn(peerlySvc, 'getJob').mockImplementation(getJob)
+  openReplySchedule.mockReset().mockResolvedValue(undefined)
+  vi.spyOn(peerlySvc, 'openReplySchedule').mockImplementation(openReplySchedule)
 
   const campaignId = 5001
   const orgSlug = `campaign-${campaignId}`
@@ -125,6 +128,55 @@ describe('outreachCompletionSweep', () => {
 
     const updated = await findOutreach(outreach.id)
     expect(updated.status).toBe(OutreachStatus.completed)
+  })
+
+  it('opens the all-hours reply schedule when a sent p2p job completes', async () => {
+    await createOutreach({ status: OutreachStatus.in_progress })
+    const job = buildJob({ start_date: PAST_START_DATE })
+    getJob.mockResolvedValue(job)
+
+    await service.jobs.runSchedule('outreachCompletionSweep')
+
+    expect(openReplySchedule).toHaveBeenCalledWith(job)
+  })
+
+  it('leaves the row in_progress for the next sweep when the reply schedule cannot be opened', async () => {
+    const outreach = await createOutreach({
+      status: OutreachStatus.in_progress,
+    })
+    getJob.mockResolvedValue(buildJob({ start_date: PAST_START_DATE }))
+    openReplySchedule.mockRejectedValue(new BadGatewayException('peerly'))
+
+    await service.jobs.runSchedule('outreachCompletionSweep')
+
+    const updated = await findOutreach(outreach.id)
+    expect(updated.status).toBe(OutreachStatus.in_progress)
+  })
+
+  it('holds the reply schedule until the send window has closed in the send zone', async () => {
+    // 01:00 UTC on the 15th is 6pm in California, three hours before the
+    // 9pm cutoff for a send on the 14th.
+    vi.setSystemTime(new Date('2026-06-15T01:00:00Z'))
+    const outreach = await createOutreach({
+      status: OutreachStatus.in_progress,
+      didState: 'CA',
+    })
+    getJob.mockResolvedValue(buildJob({ start_date: PAST_START_DATE }))
+
+    await service.jobs.runSchedule('outreachCompletionSweep')
+
+    expect(openReplySchedule).not.toHaveBeenCalled()
+    const updated = await findOutreach(outreach.id)
+    expect(updated.status).toBe(OutreachStatus.in_progress)
+  })
+
+  it('does not touch the schedule of a job that has not sent yet', async () => {
+    await createOutreach({ status: OutreachStatus.pending })
+    getJob.mockResolvedValue(buildJob({ status: PeerlyJobStatus.ACTIVE }))
+
+    await service.jobs.runSchedule('outreachCompletionSweep')
+
+    expect(openReplySchedule).not.toHaveBeenCalled()
   })
 
   it('keeps an unbooked p2p row in_progress once its send day passes', async () => {

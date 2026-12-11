@@ -19,7 +19,11 @@ import {
   PurchaseType,
 } from '../purchase.types'
 import { PaymentType } from '../payments.types'
-import { PurchaseService } from './purchase.service'
+import {
+  PurchaseService,
+  type CompleteCheckoutSessionCaller,
+} from './purchase.service'
+import { WebhookRedeliveryRequestedException } from '@/exceptions/webhookRedelivery.exception'
 
 // Helper to create mock Stripe Response objects
 const mockStripeLastResponse = {
@@ -92,6 +96,7 @@ describe('PurchaseService', () => {
     passwordResetToken: null,
     clerkId: null,
     personId: null,
+    peerlyAgentId: null,
   }
 
   const mockCampaign: Campaign = {
@@ -774,9 +779,19 @@ describe('PurchaseService', () => {
     // A manual-capture hold has no async follow-up event, so deferring would
     // strand the send forever. While the PI is not yet requires_capture, THROW
     // (not defer) so checkout.session.completed redelivers and fulfills once the
-    // synchronous authorization lands.
-    it('throws (forcing retry) for a Win-SMS hold whose PI is not yet requires_capture', async () => {
-      const sessionId = 'cs_test_hold_pending'
+    // synchronous authorization lands. The throw is typed so its reply carries a
+    // retry hint (ENG-11887): that is what keeps the deliberate 500 out of the
+    // route alert on /v1/payments/events, so the type is part of the contract,
+    // not an implementation detail. The hint is narrower than the throw: only a
+    // caller that redelivers and a state a redelivery can change get it.
+    const pendingHoldAttempt = async ({
+      status,
+      caller,
+    }: {
+      status: Stripe.PaymentIntent.Status
+      caller?: CompleteCheckoutSessionCaller
+    }) => {
+      const sessionId = `cs_test_hold_${status}_${caller ?? 'default'}`
       service.registerCheckoutSessionPostPurchaseHandler(
         PurchaseType.TEXT,
         mockCheckoutSessionPostPurchaseHandler,
@@ -794,14 +809,60 @@ describe('PurchaseService', () => {
       mockStripeService.retrievePaymentIntent.mockResolvedValue(
         mockPaymentIntent({
           id: 'pi_pending',
-          status: 'processing',
+          status,
           capture_method: 'manual',
         }),
       )
 
-      await expect(
-        service.completeCheckoutSession({ checkoutSessionId: sessionId }),
-      ).rejects.toThrow(/not yet authorized/)
+      return service
+        .completeCheckoutSession({ checkoutSessionId: sessionId }, undefined, {
+          caller,
+        })
+        .catch((error: unknown) => error)
+    }
+
+    it('marks a transient hold for a webhook redelivery', async () => {
+      const thrown = await pendingHoldAttempt({
+        status: 'processing',
+        caller: 'stripe-webhook',
+      })
+
+      expect(thrown).toBeInstanceOf(WebhookRedeliveryRequestedException)
+      // The message is kept word for word: operators grep for the guard, and the
+      // page that diagnosed this one quoted it.
+      expect((thrown as Error).message).toMatch(/not yet authorized/)
+      expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+    })
+
+    it('keeps the client redirect paging: it does not redeliver, so its 500 is a fault', async () => {
+      const thrown = await pendingHoldAttempt({
+        status: 'processing',
+        caller: 'client-redirect',
+      })
+
+      expect(thrown).toBeInstanceOf(Error)
+      expect(thrown).not.toBeInstanceOf(WebhookRedeliveryRequestedException)
+      expect((thrown as Error).message).toMatch(/does not redeliver/)
+      expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+    })
+
+    it('does not hint the default caller, which is the client redirect', async () => {
+      const thrown = await pendingHoldAttempt({ status: 'processing' })
+
+      expect(thrown).not.toBeInstanceOf(WebhookRedeliveryRequestedException)
+      expect((thrown as Error).message).toMatch(/does not redeliver/)
+    })
+
+    it('keeps a terminal hold paging even from the webhook: no redelivery can fix it', async () => {
+      const thrown = await pendingHoldAttempt({
+        status: 'canceled',
+        caller: 'stripe-webhook',
+      })
+
+      expect(thrown).toBeInstanceOf(Error)
+      expect(thrown).not.toBeInstanceOf(WebhookRedeliveryRequestedException)
+      expect((thrown as Error).message).toMatch(/can never be authorized/)
+      expect((thrown as Error).message).toMatch(/canceled/)
       expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
     })
 

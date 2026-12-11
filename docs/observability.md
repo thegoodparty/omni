@@ -202,7 +202,7 @@ Prompt and reply text are **not** recorded (`recordInputs` and `recordOutputs`
 are off in `llm.service.ts`), because prompts here carry voter and campaign
 data. A span shows the model, the token counts, the finish reason and the tool
 names — never a message body, tool arguments or a tool result. Don't turn those
-on to debug a prompt; use the Braintrust trace or the stored `AgentMessage` rows.
+on to debug a prompt; use the stored `AgentMessage` rows.
 
 Background agents (`packages/gp-api/src/agents`) reach the same app on their own
 path: `agentRunSpanProcessor` stamps the run's id and agent on every span, so a

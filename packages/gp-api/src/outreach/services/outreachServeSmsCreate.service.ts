@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common'
 import {
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findCivicPanelJoinLine,
@@ -40,9 +44,16 @@ import {
   type ProposalOutreachLink,
 } from '@/priorities/util/proposalLink.util'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import type { ProposalLink } from '@goodparty_org/contracts'
+import {
+  TextDraftStateSchema,
+  type ProposalLink,
+} from '@goodparty_org/contracts'
 import { roundTwoExclusions } from '@/priorities/util/roundTwoExclusions.util'
-import { createUnderProposalKey } from '../util/createUnderProposalKey.util'
+import {
+  createUnderProposalKey,
+  sameLineage,
+  UNBOOKED_STATUSES,
+} from '../util/createUnderProposalKey.util'
 import { assertServeSmsLockedLines } from '../util/serveSmsLockedLines.util'
 import {
   ElectedOffice,
@@ -388,6 +399,47 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
     return resolveProposalLink(this.client, link, electedOfficeId)
   }
 
+  // A send built from a chat card's saved text is linked to the card's
+  // priority and check, read off the draft. The key itself stays on the
+  // draft until this send is paid for (the purchase moves it), so a checkout
+  // left unpaid leaves the card's draft where the card finds it.
+  async resolveSourceDraftLink(
+    electedOffice: Pick<ElectedOffice, 'id' | 'organizationSlug'>,
+    sourceDraftOutreachId: number,
+  ): Promise<ProposalOutreachLink> {
+    const draft = await this.model.findFirst({
+      where: {
+        id: sourceDraftOutreachId,
+        organizationSlug: electedOffice.organizationSlug,
+        campaignId: null,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.draft,
+      },
+      select: { proposalKey: true, draftState: true },
+    })
+    const card = TextDraftStateSchema.safeParse(draft?.draftState)
+    if (!draft?.proposalKey || !card.success) return {}
+    const link = await resolveProposalLink(
+      this.client,
+      {
+        proposalKey: draft.proposalKey,
+        priorityId: card.data.priorityId,
+        stepId: card.data.stepId,
+        side: card.data.side,
+      },
+      electedOffice.id,
+    )
+    return {
+      ...(link.priorityId !== undefined && { priorityId: link.priorityId }),
+      ...(link.priorityStepId !== undefined && {
+        priorityStepId: link.priorityStepId,
+      }),
+      ...(link.priorityCheckSide !== undefined && {
+        priorityCheckSide: link.priorityCheckSide,
+      }),
+    }
+  }
+
   async createDraft(
     organizationSlug: string,
     input: ServeSmsCreateRequest,
@@ -456,7 +508,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
 
     // Only this office's saved text is linked. The purchase deletes it once
     // the send is paid for, so an abandoned checkout keeps it.
-    const sourceDraft =
+    const named =
       input.sourceDraftOutreachId === undefined
         ? null
         : await this.model.findFirst({
@@ -465,10 +517,89 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
               organizationSlug,
               campaignId: null,
               outreachType: OutreachType.text,
-              status: OutreachStatus.draft,
+            },
+            select: {
+              id: true,
+              status: true,
+              proposalKey: true,
+              cardProposalKey: true,
+            },
+          })
+    const sourceDraft = named?.status === OutreachStatus.draft ? named : null
+    // A second tab can still name a draft another send has replaced or been
+    // paid from (and deleted). It keeps the link and the card those sends
+    // hold, so the duplicate guards see it.
+    const siblings =
+      input.sourceDraftOutreachId === undefined || sourceDraft
+        ? []
+        : await this.model.findMany({
+            where: {
+              organizationSlug,
+              campaignId: null,
+              sourceDraftOutreachId: input.sourceDraftOutreachId,
+            },
+            select: {
+              cardProposalKey: true,
+              priorityId: true,
+              priorityStepId: true,
+              priorityCheckSide: true,
+            },
+          })
+    // A draft gone with nothing naming it was deleted, or paid and its card
+    // moved on; a send from it could not be tied to its card.
+    if (
+      input.sourceDraftOutreachId !== undefined &&
+      !named &&
+      siblings.length === 0
+    ) {
+      throw new ConflictException('This draft is gone. Start the text again.')
+    }
+    const cardSibling = siblings.find((row) => row.cardProposalKey !== null)
+    const lineage = {
+      sourceDraftOutreachId:
+        sourceDraft?.id ??
+        (siblings.length > 0 ? (input.sourceDraftOutreachId ?? null) : null),
+      cardProposalKey:
+        named?.cardProposalKey ??
+        named?.proposalKey ??
+        cardSibling?.cardProposalKey ??
+        link.proposalKey ??
+        null,
+    }
+    const sent =
+      input.sourceDraftOutreachId === undefined
+        ? null
+        : await this.model.findFirst({
+            where: {
+              organizationSlug,
+              campaignId: null,
+              status: { notIn: UNBOOKED_STATUSES },
+              OR: sameLineage(lineage),
             },
             select: { id: true },
           })
+    if (sent) {
+      throw new ConflictException(
+        'A send built from this card or draft already went out',
+      )
+    }
+    // The card's priority link is read off its draft, so once the draft is
+    // gone it comes from the send that replaced it.
+    const cardLink =
+      sourceDraft || !cardSibling || link.priorityId !== undefined
+        ? link
+        : {
+            ...link,
+            ...(cardSibling.priorityId !== null && {
+              priorityId: cardSibling.priorityId,
+            }),
+            ...(cardSibling.priorityStepId !== null && {
+              priorityStepId: cardSibling.priorityStepId,
+            }),
+            ...(cardSibling.priorityCheckSide !== null && {
+              priorityCheckSide: cardSibling.priorityCheckSide,
+            }),
+          }
 
     const data = {
       // Serve scope: org only, never a campaign. The Outreach CHECK
@@ -493,11 +624,12 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       scheduledLocalDate: input.scheduledLocalDate,
       voterFileFilterId: input.voterFileFilterId,
       reportBackForOutreachId: input.reportBackForOutreachId ?? null,
-      sourceDraftOutreachId: sourceDraft?.id ?? null,
+      sourceDraftOutreachId: lineage.sourceDraftOutreachId,
+      cardProposalKey: lineage.cardProposalKey,
       // Server-derived, and the only number the purchase handler prices
       // from.
       textCount: recipientCount,
-      ...link,
+      ...cardLink,
     } satisfies Prisma.OutreachUncheckedCreateInput
     const followUp =
       input.roundTwoSize === undefined
@@ -506,7 +638,9 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             organization,
             filter,
             input,
-            link,
+            cardLink.priorityId === undefined
+              ? link
+              : { ...link, priorityId: cardLink.priorityId },
             recipientCount,
           )
     // The follow-up goes out on a copy of the list's criteria holding a
@@ -515,9 +649,17 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
     // transaction as the first send it belongs to, so a create that fails
     // leaves neither behind, and it carries no proposal key: the first send
     // holds the card's.
-    const insert = async (tx: Prisma.TransactionClient) => {
+    const insert = async (
+      tx: Prisma.TransactionClient,
+      supersededDraftId: number | null = null,
+    ) => {
       const created = await tx.outreach.create({
-        data,
+        data: {
+          ...data,
+          ...(supersededDraftId !== null && {
+            sourceDraftOutreachId: supersededDraftId,
+          }),
+        },
         select: { id: true },
       })
       if (followUp) {
@@ -525,6 +667,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
           data: {
             ...data,
             proposalKey: null,
+            cardProposalKey: null,
             sourceDraftOutreachId: null,
             roundOneOutreachId: created.id,
             scheduledLocalDate: followUp.scheduledLocalDate,
@@ -556,7 +699,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
             async (id) => ({ id }),
           )
         : followUp
-          ? await this.client.$transaction(insert)
+          ? await this.client.$transaction((tx) => insert(tx))
           : await this.model.create({ data, select: { id: true } })
     const followUpRow = followUp
       ? await this.model.findUnique({
@@ -567,8 +710,8 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
 
     // One payable report back per send: a new draft supersedes the unpaid
     // ones before it, so a stale draft left open in another tab can no
-    // longer reach checkout. The same card pressed twice already lands on
-    // one draft through its proposal key.
+    // longer reach checkout. Sends built from one saved draft are held to
+    // one at checkout instead (the purchase handler's sibling check).
     if (input.reportBackForOutreachId !== undefined) {
       await this.model.updateMany({
         where: {

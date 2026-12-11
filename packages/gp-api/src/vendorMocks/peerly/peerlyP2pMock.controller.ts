@@ -61,6 +61,32 @@ export class PeerlyP2pMockController {
     }
   }
 
+  // AGENTS
+
+  @Post('1to1/agents')
+  @HttpCode(HttpStatus.CREATED)
+  async createAgent(@Body() body: Record<string, Prisma.JsonValue>) {
+    this.assertMockMode()
+    const accountId = String(body['account_id'] ?? 'mock-peerly')
+    const id = `${randomUUID()}@${accountId}`
+    // Kept without the password, so the mock never stores one.
+    const stored: Prisma.InputJsonObject = {
+      first_name: body['first_name'] ?? null,
+      last_name: body['last_name'] ?? null,
+      email: body['email'] ?? null,
+      account_id: accountId,
+    }
+    await this.vendorMockRecord.upsert(
+      VendorMockVendor.peerly,
+      'agent',
+      id,
+      { id, ...stored },
+      undefined,
+      stored,
+    )
+    return { id }
+  }
+
   // P2P JOBS
 
   @Post('1to1/jobs')

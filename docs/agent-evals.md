@@ -206,9 +206,10 @@ report when selected, but make no model calls.
 
 ## The PR guard
 
-[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **Universal
-judge** check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
-Only the `main` ruleset decides whether it blocks a merge.
+[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **AI Evals**
+check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
+Make `AI Evals` required in the `main` ruleset only after the workflow with
+that name is on `main`.
 
 1. **Select suites.** A change to an eval file or any path in its directory
    selects that suite. For shared code, the model picker can add at most five

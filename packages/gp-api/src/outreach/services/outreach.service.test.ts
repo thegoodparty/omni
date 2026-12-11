@@ -38,6 +38,7 @@ import { AnalyticsService } from '@/analytics/analytics.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
+import { OutreachPeerlyAgentService } from './outreachPeerlyAgent.service'
 
 const mockOutreachCreate = vi.fn()
 const mockOutreachFindMany = vi.fn()
@@ -61,6 +62,10 @@ const mockAnalyticsTrack = vi.fn()
 // Defaults OFF (pre-feature behavior); the pay-before-build describe below
 // flips it to true for its one ENTRY test.
 const mockIsFeatureEnabled = vi.fn()
+
+const mockAgentIdsForCampaign = vi
+  .fn<OutreachPeerlyAgentService['agentIdsForCampaign']>()
+  .mockResolvedValue(['agent-1@11537225'])
 
 describe('OutreachService', () => {
   let service: OutreachService
@@ -238,11 +243,18 @@ describe('OutreachService', () => {
         },
         {
           provide: OutreachDraftService,
-          useValue: { deleteSourceDraft: vi.fn() },
+          useValue: {
+            deleteSourceDraft: vi.fn(),
+            takeCardKey: vi.fn(),
+          },
         },
         {
           provide: OutreachSmsReviewJobService,
           useValue: { enqueue: vi.fn() },
+        },
+        {
+          provide: OutreachPeerlyAgentService,
+          useValue: { agentIdsForCampaign: mockAgentIdsForCampaign },
         },
         OutreachService,
       ],
@@ -435,7 +447,10 @@ describe('OutreachService', () => {
 
       await service.finalizeOutreachPurchase(77, 1)
 
-      expect(mockPeerlyCreateJob).toHaveBeenCalled()
+      expect(mockAgentIdsForCampaign).toHaveBeenCalledWith(1)
+      expect(mockPeerlyCreateJob).toHaveBeenCalledWith(
+        expect.objectContaining({ agentIds: ['agent-1@11537225'] }),
+      )
       expect(mockMaterializeOutreach).toHaveBeenCalledWith(
         draft.campaign,
         expect.objectContaining({ id: 77, projectId: 'job-770' }),

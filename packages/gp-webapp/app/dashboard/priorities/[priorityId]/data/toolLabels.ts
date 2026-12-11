@@ -5,6 +5,7 @@ export const PRIORITY_TOOL_LABELS: Record<string, string | undefined> = {
   web_search: 'Searching the web',
   read_community_issues: 'Reading your community issues',
   read_past_outreach: "Checking what you've sent",
+  read_card_drafts: 'Checking your saved texts',
   describe_filter_dimensions: 'Checking available filters',
   count_contacts: 'Counting constituents',
   list_precincts: 'Looking up precincts',

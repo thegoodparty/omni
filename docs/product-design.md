@@ -442,7 +442,9 @@ hears about it; nothing waits for a vote.** The designer (or whoever runs the
 design check on the branch or PR) picks: use an existing component, add the
 new one, or allow a one-time exception with an end date. The decision goes
 into the proposal's Part 4 entry in the same PR, as `approved by <name>
-<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+<date>`, `rejected: <why>` or `exception until <date>`. In a `gp-design` run the
+designer approves in the session, and the skill opens the styleguide PR for
+what they approved right then. A PR that changes
 styleguide components or tokens posts itself to #design-system-changes in
 Slack when it opens or is marked ready
 (`.github/workflows/design-system-proposal.yml`), so the team reuses what is
@@ -459,6 +461,34 @@ proposal says:
 2. Every place it would replace or be used, with file paths.
 3. The props or variant it adds, as few as possible.
 4. What changes on each of those screens once it lands.
+
+The post is the PR body's `## For designers` section, written for a designer
+who has never seen the component. Put it first in the body; the engineering
+detail goes in the sections after it and stays in the PR. Without it, the post
+is only the PR's title and link.
+
+```md
+## For designers
+
+**New in the design system: one small info button**
+
+**What it is:** the small "i" or "?" icon next to a label that opens an explanation when you tap it.
+**Why:** we'd built it 8 different ways in 10 places, so it looked and behaved differently on each screen. Now there's one.
+**What's new:** an extra-small size of IconButton (24px), and a blue style for help on form fields.
+**Where you'll see it:** Likely votes, the plan date, form field help, Likely supporters.
+**What looks different:**
+- Most info icons get smaller, from 32px to 24px.
+- In Contacts needed, only the icon opens the explanation, not the whole row.
+**See it:** [before and after canvas](https://claude.ai/artifact/...)
+**Approved by:** <name> on <date>
+```
+
+- The headline names the piece by what people see, not its code name. The
+  code name goes once, in What's new.
+- Where you'll see it lists screen names, never file paths.
+- What looks different is what a designer would spot. Leave it out when
+  nothing changes on screen.
+- See it links to the before and after: the canvas, the artifact or Storybook.
 
 ### Invent nothing
 

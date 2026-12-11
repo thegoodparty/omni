@@ -265,12 +265,12 @@ export = async () => {
     : undefined
 
   // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
-  // RDS Proxy cannot carry replication. Dev only for now. See
-  // components/databricks-replication.ts.
+  // RDS Proxy cannot carry replication. Dev and prod; previews use the shared
+  // preview cluster. See components/databricks-replication.ts.
   const databricksReplicationName = select({
     preview: undefined,
     dev: 'gp-api-db-dev-replication',
-    prod: undefined,
+    prod: 'gp-api-db-prod-replication',
   })
 
   // Created ahead of the RDS security group, whose inline ingress names it.
@@ -407,14 +407,34 @@ export = async () => {
       })
 
   // Logical replication for the Databricks Lakeflow Connect CDC pipeline.
-  // Dev only for now; other environments keep the engine default. The static
+  // Dev and prod; previews keep the engine default. The static
   // parameters need a writer reboot, and aurora.enhanced_logical_replication
   // stays off on purpose. See "Aurora parameters for Databricks CDC" in
   // deploy/AGENTS.md before changing any of them.
+  // Parameter group names are account-wide, and dev already owns
+  // `gp-api-db-cdc`, so prod's carries the environment. Dev keeps that name:
+  // #4469 renamed it in one apply, which Pulumi can only do as a replacement
+  // whose delete is not ordered after the cluster's re-point, and RDS refused
+  // the delete while the cluster was a member, so every release failed
+  // (ENG-11889). Renaming it again is two releases — see "Renaming a
+  // parameter group a cluster consumes" in deploy/AGENTS.md.
+  const cdcParameterGroupName = select({
+    preview: undefined,
+    dev: 'gp-api-db-cdc',
+    prod: 'gp-api-db-prod-cdc',
+  })
+  // Aurora invalidates a slot whose WAL passes this, and the pipeline then
+  // needs a full refresh. Prod starts at 20 GiB and is
+  // resized against its measured WAL rate to hold at least 3 days.
+  const cdcMaxSlotWalKeepSizeMb = select({
+    preview: undefined,
+    dev: '10240',
+    prod: '20480',
+  })
   const cdcParameterGroup =
-    environment === 'dev'
+    cdcParameterGroupName && cdcMaxSlotWalKeepSizeMb
       ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
-          name: 'gp-api-db-cdc',
+          name: cdcParameterGroupName,
           family: 'aurora-postgresql16',
           description:
             'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
@@ -441,7 +461,7 @@ export = async () => {
             },
             {
               name: 'max_slot_wal_keep_size',
-              value: '10240',
+              value: cdcMaxSlotWalKeepSizeMb,
               applyMethod: 'immediate',
             },
           ],
@@ -926,9 +946,11 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      // The bucket belongs to gp-ai's case-scout module. Dev and prod send
-      // each night's handoff to Delegate; previews never run it or send, and
-      // hold no webhook keys (deploy/gp-api-secret-keys.ts).
+      // The bucket belongs to gp-ai's case-scout module. Sending to Delegate
+      // is paused in dev and prod while the pairwise suites it appends to are
+      // skipped, so each night's handoff is held in the bucket. Dev and prod
+      // keep the webhook keys; previews never run it or send, and hold none
+      // (deploy/gp-api-secret-keys.ts).
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
@@ -940,8 +962,8 @@ jwIDAQAB
       }),
       CASE_SCOUT_SEND_TO_DELEGATE: select({
         preview: 'false',
-        dev: 'true',
-        prod: 'true',
+        dev: 'false',
+        prod: 'false',
       }),
       CASE_SCOUT_BUCKET: caseScoutName,
       CASE_SCOUT_SPEND_CAP_USD: select({

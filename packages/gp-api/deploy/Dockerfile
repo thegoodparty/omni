@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/node:24.22.2-alpine3.23
+FROM public.ecr.aws/docker/library/node:24.24.0-alpine3.25
 
 RUN apk add --no-cache \
   libc6-compat \

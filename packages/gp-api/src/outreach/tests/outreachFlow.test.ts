@@ -37,6 +37,7 @@ import {
 } from '@/shared/util/winSmsHold.util'
 import { P2P_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
 
 // Mirror the production env gate. Tests don't set OTEL_SERVICE_ENVIRONMENT so
 // this resolves to botDev; only the prod deploy resolves to botPolitics.
@@ -73,6 +74,11 @@ beforeEach(async () => {
   vi.spyOn(peerlySvc, 'createPeerlyP2pJob').mockImplementation(
     peerlyCreatePeerlyP2pJob,
   )
+  // Agent resolution is OutreachPeerlyAgentService's own test.
+  vi.spyOn(
+    service.app.get(OutreachPeerlyAgentService),
+    'agentIdsForCampaign',
+  ).mockResolvedValue([])
 
   const tcrSvc = service.app.get(CampaignTcrComplianceService)
   vi.spyOn(tcrSvc, 'findFirstOrThrow').mockImplementation(tcrFindFirstOrThrow)
@@ -817,7 +823,7 @@ describe('Outreach submission flow — single API call contract', () => {
         ).not.toBeNull()
       })
 
-      it("never links a draft that isn't this campaign's", async () => {
+      it("refuses a draft that isn't this campaign's", async () => {
         const slug = `other-${campaign.id}`
         await service.prisma.organization.create({
           data: { slug, ownerId: service.user.id },
@@ -827,9 +833,21 @@ describe('Outreach submission flow — single API call contract', () => {
         })
         const foreign = await saveDraft(other.id)
 
-        const send = await sendFrom(foreign.id)
+        const res = await submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          draft: true,
+          sourceDraftOutreachId: foreign.id,
+        })
 
-        expect(send.sourceDraftOutreachId).toBeNull()
+        expect(res.status).toBe(409)
+        expect(
+          await service.prisma.outreach.findUnique({
+            where: { id: foreign.id },
+          }),
+        ).not.toBeNull()
       })
 
       it('refuses the link on a resume', async () => {

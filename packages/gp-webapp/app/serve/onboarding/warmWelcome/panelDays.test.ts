@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  anotherDayStart,
   canSendOn,
   earliestSend,
   readyWeekLabel,
   sendDayLong,
+  sendDayShort,
   sendHourLabel,
   sendOptions,
+  stepWeekday,
 } from './panelDays'
 
 // Wednesday, November 25, 2026
@@ -27,7 +30,7 @@ describe('earliestSend', () => {
 })
 
 describe('sendOptions', () => {
-  it('offers tomorrow, the next Tuesday or Thursday, and any day', () => {
+  it('offers tomorrow, the next Tuesday or Thursday, and another day', () => {
     expect(options(WEDNESDAY)).toEqual([
       {
         key: 'first',
@@ -41,7 +44,12 @@ describe('sendOptions', () => {
         sub: 'Tue, Dec 1 at 11 am',
         date: new Date(2026, 11, 1),
       },
-      { key: 'pick', label: 'Pick a day', sub: 'Any day at 11 am', date: null },
+      {
+        key: 'pick',
+        label: 'Another day',
+        sub: 'Any weekday at 11 am',
+        date: null,
+      },
     ])
   })
 
@@ -112,7 +120,45 @@ describe('canSendOn', () => {
   })
 })
 
+describe('Another day', () => {
+  it('opens on the first weekday after the Tuesday or Thursday on offer', () => {
+    // Tuesday, December 1 is on offer, so it opens on the Wednesday.
+    expect(anotherDayStart(WEDNESDAY, 30)).toEqual(new Date(2026, 11, 2))
+  })
+
+  it('opens past the weekend when that weekday is a Thursday', () => {
+    // Monday, November 30: Tuesday is the earliest, Thursday is on offer,
+    // and the day after it is a Friday.
+    expect(anotherDayStart(new Date(2026, 10, 30), 30)).toEqual(
+      new Date(2026, 11, 4),
+    )
+    // Tuesday, December 1: Thursday the 3rd is on offer, then Friday.
+    // Wednesday, December 2: Tuesday the 8th is on offer, then Wednesday.
+    expect(anotherDayStart(new Date(2026, 11, 2), 30)).toEqual(
+      new Date(2026, 11, 9),
+    )
+  })
+
+  it('opens on the earliest day when nothing later can be sent on', () => {
+    expect(anotherDayStart(WEDNESDAY, 3)).toEqual(new Date(2026, 10, 26))
+  })
+
+  it('moves a weekday at a time and steps over the weekend', () => {
+    const friday = new Date(2026, 10, 27)
+    const monday = new Date(2026, 10, 30)
+    expect(stepWeekday(friday, 1)).toEqual(monday)
+    expect(stepWeekday(monday, -1)).toEqual(friday)
+    expect(stepWeekday(monday, 1)).toEqual(new Date(2026, 11, 1))
+  })
+})
+
 describe('how the days read', () => {
+  it('writes a day short, with the hour', () => {
+    expect(sendDayShort(new Date(2026, 11, 16), 11)).toBe(
+      'Wed, Dec 16 at 11 am',
+    )
+  })
+
   it('writes the hour, the day, and the week the panel is ready', () => {
     expect(sendHourLabel(11)).toBe('11 am')
     expect(sendHourLabel(13)).toBe('1 pm')

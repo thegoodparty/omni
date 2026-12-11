@@ -1425,6 +1425,8 @@ export {
   type ServeSocialSaveRequest,
   OutreachSocialDetailSchema,
   type OutreachSocialDetail,
+  TextDraftStateSchema,
+  type TextDraftState,
   SocialDraftStateSchema,
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
