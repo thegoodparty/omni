@@ -6,6 +6,7 @@ import { serverRequest } from 'gpApi/server-request'
 import type { ElectedOffice, MyElectedOffice } from 'gpApi/api-endpoints'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
+import { canBeAmbientOrg } from '@shared/organizations/resolveOrgSlug'
 import { requireAuth } from 'helpers/authHelper'
 import { SERVE_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
 import { getFlagVariants } from '@shared/experiments/getFlagVariants'
@@ -89,7 +90,8 @@ export default async function ServeOnboardingPage(): Promise<React.JSX.Element> 
     const currentSlug = cookieStore.get(ORG_SLUG_COOKIE)?.value
     const targetSlug = unfinishedWin
       ? `eo-${unfinishedWin.id}`
-      : organizations.find((org) => org.electedOfficeId)?.slug
+      : organizations.find((org) => org.electedOfficeId && canBeAmbientOrg(org))
+          ?.slug
     if (targetSlug && targetSlug !== currentSlug) {
       switchToOrg(unfinishedWin ? targetSlug : undefined)
     }

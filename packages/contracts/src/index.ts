@@ -1743,6 +1743,18 @@ export {
 } from './residentVoices/ResidentVoices.schema'
 
 export {
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+  ResidentJoinOfficeSchema,
+  type ResidentJoinOffice,
+  ResidentJoinLookupResponseSchema,
+  type ResidentJoinLookupResponse,
+  ResidentJoinRequestSchema,
+  type ResidentJoinRequest,
+  ResidentJoinResponseSchema,
+  type ResidentJoinResponse,
+} from './residentJoin/ResidentJoin.schema'
+
+export {
   ContactStatsBucketSchema,
   type ContactStatsBucket,
   ContactsStatsSchema,

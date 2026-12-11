@@ -2,6 +2,11 @@ enum OrganizationRole {
   owner
   campaignAdmin
   volunteer
+  // A resident of an elected official's district who joined that office's
+  // civic panel through POST /v1/join. Carries no team, staff or volunteer
+  // access: every org route denies it unless it opts in, and the vote-
+  // admitted routes (@AllowVolunteer) keep excluding it.
+  resident
 }
 
 model OrganizationMembership {

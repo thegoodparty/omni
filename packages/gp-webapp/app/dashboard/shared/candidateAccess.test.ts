@@ -13,6 +13,7 @@ const {
   mockServerFetch,
   mockGetServerUser,
   mockIsActiveOrgVolunteer,
+  mockResidentOnlyOfficeSlug,
 } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
   mockHeadersGet: vi.fn(),
@@ -21,10 +22,12 @@ const {
   mockServerFetch: vi.fn(),
   mockGetServerUser: vi.fn(),
   mockIsActiveOrgVolunteer: vi.fn(),
+  mockResidentOnlyOfficeSlug: vi.fn(),
 }))
 
 vi.mock('@shared/organizations/activeOrgVolunteer.server', () => ({
   isActiveOrgVolunteer: () => mockIsActiveOrgVolunteer(),
+  residentOnlyOfficeSlug: () => mockResidentOnlyOfficeSlug(),
 }))
 
 vi.mock('gpApi/serverFetch', () => ({
@@ -80,6 +83,7 @@ beforeEach(() => {
   mockGetServerUser.mockResolvedValue(null)
   mockServerFetch.mockResolvedValue({ ok: true, status: 200, data: {} })
   mockIsActiveOrgVolunteer.mockResolvedValue(false)
+  mockResidentOnlyOfficeSlug.mockResolvedValue(null)
 })
 
 // Dispatch serverFetch responses by the route's path so getPostAuthRedirectPath
@@ -293,6 +297,88 @@ describe('candidateAccess', () => {
     await candidateAccess()
 
     expect(mockRedirect).not.toHaveBeenCalledWith('/volunteer')
+  })
+
+  it('redirects a resident away from /dashboard/* to their own shell', async () => {
+    mockAuth.mockResolvedValue({
+      userId: 'user_2abc',
+      actor: { admin: true },
+    })
+    mockHeadersGet.mockImplementation((name) =>
+      name === 'x-pathname' ? '/dashboard/campaign-details' : null,
+    )
+    mockGetCurrentUserOrganizations.mockResolvedValue([minimalOrg])
+    mockResidentOnlyOfficeSlug.mockResolvedValue('eo-asheville')
+
+    await candidateAccess()
+
+    expect(mockRedirect).toHaveBeenCalledWith('/resident/eo-asheville')
+  })
+
+  it('routs a resident post-auth to their own shell, not onboarding', async () => {
+    mockResidentOnlyOfficeSlug.mockResolvedValue('eo-asheville')
+
+    await expect(getPostAuthRedirectPath()).resolves.toBe(
+      '/resident/eo-asheville',
+    )
+  })
+
+  it('keeps a candidate with a resident membership on their own dashboard', async () => {
+    // The lockout this guards: a resident row on a held office sorts ahead of a
+    // campaign, so with a missing or stale cookie the panel used to become the
+    // active org and every /dashboard/* request bounced to a page with no way
+    // back. Being a resident is only an identity when it is the whole account.
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      minimalOrg,
+      { ...minimalOrg, slug: 'eo-asheville', campaignId: null },
+    ])
+    routeServerFetch({
+      current: { ok: false, status: 404, data: null },
+      mine: { ok: true, status: 200, data: [] },
+      status: { ok: true, status: 200, data: { status: 'candidate' } },
+    })
+    mockResidentOnlyOfficeSlug.mockResolvedValue(null)
+
+    await expect(getPostAuthRedirectPath()).resolves.toBe('/dashboard')
+  })
+
+  it('keeps an elected official with a resident membership on their own dashboard', async () => {
+    routeServerFetch({
+      current: { ok: true, status: 200, data: { id: 'eo-1' } },
+      mine: {
+        ok: true,
+        status: 200,
+        data: [{ onboardingCompletedAt: '2026-01-01T00:00:00.000Z' }],
+      },
+    })
+    mockResidentOnlyOfficeSlug.mockResolvedValue(null)
+
+    await expect(getPostAuthRedirectPath()).resolves.toBe('/dashboard')
+  })
+
+  it('does not bounce a candidate with a resident membership off /dashboard/*', async () => {
+    // Same lockout from the other side: the dashboard is exactly this user's
+    // account, so the gate keeps them there rather than detouring to a panel
+    // page. Only a resident-only account is redirected.
+    mockAuth.mockResolvedValue({
+      userId: 'user_2abc',
+      actor: { sub: 'admin' },
+    })
+    mockHeadersGet.mockImplementation((name) =>
+      name === 'x-pathname' ? '/dashboard/campaign-details' : null,
+    )
+    mockGetCurrentUserOrganizations.mockResolvedValue([
+      minimalOrg,
+      { ...minimalOrg, slug: 'eo-asheville', campaignId: null },
+    ])
+    mockResidentOnlyOfficeSlug.mockResolvedValue(null)
+
+    await candidateAccess()
+
+    expect(mockRedirect).not.toHaveBeenCalledWith('/resident/eo-asheville')
+    expect(mockRedirect).not.toHaveBeenCalledWith(
+      '/onboarding/office-selection',
+    )
   })
 
   it('does not check the volunteer role for non-dashboard routes', async () => {

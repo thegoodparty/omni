@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { max as latestOf } from 'date-fns'
 import { TeamMemberStats, TeamStatsResponse } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { Organization } from '../../generated/prisma'
+import { Organization, OrganizationRole } from '../../generated/prisma'
 import { OrganizationMembershipService } from './organizationMembership.service'
 
 // One group per actor: the row count IS doors-knocked/calls-made (every row
@@ -45,7 +45,12 @@ export class TeamStatsService extends createPrismaBase(
     const [memberships, doorKnockGroups, phoneBankingGroups] =
       await Promise.all([
         this.membership.model.findMany({
-          where: { organizationSlug: organization.slug },
+          where: {
+            organizationSlug: organization.slug,
+            // A resident holds no team seat and logs no work, so they never
+            // appear in the per-member roll-up.
+            role: { not: OrganizationRole.resident },
+          },
           select: { userId: true },
         }),
         this.model.groupBy({

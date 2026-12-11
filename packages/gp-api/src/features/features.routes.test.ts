@@ -49,6 +49,32 @@ describe('GET /v1/experiment/variants', () => {
     )
   })
 
+  // A resident is a civic panel member: a membership row on somebody else's
+  // office, not a seat in it. Every page seeds flags from this call, so it has
+  // to degrade exactly like a slug the caller cannot use rather than 403 the
+  // whole session's flags off.
+  it('reads a resident membership as no org', async () => {
+    const org = await createOrg('flags-resident-org')
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: org.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const getAllVariants = spyOnVariants()
+
+    const res = await service.client.get('/v1/experiment/variants', {
+      headers: { 'x-organization-slug': org.slug },
+    })
+
+    expect(res.status).toBe(200)
+    expect(getAllVariants).toHaveBeenCalledWith(
+      expect.objectContaining({ id: service.user.id }),
+      undefined,
+    )
+  })
+
   it('reads a slug the user is no member of as no org', async () => {
     const org = await createOrg('flags-foreign-org')
     const getAllVariants = spyOnVariants()

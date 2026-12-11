@@ -60,7 +60,10 @@ describe('SmsScheduleStep lead-time copy', () => {
 
     expect(screen.getByText(/at least 24 hours' notice/)).toBeInTheDocument()
     expect(screen.getByText(/need at least 24 hours/)).toBeInTheDocument()
-    expect(screen.queryByText(/48/)).toBeNull()
+    // Scoped to the phrase, not a bare /48/: the "Earliest send" line renders a
+    // clock time, and any minute or second reading 48 used to fail this on
+    // timing alone.
+    expect(screen.queryByText(/48 hours/)).toBeNull()
   })
 
   it('names 48 hours when it is off', () => {
