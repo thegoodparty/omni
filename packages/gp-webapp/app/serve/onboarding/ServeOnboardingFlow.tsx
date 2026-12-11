@@ -1864,43 +1864,50 @@ const CheckboxCard = ({
   citations?: CitationLink[]
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
-}): React.JSX.Element => (
-  <div
-    className={cn(
-      'rounded-xl border border-base-border bg-card transition-all',
-      checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
-    )}
-  >
-    <Label
-      htmlFor={id}
+}): React.JSX.Element => {
+  const sourced = (citations?.length ?? 0) > 0
+  return (
+    <div
       className={cn(
-        'flex w-full items-start gap-3 p-5 text-left',
-        disabled ? 'cursor-default' : 'cursor-pointer',
+        'relative rounded-xl border border-base-border bg-card transition-all',
+        checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
       )}
     >
-      <Checkbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(value) => onCheckedChange(value === true)}
-        className="mt-0.5"
-      />
-      <span className="block">
-        <span className="block font-semibold text-foreground">{title}</span>
-        {desc && (
-          <span className="mt-1 block text-sm font-normal text-muted-foreground">
-            {desc}
-          </span>
+      <Label
+        htmlFor={id}
+        className={cn(
+          'flex w-full items-start gap-3 p-5 text-left',
+          sourced && 'pr-14',
+          disabled ? 'cursor-default' : 'cursor-pointer',
         )}
-      </span>
-    </Label>
-    {citations && citations.length > 0 ? (
-      <div className="px-5 pb-4 pl-14">
-        <SourceInfo citations={citations} label={`Sources for ${title}`} />
-      </div>
-    ) : null}
-  </div>
-)
+      >
+        <Checkbox
+          id={id}
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(value) => onCheckedChange(value === true)}
+          className="mt-0.5"
+        />
+        <span className="block">
+          <span className="block font-semibold text-foreground">{title}</span>
+          {desc && (
+            <span className="mt-1 block text-sm font-normal text-muted-foreground">
+              {desc}
+            </span>
+          )}
+        </span>
+      </Label>
+      {sourced ? (
+        <div className="absolute top-4 right-4">
+          <SourceInfo
+            citations={citations ?? []}
+            label={`Sources for ${title}`}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 const PRIORITY_KIND_ORDER: OnboardingPriorityOption['kind'][] = [
   'ran_on',

@@ -619,7 +619,7 @@ describe('ServeOnboardingFlow with serve-citizen-panels on', () => {
     })
   })
 
-  it('shows a sourced community issue sources outside its own selection control', async () => {
+  it('shows a sourced community issue sources at the top right of its card, outside its own selection control', async () => {
     resumedAt('priorities')
     const sourced = {
       key: 'issue-1',
@@ -644,6 +644,12 @@ describe('ServeOnboardingFlow with serve-citizen-panels on', () => {
     // inside a selection control that would swallow its click.
     const choice = screen.getByRole('checkbox', { name: /Housing costs/ })
     expect(choice.closest('label')).not.toContainElement(sources)
+    // The card is the selection label's box, and the mark is pinned to its top
+    // right corner, so a long title can wrap under it instead of colliding.
+    const card = choice.closest('div.relative')
+    expect(card).toContainElement(sources)
+    expect(sources.parentElement).toHaveClass('absolute', 'top-4', 'right-4')
+    expect(choice.closest('label')).toHaveClass('pr-14')
 
     await user.click(sources)
     expect(screen.getByRole('link', { name: /Rents rising/ })).toHaveAttribute(
