@@ -4,7 +4,10 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Flex, Separator, Text } from '@radix-ui/themes'
 import { HiRefresh } from 'react-icons/hi'
-import type { AgentRunListItem, BriefingDispatchPreview } from '@/shared/gpApi'
+import type {
+  BackgroundAgentRunListItem,
+  BriefingDispatchPreview,
+} from '@/shared/gpApi'
 import { InfoCard } from '@/app/dashboard/users/[id]/components/InfoCard'
 import { ProtectedContent } from '@/components/ProtectedContent'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -13,9 +16,8 @@ import { useToast } from '@/components/Toast'
 import { PERMISSIONS } from '@/lib/permissions'
 import {
   STATUS_BADGE_COLORS,
-  STATUS_BADGE_LABELS,
   formatTimestamp,
-} from '@/app/dashboard/agent-runs/types'
+} from '@/app/dashboard/background-agent-runs/types'
 import {
   AGENT_JOB_TYPES,
   describeBriefingPreview,
@@ -36,7 +38,7 @@ interface AgentJobsPanelProps {
   organizationSlug: string
 }
 
-function RunStatus({ run }: { run: AgentRunListItem | null }) {
+function RunStatus({ run }: { run: BackgroundAgentRunListItem | null }) {
   if (!run) {
     return (
       <Text size="2" color="gray">
@@ -46,10 +48,8 @@ function RunStatus({ run }: { run: AgentRunListItem | null }) {
   }
   return (
     <Flex align="center" gap="2">
-      <Link href={`/dashboard/agent-runs/${run.runId}`}>
-        <Badge color={STATUS_BADGE_COLORS[run.status]}>
-          {STATUS_BADGE_LABELS[run.status] ?? run.status}
-        </Badge>
+      <Link href={`/dashboard/background-agent-runs/${run.runId}`}>
+        <Badge color={STATUS_BADGE_COLORS[run.status]}>{run.status}</Badge>
       </Link>
       <Text size="2" color="gray">
         {formatTimestamp(run.createdAt)}
@@ -181,7 +181,7 @@ function AgentJobsPanelInner({
   const topIssues = status?.[AGENT_JOB_TYPES.TOP_COMMUNITY_ISSUES] ?? null
   const trendingIssues = status?.[AGENT_JOB_TYPES.TRENDING_ISSUES] ?? null
   const issuesHaveCompleted =
-    topIssues?.status === 'COMPLETED' || trendingIssues?.status === 'COMPLETED'
+    topIssues?.status === 'completed' || trendingIssues?.status === 'completed'
 
   return (
     <InfoCard

@@ -1,8 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { Theme } from '@radix-ui/themes'
 import type { BackgroundAgentRunDetail } from '@/shared/gpApi'
 import { BackgroundAgentRunDetailView } from './BackgroundAgentRunDetailView'
+
+vi.mock('@/components/ProtectedContent', () => ({
+  ProtectedContent: ({ children }: { children: React.ReactNode }) => children,
+}))
+
+vi.mock('@/components/Toast', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}))
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
+vi.mock('../actions', () => ({ retryComplianceRun: vi.fn() }))
 
 const detail = (
   overrides: Partial<BackgroundAgentRunDetail> = {}
@@ -144,5 +156,75 @@ describe('BackgroundAgentRunDetailView', () => {
     expect(
       screen.getByText('No messages recorded for this run.')
     ).toBeInTheDocument()
+  })
+
+  describe('retry compliance run', () => {
+    const complianceDetail = (
+      overrides: Partial<BackgroundAgentRunDetail> = {}
+    ) =>
+      detail({
+        agentName: 'compliance_setup',
+        status: 'failed',
+        input: { organizationSlug: 'campaign-7', campaignId: 7 },
+        ...overrides,
+      })
+
+    it('offers the retry on a failed compliance_setup run', () => {
+      render(
+        <Theme>
+          <BackgroundAgentRunDetailView detail={complianceDetail()} />
+        </Theme>
+      )
+
+      expect(
+        screen.getByRole('button', { name: 'Retry compliance run' })
+      ).toBeInTheDocument()
+    })
+
+    it('hides the retry when the compliance run has not failed', () => {
+      for (const status of ['queued', 'running', 'completed'] as const) {
+        render(
+          <Theme>
+            <BackgroundAgentRunDetailView
+              detail={complianceDetail({ status })}
+            />
+          </Theme>
+        )
+        expect(
+          screen.queryByRole('button', { name: 'Retry compliance run' })
+        ).not.toBeInTheDocument()
+      }
+    })
+
+    it('hides the retry on another agent, even when it failed', () => {
+      render(
+        <Theme>
+          <BackgroundAgentRunDetailView
+            detail={detail({
+              agentName: 'opponent_research',
+              status: 'failed',
+            })}
+          />
+        </Theme>
+      )
+
+      expect(
+        screen.queryByRole('button', { name: 'Retry compliance run' })
+      ).not.toBeInTheDocument()
+    })
+
+    it('hides the retry when the input carries no numeric campaignId', () => {
+      render(
+        <Theme>
+          <BackgroundAgentRunDetailView
+            detail={complianceDetail({ input: { campaignId: '7' } })}
+          />
+        </Theme>
+      )
+
+      expect(
+        screen.queryByRole('button', { name: 'Retry compliance run' })
+      ).not.toBeInTheDocument()
+    })
   })
 })

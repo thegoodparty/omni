@@ -92,9 +92,26 @@ An agent that allows reopening failed runs resumes from its saved work on redriv
 
 `components/ApproveDenyActions.tsx` disables Approve when the row's send day is before today in Eastern — gp-api's approve guard refuses that date anyway, so the console must not offer the click. The day is `scheduledLocalDate`, else the Eastern day of `sendAt`; with neither, Approve is disabled too. Deny and Edit date stay live, so the row is still decidable and "set a new date" is one click away. A send dated today keeps Approve live all day: gp-api refuses it once that day's window has closed (21:00 in the send's zone), and `approveSms` returns that refusal as data so the toast shows it.
 
-## Two agent-run pages
+## Agent runs
 
-`src/app/dashboard/agent-runs/` lists legacy run history and current compliance setup runs. Staff with `write_agent_runs` can retry failed native compliance setup. The retry and filing-hold resubmit actions call the campaign-scoped API first. In preview only, a route-not-found response can fall back to legacy M2M retry when a failed run ID is available; a missing run or filing never triggers fallback. `src/app/dashboard/background-agent-runs/` — nav "Agent Run" — is gp-api's own `AgentRun` table (`src/agents`), read-only: staff look, they cannot retry. Its list filters on agent name, status, organization slug and a created range, and its detail page shows status, input, the artifact JSON, the error and the message transcript by role, with each tool call and result collapsed. No cost column anywhere on that page: no cost is stored, only tokens on the assistant rows. The client resource is `AdminBackgroundAgentRunsResource` over gp-api `/admin/background-agent-runs`; the first page uses `AdminAgentRunsResource`, and both go through `read_agent_runs`.
+`src/app/dashboard/background-agent-runs/` (nav "Agent Run") is gp-api's own
+`AgentRun` table (`src/agents`), the only agent-run surface here. Its list
+filters on agent name, status, organization slug and a created range, and its
+detail page shows status, input, the artifact JSON, the error and the message
+transcript by role, with each tool call and result collapsed. No cost column
+anywhere on that page: no cost is stored, only tokens on the assistant rows.
+The client resource is `AdminBackgroundAgentRunsResource` over gp-api
+`/admin/background-agent-runs`, behind `read_agent_runs`.
+
+The page is read-only except for one retry: a `failed` `compliance_setup` run
+shows "Retry compliance run" on its detail page to staff with
+`write_agent_runs`. It reads the campaign id out of the run's `input` and calls
+gp-api's campaign-scoped `retryComplianceRun`, then navigates to the new run.
+The action returns its error instead of throwing so the toast can show gp-api's
+refusal. The retry and the campaign page's filing-hold resubmit both call that
+same campaign-scoped route; in preview only, a route-not-found response can
+fall back to a failed-run lookup plus the same route again. A missing run or
+filing never triggers fallback.
 
 ## Stripe links on the user and campaign pages
 
