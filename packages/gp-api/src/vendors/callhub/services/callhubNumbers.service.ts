@@ -19,8 +19,9 @@ const RENTED_LIST_PATH = '/v1/numbers/rented_calling_numbers/'
 const RENTED_LIST_PAGE_SIZE = 1000
 
 // A rental is a recurring charge, so the one retry is only for a request
-// CallHub refused before processing it (isRecoverableCallhubError). 500 ms
-// absorbs a vendor blip without holding the request long.
+// CallHub refused before processing it (isRecoverableCallhubError) that the
+// rented-number list also shows it did not rent. 500 ms absorbs a vendor blip
+// without holding the request long.
 const RENT_RETRY_BACKOFF_MS = 500
 
 // CallHub returns HTTP 400 { data: { error: "We are currently unable to offer
@@ -82,24 +83,55 @@ export class CallhubNumbersService {
     }
   }
 
-  // CallHub's generic "please try again" 400 refused the rental before it
-  // rented anything, so one retry turns a vendor blip into the callback number
-  // the candidate needs instead of a 502 (ENG-11880, 2026-12-10). 5xx, 408
-  // timeouts and network failures are not retried here: the rental may have
-  // executed, and a second rental is a second recurring charge.
+  // CallHub's generic "please try again" 400 is a catch-all, so its text does
+  // not prove CallHub refused the rental before processing it. One retry still
+  // turns a vendor blip into the callback number the candidate needs
+  // (ENG-11880, 2026-12-10), but only when the account's rented numbers show
+  // the failed POST added none: a second rental is a second recurring charge
+  // (review finding, 2026-12-11). 5xx, 408 timeouts and network failures are
+  // never retried here — the rental may have executed.
   private async rentWithOneRetry(
     params: RentNumberParams,
   ): Promise<CallhubRentedNumber> {
+    // Read BEFORE the POST so a number the failed call already rented shows up
+    // as new after it.
+    const rentedBefore = await this.rentedNumberSnapshot()
+
     try {
       return await this.postRent(params)
     } catch (error) {
       if (!isRecoverableCallhubError(error)) throw error
+      const rentedAfter = await this.rentedNumberSnapshot()
+      // A list we could not read proves nothing either way, and the cheap way
+      // to be wrong is a retryable 502, not a second charge.
+      const nothingRented =
+        rentedBefore !== null &&
+        rentedAfter !== null &&
+        [...rentedAfter].every((phoneNumber) => rentedBefore.has(phoneNumber))
+      if (!nothingRented) {
+        this.logger.warn(
+          { areaCodePrefix: params.areaCodePrefix },
+          'CallHub rejected the number rental as retryable, but its rented-number list does not prove it rented nothing; not retrying',
+        )
+        throw error
+      }
       this.logger.warn(
         { areaCodePrefix: params.areaCodePrefix },
         'CallHub rejected the number rental with a retryable error; retrying once',
       )
       await sleep(RENT_RETRY_BACKOFF_MS)
       return this.postRent(params)
+    }
+  }
+
+  // The account's rented phone numbers, or null when the list cannot be read.
+  // The caller reads it as "cannot prove the failed POST rented nothing".
+  private async rentedNumberSnapshot(): Promise<Set<string> | null> {
+    try {
+      const rented = await this.listRentedNumbers()
+      return new Set(rented.map((number) => number.phone_number))
+    } catch {
+      return null
     }
   }
 

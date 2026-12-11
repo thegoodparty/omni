@@ -11,6 +11,13 @@ import { CallhubErrorHandlingService } from './callhubErrorHandling.service'
 import { CallhubHttpService } from './callhubHttp.service'
 import { CallhubNumbersService } from './callhubNumbers.service'
 
+const rentedPage = (results: Array<Record<string, unknown>>) => ({
+  count: results.length,
+  next: null,
+  previous: null,
+  results,
+})
+
 const createAxiosError = (
   data: Record<string, unknown> | undefined,
   status = 500,
@@ -38,6 +45,8 @@ describe('CallhubNumbersService', () => {
 
   beforeEach(() => {
     http = { get: vi.fn(), post: vi.fn() }
+    // The retry reads the account's rented numbers before and after the POST.
+    http.get.mockResolvedValue(rentedPage([]))
     service = new CallhubNumbersService(
       createMockLogger(),
       http as unknown as CallhubHttpService,
@@ -187,6 +196,61 @@ describe('CallhubNumbersService', () => {
         campaign_type: 'VOICE_BROADCAST',
       })
       expect(result.phone_number).toBe('+15125550143')
+    })
+
+    // The generic "try again" 400 is a catch-all, so it does not prove CallHub
+    // refused the rental before processing it. If a number appeared after the
+    // failed POST, a second POST would rent and bill a second number (review
+    // finding, 2026-12-11).
+    it('does not repeat the rental when the failed POST appears to have rented a number', async () => {
+      http.get
+        .mockResolvedValueOnce(rentedPage([]))
+        .mockResolvedValueOnce(
+          rentedPage([{ phone_number: '+15125550143', is_active: true }]),
+        )
+      http.post.mockRejectedValueOnce(
+        createAxiosError(
+          { data: { error: 'Something went wrong, please try again.' } },
+          400,
+        ),
+      )
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not repeat the rental when the rented numbers cannot be read', async () => {
+      http.get.mockRejectedValue(createAxiosError({ detail: 'boom' }, 500))
+      http.post.mockRejectedValueOnce(
+        createAxiosError(
+          { data: { error: 'Something went wrong, please try again.' } },
+          400,
+        ),
+      )
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not repeat the rental when the rented numbers cannot be read after the failure', async () => {
+      http.get
+        .mockResolvedValueOnce(rentedPage([]))
+        .mockRejectedValueOnce(createAxiosError({ detail: 'boom' }, 500))
+      http.post.mockRejectedValueOnce(
+        createAxiosError(
+          { data: { error: 'Something went wrong, please try again.' } },
+          400,
+        ),
+      )
+
+      await expect(
+        service.rentNumber({ countryIso: 'US', areaCodePrefix: '512' }),
+      ).rejects.toBeInstanceOf(BadGatewayException)
+      expect(http.post).toHaveBeenCalledTimes(1)
     })
 
     it('surfaces a 502 when the retryable rejection repeats, retrying only once', async () => {
