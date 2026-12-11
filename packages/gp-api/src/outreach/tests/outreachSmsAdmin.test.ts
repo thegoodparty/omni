@@ -2281,7 +2281,14 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         )
       })
 
-      it('leaves the row and the vendor untouched when the rebook fails', async () => {
+      // The rebook is the one step that is NOT atomic, and the row is left
+      // alone deliberately rather than half-written: by the time
+      // requestCanvassers throws, Peerly's window has already moved and the
+      // booking has been cleared, so the row still describes the OLD send
+      // while the vendor sits on the new day with no canvassers. Retrying the
+      // edit is safe (clearCanvassers no-ops, the schedule write is
+      // idempotent), and that is what the logs tell staff to do.
+      it('leaves the row alone when the rebook fails, though Peerly already moved', async () => {
         const row = await seedOutreach({ approvedAt: new Date() })
         await service.prisma.outreach.update({
           where: { id: row.id },
@@ -2305,6 +2312,30 @@ describe('CAS SMS console (gp-api admin surface)', () => {
         expect(unchanged.scheduledLocalTime).toBe('18:00')
         expect(unchanged.date?.getTime()).toBe(SEND_DATE.getTime())
         expect(unchanged.canvassRequestedAt).not.toBeNull()
+
+        // What DID reach the vendor before the failure: the window moved and
+        // the old booking was cleared. Pinned so a regression in the vendor
+        // calls on this path is visible, and so nobody re-reads this test as
+        // "both systems unchanged".
+        expect(updateJobSchedule).toHaveBeenCalledWith(
+          expect.objectContaining({
+            date: NEW_LOCAL_DATE,
+            startTime: '09:00',
+          }),
+        )
+        expect(clearCanvassers).toHaveBeenCalledWith('peerly-job-1')
+
+        // Retrying completes it, which is the recovery the log asks for.
+        requestCanvassers.mockResolvedValue(undefined)
+        const retried = await service.client.patch(
+          `/v1/outreach/admin/sms/${row.id}/date`,
+          withTime('09:00'),
+        )
+        expect(retried.status).toBe(HttpStatus.OK)
+        const moved = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(moved.scheduledLocalTime).toBe('09:00')
       })
     })
   })

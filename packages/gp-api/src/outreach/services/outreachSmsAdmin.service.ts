@@ -1244,8 +1244,7 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
    * opens its window at in each contact's local zone. Until now only the
    * candidate could set it, so a staff member asked to move a send to 9 a.m.
    * had to schedule canvassers by hand in Peerly's UI and leave GoodParty
-   * saying something else (incident 2026-12-10, 22:10). This is that gap:
-   * both systems move together, or neither does.
+   * saying something else (incident 2026-12-10, 22:10).
    */
   async editDate(
     outreachId: number,
