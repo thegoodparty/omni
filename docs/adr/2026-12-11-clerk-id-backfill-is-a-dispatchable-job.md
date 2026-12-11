@@ -22,8 +22,12 @@ already has one for the address, and mints a passwordless identity only when it
 does not.
 
 A minted identity on a domain that cannot receive mail is created `locked`. The
-job refuses `mode: mint` with `cohort: unresolvable` and `lock: false` rather
-than trusting the operator to remember.
+refusal is checked **per candidate**, not against the payload's `cohort`:
+`cohort: 'all'` sweeps the mistyped-domain rows up with everything else, so a
+guard keyed on the cohort would let the unsafe combination through by asking for
+more rather than less. Lock runs before the bind for the same reason — a bound
+row leaves the job's scope for good, so a lock that failed once could never be
+retried.
 
 ## Context
 

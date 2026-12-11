@@ -923,15 +923,18 @@ export const JOBS = {
         'unresolvable',
         'all',
       ] as const satisfies ClerkIdBackfillCohort[]),
-      limit: z.number().int().positive().max(5000),
+      limit: z.number().int().positive().max(1000),
       lock: z.boolean(),
     }),
     worker: (job, { get }) => get(UserClerkIdBackfillService).runBackfill(job),
-    // Nobody is waiting on this, but a stuck run holds the fan-out nobody
-    // asked for, so an hour is generous already.
     alertAfterWaitingMinutes: 60,
-    // 1,000 Clerk calls at one task's share of the Backend API budget.
-    timeoutMinutes: 60,
+    // Four Clerk calls per user at once (lookup, create, lock read, lock),
+    // and one task's share of the Backend API budget is 2.5 req/s
+    // (clerkThrottle: 100 per 10s, two tasks, half the budget). That is
+    // 27 minutes at the payload's 1,000-user cap, so 90 leaves room for a
+    // retry without the two overlapping. Raising the cap without raising this
+    // is how a run times out half-finished.
+    timeoutMinutes: 90,
     attempts: 2,
     maxConcurrent: 1,
     dispatchable: true,

@@ -430,10 +430,12 @@ console next changes.
 `userClerkIdBackfill` is the reference for a backfill whose scope is a query
 rather than a record id: its payload carries `cohort` and `limit`, so one
 dispatch covers a page of rows, and `mode: count` is the dry run that writes
-nothing. A payload combination that is unsafe to run is refused in the worker
-rather than left to the operator — it throws on `mint` + `unresolvable` +
-`lock: false`, because an identity minted on a domain that cannot receive mail
-must not be left redeemable.
+nothing. A payload combination that is unsafe to run is refused in the worker,
+and the refusal is checked **per row**, not against the payload: `cohort: 'all'`
+includes the risky rows too, so a guard keyed on the cohort would let the
+unsafe combination through by asking for more rather than less. Order side
+effects in a backfill so a failure stays retryable — that job locks an identity
+before binding it, because a bound row drops out of the next attempt's scope.
 
 ## Dead letters
 
