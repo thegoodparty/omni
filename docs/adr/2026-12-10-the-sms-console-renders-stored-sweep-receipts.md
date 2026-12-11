@@ -47,10 +47,14 @@ from our own row and the job read, both still live.
   job and its totals are known. A replaced job's receipts belong to a job that
   was canceled, and a pre-existing row cannot know replies or cost; serving
   either would report a send's deliveries or a $0.00 as if it were real.
-- A completed send with no usable stored row still reads live, bounded to 3s.
-  That bound is the page's, not the sweep's: `readDeliveryStats` is unbounded by
-  its callers' choice, so a slow read in the sweep is stored rather than
-  dropped and the console is not blank until the next pass.
+- A completed send with no usable stored row still reads live, bounded to 3s
+  for the page, and that answer is persisted. Persisting it is what keeps the
+  fallback from being permanent: the sweep covers only 14 days and skips sends
+  without a captured phone list, while the Sent tab lists 90, so otherwise
+  every open of an older send would race the expensive read again.
+- `readDeliveryStats` is shared with the sweep, which takes the console's
+  default vendor bound rather than the page's 3s, so a slow read in the sweep
+  is stored rather than dropped.
 - The queue's per-job reads are single-flighted and cached per job id, so a
   detail-then-back navigation costs nothing and a mutation invalidates by job.
 - `PeerlyP2pJobService.listAccountJobs` and its error message are deleted: the

@@ -267,9 +267,12 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
   //  - Nothing recorded and the send has not completed: there is nothing to
   //    report yet, because no text has gone out. Render nothing instead of
   //    asking the vendor to confirm it.
-  //  - Nothing recorded on a completed send: the sweep has not caught up yet,
-  //    so read live once, bounded to the page's fallback timeout. The shared
-  //    read still lands in the cache for the next open.
+  //  - Nothing recorded on a completed send: read live once, bounded to the
+  //    page's fallback timeout, and STORE the answer. Storing it is what keeps
+  //    this a one-time cost rather than a permanent per-open race: the sweep
+  //    only covers sends inside its own window (and skips any without a
+  //    captured phone list), while the Sent tab lists 90 days, so without this
+  //    every open of an older send would race the read again.
   private async readConsoleStats(row: {
     id: number
     projectId: string | null
@@ -302,7 +305,55 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       }
     }
     if (row.status !== OutreachStatus.completed) return null
-    return this.readDeliveryStatsWithin(row, statsFallbackTimeoutMs())
+    const stats = await this.readDeliveryStatsWithin(
+      row,
+      statsFallbackTimeoutMs(),
+    )
+    if (stats) await this.storeConsoleStats(row, stats)
+    return stats
+  }
+
+  // Persists a page-triggered read so the next open is served from the DB.
+  // Best-effort: the page already has its answer, and a failed write only
+  // means the next open pays the same read again. `readAt` is left alone on an
+  // existing row, which is the sweep's clock — a page read must not make the
+  // sweep think the send was already refreshed.
+  private async storeConsoleStats(
+    row: { id: number; projectId: string | null },
+    stats: SmsAdminJobStats,
+  ): Promise<void> {
+    if (!row.projectId) return
+    try {
+      await this.client.outreachSmsDelivery.upsert({
+        where: { outreachId: row.id },
+        create: {
+          outreachId: row.id,
+          projectId: row.projectId,
+          sentTotal: stats.sentTotal,
+          receivedTotal: stats.receivedTotal,
+          delivered: stats.delivered,
+          failed: stats.deliveryFailed,
+          unconfirmed: stats.deliveryUnconfirmed,
+          totalCost: stats.totalCost,
+          readAt: new Date(),
+        },
+        update: {
+          projectId: row.projectId,
+          sentTotal: stats.sentTotal,
+          receivedTotal: stats.receivedTotal,
+          delivered: stats.delivered,
+          failed: stats.deliveryFailed,
+          unconfirmed: stats.deliveryUnconfirmed,
+          totalCost: stats.totalCost,
+        },
+      })
+    } catch (err) {
+      this.logger.warn(
+        { err, outreachId: row.id },
+        'Admin console stored a live delivery read and the write failed; ' +
+          'the page still renders it, the next open will read again',
+      )
+    }
   }
 
   // A send's Peerly stats, the console's one read of them: single-flighted

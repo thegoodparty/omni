@@ -2249,6 +2249,73 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(res.data.stats).toMatchObject({ sentTotal: 100, delivered: 90 })
     })
 
+    // The sweep only covers 14 days while the Sent tab lists 90, and it skips
+    // sends with no captured phone list entirely, so those sends would race the
+    // expensive read on EVERY open. Storing the fallback's answer makes it a
+    // one-time cost.
+    it('stores the fallback read so the next open is vendor-free', async () => {
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-persist',
+      })
+      getJobDetailedStats.mockResolvedValue({
+        sentTotal: 12,
+        receivedTotal: 2,
+        delivered: 10,
+        deliveryFailed: 1,
+        deliveryUnconfirmed: 1,
+        totalCost: 0.75,
+      })
+
+      const first = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+      expect(first.data.stats).toMatchObject({ sentTotal: 12, totalCost: 0.75 })
+      expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
+
+      // Stored with the job it came from, so the console's current-job check
+      // accepts it.
+      expect(
+        await service.prisma.outreachSmsDelivery.findUnique({
+          where: { outreachId: row.id },
+        }),
+      ).toMatchObject({
+        projectId: 'peerly-job-detail-persist',
+        sentTotal: 12,
+        receivedTotal: 2,
+        delivered: 10,
+        failed: 1,
+        unconfirmed: 1,
+        totalCost: 0.75,
+      })
+
+      // A later open is served from the DB: no second vendor read.
+      const second = await service.client.get(
+        `/v1/outreach/admin/sms/${row.id}`,
+      )
+      expect(second.data.stats).toMatchObject({ sentTotal: 12 })
+      expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
+    })
+
+    it('still renders when storing the fallback read fails', async () => {
+      const row = await seedOutreach({
+        status: OutreachStatus.completed,
+        approvedAt: subDays(new Date(), 3),
+        canvassRequestedAt: subDays(new Date(), 3),
+        date: subDays(new Date(), 2),
+        projectId: 'peerly-job-detail-store-fail',
+      })
+      vi.spyOn(service.prisma.outreachSmsDelivery, 'upsert').mockRejectedValue(
+        new Error('db down'),
+      )
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.stats).toMatchObject({ sentTotal: 100, delivered: 90 })
+    })
+
     it('serves a send-day row already ratcheted to in_progress', async () => {
       const row = await seedOutreach({
         status: OutreachStatus.in_progress,
