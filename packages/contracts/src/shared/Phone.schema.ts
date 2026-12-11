@@ -5,14 +5,14 @@ import { z } from 'zod'
 // no separators. Clerk already issues it, and every SMS vendor takes it.
 const E164_SHAPE = /^\+[1-9]\d{7,14}$/
 
-const isE164Shaped = (value: string): boolean => E164_SHAPE.test(value)
-
-// A North American number in E.164, checked against the NANP rule itself rather
-// than validator's locale table: that table is a set of per-locale patterns
-// written for lowercase/national ids, and it rejects some numbers a real
-// carrier delivers to. Area code and exchange both start 2-9.
-const isNanpE164 = (value: string): boolean =>
-  /^\+1[2-9]\d{2}\d{7}$/.test(value)
+// validator's locale table is what rejected E.164 US numbers in the first place,
+// and it also rejects exchanges a real carrier delivers (a 555 one), so +1 is
+// checked against NANP's own shape instead — and never falls through to
+// validator, which accepts a +1 number on any locale pattern that happens to
+// match its digits. Only the area code is constrained: every form in the product
+// has always accepted any 10 digits (`isValidPhone` in the webapp only counts
+// them), so enforcing the exchange rule here would reject input that works today.
+const NANP_E164_SHAPE = /^\+1[2-9]\d{9}$/
 
 // Only the separators a person types into a formatted phone number. Anything
 // else (an extension, a word) stays in the value so the shape check rejects it
@@ -33,13 +33,14 @@ const toE164 = (value: string): string => {
   return digits.length === 10 ? `+1${digits}` : `+${digits}`
 }
 
-// NANP first, because validator's table rejects numbers a US carrier delivers
-// (a 555 exchange, for one). Everything else is asked of the table whole, `+`
-// included — several of its patterns only match in that form, so checking bare
-// digits would reject numbers the old schema accepted.
+// A +1 number is answered by the NANP shape alone and never falls through to
+// validator, which accepts one on any locale pattern that happens to match its
+// digits. Everything else is asked of validator whole, '+' included, because
+// several of its locale patterns only match in that form.
 const isDeliverableE164 = (value: string): boolean =>
-  isNanpE164(value) ||
-  (isE164Shaped(value) && validator.isMobilePhone(value))
+  value.startsWith('+1')
+    ? NANP_E164_SHAPE.test(value)
+    : E164_SHAPE.test(value) && validator.isMobilePhone(value)
 
 // What a write accepts: anything that canonicalizes to a deliverable E.164
 // number.
@@ -48,19 +49,18 @@ export const PhoneSchema = z
   .transform(toE164)
   .refine(isDeliverableE164, 'Must be valid phone number')
 
-// What the `User.phone` column can actually hold, which is not the same
-// question as what a write should accept. Two values reach it without passing
-// PhoneSchema and neither may 500 a response, so this checks shape only:
-//
-// - Clerk's own verified number, which clerk-auth.service takes as-is. It is
-//   E.164 but need not match any locale pattern validator ships, and checking
-//   it against that table would reintroduce exactly the 500 this fixes.
-// - rows written before this rule, whose shape the locale-less isMobilePhone
-//   check accepted.
-export const StoredPhoneSchema = z.string().refine(
-  (value) =>
-    isE164Shaped(value) ||
-    isE164Shaped(toE164(value)) ||
-    validator.isMobilePhone(value.trim()),
-  'Must be valid phone number',
-)
+// What the `User.phone` column can actually hold, which is not the same as what
+// a write should accept. Values reach it without passing PhoneSchema: Clerk's
+// own verified number, which clerk-auth.service takes as-is, and rows written
+// before this rule in whatever shape they were entered. So this only asks
+// whether the value looks like a phone number at all — it is the difference
+// between a response that renders an odd number and one that 500s the route.
+export const StoredPhoneSchema = z
+  .string()
+  .trim()
+  .refine(
+    (value) =>
+      SEPARATORS_ONLY.test(value) &&
+      /^\d{7,15}$/.test(value.replace(/\D/g, '')),
+    'Must be valid phone number',
+  )

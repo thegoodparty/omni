@@ -22,13 +22,18 @@ digits with a leading 1, and formatted NANP input, and transforms every one of
 them to E.164. It only adds a country code when the caller sent none — a `+`
 means the caller named their own — and it strips only the separators a formatted
 number carries, so free text or an extension is rejected rather than collapsing
-into a different number. A US number is checked against NANP's own rule, because
-validator's locale table rejects exchanges a real carrier delivers.
+into a different number.
 
-`StoredPhoneSchema` is the **read** schema: it checks E.164 shape only, and
-accepts anything the column can already hold — including Clerk's own verified
-number, which need not match any locale pattern `validator` ships, and rows
-written before this rule.
+A +1 number is checked against NANP's own shape, never validator's locale table.
+That table is what rejected E.164 US numbers in the first place, and it also
+rejects exchanges a real carrier delivers. Only the area code is constrained; the
+exchange rule is a follow-up, because enforcing it would reject input every form
+in the product accepts today.
+
+`StoredPhoneSchema` is the **read** schema: it only asks whether a value looks
+like a phone number, so it accepts anything the column can already hold — Clerk's
+own verified number, and rows written before this rule in whatever shape they
+were entered.
 
 The split exists because the two questions are different. A request body is
 ours to canonicalize; a stored row is not, and a response that rejects one
@@ -55,7 +60,8 @@ stored shape, but nothing enforced one either.
 
 - **Add a locale to `isMobilePhone`.** `isMobilePhone(v, 'en-US')` rejects bare
   `5551234567`, which every form in the product sends. `'any'` still rejects
-  E.164 US.
+  E.164 US — and its en-US pattern also rejects a 555 exchange a real carrier
+  delivers, which is why +1 numbers are checked against NANP's shape instead.
 - **Widen the schema to accept E.164 and store it verbatim.** Leaves two shapes
   on the column forever, so `phoneDigitsKey`-style comparisons and vendor
   boundaries keep re-deriving the same value.
@@ -65,6 +71,13 @@ stored shape, but nothing enforced one either.
   a pending invite written before this rule carries a phone the write schema no
   longer accepts, and one bad field fails the whole object, which would make
   the invitation vanish instead of just dropping its phone.
+- **Enforce NANP's exchange rule (a 0/1 exchange is not dialable).** It would
+  reject numbers every existing form accepts, and ones already on rows and in
+  flight; the write schema checks the area code only. Accepted cost: a bare
+  `1235550100` or `0123456789`, which the old locale-less check happened to
+  accept, is now rejected — those are not real numbers, and the tightening is
+  the point of a shape check. The exchange gap is a data-cleanup follow-up, not
+  a schema change.
 - **`libphonenumber-js` instead of `validator`.** It is the better parser and
   the vendor paths already use it, but it is a new dependency in contracts,
   which today has one (`validator`). Revisit if country-aware parsing is

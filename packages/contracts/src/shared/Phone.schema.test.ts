@@ -31,14 +31,36 @@ describe('PhoneSchema (write)', () => {
     },
   )
 
-  // validator's locale table rejects a 555 exchange, which a real carrier
-  // delivers, so a US number is checked against NANP itself.
-  it.each(['555-123-4567', '5551234567', '+15551234567'])(
-    'accepts the US number %s',
-    (input) => {
-      expect(PhoneSchema.parse(input)).toBe('+15551234567')
-    },
-  )
+  // A US number is checked against NANP's own rule rather than validator's
+  // locale table, which rejects a 555 exchange a real carrier delivers. The
+  // exchange is not checked even though NANP forbids a 0/1 one: every form in
+  // the product has always accepted any 10 digits, so enforcing it here would
+  // reject input that works today.
+  it.each([
+    ['555-123-4567', '+15551234567'],
+    ['5551234567', '+15551234567'],
+    ['+15551234567', '+15551234567'],
+    ['415-555-2671', '+14155552671'],
+  ])('accepts and canonicalizes the US number %s', (input, expected) => {
+    expect(PhoneSchema.parse(input)).toBe(expected)
+  })
+
+  // The delegate's case: an area code starting 0 or 1 is not a deliverable NANP
+  // number, and validator's en-US pattern rejected it before this change.
+  //
+  // The exchange is not enforced. The delegate read a missing exchange check as a
+  // loosening, and it is one — accepted deliberately, because every form in the
+  // product has always accepted any 10 digits (`isValidPhone` in the webapp only
+  // counts them), so enforcing it would reject input that works today and is
+  // already on rows and in flight. `+12020231234` is therefore still accepted:
+  // its digits are area code 202, exchange 023, which is the shape the schema
+  // commits to and nothing stronger.
+  it.each([
+    ['an area code starting 0', '+10235550100'],
+    ['an area code starting 1', '+11235550100'],
+  ])('rejects %s', (_label, input) => {
+    expect(PhoneSchema.safeParse(input).success).toBe(false)
+  })
 
   // Stripping every non-digit would turn each of these into a valid-looking
   // number, and two of them into a *different* number than the one typed.
