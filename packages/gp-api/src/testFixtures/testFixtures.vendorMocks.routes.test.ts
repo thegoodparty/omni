@@ -1066,7 +1066,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/time-travel', () => {
 
   describe.each([
     ['sms.start_date_today', 0],
-    ['sms.start_date_passed', 1],
+    ['sms.start_date_passed', 2],
   ])('%s', (action, daysAgo) => {
     const seedSmsOutreach = async (userId: number, jobId: string) => {
       const campaign = await seedCampaign(userId)
