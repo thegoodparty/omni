@@ -19,6 +19,17 @@
  * webhook treats a non-`HttpException` as retryable, and an `HttpException`
  * with a 4xx is acked as a permanent content rejection instead of retried.
  * The 500 is the answer; the retry hint is the mark that says it is deliberate.
+ *
+ * Throw it only where BOTH hold:
+ *  - the caller redelivers the same request (Stripe does; the browser
+ *    redirect on `/v1/payments/purchase/complete-checkout-session` does not),
+ *    and
+ *  - a redelivery can change the outcome (a transient state, not a terminal
+ *    one).
+ *
+ * Where either fails the refusal is a real fault and must answer a plain,
+ * paging `Error`: a retry hint on it hides the fault from both route rules and
+ * no rule reads the exception log line.
  */
 export const WEBHOOK_REDELIVERY_RETRY_AFTER_SECONDS = 60
 
