@@ -74,6 +74,10 @@ npm run lint -w packages/gp-admin          # eslint .
 npm run test:coverage -w packages/gp-admin # vitest run --coverage
 ```
 
+## Jobs page
+
+`src/app/dashboard/jobs/` queues the gp-api jobs marked `dispatchable` (gp-api `src/jobs/AGENTS.md` § Dispatchable jobs). The list and the form both come from gp-api: `GET /admin/jobs` returns each name with its payload schema as JSON Schema, and `schemaForm.ts` turns that into fields (a select for an enum, a date input for `format: 'date'`, a JSON text box for anything it does not otherwise understand) and back into a typed payload. Queueing one `POST`s `{ data }` to `/admin/jobs/:name`. There is nothing to add here when a new backfill ships: mark it `dispatchable` in the gp-api registry and it appears. `org:admin` only, and the page is read-only apart from the dispatch, because a dispatch skips whatever normally sends that job.
+
 ## Job dead letters page
 
 `src/app/dashboard/job-dead-letters/` is staff recovery for pg-boss dead letters (gp-api `/admin/job-dead-letters`, reason and invariants in gp-api `src/jobs/AGENTS.md` § Dead letters). `org:admin` only — both the page and the gp-api guard, because a re-drive runs the job again and may re-send whatever it sends. The list shows the queue each job failed on, its last error, retries spent and when it died, filtered by a source queue dropdown that applies on change; the detail page shows the payload and last error. Re-drive and delete are confirm dialogs, and rows are multi-selectable for bulk re-drive or delete, which loop gp-api's one-job endpoints and report how many finished if one fails. The queue a re-drive goes back to is the dead letter's own recorded source queue, never one staff type, and a dead letter with none is listed read-only with the button disabled. gp-api answers 404 for a dead letter that is already gone and 409 when the source queue no longer exists or still holds a job under the same key; the dialog shows the message rather than letting it throw.

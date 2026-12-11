@@ -66,6 +66,9 @@ NOTIFY wake-ups, and the tracing, dashboard and alerts below.
   once across the whole fleet, however many tasks there are. Use it when a
   job shares something that does not scale with tasks: a vendor rate limit,
   a database's connections, an expensive model. See § Fleet-wide cap.
+- `dispatchable` (optional): staff may queue this job by hand from
+gp-admin (§ Dispatchable jobs). Set it on a backfill or a replay, never on
+  a job whose normal sender guards it.
 
 Only `jobs.module.ts` imports the registry at runtime. Workers import feature
 services, and feature services import `JobsService`, so `jobs.service.ts`
@@ -366,6 +369,63 @@ so the cap holds under concurrent fetches. FIFO per group is unchanged.
   not scale the fleet out. What bounds the runs is the cap and
   the task's memory, not the task count: a loop holds its whole conversation
   in memory (up to 120 steps, a reply of up to 64k output tokens each).
+
+## Dispatchable jobs
+
+A one-off backfill or replay is a job in this registry with
+`dispatchable: true`, not a script under `scripts/`. That flag is the whole
+surface: gp-admin's Jobs page lists every dispatchable job and renders a form
+from the payload schema the job already declares (`z.toJSONSchema`), so
+adding a backfill needs no console change and a removed one disappears from
+the page.
+
+```ts
+winOfficeResearchBackfill: defineJob({
+  schema: z.object({
+    campaignId: z.number().int().positive(),
+    cohort: z.enum(['confirmed', 'prepared']),
+    electionDate: z.iso.date(),
+  }),
+  worker: (job, { get }) => get(WinOfficeService).runResearchBackfill(job),
+  alertAfterWaitingMinutes: 60,
+  concurrency: 3,
+  maxConcurrent: 3,
+  dispatchable: true,
+}),
+```
+
+- **The operator is the fan-out.** The console can only send the payload it
+  collected, so a job that touches many records is sent once per record by the
+  person dispatching it, or it reads its own scope from the payload
+  (`electionDate`, `cohort`). Either way set `maxConcurrent`: it is the only
+  thing pacing a dispatch, and the console does not know how many records one
+  click means. What that cap holds back is not backlog a task could start
+  (§ Scaling).
+- **Dispatch skips the normal sender's gates.** Whatever guard the app's own
+  path has (`MEETINGS_AUTOMATION_ENABLED`, a feature flag, a paid-vendor
+  switch) does not run. Put the guard in the worker when dispatching it must
+  still respect one.
+- **Offer a dry run.** Not required, but a job whose scope is a database
+  query should count what it would touch before it touches it: the console
+  cannot preview it, so `dryRun` in the payload is the only preview there is.
+- **Ids are typed in by staff,** so a dispatch can name a row that does not
+  exist. It queues, fails, retries, and dead-letters like any other bad
+  payload; § Dead letters is where it ends up.
+
+The endpoints are gp-api's `admin/jobs` (`M2MOnly`): `GET` lists the
+`dispatchable` entries with their JSON Schemas, and `POST :name` queues one
+with `send()`, so the payload is checked against the job's own schema and a
+name that is not a dispatchable entry is a 404. `JobsService.listDispatchable()`
+and `dispatch(name, data)` are the two methods; nothing else may import the
+registry at runtime (see § Adding a job).
+
+Two older routes still dispatch a job themselves, and neither is a reason to
+add a third. `POST admin/elected-office/welcome-research/backfill` resolves a
+cohort into campaign ids before it fans out, which is a query the console
+cannot express, so it stays a route until it takes its cohort as a payload.
+`POST outreach/admin/sms/backfill-replies` is a plain `send()` of
+`winReplyBackfill` and duplicates the Jobs page; fold it in when the SMS
+console next changes.
 
 ## Dead letters
 

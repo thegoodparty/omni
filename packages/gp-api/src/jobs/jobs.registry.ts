@@ -128,6 +128,11 @@ export type JobDefinition<T extends object> = {
   // Jobs of this type running at once across every gp-api task, however
   // many there are. Unset: no cap beyond concurrency per task.
   maxConcurrent?: number
+  // Staff can queue this job by hand from gp-admin's Jobs page
+  // (src/jobs/AGENTS.md § Dispatchable jobs). Backfills and replays only: a
+  // dispatch bypasses every gate the job's normal sender has, and the payload
+  // the console collects is whatever the schema above allows.
+  dispatchable?: boolean
 }
 
 // Infers the worker's payload type from the schema.
@@ -594,6 +599,7 @@ export const JOBS = {
     alertAfterWaitingMinutes: 60,
     concurrency: 3,
     maxConcurrent: 3,
+    dispatchable: true,
   }),
   // One campaign's HubSpot company sync. The save path queues this instead of
   // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
@@ -634,6 +640,7 @@ export const JOBS = {
     timeoutMinutes: 240,
     attempts: 2,
     maxConcurrent: 1,
+    dispatchable: true,
   }),
   contactUploadAbandonedDelete: defineJob({
     schema: z.object({ uploadId: z.uuid() }),
