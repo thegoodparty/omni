@@ -4,7 +4,6 @@ import { redirect, unstable_rethrow } from 'next/navigation'
 import { apiRoutes } from 'gpApi/routes'
 import { serverFetch } from 'gpApi/serverFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
-import { getServerUser } from 'helpers/userServerHelper'
 import {
   resolvePostAuthRedirectPath,
   CampaignStatus,
@@ -60,7 +59,6 @@ const fetchHasElectedOfficeOrg = async (): Promise<boolean> => {
 
 export async function getPostAuthRedirectPath(): Promise<string> {
   const [
-    user,
     campaignStatus,
     hasCurrentEO,
     myElectedOffices,
@@ -68,7 +66,6 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     activeOrgIsVolunteer,
     residentOfficeSlug,
   ] = await Promise.all([
-    getServerUser(),
     fetchCampaignStatus(),
     fetchHasCurrentElectedOffice(),
     fetchMyElectedOffices(),
@@ -102,7 +99,6 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     : true
 
   return resolvePostAuthRedirectPath(
-    user,
     campaignStatus,
     hasElectedOffice,
     electedOfficeOnboardingComplete,

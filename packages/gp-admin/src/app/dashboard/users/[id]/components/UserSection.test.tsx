@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { UserSection } from './UserSection'
 import { UserProvider } from '../context/UserContext'
-import { UserRole, type User } from '@/shared/gpApi'
+import type { User } from '@/shared/gpApi'
 
 // Loads its own state through server actions; covered by its own test.
 vi.mock('./PublicProfileCard', () => ({
@@ -31,7 +31,6 @@ const mockUser: User = {
   zip: '12345',
   hasPassword: true,
   createdAt: new Date('2024-01-01'),
-  roles: [UserRole.admin, UserRole.candidate],
   metaData: {
     hubspotId: 'hs_12345',
     textNotifications: true,
@@ -139,20 +138,6 @@ describe('UserSection', () => {
     })
 
     expect(screen.getByText('Disabled')).toBeInTheDocument()
-  })
-
-  it('renders roles', () => {
-    renderWithUser(mockUser)
-
-    expect(screen.getByText('Roles')).toBeInTheDocument()
-    expect(screen.getByText('admin')).toBeInTheDocument()
-    expect(screen.getByText('candidate')).toBeInTheDocument()
-  })
-
-  it('shows no roles message when user has no roles', () => {
-    renderWithUser({ ...mockUser, roles: [] })
-
-    expect(screen.getByText('No roles assigned')).toBeInTheDocument()
   })
 
   it('handles undefined metadata', () => {

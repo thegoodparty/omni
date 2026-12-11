@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { OrganizationRoleSchema } from '../generated/enums'
 
 // The rollout flag for the public resident sign-up page. Flags follow the
 // organization: the page resolves the office's owner and reads the flag for
@@ -40,7 +41,7 @@ export type ResidentJoinLookupResponse = z.infer<
 // `alreadyMember` is true in both of those first cases.
 export const ResidentJoinResponseSchema = z.object({
   office: ResidentJoinOfficeSchema,
-  role: z.enum(['owner', 'campaignAdmin', 'volunteer', 'resident']),
+  role: OrganizationRoleSchema,
   alreadyMember: z.boolean(),
 })
 export type ResidentJoinResponse = z.infer<typeof ResidentJoinResponseSchema>

@@ -25,8 +25,11 @@ import {
   P2pSmsSettleState,
   OutreachStatus,
   OutreachType,
-  UserRole,
 } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachService } from '../services/outreach.service'
 import { hashSmsMessage } from '../services/outreachSmsReviewJob.service'
 import { OutreachPeerlyAgentService } from '@/outreach/services/outreachPeerlyAgent.service'
@@ -68,6 +71,11 @@ let campaignId: number
 let orgSlug: string
 
 beforeEach(async () => {
+  // The route is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
   enabledFlags.clear()
   enabledFlags.add(WIN_SMS_AUTO_REVIEW_FLAG)
   enabledFlags.add(WIN_SMS_PREVIEW_EDIT_FLAG)
@@ -124,9 +132,10 @@ beforeEach(async () => {
     'getFileBytesWithContentType',
   ).mockResolvedValue({ bytes: Buffer.from('img'), contentType: 'image/png' })
 
+  // The queue's candidateName and the approval trail read these.
   await service.prisma.user.update({
     where: { id: service.user.id },
-    data: { roles: [UserRole.admin], firstName: 'Jane', lastName: 'Doe' },
+    data: { firstName: 'Jane', lastName: 'Doe' },
   })
   campaignId = 995
   orgSlug = `campaign-${campaignId}`
@@ -203,11 +212,14 @@ const candidateEdit = (id: number, script: string) =>
     { headers: { 'x-organization-slug': orgSlug } },
   )
 
+const MACHINE = { headers: { Authorization: 'Bearer mt_test' } }
+
 const staffEdit = (id: number, script: string) =>
-  service.client.patch(`/v1/outreach/admin/sms/${id}`, {
-    script,
-    editedBy: 'cas@goodparty.org',
-  })
+  service.client.patch(
+    `/v1/outreach/admin/sms/${id}`,
+    { script, editedBy: 'cas@goodparty.org' },
+    MACHINE,
+  )
 
 describe('outreachSmsReview job', () => {
   describe('finalize', () => {

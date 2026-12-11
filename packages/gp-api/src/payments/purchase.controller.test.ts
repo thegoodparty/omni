@@ -4,7 +4,7 @@ import { CampaignPlanPurchaseService } from '@/campaigns/plans/campaignPlanPurch
 import { FeaturesService } from '@/features/services/features.service'
 import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { BadRequestException, ConflictException } from '@nestjs/common'
-import { Campaign, User, UserRole } from '../generated/prisma'
+import { Campaign, User } from '../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsersService } from '../users/services/users.service'
 import { StripeService } from '../vendors/stripe/services/stripe.service'
@@ -31,9 +31,9 @@ const mockUser: User = {
   email: 'buyer@example.com',
   phone: '5555555555',
   zip: '12345',
-  roles: [UserRole.candidate],
   metaData: null,
   passwordResetToken: null,
+  roles: [],
   clerkId: null,
   personId: null,
   peerlyAgentId: null,

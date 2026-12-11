@@ -11,15 +11,25 @@ import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
 import { HubspotService } from 'src/crm/hubspot.service'
 import { Client } from '@hubspot/api-client'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachSmsAdminService } from '../services/outreachSmsAdmin.service'
 import {
   OutreachStatus,
   OutreachType,
   P2pSmsSettleState,
-  UserRole,
 } from '../../generated/prisma'
 
 const service = useTestService()
+// Clears the machine bearer for one call so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 // Relative, not absolute: cancelOutreach 400s once the send time passes,
 // so a pinned fixture date is a timebomb for the cancel tests (main went
@@ -126,11 +136,13 @@ beforeEach(async () => {
   vi.spyOn(peerly, 'deleteJob').mockImplementation(deleteJob)
   vi.spyOn(service.app.get(AnalyticsService), 'track').mockImplementation(track)
 
-  // AdminOrM2MGuard reads the session user's CURRENT roles.
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // Admin routes moved to M2MOnly, so this suite calls as a machine. The
+  // axios instance is per-file, so the default only reaches this suite.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
 
   campaignId = 995
   orgSlug = `campaign-${campaignId}`
@@ -409,11 +421,8 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(item.job).toMatchObject({ status: 'active' })
     })
 
-    it('is admin-gated', async () => {
-      await service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.candidate] },
-      })
+    it('refuses a session user', async () => {
+      asRealSession()
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
       expect(res.status).toBe(HttpStatus.FORBIDDEN)
     })
@@ -2057,12 +2066,9 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(updateJobSchedule).not.toHaveBeenCalled()
     })
 
-    it('is admin-gated', async () => {
+    it('refuses a session user', async () => {
       const row = await seedOutreach()
-      await service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.candidate] },
-      })
+      asRealSession()
 
       const res = await service.client.patch(
         `/v1/outreach/admin/sms/${row.id}/date`,

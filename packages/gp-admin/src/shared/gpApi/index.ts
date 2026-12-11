@@ -73,7 +73,6 @@ export type {
 } from '@goodparty_org/contracts'
 
 export {
-  USER_ROLE_VALUES,
   ORGANIZATION_STATUS_VALUES,
   WHY_BROWSING_VALUES,
   CAMPAIGN_TIER_VALUES,
@@ -95,7 +94,7 @@ export {
   PeerlyCvVerificationStatus,
 } from '@goodparty_org/contracts'
 
-export { UserRole, WhyBrowsing, CampaignTier } from './enums'
+export { WhyBrowsing, CampaignTier } from './enums'
 
 export type {
   ElectedOffice,

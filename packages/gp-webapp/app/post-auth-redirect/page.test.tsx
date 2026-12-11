@@ -79,7 +79,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -101,7 +101,7 @@ describe('PostAuthRedirectPage', () => {
       { status: 500, data: { message: 'transient' } },
       { status: 200, data: { organizations: [orgFixture] } },
     ])
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -180,7 +180,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -216,7 +216,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -248,7 +248,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -275,7 +275,7 @@ describe('PostAuthRedirectPage', () => {
         invite: { organizationSlug: 'org-one', role: 'campaignAdmin' },
       },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: false },
@@ -298,7 +298,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate' },
@@ -331,7 +331,6 @@ describe('PostAuthRedirectPage', () => {
       data: {
         id: 42,
         email: 'new-user@example.com',
-        roles: [],
         phone: '5551234567',
         createdAt: new Date().toISOString(),
       } as any,
@@ -375,7 +374,6 @@ describe('PostAuthRedirectPage', () => {
       data: {
         id: 42,
         email: 'new-user@example.com',
-        roles: [],
         phone: '5551234567',
         createdAt: new Date().toISOString(),
       } as any,
@@ -412,7 +410,6 @@ describe('PostAuthRedirectPage', () => {
       data: {
         id: 42,
         email: 'old-user@example.com',
-        roles: [],
         phone: '5551234567',
         createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
       } as any,
@@ -440,7 +437,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -473,7 +470,7 @@ describe('PostAuthRedirectPage', () => {
       // Campaign org first (resolveSlug would otherwise pick this one).
       data: { organizations: [orgFixture, electedOfficeOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -514,7 +511,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [firstOfficeOrg, newOfficeOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 404,
       data: { message: 'none' },
@@ -545,7 +542,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: 'candidate', slug: 'org-one' },
@@ -573,7 +570,7 @@ describe('PostAuthRedirectPage', () => {
       // Campaign org first; resolveSlug picks it so /current 404s for the EO.
       data: { organizations: [orgFixture, electedOfficeOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     // No active campaign — the EO branch should take over.
     api.mock('GET /v1/campaigns/mine/status', {
       status: 404,
@@ -612,7 +609,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture, electedOfficeOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 404,
       data: { message: 'none' },
@@ -654,7 +651,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [orgFixture, electedOfficeOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 404,
       data: { message: 'none' },
@@ -681,7 +678,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [volunteerOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 200,
       data: { status: false },
@@ -903,7 +900,7 @@ describe('PostAuthRedirectPage', () => {
       { status: 401, data: { message: 'auth not propagated yet' } },
       { status: 200, data: { organizations: [volunteerOrg] } },
     ])
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 403,
       data: { message: 'forbidden for volunteers' },
@@ -938,7 +935,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [volunteerOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/campaigns/mine/status', {
       status: 403,
       data: { message: 'forbidden for volunteers' },
@@ -1014,7 +1011,7 @@ describe('PostAuthRedirectPage', () => {
       status: 200,
       data: { organizations: [volunteerOrg] },
     })
-    api.mock('GET /v1/users/me', { status: 200, data: { roles: [] } as any })
+    api.mock('GET /v1/users/me', { status: 200, data: {} as any })
     api.mock('GET /v1/elected-office/current', {
       status: 404,
       data: { message: 'none' },
@@ -1037,7 +1034,6 @@ describe('PostAuthRedirectPage', () => {
       data: {
         id: 42,
         email: 'returning@example.com',
-        roles: [],
         phone: '5551234567',
         createdAt: new Date().toISOString(),
       } as any,
@@ -1082,7 +1078,6 @@ describe('PostAuthRedirectPage', () => {
         status: 200,
         data: {
           id: 7,
-          roles: [],
           phone: null,
           createdAt: new Date().toISOString(),
         } as any,
@@ -1101,7 +1096,7 @@ describe('PostAuthRedirectPage', () => {
       mockRest()
       api.mock('GET /v1/users/me', {
         status: 200,
-        data: { roles: [], createdAt: new Date().toISOString() } as any,
+        data: { createdAt: new Date().toISOString() } as any,
       })
 
       render(<PostAuthRedirectPage />)
@@ -1147,7 +1142,6 @@ describe('PostAuthRedirectPage', () => {
       api.mock('GET /v1/users/me', {
         status: 200,
         data: {
-          roles: [],
           phone: null,
           createdAt: '2025-01-01T00:00:00Z',
         } as any,

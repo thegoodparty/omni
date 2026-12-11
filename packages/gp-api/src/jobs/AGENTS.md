@@ -387,8 +387,7 @@ good. The alert pages once per dead letter and resolves on its own; the dead
 letter stays until it is redriven, deleted, or 14 days pass.
 
 One dead letter can also be read, redriven and deleted through gp-api's
-`admin/job-dead-letters` (`AdminOrM2MGuard`: an admin session or an M2M
-token). `GET` lists them newest first, optionally narrowed to one
+`admin/job-dead-letters` (`M2MOnly`: a machine token only). `GET` lists them newest first, optionally narrowed to one
 `sourceQueue`; `GET :id` reads one; `POST :id/redrive` moves one; `DELETE :id`
 drops one. There is no batch endpoint: the console loops over these.
 Both use the provenance pg-boss records on the dead letter itself: the list

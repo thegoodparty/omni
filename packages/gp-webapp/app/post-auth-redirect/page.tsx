@@ -179,13 +179,12 @@ const PostAuthRedirectPage = () => {
 
         const user = userRes.ok
           ? (userRes.data as {
-              roles?: string[]
               phone?: string | null
               createdAt?: string | Date
             })
           : null
         // A signed-in user with no phone (a Google sign-up that left the phone
-        // page, or a sales magic-link account) goes back to collect it before
+        // page, or a magic-link account) goes back to collect it before
         // anything else. A volunteer and a resident keep their own routing:
         // SMS is not a surface either of them has, so the step would only gate
         // their real destination behind a form. The resident exemption needs a
@@ -324,7 +323,6 @@ const PostAuthRedirectPage = () => {
         }
 
         const resolvedPath = resolvePostAuthRedirectPath(
-          user,
           campaignStatus,
           hasElectedOffice,
           electedOfficeOnboardingComplete,

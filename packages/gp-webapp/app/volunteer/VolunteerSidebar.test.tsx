@@ -5,7 +5,7 @@ import { render } from 'helpers/test-utils/render'
 import { router } from 'helpers/test-utils/router-mocking'
 import { api } from 'helpers/test-utils/api-mocking'
 import { Organization } from 'gpApi/api-endpoints'
-import { User, UserRole } from 'helpers/types'
+import { User } from 'helpers/types'
 
 const mockUseUser = vi.fn()
 const mockUseOrganization = vi.fn()
@@ -51,7 +51,6 @@ const user: User = {
   lastName: 'Unteer',
   email: 'val@example.com',
   hasPassword: true,
-  roles: [UserRole.candidate],
 }
 
 const orgOne: Organization = {

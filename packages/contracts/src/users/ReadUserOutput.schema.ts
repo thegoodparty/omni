@@ -3,7 +3,6 @@ import { CreateUserInputSchema } from './CreateUserInput.schema'
 import { UserMetaDataSchema } from './UserMetaData.schema'
 import { EmailSchema } from '../shared/Email.schema'
 import { PhoneSchema } from '../shared/Phone.schema'
-import { RolesSchema } from '../shared/Roles.schema'
 import { makeOptional } from '../shared/zod.util'
 import { zCoerceDate } from '../shared/Date.schema'
 
@@ -33,7 +32,6 @@ export const ReadUserOutputSchema = CreateUserInputSchema.omit({
   email: EmailSchema,
   avatar: z.string().nullish(),
   hasPassword: z.boolean(),
-  roles: RolesSchema,
   metaData: UserMetaDataSchema,
   createdAt: zCoerceDate(),
 })

@@ -13,7 +13,6 @@ type CampaignWithCurrentStep = Campaign & { currentStep?: string }
 
 export const updateCampaign = async (
   attr: UpdateAttribute[] | UpdateAttribute,
-  slug?: string,
 ): Promise<Campaign | false> => {
   try {
     const normalizedAttr = Array.isArray(attr) ? attr : [attr]
@@ -42,11 +41,7 @@ export const updateCampaign = async (
       {},
     )
 
-    const payload = {
-      ...updates,
-      slug, // admin only
-    }
-    const resp = await clientFetch<Campaign>(apiRoutes.campaign.update, payload)
+    const resp = await clientFetch<Campaign>(apiRoutes.campaign.update, updates)
     if (!resp.ok) {
       console.error('updateCampaign failed', resp.status, resp.data)
       return false

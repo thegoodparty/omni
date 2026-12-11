@@ -1,6 +1,5 @@
 import axios from 'axios'
 import { describe, expect, it, vi } from 'vitest'
-import { UserRole } from '../../generated/prisma'
 import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
@@ -73,17 +72,23 @@ describe('ServiceReadGuard and ServiceReadOrOwnerGuard on the public person-prof
     },
   )
 
-  it.each(READS)('serves $path to an admin', async ({ path, params }) => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
-    await service.prisma.personProfileRemoval.create({
-      data: { personId: PERSON_ID, appliedBy: 'ops@goodparty.org' },
-    })
-    const res = await service.client.get(path, { params })
-    expect(res.status).toBe(200)
-  })
+  it.each(READS)(
+    'serves $path to a machine caller',
+    async ({ path, params }) => {
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+      await service.prisma.personProfileRemoval.create({
+        data: { personId: PERSON_ID, appliedBy: 'ops@goodparty.org' },
+      })
+      const res = await service.client.get(path, {
+        params,
+        ...withBearer('mt_test'),
+      })
+      expect(res.status).toBe(200)
+    },
+  )
 
   it('serves the render gate to the owner of the requested personId', async () => {
     // The release-train e2e reads its own minted personId as a plain user.
