@@ -77,7 +77,9 @@ and
   `local_sources` or `estimate`, and a value is `local_sources` only when the
   model named a URL in Web Answer's citation data. Other ratings are
   estimates. The response includes public citation links for the selected card,
-  but not the two internal basis columns. A
+  but not the two internal basis columns. Each card links only the URLs its own
+  rating named and the research actually cited (deduplicated), never the whole
+  run's citation list, and the same URLs are what a save keeps. A
   failed search is logged at error and leaves the cards unrated; the next
   onboarding start tries again.
 - **Saving** (`PUT /v1/priorities/onboarding/focus`,

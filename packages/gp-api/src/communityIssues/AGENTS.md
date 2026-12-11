@@ -227,8 +227,10 @@ rechecks stored data, not the old job's status.
 
 Starter rows have `lastRefreshedRunId: null` and a minimal `detail` (sources +
 overview) that passes `DetailSchema`. An issue without a URL from the Web
-Answer citation data is dropped. Detail keeps those citations for the issue
-page and the onboarding and dashboard cards. The full
+Answer citation data is dropped, and its detail keeps only the URLs that
+issue itself cited (deduplicated), not every page the run read: those belong
+to the other issues. Detail keeps those citations for the issue page and the
+onboarding and dashboard cards. The full
 `top_community_issues` run
 reads them back through `GET_community_issues`, carries the IDs it can
 verify, adds what the quick pass missed, re-ranks the whole list, and
