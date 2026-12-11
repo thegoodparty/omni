@@ -386,7 +386,9 @@ district (no `voterFileFilterId`) before and after its list is saved. A card
 not saved as a list yet keeps its own count.
 The draft's `plannedRecipientCount` is that same counted number, so its
 history row and drawer read what the step showed; a draft saved before
-this reads its old figure until it is saved again. `Outreach - Draft Saved`
+this reads its old figure until it is saved again. A save is a full
+replace, so while the count is loading or failed it writes the last count
+known for that list (this open's, else the reopened row's), never null. `Outreach - Draft Saved`
 and the gated save's `Campaign Created` `recipientCount` still read the list-detail reach
 count; `Draft Resumed` and the draft delete read the row's planned count.
 

@@ -1323,6 +1323,30 @@ export const SmsFlow = ({
       ? null
       : (textAudienceCountQuery.data ?? null)
     : audience.reachableCount
+  // A draft save is a full replace, so a count still loading (or failed)
+  // must not wipe the number the row already holds for the same list.
+  const lastCountedRef = useRef<{ listId: number; count: number } | null>(null)
+  useEffect(() => {
+    if (!open) {
+      lastCountedRef.current = null
+      return
+    }
+    if (reachableCount !== null && audience.selectedListId !== null) {
+      lastCountedRef.current = {
+        listId: audience.selectedListId,
+        count: reachableCount,
+      }
+    }
+  }, [open, reachableCount, audience.selectedListId])
+  const plannedRecipientCount = (listId: number): number | null => {
+    if (reachableCount !== null) return reachableCount
+    if (lastCountedRef.current?.listId === listId) {
+      return lastCountedRef.current.count
+    }
+    return resumeDraft?.voterFileFilterId === listId
+      ? (resumeDraft.plannedRecipientCount ?? null)
+      : null
+  }
   const reachableLoading =
     audience.reachableLoading ||
     (textAudienceCounted && textAudienceCountQuery.isLoading)
@@ -2387,21 +2411,22 @@ export const SmsFlow = ({
   // name falls back to the list's until the schedule step names the send.
   // The planned count is the number the audience step showed, so the draft
   // in the history never shows a second number for the same audience.
-  const draftFields = (voterFileFilterId: number) => ({
-    outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
-    name: name.trim() || selectedList?.name || 'Text campaign',
-    voterFileFilterId,
-    script: composedMessage,
-    ...(reachableCount !== null
-      ? { plannedRecipientCount: reachableCount }
-      : {}),
-    ...(tracker && !surface.isServe
-      ? { trackerTaskId: tracker.trackerTaskId }
-      : {}),
-    ...(scheduledAt && scheduleReachedRef.current
-      ? { plannedSendAt: scheduledAt }
-      : {}),
-  })
+  const draftFields = (voterFileFilterId: number) => {
+    const plannedCount = plannedRecipientCount(voterFileFilterId)
+    return {
+      outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
+      name: name.trim() || selectedList?.name || 'Text campaign',
+      voterFileFilterId,
+      script: composedMessage,
+      ...(plannedCount !== null ? { plannedRecipientCount: plannedCount } : {}),
+      ...(tracker && !surface.isServe
+        ? { trackerTaskId: tracker.trackerTaskId }
+        : {}),
+      ...(scheduledAt && scheduleReachedRef.current
+        ? { plannedSendAt: scheduledAt }
+        : {}),
+    }
+  }
 
   // A paid candidate's saves after the first. The image goes only when it
   // changed since the last save; without one the draft keeps its own.

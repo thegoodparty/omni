@@ -3751,6 +3751,37 @@ describe('SmsFlow', () => {
       ).toBeInTheDocument()
     })
 
+    it('keeps a reopened draft its planned count while the audience is not counted', async () => {
+      gateRef.set(CLEARED_GATE)
+      vi.mocked(updateOutreachDraft).mockClear()
+      vi.mocked(updateOutreachDraft).mockResolvedValue(draftDetail())
+      api.mock('POST /v1/p2p/phone-list/count', {
+        status: 500,
+        data: { message: 'count failed' },
+      })
+      const onClose = vi.fn()
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={onClose}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail({ plannedRecipientCount: 1184 })}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+        88,
+        expect.objectContaining({ plannedRecipientCount: 1184 }),
+        null,
+      )
+    })
+
     it('reopens a draft with a planned day on the schedule', async () => {
       gateRef.set(CLEARED_GATE)
       winSmsPreviewRef.enabled = true
