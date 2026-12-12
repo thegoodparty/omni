@@ -1,6 +1,9 @@
+'use client'
+
 import Link from 'next/link'
 import { ChevronRightIcon } from '@styleguide/components/ui/icons'
-import { formatDayTime, formatShortDate } from '@shared/briefings/dateHelpers'
+import { dayTimeTexts, shortDateTexts } from '@shared/briefings/dateHelpers'
+import ViewerLocalDate from '@shared/ui/ViewerLocalDate'
 import type { BriefingSummary, BriefingStatus } from '@shared/briefings/types'
 
 type Props = {
@@ -35,11 +38,15 @@ function pillFor(status: BriefingStatus): PillVariant | null {
  * Clicking the row navigates to the briefing detail page. Rows for
  * Awaiting agenda briefings link to the same route; the detail page
  * decides what to render (briefing content vs an awaiting state).
+ *
+ * Client, not server: the date texts must be formatted in the browser to
+ * learn the viewer's zone. A server component would compute both texts in
+ * UTC and hand the same string to <ViewerLocalDate> for both.
  */
 export default function BriefingListRow({ summary }: Props): React.JSX.Element {
   const pill = pillFor(summary.status)
-  const shortDate = formatShortDate(summary.scheduledAt)
-  const dayTime = formatDayTime(summary.scheduledAt)
+  const shortDate = shortDateTexts(summary.scheduledAt)
+  const dayTime = dayTimeTexts(summary.scheduledAt)
 
   return (
     <Link
@@ -54,9 +61,13 @@ export default function BriefingListRow({ summary }: Props): React.JSX.Element {
 
       {/* Date column: short on mobile, full on md+ */}
       <span className="shrink-0 text-xs font-medium text-muted-foreground">
-        <span className="inline-block w-16 md:hidden">{shortDate}</span>
+        <span className="inline-block w-16 md:hidden">
+          <ViewerLocalDate {...shortDate} />
+        </span>
         <span className="hidden w-52 md:inline-block">
-          {shortDate} · {dayTime}
+          <ViewerLocalDate {...shortDate} />
+          {' · '}
+          <ViewerLocalDate {...dayTime} />
         </span>
       </span>
 

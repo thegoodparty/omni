@@ -560,7 +560,16 @@ import { dirname, join, relative } from 'node:path'
 // (`JoinForm`'s useSignUp, `JoinDonePage`'s useUser, `SignOutLink`'s
 // useClerk), which only exist in a client boundary, and the sign-up form has
 // to own its own form state.
-const BASELINE = 607
+// 2026-12-11: 607 -> 608 for ENG-11892. ViewerLocalDate must run in the
+// browser to learn the viewer's zone (state + effect), and BriefingListRow
+// must be its client boundary: as a server component it would format both
+// texts in UTC and hand the same string to the component twice.
+// Measured with this script at both trees, not derived from either side: main
+// at 2c71c634 prints 606, so its BASELINE of 607 carried one point of slack,
+// and this head prints 608 with the two directives above. 608 is exact. Main
+// moved on to dbd171b9 without touching either file; re-measured there it
+// still prints 606, and the merged tree still prints 608.
+const BASELINE = 608
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

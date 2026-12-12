@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   formatBriefingMeetingDate,
   formatBriefingMeetingTime,
-  formatDayTime,
-  formatShortDate,
+  dayTimeTexts,
+  shortDateTexts,
 } from './dateHelpers'
 
 describe('formatBriefingMeetingDate', () => {
@@ -55,17 +55,49 @@ describe('formatBriefingMeetingTime', () => {
   })
 })
 
-describe('formatDayTime', () => {
+describe('dayTimeTexts', () => {
   it('returns the weekday alone for a date-only string (no time known)', () => {
     // User-supplied agenda for an off-platform meeting: buildScheduledAt
     // emits a bare yyyy-MM-dd and we must not fabricate a midnight time or
-    // render "Invalid Date".
-    expect(formatDayTime('2026-06-08')).toBe('Mon')
+    // render "Invalid Date". A date-only value means the same day everywhere,
+    // so the two texts match.
+    expect(dayTimeTexts('2026-06-08')).toEqual({
+      stable: 'Mon',
+      local: 'Mon',
+    })
+  })
+
+  it('pins the stable text to UTC and follows the runtime zone locally', () => {
+    // CI runs in UTC, where both texts agree, so pin a western zone.
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      expect(dayTimeTexts('2026-12-12T15:00:00-05:00')).toEqual({
+        stable: 'Sat 8:00 PM',
+        local: 'Sat 12:00 PM',
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 
-describe('formatShortDate', () => {
+describe('shortDateTexts', () => {
   it('formats a date-only string in UTC without an off-by-one shift', () => {
-    expect(formatShortDate('2026-06-08')).toBe('Jun 8')
+    expect(shortDateTexts('2026-06-08')).toEqual({
+      stable: 'Jun 8',
+      local: 'Jun 8',
+    })
+  })
+
+  it('keeps the UTC day stable for an instant the viewer reads a day earlier', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      expect(shortDateTexts('2026-12-10T03:00:00.000Z')).toEqual({
+        stable: 'Dec 10',
+        local: 'Dec 9',
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
