@@ -15,16 +15,8 @@ import { UsersController } from './users.controller'
 @Global()
 @Module({
   controllers: [UsersController],
-  providers: [
-    UsersService,
-    CrmUsersService,
-    UserAvatarService,
-  ],
-  exports: [
-    UsersService,
-    CrmUsersService,
-    UserAvatarService,
-  ],
+  providers: [UsersService, CrmUsersService, UserAvatarService],
+  exports: [UsersService, CrmUsersService, UserAvatarService],
   imports: [
     AwsModule,
     AuthenticationModule,
