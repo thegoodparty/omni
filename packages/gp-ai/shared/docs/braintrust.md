@@ -88,6 +88,16 @@ source = get_client().get_prompt_source("cluster-analysis-v1")
 # instead of sending the reader to compare prompt placeholders every time.
 reason = get_client().get_prompt_fallback_reason("cluster-analysis-v1")
 
+# Both reasons are decided in `load_prompt`, not where the SDK happens to
+# raise: `braintrust.load_prompt` only returns a wrapper around a LazyValue,
+# and the HTTP fetch runs on the first metadata access, which is inside
+# `prompt.build()` -- the same place strict mode refuses the variables. So
+# shared/braintrust.py resolves the fetch (`prompt.slug`) before building:
+# a raise there can only mean "the prompt never arrived" and reports
+# `unavailable`, and a raise out of `build()` afterwards is a strict-mode
+# refusal and reports `mismatch`. Without that, a rejected API key is
+# labelled `mismatch` and the alert sends the reader to compare prompt text.
+
 # Flush logs before shutdown
 flush_logs()
 
