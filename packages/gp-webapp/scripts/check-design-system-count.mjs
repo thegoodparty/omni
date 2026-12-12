@@ -76,7 +76,10 @@ const BASELINES = {
   // longer reads a className from an element passed as a prop (8 false
   // alarms), and an apostrophe in a comment between props no longer hides
   // the tag's own className (21 restyles it had missed).
-  restyledComponents: 449,
+  // -2: the Archived tag matches its Dismissed sibling, and the ordinance
+  // status tag drops a rounded-full Badge already has (Q7 of the design
+  // refactor).
+  restyledComponents: 447,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
