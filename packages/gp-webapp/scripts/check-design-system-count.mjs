@@ -70,7 +70,9 @@ const BASELINES = {
   // refactor).
   // -7: delete confirms use AlertDialogAction variant="destructive" (Q6 of
   // the design refactor).
-  restyledComponents: 438,
+  // -2: ChannelBadge and the Verification tag take a Badge color variant
+  // instead of a className tint.
+  restyledComponents: 436,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
