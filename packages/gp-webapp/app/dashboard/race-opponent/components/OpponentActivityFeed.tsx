@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, Skeleton } from '@styleguide'
+import { Badge, Card, Skeleton } from '@styleguide'
 import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import type { RaceOpponentActivityResponse } from 'gpApi/api-endpoints'
 
@@ -33,11 +33,7 @@ const ActivityItem = ({
         </span>
         <p className="text-sm font-medium text-foreground">{item.claim}</p>
       </div>
-      {item.newSinceLastVisit && (
-        <span className="shrink-0 rounded-full bg-info-dark px-2 py-0.5 text-xs font-semibold text-info-contrast">
-          New
-        </span>
-      )}
+      {item.newSinceLastVisit && <Badge>New</Badge>}
     </div>
     <a
       href={item.sourceUrl}
