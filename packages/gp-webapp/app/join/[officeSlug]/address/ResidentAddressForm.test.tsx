@@ -19,18 +19,55 @@ vi.mock('@shared/AddressAutocomplete', () => ({
   default: ({
     value,
     onChange,
+    onSelect,
     placeholder,
   }: {
     value?: string
     onChange?: (value: string) => void
+    onSelect?: (place: never) => void
     placeholder?: string
   }) => (
-    <input
-      aria-label="Street address"
-      placeholder={placeholder}
-      value={value ?? ''}
-      onChange={(e) => onChange?.(e.target.value)}
-    />
+    <>
+      <input
+        aria-label="Street address"
+        placeholder={placeholder}
+        value={value ?? ''}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+      <button
+        type="button"
+        data-testid="pick-place"
+        onClick={() =>
+          onSelect?.({
+            formatted_address: '12 Elm St, Asheville, NC 28801, USA',
+            place_id: 'place-1',
+            address_components: [
+              { types: ['street_number'], long_name: '12', short_name: '12' },
+              { types: ['route'], long_name: 'Elm St', short_name: 'Elm St' },
+              { types: ['subpremise'], long_name: 'Apt 3', short_name: '3' },
+              {
+                types: ['neighborhood'],
+                long_name: 'Downtown',
+                short_name: 'Downtown',
+              },
+              { types: ['locality'], long_name: 'Asheville', short_name: 'A' },
+              {
+                types: ['administrative_area_level_1'],
+                long_name: 'North Carolina',
+                short_name: 'NC',
+              },
+              {
+                types: ['postal_code'],
+                long_name: '28801',
+                short_name: '28801',
+              },
+            ],
+          } as never)
+        }
+      >
+        pick
+      </button>
+    </>
   ),
 }))
 
@@ -133,5 +170,37 @@ describe('ResidentAddressForm', () => {
       'href',
       '/resident/eo-city-council',
     )
+  })
+})
+
+// A picked Google Places suggestion fills the components the step stores,
+// which is the one path a resident takes when they do not type the address in.
+describe('ResidentAddressForm, from a Places suggestion', () => {
+  it('fills every component, keeps the unit, and records the place id', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm()
+
+    await user.click(screen.getByTestId('pick-place'))
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(writes).toEqual([
+      expect.objectContaining({
+        addressLine1: '12 Elm St',
+        // The unit comes from the suggestion, not from a field the resident
+        // had to fill in again.
+        addressLine2: 'Apt 3',
+        // The locality wins over the neighborhood, which Places also returns.
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: 'place-1',
+      }),
+    ])
   })
 })

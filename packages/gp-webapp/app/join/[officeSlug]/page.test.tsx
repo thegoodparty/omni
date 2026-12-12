@@ -92,13 +92,16 @@ describe('JoinLandingPage', () => {
     )
   })
 
-  it('sends a resident who is already signed up to their shell', async () => {
+  // A resident goes to the address step, not straight to their shell: that
+  // page forwards anyone who already answered, so it is also the way back for
+  // somebody who joined and never finished the step.
+  it('sends a resident who is already signed up to the address step', async () => {
     auth.mockResolvedValue({ userId: 'user_1' })
     getCurrentUserOrganizations.mockResolvedValue([
       { slug: office.officeSlug, role: 'resident' },
     ])
 
-    expect(await renderPage()).toBe('/resident/eo-city-council')
+    expect(await renderPage()).toBe('/join/eo-city-council/address')
   })
 
   // A team member or the owner keeps their own home; the landing page does not

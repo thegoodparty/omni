@@ -1,9 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
-import type {
-  ResidentJoinLookupResponse,
-  ResidentProfileLookupResponse,
-} from '@goodparty_org/contracts'
+import { Alert } from '@styleguide'
+import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
 import { serverRequest } from 'gpApi/server-request'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
@@ -30,6 +28,12 @@ export const dynamic = 'force-dynamic'
 // A resident who has already answered is forwarded to their shell: this is the
 // one page in the flow that a revisit must not show again, because finishing
 // it twice would only rewrite the same row.
+//
+// A profile read that FAILS is not the same as one that returns nothing. The
+// write is an upsert, so rendering the empty form at somebody who already
+// answered would silently replace their address and re-stamp their consent.
+// A failed read therefore shows an error and no form, which is the one exit
+// that cannot overwrite anything.',
 export default async function ResidentAddressPage({
   params,
 }: PageProps<'/join/[officeSlug]/address'>): Promise<React.JSX.Element> {
@@ -42,7 +46,8 @@ export default async function ResidentAddressPage({
     { officeSlug },
     0,
   ).catch(() => null)
-  if (!lookup?.office) notFound()
+  const office = lookup?.office
+  if (!office) notFound()
 
   const membership = (await getCurrentUserOrganizations()).find(
     (org) => org.slug === officeSlug,
@@ -54,15 +59,27 @@ export default async function ResidentAddressPage({
     { officeSlug },
     { ignoreResponseError: true },
   )
-  const profile: ResidentProfileLookupResponse['profile'] = existing.ok
-    ? existing.data.profile
-    : null
-  if (profile) redirect(residentPath(officeSlug))
+  if (!existing.ok) {
+    return (
+      <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
+        <div className="flex w-full max-w-[480px] flex-col gap-4">
+          <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
+            Where do you live?
+          </h1>
+          <Alert variant="destructive">
+            We couldn&rsquo;t load what you saved. Refresh the page to try
+            again.
+          </Alert>
+        </div>
+      </div>
+    )
+  }
+  if (existing.data.profile) redirect(residentPath(officeSlug))
 
   return (
     <ResidentAddressForm
       officeSlug={officeSlug}
-      officeName={lookup.office.officeName ?? 'your elected official'}
+      officeName={office.officeName ?? 'your elected official'}
     />
   )
 }

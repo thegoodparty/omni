@@ -143,13 +143,27 @@ export default function ResidentAddressForm({
               onChange={(value) => edit({ addressLine1: value })}
               onSelect={(place) => {
                 const components = extractPostalAddress(place)
+                // `extractPostalAddress` resolves the city as locality-or-
+                // neighborhood, so a neighborhood listed first would be
+                // stored as the city. Prefer the locality when Places gives
+                // one, and fall back to the helper's answer when it does not.
+                const locality = place.address_components?.find((component) =>
+                  component.types.includes('locality'),
+                )?.long_name
                 setAddress((current) => ({
                   ...current,
                   addressLine1:
                     components.streetLines[0] || place.formatted_address || '',
-                  city: components.city,
+                  city: locality || components.city,
                   state: components.state,
                   zip: components.postalCode,
+                  // A picked suggestion can carry a unit line; it goes in the
+                  // unit field rather than being dropped or jammed into the
+                  // street line.
+                  addressLine2:
+                    place.address_components?.find((component) =>
+                      component.types.includes('subpremise'),
+                    )?.long_name ?? current.addressLine2,
                 }))
                 setPlaceId(place.place_id || null)
                 setError(null)

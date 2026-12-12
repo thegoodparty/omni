@@ -6,7 +6,7 @@ import { Button, GoodPartyOrgLogo } from '@styleguide'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { joinStartPath, residentPath } from '../paths'
+import { joinAddressPath, joinStartPath } from '../paths'
 
 const meta = pageMetaData({
   title: 'Sign up to hear from your elected official | GoodParty.org',
@@ -40,14 +40,15 @@ export default async function JoinLandingPage({
 
   const { userId } = await auth()
   // A viewer who already holds a seat with this office goes where their own
-  // access lives rather than through a sign-up they do not need. Read from the
-  // org list's per-viewer role, the same source every org-scoped surface
-  // trusts.
+  // access lives rather than through a sign-up they do not need. A RESIDENT is
+  // sent one step further, to the address step, not straight to their shell:
+  // that page forwards anyone who already answered, so this is also the path
+  // back for a resident who joined but never finished the step.
   if (userId) {
     const existing = (await getCurrentUserOrganizations()).find(
       (org) => org.slug === officeSlug,
     )
-    if (existing?.role === 'resident') redirect(residentPath(officeSlug))
+    if (existing?.role === 'resident') redirect(joinAddressPath(officeSlug))
   }
 
   const officeLabel = office.officeName ?? 'your elected official'
