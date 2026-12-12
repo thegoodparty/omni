@@ -1,7 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, LoaderCircleIcon, TriangleAlertIcon } from '@styleguide'
+import {
+  Button,
+  LoaderCircleIcon,
+  Skeleton,
+  TriangleAlertIcon,
+} from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
 import type {
@@ -167,11 +172,9 @@ const SelfResearch = ({
 
       {status === 'completed' &&
         (findings === null ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-8 text-center">
-            <LoaderCircleIcon className="size-8 animate-spin text-primary" />
-            <p className="text-sm text-muted-foreground">
-              Loading your report&hellip;
-            </p>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full rounded-xl" />
           </div>
         ) : (
           <SelfResearchReport findings={findings} />

@@ -8,7 +8,7 @@ type Props = {
   activity: RaceOpponentActivityResponse
 }
 
-const Loading = (): React.JSX.Element => (
+export const Loading = (): React.JSX.Element => (
   <div className="flex flex-col gap-3">
     <Skeleton className="h-24 w-full rounded-lg" />
     <Skeleton className="h-24 w-full rounded-lg" />
