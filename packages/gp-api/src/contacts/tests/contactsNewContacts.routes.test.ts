@@ -407,11 +407,11 @@ describe('new contacts on Win', () => {
     })
 
     it.each([
-      ['imported'],
-      ['voterFile'],
-      ['residentSignup', 'imported'],
-      ['residentSignup', 'voterFile'],
-    ])('still rejects %s for Serve', async (...source) => {
+      [['imported'], 'imported'],
+      [['voterFile'], 'voterFile'],
+      [['residentSignup', 'imported'], 'residentSignup and imported'],
+      [['residentSignup', 'voterFile'], 'residentSignup and voterFile'],
+    ])('still rejects %s for Serve', async (source) => {
       const slug = await createServeOrg()
       stubWarehouse(true)
 
