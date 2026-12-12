@@ -1826,6 +1826,16 @@ describe('contactOverlayTable', () => {
       expect(unfiltered).not.toContain('ContactIsNew')
     })
 
+    it('constrains nothing for all three either', () => {
+      // voterFile and imported already cover everyone, so adding the resident
+      // value cannot narrow them. A lone resident clause here would silently
+      // restrict the audience to residents.
+      const unfiltered = scopeWith(district, [])
+      expect(
+        scopeWith(district, ['voterFile', 'imported', 'residentSignup']),
+      ).toBe(unfiltered)
+    })
+
     it('reads residentSignup off the projected source column', () => {
       expect(scopeWith(district, ['residentSignup'])).toMatch(
         / AND v\.`ContactSource` = 'residentSignup'$/,

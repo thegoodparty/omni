@@ -389,9 +389,14 @@ const buildSourceFilter = (
   }
   const voterFile = picked.includes('voterFile')
   const imported = picked.includes('imported')
+  // The first two already cover everyone, so adding the third constrains
+  // nothing either. Stated before the clauses are built, because the
+  // voterFile/imported pair contributes no clause of its own and a lone
+  // resident clause would silently narrow the audience to residents.
+  if (voterFile && imported) return null
   const clauses: string[] = []
-  if (voterFile && !imported) clauses.push(`NOT ${newContactSql()}`)
-  if (imported && !voterFile) clauses.push(newContactSql())
+  if (voterFile) clauses.push(`NOT ${newContactSql()}`)
+  if (imported) clauses.push(newContactSql())
   if (picked.includes('residentSignup')) {
     clauses.push(`${col('ContactSource')} = ${stringLiteral('residentSignup')}`)
   }
