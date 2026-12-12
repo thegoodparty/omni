@@ -295,6 +295,13 @@ export const SERVE_IMPORT_CONTACTS_COPY = {
     email: 'Email',
     cameFromUpload: (uploadName: string) => `Came from upload ${uploadName}`,
     cameFromFile: 'Came from the constituent file',
+    // A resident typed this on their own sign-up for the office's civic
+    // panel, so it is theirs, not the office's own file. "Signed up" reads the
+    // same for the resident and the official, and it never says voter.
+    cameFromResidentSignup: 'Came from their sign-up',
+    // The badge on the record itself, and the Source filter's own value: one
+    // phrase for one thing wherever it is picked or read.
+    signedUpThemselves: 'Signed up themselves',
     changeMatch: 'Change match',
   },
   activity: {
@@ -383,6 +390,16 @@ export const WIN_IMPORT_CONTACTS_COPY: typeof SERVE_IMPORT_CONTACTS_COPY = {
     cameFromFile: 'Came from the voter file',
   },
 }
+
+// The badge a record carries when the person signed themselves up for this
+// office's civic panel. Same words as the Source filter's value and the
+// catalog's label, so an official reads one phrase for one thing in the list
+// builder, a list's summary and the record. Deliberately not the field line's
+// "Came from ...", which sits under one detail: a record showing both would
+// otherwise say the same sentence twice. Deliberately not "new contact"
+// either — a resident who is also an L2 voter is in the voter file.
+export const RESIDENT_SIGNUP_LABEL =
+  SERVE_IMPORT_CONTACTS_COPY.person.signedUpThemselves
 
 const IMPORT_CONTACTS_COPY = {
   win: WIN_IMPORT_CONTACTS_COPY,

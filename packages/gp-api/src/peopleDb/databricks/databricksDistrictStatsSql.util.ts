@@ -35,6 +35,11 @@ export type ComputedDistrictStats = {
   // Only when the read counts new contacts: of totalConstituents, the people
   // only an import added.
   newContactsCount?: number
+  // Only when the read joins its residents: of totalConstituents, the people
+  // who signed themselves up for this office. Zero is a real answer and means
+  // the source filter can match nobody, which is what the list builder needs
+  // to know before it offers the value.
+  residentSignupCount?: number
 }
 
 export const STATS_DIMENSION_KEYS = [
@@ -163,15 +168,21 @@ export const TOTAL_DIMENSION = 'TOTAL'
 //
 // With `countNewContacts` (a Win campaign with imported contacts, read
 // through the overlay) the TOTAL row's trailing new_count counts, of
-// everyone, the people only an import added.
+// everyone, the people only an import added. With `countResidentSignups` (an
+// office whose read joins its residents) a second trailing column counts,
+// of everyone, the people who signed themselves up. Both are no-ops without
+// the layer each one reads.
 export const buildDistrictStatsSql = (
   district: DbxDistrict,
-  options: { countNewContacts?: boolean } = {},
+  options: { countNewContacts?: boolean; countResidentSignups?: boolean } = {},
 ): DbxStatement => {
   const bag = createBag()
   const countNew =
     options.countNewContacts === true &&
-    district.dataset.overlayOrgSlug !== undefined
+    district.dataset.overlayUploads === true
+  const countResidents =
+    options.countResidentSignups === true &&
+    district.dataset.residentLayer === true
   const scope = buildScopeSql(bag, {
     district,
     filters: { filters: [], filterValues: {}, filterOperators: {} },
@@ -188,11 +199,15 @@ export const buildDistrictStatsSql = (
     `WITH scoped AS (SELECT ${projections},` +
     ` ${col('VoterTelephones_CellPhoneFormatted')} AS cell` +
     (countNew ? `, coalesce(${col('ContactIsNew')}, false) AS is_new` : '') +
+    (countResidents ? `, ${col('ContactSource')} AS contact_source` : '') +
     ` FROM ${district.table} v ${scope})` +
     ` SELECT CASE ${dimensionCase} ELSE ${quote(TOTAL_DIMENSION)} END AS dimension,` +
     ` coalesce(${labelCoalesce}, ${quote('all')}) AS label,` +
     ` COUNT(*) AS count, COUNT(cell) AS with_cell` +
     (countNew ? ', COUNT_IF(is_new) AS new_count' : '') +
+    (countResidents
+      ? `, COUNT_IF(contact_source = 'residentSignup') AS resident_count`
+      : '') +
     ` FROM scoped GROUP BY GROUPING SETS (${groupingSets}, ())`
   return { sql, params: bag.params }
 }
@@ -219,6 +234,7 @@ export const mapDistrictStatsRows = (
   let total = 0
   let withCell = 0
   let newContactsCount: number | undefined
+  let residentSignupCount: number | undefined
   const collected: Record<StatsDimensionKey, DistrictStatsBucket[]> = {
     age: [],
     education: [],
@@ -227,11 +243,14 @@ export const mapDistrictStatsRows = (
     estimatedIncomeRange: [],
   }
   const pending: Array<[StatsDimensionKey, string, number]> = []
-  for (const [dimension, label, count, cell, newCount] of rows) {
+  for (const [dimension, label, count, cell, newCount, residentCount] of rows) {
     if (dimension === TOTAL_DIMENSION) {
       total = Number(count ?? 0)
       withCell = Number(cell ?? 0)
       if (newCount !== undefined) newContactsCount = Number(newCount ?? 0)
+      if (residentCount !== undefined) {
+        residentSignupCount = Number(residentCount ?? 0)
+      }
       continue
     }
     if (!dimension || !isDimensionKey(dimension)) continue
@@ -258,5 +277,6 @@ export const mapDistrictStatsRows = (
     districtPopulation,
     buckets: collected,
     ...(newContactsCount === undefined ? {} : { newContactsCount }),
+    ...(residentSignupCount === undefined ? {} : { residentSignupCount }),
   }
 }

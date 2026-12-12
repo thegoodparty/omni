@@ -221,6 +221,10 @@ export type ContactUploadUndoPreview = z.infer<
 
 export const ContactFieldSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('constituent_file') }),
+  // Deliberately without an office slug. The membership row already carries
+  // the office a resident belongs to, and a field-level office would leak one
+  // office's affiliation onto a person another office can read.
+  z.object({ kind: z.literal('resident_signup') }),
   z.object({
     kind: z.literal('upload'),
     uploadId: z.string(),

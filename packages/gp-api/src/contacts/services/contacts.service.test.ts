@@ -664,7 +664,7 @@ describe('ContactsService', () => {
         expect(mockStatsService.findStats).toHaveBeenCalledWith(
           expect.objectContaining({ districtId: OVERRIDE_DISTRICT_ID }),
           { base: 'voters' },
-          { countNewContacts: false },
+          { countNewContacts: false, countResidentSignups: false },
         )
       })
 

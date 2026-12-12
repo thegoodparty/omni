@@ -1502,6 +1502,8 @@ describe('contactOverlayTable', () => {
   const ORG = 'eo-123'
   const OVERLAY_VIEW =
     'goodparty_data_catalog.mart_gp_api.gp_api_contact_overlay_dev'
+  // The import overlay as the dataset carries it: uploads reachable. The
+  // resident layer is a separate flag and the describes below vary it.
   const overlaid = (
     district: DbxDistrict,
     overlayDistrictId: string,
@@ -1510,6 +1512,7 @@ describe('contactOverlayTable', () => {
       base: district.dataset.base,
       overlayOrgSlug: ORG,
       overlayDistrictId,
+      overlayUploads: true as const,
     }
     const identity = { ...district, dataset }
     return { ...identity, table: contactOverlayTable(identity) }
@@ -1538,7 +1541,9 @@ describe('contactOverlayTable', () => {
     " coalesce(b.`Residence_Addresses_State`, 'CA')" +
     ' AS `Residence_Addresses_State`,' +
     ' o.`email` AS `Email`,' +
-    ' coalesce(o.`is_new`, false) AS `ContactIsNew`'
+    ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
+    ' CASE WHEN coalesce(o.`is_new`, false) THEN ' +
+    "'imported' ELSE 'l2' END AS `ContactSource`"
 
   beforeEach(() => {
     vi.stubEnv('PEOPLE_DBX_CONTACT_OVERLAY_VIEW', 'gp_api_contact_overlay_dev')
@@ -1618,6 +1623,118 @@ describe('contactOverlayTable', () => {
     ]) {
       expect(sql).toContain(`FROM ${district.table} v`)
     }
+  })
+
+  it('projects ContactSource without naming the resident column', () => {
+    const district = overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)
+
+    expect(district.table).toContain('AS `ContactSource`')
+    expect(district.table).not.toContain('contact_source')
+  })
+
+  describe('with the resident layer', () => {
+    const layered = (
+      flags: { overlayUploads?: true; residentLayer?: true },
+      target: DbxDistrict = CONGRESSIONAL,
+      overlayDistrictId = target.districtId,
+    ): DbxDistrict => {
+      const dataset = {
+        base: target.dataset.base,
+        overlayOrgSlug: ORG,
+        overlayDistrictId,
+        ...flags,
+      }
+      const identity = { ...target, dataset }
+      return { ...identity, table: contactOverlayTable(identity) }
+    }
+    const both = { overlayUploads: true, residentLayer: true } as const
+    const residentsOnly = { residentLayer: true } as const
+
+    it('reads the source column and says residentSignup first', () => {
+      const { table } = layered(both)
+
+      expect(table).toContain(
+        "CASE WHEN o.`contact_source` = 'resident_signup'" +
+          " THEN 'residentSignup'" +
+          " WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
+          " ELSE 'l2' END AS `ContactSource`",
+      )
+    })
+
+    it('keeps ContactIsNew import-only, so a resident is never new', () => {
+      const { table } = layered(both)
+
+      // The resident branch never feeds is_new: a resident who is an L2 voter
+      // would otherwise read NULL Registered_Voter and count as a new contact.
+      expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`')
+      expect(table).not.toContain('contact_source` = `resident_signup`, true')
+    })
+
+    // The ENG-11574-adjacent trap this layer opened: the resident join and the
+    // import join are gated by different flags, so an office whose only reason
+    // to join is its residents must not read an upload's values or a person
+    // only an import added. Two flags, not one "overlay" boolean.
+    it('never reaches an upload when only the resident layer is on', () => {
+      const { table } = layered(residentsOnly)
+
+      // The overlay side is the org's residents alone...
+      expect(table).toContain(
+        '(SELECT * FROM ' +
+          'goodparty_data_catalog.mart_gp_api.gp_api_contact_overlay_dev' +
+          " WHERE organization_slug = 'eo-123'" +
+          " AND `contact_source` = 'resident_signup')",
+      )
+      // ...so no upload column is reachable at all, not even as a fallback for
+      // a person L2 left blank, and no row can read as imported.
+      expect(table).toContain(
+        'b.`VoterTelephones_CellPhoneFormatted` AS `VoterTelephones_CellPhoneFormatted`',
+      )
+      expect(table).not.toContain('o.`cell_phone`')
+      expect(table).toContain('CAST(NULL AS STRING) AS `Email`')
+      expect(table).toContain('false AS `ContactIsNew`')
+      expect(table).not.toContain("THEN 'imported'")
+    })
+
+    it('keeps an org with imports reading every overlay row', () => {
+      const { table } = layered(both)
+
+      expect(table).toContain(
+        "WHERE organization_slug = 'eo-123') o ON o.`id` = b.`id`)",
+      )
+      expect(table).toContain('coalesce(o.`cell_phone`')
+      expect(table).toContain('o.`email` AS `Email`')
+      expect(table).toContain("THEN 'imported'")
+    })
+
+    it('counts only upload rows as uploaded, never a resident', () => {
+      const withBoth = layered(both)
+      const withResidentsOnly = layered(residentsOnly)
+      const marker = (district: DbxDistrict) =>
+        contactOverlayTable(district, undefined, {
+          bind: createBag().bind,
+          includeUploadMarker: true,
+        })
+      // A resident row carries an id in the view too, so presence cannot mean
+      // "uploaded": with imports the marker excludes a resident's row, and
+      // without imports no row can be an upload at all.
+      expect(marker(withBoth)).toContain(
+        "(o.`id` IS NOT NULL AND o.`contact_source` <> 'resident_signup')",
+      )
+      expect(marker(withResidentsOnly)).toContain(
+        '(o.`id` IS NOT NULL AND FALSE)',
+      )
+    })
+
+    it('leaves the plain read projecting l2 with no column named', () => {
+      const { sql } = buildPersonSql({
+        district: CONGRESSIONAL,
+        filters: noFilters(),
+        columns: ['id', 'ContactSource'],
+        id: ID,
+      })
+
+      expect(sql).toContain("'l2' AS `ContactSource`")
+    })
   })
 
   it('projects Email and ContactIsNew from the join', () => {
@@ -1770,6 +1887,34 @@ describe('contactOverlayTable', () => {
       expect(unfiltered).not.toContain('ContactIsNew')
     })
 
+    it('constrains nothing for all three either', () => {
+      // voterFile and imported already cover everyone, so adding the resident
+      // value cannot narrow them. A lone resident clause here would silently
+      // restrict the audience to residents.
+      const unfiltered = scopeWith(district, [])
+      expect(
+        scopeWith(district, ['voterFile', 'imported', 'residentSignup']),
+      ).toBe(unfiltered)
+    })
+
+    it('reads residentSignup off the projected source column', () => {
+      expect(scopeWith(district, ['residentSignup'])).toMatch(
+        / AND v\.`ContactSource` = 'residentSignup'$/,
+      )
+    })
+
+    it('composes a resident sign-up with either voter-file value', () => {
+      // Orthogonal on purpose: a resident matched to an L2 row is in the voter
+      // file AND a resident sign-up, so the two predicates OR rather than
+      // exclude one another.
+      expect(scopeWith(district, ['voterFile', 'residentSignup'])).toMatch(
+        / AND \(NOT coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+      )
+      expect(scopeWith(district, ['imported', 'residentSignup'])).toMatch(
+        / AND \(coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+      )
+    })
+
     it('without the overlay, matches no one for imported alone and everyone for voterFile', () => {
       expect(scopeWith(CONGRESSIONAL, ['imported'])).toMatch(/ AND FALSE$/)
       expect(scopeWith(CONGRESSIONAL, ['voterFile'])).toBe(
@@ -1777,6 +1922,12 @@ describe('contactOverlayTable', () => {
       )
       expect(scopeWith(CONGRESSIONAL, ['imported'])).not.toContain(
         'ContactIsNew',
+      )
+    })
+
+    it('matches no one for a resident sign-up without the overlay', () => {
+      expect(scopeWith(CONGRESSIONAL, ['residentSignup'])).toMatch(
+        / AND FALSE$/,
       )
     })
   })

@@ -13,6 +13,7 @@ import {
 import {
   ACTIVITY_CONDITION_ACTION_LABELS,
   ACTIVITY_CONDITION_CHANNELS,
+  RESIDENT_SOURCE_OPTIONS,
   SOURCE_OPTIONS,
   SUPPORT_STATUS_OPTIONS,
   VOTED_STATUS_OPTIONS,
@@ -241,10 +242,12 @@ export const buildFilterSummary = (
   }
 
   const source = Array.isArray(segment.source) ? segment.source : []
-  if (!isElectedOfficial && source.length === 1) {
+  if (source.length === 1) {
+    // Labels come from the option list the picker renders, so a list says the
+    // same words it was built with on either product.
+    const options = isElectedOfficial ? RESIDENT_SOURCE_OPTIONS : SOURCE_OPTIONS
     const label =
-      SOURCE_OPTIONS.find((option) => option.value === source[0])?.label ??
-      source[0]
+      options.find((option) => option.value === source[0])?.label ?? source[0]
     clauses.push(`Source ${label}`)
   }
 

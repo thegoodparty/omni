@@ -768,7 +768,7 @@ const dataBlock = (
 // people-data tools' routing rules say how to count them apart; this keeps
 // the words right in every answer, tool or not.
 const newContactsBlock = (ctx: CampaignManagerContext): string | null =>
-  ctx.peopleDataset?.overlayOrgSlug === undefined
+  ctx.peopleDataset?.overlayUploads !== true
     ? null
     : 'This campaign imported contacts. People an import added who are not ' +
       'in the voter file are "new contacts added", never voters: do not ' +

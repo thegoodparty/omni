@@ -361,6 +361,11 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'optional',
     default: 'gp_api_contact_overlay',
   },
+  // Whether that view carries the resident layer (contact_source and the
+  // office-membership join). Off until the gp-data-platform view lands, since
+  // reading a column the view lacks fails every joined read; on is what
+  // projects ContactSource as residentSignup and lets Serve filter on it.
+  PEOPLE_DBX_RESIDENT_LAYER: { tier: 'optional', default: 'false' },
   // The same overlay for the Serve agents' mart, keyed by voter_key.
   SERVE_AGENT_CONTACT_OVERLAY_VIEW: {
     tier: 'optional',

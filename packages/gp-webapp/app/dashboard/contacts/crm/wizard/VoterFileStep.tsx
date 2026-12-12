@@ -47,11 +47,13 @@ interface VoterFileStepProps {
   // passes it, so the other surfaces that share this step don't gain it.
   votedStatus?: VotedStatus[]
   onVotedStatusChange?: (value: VotedStatus[]) => void
-  // "Source", Win only: the voter file or imported new contacts. Optional
-  // for the same reason as votedStatus, and Voter Data's Create a list
-  // passes it only with Import contacts on.
+  // "Source": which people the list draws from. Optional for the same reason
+  // as votedStatus. Win passes the voter file and imports (with Import
+  // contacts on); Serve passes only the resident sign-up, and only when its
+  // office has residents — the one value that can be true there.
   source?: PeopleFilterSource[]
   onSourceChange?: (value: PeopleFilterSource[]) => void
+  sourceOptions?: typeof SOURCE_OPTIONS
   // "Imported in", Win and Serve: the org's imports by name. Optional for
   // the same reason as source; door knocking passes none. Shown once there
   // is an import to pick, or a saved one to remove.
@@ -125,6 +127,7 @@ export default function VoterFileStep({
   onVotedStatusChange,
   source = [],
   onSourceChange,
+  sourceOptions = [],
   contactUploadIds = [],
   onContactUploadIdsChange,
   importedIn,
@@ -298,7 +301,7 @@ export default function VoterFileStep({
         )}
       </div>
 
-      {!isElectedOfficial && onSourceChange && (
+      {onSourceChange && sourceOptions.length > 0 && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Source</h4>
@@ -309,13 +312,13 @@ export default function VoterFileStep({
               className="h-auto border-none p-0 text-xs"
               onClick={() =>
                 onSourceChange(
-                  source.length === SOURCE_OPTIONS.length
+                  source.length === sourceOptions.length
                     ? []
-                    : SOURCE_OPTIONS.map((option) => option.value),
+                    : sourceOptions.map((option) => option.value),
                 )
               }
             >
-              {source.length === SOURCE_OPTIONS.length ? 'Clear' : 'Select all'}
+              {source.length === sourceOptions.length ? 'Clear' : 'Select all'}
             </Button>
           </div>
           <ToggleGroup
@@ -327,7 +330,7 @@ export default function VoterFileStep({
             aria-label="Source"
             className="flex flex-wrap gap-2"
           >
-            {SOURCE_OPTIONS.map((option) => (
+            {sourceOptions.map((option) => (
               <ToggleGroupItem
                 key={option.value}
                 value={option.value}

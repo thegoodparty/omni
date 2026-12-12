@@ -95,6 +95,7 @@ const person = (id: string, firstName: string): Person => ({
   hasChildrenUnder18: null,
   email: null,
   isNewContact: false,
+  source: 'l2',
   veteranStatus: null,
   homeowner: null,
   businessOwner: null,

@@ -133,7 +133,9 @@ import {
   CITIZEN_PANEL_DIMENSION_KEYS,
   FILTER_DIMENSIONS,
   type FilterDimension,
+  RESIDENT_SOURCE_VALUES,
   SOURCE_DIMENSION_KEY,
+  WIN_SOURCE_VALUES,
 } from '../filterDimensions.catalog'
 import { buildPreviewContacts } from '../utils/previewContacts.utils'
 
@@ -375,14 +377,15 @@ export class ContactsService {
 
   // A Win campaign with imported contacts also reports how many of its
   // people only an import added (new contacts, not voters), so the product
-  // can show voters as the total less them. Serve counts everyone together.
+  // can show voters as the total less them. Serve counts everyone together,
+  // and an office that only joins for its residents has no imports to count.
   private countsNewContacts(
     organization: Organization,
     dataset: PeopleDataset,
   ): boolean {
     return (
       !this.hasElectedOfficeAccess(organization) &&
-      dataset.overlayOrgSlug !== undefined
+      dataset.overlayUploads === true
     )
   }
 
@@ -396,30 +399,57 @@ export class ContactsService {
   // The catalog marks party as observed, which holds only where the state
   // registers voters by party; elsewhere the mark and a note follow L2's
   // account of how it assigned the value (peopleDb/partySource.ts).
+  // `source`'s values are per mode: Win splits the voter file from its own
+  // imports, Serve offers only the resident sign-up it can actually hold, and
+  // the whole dimension is left out where none of its values can be true.
   getFilterDimensions(
     organization: Organization,
     options: {
       citizenPanels: boolean
       state?: string | null
       contactOverlay?: boolean
+      // The org has residents in its people read, so `residentSignup` can
+      // match someone. False leaves the dimension out for Serve rather than
+      // offering a value that returns nobody.
+      residents?: boolean
     },
   ): FilterDimension[] {
-    const excludedMode = this.hasElectedOfficeAccess(organization)
-      ? 'win'
-      : 'serve'
+    const serve = this.hasElectedOfficeAccess(organization)
     const party = partyProvenanceForState(options.state)
-    return FILTER_DIMENSIONS.filter(
-      (dimension) =>
-        dimension.modes !== excludedMode &&
-        (options.citizenPanels ||
-          !CITIZEN_PANEL_DIMENSION_KEYS.has(dimension.key)) &&
-        (options.contactOverlay === true ||
-          dimension.key !== SOURCE_DIMENSION_KEY),
-    ).map((dimension) =>
-      dimension.key === 'party' && party && party.provenance !== 'observed'
-        ? { ...dimension, provenance: party.provenance, note: party.sentence }
-        : dimension,
-    )
+    return FILTER_DIMENSIONS.flatMap((dimension) => {
+      if (
+        dimension.modes !== 'both' &&
+        dimension.modes === (serve ? 'win' : 'serve')
+      ) {
+        return []
+      }
+      if (
+        !options.citizenPanels &&
+        CITIZEN_PANEL_DIMENSION_KEYS.has(dimension.key)
+      ) {
+        return []
+      }
+      if (dimension.key === SOURCE_DIMENSION_KEY) {
+        const available = serve
+          ? options.residents === true
+          : options.contactOverlay === true
+        if (!available || dimension.kind !== 'multi-value') return []
+        const keys = serve ? RESIDENT_SOURCE_VALUES : WIN_SOURCE_VALUES
+        return [
+          {
+            ...dimension,
+            values: dimension.values.filter((value) =>
+              keys.includes(value.key),
+            ),
+          },
+        ]
+      }
+      return [
+        dimension.key === 'party' && party && party.provenance !== 'observed'
+          ? { ...dimension, provenance: party.provenance, note: party.sentence }
+          : dimension,
+      ]
+    })
   }
 
   // Single choke point for the server-enforced Serve party-visibility rule
@@ -509,13 +539,25 @@ export class ContactsService {
     }
   }
 
-  // Win-only, gated like ethnicity: a Serve office counts imported people
-  // with everyone else, so it has no voter file to split them from.
+  // Serve's source filter is not Win's. Win splits its own voter file from the
+  // imports it could not match into it, which an office has no equivalent of,
+  // so those values still 400. What an office can ask is who signed themselves
+  // up for its civic panel, so `residentSignup` is allowed here and matches
+  // nobody in an org with no residents — the same documented behaviour as
+  // `imported` without the overlay, never an error. getFilterDimensions only
+  // offers it where residents exist.
   private assertNoSourceFilterForElectedOffice(
     organization: Organization,
     filters: FilterObject,
   ): void {
-    if (this.hasElectedOfficeAccess(organization) && 'source' in filters) {
+    if (!this.hasElectedOfficeAccess(organization)) return
+    const value = filters['source']
+    if (value === undefined) return
+    const picked = Array.isArray(value) ? value.map(String) : []
+    const allowed =
+      picked.length > 0 &&
+      picked.every((source) => RESIDENT_SOURCE_VALUES.includes(source))
+    if (!allowed) {
       throw new BadRequestException(
         'Source filtering is not available for this organization',
       )
@@ -3358,6 +3400,10 @@ export class ContactsService {
       ({ districtId, dataset }) =>
         this.fetchStatsByDistrictId(districtId, dataset, {
           countNewContacts: this.countsNewContacts(organization, dataset),
+          // Offered to the list builder so it never shows a Source value that
+          // cannot match anyone: the resident layer has to be on for the read
+          // to be able to answer.
+          countResidentSignups: dataset.residentLayer === true,
         }),
     )
   }
@@ -3375,7 +3421,10 @@ export class ContactsService {
   async fetchStatsByDistrictId(
     districtId: string,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<StatsResponse> {
     const stats = await this.peopleStatsService.findStats(
       StatsDTO.create({ districtId }),

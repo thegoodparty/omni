@@ -6,9 +6,11 @@ import type {
 import {
   ContactUploadMatchOutcome,
   Organization,
+  OrganizationRole,
   Prisma,
 } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 
 // The rows that make an upload row part of a person: matched or added when
 // the upload ran, or picked by hand in review.
@@ -31,6 +33,10 @@ export type ContactUploadMatchForFeed = Prisma.ContactUploadMatchGetPayload<{
 export class ContactUploadMatchService extends createPrismaBase(
   MODELS.ContactUploadMatch,
 ) {
+  constructor(private readonly peopleDataset: PeopleDatasetService) {
+    super()
+  }
+
   // Every upload row pointing at this person. Unbounded on purpose: a person
   // has at most one row per upload in practice, so the person feed takes the
   // whole set rather than windowing it like the interaction channels.
@@ -49,6 +55,22 @@ export class ContactUploadMatchService extends createPrismaBase(
     organization: Organization,
     personId: string,
   ): Promise<ContactSourcesResponse> {
+    // A field may claim a sign-up only where the read honours it: the resident
+    // layer on, and this office holding this resident. Claiming it otherwise
+    // labels an L2 address as one the resident typed.
+    const residentLayer =
+      (await this.peopleDataset.hasResidentLayer(organization.slug)) &&
+      (await this.client.organizationMembership.findFirst({
+        where: {
+          organizationSlug: organization.slug,
+          role: OrganizationRole.resident,
+          user: {
+            residentPersonId: personId,
+            residentProfile: { isNot: null },
+          },
+        },
+        select: { id: true },
+      })) !== null
     const rows = await this.model.findMany({
       where: {
         organizationSlug: organization.slug,
@@ -70,9 +92,17 @@ export class ContactUploadMatchService extends createPrismaBase(
     )
       ? null
       : { kind: 'constituent_file' }
+    // The address a resident typed themselves. Only the address: their email
+    // and phones still come from the file or an upload, and the profile has no
+    // consent to claim those.
+    const residentAddress: ContactFieldSource | null = residentLayer
+      ? { kind: 'resident_signup' }
+      : null
     const sourceOf = (
       supplied: (row: (typeof rows)[number]) => boolean,
+      residentSupplied = false,
     ): ContactFieldSource | null => {
+      if (residentSupplied && residentAddress) return residentAddress
       const row = rows.find(supplied)
       return row
         ? {
@@ -88,7 +118,7 @@ export class ContactUploadMatchService extends createPrismaBase(
         email: sourceOf((row) => row.email !== null),
         cellPhone: sourceOf((row) => row.cellPhone !== null),
         landline: sourceOf((row) => row.landline !== null),
-        address: sourceOf((row) => row.addressLine !== null),
+        address: sourceOf((row) => row.addressLine !== null, true),
       },
       uploadRows: rows.map((row) => ({
         rowId: row.id,

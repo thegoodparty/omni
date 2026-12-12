@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { FeaturesService } from '@/features/services/features.service'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import { ElectionDistrictService } from '@/peopleDb/services/electionDistrict.service'
 import { SERVE_CONSUMER_DATA_FLAG } from '@/peopleDb/services/peopleDataset.service'
+import { OrganizationRole } from '@/generated/prisma'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 
 const service = useTestService()
@@ -35,6 +36,34 @@ const seedImportedContact = async (slug: string) => {
       rowIndex: 0,
       outcome: 'matched',
       personId: randomUUID(),
+    },
+  })
+}
+
+// A resident of the office, matched to a civics person: what makes the
+// resident layer reachable at all.
+const seedResident = async (slug: string) => {
+  const user = await service.prisma.user.create({
+    data: {
+      email: `resident-${randomUUID()}@example.com`,
+      residentPersonId: randomUUID(),
+      residentProfile: {
+        create: {
+          addressLine1: '9 Resident Rd',
+          city: 'Lansing',
+          state: 'MI',
+          zip: '48933',
+          consentVersion: 'test-v1',
+          consentAcceptedAt: new Date(),
+        },
+      },
+    },
+  })
+  await service.prisma.organizationMembership.create({
+    data: {
+      organizationSlug: slug,
+      userId: user.id,
+      role: OrganizationRole.resident,
     },
   })
 }
@@ -211,5 +240,91 @@ describe('POST /v1/contacts/count — people table', () => {
       expect(statement).not.toContain('FULL OUTER JOIN')
       expect(statement).not.toContain('contact_overlay')
     }
+  })
+
+  // The import overlay and the resident layer share one join but not one flag,
+  // so controlling them by a single "overlay" bit is how an office gets data
+  // it may not read. An office with residents, uploads on file, and
+  // serve-import-contacts OFF must join for its residents alone.
+  describe('the resident layer, with serve-import-contacts off', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('joins its residents without reaching an upload or an imported person', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+      const slug = await createServeOrg()
+      await seedResident(slug)
+      // Uploads exist for this org -- the import overlay would find them if
+      // the join were opened unconditionally.
+      await seedImportedContact(slug)
+
+      const { sql } = await countSqlFor(slug, true, false)
+
+      expect(sql.length).toBeGreaterThan(0)
+      for (const statement of sql) {
+        // The join happens...
+        expect(statement).toContain('FULL OUTER JOIN')
+        // ...and reaches only the residents.
+        expect(statement).toContain(
+          `organization_slug = '${slug}'` +
+            " AND `contact_source` = 'resident_signup'",
+        )
+        // No upload column can win, and no row can read as imported.
+        expect(statement).not.toContain('o.`cell_phone`')
+        expect(statement).not.toContain('o.`address_line`')
+        expect(statement).not.toContain('o.`email` AS `Email`')
+        expect(statement).toContain('false AS `ContactIsNew`')
+        expect(statement).not.toContain("THEN 'imported'")
+      }
+    })
+
+    it('reads the plain table when the office has no residents', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+      const slug = await createServeOrg()
+
+      const { sql } = await countSqlFor(slug, true, false)
+
+      expect(sql.length).toBeGreaterThan(0)
+      for (const statement of sql) {
+        expect(statement).toContain(`FROM ${CONSTITUENTS_TABLE} v`)
+        expect(statement).not.toContain('FULL OUTER JOIN')
+      }
+    })
+
+    it('reads the plain table while the switch is off', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'false')
+      const slug = await createServeOrg()
+      await seedResident(slug)
+
+      const { sql } = await countSqlFor(slug, true, false)
+
+      expect(sql.length).toBeGreaterThan(0)
+      for (const statement of sql) {
+        expect(statement).toContain(`FROM ${CONSTITUENTS_TABLE} v`)
+        expect(statement).not.toContain('FULL OUTER JOIN')
+        expect(statement).not.toContain('contact_source')
+      }
+    })
+
+    it('still reaches uploads when both are on', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+      const slug = await createServeOrg()
+      await seedResident(slug)
+      await seedImportedContact(slug)
+
+      const { sql } = await countSqlFor(slug, true, true)
+
+      expect(sql.length).toBeGreaterThan(0)
+      for (const statement of sql) {
+        expect(statement).toContain('FULL OUTER JOIN')
+        expect(statement).toContain('o.`cell_phone`')
+        expect(statement).toContain('o.`email` AS `Email`')
+        expect(statement).toContain("THEN 'imported'")
+        expect(statement).not.toContain(
+          " AND `contact_source` = 'resident_signup'",
+        )
+      }
+    })
   })
 })

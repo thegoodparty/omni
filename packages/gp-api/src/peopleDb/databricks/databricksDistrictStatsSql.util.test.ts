@@ -124,6 +124,7 @@ describe('buildDistrictStatsSql', () => {
         base: 'voters',
         overlayOrgSlug: 'campaign-1',
         overlayDistrictId: DISTRICT.districtId,
+        overlayUploads: true,
       },
     }
 

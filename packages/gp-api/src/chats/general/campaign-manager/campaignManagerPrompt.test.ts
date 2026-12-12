@@ -131,6 +131,7 @@ describe('buildCampaignManagerSystemPrompt', () => {
           base: 'voters',
           overlayOrgSlug: 'campaign-springfield',
           overlayDistrictId: 'district-1',
+          overlayUploads: true,
         },
       }),
     )
