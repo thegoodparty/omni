@@ -2368,6 +2368,87 @@ describe('GET /v1/contacts/:personId/sources', () => {
 
     expect(res.status).toBe(HttpStatus.NOT_FOUND)
   })
+
+  it('says a resident typed the address themselves', async () => {
+    // A resident of this office, matched to PERSON_A, who gave an address on
+    // their own sign-up. No upload ever ran for them.
+    const residentUser = await service.prisma.user.create({
+      data: {
+        email: `resident-${randomUUID()}@example.com`,
+        residentPersonId: PERSON_A,
+        residentProfile: {
+          create: {
+            addressLine1: '9 Resident Rd',
+            city: 'Lansing',
+            state: 'MI',
+            zip: '48933',
+            consentVersion: 'test-v1',
+            consentAcceptedAt: new Date(),
+          },
+        },
+      },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: residentUser.id,
+        role: 'resident',
+      },
+    })
+
+    const res = await service.client.get(`/v1/contacts/${PERSON_A}/sources`, {
+      headers: { [HEADER]: slug },
+    })
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.fields).toEqual({
+      email: { kind: 'constituent_file' },
+      cellPhone: { kind: 'constituent_file' },
+      landline: { kind: 'constituent_file' },
+      // The one field a sign-up supplies. Its address is the newest thing we
+      // know about them, so neither an upload nor the file behind it.
+      address: { kind: 'resident_signup' },
+    })
+    expect(res.data.uploadRows).toEqual([])
+  })
+
+  it("leaves the address on the upload when the resident is another office's", async () => {
+    const otherSlug = `eo-import-${randomUUID()}`
+    await service.prisma.organization.create({
+      data: { slug: otherSlug, ownerId: service.user.id },
+    })
+    const residentUser = await service.prisma.user.create({
+      data: {
+        email: `resident-${randomUUID()}@example.com`,
+        residentPersonId: PERSON_A,
+        residentProfile: {
+          create: {
+            addressLine1: '9 Resident Rd',
+            city: 'Lansing',
+            state: 'MI',
+            zip: '48933',
+            consentVersion: 'test-v1',
+            consentAcceptedAt: new Date(),
+          },
+        },
+      },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: otherSlug,
+        userId: residentUser.id,
+        role: 'resident',
+      },
+    })
+
+    const res = await service.client.get(`/v1/contacts/${PERSON_A}/sources`, {
+      headers: { [HEADER]: slug },
+    })
+
+    // One office's resident is not another's: the affiliation never crosses.
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.fields.address).toEqual({ kind: 'constituent_file' })
+  })
 })
 
 describe('the person activity feed', () => {

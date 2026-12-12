@@ -1538,7 +1538,9 @@ describe('contactOverlayTable', () => {
     " coalesce(b.`Residence_Addresses_State`, 'CA')" +
     ' AS `Residence_Addresses_State`,' +
     ' o.`email` AS `Email`,' +
-    ' coalesce(o.`is_new`, false) AS `ContactIsNew`'
+    ' coalesce(o.`is_new`, false) AS `ContactIsNew`,' +
+    ' CASE WHEN coalesce(o.`is_new`, false) THEN ' +
+    "'imported' ELSE 'l2' END AS `ContactSource`"
 
   beforeEach(() => {
     vi.stubEnv('PEOPLE_DBX_CONTACT_OVERLAY_VIEW', 'gp_api_contact_overlay_dev')
@@ -1618,6 +1620,60 @@ describe('contactOverlayTable', () => {
     ]) {
       expect(sql).toContain(`FROM ${district.table} v`)
     }
+  })
+
+  it('projects ContactSource without naming the resident column', () => {
+    const district = overlaid(CONGRESSIONAL, CONGRESSIONAL.districtId)
+
+    expect(district.table).toContain('AS `ContactSource`')
+    expect(district.table).not.toContain('contact_source')
+  })
+
+  describe('with the resident layer', () => {
+    const withResidents = (
+      target: DbxDistrict = CONGRESSIONAL,
+      overlayDistrictId = target.districtId,
+    ): DbxDistrict => {
+      const dataset = {
+        base: target.dataset.base,
+        overlayOrgSlug: ORG,
+        overlayDistrictId,
+        residentLayer: true,
+      }
+      const identity = { ...target, dataset }
+      return { ...identity, table: contactOverlayTable(identity) }
+    }
+
+    it('reads the source column and says residentSignup first', () => {
+      const { table } = withResidents()
+
+      expect(table).toContain(
+        "CASE WHEN o.`contact_source` = 'resident_signup'" +
+          " THEN 'residentSignup'" +
+          " WHEN coalesce(o.`is_new`, false) THEN 'imported'" +
+          " ELSE 'l2' END AS `ContactSource`",
+      )
+    })
+
+    it('keeps ContactIsNew import-only, so a resident is never new', () => {
+      const { table } = withResidents()
+
+      // The resident branch never feeds is_new: a resident who is an L2 voter
+      // would otherwise read NULL Registered_Voter and count as a new contact.
+      expect(table).toContain('coalesce(o.`is_new`, false) AS `ContactIsNew`')
+      expect(table).not.toContain('contact_source` = `resident_signup`, true')
+    })
+
+    it('leaves the plain read projecting l2 with no column named', () => {
+      const { sql } = buildPersonSql({
+        district: CONGRESSIONAL,
+        filters: noFilters(),
+        columns: ['id', 'ContactSource'],
+        id: ID,
+      })
+
+      expect(sql).toContain("'l2' AS `ContactSource`")
+    })
   })
 
   it('projects Email and ContactIsNew from the join', () => {
@@ -1770,6 +1826,24 @@ describe('contactOverlayTable', () => {
       expect(unfiltered).not.toContain('ContactIsNew')
     })
 
+    it('reads residentSignup off the projected source column', () => {
+      expect(scopeWith(district, ['residentSignup'])).toMatch(
+        / AND v\.`ContactSource` = 'residentSignup'$/,
+      )
+    })
+
+    it('composes a resident sign-up with either voter-file value', () => {
+      // Orthogonal on purpose: a resident matched to an L2 row is in the voter
+      // file AND a resident sign-up, so the two predicates OR rather than
+      // exclude one another.
+      expect(scopeWith(district, ['voterFile', 'residentSignup'])).toMatch(
+        / AND \(NOT coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+      )
+      expect(scopeWith(district, ['imported', 'residentSignup'])).toMatch(
+        / AND \(coalesce\(v\.`ContactIsNew`, false\) OR v\.`ContactSource` = 'residentSignup'\)$/,
+      )
+    })
+
     it('without the overlay, matches no one for imported alone and everyone for voterFile', () => {
       expect(scopeWith(CONGRESSIONAL, ['imported'])).toMatch(/ AND FALSE$/)
       expect(scopeWith(CONGRESSIONAL, ['voterFile'])).toBe(
@@ -1777,6 +1851,12 @@ describe('contactOverlayTable', () => {
       )
       expect(scopeWith(CONGRESSIONAL, ['imported'])).not.toContain(
         'ContactIsNew',
+      )
+    })
+
+    it('matches no one for a resident sign-up without the overlay', () => {
+      expect(scopeWith(CONGRESSIONAL, ['residentSignup'])).toMatch(
+        / AND FALSE$/,
       )
     })
   })

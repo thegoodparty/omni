@@ -32,7 +32,7 @@ export type PeopleDataScope = {
   state: string
   districtType: string
   districtName: string
-  overlay?: { organizationSlug: string; districtId: string }
+  overlay?: { organizationSlug: string; districtId: string; residents?: true }
   fakeIdentities?: true
 }
 
@@ -51,6 +51,7 @@ export const serverPeopleRelation = (
         base: scope.base,
         overlayOrgSlug: organizationSlug,
         overlayDistrictId: districtId,
+        ...(scope.overlay.residents === true && { residentLayer: true }),
       },
       useVoterOnlyPath: scope.districtType === 'State',
     },

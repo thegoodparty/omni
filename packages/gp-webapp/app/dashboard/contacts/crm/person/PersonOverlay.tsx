@@ -42,6 +42,7 @@ import { useElectedOffice } from '@shared/hooks/useElectedOffice'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useWinVoterContext } from '../../../shared/useWinVoterContext'
 import { WIN_NEW_CONTACTS_LABELS } from '../../../shared/contactsLabels'
+import { RESIDENT_SIGNUP_LABEL } from '../import/importContactsCopy'
 import { InfoSection } from './InfoSection'
 import { ConstituentFeedbackSection } from './ConstituentFeedbackSection'
 import { PriorityAnswersSection } from './PriorityAnswersSection'
@@ -463,6 +464,11 @@ export const PersonRecord: React.FC<{
   const withVoted = (value: string | null) =>
     person.voted ? `${value ?? 'Unknown'} (Already voted)` : value
   const isWinNewContact = !isServe && person.isNewContact
+  // Where the record came from, said the same way on both products: a person
+  // who signed themselves up for the office's civic panel. A resident matched
+  // to an L2 row is in the voter file too, so this is not the not-in-file
+  // badge and both can sit on one record.
+  const isResidentSignup = person.source === 'residentSignup'
 
   return (
     <div>
@@ -472,6 +478,11 @@ export const PersonRecord: React.FC<{
       {isWinNewContact && (
         <Badge variant="outline" className="mb-2">
           {WIN_NEW_CONTACTS_LABELS.notInVoterFile}
+        </Badge>
+      )}
+      {isResidentSignup && (
+        <Badge variant="outline" className="mb-2">
+          {RESIDENT_SIGNUP_LABEL}
         </Badge>
       )}
       <p className="text-xl font-semibold mb-6">{details}</p>

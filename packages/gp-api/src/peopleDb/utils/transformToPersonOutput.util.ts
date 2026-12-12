@@ -150,6 +150,16 @@ export const mapVoterStatus = (
   return value
 }
 
+// Anything unexpected is 'l2', so a read that predates the column, or one from
+// a view that has not shipped it yet, is unchanged rather than wrong.
+export const mapContactSource = (
+  value: string | null | undefined,
+): PersonOutputFormat['source'] => {
+  if (value === 'imported') return 'imported'
+  if (value === 'residentSignup') return 'residentSignup'
+  return 'l2'
+}
+
 export function transformToPersonOutput(
   person: BaseDbPerson,
 ): PersonOutputFormat {
@@ -188,6 +198,7 @@ export function transformToPersonOutput(
     landline: person.VoterTelephones_LandlineFormatted ?? null,
     email: person.Email ?? null,
     isNewContact: person.ContactIsNew,
+    source: mapContactSource(person.ContactSource),
     maritalStatus: mapMaritalStatus(person.Marital_Status),
     hasChildrenUnder18: mapPresenceOfChildren(person.Presence_Of_Children),
     veteranStatus: mapVeteranStatus(person.Veteran_Status),

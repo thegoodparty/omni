@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NotFoundException } from '@nestjs/common'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import type { FeaturesService } from '@/features/services/features.service'
@@ -18,7 +18,10 @@ const ORG = {
   owner: { email: 'owner@example.com' },
 }
 
-const setup = (flags: string[], { hasUploads = true } = {}) => {
+const setup = (
+  flags: string[],
+  { hasUploads = true, hasResidents = false } = {},
+) => {
   const isFeatureEnabled = vi.fn(({ feature }: { feature: string }) =>
     Promise.resolve(flags.includes(feature)),
   )
@@ -27,6 +30,9 @@ const setup = (flags: string[], { hasUploads = true } = {}) => {
   )
   const findFirst = vi.fn(() =>
     Promise.resolve(hasUploads ? { id: 'match-1' } : null),
+  )
+  const membershipFindFirst = vi.fn(() =>
+    Promise.resolve(hasResidents ? { id: 3 } : null),
   )
   const findUnique = vi.fn()
   const findDistrictById = vi.fn(() =>
@@ -42,6 +48,7 @@ const setup = (flags: string[], { hasUploads = true } = {}) => {
     { getPositionById } as unknown as PositionsService,
     {
       contactUploadMatch: { findFirst },
+      organizationMembership: { findFirst: membershipFindFirst },
       organization: { findUnique },
     } as unknown as PrismaService,
     { findDistrictById } as unknown as ElectionDistrictService,
@@ -51,6 +58,7 @@ const setup = (flags: string[], { hasUploads = true } = {}) => {
     isFeatureEnabled,
     getPositionById,
     findFirst,
+    membershipFindFirst,
     findUnique,
     findDistrictById,
   }
@@ -149,6 +157,54 @@ describe('PeopleDatasetService.resolve', () => {
       overlayDistrictId: 'override-1',
     })
     expect(getPositionById).not.toHaveBeenCalled()
+  })
+
+  describe('the resident layer', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('joins for an org with residents, saying so on the dataset', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+      const { service, membershipFindFirst } = setup(
+        [SERVE_IMPORT_CONTACTS_FLAG],
+        { hasUploads: false, hasResidents: true },
+      )
+
+      await expect(service.resolve(ORG)).resolves.toEqual({
+        base: 'voters',
+        overlayOrgSlug: 'eo-1',
+        overlayDistrictId: 'district-1',
+        residentLayer: true,
+      })
+      expect(membershipFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ organizationSlug: 'eo-1' }),
+        }),
+      )
+    })
+
+    it('never joins an org with no residents, which is what ENG-11574 bought', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
+      const { service, membershipFindFirst } = setup([], { hasUploads: false })
+
+      // No overlay, no resident layer: the plain table, exactly as for an org
+      // that has imported nobody.
+      await expect(service.resolve(ORG)).resolves.toEqual({ base: 'voters' })
+      expect(membershipFindFirst).toHaveBeenCalled()
+    })
+
+    it('stays off while the view has not shipped the column', async () => {
+      vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'false')
+      const { service, membershipFindFirst } = setup([], {
+        hasUploads: false,
+        hasResidents: true,
+      })
+
+      await expect(service.resolve(ORG)).resolves.toEqual({ base: 'voters' })
+      // The switch short-circuits before the lookup, so no read is spent.
+      expect(membershipFindFirst).not.toHaveBeenCalled()
+    })
   })
 })
 

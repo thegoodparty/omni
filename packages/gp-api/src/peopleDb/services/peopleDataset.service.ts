@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import { FeaturesService } from '@/features/services/features.service'
 import { PositionsService } from '@/electionDb/positions/positions.service'
-import { Organization, type Prisma } from '@/generated/prisma'
+import { Organization, OrganizationRole, type Prisma } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
 import { isTestUser } from '@/users/util/users.util'
 import {
@@ -15,6 +15,10 @@ export type PeopleDataset = {
   base: 'voters' | 'constituents'
   overlayOrgSlug?: string
   overlayDistrictId?: string
+  // Whether the org's residents are in the overlay view yet: it sets
+  // `contact_source`, the column that names a resident sign-up. Read only
+  // when true, because a view without the column fails every joined read.
+  residentLayer?: boolean
 }
 
 export const SERVE_CONSUMER_DATA_FLAG = 'serve-consumer-data'
@@ -46,9 +50,10 @@ export class PeopleDatasetService {
     )
     if (!target) return null
     const { organization, product, district, districtId } = target
-    const [base, includeOverlay] = await Promise.all([
+    const [base, includeOverlay, residents] = await Promise.all([
       this.resolveBase(organization),
       product === 'serve' && this.shouldJoinOverlay(organization),
+      product === 'serve' && this.hasResidentLayer(organization.slug),
     ])
     const scope = {
       mode: product,
@@ -56,8 +61,12 @@ export class PeopleDatasetService {
       state: district.state,
       districtType: district.type,
       districtName: district.name,
-      ...(includeOverlay && {
-        overlay: { organizationSlug: organization.slug, districtId },
+      ...((includeOverlay || residents) && {
+        overlay: {
+          organizationSlug: organization.slug,
+          districtId,
+          ...(residents && { residents: true }),
+        },
       }),
       // Eval output is published from this public repo, so a synthetic
       // owner's agent must never carry a real voter's identity into it.
@@ -144,11 +153,12 @@ export class PeopleDatasetService {
       'slug' | 'ownerId' | 'overrideDistrictId' | 'positionId'
     >,
   ): Promise<PeopleDataset> => {
-    const [base, includeOverlay] = await Promise.all([
+    const [base, includeOverlay, residentLayer] = await Promise.all([
       this.resolveBase(organization),
       this.shouldJoinOverlay(organization),
+      this.hasResidentLayer(organization.slug),
     ])
-    if (!includeOverlay) return { base }
+    if (!includeOverlay && !residentLayer) return { base }
     // The same district ContactsService.resolveDistrictInfoFromOrg resolves,
     // read here because ContactsService depends on this service.
     const position =
@@ -163,6 +173,7 @@ export class PeopleDatasetService {
       overlayOrgSlug: organization.slug,
       overlayDistrictId:
         organization.overrideDistrictId ?? position?.district?.id,
+      ...(residentLayer && { residentLayer: true }),
     }
   }
 
@@ -193,6 +204,26 @@ export class PeopleDatasetService {
   private hasImportedContacts = async (slug: string): Promise<boolean> =>
     (await this.prisma.contactUploadMatch.findFirst({
       where: { organizationSlug: slug, personId: { not: null } },
+      select: { id: true },
+    })) !== null
+
+  // The same live check for residents, and for the same reason: an office with
+  // none joins the view for nobody, and every such read runs in full. This is
+  // the gate ENG-11574 bought for imports, applied to the resident layer
+  // before it ships rather than after.
+  //
+  // Also behind `PEOPLE_DBX_RESIDENT_LAYER`, off until the dbt view carries
+  // the resident columns: the reference alone fails every joined read, and a
+  // resident with no L2 row would join the view for nobody meanwhile. Turn it
+  // on per environment with the dbt change, and off again as the kill switch.
+  private hasResidentLayer = async (slug: string): Promise<boolean> =>
+    process.env.PEOPLE_DBX_RESIDENT_LAYER === 'true' &&
+    (await this.prisma.organizationMembership.findFirst({
+      where: {
+        organizationSlug: slug,
+        role: OrganizationRole.resident,
+        user: { residentPersonId: { not: null } },
+      },
       select: { id: true },
     })) !== null
 }

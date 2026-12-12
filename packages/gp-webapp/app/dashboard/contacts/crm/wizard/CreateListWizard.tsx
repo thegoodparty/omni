@@ -22,7 +22,11 @@ import type {
   SupportStatusRollup,
 } from '../shared/contacts-types'
 import type { VotedStatus } from '@goodparty_org/contracts'
-import type { PeopleFilterSource } from '../shared/activityConditionOptions'
+import {
+  RESIDENT_SOURCE_OPTIONS,
+  SOURCE_OPTIONS,
+  type PeopleFilterSource,
+} from '../shared/activityConditionOptions'
 import {
   countSelectedFilterCategories,
   hasAnyVoterFileSelection,
@@ -99,8 +103,16 @@ export default function CreateListWizard({
   const { enabled: citizenPanelsEnabled } =
     useServeCitizenPanelsFlag(isElectedOfficial)
   const { enabled: importContactsEnabled } = useServeImportContactsFlag(false)
-  const showSourceFilter =
-    isWinContext && canUseProFeatures && importContactsEnabled
+  // Win offers the voter file and its own imports; Serve offers its residents'
+  // own sign-ups. The server narrows the same two lists in
+  // getFilterDimensions, so a pill here is a value the read can match.
+  const sourceOptions = isElectedOfficial
+    ? citizenPanelsEnabled
+      ? RESIDENT_SOURCE_OPTIONS
+      : []
+    : canUseProFeatures && importContactsEnabled
+      ? SOURCE_OPTIONS
+      : []
   const queryClient = useQueryClient()
   const orgSlug = useOrganization()?.slug
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -857,7 +869,8 @@ export default function CreateListWizard({
           votedStatus={votedStatus}
           onVotedStatusChange={setVotedStatus}
           source={source}
-          onSourceChange={showSourceFilter ? setSource : undefined}
+          onSourceChange={sourceOptions.length > 0 ? setSource : undefined}
+          sourceOptions={sourceOptions}
           contactUploadIds={contactUploadIds}
           onContactUploadIdsChange={setContactUploadIds}
           importedIn={importedIn}

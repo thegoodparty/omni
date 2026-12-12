@@ -6,6 +6,7 @@ import type {
 import {
   ContactUploadMatchOutcome,
   Organization,
+  OrganizationRole,
   Prisma,
 } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
@@ -49,20 +50,37 @@ export class ContactUploadMatchService extends createPrismaBase(
     organization: Organization,
     personId: string,
   ): Promise<ContactSourcesResponse> {
-    const rows = await this.model.findMany({
-      where: {
-        organizationSlug: organization.slug,
-        personId,
-        outcome: { in: PERSON_OUTCOMES },
-      },
-      include: {
-        upload: { select: { id: true, name: true, createdAt: true } },
-      },
-      orderBy: [
-        { upload: { createdAt: Prisma.SortOrder.desc } },
-        { rowIndex: Prisma.SortOrder.desc },
-      ],
-    })
+    const [rows, resident] = await Promise.all([
+      this.model.findMany({
+        where: {
+          organizationSlug: organization.slug,
+          personId,
+          outcome: { in: PERSON_OUTCOMES },
+        },
+        include: {
+          upload: { select: { id: true, name: true, createdAt: true } },
+        },
+        orderBy: [
+          { upload: { createdAt: Prisma.SortOrder.desc } },
+          { rowIndex: Prisma.SortOrder.desc },
+        ],
+      }),
+      // The resident whose sign-up put this person on the office's list, if
+      // any. A resident's own address is the newest thing we know about them,
+      // so neither an upload nor the file behind it is what the field came
+      // from.
+      this.client.organizationMembership.findFirst({
+        where: {
+          organizationSlug: organization.slug,
+          role: OrganizationRole.resident,
+          user: {
+            residentPersonId: personId,
+            residentProfile: { isNot: null },
+          },
+        },
+        select: { id: true },
+      }),
+    ])
     // A person gp-api minted has no constituent file behind the fields no
     // upload supplied.
     const fallback: ContactFieldSource | null = rows.some(
@@ -70,9 +88,17 @@ export class ContactUploadMatchService extends createPrismaBase(
     )
       ? null
       : { kind: 'constituent_file' }
+    // The address a resident typed themselves, which is theirs alone: an
+    // upload can supply a line, city and ZIP too, but not on a person who
+    // signed themselves up.
+    const residentAddress: ContactFieldSource | null = resident
+      ? { kind: 'resident_signup' }
+      : null
     const sourceOf = (
       supplied: (row: (typeof rows)[number]) => boolean,
+      residentSupplied = false,
     ): ContactFieldSource | null => {
+      if (residentSupplied && residentAddress) return residentAddress
       const row = rows.find(supplied)
       return row
         ? {
@@ -88,7 +114,7 @@ export class ContactUploadMatchService extends createPrismaBase(
         email: sourceOf((row) => row.email !== null),
         cellPhone: sourceOf((row) => row.cellPhone !== null),
         landline: sourceOf((row) => row.landline !== null),
-        address: sourceOf((row) => row.addressLine !== null),
+        address: sourceOf((row) => row.addressLine !== null, true),
       },
       uploadRows: rows.map((row) => ({
         rowId: row.id,

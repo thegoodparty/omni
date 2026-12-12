@@ -746,6 +746,40 @@ describe('<PersonOverlay>', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('labels a resident sign-up on either product, next to the new-contact badge', () => {
+      // A resident is not a new contact: they are often an L2 voter, so the
+      // two badges say different things and neither replaces the other.
+      setContext({
+        isElectedOfficial: true,
+        selectedPerson: {
+          person: makePerson({
+            source: 'residentSignup',
+            isNewContact: false,
+          }),
+        },
+      })
+
+      render(<PersonOverlay />)
+
+      expect(screen.getByText('Signed up themselves')).toBeInTheDocument()
+      expect(
+        screen.queryByText('Not in your voter file'),
+      ).not.toBeInTheDocument()
+    })
+
+    it('leaves a voter file record unlabelled', () => {
+      setContext({
+        isElectedOfficial: true,
+        selectedPerson: { person: makePerson({ source: 'l2' }) },
+      })
+
+      render(<PersonOverlay />)
+
+      expect(
+        screen.queryByText('Signed up themselves'),
+      ).not.toBeInTheDocument()
+    })
+
     it('never labels a new contact on Serve', () => {
       setContext({
         isElectedOfficial: true,

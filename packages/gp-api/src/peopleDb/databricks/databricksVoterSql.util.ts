@@ -6,6 +6,7 @@ import {
   HOUSEHOLD_KEY_RESIDENCE_COLUMNS,
   isLegacyDoorKnockingUnitKey,
   type IdOverrides,
+  PEOPLE_FILTER_SOURCES,
 } from '@goodparty_org/contracts'
 import {
   AFFINITY_COLUMNS,
@@ -197,13 +198,26 @@ const UPLOAD_FIRST_COLUMNS = [
   ['Residence_Addresses_Zip', 'zip'],
 ] as const
 
-// The district's people FULL OUTER JOIN the org's imported contacts, as the
-// table every builder reads. One join over the district-filtered base, never
-// a UNION: a union over the mart's ~1,000 columns doubled compile time. The
-// district's State and district column are written onto every row only for
-// the org's own district, which is where its new people belong; any other
-// district drops new people and reads those columns from L2, so an imported
-// person with no L2 row there falls out of the scope filter.
+// The district's people FULL OUTER JOIN the org's imported contacts and its
+// residents, as the table every builder reads. One join over the
+// district-filtered base, never a UNION: a union over the mart's ~1,000
+// columns doubled compile time. The district's State and district column are
+// written onto every row only for the org's own district, which is where its
+// new people belong; any other district drops new people and reads those
+// columns from L2, so an imported person with no L2 row there falls out of the
+// scope filter.
+//
+// `ContactSource` ('l2' | 'imported' | 'residentSignup') is the provenance a
+// reader labels with, and it is a separate column on purpose: a resident who
+// signed up is usually an L2 voter, so `ContactIsNew` is false for them and
+// the two say different things. Counting them as new would also NULL their
+// Registered_Voter and inflate Win's new-contact totals, which are about
+// imports alone.
+//
+// The resident branch reads `contact_source`, which the view gains with the
+// resident layer (`residentLayer`), so the column is referenced only for an
+// org that has residents and only with the switch on. Before that view lands,
+// naming it fails every joined read.
 export const contactOverlayTable = (
   district: Omit<DbxDistrict, 'table'>,
   personIdMarker?: string,
@@ -240,6 +254,16 @@ export const contactOverlayTable = (
     'Residence_Addresses_State',
     `coalesce(b.\`Residence_Addresses_State\`, ${state})`,
   )
+  const residentSignup = stringLiteral('residentSignup')
+  const source = dataset.residentLayer
+    ? `CASE WHEN o.${ident('contact_source')} =` +
+      ` ${stringLiteral('resident_signup')} THEN ${residentSignup}` +
+      ` WHEN coalesce(o.${ident('is_new')}, false)` +
+      ` THEN ${stringLiteral('imported')}` +
+      ` ELSE ${stringLiteral('l2')} END`
+    : `CASE WHEN coalesce(o.${ident('is_new')}, false)` +
+      ` THEN ${stringLiteral('imported')}` +
+      ` ELSE ${stringLiteral('l2')} END`
   const projection = [
     `b.* EXCEPT (${[...replaced.keys()].map(ident).join(', ')})`,
     ...[...replaced].map(
@@ -247,6 +271,7 @@ export const contactOverlayTable = (
     ),
     'o.`email` AS `Email`',
     'coalesce(o.`is_new`, false) AS `ContactIsNew`',
+    `${source} AS ${ident('ContactSource')}`,
     ...(options?.includeUploadMarker
       ? ['o.`id` IS NOT NULL AS `OnUploadedList`']
       : []),
@@ -269,14 +294,18 @@ export const contactOverlayTable = (
 }
 
 // Neither column exists without the overlay, so a read without it projects
-// what a person with no imported contact would carry.
+// what a person with no imported contact and no resident sign-up carries.
 const NO_OVERLAY_COLUMNS = new Map<string, string>([
   ['Email', 'CAST(NULL AS STRING)'],
   ['ContactIsNew', 'false'],
+  ['ContactSource', stringLiteral('l2')],
 ])
 
 // gp_api_voters has no Registered_Voter column: everyone in it is
 // registered, except a person only an import added, whom no file holds.
+// A resident sign-up is not that: residents are usually L2 voters, and the
+// decision to leave ContactIsNew alone is what keeps their registration
+// reading as it did.
 const registeredVoterSql = (district: DbxDistrict): string => {
   if (district.dataset.base === 'constituents') return col('Registered_Voter')
   return district.dataset.overlayOrgSlug === undefined
@@ -337,19 +366,40 @@ const buildHasEmailFilter = (
 const newContactSql = (): string => `coalesce(${col('ContactIsNew')}, false)`
 
 // voterFile is a person the voter file holds, imported a person only an
-// import added. Without the overlay everyone is in the voter file, so
-// imported alone matches no one rather than erroring.
+// import added, residentSignup a person who signed themself up for this org's
+// office. The first two are the exhaustive split ContactIsNew draws, so
+// picking both constrains nothing, as before. residentSignup is orthogonal:
+// a resident matched to an L2 row is in the voter file AND a resident
+// sign-up, which is exactly why it is not a third state of ContactIsNew.
+// Without the overlay everyone is in the voter file and nobody is imported or
+// a resident of this org, so either alone matches no one rather than erroring.
 const buildSourceFilter = (
   hasContactOverlay: boolean,
   op?: FilterOperator,
 ): string | null => {
   if (!op || op.operator !== 'in') return null
-  const values = (op.values ?? []).map(String)
-  const voterFile = values.includes('voterFile')
-  const imported = values.includes('imported')
-  if (voterFile === imported) return null
-  if (!hasContactOverlay) return imported ? 'FALSE' : null
-  return imported ? newContactSql() : `NOT ${newContactSql()}`
+  const picked = (op.values ?? [])
+    .map(String)
+    .filter((value) =>
+      (PEOPLE_FILTER_SOURCES as readonly string[]).includes(value),
+    )
+  if (picked.length === 0) return null
+  if (!hasContactOverlay) {
+    return picked.includes('voterFile') ? null : 'FALSE'
+  }
+  const voterFile = picked.includes('voterFile')
+  const imported = picked.includes('imported')
+  const clauses: string[] = []
+  if (voterFile && !imported) clauses.push(`NOT ${newContactSql()}`)
+  if (imported && !voterFile) clauses.push(newContactSql())
+  if (picked.includes('residentSignup')) {
+    clauses.push(`${col('ContactSource')} = ${stringLiteral('residentSignup')}`)
+  }
+  if (clauses.length === 0) return null
+  // Parenthesized even alone: buildScopeSql ANDs this onto the district
+  // predicate, and a bare `a OR b` there would widen the scope to every
+  // person the OR matches across the whole warehouse.
+  return clauses.length === 1 ? clauses[0]! : `(${clauses.join(' OR ')})`
 }
 
 const anyPhonePresentSql = (): string =>

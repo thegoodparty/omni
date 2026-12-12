@@ -894,6 +894,7 @@ describe('GET /v1/outreach/:id — nativePhoneBanking', () => {
     landline: null,
     email: null,
     isNewContact: false,
+    source: 'l2',
     gender: null,
     politicalParty: 'Independent',
     registeredVoter: 'Yes',

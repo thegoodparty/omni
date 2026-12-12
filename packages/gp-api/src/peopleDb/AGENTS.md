@@ -64,15 +64,21 @@ people table FULL OUTER JOIN the org's rows of
 
 - Uploaded cell, landline, address line, city and ZIP win over L2; names,
   district columns, location and demographics stay L2.
+- The join adds `Email`, `ContactIsNew` and `ContactSource`. Reads without the
+  overlay project `NULL`, `false` and `'l2'` (`projectColumn`), so
+  `Person.email`, `Person.isNewContact` and `Person.source` are always present.
+  The CSV export appends `Email` and `New Contact` only with the overlay. Search
+  with an `@` matches `lower(Email)` when the overlay is on.
+- `ContactSource` (`'l2' | 'imported' | 'residentSignup'`) is provenance, and
+  it is a separate column from `ContactIsNew` on purpose. A resident who signs
+  themselves up for an office's civic panel is usually an L2 voter, so
+  `ContactIsNew` stays false for them: it drives the "not in your voter file"
+  labels, a NULL `Registered_Voter` and Win's new-contact counts, all of which
+  would be wrong about a voter. See "Residents join the read" below.
 - New people (`is_new`, gp-api-minted uuid ids) get the district's State and
   district column written in, and appear only when the read's district is
   the org's own. Any other district filters them out and keeps L2's scope
   columns, so an imported person with no L2 row there drops out of scope.
-- The join adds `Email` and `ContactIsNew`. Reads without the overlay project
-  `NULL` and `false` (`projectColumn`), so `Person.email` and
-  `Person.isNewContact` are always present. The CSV export appends `Email`
-  and `New Contact` only with the overlay. Search with an `@` matches
-  `lower(Email)` when the overlay is on.
 - The `hasEmail` filter is `Email IS NOT NULL` with the overlay and `FALSE`
   without it (no column to test, and no one there has an email). The list
   detail's `email` count compiles to the same predicate. Email outreach forces
@@ -114,12 +120,52 @@ people table FULL OUTER JOIN the org's rows of
 - The `source` filter (`PeopleFilters.source`, a plain array, the one key
   `transformFilters` reads without an operator): `voterFile` is
   `NOT coalesce(ContactIsNew, false)`, `imported` is
-  `coalesce(ContactIsNew, false)`, both or neither emit nothing. Without the
-  overlay `imported` alone is `FALSE` (nobody, not an error) and
-  `voterFile` alone emits nothing.
+  `coalesce(ContactIsNew, false)`, `residentSignup` is
+  `ContactSource = 'residentSignup'`. The first two are the exhaustive split
+  `ContactIsNew` draws, so picking both emits nothing; `residentSignup` is
+  orthogonal to them (a resident matched to an L2 row is both) and ORs in.
+  Without the overlay `imported` and `residentSignup` alone are `FALSE`
+  (nobody, not an error) and `voterFile` alone emits nothing.
 - Turning the flag off returns the org to the plain table at once. That is
   the kill switch for a federation outage, since every read for a flagged org
   depends on it.
+
+## Residents join the read, through the same seam and behind the same kind of gate
+
+A Serve office whose residents signed themselves up for its civic panel gets
+its residents in the same overlay join, not a second table. The join walks
+`organization_membership` (role `resident`) to `user.resident_person_id`: the
+civics Person the resident's own match wrote. Nothing in gp-api writes into
+that join; the view does, and `contact_source` is how a row says it came from
+a sign-up.
+
+It is gated exactly like imports, and for the reason ENG-11574 taught: a live
+`hasResidentLayer` existence check, so an office with no matched residents
+never joins the view, and reads the plain table as if the layer did not exist.
+`PeopleDataset.residentLayer` carries the answer; `contactOverlayTable` reads
+`contact_source` only when it is true. A second, env-level switch
+(`PEOPLE_DBX_RESIDENT_LAYER`, off everywhere) holds the whole layer back until
+gp-data-platform ships the column: naming a column the view lacks fails every
+joined read, so the reference cannot go out ahead of it, and the same switch is
+the kill switch afterwards.
+
+Two properties are load-bearing:
+
+- **`ContactIsNew` is not set for a resident.** It drives "not in your voter
+  file" labels, a NULL `Registered_Voter` and Win's new-contact counts, and a
+  resident who is also an L2 voter would be mislabelled by all three. The new
+  column carries the provenance instead.
+- **The resident field source is the address, and it is the resident's own.**
+  `ContactSourcesResponse.fields.address` reads `{ kind: 'resident_signup' }`
+  when the requesting org has that resident, and nothing else changes: their
+  email and phones are still the file's or an upload's. The kind carries no
+  office slug on purpose (`ContactFieldSourceSchema`), because the membership
+  row already carries the office and a field-level one would leak one office's
+  affiliation onto a person another office can read.
+
+`gp-data-platform` must land the view change before the switch goes on; the
+PR that shipped this names the exact dbt shape under "What must land in
+gp-data-platform".
 
 A priority's read models its coded answers against the district
 (`districtCensusSql.util.ts`, read through `StatsService`):

@@ -49,6 +49,7 @@ describe('buildDescribeFilterDimensionsTool', () => {
       citizenPanels: true,
       state: null,
       contactOverlay: false,
+      residents: false,
     })
     expect(result).toEqual({ dimensions: serveDimensions })
   })
@@ -200,10 +201,13 @@ describe('buildDescribeFilterDimensionsTool: state', () => {
       citizenPanels: false,
       state: 'MN',
       contactOverlay: false,
+      residents: false,
     })
   })
 
   it('asks for the source dimension when the dataset joins imported contacts', async () => {
+    // Win's own values: the voter file and the imports it could not match.
+    // Serve's resident value is the next test.
     const getFilterDimensions = vi.fn(() => [])
     const tool = buildDescribeFilterDimensionsTool({
       contacts: { getFilterDimensions },
@@ -222,6 +226,31 @@ describe('buildDescribeFilterDimensionsTool: state', () => {
       citizenPanels: false,
       state: 'MN',
       contactOverlay: true,
+      residents: false,
+    })
+  })
+
+  it('asks for it on a Serve dataset with residents', async () => {
+    const getFilterDimensions = vi.fn(() => [])
+    const tool = buildDescribeFilterDimensionsTool({
+      contacts: { getFilterDimensions },
+      organization: ORGANIZATION,
+      filterConsumers: CONSUMERS,
+      peopleDataset: {
+        base: 'constituents',
+        overlayOrgSlug: 'eo-council',
+        overlayDistrictId: 'district-1',
+        residentLayer: true,
+      },
+      citizenPanels: false,
+      state: 'MN',
+    })
+    await tool.execute({})
+    expect(getFilterDimensions).toHaveBeenCalledWith(ORGANIZATION, {
+      citizenPanels: false,
+      state: 'MN',
+      contactOverlay: true,
+      residents: true,
     })
   })
 })

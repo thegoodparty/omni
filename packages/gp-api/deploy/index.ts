@@ -1024,6 +1024,11 @@ jwIDAQAB
         dev: 'gp_api_contact_overlay_dev',
         prod: 'gp_api_contact_overlay',
       }),
+      // Off in every environment until gp-data-platform ships the resident
+      // layer in those views; the read of a missing column fails the whole
+      // statement, so this is the switch that predates it and disables it
+      // after.
+      PEOPLE_DBX_RESIDENT_LAYER: 'false',
       SERVE_AGENT_CONTACT_OVERLAY_VIEW: select({
         preview: 'serve_agent_contact_overlay_dev',
         dev: 'serve_agent_contact_overlay_dev',

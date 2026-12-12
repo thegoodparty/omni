@@ -40,6 +40,13 @@ const CameFrom = ({
   if (source.kind === 'constituent_file') {
     return <p className="text-sm text-muted-foreground">{COPY.cameFromFile}</p>
   }
+  if (source.kind === 'resident_signup') {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {COPY.cameFromResidentSignup}
+      </p>
+    )
+  }
   // The person's row in that upload, so the upload's page opens on it.
   const row = uploadRows.find(({ uploadId }) => uploadId === source.uploadId)
   return (

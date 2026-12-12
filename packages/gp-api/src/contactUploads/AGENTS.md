@@ -30,6 +30,13 @@ NULL in every voter-only column. Contracts: `contracts/src/contactUploads/`.
 | `DELETE /v1/contact-uploads/:id`                | Undo: deletes the file, then the upload and its rows; 204, 409 while `processing`                                   |
 | `GET /v1/contacts/:personId/sources`            | Per-field "Came from", the person's upload rows, `hasActivity`                                                      |
 
+A field's source is the latest upload that supplied it, else
+`{ kind: 'constituent_file' }` for a file-backed person, else null for one an
+import minted. A resident of the requesting org who signed themselves up adds
+`{ kind: 'resident_signup' }` for the address they typed, which wins over both:
+it is the newest thing we know about them, and it carries no office slug
+because the membership row already has the office (`ContactFieldSourceSchema`).
+
 The person feed (`GET /v1/contact-engagement/:id/activities`) reads this
 person's rows as `CONTACT_IMPORT` items (`ContactUploadMatchService.findForActivityFeed`),
 for Serve and Win alike.
