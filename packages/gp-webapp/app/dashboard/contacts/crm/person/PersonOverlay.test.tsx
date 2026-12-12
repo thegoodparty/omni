@@ -775,9 +775,7 @@ describe('<PersonOverlay>', () => {
 
       render(<PersonOverlay />)
 
-      expect(
-        screen.queryByText('Signed up themselves'),
-      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Signed up themselves')).not.toBeInTheDocument()
     })
 
     it('never labels a new contact on Serve', () => {
