@@ -283,8 +283,8 @@ The local hook runs `scripts/analytics-governance/governance-guard.ts` after edi
   page, name it in the PR. Otherwise add the event for the main thing a person does there; if the page carries a choice
   that changes what the product produces, put it on the flow's Created/Completed event as a
   property (the "Instrument these moments" list in step 1).
-- **A new webapp event has no E2E assertion** (`no_event_assertion`, a warning until the
-  DATA-2861 block date). No spec under `packages/gp-webapp/e2e-tests/` calls
+- **A new webapp event has no E2E assertion** (`no_event_assertion`, a warning; no
+  block date is set). No spec under `packages/gp-webapp/e2e-tests/` calls
   `expectEvent('<name>', ...)`. Add the assertion to the spec that drives the flow
   (`packages/gp-webapp/e2e-tests/AGENTS.md`, "Assert the events a flow fires"). If no
   spec reaches the flow, say so in the PR body. Backend events are exempt: the E2E helper
