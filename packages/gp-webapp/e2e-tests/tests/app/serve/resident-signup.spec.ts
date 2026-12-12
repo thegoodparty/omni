@@ -47,6 +47,12 @@ import { withGatewayRetry } from '@goodparty_org/test-users'
  * `reject` decision is driven explicitly below: `reject` mints a new person
  * without reading the warehouse, so the assertion does not depend on whether
  * the district's data answered.
+ *
+ * **The match step is driven both ways.** A run with a reachable warehouse and
+ * a resident named after a real voter gets a candidate and waits for an answer;
+ * a run without one moves on by itself. The spec answers only when it is asked,
+ * so it is correct in both environments rather than passing only on the one the
+ * author happened to have credentials for.
  */
 
 const TEST_TIMEOUT = 10 * 60 * 1000
@@ -178,6 +184,17 @@ test('a resident signs up through the office’s link and the office can see whe
     await residentPage.getByTestId('resident-address-submit').click()
 
     // --- the match step ---------------------------------------------------
+    //
+    // `verified` and `needs_confirmation` are the two outcomes that STAY on this
+    // page: the resident has to answer, and `ResidentMatchStep` only navigates
+    // on its own for the other three (`new`, `unavailable`, `settled`). So the
+    // step is answered here when it asks, and passes through when it does not.
+    //
+    // Both branches have to be driven, because which one happens is a fact
+    // about the environment: a run with a reachable warehouse and a resident
+    // named after a real voter gets a candidate and waits; a run without one
+    // moves on by itself. Answering unconditionally would be wrong the other
+    // way round — the buttons do not exist when nobody was found.
     await residentPage.waitForURL(`**/join/${official.officeSlug}/match`, {
       timeout: 90_000,
     })
@@ -185,10 +202,37 @@ test('a resident signs up through the office’s link and the office can see whe
       residentPage.getByRole('heading', { level: 1, name: 'Is this you?' }),
     ).toBeVisible({ timeout: 30_000 })
 
+    // `ResidentMatchStep` renders both answer buttons from the first paint and
+    // only enables them once a candidate arrives, so the button existing means
+    // nothing. What decides the branch is whether it ever becomes ENABLED: that
+    // is the step asking a question. Otherwise it is looking, and then it
+    // navigates on its own. Polling beats `waitForURL(...).catch(...)`, which
+    // leaves the losing promise armed and fires the click after the shell has
+    // already loaded.
+    // `ResidentMatchStep` shows "Looking you up…" until its request resolves,
+    // and only a `verified`/`needs_confirmation` answer replaces it with a
+    // question; every other outcome navigates on. So the spinner going away is
+    // the precise moment to decide, and it costs nothing on the no-warehouse
+    // path: the step navigates, and the URL is what changes.
+    const looking = residentPage.getByText('Looking you up')
+    const asks = await looking
+      .waitFor({ state: 'hidden', timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false)
+    // The buttons render disabled until a candidate arrives, so they are not a
+    // signal on their own; only an enabled one is the step asking a question.
+    const notMe = residentPage.getByTestId('resident-match-reject')
+    if (asks && (await notMe.isEnabled().catch(() => false))) {
+      // "That's not me" rather than "Yes, that's me": the candidate is a real
+      // district voter this spec has no claim on, and rejecting still records
+      // `residentPersonId` (it mints), so the provenance assertion below holds
+      // either way.
+      await notMe.click()
+    }
+
     // --- the resident shell ----------------------------------------------
-    // Every exit from the match lands here: a confirmed candidate, a rejected
-    // one, nobody found, or a warehouse that did not answer. Which ending this
-    // run took is not the UI's business, so the shell is the assertion.
+    // Every ending lands here: a confirmed candidate, a rejected one, nobody
+    // found, or a warehouse that did not answer.
     await residentPage.waitForURL(
       (url) => url.pathname === `/resident/${official.officeSlug}`,
       { timeout: 120_000 },
@@ -220,19 +264,39 @@ test('a resident signs up through the office’s link and the office can see whe
 
     // 4. The match's own write, and the provenance it buys.
     //
-    // Asked explicitly with `reject`, which mints a person and writes
-    // `residentPersonId` without reading the warehouse — so this holds whether
-    // or not the district's data answered the match the page ran.
-    const matchResponse = await residentApi.post(
-      '/api/v1/resident-join/match',
-      { data: { officeSlug: official.officeSlug, decision: 'reject' } },
-    )
-    expect(matchResponse.ok()).toBe(true)
-    const answered = (await matchResponse.json()) as {
+    // The UI step recorded this already — it either answered its own question
+    // or minted — so this reads the answer back rather than forcing a second
+    // one. A `reject` here is only needed when the UI run left the step
+    // unanswered (`unavailable`, which writes nothing, or a resident who
+    // skipped). `settled` is the outcome that says it is already recorded.
+    let personId: string | null = null
+    const settled = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    expect(settled.ok()).toBe(true)
+    const current = (await settled.json()) as {
       outcome: string
       residentPersonId: string | null
     }
-    const personId = answered.residentPersonId
+    if (current.residentPersonId) {
+      personId = current.residentPersonId
+    } else {
+      // Nothing recorded yet (an unreadable warehouse, which is
+      // `unavailable` and writes nothing). `reject` mints a person and writes
+      // `residentPersonId` without reading the warehouse, which is the one
+      // ending that works in every environment.
+      const matchResponse = await residentApi.post(
+        '/api/v1/resident-join/match',
+        { data: { officeSlug: official.officeSlug, decision: 'reject' } },
+      )
+      expect(matchResponse.ok()).toBe(true)
+      const answered = (await matchResponse.json()) as {
+        outcome: string
+        residentPersonId: string | null
+      }
+      personId = answered.residentPersonId
+    }
+
     expect(
       personId,
       'the match step recorded the resident’s person',

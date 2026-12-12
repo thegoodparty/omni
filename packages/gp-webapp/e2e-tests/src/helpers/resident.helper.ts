@@ -217,7 +217,7 @@ export const seedResidentAddress = async (
   client: AxiosInstance,
   race: { zip: string; office: string },
 ): Promise<SeededVoter> => {
-  const { data, status } = await client.get<{
+  const response = await client.get<{
     people: Array<{
       id: string
       firstName: string | null
@@ -230,12 +230,18 @@ export const seedResidentAddress = async (
         zip: string | null
       }
     }>
+    errorCode?: string
   }>('/v1/contacts', {
     params: { resultsPerPage: 100 },
     validateStatus: () => true,
   })
+  const { data, status } = response
 
-  if (status === 502) {
+  // Only the people read's own "the warehouse is unreachable" answer counts as
+  // no warehouse. A bare 502 is not enough: an ALB or gateway failure answers
+  // one too, and treating that as "no voter data" would let this spec pass on
+  // the stand-in address while hiding a real outage.
+  if (status === 502 && data?.errorCode === 'VOTER_DATA_UNREACHABLE') {
     // A district with no reachable warehouse still signs residents up; the
     // address is theirs to type, and this one is in the race's own ZIP so the
     // office's district predicate still covers it.
@@ -251,6 +257,14 @@ export const seedResidentAddress = async (
         zip: race.zip,
       },
     }
+  }
+  // Anything else is a real failure. Falling through to read `data.people`
+  // would throw a `TypeError` on some error bodies and hide the status that
+  // actually explains it.
+  if (status < 200 || status >= 300) {
+    throw new Error(
+      `GET /v1/contacts failed with ${status}: ${JSON.stringify(data)}`,
+    )
   }
 
   // A plain name and a full address: the match gates on the last name and then
