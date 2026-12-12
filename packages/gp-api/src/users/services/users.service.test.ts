@@ -949,6 +949,7 @@ describe('UsersService', () => {
         userId: service.user.clerkId,
         actor: { sub: 'user_actor_clerk_id' },
         expiresInSeconds: 3600,
+        sessionMaxDurationInSeconds: 7200,
       })
     })
 
