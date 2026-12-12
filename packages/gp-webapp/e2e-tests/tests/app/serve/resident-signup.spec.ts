@@ -339,29 +339,39 @@ test('a resident signs up through the office’s link and the office can see whe
       { source: ['residentSignup'] },
       { validateStatus: () => true },
     )
-    // A 400 would mean the value itself was refused, which is the thing being
-    // asserted against. Anything else is the read answering.
-    if (residents.status === 200) {
+    // `POST /v1/contacts/count` has no `@HttpCode`, so success is Nest's 201.
+    // The one status that must never appear is 400: that is the guard refusing
+    // the value itself, which is Win's answer for `imported` above and not
+    // Serve's for its own value.
+    expect(
+      residents.status,
+      'Serve accepts its own source value; only the warehouse can fail the read',
+    ).not.toBe(400)
+
+    if (residents.status >= 200 && residents.status < 300) {
       // What the flag-off behaviour actually is, stated rather than assumed:
       // this office has no imported contacts, so it has no overlay, and
       // `buildSourceFilter` compiles `residentSignup` to `FALSE` without one
       // (peopleDb AGENTS.md: "`imported` and `residentSignup` alone are FALSE
       // (nobody, not an error)"). The resident exists in Postgres and the read
       // still returns nobody, because the warehouse has not been told about
-      // them yet — which is exactly what `PEOPLE_DBX_RESIDENT_LAYER` being off
-      // is supposed to mean, and it must not change silently.
+      // them yet — exactly what `PEOPLE_DBX_RESIDENT_LAYER` being off means,
+      // and it must not change silently. Verified against a preview whose
+      // gp-api has a live warehouse: `{ count: 0 }`.
       expect(
         residents.data.count,
         'with the resident layer off, the resident is not in the read yet',
       ).toBe(0)
     } else {
-      // The only other honest outcome: the filter was accepted and the
-      // district's warehouse could not be reached, which is an environment
-      // fact and not this filter's.
+      // The only other honest outcome: the filter was accepted and this
+      // environment's warehouse could not be reached (a local box with no
+      // Databricks credentials). That is an environment fact, not a refusal of
+      // the value — which the `not.toBe(400)` above already separated.
       expect(
         residents.status,
-        'the residentSignup filter is accepted (only the warehouse can 502 it)',
+        'accepted, but the read could not reach a warehouse',
       ).toBe(502)
+      expect(residents.data?.errorCode).toBe('VOTER_DATA_UNREACHABLE')
     }
   } finally {
     await residentContext.close()
