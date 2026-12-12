@@ -80,27 +80,106 @@ const STREET_DIRECTIONS = new Set([
   'west',
 ])
 
-// "123 N Oak St Apt 4" -> { house: '123', streetKey: 'oak' }. The first
-// street token only, so "Oak St" and "Oak Street" agree; a leading direction
-// is skipped because L2 keeps it out of Residence_Addresses_StreetName.
-export const addressParts = (
-  addressLine: string | null,
-): { house: string | null; streetKey: string | null } => {
-  const match = /^\s*(\d+)\S*\s+(.*)$/.exec(addressLine ?? '')
-  if (!match?.[1] || match[2] === undefined) {
-    return { house: null, streetKey: null }
-  }
-  const tokens = match[2]
+const STREET_DESIGNATORS = new Set([
+  'st',
+  'street',
+  'ave',
+  'avenue',
+  'blvd',
+  'boulevard',
+  'rd',
+  'road',
+  'dr',
+  'drive',
+  'ln',
+  'lane',
+  'ct',
+  'court',
+  'pl',
+  'place',
+  'way',
+  'cir',
+  'circle',
+  'ter',
+  'terrace',
+  'trl',
+  'trail',
+  'pkwy',
+  'parkway',
+  'hwy',
+  'highway',
+  'sq',
+  'square',
+  'loop',
+  'aly',
+  'alley',
+  'run',
+  'pass',
+  'xing',
+  'crossing',
+])
+
+const UNIT_MARKERS = new Set(['apt', 'apartment', 'unit', 'ste', 'suite'])
+
+const streetTokens = (line: string): string[] =>
+  line
     .toLowerCase()
     .split(/\s+/)
     .map((token) => token.replace(/[^a-z0-9]/g, ''))
     .filter(Boolean)
+
+// "123 N Oak Hill St Apt 4" -> house '123', houseKey '123', streetKey 'oak',
+// streetNameKey 'oakhill'. Four keys because the two callers need different
+// reach:
+//
+// - `house` is the digits only, which is what an import has always compared
+//   against `Residence_Addresses_HouseNumber`. Keeping it as it was leaves
+//   existing imports matching exactly as they did.
+// - `houseKey` keeps the letter suffix ('123A' -> '123a'). L2 stores the
+//   suffix in the same column, so stripping it made an identical house number
+//   fail to agree with itself. Only the resident path reads it.
+// - `streetKey` is the first street token only, which is what an import
+//   compares by prefix: "Oak St" and "Oak Street" agree, and a leading
+//   direction is skipped because L2 keeps it out of
+//   `Residence_Addresses_StreetName`.
+// - `streetNameKey` is the whole name with directions, designator and unit
+//   dropped, for an exact comparison. A first token alone cannot tell "Oak
+//   St" from "Oakwood Ave".
+export const addressParts = (
+  addressLine: string | null,
+): {
+  house: string | null
+  houseKey: string | null
+  streetKey: string | null
+  streetNameKey: string | null
+} => {
+  const match = /^\s*(\d+\S*)\s+(.*)$/.exec(addressLine ?? '')
+  if (!match?.[1] || match[2] === undefined) {
+    return { house: null, houseKey: null, streetKey: null, streetNameKey: null }
+  }
+  const houseKey = match[1].toLowerCase().replace(/[^a-z0-9]/g, '') || null
+  const house = houseKey?.replace(/[^0-9]/g, '') || null
+  const tokens = streetTokens(match[2])
   const [first, second] = tokens
   const streetKey =
     first !== undefined && STREET_DIRECTIONS.has(first) && second
       ? second
       : (first ?? null)
-  return { house: match[1], streetKey }
+
+  const unitAt = tokens.findIndex((token) => UNIT_MARKERS.has(token))
+  const street = unitAt >= 0 ? tokens.slice(0, unitAt) : [...tokens]
+  while (street.length > 0 && STREET_DIRECTIONS.has(street[0] ?? '')) {
+    street.shift()
+  }
+  while (
+    street.length > 0 &&
+    (STREET_DESIGNATORS.has(street.at(-1) ?? '') ||
+      STREET_DIRECTIONS.has(street.at(-1) ?? ''))
+  ) {
+    street.pop()
+  }
+
+  return { house, houseKey, streetKey, streetNameKey: street.join('') || null }
 }
 
 export type MatchDecision = {
@@ -113,19 +192,26 @@ export type MatchDecision = {
   suggestedPersonId: string | null
 }
 
-// A candidate is auto-matched only when its first name is closer than a
-// typo, its phone or address agrees, and it outscores every other candidate.
-// Returns null when nobody in the district is a candidate: a new person.
-export const decideFromCandidates = (
+// Strongest first, by the points both sides of a match already agree on.
+// Ties break on person id so the order never depends on the warehouse's.
+export const rankCandidates = (
   candidates: ContactUploadMatchCandidateRow[],
-): MatchDecision | null => {
-  const ranked = candidates
+): Array<{ candidate: ContactUploadMatchCandidateRow; score: number }> =>
+  candidates
     .map((candidate) => ({ candidate, score: candidateScore(candidate) }))
     .sort(
       (a, b) =>
         b.score - a.score ||
         (a.candidate.personId < b.candidate.personId ? -1 : 1),
     )
+
+// A candidate is auto-matched only when its first name is closer than a
+// typo, its phone or address agrees, and it outscores every other candidate.
+// Returns null when nobody in the district is a candidate: a new person.
+export const decideFromCandidates = (
+  candidates: ContactUploadMatchCandidateRow[],
+): MatchDecision | null => {
+  const ranked = rankCandidates(candidates)
   const [top, runnerUp] = ranked
   if (!top) return null
   if (

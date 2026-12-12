@@ -88,6 +88,8 @@ import type {
   ResidentJoinRequest,
   ResidentJoinResponse,
   ResidentProfileLookupResponse,
+  ResidentMatchRequest,
+  ResidentMatchResponse,
   ResidentProfileUpsertResponse,
   ResidentProfileWriteRequest,
   SetOnboardingFocusInput,
@@ -1118,6 +1120,15 @@ export type APIEndpoints = {
   'PUT /v1/resident-join/profile': {
     Request: ResidentProfileWriteRequest
     Response: ResidentProfileUpsertResponse
+  }
+
+  // The match step behind the address. No `decision` runs the match and, when
+  // nobody is a candidate, records a new person; `confirm`/`reject` record the
+  // resident's answer. `unavailable` is the retryable answer when the voter
+  // file could not be read, and writes nothing.
+  'POST /v1/resident-join/match': {
+    Request: ResidentMatchRequest
+    Response: ResidentMatchResponse
   }
 
   'GET /v1/organizations/:slug': {

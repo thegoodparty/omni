@@ -67,13 +67,76 @@ describe('firstNameAliases', () => {
 
 describe('addressParts', () => {
   it.each([
-    ['123 Oak St', { house: '123', streetKey: 'oak' }],
-    ['123 N Oak Street Apt 4', { house: '123', streetKey: 'oak' }],
-    ['123A Main', { house: '123', streetKey: 'main' }],
-    ['PO Box 5', { house: null, streetKey: null }],
-    [null, { house: null, streetKey: null }],
+    [
+      '123 Oak St',
+      { house: '123', houseKey: '123', streetKey: 'oak', streetNameKey: 'oak' },
+    ],
+    [
+      '123 N Oak Street Apt 4',
+      {
+        house: '123',
+        houseKey: '123',
+        streetKey: 'oak',
+        streetNameKey: 'oak',
+      },
+    ],
+    [
+      '123A Main',
+      {
+        house: '123',
+        houseKey: '123a',
+        streetKey: 'main',
+        streetNameKey: 'main',
+      },
+    ],
+    [
+      '123 N Oak Hill St',
+      {
+        house: '123',
+        houseKey: '123',
+        streetKey: 'oak',
+        streetNameKey: 'oakhill',
+      },
+    ],
+    [
+      'PO Box 5',
+      { house: null, houseKey: null, streetKey: null, streetNameKey: null },
+    ],
+    [
+      null,
+      { house: null, houseKey: null, streetKey: null, streetNameKey: null },
+    ],
   ])('%s', (input, expected) => {
     expect(addressParts(input)).toEqual(expected)
+  })
+
+  // The import path compares a first token by prefix, so 'Oak St' and
+  // 'Oakwood Ave' agree there: 'oakwood' LIKE 'oak%'. The resident path
+  // compares streetNameKey exactly, which is what tells them apart.
+  it('separates Oak St from Oakwood Ave in the whole-name key', () => {
+    expect(addressParts('123 Oak St').streetNameKey).not.toBe(
+      addressParts('123 Oakwood Ave').streetNameKey,
+    )
+    expect(
+      addressParts('123 Oakwood Ave').streetKey?.startsWith(
+        addressParts('123 Oak St').streetKey ?? '',
+      ),
+    ).toBe(true)
+  })
+
+  it('keeps a house number letter so 123A agrees with 123A', () => {
+    expect(addressParts('123A Oak St').houseKey).toBe(
+      addressParts('123A Oak St').houseKey,
+    )
+    expect(addressParts('123A Oak St').houseKey).not.toBe(
+      addressParts('123 Oak St').houseKey,
+    )
+  })
+
+  it('ignores a designator difference and a leading direction', () => {
+    expect(addressParts('123 North Oak Street').streetNameKey).toBe(
+      addressParts('123 Oak St').streetNameKey,
+    )
   })
 })
 

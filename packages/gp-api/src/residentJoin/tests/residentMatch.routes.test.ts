@@ -1,0 +1,503 @@
+import { useTestService } from '@/test-service'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import {
+  ManagedCivicPanelStatus,
+  OrganizationRole,
+} from '../../generated/prisma'
+import { FeaturesService } from '@/features/services/features.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import type {
+  ContactUploadMatchCandidateRow,
+  FirstNameMatch,
+} from '@/peopleDb/databricks/contactUploadMatchSql.util'
+
+const service = useTestService()
+
+const PERSON_A = '0a0a0a0a-0000-4000-8000-00000000000a'
+
+const pinFlag = (enabled: boolean) => {
+  const spy = vi
+    .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+    .mockResolvedValue(enabled)
+  onTestFinished(() => spy.mockRestore())
+  return spy
+}
+
+let seq = 0
+const nextSlug = (label: string) => `${label}-${++seq}-${Date.now()}`
+
+// A Serve office with an approved panel, plus the caller holding a `resident`
+// row on it: the full gate the match step answers to.
+const asResident = async () => {
+  pinFlag(true)
+  const slug = `eo-${nextSlug('resident-match')}`
+  const owner = await service.prisma.user.create({
+    data: {
+      email: `${slug}@example.com`,
+      firstName: 'Dana',
+      lastName: 'Okafor',
+    },
+  })
+  await service.prisma.organization.create({
+    data: {
+      slug,
+      ownerId: owner.id,
+      customPositionName: 'City Council',
+      overrideDistrictId: '635757db-0000-4000-8000-000000000000',
+    },
+  })
+  await service.prisma.electedOffice.create({
+    data: { userId: owner.id, organizationSlug: slug },
+  })
+  await service.prisma.managedCivicPanel.create({
+    data: {
+      organizationSlug: slug,
+      status: ManagedCivicPanelStatus.building,
+      inviteMessage: 'Reply JOIN to hear from me.',
+      consentVersion: 'v1',
+      approvedAt: new Date(),
+      goalMembers: 100,
+    },
+  })
+  await service.prisma.organizationMembership.create({
+    data: {
+      organizationSlug: slug,
+      userId: service.user.id,
+      role: OrganizationRole.resident,
+    },
+  })
+  return slug
+}
+
+const writeAddress = (officeSlug: string, patch = {}) =>
+  service.client.put('/v1/resident-join/profile', {
+    officeSlug,
+    addressLine1: '123 Oak St',
+    city: 'Grand Rapids',
+    state: 'MI',
+    zip: '49503',
+    consentVersion: 'v1',
+    ...patch,
+  })
+
+const match = (officeSlug: string, body = {}) =>
+  service.client.post(
+    '/v1/resident-join/match',
+    { officeSlug, ...body },
+    { validateStatus: () => true },
+  )
+
+const candidate = (
+  personId: string,
+  patch: Partial<ContactUploadMatchCandidateRow> = {},
+): ContactUploadMatchCandidateRow => ({
+  rowIndex: 0,
+  personId,
+  firstNameMatch: 'exact' as FirstNameMatch,
+  phoneAgrees: false,
+  addressAgrees: true,
+  candidateCount: 1,
+  ...patch,
+})
+
+// The match statement and the read-back of the person are both Databricks
+// reads; neither runs in this suite. The read-back answers from the same id
+// the mocked statement offered.
+const mockCandidates = (rows: ContactUploadMatchCandidateRow[]) => {
+  const spy = vi
+    .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+    .mockResolvedValue(rows)
+  onTestFinished(() => spy.mockRestore())
+  return spy
+}
+
+const mockPeople = (
+  people: Array<{ id: string; firstName: string; lastName: string }>,
+) => {
+  const spy = vi
+    .spyOn(service.app.get(VoterQueryService), 'findPeople')
+    .mockResolvedValue({
+      people: people.map((person) => ({
+        ...person,
+        age: 41,
+        address: { line1: '123 Oak St', city: 'Grand Rapids', zip: '49503' },
+      })),
+      pagination: {
+        totalResults: people.length,
+        currentPage: 1,
+        pageSize: people.length,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    } as unknown as Awaited<ReturnType<VoterQueryService['findPeople']>>)
+  onTestFinished(() => spy.mockRestore())
+  return spy
+}
+
+// The caller's own name is what the engine gates on, so a suite that cares
+// about the gate sets it rather than inheriting the fixture's.
+const nameCaller = async (firstName: string, lastName: string) => {
+  await service.prisma.user.update({
+    where: { id: service.user.id },
+    data: { firstName, lastName },
+  })
+}
+
+const residentPersonId = async () => {
+  const row = await service.prisma.user.findUniqueOrThrow({
+    where: { id: service.user.id },
+    select: { residentPersonId: true },
+  })
+  return row.residentPersonId
+}
+
+describe('POST /v1/resident-join/match', () => {
+  it('shows the one strong candidate and records nothing until the resident answers', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toMatchObject({
+      outcome: 'verified',
+      residentPersonId: null,
+      candidate: {
+        personId: PERSON_A,
+        firstName: 'Jane',
+        lastName: 'Doe',
+        age: 41,
+      },
+      match: {
+        nameAgrees: true,
+        addressAgrees: true,
+        phoneAgrees: false,
+        matchedOn: 'name_and_address',
+      },
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  it('asks about a weaker candidate rather than minting a second person', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, { addressAgrees: false, firstNameMatch: 'prefix' }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'Janet', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      residentPersonId: null,
+      candidate: { personId: PERSON_A },
+      match: { matchedOn: 'name_only', nameAgrees: true },
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  it('never offers a typo with nothing else agreeing, and mints instead', async () => {
+    const slug = await asResident()
+    await nameCaller('Joan', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, {
+        addressAgrees: false,
+        firstNameMatch: 'typo' as FirstNameMatch,
+      }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'John', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data).toMatchObject({
+      outcome: 'new',
+      candidate: null,
+      match: null,
+    })
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+  })
+
+  it('mints a new person when the district has nobody with the name', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([])
+
+    const res = await match(slug)
+
+    expect(res.data).toMatchObject({
+      outcome: 'new',
+      candidate: null,
+      match: null,
+    })
+    expect(res.data.residentPersonId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+  })
+
+  it('records the candidate the resident confirms', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const read = mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    await match(slug)
+
+    const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
+
+    expect(res.data).toMatchObject({
+      outcome: 'settled',
+      residentPersonId: PERSON_A,
+      candidate: null,
+    })
+    expect(await residentPersonId()).toBe(PERSON_A)
+    // A confirm is the resident's answer, never a second match.
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('mints a new person when the resident says the candidate is not them', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const first = await matchWithCandidate(slug)
+
+    const res = await match(slug, {
+      decision: 'reject',
+      personId: first.candidate.personId,
+    })
+
+    expect(res.data).toMatchObject({ outcome: 'new', candidate: null })
+    expect(res.data.residentPersonId).not.toBe(PERSON_A)
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+  })
+
+  it('answers with what it recorded on a later visit instead of matching again', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    await match(slug)
+    await match(slug, { decision: 'confirm', personId: PERSON_A })
+    const read = vi.spyOn(
+      service.app.get(VoterQueryService),
+      'matchContactUploadRows',
+    )
+
+    const res = await match(slug)
+
+    expect(res.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: PERSON_A,
+      candidate: null,
+      match: null,
+    })
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  // The resident is watching this screen, so a warehouse that cannot answer
+  // must not be the thing that ends onboarding.
+  it('answers unavailable and writes nothing when the warehouse is unreachable', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const spy = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockRejectedValue(new Error('warehouse down'))
+    onTestFinished(() => spy.mockRestore())
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  it('answers unavailable rather than 500 when the read runs past its budget', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    const previous = process.env.RESIDENT_MATCH_TIMEOUT_MS
+    process.env.RESIDENT_MATCH_TIMEOUT_MS = '20'
+    onTestFinished(() => {
+      if (previous === undefined) delete process.env.RESIDENT_MATCH_TIMEOUT_MS
+      else process.env.RESIDENT_MATCH_TIMEOUT_MS = previous
+    })
+    const spy = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve([]), 5_000)
+          }),
+      )
+    onTestFinished(() => spy.mockRestore())
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.outcome).toBe('unavailable')
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // An office that has not resolved a district yet is a state the resident
+  // cannot fix, so it is "nobody to show", not the 400 the contacts routes
+  // answer with.
+  it('mints a new person when the office has no district', async () => {
+    const slug = await asResident()
+    await service.prisma.organization.update({
+      where: { slug },
+      data: { overrideDistrictId: null },
+    })
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toMatchObject({ outcome: 'new', candidate: null })
+    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+  })
+
+  it('rejects a confirm with no person to confirm', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+
+    const res = await match(slug, { decision: 'confirm' })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('404s an office the caller holds no resident row on', async () => {
+    pinFlag(true)
+    const slug = `eo-${nextSlug('resident-match')}`
+    const owner = await service.prisma.user.create({
+      data: { email: `${slug}@example.com` },
+    })
+    await service.prisma.organization.create({
+      data: { slug, ownerId: owner.id, customPositionName: 'City Council' },
+    })
+    await service.prisma.electedOffice.create({
+      data: { userId: owner.id, organizationSlug: slug },
+    })
+    await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: slug,
+        status: ManagedCivicPanelStatus.building,
+        inviteMessage: 'Reply JOIN to hear from me.',
+        consentVersion: 'v1',
+        approvedAt: new Date(),
+        goalMembers: 100,
+      },
+    })
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(404)
+  })
+
+  it('is authenticated', async () => {
+    const slug = await asResident()
+
+    const res = await service.client.post(
+      '/v1/resident-join/match',
+      { officeSlug: slug },
+      { headers: { Authorization: 'Bearer not-a-session' } },
+    )
+
+    expect(res.status).toBe(401)
+  })
+
+  it('refuses to match before the address step is answered', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(400)
+  })
+
+  // The name gate is the import engine's, kept rather than relaxed: a
+  // candidate whose surname differs is not this resident, even with the
+  // address agreeing.
+  it('asks nobody about an address that agrees under a different surname', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    // The statement joins on the last name, so a different surname never comes
+    // back at all; the test pins that the service trusts the statement.
+    mockCandidates([])
+
+    const res = await match(slug)
+
+    expect(res.data.outcome).toBe('new')
+  })
+
+  it('takes the address keys from the stored components, not a formatted line', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug, { addressLine1: '123A N Oak Hill St Apt 4' })
+    const read = mockCandidates([])
+    mockPeople([])
+
+    await match(slug)
+
+    expect(read).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.anything(),
+      [
+        expect.objectContaining({
+          firstKey: 'jane',
+          lastKey: 'doe',
+          house: '123',
+          houseKey: '123a',
+          streetKey: 'oak',
+          streetNameKey: 'oakhill',
+          zip: '49503',
+          cell: null,
+          landline: null,
+        }),
+      ],
+      expect.objectContaining({ strictAddress: true }),
+    )
+  })
+
+  it('records nothing for a person another account already holds', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    // Somebody else already recorded this person as themselves.
+    const taken = await service.prisma.user.create({
+      data: { email: `taken-${slug}@example.com`, residentPersonId: PERSON_A },
+    })
+    expect(taken.residentPersonId).toBe(PERSON_A)
+
+    const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
+
+    expect(res.data.outcome).toBe('unavailable')
+    expect(res.data.residentPersonId).toBeNull()
+    expect(await residentPersonId()).toBeNull()
+  })
+})
+
+// A resident who has answered the address and is looking at one candidate.
+const matchWithCandidate = async (officeSlug: string) => {
+  mockCandidates([candidate(PERSON_A)])
+  mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+  const { data } = await match(officeSlug)
+  return data
+}

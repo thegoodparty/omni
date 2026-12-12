@@ -1,0 +1,180 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import type {
+  ResidentMatchCandidate,
+  ResidentMatchFacts,
+  ResidentMatchResponse,
+} from '@goodparty_org/contracts'
+import { Alert, Button, Card, Spinner } from '@styleguide'
+import { clientRequest } from 'gpApi/typed-request'
+import { residentPath } from '../../paths'
+
+const nameOf = (candidate: ResidentMatchCandidate): string =>
+  [candidate.firstName, candidate.lastName].filter(Boolean).join(' ') ||
+  'this person'
+
+const addressOf = (candidate: ResidentMatchCandidate): string =>
+  [candidate.addressLine, candidate.age === null ? null : `${candidate.age}`]
+    .filter(Boolean)
+    .join(', ')
+
+// The reason in the resident's own words, so "Is this you?" is answerable
+// rather than a demand for blind trust.
+const reasonOf = (match: ResidentMatchFacts): string => {
+  if (match.addressAgrees && match.phoneAgrees) {
+    return 'We matched your name, address and phone.'
+  }
+  if (match.addressAgrees) return 'We matched your name and address.'
+  if (match.phoneAgrees) return 'We matched your name and phone.'
+  return 'We matched your name.'
+}
+
+// The step after the address: one person we think the resident might be, and
+// one question. Confirming or rejecting both write `residentPersonId` and both
+// land on the shell, because either way the resident has told us who they are,
+// so there is no exit that loses the answer.
+//
+// It is a client component that makes its own request because the match runs
+// inline and the resident watches it happen: the answer has to appear here,
+// not in a server render that would run the warehouse read before the page
+// paints. There is no drawn-out wait either — a match that cannot be read is
+// retryable later, so it sends the resident on rather than holding them.
+export default function ResidentMatchStep({
+  officeSlug,
+  officeName,
+}: {
+  officeSlug: string
+  officeName: string
+}): React.JSX.Element {
+  const router = useRouter()
+  const shell = residentPath(officeSlug)
+  const ranRef = useRef(false)
+  const [result, setResult] = useState<ResidentMatchResponse | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (ranRef.current) return
+    ranRef.current = true
+    void (async () => {
+      try {
+        const { data } = await clientRequest('POST /v1/resident-join/match', {
+          officeSlug,
+        })
+        // Answered already, or nobody to ask about: `settled` and `new` have
+        // no question left, and `unavailable` is retryable later. All three
+        // send the resident on rather than showing a step with no answer in
+        // it.
+        if (data.outcome !== 'verified' && data.outcome !== 'needs_confirmation') {
+          router.replace(shell)
+          return
+        }
+        setResult(data)
+      } catch {
+        // A failed request is not a reason to hold the resident: the shell is
+        // where they were going, and the step stays retryable.
+        router.replace(shell)
+      }
+    })()
+  }, [officeSlug, router, shell])
+
+  const answer = async (decision: 'confirm' | 'reject') => {
+    if (saving || !result?.candidate) return
+    setError(null)
+    setSaving(true)
+    try {
+      await clientRequest('POST /v1/resident-join/match', {
+        officeSlug,
+        decision,
+        personId: decision === 'confirm' ? result.candidate.personId : null,
+      })
+      router.replace(shell)
+    } catch {
+      setError('We could not save your answer. Please try again.')
+      setSaving(false)
+    }
+  }
+
+  const candidate = result?.candidate ?? null
+  const match = result?.match ?? null
+
+  return (
+    <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
+      <div className="flex w-full max-w-[480px] flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
+            Is this you?
+          </h1>
+          <p className="text-sm leading-5 text-muted-foreground">
+            {`Confirming helps ${officeName} reach the right person.`}
+          </p>
+        </div>
+
+        {result === null ? (
+          <div className="flex flex-col items-center gap-3 py-6">
+            <Spinner />
+            <p className="text-sm leading-5 text-muted-foreground">
+              Looking you up&hellip;
+            </p>
+          </div>
+        ) : (
+          <Card className="gap-3 p-6">
+            <div className="flex flex-col gap-1">
+              <p className="text-lg leading-6 font-semibold text-base-foreground">
+                {candidate ? nameOf(candidate) : 'Someone else'}
+              </p>
+              {candidate && addressOf(candidate) !== '' && (
+                <p className="text-sm leading-5 text-muted-foreground">
+                  {addressOf(candidate)}
+                </p>
+              )}
+            </div>
+            {match && (
+              <p className="text-sm leading-5 text-muted-foreground">
+                {reasonOf(match)}
+              </p>
+            )}
+          </Card>
+        )}
+
+        {error && (
+          <Alert variant="destructive">
+            <p>{error}</p>
+          </Alert>
+        )}
+
+        <div className="flex flex-col gap-3">
+          <Button
+            type="button"
+            className="w-full"
+            loading={saving}
+            disabled={!candidate}
+            onClick={() => void answer('confirm')}
+            data-testid="resident-match-confirm"
+          >
+            Yes, that&rsquo;s me
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={saving || !candidate}
+            onClick={() => void answer('reject')}
+            data-testid="resident-match-reject"
+          >
+            That&rsquo;s not me
+          </Button>
+        </div>
+
+        <p className="text-center text-sm leading-5 text-muted-foreground">
+          <Link href={shell} className="underline">
+            Skip for now
+          </Link>
+        </p>
+      </div>
+    </div>
+  )
+}

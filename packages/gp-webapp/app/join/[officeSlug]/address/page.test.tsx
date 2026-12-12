@@ -132,10 +132,10 @@ describe('ResidentAddressPage', () => {
     expect(await renderPage()).toBe('/join/eo-city-council/start')
   })
 
-  it('forwards a resident who already answered to their shell', async () => {
+  it('forwards a resident who already answered to the match step', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
-    expect(await renderPage()).toBe('/resident/eo-city-council')
+    expect(await renderPage()).toBe('/join/eo-city-council/match')
   })
 
   // The write is an upsert, so showing the empty form at somebody who already

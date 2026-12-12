@@ -13,3 +13,7 @@ export const joinStartPath = (officeSlug: string): string =>
 /** The address and consent step a resident completes after joining. */
 export const joinAddressPath = (officeSlug: string): string =>
   `/join/${encodeURIComponent(officeSlug)}/address`
+
+/** The match step: "Is this you?", answered before the shell. */
+export const joinMatchPath = (officeSlug: string): string =>
+  `/join/${encodeURIComponent(officeSlug)}/match`

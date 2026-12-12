@@ -979,17 +979,28 @@ export class DatabricksVoterService {
     districtId: string,
     dataset: PeopleDataset,
     rows: ContactUploadMatchInputRow[],
+    options: {
+      signal?: AbortSignal
+      // Exact house number and whole street name instead of the import path's
+      // first-token prefix. See buildContactUploadMatchSql.
+      strictAddress?: boolean
+    } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     const district = await this.resolveDistrict(districtId, dataset)
     const { rows: result } = await this.run(
-      buildContactUploadMatchSql({ district, rows }),
+      buildContactUploadMatchSql({
+        district,
+        rows,
+        strictAddress: options.strictAddress,
+      }),
+      options.signal,
     )
     return mapContactUploadMatchRows(result)
   }
 
-  private async run(statement: DbxStatement) {
+  private async run(statement: DbxStatement, signal?: AbortSignal) {
     try {
-      return await this.client.query(statement)
+      return await this.client.query(statement, { signal })
     } catch (err) {
       if (err instanceof PeopleDbxStatementTooLargeError) {
         this.logger.error({ err }, 'databricks voter query is too large')
