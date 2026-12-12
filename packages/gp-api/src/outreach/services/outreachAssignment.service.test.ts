@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { BadRequestException } from '@nestjs/common'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { GeoJsonPolygon } from '@goodparty_org/contracts'
@@ -64,7 +65,10 @@ describe('OutreachAssignmentService', () => {
     const outreach = await createOutreach()
     expect(outreach.organizationSlug).toBeNull()
     const member = await service.prisma.user.create({
-      data: { email: 'legacy-org-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'legacy-org-assignee@goodparty.org',
+      },
     })
 
     const assignment = await assignmentService.assign(
@@ -84,7 +88,10 @@ describe('OutreachAssignmentService', () => {
       },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'serve-row-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'serve-row-assignee@goodparty.org',
+      },
     })
 
     const assignment = await assignmentService.assign(
@@ -99,7 +106,10 @@ describe('OutreachAssignmentService', () => {
   it('assigns a member and is idempotent on a repeat assign', async () => {
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'assignee@goodparty.org',
+      },
     })
 
     const first = await assignmentService.assign(
@@ -133,7 +143,10 @@ describe('OutreachAssignmentService', () => {
     })
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'cross-org-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'cross-org-assignee@goodparty.org',
+      },
     })
 
     await expect(
@@ -149,10 +162,16 @@ describe('OutreachAssignmentService', () => {
   it('existsFor is true only for the assigned pair', async () => {
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'exists-for-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'exists-for-assignee@goodparty.org',
+      },
     })
     const otherMember = await service.prisma.user.create({
-      data: { email: 'exists-for-other@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'exists-for-other@goodparty.org',
+      },
     })
 
     await assignmentService.assign(
@@ -174,10 +193,16 @@ describe('OutreachAssignmentService', () => {
     const outreachA = await createOutreach()
     const outreachB = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'delete-all-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'delete-all-assignee@goodparty.org',
+      },
     })
     const otherMember = await service.prisma.user.create({
-      data: { email: 'delete-all-other@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'delete-all-other@goodparty.org',
+      },
     })
 
     await assignmentService.assign(
@@ -215,7 +240,10 @@ describe('OutreachAssignmentService', () => {
   it('cascades on outreach delete', async () => {
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'cascade-outreach-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'cascade-outreach-assignee@goodparty.org',
+      },
     })
     await assignmentService.assign(
       organization.slug,
@@ -237,7 +265,10 @@ describe('OutreachAssignmentService', () => {
       data: { organizationSlug: organization.slug, outreachType: 'text' },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'cascade-org-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'cascade-org-assignee@goodparty.org',
+      },
     })
     await assignmentService.assign(
       organization.slug,
@@ -260,10 +291,16 @@ describe('OutreachAssignmentService', () => {
   it('nulls assignedByUserId (without deleting the row) when the assigner is deleted', async () => {
     const outreach = await createOutreach()
     const assigner = await service.prisma.user.create({
-      data: { email: 'assigner-to-delete@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'assigner-to-delete@goodparty.org',
+      },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'assigner-delete-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'assigner-delete-assignee@goodparty.org',
+      },
     })
 
     const assignment = await assignmentService.assign(
@@ -286,7 +323,10 @@ describe('OutreachAssignmentService', () => {
   it('assign participates in a caller-supplied transaction', async () => {
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
-      data: { email: 'tx-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'tx-assignee@goodparty.org',
+      },
     })
 
     await expect(
@@ -319,7 +359,10 @@ describe('OutreachAssignmentService', () => {
   // possible if its lookup used this transaction.
   it("assign's org lookup reads through the caller's tx", async () => {
     const member = await service.prisma.user.create({
-      data: { email: 'tx-lookup-assignee@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'tx-lookup-assignee@goodparty.org',
+      },
     })
 
     await service.prisma.$transaction(async (tx) => {
@@ -448,10 +491,16 @@ describe('OutreachAssignmentService', () => {
         },
       })
       const assigneeA = await service.prisma.user.create({
-        data: { email: 'pb-counts-a@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'pb-counts-a@goodparty.org',
+        },
       })
       const assigneeB = await service.prisma.user.create({
-        data: { email: 'pb-counts-b@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'pb-counts-b@goodparty.org',
+        },
       })
 
       for (let i = 0; i < 4; i++) {
@@ -504,10 +553,16 @@ describe('OutreachAssignmentService', () => {
       await createStopTarget(route.id, 3, 'dk-counts-person-3')
 
       const assigneeA = await service.prisma.user.create({
-        data: { email: 'dk-counts-a@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'dk-counts-a@goodparty.org',
+        },
       })
       const assigneeB = await service.prisma.user.create({
-        data: { email: 'dk-counts-b@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'dk-counts-b@goodparty.org',
+        },
       })
 
       // A knocks person-1 twice (a corrected outcome) — must fold to one.

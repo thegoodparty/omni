@@ -1,7 +1,11 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { Mic, Square, Loader2 } from 'lucide-react'
+import {
+  Loader2Icon,
+  MicIcon,
+  SquareIcon,
+} from '@styleguide/components/ui/icons'
 import { Button, Textarea } from '@styleguide'
 import {
   useDictation,
@@ -97,13 +101,13 @@ export default function TypeIntake({
           }}
         >
           {dictating ? (
-            <Square className="size-4" aria-hidden />
+            <SquareIcon className="size-4" aria-hidden />
           ) : dictation.status === 'connecting' ||
             dictation.status === 'requesting_mic' ||
             dictation.status === 'stopping' ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Loader2Icon className="size-4 animate-spin" aria-hidden />
           ) : (
-            <Mic className="size-4" aria-hidden />
+            <MicIcon className="size-4" aria-hidden />
           )}
           {dictateLabel(dictation.status)}
         </Button>

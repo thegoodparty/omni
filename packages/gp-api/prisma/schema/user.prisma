@@ -11,7 +11,7 @@ model User {
   /// Also unique case-insensitively via a raw-SQL expression index
   /// (user_email_lower_unique on LOWER(email)) that schema.prisma can't declare.
   email                       String                           @unique
-  clerkId                     String?                          @unique @map("clerk_id")
+  clerkId                     String                           @unique @map("clerk_id")
   // Canonical civics person id (= election-api gp_candidate_id). Null until the
   // data team's entity resolution mints a Person and reverse-ETL sets it here;
   // required before this user can own a public PersonProfile.

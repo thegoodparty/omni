@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { AgentRunStatus, Prisma } from '../../generated/prisma'
 import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
@@ -140,7 +141,10 @@ describe('briefingItemLinks: item link writing from stamped artifact', () => {
 
     const otherOrgSlug = `bil-other-${suffix}`
     const otherOwner = await service.prisma.user.create({
-      data: { email: `bil-other-${suffix}@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `bil-other-${suffix}@example.com`,
+      },
     })
     await service.prisma.organization.create({
       data: { slug: otherOrgSlug, ownerId: otherOwner.id },

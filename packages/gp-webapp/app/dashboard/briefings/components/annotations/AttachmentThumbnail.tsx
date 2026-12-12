@@ -1,7 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { FileText, Loader2, X } from 'lucide-react'
+import {
+  FileTextIcon,
+  Loader2Icon,
+  XMarkIcon,
+} from '@styleguide/components/ui/icons'
 import { useAttachmentDownloadUrl } from '@shared/briefings/use-attachment-download-url'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 
@@ -133,9 +137,9 @@ export default function AttachmentThumbnail({
     // eslint-disable-next-line @next/next/no-img-element -- presigned S3 / blob URL, not a stable Next image route
     <img src={url} alt={item.label} className="block h-auto w-full" />
   ) : isImage ? (
-    <Loader2 className="size-8 animate-spin" aria-hidden />
+    <Loader2Icon className="size-8 animate-spin" aria-hidden />
   ) : (
-    <FileText className="size-12" aria-hidden />
+    <FileTextIcon className="size-12" aria-hidden />
   )
 
   const showRemove = onRemove !== undefined
@@ -179,7 +183,7 @@ export default function AttachmentThumbnail({
             aria-hidden
             className="absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-sm"
           >
-            <Loader2 className="size-4 animate-spin" />
+            <Loader2Icon className="size-4 animate-spin" />
           </span>
         ) : (
           <button
@@ -195,7 +199,7 @@ export default function AttachmentThumbnail({
             aria-label={`Remove ${item.label}`}
             className="absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full bg-card/90 text-muted-foreground shadow-sm transition-colors hover:bg-card hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <X className="size-4" aria-hidden />
+            <XMarkIcon className="size-4" aria-hidden />
           </button>
         )
       ) : null}

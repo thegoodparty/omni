@@ -9,6 +9,7 @@ import {
   inviteChunk,
   isWarmWelcomeOffice,
   officeWords,
+  nextWarmWelcomeStep,
   resumeWarmWelcomeStep,
   WARM_WELCOME_COPY,
   warmWelcomeSteps,
@@ -79,6 +80,30 @@ describe('warmWelcomeSteps', () => {
     ).not.toContain('warm-priorities')
   })
 
+  it('puts Residents before Priorities for a visit that took that order', () => {
+    expect(warmWelcomeSteps({ ...everything, residentsFirst: true })).toEqual([
+      'warm-won',
+      'warm-meeting',
+      'warm-briefing',
+      'warm-residents',
+      'warm-priorities',
+      'warm-recap',
+    ])
+    expect(
+      warmWelcomeSteps({
+        ...everything,
+        priorities: false,
+        residentsFirst: true,
+      }),
+    ).toEqual([
+      'warm-won',
+      'warm-meeting',
+      'warm-briefing',
+      'warm-residents',
+      'warm-recap',
+    ])
+  })
+
   it('goes from the win to the recap when there is nothing else', () => {
     expect(
       warmWelcomeSteps({
@@ -88,6 +113,37 @@ describe('warmWelcomeSteps', () => {
         priorities: false,
       }),
     ).toEqual(['warm-won', 'warm-recap'])
+  })
+})
+
+describe('nextWarmWelcomeStep', () => {
+  it('hands a step that left the flow to the next one in the usual order', () => {
+    const steps = warmWelcomeSteps({ ...everything, priorities: false })
+    expect(nextWarmWelcomeStep('warm-priorities', steps, false)).toBe(
+      'warm-residents',
+    )
+  })
+
+  it('follows the order of a visit that put Residents first', () => {
+    const steps = warmWelcomeSteps({
+      ...everything,
+      priorities: false,
+      residentsFirst: true,
+    })
+    expect(nextWarmWelcomeStep('warm-priorities', steps, true)).toBe(
+      'warm-recap',
+    )
+    expect(
+      nextWarmWelcomeStep(
+        'warm-residents',
+        warmWelcomeSteps({
+          ...everything,
+          residents: false,
+          residentsFirst: true,
+        }),
+        true,
+      ),
+    ).toBe('warm-priorities')
   })
 })
 

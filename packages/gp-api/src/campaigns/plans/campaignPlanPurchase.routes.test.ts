@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -216,7 +217,10 @@ describe('PLAN checkout creation', () => {
 
   it('refuses a manager who is not the owner', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'plan-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'plan-owner@goodparty.org',
+      },
     })
     const campaign = await seedCampaign({}, owner.id)
     await service.prisma.organizationMembership.create({

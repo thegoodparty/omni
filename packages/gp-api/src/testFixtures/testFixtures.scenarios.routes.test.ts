@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { RacesService } from '@/elections/services/races.service'
 import { useTestService } from '@/test-service'
 import { RaceListItem } from '@goodparty_org/contracts'
@@ -213,7 +214,10 @@ describe('POST /v1/test-fixtures/campaigns/:id/election', () => {
 
   it("404s on another user's campaign and leaves it alone", async () => {
     const other = await service.prisma.user.create({
-      data: { email: `other-${Date.now()}@test.goodparty.org` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `other-${Date.now()}@test.goodparty.org`,
+      },
     })
     const campaign = await seedCampaign(other.id)
 

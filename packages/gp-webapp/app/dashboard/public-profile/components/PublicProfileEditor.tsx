@@ -1,9 +1,10 @@
 'use client'
 
 import { useMemo, useRef, useState, type JSX } from 'react'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 import Image from 'next/image'
 import { Button, Card, Input, Label, Switch, Textarea } from '@styleguide'
-import { UploadCloud } from 'lucide-react'
+import { CloudUploadIcon } from '@styleguide/components/ui/icons'
 import type { Priority } from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -763,12 +764,10 @@ function ImageUploader({
           />
         )}
       </div>
-      <input
+      <HiddenFileUploadInput
         ref={inputRef}
-        type="file"
         accept="image/png,image/jpeg,image/gif"
-        className="hidden"
-        onChange={(e) => onFile(e.target.files?.[0])}
+        onChange={onFile}
       />
       <Button
         type="button"
@@ -778,7 +777,7 @@ function ImageUploader({
         loadingText="Uploading…"
         onClick={() => inputRef.current?.click()}
       >
-        <UploadCloud className="mr-1 h-4 w-4" /> {label}
+        <CloudUploadIcon className="mr-1 h-4 w-4" /> {label}
       </Button>
     </div>
   )

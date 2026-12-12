@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import {
   afterEach,
@@ -165,6 +166,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/actions', () => {
   it('returns 403 for callhub.campaign.fail on a campaign owned by a different user', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -355,6 +357,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/actions', () => {
   it('returns 403 when the campaign belongs to a different user', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -375,6 +378,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/actions', () => {
   it('returns 403 for peerly.phonelist.fail on another user campaign', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -452,6 +456,7 @@ describe('GET /v1/test-fixtures/vendor-mocks/records', () => {
   it('returns 403 when the campaign belongs to a different user', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -498,6 +503,7 @@ describe('GET /v1/test-fixtures/vendor-mocks/records', () => {
   it('returns 403 for an organization owned by a different user', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -1095,6 +1101,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/time-travel', () => {
   it('returns 403 when the outreach belongs to a different campaign owner', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -1192,6 +1199,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/time-travel', () => {
     it('returns 403 for a different campaign owner', async () => {
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
           name: 'Other',
           firstName: 'Other',
@@ -1304,6 +1312,7 @@ describe('a priority round 2 text brought due for its draw', () => {
   it("refuses another office's round 2 and leaves it alone", async () => {
     const other = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -1424,7 +1433,10 @@ describe('POST /v1/test-fixtures/vendor-mocks/cv-validation/override', () => {
     const campaign = await seedCampaign(service.user.id)
     await seedTcr(campaign.id)
     const otherUser = await service.prisma.user.create({
-      data: { email: `other-${Math.random()}@test.goodparty.org` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `other-${Math.random()}@test.goodparty.org`,
+      },
     })
     const other = await seedCampaign(otherUser.id)
     await seedTcr(other.id)
@@ -1510,6 +1522,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/outreach/:id/admin-actions', () =>
   it('returns 403 when the serve outreach belongs to another org owner', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
         name: 'Other',
         firstName: 'Other',
@@ -1597,6 +1610,7 @@ describe('POST /v1/test-fixtures/vendor-mocks/outreach/:id/admin-actions', () =>
     })
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
       },
     })
@@ -1739,7 +1753,10 @@ describe('POST /v1/test-fixtures/vendor-mocks/people-db/email-audience', () => {
 
   it('refuses another user’s campaign and a non-test user', async () => {
     const other = await service.prisma.user.create({
-      data: { email: `other-${Math.random()}@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `other-${Math.random()}@example.com`,
+      },
     })
     const theirs = await seedCampaign(other.id)
     const body = (campaignId: number) => ({

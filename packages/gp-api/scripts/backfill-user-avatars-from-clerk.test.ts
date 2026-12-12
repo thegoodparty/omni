@@ -31,12 +31,6 @@ describe('isEligibleForAvatarBackfill', () => {
       isEligibleForAvatarBackfill({ clerkId: 'user_1', avatar: '   ' }),
     ).toBe(true)
   })
-
-  it('rejects an unlinked user', () => {
-    expect(isEligibleForAvatarBackfill({ clerkId: null, avatar: null })).toBe(
-      false,
-    )
-  })
 })
 
 describe('mapClerkBatchToOutcomes', () => {

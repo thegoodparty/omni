@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { subMinutes } from 'date-fns'
 import { useTestService } from '@/test-service'
@@ -19,7 +20,12 @@ describe('nightly 10DLC report — internal-account exclusion', () => {
 
   const seedRecord = async (email: string, label: string) => {
     const user = await service.prisma.user.create({
-      data: { email, firstName: 'Test', lastName: label },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email,
+        firstName: 'Test',
+        lastName: label,
+      },
     })
     const orgSlug = `org-${label}-${suffix}`
     await service.prisma.organization.create({

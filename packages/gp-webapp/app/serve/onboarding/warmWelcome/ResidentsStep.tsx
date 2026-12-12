@@ -557,9 +557,9 @@ export const ResidentsStep = ({
       <EntranceOffset value={offset}>
         {shown === 'tease' && (
           <div className={cx('col center', handoffClass(handoff))}>
-            <h1 className="tease" aria-label={copy.tease}>
+            <h1 className="tease" aria-label={WARM_WELCOME_COPY.tease}>
               <Words>
-                {copy.tease}
+                {WARM_WELCOME_COPY.tease}
                 <span className="dots" aria-hidden>
                   {[0, 1, 2].map((dot) => (
                     <i

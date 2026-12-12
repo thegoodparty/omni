@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo } from 'react'
 import { useQuery, queryOptions } from '@tanstack/react-query'
-import { UsersRound } from 'lucide-react'
+import { UsersRoundIcon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
@@ -137,7 +137,7 @@ export const VoterDemographicsStep = ({
       <NumberInsight
         title={TOTAL_LABEL}
         value={chartData.totalConstituents || 0}
-        icon={<UsersRound />}
+        icon={<UsersRoundIcon />}
         isLoading={isLoading}
         error={error}
         testID="onboarding-total-voters"

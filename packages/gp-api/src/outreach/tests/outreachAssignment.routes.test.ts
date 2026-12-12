@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import jwt from 'jsonwebtoken'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,7 +50,10 @@ let campaign: Campaign
 
 const createMemberUser = (opts: { email: string; clerkId?: string }) =>
   service.prisma.user.create({
-    data: { email: opts.email, clerkId: opts.clerkId },
+    data: {
+      email: opts.email,
+      clerkId: opts.clerkId ?? `user_${randomUUID()}`,
+    },
   })
 
 const addMembership = (
@@ -450,6 +454,7 @@ describe('GET /v1/outreach/:id/assignments', () => {
     const outreach = await createOutreach()
     const member = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'list-member@example.com',
         firstName: 'List',
         lastName: 'Member',

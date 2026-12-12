@@ -32,6 +32,9 @@ async function createUserWithCampaign(
     update: {},
     create: {
       ...userData,
+      clerkId: `user_seed_${String(userData.email)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '_')}`,
       metaData:
         userData.metaData !== null ? userData.metaData : Prisma.JsonNull,
     },

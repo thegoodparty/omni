@@ -34,7 +34,7 @@ import {
   ArrowRightIcon,
   Button,
 } from '@styleguide'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDownIcon } from '@styleguide/components/ui/icons'
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import { usePathname, useRouter } from 'next/navigation'
 import { PlanBadge } from 'app/dashboard/shared/plan/PlanBadge'
@@ -348,7 +348,7 @@ export const ResidentOrgSwitcher = ({
           <span className="max-w-[200px] truncate">
             {selected?.name ?? 'Your account'}
           </span>
-          <ChevronDown className="size-4" />
+          <ChevronDownIcon className="size-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
@@ -479,7 +479,7 @@ export const OrganizationPicker = () => {
                   {selected.name}
                 </span>
               </div>
-              <ChevronDown className="ml-auto self-end" />
+              <ChevronDownIcon className="ml-auto self-end" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent

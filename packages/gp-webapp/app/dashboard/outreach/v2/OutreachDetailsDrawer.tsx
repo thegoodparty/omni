@@ -41,7 +41,9 @@ import {
   CalendarIcon,
   CheckCircleIcon,
   CircleAlertIcon,
+  CircleSlashIcon,
   ClockIcon,
+  CopyIcon,
   CreditCardIcon,
   DollarSignIcon,
   DoorOpenIcon,
@@ -49,10 +51,9 @@ import {
   HashIcon,
   ListChecksIcon,
   Loader2Icon,
-  RadioIcon,
-  CircleSlashIcon,
-  CopyIcon,
+  MessageSquareOffIcon,
   MoreHorizontalIcon,
+  RadioIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -72,7 +73,6 @@ import { reportQueryOptions } from 'app/dashboard/issue-capture/[outreachId]/que
 import type { VoterFileFilters } from 'helpers/types'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
 import { FetchError } from 'ofetch'
-import { MessageSquareOff } from 'lucide-react'
 import { clientRequest } from 'gpApi/typed-request'
 import { formatAudienceLabels } from 'app/dashboard/outreach/util/formatAudienceLabels.util'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
@@ -964,7 +964,7 @@ export const OutreachDetailsDrawer = ({
               <TooltipTrigger asChild>
                 <span tabIndex={0} className="flex flex-1">
                   <Button size="large" className="flex-1" disabled>
-                    <MessageSquareOff className="size-4" />
+                    <MessageSquareOffIcon className="size-4" />
                     {draftAction.label}
                   </Button>
                 </span>

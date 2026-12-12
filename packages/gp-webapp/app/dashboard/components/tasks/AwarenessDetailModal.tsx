@@ -1,7 +1,7 @@
 'use client'
 
 import { ModalOrDrawer } from '@shared/ui/ModalOrDrawer'
-import { CalendarCheck } from 'lucide-react'
+import { CalendarCheckIcon } from '@styleguide/components/ui/icons'
 import type { Task } from './TaskItem'
 
 interface AwarenessDetailModalProps {
@@ -41,7 +41,7 @@ export default function AwarenessDetailModal({
 
         {formattedDate && (
           <div className="flex items-center gap-2 text-sm font-normal text-base-foreground">
-            <CalendarCheck className="h-4 w-4 shrink-0" />
+            <CalendarCheckIcon className="h-4 w-4 shrink-0" />
             <span>{formattedDate}</span>
           </div>
         )}

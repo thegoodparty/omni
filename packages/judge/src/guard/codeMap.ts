@@ -22,6 +22,7 @@ export interface CodeMapRow {
 
 const CHAT_SUITES = [
   'chief_of_staff',
+  'chief_of_staff_checks',
   'campaign_assistant',
   'ordinance_flow',
   'priority_flow',
@@ -107,7 +108,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: 'packages/gp-api/src/chats/general/crm-tools/',
-    suites: ['chief_of_staff', 'campaign_assistant'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
     reach: 'some',
     note:
       'CRM tool implementations the chief-of-staff and campaign-manager ' +
@@ -115,7 +116,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: 'packages/gp-api/src/chats/general/product-knowledge/',
-    suites: ['chief_of_staff', 'campaign_assistant'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
     reach: 'some',
     note:
       "The assistants' product map (root AGENTS.md: 'The Campaign Manager " +
@@ -134,7 +135,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   // new import between agent directories has a row.
   {
     path: `${COS_DIR}chiefOfStaff.handler.ts`,
-    suites: ['chief_of_staff', 'priority_flow'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'priority_flow'],
     reach: 'some',
     note: 'Priority flow reads its constituent data provider tokens.',
   },
@@ -142,6 +143,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     path: `${COS_DIR}services/constituentDataScope.ts`,
     suites: [
       'chief_of_staff',
+      'chief_of_staff_checks',
       'campaign_assistant',
       'priority_flow',
       'briefing_annotation',
@@ -153,31 +155,41 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: `${COS_DIR}services/constituentDimensions.serveAgentVoters.ts`,
-    suites: ['chief_of_staff', 'priority_flow', 'briefing_annotation'],
+    suites: [
+      'chief_of_staff',
+      'chief_of_staff_checks',
+      'priority_flow',
+      'briefing_annotation',
+    ],
     reach: 'some',
     note: 'Serve dimensions behind constituentDataScope.ts.',
   },
   {
     path: `${COS_DIR}services/constituentSuggestedDimensions.serveAgentVoters.ts`,
-    suites: ['chief_of_staff', 'priority_flow', 'briefing_annotation'],
+    suites: [
+      'chief_of_staff',
+      'chief_of_staff_checks',
+      'priority_flow',
+      'briefing_annotation',
+    ],
     reach: 'some',
     note: 'Serve suggested dimensions behind constituentDataScope.ts.',
   },
   {
     path: `${COS_DIR}services/composeHandoff.tool.ts`,
-    suites: ['chief_of_staff', 'campaign_assistant'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
     reach: 'some',
     note: 'The compose handoff tool both assistants offer.',
   },
   {
     path: `${COS_DIR}services/communityIssueRead.`,
-    suites: ['chief_of_staff', 'priority_flow'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'priority_flow'],
     reach: 'some',
     note: 'The community issue read port, adapter and tool.',
   },
   {
     path: `${COS_DIR}services/managedCivicPanel.tools.ts`,
-    suites: ['chief_of_staff', 'priority_flow'],
+    suites: ['chief_of_staff', 'chief_of_staff_checks', 'priority_flow'],
     reach: 'some',
     note: 'Managed civic panel tools and timeline.',
   },

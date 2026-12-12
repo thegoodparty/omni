@@ -1,7 +1,12 @@
 'use client'
 
 import { useId, useRef, useState } from 'react'
-import { Camera, FileText, ImageIcon, Paperclip } from 'lucide-react'
+import {
+  CameraIcon,
+  FileTextIcon,
+  ImageIcon,
+  PaperclipIcon,
+} from '@styleguide/components/ui/icons'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@styleguide'
 import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import AttachmentThumbnail, { type AttachmentItem } from './AttachmentThumbnail'
@@ -106,7 +111,7 @@ export default function NoteAttachmentPicker({
         disabled={disabled}
         className={triggerClassName}
       >
-        <Paperclip className="size-4" aria-hidden />
+        <PaperclipIcon className="size-4" aria-hidden />
         Add attachment
       </button>
 
@@ -204,7 +209,7 @@ export default function NoteAttachmentPicker({
                   aria-hidden
                   className="inline-flex size-10 items-center justify-center rounded-full bg-info-50 text-info-600"
                 >
-                  <Camera className="size-5" />
+                  <CameraIcon className="size-5" />
                 </span>
                 Camera
               </button>
@@ -219,7 +224,7 @@ export default function NoteAttachmentPicker({
                   aria-hidden
                   className="inline-flex size-10 items-center justify-center rounded-full bg-info-50 text-info-600"
                 >
-                  <FileText className="size-5" />
+                  <FileTextIcon className="size-5" />
                 </span>
                 Files
               </button>

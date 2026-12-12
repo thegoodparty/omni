@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTailwindBreakpoints } from '@shared/hooks/useTailwindBreakpoints'
-import { Camera, FileText, Pencil, Plus } from 'lucide-react'
+import {
+  CameraIcon,
+  FileTextIcon,
+  PencilIcon,
+  PlusIcon,
+} from '@styleguide/components/ui/icons'
 import {
   Button,
   Dialog,
@@ -296,7 +301,7 @@ export default function AddNotesDialog({
   // button (invalid HTML).
   const fileCard = (args: {
     onClick: () => void
-    icon: typeof Camera
+    icon: typeof CameraIcon
     title: string
     description: string
     pills: PillRow[]
@@ -329,7 +334,7 @@ export default function AddNotesDialog({
 
   const cameraCard = fileCard({
     onClick: pickCamera,
-    icon: Camera,
+    icon: CameraIcon,
     title: 'Take a picture of my notes',
     description: 'Use your camera to scan handwritten notes',
     pills: pillsBySection.camera,
@@ -337,7 +342,7 @@ export default function AddNotesDialog({
 
   const uploadCard = fileCard({
     onClick: pickUpload,
-    icon: FileText,
+    icon: FileTextIcon,
     title: 'Upload meeting minutes or note files',
     description: 'PDF, image, Word doc, or plain text',
     pills: pillsBySection.upload,
@@ -358,7 +363,7 @@ export default function AddNotesDialog({
           aria-hidden
           className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
         >
-          <Pencil className="size-5" />
+          <PencilIcon className="size-5" />
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-base font-semibold text-foreground">
@@ -388,7 +393,7 @@ export default function AddNotesDialog({
               disabled={!canAddTyped}
               className="border-dashed"
             >
-              <Plus className="size-4" aria-hidden />
+              <PlusIcon className="size-4" aria-hidden />
               Add
             </Button>
           </div>

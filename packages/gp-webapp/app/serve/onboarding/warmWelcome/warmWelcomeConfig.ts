@@ -40,6 +40,18 @@ export const WARM_WELCOME_STEP_LABELS: Record<WarmWelcomeStepId, string> = {
   'warm-recap': 'Recap',
 }
 
+// The order a visit takes when the Priorities cards are not ready as the
+// winner gets to them: Residents first, so nobody waits on a search with a
+// step still ahead of them.
+const RESIDENTS_FIRST_STEPS: readonly WarmWelcomeStepId[] = [
+  'warm-won',
+  'warm-meeting',
+  'warm-briefing',
+  'warm-residents',
+  'warm-priorities',
+  'warm-recap',
+]
+
 // A step with nothing to show leaves the flow and its breadcrumb. First
 // meeting needs a meeting on the office's schedule to confirm. Meeting
 // Briefing needs a meeting date, from the schedule or from the official.
@@ -50,19 +62,37 @@ export const warmWelcomeSteps = ({
   meetingKnown,
   residents,
   priorities,
+  residentsFirst = false,
 }: {
   foundMeeting: boolean
   meetingKnown: boolean
   residents: boolean
   priorities: boolean
+  residentsFirst?: boolean
 }): WarmWelcomeStepId[] =>
-  WARM_WELCOME_STEPS.filter((step) => {
-    if (step === 'warm-meeting') return foundMeeting
-    if (step === 'warm-briefing') return meetingKnown
-    if (step === 'warm-priorities') return priorities
-    if (step === 'warm-residents') return residents
-    return true
-  })
+  (residentsFirst ? RESIDENTS_FIRST_STEPS : WARM_WELCOME_STEPS).filter(
+    (step) => {
+      if (step === 'warm-meeting') return foundMeeting
+      if (step === 'warm-briefing') return meetingKnown
+      if (step === 'warm-priorities') return priorities
+      if (step === 'warm-residents') return residents
+      return true
+    },
+  )
+
+// The step a move from `step` lands on once `step` is no longer in the
+// flow: the next one in the visit's order that still is.
+export const nextWarmWelcomeStep = (
+  step: WarmWelcomeStepId,
+  steps: WarmWelcomeStepId[],
+  residentsFirst: boolean,
+): WarmWelcomeStepId => {
+  const order = residentsFirst ? RESIDENTS_FIRST_STEPS : WARM_WELCOME_STEPS
+  return (
+    order.slice(order.indexOf(step)).find((id) => steps.includes(id)) ??
+    'warm-recap'
+  )
+}
 
 // The warm welcome is the onboarding for someone who just won: an office
 // that came from a campaign and is not finished. It has no party step, so
@@ -265,6 +295,8 @@ export const WARM_WELCOME_COPY = {
   back: 'Back',
   steps: 'Steps',
   brand: 'GoodParty.org',
+  // Opens whichever of Priorities and Residents comes last in the visit.
+  tease: 'One last thing',
   won: {
     title: (firstName: string | null): string =>
       firstName ? `Well done, ${firstName}. You won!` : 'Well done. You won!',
@@ -342,7 +374,6 @@ export const WARM_WELCOME_COPY = {
     ],
   },
   residents: {
-    tease: 'One last thing',
     mapTitle: (place: string | null): string =>
       `Here’s what people in ${place ?? 'your district'} are saying.`,
     mapAlt: (place: string | null): string =>

@@ -2103,12 +2103,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     campaign: Campaign,
     payload: CreateAgenticTcrCompliancePayload,
   ) {
-    if (!user.clerkId) {
-      throw new BadRequestException(
-        'User must have a Clerk ID to start the agentic compliance flow',
-      )
-    }
-
     const existing = await this.fetchByCampaignId(campaign.id)
     const isRetryableFailure =
       existing?.status === TcrComplianceStatus.error ||

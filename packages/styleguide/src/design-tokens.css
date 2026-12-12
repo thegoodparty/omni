@@ -697,6 +697,13 @@
     var(--tw-orange-600) 30%,
     transparent
   );
+  /* Tag fills: one per brand palette, for category tags like outreach channels */
+  --theme-tag-lavender: var(--color-brand-lavender-200);
+  --theme-tag-blue: var(--color-brand-blue-200);
+  --theme-tag-yellow: var(--color-brand-bright-yellow-200);
+  --theme-tag-waxflower: var(--color-brand-waxflower-200);
+  --theme-tag-light-blue: var(--color-brand-midnight-100);
+  --theme-tag-green: var(--color-brand-halo-green-200);
   --component-link: var(--color-brand-blue-500);
 
   /* ==========================================================================

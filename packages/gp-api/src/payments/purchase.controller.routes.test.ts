@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { addDays, format, subDays } from 'date-fns'
@@ -169,7 +170,10 @@ describe('POST /v1/payments/purchase/checkout-session', () => {
   // OrganizationRoleGuard is in the request pipeline) must not change that.
   it('ignores a campaignAdmin membership on another org', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'checkout-owner-regression@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'checkout-owner-regression@goodparty.org',
+      },
     })
     const org = await service.prisma.organization.create({
       data: { slug: 'checkout-owner-regression-org', ownerId: owner.id },
@@ -254,7 +258,10 @@ describe('POST /v1/payments/purchase/checkout-session', () => {
 // A campaign someone else owns, where the test user holds `role`.
 const seedMemberCampaign = async (role: OrganizationRole, slug: string) => {
   const owner = await service.prisma.user.create({
-    data: { email: `${slug}-owner@goodparty.org` },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email: `${slug}-owner@goodparty.org`,
+    },
   })
   const org = await service.prisma.organization.create({
     data: { slug, ownerId: owner.id },
@@ -434,7 +441,10 @@ describe('POST /v1/payments/purchase/portal-session', () => {
   // Same personal-scoping regression as checkout-session, for the portal.
   it('ignores a campaignAdmin membership on another org', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'portal-owner-regression@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'portal-owner-regression@goodparty.org',
+      },
     })
     const org = await service.prisma.organization.create({
       data: { slug: 'portal-owner-regression-org', ownerId: owner.id },
@@ -467,7 +477,10 @@ describe('POST /v1/payments/purchase/create-checkout-session', () => {
   // request, not that a purchase completed.
   it('admits a campaignAdmin member of the org', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'create-checkout-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'create-checkout-owner@goodparty.org',
+      },
     })
     const org = await service.prisma.organization.create({
       data: { slug: 'create-checkout-org', ownerId: owner.id },

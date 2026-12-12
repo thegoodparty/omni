@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentRunStatus, OrganizationRole } from '@/generated/prisma'
@@ -197,7 +198,10 @@ describe('compliance_setup', () => {
   it('does not dispatch for a test user who is only an organization member', async () => {
     const user = await asTestOwner()
     const otherOwner = await service.prisma.user.create({
-      data: { email: 'other-owner@test.goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-owner@test.goodparty.org',
+      },
     })
     const otherOrg = await seedOrg(otherOwner.id, 'other-judge-org')
     await service.prisma.organizationMembership.create({

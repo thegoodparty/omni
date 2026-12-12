@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { Campaign, OrganizationRole } from '../../generated/prisma'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -73,7 +74,7 @@ describe('UseElectedOffice guard (integration)', () => {
 
     it('returns 404 when org belongs to another user and no fallback EO', async () => {
       const otherUser = await service.prisma.user.create({
-        data: { email: 'other@goodparty.org' },
+        data: { clerkId: `user_${randomUUID()}`, email: 'other@goodparty.org' },
       })
 
       const otherOrg = await service.prisma.organization.create({
@@ -96,7 +97,10 @@ describe('UseElectedOffice guard (integration)', () => {
     // by the membership work, so a member row must still grant nothing.
     it('returns 404 for a campaignAdmin membership row on the eo- org (Serve stays owner-only)', async () => {
       const otherUser = await service.prisma.user.create({
-        data: { email: 'eo-member-owner@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'eo-member-owner@goodparty.org',
+        },
       })
       const otherOrg = await service.prisma.organization.create({
         data: { slug: `eo-member-${Date.now()}`, ownerId: otherUser.id },

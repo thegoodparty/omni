@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ThumbsUp, ThumbsDown } from 'lucide-react'
+import { ThumbsDownIcon, ThumbsUpIcon } from '@styleguide/components/ui/icons'
 import {
   Button,
   IconButton,
@@ -109,7 +109,7 @@ export default function FeedbackRow({
             : 'text-muted-foreground hover:text-foreground'
         }
       >
-        <ThumbsUp className="size-4" aria-hidden />
+        <ThumbsUpIcon className="size-4" aria-hidden />
       </IconButton>
       <Popover open={composerOpen} onOpenChange={dismissComposer}>
         <PopoverAnchor asChild>
@@ -126,7 +126,7 @@ export default function FeedbackRow({
                 : 'text-muted-foreground hover:text-foreground'
             }
           >
-            <ThumbsDown className="size-4" aria-hidden />
+            <ThumbsDownIcon className="size-4" aria-hidden />
           </IconButton>
         </PopoverAnchor>
         <PopoverContent

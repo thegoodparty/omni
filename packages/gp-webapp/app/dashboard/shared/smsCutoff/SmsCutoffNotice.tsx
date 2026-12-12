@@ -2,13 +2,13 @@
 
 import { useEffect } from 'react'
 import Link from 'next/link'
-import { MessageSquareOff } from 'lucide-react'
 import { Button, cn } from '@styleguide'
 import {
   CalendarClockIcon,
   ChevronRightIcon,
   DoorOpenIcon,
   HeadsetIcon,
+  MessageSquareOffIcon,
   PhoneIcon,
   Share2Icon,
 } from '@styleguide/components/ui/icons'
@@ -97,7 +97,7 @@ export const SmsCutoffNotice = ({
       <div className="flex flex-col gap-3">
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-grayscale-200">
-            <MessageSquareOff className="size-5" aria-hidden />
+            <MessageSquareOffIcon className="size-5" aria-hidden />
           </span>
           <div className="flex flex-col gap-1">
             <p className="text-lg font-semibold">{title}</p>

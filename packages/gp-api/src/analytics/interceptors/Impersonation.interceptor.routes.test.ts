@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
@@ -66,7 +67,10 @@ describe('ImpersonationInterceptor actor fields (HTTP harness)', () => {
 
   it('carries actorRole=campaignAdmin + actorUserId for a membership-row member', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'actor-ctx-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'actor-ctx-owner@goodparty.org',
+      },
     })
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
     const orgSlug = `actor-ctx-member-${suffix}`

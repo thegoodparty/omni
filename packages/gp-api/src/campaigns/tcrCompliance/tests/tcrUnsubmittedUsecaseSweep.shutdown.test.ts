@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ModuleRef } from '@nestjs/core'
 import { PinoLogger } from 'nestjs-pino'
@@ -43,7 +44,12 @@ const waitFor = async (check: () => boolean) => {
 
 const seedVerifiedRecord = async (name: string) => {
   const user = await service.prisma.user.create({
-    data: { email: `${name}@example.com`, firstName: 'Jane', lastName: 'Doe' },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email: `${name}@example.com`,
+      firstName: 'Jane',
+      lastName: 'Doe',
+    },
   })
   await service.prisma.organization.create({
     data: { slug: name, ownerId: user.id },

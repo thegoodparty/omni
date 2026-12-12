@@ -21,7 +21,7 @@ DECLARE
     native_status "AgentRunStatus";
     reader NAME;
 BEGIN
-    INSERT INTO "user" ("email", "updated_at") VALUES ('runtime-compat-fence@example.invalid', test_time)
+    INSERT INTO "user" ("email", "updated_at", "clerk_id") VALUES ('runtime-compat-fence@example.invalid', test_time, 'user_runtime_compat_fence')
     RETURNING "id" INTO owner_id;
     INSERT INTO "organization" ("slug", "owner_id") VALUES (org, owner_id);
     INSERT INTO "campaign" ("slug", "organization_slug", "user_id", "updated_at")
