@@ -46,8 +46,8 @@ const BASELINES = {
   // of its date sentence is display type with a dotted underline; Button
   // draws neither, and restyling one would hide the same gap in the other
   // count. Both are listed in the PR as component proposals.
-  // -3: hidden file inputs use HiddenFileUploadInput (Q15 of the design
-  // refactor); -1 removed earlier on main without lowering the baseline.
+  // -3: hidden file inputs use HiddenFileUploadInput; -1 removed earlier on
+  // main without lowering the baseline.
   rawElements: 130,
   hexClasses: 24,
   lucideImporters: 61,
@@ -66,10 +66,8 @@ const BASELINES = {
   // on Button.
   // +1: the photo letter's failed AI draft copies SmsComposeStep's
   // destructive-bordered Card (section 7, step 1).
-  // -22: classes that repeat what the component ships (Q3 of the design
-  // refactor).
-  // -7: delete confirms use AlertDialogAction variant="destructive" (Q6 of
-  // the design refactor).
+  // -22: classes that repeat what the component ships.
+  // -7: delete confirms use AlertDialogAction variant="destructive".
   // -2: ChannelBadge and the Verification tag take a Badge color variant
   // instead of a className tint.
   // +13 (2026-12-11): re-measured after fixing the counter, no new restyles. It no
@@ -77,8 +75,7 @@ const BASELINES = {
   // alarms), and an apostrophe in a comment between props no longer hides
   // the tag's own className (21 restyles it had missed).
   // -2: the Archived tag matches its Dismissed sibling, and the ordinance
-  // status tag drops a rounded-full Badge already has (Q7 of the design
-  // refactor).
+  // status tag drops a rounded-full Badge already has.
   // -1: the Applied filters values in the outreach and door-knocking details
   // are plain outline Badges, not badges resized to look like filters.
   restyledComponents: 446,
