@@ -1,8 +1,7 @@
 import { formatOutreachCost } from '../util/outreachPricing'
 import { useOutreachCredit } from '../util/outreachCredit'
 
-// Plain text, not a card of its own: in the hub's "Send outreach" header, or
-// beside the Pro lock when a free campaign's tiles are grouped by plan.
+// Plain text in the hub's "Send outreach" header, not a card of its own.
 export const OutreachCreditBalance = () => {
   const { active, balanceCents } = useOutreachCredit()
   if (!active) return null
