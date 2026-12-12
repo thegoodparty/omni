@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { addDays, subDays } from 'date-fns'
 import type Stripe from 'stripe'
 import { v7 as uuidv7 } from 'uuid'
@@ -217,7 +218,10 @@ describe('POST /v1/payments/purchase/create-checkout-session (poll expansion)', 
 
   it('refuses before payment when the poll belongs to another office', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: `poll-expansion-other-${uuidv7()}@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `poll-expansion-other-${uuidv7()}@example.com`,
+      },
     })
     const otherOfficeId = uuidv7()
     await service.prisma.organization.create({

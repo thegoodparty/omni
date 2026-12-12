@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import { OrganizationRole } from '../generated/prisma'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
@@ -11,7 +12,10 @@ describe('OrganizationMembership model', () => {
       data: { slug: 'membership-idempotency', ownerId: service.user.id },
     })
     const otherUser = await service.prisma.user.create({
-      data: { email: 'member-dup@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'member-dup@goodparty.org',
+      },
     })
     const data = {
       organizationSlug: org.slug,
@@ -33,7 +37,10 @@ describe('OrganizationMembership model', () => {
       data: { slug: 'membership-org-cascade', ownerId: service.user.id },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'member-org-cascade@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'member-org-cascade@goodparty.org',
+      },
     })
     await service.prisma.organizationMembership.create({
       data: {
@@ -56,7 +63,10 @@ describe('OrganizationMembership model', () => {
       data: { slug: 'membership-user-cascade', ownerId: service.user.id },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'member-user-cascade@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'member-user-cascade@goodparty.org',
+      },
     })
     await service.prisma.organizationMembership.create({
       data: {

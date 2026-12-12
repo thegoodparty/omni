@@ -468,14 +468,6 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
     ).rejects.toBe(otherErr)
   })
 
-  it('throws BadRequestException when the user has no Clerk ID', async () => {
-    const userWithoutClerk = createMockUser({ clerkId: null })
-
-    await expect(
-      service.createAgentic(userWithoutClerk, campaign, basePayload),
-    ).rejects.toThrow(BadRequestException)
-  })
-
   it('persists the record but defers the kickoff when the campaign is not Pro', async () => {
     const nonProCampaign = createMockCampaign({
       userId: user.id,

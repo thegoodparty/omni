@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { describe, expect, it } from 'vitest'
 import { OrganizationRole } from '../../generated/prisma'
@@ -108,7 +109,10 @@ describe('UseCampaign guard (integration)', () => {
       // proves the campaign lookup dropped its userId predicate, not just
       // the org's, since Campaign.userId here is the owner's id.
       const owner = await service.prisma.user.create({
-        data: { email: 'campaign-owner-member-test@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'campaign-owner-member-test@goodparty.org',
+        },
       })
       const org = await service.prisma.organization.create({
         data: { slug: 'campaign-org-member-test', ownerId: owner.id },
@@ -143,7 +147,10 @@ describe('UseCampaign guard (integration)', () => {
     // not the 404 a non-member gets.
     it('returns 403 for a volunteer membership row (role guard denies, not the scoping guard)', async () => {
       const owner = await service.prisma.user.create({
-        data: { email: 'campaign-owner-volunteer-test@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'campaign-owner-volunteer-test@goodparty.org',
+        },
       })
       const org = await service.prisma.organization.create({
         data: { slug: 'campaign-org-volunteer-test', ownerId: owner.id },
@@ -174,7 +181,10 @@ describe('UseCampaign guard (integration)', () => {
     // the resolved role so the role guard denies the volunteer (7cb260d).
     it('returns 403 for a volunteer in a campaign-less org on a continueIfNotFound route', async () => {
       const owner = await service.prisma.user.create({
-        data: { email: 'campaign-less-owner-volunteer@goodparty.org' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'campaign-less-owner-volunteer@goodparty.org',
+        },
       })
       const org = await service.prisma.organization.create({
         data: { slug: 'campaign-less-org-volunteer', ownerId: owner.id },
@@ -196,7 +206,7 @@ describe('UseCampaign guard (integration)', () => {
 
     it('returns 404 when org belongs to another user', async () => {
       const otherUser = await service.prisma.user.create({
-        data: { email: 'other@goodparty.org' },
+        data: { clerkId: `user_${randomUUID()}`, email: 'other@goodparty.org' },
       })
 
       const otherOrg = await service.prisma.organization.create({

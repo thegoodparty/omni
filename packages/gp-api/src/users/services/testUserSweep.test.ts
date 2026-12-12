@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { ClerkClient } from '@clerk/backend'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -126,6 +127,7 @@ describe('the testUserSweep schedule', () => {
   it('stops deleting once the job is aborted', async () => {
     const stale = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `aborted-${Date.now()}@test.goodparty.org`,
         createdAt: subDays(new Date(), 2),
       },

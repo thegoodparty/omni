@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, vi } from 'vitest'
 import { CampaignTaskType } from '../../../generated/prisma'
@@ -21,6 +22,7 @@ const makeProCampaign = async (electionDate: string) => {
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const user = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `sms-cutoff-slack-${unique}@example.com`,
       firstName: 'Jordan',
       lastName: 'Nguyen',

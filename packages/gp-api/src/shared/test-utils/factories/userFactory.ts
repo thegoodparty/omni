@@ -18,6 +18,7 @@ export const userFactory = generateFactory<User>((args) => {
     lastName: 'User',
     name: 'Test User',
     email: `testuser${id}@goodparty.org`,
+    clerkId: `user_factory_${id}`,
     password: '$2b$10$hashedpassword',
     hasPassword: true,
     roles: [],

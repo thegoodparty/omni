@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { InternalServerErrorException, NotFoundException } from '@nestjs/common'
 import {
   AnnotationKind,
@@ -43,6 +44,7 @@ const createBriefingForUser = async (
 const createOtherUser = async (suffix: string): Promise<User> =>
   service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `other-${suffix}@goodparty.org`,
       firstName: 'Other',
       lastName: 'User',

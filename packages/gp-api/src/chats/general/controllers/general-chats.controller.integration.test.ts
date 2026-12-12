@@ -471,6 +471,7 @@ describe('GeneralChatsController (integration)', () => {
       // conversation. The answer must not describe the row that holds it.
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-${randomUUID()}@example.com`,
           firstName: 'Other',
           lastName: 'Person',

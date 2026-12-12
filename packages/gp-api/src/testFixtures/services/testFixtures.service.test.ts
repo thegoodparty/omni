@@ -331,7 +331,10 @@ describe('deleteFixtureUsers', () => {
 
   it('refuses to delete a non-test user', async () => {
     const real = await service.prisma.user.create({
-      data: { email: 'real-candidate@gmail.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'real-candidate@gmail.com',
+      },
     })
 
     await expect(

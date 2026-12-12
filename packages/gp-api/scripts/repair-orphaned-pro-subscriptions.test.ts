@@ -46,6 +46,7 @@ import {
   type UserRow,
 } from './repair-orphaned-pro-subscriptions'
 import { useTestService } from '../src/test-service'
+import { randomUUID } from 'crypto'
 
 // Real Stripe ids from the reconciled production population (#1955), which is
 // what makes these read as the incident rather than as invented shapes. Stripe
@@ -994,7 +995,13 @@ describe('against the database', () => {
     email = `owner-${unique()}@example.com`,
   ): Promise<number> => {
     const user = await service.prisma.user.create({
-      data: { email, firstName: 'Test', lastName: 'Owner', metaData },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email,
+        firstName: 'Test',
+        lastName: 'Owner',
+        metaData,
+      },
     })
     return user.id
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { OrganizationRole } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
@@ -20,7 +21,10 @@ describe('GET /v1/experiment/variants', () => {
 
   const createOrg = async (slug: string) => {
     const owner = await service.prisma.user.create({
-      data: { email: `${slug}-owner@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `${slug}-owner@example.com`,
+      },
     })
     return service.prisma.organization.create({
       data: { slug, ownerId: owner.id },

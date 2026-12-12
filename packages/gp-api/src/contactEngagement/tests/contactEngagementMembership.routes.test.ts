@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { describe, expect, it } from 'vitest'
 import { OrganizationRole } from '../../generated/prisma'
@@ -53,7 +54,10 @@ describe('ContactEngagement guard membership matrix', () => {
 
   it('admits a campaignAdmin member to the Win CRM engagement context', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'engagement-owner-win@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'engagement-owner-win@goodparty.org',
+      },
     })
     const org = await createWinOrgOwnedBy(owner.id, 'admin')
     await service.prisma.organizationMembership.create({
@@ -78,7 +82,10 @@ describe('ContactEngagement guard membership matrix', () => {
   // as a Phase 1.5 stopgap.
   it('denies a volunteer the Win CRM engagement context', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'engagement-owner-volunteer@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'engagement-owner-volunteer@goodparty.org',
+      },
     })
     const org = await createWinOrgOwnedBy(owner.id, 'volunteer')
     await service.prisma.organizationMembership.create({
@@ -99,7 +106,10 @@ describe('ContactEngagement guard membership matrix', () => {
 
   it('denies a non-member exactly as today', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'engagement-owner-nonmember@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'engagement-owner-nonmember@goodparty.org',
+      },
     })
     const org = await createWinOrgOwnedBy(owner.id, 'nonmember')
 
@@ -113,7 +123,10 @@ describe('ContactEngagement guard membership matrix', () => {
 
   it('denies a campaignAdmin member the Serve (eo-) engagement context', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'engagement-owner-eo@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'engagement-owner-eo@goodparty.org',
+      },
     })
     const org = await createEoOrgOwnedBy(owner.id, 'admin')
     await service.prisma.organizationMembership.create({
