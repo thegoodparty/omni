@@ -327,11 +327,14 @@ export const contactOverlayTable = (
     ` WHERE ${scope.map(([column, value]) => `${ident(column)} = ${value}`).join(' AND ')}` +
     onePerson
   // Without uploads the overlay side is the org's residents alone, so its
-  // imports cannot reach this read at all.
+  // imports cannot reach this read at all. Only when the resident layer is
+  // what opened the join: `contact_source` is that layer's column, and a
+  // dataset with neither flag never gets here (`resolve` returns the plain
+  // table), but naming it anyway would turn that into broken SQL.
   const overlayWhere = [
     `organization_slug = ${value(orgSlug)}`,
     ...(ownDistrict ? [] : ['NOT is_new']),
-    ...(uploads ? [] : [residentRow]),
+    ...(residents && !uploads ? [residentRow] : []),
   ].join(' AND ')
   const overlay = `SELECT * FROM ${TABLE(view)} WHERE ${overlayWhere}${onePerson}`
   return (
