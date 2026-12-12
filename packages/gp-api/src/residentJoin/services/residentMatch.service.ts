@@ -355,17 +355,35 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   // resident the same as an unfinished match: nothing recorded, and they can
   // come back. The collision is logged without the id, which belongs to
   // somebody else.
+  //
+  // Written only while the column is still null, so two overlapping answers
+  // cannot overwrite each other: a double-clicked reject would otherwise mint
+  // two people and hand back an id that is no longer the stored one, and a
+  // confirm racing a reject would leave whichever landed last. The loser of
+  // that race reads back the winner's answer, which is what the resident ends
+  // up seeing either way.
   private async record(
     user: User,
     personId: string,
     outcome: 'settled' | 'new',
   ): Promise<ResidentMatchResponse> {
     try {
-      await this.client.user.update({
-        where: { id: user.id },
+      const { count } = await this.client.user.updateMany({
+        where: { id: user.id, residentPersonId: null },
         data: { residentPersonId: personId },
-        select: { id: true },
       })
+      if (count === 0) {
+        const current = await this.client.user.findUnique({
+          where: { id: user.id },
+          select: { residentPersonId: true },
+        })
+        return {
+          outcome: 'settled',
+          residentPersonId: current?.residentPersonId ?? null,
+          candidate: null,
+          match: null,
+        }
+      }
     } catch (err) {
       if (!isUniqueConstraintError(err)) throw err
       this.logger.warn(

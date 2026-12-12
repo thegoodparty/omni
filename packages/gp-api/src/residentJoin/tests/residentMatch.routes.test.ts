@@ -554,6 +554,29 @@ describe('POST /v1/resident-join/match', () => {
     )
   })
 
+  it('answers with the recorded answer when a second write loses the race', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    // Somebody answered this account first; this request's own read of the
+    // column was before that, which is the race the null guard closes.
+    const other = '0c0c0c0c-0000-4000-8000-00000000000c'
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { residentPersonId: other },
+    })
+
+    const res = await match(slug, { decision: 'reject' })
+
+    expect(res.data).toEqual({
+      outcome: 'settled',
+      residentPersonId: other,
+      candidate: null,
+      match: null,
+    })
+    expect(await residentPersonId()).toBe(other)
+  })
+
   it('records nothing for a person another account already holds', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
