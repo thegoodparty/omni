@@ -610,9 +610,79 @@ describe('PeerlyIdentityService', () => {
         "Deliver the PIN using the first contact information that matches the candidate's election filing, in the following order: email, text, phone call, then postal mail. If only a mailing address can be verified, please reach out to the election authority for alternatives while the PIN is being mailed. If the filing is not publicly available, contact the election authority.",
       )
 
-      // Verify filing phone number and type are included
-      expect(lastSubmittedData.filing_phone_number).toBe('15551234567')
+      // Verify filing phone number and type are included, canonicalized to
+      // E.164 rather than passed through in the shape the column happened to
+      // hold (this fixture is bare 11 digits).
+      expect(lastSubmittedData.filing_phone_number).toBe('+15551234567')
       expect(lastSubmittedData.filing_phone_type).toBe('cell')
+    })
+
+    // The column can hold any shape an older write or a hand-entered row left
+    // on it, and Peerly CV takes E.164. Every one of these has to leave as
+    // `+1…`, which is the boundary conversion the finding said was missing.
+    it.each([
+      ['E.164', '+15551234567'],
+      ['bare 10 digits', '5551234567'],
+      ['11 digits with a leading 1', '15551234567'],
+      ['a formatted number', '(555) 123-4567'],
+      ['dashes', '555-123-4567'],
+    ])(
+      'sends a stored phone as %s to Peerly as E.164',
+      async (_label, phone) => {
+        const campaign = createMockCampaign({
+          details: {
+            electionDate: '2024-11-05',
+            ballotLevel: BallotReadyPositionLevel.STATE,
+          },
+        })
+
+        await service.submitCampaignVerifyRequest(
+          {
+            email: 'candidate@example.com',
+            ein: '12-3456789',
+            phone,
+            peerlyIdentityId: 'peerly-123',
+            filingUrl: 'https://state.gov/filing/123',
+            officeLevel: OfficeLevel.state,
+            fecCommitteeId: null,
+            committeeType: CommitteeType.CANDIDATE,
+          },
+          baseUser,
+          campaign,
+          baseDomainName,
+        )
+
+        expect(lastSubmittedData.filing_phone_number).toBe('+15551234567')
+      },
+    )
+
+    it('refuses a stored phone that cannot be converted, without calling Peerly', async () => {
+      const campaign = createMockCampaign({
+        details: {
+          electionDate: '2024-11-05',
+          ballotLevel: BallotReadyPositionLevel.STATE,
+        },
+      })
+
+      await expect(
+        service.submitCampaignVerifyRequest(
+          {
+            email: 'candidate@example.com',
+            ein: '12-3456789',
+            phone: 'not-a-phone',
+            peerlyIdentityId: 'peerly-123',
+            filingUrl: 'https://state.gov/filing/123',
+            officeLevel: OfficeLevel.state,
+            fecCommitteeId: null,
+            committeeType: CommitteeType.CANDIDATE,
+          },
+          baseUser,
+          campaign,
+          baseDomainName,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException)
+
+      expect(module.get(PeerlyHttpService).post).not.toHaveBeenCalled()
     })
 
     it('uses the persisted candidateName as the CV request name, not the account holder name', async () => {

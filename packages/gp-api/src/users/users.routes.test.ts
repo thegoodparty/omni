@@ -40,6 +40,23 @@ describe('GET /v1/users/me', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
   })
+
+  // Clerk stores and returns E.164 (`+15551234567`), and User.phone takes
+  // whatever the session guard copied off it. ReadUserOutputSchema used to
+  // reject that shape, and ZodResponseInterceptor turns a rejected response
+  // into a 500 — so a user who verified a phone with Clerk could not load
+  // their own account.
+  it('survives response validation with an E.164 phone', async () => {
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { phone: '+15551234567' },
+    })
+
+    const res = await service.client.get('/v1/users/me')
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.phone).toBe('+15551234567')
+  })
 })
 
 describe('GET /v1/users/:id', () => {
