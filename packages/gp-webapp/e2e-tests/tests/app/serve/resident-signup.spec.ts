@@ -266,13 +266,25 @@ test('a resident signs up through the office’s link and the office can see whe
       { source: ['residentSignup'] },
       { validateStatus: () => true },
     )
-    // 400 would mean the value itself was refused; 502 means the filter was
-    // accepted and the district's read could not reach its warehouse, which is
-    // an environment fact and not this filter's. With the resident layer off
-    // the clause matches everyone, so the count is not asserted to a number.
+    // A 400 would mean the value itself was refused, which is the thing being
+    // asserted against. Anything else is the read answering.
     if (residents.status === 200) {
-      expect(typeof residents.data.count).toBe('number')
+      // What the flag-off behaviour actually is, stated rather than assumed:
+      // this office has no imported contacts, so it has no overlay, and
+      // `buildSourceFilter` compiles `residentSignup` to `FALSE` without one
+      // (peopleDb AGENTS.md: "`imported` and `residentSignup` alone are FALSE
+      // (nobody, not an error)"). The resident exists in Postgres and the read
+      // still returns nobody, because the warehouse has not been told about
+      // them yet — which is exactly what `PEOPLE_DBX_RESIDENT_LAYER` being off
+      // is supposed to mean, and it must not change silently.
+      expect(
+        residents.data.count,
+        'with the resident layer off, the resident is not in the read yet',
+      ).toBe(0)
     } else {
+      // The only other honest outcome: the filter was accepted and the
+      // district's warehouse could not be reached, which is an environment
+      // fact and not this filter's.
       expect(
         residents.status,
         'the residentSignup filter is accepted (only the warehouse can 502 it)',
