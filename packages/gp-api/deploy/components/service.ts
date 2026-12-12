@@ -123,6 +123,14 @@ export function createService({
     // task with the fewest requests in flight sends traffic around a busy one.
     loadBalancingAlgorithmType: 'least_outstanding_requests',
     healthCheck: {
+      // Still readiness, for one more release. `/v1/health/live` is new in this
+      // release, and Pulumi updates this target group in place before the new
+      // tasks are healthy, so pointing the probe at the new path here would
+      // probe the old tasks, which answer 404, and could empty the pool
+      // mid-deploy — the shape of the 2026-11-12 post-mortem. A follow-up
+      // release flips this line to `/v1/health/live` once every task serves it,
+      // which is what keeps a database restart from taking the whole service
+      // out of rotation (ENG-11891).
       path: '/v1/health',
       // `interval * healthyThreshold` is on the critical path of every deploy:
       // the new task is not "healthy" until that many probes pass. At 60s that
