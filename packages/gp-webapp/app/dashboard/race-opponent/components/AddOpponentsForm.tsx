@@ -1,7 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { Button, Card, Input, Label } from '@styleguide'
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+  Input,
+  Label,
+} from '@styleguide'
 import {
   ChartColumnIcon,
   InfoIcon,
@@ -133,22 +141,16 @@ const AddOpponentsForm = ({
 
   return (
     <Card className="mx-auto flex w-full min-w-0 max-w-[560px] flex-col gap-6 p-6 sm:p-8">
-      <div className="flex w-full min-w-0 items-start gap-3 rounded-lg border border-info-600/20 bg-info-50 p-4">
-        <InfoIcon
-          className="mt-0.5 size-5 shrink-0 text-info-600"
-          aria-hidden
-        />
-        <div className="flex w-full min-w-0 flex-col gap-1">
-          <h2 className="text-sm font-semibold text-info-600">
-            No opponents found
-          </h2>
-          <p className="w-full min-w-0 break-words text-sm text-muted-foreground">
-            We didn&apos;t find any opponents for your race. If you have
-            information about them, fill out the form below and we&apos;ll run
-            the analysis based on the information you provide.
-          </p>
-        </div>
-      </div>
+      <Alert variant="info" icon={<InfoIcon aria-hidden />}>
+        <AlertTitle role="heading" aria-level={2}>
+          No opponents found
+        </AlertTitle>
+        <AlertDescription>
+          We didn&apos;t find any opponents for your race. If you have
+          information about them, fill out the form below and we&apos;ll run the
+          analysis based on the information you provide.
+        </AlertDescription>
+      </Alert>
 
       <div className="flex flex-col gap-1">
         <h3 className="text-base font-semibold text-foreground">
