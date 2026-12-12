@@ -59,13 +59,15 @@ export default function JoinPanel({
   }, [officeSlug, router])
 
   useEffect(() => {
-    if (!isLoaded || ranRef.current) return
+    // A session first: the marker is only meaningful once Clerk has one, and
+    // consuming it signed out would burn it on a POST the API answers 401.
+    if (!isLoaded || !isSignedIn || ranRef.current) return
     // Back from Clerk's Google handshake in this tab, which is the only thing
     // that can have written this marker.
     if (!consumePendingJoin(officeSlug)) return
     ranRef.current = true
     void join()
-  }, [isLoaded, officeSlug, join])
+  }, [isLoaded, isSignedIn, officeSlug, join])
 
   if (error) {
     return (

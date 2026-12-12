@@ -122,6 +122,17 @@ describe('JoinPanel', () => {
     expect(consumePendingJoin).toHaveBeenCalledWith(OFFICE)
   })
 
+  // The marker must survive until Clerk reports a session. Consuming it while
+  // signed out would burn it on a POST the API answers 401, and the Google
+  // return that wrote it would land on an idle page.
+  it('leaves the marker alone until there is a session', async () => {
+    consumePendingJoin.mockReturnValue(true)
+    render(<JoinPanel officeSlug={OFFICE} officeName="City Council" />)
+
+    expect(consumePendingJoin).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['owner', '/dashboard'],
     ['campaignAdmin', '/dashboard'],
