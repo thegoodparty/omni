@@ -152,6 +152,11 @@ const describeError = (err: unknown): string => {
  * Other 4xx answers stay retryable on purpose. A 401 or 403 is this service's
  * credential, not the row, and swallowing one as unmintable would hide a broken
  * deploy instead of paging someone.
+ *
+ * Only an error raised by the minting call is a refusal. The status alone does
+ * not identify the caller: the same 422 from a lock or a bind that runs after
+ * the identity was created belongs to a row that still has an identity to use,
+ * and calling it final would leave that identity unbound for good.
  */
 const isUnmintableRefusal = (err: unknown): boolean =>
   isClerkErrorShape(err) && err.status === 422 && !isIdentifierExists(err)
@@ -439,6 +444,11 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
   ): Promise<BackfillOutcome> {
     const email = candidate.email.trim().toLowerCase()
 
+    // Whether the call in flight is the one that mints an identity. A refusal
+    // is only final for the row when nothing was minted yet; see
+    // `isUnmintableRefusal`.
+    let minting = false
+
     try {
       const found = await this.findVerifiedIdentity(email)
 
@@ -474,6 +484,7 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       // Re-minting cannot succeed, so resolve the identity that exists and
       // carry on with it: that is what makes a retry idempotent rather than
       // an unbounded source of credentials.
+      minting = true
       const created = await clerkThrottle(() =>
         this.clerkClient.users
           .createUser({
@@ -489,6 +500,7 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
             return raced
           }),
       )
+      minting = false
 
       if (lock) await this.lockIfNeeded(created.id)
 
@@ -518,7 +530,7 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       return {
         userId: candidate.id,
         email,
-        result: isUnmintableRefusal(err) ? 'unmintable' : 'failed',
+        result: minting && isUnmintableRefusal(err) ? 'unmintable' : 'failed',
         ...(isClerkErrorShape(err) && err.status !== undefined
           ? { clerkStatus: err.status }
           : {}),

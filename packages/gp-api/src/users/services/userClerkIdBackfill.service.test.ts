@@ -490,6 +490,35 @@ describe('the userClerkIdBackfill job', () => {
     expect(await clerkIdOf('lockfails@gmail.con')).toBe('user_first')
   })
 
+  // A 422 is final for the row only when the mint call itself raised it. Once
+  // an identity exists, the same status from the lock call has to stay a
+  // retryable failure: the row is still in scope, and calling it unmintable
+  // would leave a redeemable identity unbound for good.
+  it('keeps a 422 from the lock call retryable, not unmintable', async () => {
+    await makeUser('lockrefused@gmail.con')
+
+    vi.spyOn(clerkClient.users, 'lockUser').mockRejectedValue(
+      Object.assign(new Error('Unprocessable Entity'), {
+        status: 422,
+        errors: [{ code: 'form_parameter_invalid' }],
+      }),
+    )
+
+    await dispatch({
+      mode: 'mint',
+      cohort: 'all',
+      limit: 10,
+      lock: true,
+      maxUserId: 1_000_000,
+      allowUnlockedUserIds: await ackAll(),
+    })
+
+    // A dead letter is the point: pg-boss retries it, and the row is still
+    // there to be bound when the lock call answers.
+    await expectRefusal(/1 user\(s\) failed/)
+    expect(await clerkIdOf('lockrefused@gmail.con')).toBeNull()
+  })
+
   it('reuses an identity when create answers form_identifier_exists', async () => {
     await makeUser('raced.create@gmail.con')
     vi.mocked(clerkClient.users.createUser).mockRejectedValueOnce(
@@ -556,7 +585,7 @@ describe('the userClerkIdBackfill job', () => {
     expect(await service.jobs.settle()).toEqual({ deadLetters: [] })
 
     expect(await clerkIdOf('reachable.mint@gmail.com')).not.toBeNull()
-    expect(await clerkIdOf('refused.mint@gmail.com')).toBeNull()
+    expect(await clerkIdOf('refused.mint@gmail.con')).toBeNull()
 
     const summary = info.mock.calls
       .map((call) =>
