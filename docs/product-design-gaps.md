@@ -3258,7 +3258,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** `outreach/v2/channelMeta` `ChannelBadge` (all outreach
   channel tags, Win and Serve) and
   `profile/texting-compliance/verification-submitted` Verification tag.
-- **Exists in DS?** Added with the tags refactor (Q7).
+- **Exists in DS?** Added when the hand-painted tags moved onto Badge.
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-11 · ClickUp: —
 - **Owner:** design
 
