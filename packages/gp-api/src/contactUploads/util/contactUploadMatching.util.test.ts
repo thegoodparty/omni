@@ -138,6 +138,32 @@ describe('addressParts', () => {
       addressParts('123 Oak St').streetNameKey,
     )
   })
+
+  // The import path's `house` is the leading digit run, which is what it has
+  // always compared. Joining a hyphenated range would change an existing
+  // import's address agreement, and this PR promises imports are untouched.
+  it.each([
+    ['123-125 Main', '123'],
+    ['12-34 Oak', '12'],
+    ['123.5 Oak', '123'],
+    ['12B3 Oak', '12'],
+  ])('keeps the import house key for %s as %s', (line, expected) => {
+    expect(addressParts(line).house).toBe(expected)
+  })
+
+  // A street actually named Court, Way or Place is a real street. Stripping
+  // its only token to nothing would key it as null and silently never agree
+  // with the same street in the voter file.
+  it.each(['123 Court St', '123 Court Street', '99 Court'])(
+    'keeps the name of a street called %s',
+    (line) => {
+      expect(addressParts(line).streetNameKey).toBe('court')
+    },
+  )
+
+  it('still drops a trailing designator when a name precedes it', () => {
+    expect(addressParts('123 Washington Ave').streetNameKey).toBe('washington')
+  })
 })
 
 describe('decideFromCandidates', () => {

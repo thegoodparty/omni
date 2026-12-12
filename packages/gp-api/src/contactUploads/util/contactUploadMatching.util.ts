@@ -142,9 +142,11 @@ const streetTokens = (line: string): string[] =>
 //   compares by prefix: "Oak St" and "Oak Street" agree, and a leading
 //   direction is skipped because L2 keeps it out of
 //   `Residence_Addresses_StreetName`.
-// - `streetNameKey` is the whole name with directions, designator and unit
-//   dropped, for an exact comparison. A first token alone cannot tell "Oak
-//   St" from "Oakwood Ave".
+// - `streetNameKey` is the whole name with a trailing direction or designator
+//   dropped, for an exact comparison: a first token alone cannot tell "Oak St"
+//   from "Oakwood Ave". It keeps the last token when that is all there is, so a
+//   street actually named `Court` or `Way` keeps its name instead of keying as
+//   empty and silently never agreeing.
 export const addressParts = (
   addressLine: string | null,
 ): {
@@ -158,7 +160,11 @@ export const addressParts = (
     return { house: null, houseKey: null, streetKey: null, streetNameKey: null }
   }
   const houseKey = match[1].toLowerCase().replace(/[^a-z0-9]/g, '') || null
-  const house = houseKey?.replace(/[^0-9]/g, '') || null
+  // The import path's own key: the leading run of digits of the token as it
+  // arrives, which is what it has always compared. `123-125 Main` is `123`
+  // here and `123125` in houseKey, and `123.5 Oak` is `123` here, so reading
+  // this off houseKey would change an existing import's address agreement.
+  const house = /^\d+/.exec(match[1])?.[0] ?? null
   const tokens = streetTokens(match[2])
   const [first, second] = tokens
   const streetKey =
@@ -172,7 +178,7 @@ export const addressParts = (
     street.shift()
   }
   while (
-    street.length > 0 &&
+    street.length > 1 &&
     (STREET_DESIGNATORS.has(street.at(-1) ?? '') ||
       STREET_DIRECTIONS.has(street.at(-1) ?? ''))
   ) {
