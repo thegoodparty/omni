@@ -18,7 +18,10 @@ import { clientRequest } from 'gpApi/typed-request'
 import { flatStates, isStateAbbreviation } from 'helpers/statesHelper'
 import AddressAutocomplete from '@shared/AddressAutocomplete'
 import { extractPostalAddress } from 'app/dashboard/profile/texting-compliance/util/mapFormData.util'
-import { RESIDENT_CONSENT_LABEL, RESIDENT_CONSENT_VERSION } from '../../consentCopy'
+import {
+  RESIDENT_CONSENT_LABEL,
+  RESIDENT_CONSENT_VERSION,
+} from '../../consentCopy'
 import { residentPath } from '../../paths'
 
 type AddressFields = {
@@ -38,14 +41,16 @@ const EMPTY_ADDRESS: AddressFields = {
 }
 
 const Field = ({
+  id,
   label,
   children,
 }: {
+  id: string
   label: string
   children: React.ReactNode
 }) => (
   <div className="flex w-full flex-col gap-1.5">
-    <Label>{label}</Label>
+    <Label htmlFor={id}>{label}</Label>
     {children}
   </div>
 )
@@ -122,7 +127,7 @@ export default function ResidentAddressForm({
             Where do you live?
           </h1>
           <p className="text-sm leading-5 text-muted-foreground">
-            This tells {officeName} which part of the district you&rsquo;re in.
+            {`This tells ${officeName} which part of the district you're in.`}
           </p>
         </div>
 
@@ -131,8 +136,9 @@ export default function ResidentAddressForm({
           className="flex flex-col gap-4"
           data-testid="resident-address-form"
         >
-          <Field label="Street address">
+          <Field id="resident-address-line1" label="Street address">
             <AddressAutocomplete
+              id="resident-address-line1"
               value={address.addressLine1}
               onChange={(value) => edit({ addressLine1: value })}
               onSelect={(place) => {
@@ -153,8 +159,12 @@ export default function ResidentAddressForm({
             />
           </Field>
 
-          <Field label="Apt, suite, unit (optional)">
+          <Field
+            id="resident-address-line2"
+            label="Apt, suite, unit (optional)"
+          >
             <Input
+              id="resident-address-line2"
               name="addressLine2"
               autoComplete="address-line2"
               placeholder="Apt 3"
@@ -164,8 +174,9 @@ export default function ResidentAddressForm({
           </Field>
 
           <div className="flex flex-col gap-4 sm:flex-row">
-            <Field label="City">
+            <Field id="resident-city" label="City">
               <Input
+                id="resident-city"
                 name="city"
                 autoComplete="address-level2"
                 placeholder="Asheville"
@@ -174,12 +185,12 @@ export default function ResidentAddressForm({
               />
             </Field>
             <div className="flex w-full flex-col gap-1.5 sm:max-w-28">
-              <Label>State</Label>
+              <Label htmlFor="resident-state">State</Label>
               <Select
                 value={address.state}
                 onValueChange={(state) => edit({ state })}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="resident-state" className="w-full">
                   <SelectValue placeholder="State" />
                 </SelectTrigger>
                 <SelectContent>
@@ -191,8 +202,9 @@ export default function ResidentAddressForm({
                 </SelectContent>
               </Select>
             </div>
-            <Field label="ZIP">
+            <Field id="resident-zip" label="ZIP">
               <Input
+                id="resident-zip"
                 name="zip"
                 autoComplete="postal-code"
                 placeholder="28801"

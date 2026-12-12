@@ -43,6 +43,7 @@ export default async function JoinStartPage({
 
   const officeLabel = office.officeName ?? 'your elected official'
   const officialLabel = office.officialName ?? 'your elected official'
+  const caption = `It takes a minute. You'll hear from ${officeLabel} when there's something to share.`
 
   return (
     <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
@@ -54,8 +55,7 @@ export default async function JoinStartPage({
               Sign up to hear from {officialLabel}
             </h1>
             <p className="text-center text-sm leading-5 text-muted-foreground">
-              It takes a minute. You&rsquo;ll hear from {officeLabel} when
-              there&rsquo;s something to share.
+              {caption}
             </p>
           </div>
         </div>

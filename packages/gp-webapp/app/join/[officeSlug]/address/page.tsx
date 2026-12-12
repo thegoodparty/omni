@@ -13,7 +13,8 @@ import ResidentAddressForm from './ResidentAddressForm'
 
 const meta = pageMetaData({
   title: 'Where do you live? | GoodParty.org',
-  description: 'Tell your elected official which part of the district you live in.',
+  description:
+    'Tell your elected official which part of the district you live in.',
   slug: '/join',
 })
 

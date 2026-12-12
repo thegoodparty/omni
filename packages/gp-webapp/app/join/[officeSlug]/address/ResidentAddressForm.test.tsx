@@ -55,7 +55,7 @@ beforeEach(() => {
         zip: '28801',
         googlePlaceId: null,
         consentVersion: RESIDENT_CONSENT_VERSION,
-        consentAcceptedAt: new Date().toISOString(),
+        consentAcceptedAt: new Date(),
       },
     },
   })
@@ -63,7 +63,10 @@ beforeEach(() => {
 
 const renderForm = () =>
   render(
-    <ResidentAddressForm officeSlug="eo-city-council" officeName="City Council" />,
+    <ResidentAddressForm
+      officeSlug="eo-city-council"
+      officeName="City Council"
+    />,
   )
 
 describe('ResidentAddressForm', () => {

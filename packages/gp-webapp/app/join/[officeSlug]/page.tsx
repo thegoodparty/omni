@@ -52,6 +52,7 @@ export default async function JoinLandingPage({
 
   const officeLabel = office.officeName ?? 'your elected official'
   const officialLabel = office.officialName ?? 'Your elected official'
+  const description = `${officialLabel} represents ${officeLabel} and wants to hear from the whole district, not just the loudest voices. Join and they'll be in touch about once a month.`
 
   return (
     <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
@@ -63,9 +64,7 @@ export default async function JoinLandingPage({
               Share what matters to you
             </h1>
             <p className="text-center text-sm leading-5 text-muted-foreground">
-              {officialLabel} represents {officeLabel} and wants to hear from
-              the whole district, not just the loudest voices. Join and
-              they&rsquo;ll be in touch about once a month.
+              {description}
             </p>
           </div>
         </div>

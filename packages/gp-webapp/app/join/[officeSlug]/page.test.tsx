@@ -66,7 +66,9 @@ describe('JoinLandingPage', () => {
     expect(screen.getByRole('heading')).toHaveTextContent(
       'Share what matters to you',
     )
-    expect(screen.getByText(/Dana Okafor represents City Council/)).toBeVisible()
+    expect(
+      screen.getByText(/Dana Okafor represents City Council/),
+    ).toBeVisible()
     expect(screen.getByTestId('join-start')).toHaveAttribute(
       'href',
       '/join/eo-city-council/start',
@@ -120,7 +122,9 @@ describe('JoinLandingPage', () => {
     await renderPage()
 
     expect(
-      screen.getByText(/Your elected official represents your elected official/),
+      screen.getByText(
+        /Your elected official represents your elected official/,
+      ),
     ).toBeVisible()
   })
 
