@@ -136,6 +136,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -353,6 +354,9 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
   })
 
   it('replaying the superseding found:false run leaves the record unchanged', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-10T14:04:48.999Z'))
+
     const foundRun = await seedAgentRun({
       id: 'agent-run-replay-found',
       createdAt: new Date('2026-07-01T11:00:00Z'),
@@ -366,6 +370,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
     await write(regressRun, uncodifiedArtifact())
     const afterFirstReplay = await findRecord()
 
+    vi.setSystemTime(new Date('2026-12-10T14:04:49.014Z'))
     await write(regressRun, uncodifiedArtifact())
 
     expect(await findRecord()).toEqual(afterFirstReplay)
