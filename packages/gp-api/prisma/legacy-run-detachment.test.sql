@@ -11,7 +11,7 @@ DECLARE
     test_campaign_id INTEGER;
     conflict_detail TEXT;
 BEGIN
-    INSERT INTO "user" (email, updated_at) VALUES ('run-detachment@example.invalid', test_time)
+    INSERT INTO "user" (email, updated_at, clerk_id) VALUES ('run-detachment@example.invalid', test_time, 'user_run_detachment')
     RETURNING id INTO owner_id;
     INSERT INTO organization (slug, owner_id) VALUES (org, owner_id);
     INSERT INTO campaign (slug, organization_slug, user_id, is_pro, updated_at)

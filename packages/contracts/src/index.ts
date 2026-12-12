@@ -2258,3 +2258,12 @@ export {
   CaseScoutHandoffSchema,
   type CaseScoutHandoff,
 } from './caseScout/CaseScoutHandoff.schema'
+
+export {
+  ASSERTION_CASE_MAX_STATEMENTS,
+  ASSERTION_STATEMENT_MAX_CHARS,
+  AssertionCaseSchema,
+  type AssertionCase,
+  AssertionCaseListSchema,
+  type AssertionCaseList,
+} from './caseScout/AssertionCaseList.schema'

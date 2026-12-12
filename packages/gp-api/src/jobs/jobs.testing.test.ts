@@ -24,7 +24,10 @@ const windowStart = () => nextMondayUtcMidnight(new Date(), CENTRAL_TIMEZONE)
 const makeDigestCampaign = async () => {
   const unique = randomUUID()
   const user = await service.prisma.user.create({
-    data: { email: `jobs-${unique}@test.goodparty.org` },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email: `jobs-${unique}@test.goodparty.org`,
+    },
   })
   const org = await service.prisma.organization.create({
     data: { slug: `jobs-org-${unique}`, ownerId: user.id },

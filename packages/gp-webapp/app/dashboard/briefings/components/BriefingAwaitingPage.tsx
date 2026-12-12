@@ -1,5 +1,9 @@
 import Link from 'next/link'
-import { ArrowLeft, MapPin, Clock } from 'lucide-react'
+import {
+  ArrowLeftIcon,
+  ClockIcon,
+  MapPinIcon,
+} from '@styleguide/components/ui/icons'
 import { briefingsLandingHref } from '@shared/briefings/routes'
 import type { AwaitingBriefing } from '@shared/briefings/types'
 
@@ -18,7 +22,7 @@ export default function BriefingAwaitingPage({
             href={briefingsLandingHref()}
             className="inline-flex h-9 items-center gap-2 rounded-full pl-2 pr-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            <ArrowLeft className="size-4" aria-hidden />
+            <ArrowLeftIcon className="size-4" aria-hidden />
             Back to meetings
           </Link>
         </div>
@@ -30,13 +34,13 @@ export default function BriefingAwaitingPage({
 
           <div className="flex flex-col gap-1.5 text-sm text-muted-foreground">
             <p className="flex items-center gap-1.5">
-              <Clock className="size-3.5 shrink-0" aria-hidden />
+              <ClockIcon className="size-3.5 shrink-0" aria-hidden />
               {briefing.meetingDate}
               {briefing.meetingTime ? ` · ${briefing.meetingTime}` : ''}
             </p>
             {briefing.location ? (
               <p className="flex items-center gap-1.5">
-                <MapPin className="size-3.5 shrink-0" aria-hidden />
+                <MapPinIcon className="size-3.5 shrink-0" aria-hidden />
                 {briefing.location}
               </p>
             ) : null}

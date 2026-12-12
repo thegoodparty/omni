@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { IncomingRequest } from '@/authentication/authentication.types'
 import {
@@ -144,6 +145,7 @@ describe('ElectedOfficeController', () => {
     it('returns 404 when org belongs to another user', async () => {
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'other-eo@goodparty.org',
           firstName: 'Other',
           lastName: 'User',
@@ -201,6 +203,7 @@ describe('ElectedOfficeController', () => {
     it('returns 403 when user does not own the record', async () => {
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'other@goodparty.org',
           firstName: 'Other',
           lastName: 'User',
@@ -264,6 +267,7 @@ describe('ElectedOfficeController', () => {
 
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-mine-${Date.now()}@goodparty.org`,
           firstName: 'Other',
           lastName: 'User',
@@ -1007,6 +1011,7 @@ describe('ElectedOfficeController', () => {
     it('returns 403 when user does not own the record', async () => {
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'other@goodparty.org',
           firstName: 'Other',
           lastName: 'User',

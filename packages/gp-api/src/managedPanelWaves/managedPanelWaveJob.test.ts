@@ -167,7 +167,12 @@ beforeEach(() => {
 // The test user is GoodParty staff, whose orgs never take the api path.
 const outsideOwner = (email = `fake-${randomUUID()}@example.com`) =>
   service.prisma.user.create({
-    data: { email, firstName: 'Fake', lastName: 'Owner' },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email,
+      firstName: 'Fake',
+      lastName: 'Owner',
+    },
   })
 
 const enroll = async (

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 import {
   Button,
   Dialog,
@@ -9,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@styleguide'
-import { ImageIcon, X } from 'lucide-react'
+import { ImageIcon, XMarkIcon } from '@styleguide/components/ui/icons'
 import { apiRoutes } from 'gpApi/routes'
 import { clientFetch } from 'gpApi/clientFetch'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
@@ -48,9 +49,7 @@ export default function UploadAvatarDialog({
     }
   }, [open, currentImage])
 
-  const handleSelect = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    const f = e.target.files?.[0]
-    if (!f) return
+  const handleSelect = (f: File): void => {
     if (f.size > MAX_FILE_SIZE) {
       setError(`Max file size allowed: ${MAX_FILE_SIZE / 1000 / 1000}MB`)
       return
@@ -114,7 +113,7 @@ export default function UploadAvatarDialog({
                 aria-label="Remove image"
                 className="absolute right-2 top-2 z-10 flex size-9 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
               >
-                <X className="size-5" />
+                <XMarkIcon className="size-5" />
               </button>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -139,11 +138,9 @@ export default function UploadAvatarDialog({
               </p>
             </button>
           )}
-          <input
+          <HiddenFileUploadInput
             ref={fileRef}
-            type="file"
             accept="image/*"
-            className="hidden"
             onChange={handleSelect}
           />
         </div>

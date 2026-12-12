@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
 import type { TenDlcStatusSnapshot } from '@goodparty_org/contracts'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
@@ -81,6 +82,7 @@ const seedCampaign = async (
     (
       await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `candidate-${unique}@example.com`,
           firstName: 'Jane',
           lastName: 'Doe',

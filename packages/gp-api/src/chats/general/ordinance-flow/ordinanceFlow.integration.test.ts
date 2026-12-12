@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -147,7 +148,10 @@ describe('ordinance_flow chat (integration)', () => {
 
   it('rejects creating a conversation for another user’s ordinance', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other-ordinance@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-ordinance@goodparty.org',
+      },
     })
     const other = await seed(otherUser.id)
 

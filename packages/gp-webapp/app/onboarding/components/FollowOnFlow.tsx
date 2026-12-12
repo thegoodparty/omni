@@ -2,7 +2,7 @@
 
 import { Alert, AlertDescription, Button } from '@styleguide'
 import { SUPPORT_EMAIL } from '@shared/utils/supportContact'
-import { CircleAlert } from 'lucide-react'
+import { CircleAlertIcon } from '@styleguide/components/ui/icons'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -528,7 +528,7 @@ export default function FollowOnFlow({
           )}
 
           {errorMessage ? (
-            <Alert variant="destructive" icon={<CircleAlert />}>
+            <Alert variant="destructive" icon={<CircleAlertIcon />}>
               <AlertDescription>{errorMessage}</AlertDescription>
             </Alert>
           ) : null}
@@ -545,7 +545,7 @@ export default function FollowOnFlow({
           {activeStep.id === 'party-affiliation' && (
             <div className="space-y-4">
               {isMajorPartyAffiliation(answers.partyAffiliation) ? (
-                <Alert variant="destructive" icon={<CircleAlert />}>
+                <Alert variant="destructive" icon={<CircleAlertIcon />}>
                   <AlertDescription>
                     Sorry, GoodParty.org is only for non-partisan and
                     independent candidates.

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { isHighConfidence } from '@goodparty_org/contracts'
 import { addDays, subDays } from 'date-fns'
@@ -372,7 +373,10 @@ let otherUserCount = 0
 const otherUser = () => {
   otherUserCount += 1
   return service.prisma.user.create({
-    data: { email: `teammate-${otherUserCount}-${Date.now()}@example.com` },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email: `teammate-${otherUserCount}-${Date.now()}@example.com`,
+    },
   })
 }
 

@@ -3243,6 +3243,25 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
+### C-56 Badge color fills
+
+- **Solves:** every colored tag was painted from outside: `ChannelBadge` took
+  its fill from a `CHANNEL_META` className, the texting-compliance
+  Verification tag hand-painted a light blue, and a styleguide component had
+  no way to say lavender or green.
+- **Job:** `Badge` `variant` `lavender`, `blue`, `yellow`, `waxflower`,
+  `lightBlue` and `green`: a light fill, dark text, no border, for a
+  category tag such as an outreach channel. Named for the color, not the
+  channel, so any section can use them; `channelMeta.tsx` still decides which
+  channel gets which. The fills are the `tag-*` tokens (`--theme-tag-*`), with
+  their own dark values. A status is not a category: it stays StatusText.
+- **Replaces today:** `outreach/v2/channelMeta` `ChannelBadge` (all outreach
+  channel tags, Win and Serve) and
+  `profile/texting-compliance/verification-submitted` Verification tag.
+- **Exists in DS?** Added when the hand-painted tags moved onto Badge.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-11 · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

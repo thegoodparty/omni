@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { ClerkInvitationsService } from '@/vendors/clerk/services/clerkInvitations.service'
 import { describe, expect, it, vi } from 'vitest'
@@ -25,7 +26,10 @@ describe('UseOrganization guard (integration)', () => {
 
   it('returns 403 for a volunteer membership row (role guard denies, not the scoping guard)', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'org-owner-volunteer-test@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'org-owner-volunteer-test@goodparty.org',
+      },
     })
     const org = await service.prisma.organization.create({
       data: { slug: 'org-volunteer-test', ownerId: owner.id },
@@ -61,7 +65,10 @@ describe('UseOrganization guard (integration)', () => {
 
   it('returns 200 for a campaignAdmin member (control)', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: 'org-owner-admin-test@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'org-owner-admin-test@goodparty.org',
+      },
     })
     const org = await service.prisma.organization.create({
       data: { slug: 'org-admin-test', ownerId: owner.id },

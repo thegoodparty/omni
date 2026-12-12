@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { NotFoundException } from '@nestjs/common'
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { useTestService } from '@/test-service'
@@ -36,6 +37,7 @@ const promoteToAdmin = () => {
 const createUser = (personId: string | null = null) =>
   service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `link-${Date.now()}-${Math.random()}@test.goodparty.org`,
       personId,
     },

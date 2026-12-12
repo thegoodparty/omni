@@ -10,18 +10,6 @@ import {
   MdMessage,
   MdPeople,
 } from 'react-icons/md'
-import {
-  Circle,
-  CircleUserRound,
-  ClipboardList,
-  ExternalLink,
-  LogOut,
-  Settings,
-  Sparkles,
-  UserRound,
-  UsersRound,
-  type LucideIcon,
-} from 'lucide-react'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useMemo } from 'react'
 import Image from 'next/image'
@@ -53,10 +41,20 @@ import {
   useSidebar,
 } from '@styleguide'
 import {
+  CircleIcon,
+  CircleUserRoundIcon,
+  ClipboardListIcon,
+  ExternalLinkIcon,
   FlagIcon,
   LifeBuoyIcon,
+  LogOutIcon,
   MegaphoneIcon,
   ScrollTextIcon,
+  SettingsIcon,
+  SparklesIcon,
+  UserRoundIcon,
+  UsersRoundIcon,
+  type LucideIcon,
 } from '@styleguide/components/ui/icons'
 import {
   OrganizationPicker,
@@ -96,7 +94,7 @@ interface DashboardMenuProps {
 const VOTER_DATA_UPGRADE_ITEM: MenuItem = {
   label: 'Voter Data',
   icon: <MdFolderShared />,
-  v2Icon: UsersRound,
+  v2Icon: UsersRoundIcon,
   v2Category: 'campaign',
   link: '/dashboard/pro-upgrade',
   id: 'upgrade-pro-dashboard',
@@ -125,7 +123,7 @@ const DEFAULT_MENU_ITEMS: MenuItem[] = [
   {
     label: 'My Profile',
     icon: <MdAccountCircle />,
-    v2Icon: Circle,
+    v2Icon: CircleIcon,
     v2Category: null,
     link: '/dashboard/profile',
     id: 'campaign-details-dashboard',
@@ -142,7 +140,7 @@ const DEFAULT_MENU_ITEMS: MenuItem[] = [
         className="opacity-70 hover:opacity-100 transition-opacity"
       />
     ),
-    v2Icon: Circle,
+    v2Icon: CircleIcon,
     v2Category: null,
     link: CIRCLE_COMMUNITY_BASE,
     target: '_blank',
@@ -156,7 +154,7 @@ const CONTACTS_MENU_ITEM: MenuItem = {
   v2Name: CONTACTS_DATA_TITLE.serve,
   link: '/dashboard/contacts',
   icon: <MdPeople />,
-  v2Icon: UsersRound,
+  v2Icon: UsersRoundIcon,
   v2Category: 'elected-office',
   onClick: () => trackEvent(EVENTS.Navigation.Dashboard.ClickContacts),
 }
@@ -171,7 +169,7 @@ const WIN_CONTACTS_MENU_ITEM: MenuItem = {
   v2Name: CONTACTS_DATA_TITLE.win,
   link: '/dashboard/contacts',
   icon: <MdPeople />,
-  v2Icon: UsersRound,
+  v2Icon: UsersRoundIcon,
   v2Category: 'campaign',
   onClick: () => trackEvent(EVENTS.Navigation.Dashboard.ClickContacts),
 }
@@ -192,7 +190,7 @@ const BRIEFINGS_MENU_ITEM: MenuItem = {
   label: 'Briefing Assistant',
   link: '/dashboard/briefings',
   icon: <MdFactCheck />,
-  v2Icon: ClipboardList,
+  v2Icon: ClipboardListIcon,
   v2Category: 'elected-office',
   onClick: () => trackEvent(EVENTS.Navigation.Dashboard.ClickBriefings),
 }
@@ -212,7 +210,7 @@ const CHIEF_OF_STAFF_MENU_ITEM: MenuItem = {
   label: 'Chief of Staff',
   link: '/dashboard/chief-of-staff',
   icon: <MdAutoAwesome />,
-  v2Icon: Sparkles,
+  v2Icon: SparklesIcon,
   v2Category: 'elected-office',
 }
 
@@ -509,14 +507,14 @@ const NewNavMenu = ({
   const accountManagementMenuItems = {
     profile: {
       label: 'Profile',
-      icon: CircleUserRound,
+      icon: CircleUserRoundIcon,
       id: 'nav-dash-profile',
       href: '/dashboard/profile',
       onClick: () => trackEvent(EVENTS.Navigation.Dashboard.ClickMyProfile),
     },
     account: {
       label: 'Account Settings',
-      icon: Settings,
+      icon: SettingsIcon,
       id: 'nav-dash-account',
       href: '/dashboard/account',
     },
@@ -525,21 +523,21 @@ const NewNavMenu = ({
     // elected-office org).
     team: {
       label: 'Team',
-      icon: UsersRound,
+      icon: UsersRoundIcon,
       id: 'nav-dash-team',
       href: '/dashboard/team',
       onClick: () => trackEvent(EVENTS.Navigation.Dashboard.ClickCampaignTeam),
     },
     community: {
       label: 'Community Forum',
-      icon: ExternalLink,
+      icon: ExternalLinkIcon,
       id: 'nav-dash-community',
       href: CIRCLE_COMMUNITY_BASE,
       _target: '_blank',
     },
     logout: {
       label: 'Logout',
-      icon: LogOut,
+      icon: LogOutIcon,
       id: 'nav-log-out',
       href: '/logout',
       _target: '_self',
@@ -683,7 +681,7 @@ const NewNavMenu = ({
                     <Avatar className="size-8 shrink-0 rounded-lg border border-border">
                       <Avatar.Image src={user?.avatar || undefined} />
                       <Avatar.Fallback className="rounded-lg bg-white">
-                        <UserRound className="size-5 text-muted-foreground" />
+                        <UserRoundIcon className="size-5 text-muted-foreground" />
                       </Avatar.Fallback>
                     </Avatar>
                     <div className="flex flex-1 flex-col gap-0.5 min-w-0 leading-none text-left">

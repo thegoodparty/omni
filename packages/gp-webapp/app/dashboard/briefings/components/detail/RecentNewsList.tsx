@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import type { RecentNewsEntry } from '@shared/briefings/types'
 
 type Props = {
@@ -27,7 +27,7 @@ export default function RecentNewsList({
             data-anchor-json-path={`${pathPrefix}/${i}/headline`}
           >
             <span>{n.headline}</span>
-            <ExternalLink aria-hidden className="mt-1 size-3 shrink-0" />
+            <ExternalLinkIcon aria-hidden className="mt-1 size-3 shrink-0" />
           </a>{' '}
           <span className="text-xs text-muted-foreground">
             — {n.publication}

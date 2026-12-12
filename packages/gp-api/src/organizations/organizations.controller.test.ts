@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { BadGatewayException, NotFoundException } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import { useTestService } from '@/test-service'
@@ -61,7 +62,10 @@ describe('GET /v1/organizations', () => {
       data: { slug: 'campaign-owned', ownerId: service.user.id },
     })
     const otherOwner = await service.prisma.user.create({
-      data: { email: 'other-org-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-org-owner@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: { slug: 'campaign-member-of', ownerId: otherOwner.id },
@@ -96,7 +100,10 @@ describe('GET /v1/organizations', () => {
   // stays the default.
   it('never puts a resident membership ahead of the viewer own campaign', async () => {
     const official = await service.prisma.user.create({
-      data: { email: 'panel-official@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'panel-official@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: {
@@ -154,7 +161,10 @@ describe('GET /v1/organizations', () => {
 
   it('nulls the owner display name when the owner has no name on file', async () => {
     const namelessOwner = await service.prisma.user.create({
-      data: { email: 'nameless-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'nameless-owner@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: { slug: 'campaign-nameless-owner', ownerId: namelessOwner.id },
@@ -677,7 +687,7 @@ describe('GET /v1/organizations', () => {
 
   it('only returns organizations owned by the authenticated user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'other@goodparty.org' },
     })
 
     await service.prisma.organization.create({
@@ -1045,7 +1055,7 @@ describe('GET /v1/organizations/:slug', () => {
 
   it('returns 404 for an organization owned by another user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other2@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'other2@goodparty.org' },
     })
 
     await service.prisma.organization.create({
@@ -1218,7 +1228,10 @@ describe('PATCH /v1/organizations/:slug', () => {
 
   it('returns 404 for an organization owned by another user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other-patch@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-patch@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1635,7 +1648,10 @@ describe('GET /v1/organizations/admin/:slug', () => {
 
   it('returns an organization owned by another user for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1680,7 +1696,10 @@ describe('GET /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-eo-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-eo-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1739,7 +1758,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
 
   it('updates an organization owned by another user for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-patch-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-patch-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1796,7 +1818,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-patch-position@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-patch-position@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1846,7 +1871,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-repick-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-repick-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1895,7 +1923,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-override-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-override-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1929,7 +1960,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
 
   it('clears overrideDistrictId via null for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-clear-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-clear-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1986,6 +2020,7 @@ describe('GET /v1/organizations/admin/list', () => {
   it('returns organizations with extra owner and campaign fields', async () => {
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'org-owner@goodparty.org',
         firstName: 'Jane',
         lastName: 'Doe',
@@ -2037,7 +2072,10 @@ describe('GET /v1/organizations/admin/list', () => {
 
   it('returns null campaign in extra when org has no campaign', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'no-campaign-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'no-campaign-owner@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -2057,10 +2095,10 @@ describe('GET /v1/organizations/admin/list', () => {
 
   it('filters organizations by owner email', async () => {
     const user1 = await service.prisma.user.create({
-      data: { email: 'alice@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'alice@goodparty.org' },
     })
     const user2 = await service.prisma.user.create({
-      data: { email: 'bob@example.com' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'bob@example.com' },
     })
 
     await service.prisma.organization.create({
@@ -2222,7 +2260,10 @@ describe('GET /v1/organizations when an org references a deleted election-db row
       new NotFoundException('District not found'),
     )
     const otherUser = await service.prisma.user.create({
-      data: { email: 'deleted-district-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'deleted-district-target@goodparty.org',
+      },
     })
     await service.prisma.organization.create({
       data: {

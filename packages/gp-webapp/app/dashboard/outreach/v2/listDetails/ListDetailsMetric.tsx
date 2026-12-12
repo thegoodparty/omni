@@ -107,11 +107,7 @@ export const FilterGroup = ({
         group. */}
     <div className="flex flex-wrap gap-2">
       {values.map((label, index) => (
-        <Badge
-          key={`${label}-${index}`}
-          shape="pill"
-          className="h-[34px] border-border bg-transparent px-3 text-sm font-medium text-foreground"
-        >
+        <Badge key={`${label}-${index}`} variant="outline">
           {label}
         </Badge>
       ))}

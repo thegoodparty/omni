@@ -63,13 +63,10 @@ const fetchAllClerkUserIds = async (): Promise<string[]> => {
 const fetchLocalClerkIds = async (): Promise<string[]> => {
   try {
     const localUsers = await prisma.user.findMany({
-      where: { clerkId: { not: null } },
       select: { clerkId: true, email: true },
     })
 
-    return localUsers
-      .filter((u) => !isPreserved(u.email))
-      .map((u) => u.clerkId!)
+    return localUsers.filter((u) => !isPreserved(u.email)).map((u) => u.clerkId)
   } catch (err) {
     // First-ever run against a freshly created Postgres database: no
     // migrations have been applied yet, so `user` doesn't exist. That

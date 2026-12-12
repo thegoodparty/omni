@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -41,6 +42,7 @@ const seedOffice = async (options: OfficeOptions = {}) => {
     (
       await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `${slug}@example.com`,
           firstName: 'Dana',
           lastName: 'Okafor',
@@ -397,7 +399,10 @@ describe('residents stay out of the team list', () => {
     pinFlag(true)
     const { slug } = await seedOffice({ ownerId: service.user.id })
     const resident = await service.prisma.user.create({
-      data: { email: `${slug}-resident@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `${slug}-resident@example.com`,
+      },
     })
     await service.prisma.organizationMembership.create({
       data: {

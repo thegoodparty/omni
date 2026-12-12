@@ -1,7 +1,7 @@
 import { Suspense } from 'react'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircleIcon } from '@styleguide/components/ui/icons'
 import { serverRequest } from 'gpApi/server-request'
 import type { ElectedOffice, MyElectedOffice } from 'gpApi/api-endpoints'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
@@ -116,7 +116,7 @@ export default async function ServeOnboardingPage(): Promise<React.JSX.Element> 
           <WelcomeWait />
         ) : (
           <div className="flex min-h-[60vh] items-center justify-center">
-            <LoaderCircle className="animate-spin" />
+            <LoaderCircleIcon className="animate-spin" />
           </div>
         )
       }

@@ -110,7 +110,7 @@ export class PublicCampaignsService extends createPrismaBase(MODELS.Campaign) {
   // photo fall back to the BallotReady image.
   private withCandidateAvatar<
     T extends {
-      user: { id: number; clerkId: string | null; avatar: string | null } | null
+      user: { id: number; clerkId: string; avatar: string | null } | null
     },
   >(campaign: T): Omit<T, 'user'> & { avatar: string | null } {
     const { user, ...rest } = campaign

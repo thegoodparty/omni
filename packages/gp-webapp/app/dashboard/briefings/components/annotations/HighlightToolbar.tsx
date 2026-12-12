@@ -1,6 +1,11 @@
 'use client'
 
-import { Sparkles, MessageSquare, Bug, X } from 'lucide-react'
+import {
+  BugIcon,
+  MessageSquareIcon,
+  SparklesIcon,
+  XMarkIcon,
+} from '@styleguide/components/ui/icons'
 import { Button, IconButton } from '@styleguide'
 import type { ResolvedAnchor } from '@shared/briefings/anchorResolver'
 
@@ -60,11 +65,11 @@ export default function HighlightToolbar({
       onMouseDown={(e) => e.preventDefault()}
     >
       <Button type="button" size="small" onClick={onAskAi}>
-        <Sparkles className="size-3.5" aria-hidden />
+        <SparklesIcon className="size-3.5" aria-hidden />
         Ask
       </Button>
       <Button type="button" size="small" variant="outline" onClick={onAddNote}>
-        <MessageSquare className="size-3.5" aria-hidden />
+        <MessageSquareIcon className="size-3.5" aria-hidden />
         Add Note
       </Button>
       <Button
@@ -73,7 +78,7 @@ export default function HighlightToolbar({
         variant="outline"
         onClick={onReportError}
       >
-        <Bug className="size-3.5" aria-hidden />
+        <BugIcon className="size-3.5" aria-hidden />
         Report
       </Button>
       <IconButton
@@ -83,7 +88,7 @@ export default function HighlightToolbar({
         aria-label="Dismiss"
         onClick={dismiss}
       >
-        <X className="size-4" aria-hidden />
+        <XMarkIcon className="size-4" aria-hidden />
       </IconButton>
     </div>
   )

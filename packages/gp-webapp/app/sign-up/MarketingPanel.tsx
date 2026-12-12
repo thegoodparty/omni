@@ -1,4 +1,8 @@
-import { type LucideIcon, ClipboardList, Megaphone } from 'lucide-react'
+import {
+  ClipboardListIcon,
+  MegaphoneIcon,
+  type LucideIcon,
+} from '@styleguide/components/ui/icons'
 import { cn } from '@styleguide'
 import StatCard from './StatCard'
 import VoterDemographicsCard from './VoterDemographicsCard'
@@ -45,7 +49,7 @@ export default function MarketingPanel({ className }: { className?: string }) {
           <div className="flex flex-col gap-4 lg:mt-[72px]">
             <StatCard />
             <FeatureBlock
-              icon={ClipboardList}
+              icon={ClipboardListIcon}
               title="Campaign Plan"
               description="Get a free, step-by-step plan to win your race"
             />
@@ -54,7 +58,7 @@ export default function MarketingPanel({ className }: { className?: string }) {
           <div className="flex flex-col gap-4">
             <VoterDemographicsCard />
             <FeatureBlock
-              icon={Megaphone}
+              icon={MegaphoneIcon}
               title="Data + Outreach"
               description="Reach your target voters with precision texting and door lists."
             />

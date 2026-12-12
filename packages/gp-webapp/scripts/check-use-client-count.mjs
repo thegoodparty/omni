@@ -566,7 +566,9 @@ import { dirname, join, relative } from 'node:path'
 // texts in UTC and hand the same string to the component twice.
 // Measured with this script at both trees, not derived from either side: main
 // at 2c71c634 prints 606, so its BASELINE of 607 carried one point of slack,
-// and this head prints 608 with the two directives above. 608 is exact.
+// and this head prints 608 with the two directives above. 608 is exact. Main
+// moved on to dbd171b9 without touching either file; re-measured there it
+// still prints 606, and the merged tree still prints 608.
 const BASELINE = 608
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

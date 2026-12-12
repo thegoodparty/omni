@@ -14,6 +14,7 @@ const service = useTestService()
 const createOtherUser = async () =>
   service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       id: 456,
       email: 'other@goodparty.org',
       firstName: 'Other',

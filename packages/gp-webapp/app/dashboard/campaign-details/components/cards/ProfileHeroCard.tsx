@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Card } from '@styleguide'
-import { Pencil, UserRound } from 'lucide-react'
+import { PencilIcon, UserRoundIcon } from '@styleguide/components/ui/icons'
 import { useUser } from '@shared/hooks/useUser'
 import { User } from 'helpers/types'
 import UploadAvatarDialog from './UploadAvatarDialog'
@@ -47,10 +47,10 @@ export default function ProfileHeroCard({
               className="size-full rounded-2xl object-cover"
             />
           ) : (
-            <UserRound className="size-12 text-muted-foreground" />
+            <UserRoundIcon className="size-12 text-muted-foreground" />
           )}
           <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
-            <Pencil className="size-6 text-white" />
+            <PencilIcon className="size-6 text-white" />
           </div>
         </button>
         <div>

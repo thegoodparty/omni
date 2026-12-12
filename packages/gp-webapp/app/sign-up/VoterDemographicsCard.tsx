@@ -1,4 +1,4 @@
-import { Check, LineChart } from 'lucide-react'
+import { ChartLineIcon, CheckIcon } from '@styleguide/components/ui/icons'
 
 const ROWS = [
   { label: 'Age', value: '18 - 40' },
@@ -9,7 +9,7 @@ const ROWS = [
 
 const CheckedBox = () => (
   <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-[#006bce]">
-    <Check className="size-3 text-white" strokeWidth={3} />
+    <CheckIcon className="size-3 text-white" strokeWidth={3} />
   </span>
 )
 
@@ -23,7 +23,7 @@ export default function VoterDemographicsCard() {
         <h3 className="font-outfit text-lg font-semibold text-[#0a0a0a]">
           Voter Demographics
         </h3>
-        <LineChart className="size-[18px] text-[#0a0a0a]" />
+        <ChartLineIcon className="size-[18px] text-[#0a0a0a]" />
       </div>
       <div className="mt-4 divide-y divide-neutral-200">
         {ROWS.map((row) => (

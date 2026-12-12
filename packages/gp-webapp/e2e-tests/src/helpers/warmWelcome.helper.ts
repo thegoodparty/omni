@@ -335,19 +335,24 @@ export const goBack = async (page: Page): Promise<void> => {
 }
 
 // Each forward move saves its step id behind the move. A test that is about
-// to leave waits for that save, or it would come back a screen early.
+// to leave waits for that save, or it would come back a screen early. Where
+// the move can land on either of two steps, `step` lists both.
 export const untilCheckpoint = async (
   page: Page,
-  step: string,
+  step: string | string[],
   move: () => Promise<void>,
 ): Promise<void> => {
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === 'PUT' &&
       /\/v1\/elected-office\/[^/]+$/.test(new URL(response.url()).pathname) &&
-      (response.request().postData() ?? '').includes(
-        `"onboardingStep":"${step}"`,
-      ) &&
+      [step]
+        .flat()
+        .some((id) =>
+          (response.request().postData() ?? '').includes(
+            `"onboardingStep":"${id}"`,
+          ),
+        ) &&
       response.ok(),
     { timeout: 30_000 },
   )

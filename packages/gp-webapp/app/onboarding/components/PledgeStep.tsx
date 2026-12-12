@@ -1,23 +1,27 @@
 'use client'
 
-import { Flag, User, UsersRound } from 'lucide-react'
+import {
+  FlagIcon,
+  UserIcon,
+  UsersRoundIcon,
+} from '@styleguide/components/ui/icons'
 import { Card, CardContent } from '@styleguide'
 import { getMarketingUrl } from 'helpers/linkhelper'
 
 const PLEDGE_ITEMS = [
   {
     title: 'Independent',
-    Icon: User,
+    Icon: UserIcon,
     body: 'I will run and serve as a non-partisan, independent or third party candidate, not as a Democrat or Republican. I will not accept endorsements from either the Republican or Democratic party.',
   },
   {
     title: 'People-powered',
-    Icon: UsersRound,
+    Icon: UsersRoundIcon,
     body: 'I get a majority of my funding from individuals, not from political action committees (PACs), lobbies, unions or corporations. I do not accept funding from either the Republican or Democratic party. Once elected, I will focus on solving the problems facing my constituents, not serving myself or special interests.',
   },
   {
     title: 'Anti-Corruption',
-    Icon: Flag,
+    Icon: FlagIcon,
     body: 'I will always uphold the highest level of integrity by being open, transparent and accountable about my donors, positions and progress. I only serve the people, so I will use the best tools and data available to stay connected and responsive to my constituents.',
   },
 ] as const

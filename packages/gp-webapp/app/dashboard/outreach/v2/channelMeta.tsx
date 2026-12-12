@@ -1,5 +1,4 @@
-import type { ReactNode } from 'react'
-import { MessageSquareOff } from 'lucide-react'
+import type { ComponentProps, ReactNode } from 'react'
 import {
   Badge,
   StatusText,
@@ -17,16 +16,17 @@ import {
   ClockIcon,
   DoorOpenIcon,
   HeadsetIcon,
-  LockIcon,
   Loader2Icon,
+  LockIcon,
   MailIcon,
   MessageSquareIcon,
+  MessageSquareOffIcon,
   PencilIcon,
   PhoneIcon,
   Share2Icon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
   XCircleIcon,
-  ShieldAlertIcon,
 } from '@styleguide/components/ui/icons'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificationCopy'
@@ -35,25 +35,26 @@ import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificatio
 // channel badge, and the details drawer so the channel reads identically
 // everywhere (prototype: serve-nav-kit outreach data.ts).
 //
-// `badgeTint` and `iconTint` both use BRAND-PALETTE tokens for the tinted
+// `badgeVariant` and `iconTint` both use BRAND-PALETTE colors for the tinted
 // bg rather than semantic role tokens (`destructive-light`, `info-light`,
 // …) so a retune of `destructive` for error surfaces does not silently
 // recolour phone banking. Bg is one-to-one with the tile's icon circle —
 // the row's badge must look like the same channel speaking, not a
-// different one — using `bg-brand-<palette>-200`, the prototype's
-// `CHANNEL_TINT` wash (its `-light` tokens are the 200 step). Text is
-// `text-foreground` on every badge, matching the ChannelCard icon glyph's
-// constant `text-foreground` (see `styleguide/components/ui/channel-card.tsx`)
-// so the label reads flat and neutral instead of tinted. Add a new
-// channel by picking an unused brand palette from `tailwind-theme.css`
-// for the bg pair.
+// different one. The Badge color variants are named for those palettes
+// (`waxflower` is `bg-brand-waxflower-200`, the prototype's `CHANNEL_TINT`
+// wash), with `text-foreground` on every one, matching the ChannelCard icon
+// glyph (see `styleguide/components/ui/channel-card.tsx`) so the label reads
+// flat and neutral instead of tinted. Add a new channel by picking an
+// unused brand palette: its icon tint here and its Badge color variant.
+type ChannelBadgeVariant = NonNullable<ComponentProps<typeof Badge>['variant']>
+
 interface ChannelMeta {
   label: string
   icon: ReactNode
   // Icon-circle background — same color family as the badge tint; the glyph
   // color is constant so every icon reads the same.
   iconTint: string
-  badgeTint: string
+  badgeVariant: ChannelBadgeVariant
 }
 
 // Email rows carry `outreachType: 'email'`, which the hand-rolled
@@ -63,55 +64,55 @@ export const CHANNEL_META: Record<OutreachType | 'email', ChannelMeta> = {
     label: 'Social media',
     icon: <Share2Icon />,
     iconTint: 'bg-brand-lavender-200',
-    badgeTint: 'bg-brand-lavender-200 text-foreground',
+    badgeVariant: 'lavender',
   },
   text: {
     label: 'SMS',
     icon: <MessageSquareIcon />,
     iconTint: 'bg-brand-blue-200',
-    badgeTint: 'bg-brand-blue-200 text-foreground',
+    badgeVariant: 'blue',
   },
   p2p: {
     label: 'SMS',
     icon: <MessageSquareIcon />,
     iconTint: 'bg-brand-blue-200',
-    badgeTint: 'bg-brand-blue-200 text-foreground',
+    badgeVariant: 'blue',
   },
   poll: {
     label: 'Poll / Survey',
     icon: <ClipboardListIcon />,
     iconTint: 'bg-brand-bright-yellow-200',
-    badgeTint: 'bg-brand-bright-yellow-200 text-foreground',
+    badgeVariant: 'yellow',
   },
   robocall: {
     label: 'Robocall',
     icon: <PhoneIcon />,
     iconTint: 'bg-brand-bright-yellow-200',
-    badgeTint: 'bg-brand-bright-yellow-200 text-foreground',
+    badgeVariant: 'yellow',
   },
   phoneBanking: {
     label: 'Phone banking',
     icon: <HeadsetIcon />,
     iconTint: 'bg-brand-waxflower-200',
-    badgeTint: 'bg-brand-waxflower-200 text-foreground',
+    badgeVariant: 'waxflower',
   },
   nativePhoneBanking: {
     label: 'Phone banking',
     icon: <HeadsetIcon />,
     iconTint: 'bg-brand-waxflower-200',
-    badgeTint: 'bg-brand-waxflower-200 text-foreground',
+    badgeVariant: 'waxflower',
   },
   email: {
     label: 'Email',
     icon: <MailIcon />,
     iconTint: 'bg-brand-midnight-100',
-    badgeTint: 'bg-brand-midnight-100 text-foreground',
+    badgeVariant: 'lightBlue',
   },
   doorKnocking: {
     label: 'Door knocking',
     icon: <DoorOpenIcon />,
     iconTint: 'bg-brand-halo-green-200',
-    badgeTint: 'bg-brand-halo-green-200 text-foreground',
+    badgeVariant: 'green',
   },
   // Same presentation as the legacy type: a channel that renders two ways
   // reads as two channels.
@@ -119,7 +120,7 @@ export const CHANNEL_META: Record<OutreachType | 'email', ChannelMeta> = {
     label: 'Door knocking',
     icon: <DoorOpenIcon />,
     iconTint: 'bg-brand-halo-green-200',
-    badgeTint: 'bg-brand-halo-green-200 text-foreground',
+    badgeVariant: 'green',
   },
 }
 
@@ -146,9 +147,8 @@ export const ChannelBadge = ({
   locked?: boolean
 }) => (
   <Badge
-    className={
-      CHANNEL_META[type as OutreachType | 'email']?.badgeTint ??
-      'bg-muted text-foreground'
+    variant={
+      CHANNEL_META[type as OutreachType | 'email']?.badgeVariant ?? 'soft'
     }
   >
     {getChannelLabel(type)}
@@ -202,7 +202,7 @@ const STATUS_DISPLAY: Record<
   'Verification in review': { icon: <Loader2Icon />, tone: 'primary' },
   'PIN needed': { icon: <ShieldCheckIcon />, tone: 'primary' },
   // The fifth has no next step: the texting window closed for this race.
-  'Texting closed': { icon: <MessageSquareOff />, tone: 'muted' },
+  'Texting closed': { icon: <MessageSquareOffIcon />, tone: 'muted' },
 }
 
 // `textingClosedReason` is the hover reason behind "Texting closed", the one

@@ -193,12 +193,7 @@ const IssueDetail = ({ issue, devPreview }: Props): React.JSX.Element => {
               </h2>
               <div className="flex shrink-0 items-center gap-2">
                 {issue.archived ? (
-                  <Badge
-                    variant="outline"
-                    className="text-xs text-muted-foreground"
-                  >
-                    Archived
-                  </Badge>
+                  <Badge variant="outline">Archived</Badge>
                 ) : issue.dismissed ? (
                   <Badge variant="outline">Dismissed</Badge>
                 ) : null}

@@ -2,7 +2,7 @@
 
 import { taskClosesItself } from './taskClosesItself'
 import { useRouter } from 'next/navigation'
-import { MessageSquareOff } from 'lucide-react'
+import { MessageSquareOffIcon } from '@styleguide/components/ui/icons'
 import { MoreMenu } from 'app/shared/utils/MoreMenu'
 import {
   TRACKER_TASK_SNOOZE_DAYS,
@@ -245,7 +245,7 @@ const CampaignStrategyTaskRow = ({
                 tabIndex={0}
                 className="text-muted-foreground flex w-fit cursor-default items-center gap-1.5 text-sm"
               >
-                <MessageSquareOff className="size-4 shrink-0" aria-hidden />
+                <MessageSquareOffIcon className="size-4 shrink-0" aria-hidden />
                 {SMS_CUTOFF_COPY.closedLabel}
               </span>
             </TooltipTrigger>

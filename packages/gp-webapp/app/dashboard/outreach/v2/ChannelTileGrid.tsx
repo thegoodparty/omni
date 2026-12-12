@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
-import { MessageSquareOff } from 'lucide-react'
+import { MessageSquareOffIcon } from '@styleguide/components/ui/icons'
 import {
   CalendarIcon,
   ChannelCard,
@@ -244,7 +244,7 @@ export const ChannelTileGrid = ({
     const card = (
       <ChannelCard
         key={type}
-        icon={textClosed ? <MessageSquareOff /> : meta.icon}
+        icon={textClosed ? <MessageSquareOffIcon /> : meta.icon}
         iconClassName={textClosed ? 'bg-grayscale-200' : meta.iconTint}
         label={meta.label}
         tag={tag}
