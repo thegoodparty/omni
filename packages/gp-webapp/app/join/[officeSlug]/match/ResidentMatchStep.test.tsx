@@ -132,9 +132,7 @@ describe('ResidentMatchStep', () => {
         data: {
           outcome,
           residentPersonId:
-            outcome === 'new'
-              ? '0c0c0c0c-0000-4000-8000-00000000000c'
-              : null,
+            outcome === 'new' ? '0c0c0c0c-0000-4000-8000-00000000000c' : null,
           candidate: null,
           match: null,
         },

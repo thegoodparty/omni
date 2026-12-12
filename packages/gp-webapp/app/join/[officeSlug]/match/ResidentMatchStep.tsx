@@ -68,7 +68,10 @@ export default function ResidentMatchStep({
         // no question left, and `unavailable` is retryable later. All three
         // send the resident on rather than showing a step with no answer in
         // it.
-        if (data.outcome !== 'verified' && data.outcome !== 'needs_confirmation') {
+        if (
+          data.outcome !== 'verified' &&
+          data.outcome !== 'needs_confirmation'
+        ) {
           router.replace(shell)
           return
         }
