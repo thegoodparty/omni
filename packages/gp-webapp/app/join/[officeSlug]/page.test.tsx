@@ -92,9 +92,10 @@ describe('JoinLandingPage', () => {
     expect(screen.getByTestId('join-start')).toBeVisible()
   })
 
-  // A resident goes to their onboarding, not straight to their shell: that page
-  // forwards anyone who already finished it, so this is also the way back for
-  // somebody who joined and never answered.
+  // A resident goes to their onboarding, not straight to their shell: the setup
+  // page is the one place that knows whether they still owe a step, and forwards
+  // anyone who already answered on to the shell. That is also the way back for
+  // somebody who joined and never finished.
   it('sends a resident who is already signed up to their onboarding', async () => {
     auth.mockResolvedValue({ userId: 'user_1' })
     getCurrentUserOrganizations.mockResolvedValue([

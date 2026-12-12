@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
+import { createRouteMatcher } from '@clerk/nextjs/server'
 import {
   PUBLIC_PATH_PREFIXES,
   isPublicPath,
   publicPathMatcher,
 } from '@shared/auth/publicPaths'
+
+// The matcher `middleware.ts` actually builds. A path it answers `false` for is
+// one a visitor with no session is redirected to /login from, so asserting on
+// the matcher itself is the auth boundary, not a restatement of the list.
+const isPublicRoute = createRouteMatcher([
+  '/',
+  ...PUBLIC_PATH_PREFIXES.map(publicPathMatcher),
+])
+const matchesPublicRoute = (pathname: string): boolean =>
+  isPublicRoute({ nextUrl: { pathname } } as never)
 
 // middleware.ts builds its Clerk matcher from this list and the 401 guard reads
 // the same one, so a page can't be public on one side and session-gated on the
@@ -39,6 +50,16 @@ describe('isPublicPath', () => {
 
   it('does not put /resident in the public list', () => {
     expect(PUBLIC_PATH_PREFIXES).not.toContain('/resident')
+  })
+
+  // The boundary itself, through the matcher the middleware hands Clerk: an
+  // anonymous visitor reaches the office's landing page and is bounced from
+  // every resident page.
+  it('bounces an anonymous visitor from every resident page and only from those', () => {
+    expect(matchesPublicRoute('/join/eo-city-council')).toBe(true)
+
+    expect(matchesPublicRoute('/resident/eo-city-council')).toBe(false)
+    expect(matchesPublicRoute('/resident/setup/eo-city-council')).toBe(false)
   })
 
   it('does not make a longer sibling public', () => {

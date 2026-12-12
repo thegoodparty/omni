@@ -5,7 +5,7 @@ import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { serverRequest } from 'gpApi/server-request'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { joinPath, residentPath } from 'app/join/paths'
+import { residentPath } from 'app/join/paths'
 import ResidentSetup from './ResidentSetup'
 
 const meta = pageMetaData({
@@ -23,13 +23,14 @@ export const dynamic = 'force-dynamic'
 // writes anything. It is authenticated by being under `/resident`, which is not
 // in `PUBLIC_PATH_PREFIXES` — the middleware bounces a visitor with no session
 // to sign in and back. The page then checks the two things the middleware
-// cannot: the office is still open, and this account actually holds a
-// `resident` row on it.
+// cannot: the office is still open to sign-up, and this account actually holds
+// a `resident` row on it. Either failure is a 404, because a page that would
+// refuse to save anything must not say whether the office exists.
 //
 // The steps live here rather than in the URL because they are one task with one
 // answer each, and the second (the voter-file match) is coming next: a resident
-// who has answered the address lands back on this page and is forwarded on,
-// which is what keeps the flow resumable without a step in the path.
+// who has answered the address is forwarded to their shell, which keeps the
+// flow resumable without a step in the path.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -58,7 +59,11 @@ export default async function ResidentSetupPage({
   const membership = (await getCurrentUserOrganizations()).find(
     (org) => org.slug === officeSlug,
   )
-  if (membership?.role !== 'resident') redirect(joinPath(officeSlug))
+  // Somebody who does not hold a `resident` row on this office has no
+  // onboarding to do here: a manager, a volunteer, the office's own owner and a
+  // stranger all get the same 404. There is nowhere useful to send them, and a
+  // 404 is what the profile route answers the same caller.
+  if (membership?.role !== 'resident') notFound()
 
   const existing = await serverRequest(
     'GET /v1/resident-join/profile',

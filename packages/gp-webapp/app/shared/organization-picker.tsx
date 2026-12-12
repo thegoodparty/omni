@@ -39,7 +39,7 @@ import { useIsMobile } from '@styleguide/hooks/use-mobile'
 import { usePathname, useRouter } from 'next/navigation'
 import { PlanBadge } from 'app/dashboard/shared/plan/PlanBadge'
 import { useBadgePlan } from 'app/dashboard/shared/plan/useBadgePlan'
-import { residentSetupPath } from 'app/join/paths'
+import { residentPath } from 'app/join/paths'
 
 const SHARED_PATHS = [
   '/dashboard/profile',
@@ -278,7 +278,7 @@ export const OrganizationProvider = ({
 // office opens on chief of staff; a resident membership is not a dashboard at
 // all, so it goes back to the office's own panel page.
 export const orgHomePath = (org: Organization | undefined): string => {
-  if (org?.role === 'resident') return residentSetupPath(org.slug)
+  if (org?.role === 'resident') return residentPath(org.slug)
   if (org?.role === 'volunteer') return '/volunteer'
   return org?.electedOfficeId ? '/dashboard/chief-of-staff' : '/dashboard'
 }

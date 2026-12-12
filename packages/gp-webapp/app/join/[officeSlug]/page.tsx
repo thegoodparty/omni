@@ -46,11 +46,11 @@ export default async function JoinLandingPage({
   const { userId } = await auth()
   // A viewer who already holds a seat with this office goes where their own
   // access lives rather than through a sign-up they do not need. A resident is
-  // sent one step further, to their onboarding, not straight to their shell:
-  // that page forwards anyone who already finished it, so this is also the way
-  // back for a resident who joined but never answered. A team member goes to
-  // their own dashboard — `/resident` is not theirs and would bounce them back
-  // here.
+  // sent to their onboarding, not straight to their shell: the setup page is
+  // the one place that asks whether they still owe a step, and forwards anyone
+  // who already answered on to the shell. That also makes this the way back for
+  // a resident who joined and never finished. A team member goes to the
+  // dashboard they already have, and a volunteer to their own home.
   if (userId) {
     const existing = (await getCurrentUserOrganizations()).find(
       (org) => org.slug === officeSlug,

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { residentPath, residentSetupPath } from 'app/join/paths'
 import ResidentSetupPage from './page'
 
 const {
@@ -90,6 +91,10 @@ beforeEach(() => {
 })
 
 describe('ResidentSetupPage', () => {
+  // This page is the ONE place that decides whether a resident still owes a
+  // step, which is why every join path can point at it unconditionally: the
+  // landing page, the panel's POST and a resident returning to their link all
+  // come here, and only somebody with no saved profile sees the form.
   it('renders the step for a resident who has not answered yet', async () => {
     await renderPage()
 
@@ -124,24 +129,38 @@ describe('ResidentSetupPage', () => {
   })
 
   it.each([['campaignAdmin'], ['volunteer'], ['owner']])(
-    'sends a %s member of the office to the landing page, never the resident step',
+    '404s a %s member of the office, who has no onboarding here',
     async (role) => {
       getCurrentUserOrganizations.mockResolvedValue([{ slug: SLUG, role }])
 
-      expect(await renderPage()).toBe('/join/eo-city-council')
+      expect(await renderPage()).toBe('not-found')
+      expect(serverRequest).not.toHaveBeenCalled()
     },
   )
 
-  it('sends a signed-in visitor with no membership at all to the landing page', async () => {
+  it('404s a signed-in visitor with no membership at all', async () => {
     getCurrentUserOrganizations.mockResolvedValue([])
 
-    expect(await renderPage()).toBe('/join/eo-city-council')
+    expect(await renderPage()).toBe('not-found')
+    expect(serverRequest).not.toHaveBeenCalled()
   })
 
   it('forwards a resident who already answered to their shell', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
     expect(await renderPage()).toBe('/resident/eo-city-council')
+  })
+
+  // The inverse of the org switcher's rule, from the same helper: onboarding is
+  // one page under the setup path and the shell is where an org lives. A
+  // resident who finished is sent to the shell, never back through the step.
+  it('never renders the step twice for the same resident', async () => {
+    serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
+
+    const destination = await renderPage()
+
+    expect(destination).toBe(residentPath(SLUG))
+    expect(destination).not.toBe(residentSetupPath(SLUG))
   })
 
   // The write is an upsert, so showing the empty form at somebody who already
