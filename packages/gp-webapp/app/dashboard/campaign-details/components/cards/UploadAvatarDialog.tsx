@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 import {
   Button,
   Dialog,
@@ -48,9 +49,7 @@ export default function UploadAvatarDialog({
     }
   }, [open, currentImage])
 
-  const handleSelect = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    const f = e.target.files?.[0]
-    if (!f) return
+  const handleSelect = (f: File): void => {
     if (f.size > MAX_FILE_SIZE) {
       setError(`Max file size allowed: ${MAX_FILE_SIZE / 1000 / 1000}MB`)
       return
@@ -139,11 +138,9 @@ export default function UploadAvatarDialog({
               </p>
             </button>
           )}
-          <input
+          <HiddenFileUploadInput
             ref={fileRef}
-            type="file"
             accept="image/*"
-            className="hidden"
             onChange={handleSelect}
           />
         </div>

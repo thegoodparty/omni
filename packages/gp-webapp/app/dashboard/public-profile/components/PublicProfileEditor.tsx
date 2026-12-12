@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useRef, useState, type JSX } from 'react'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 import Image from 'next/image'
 import { Button, Card, Input, Label, Switch, Textarea } from '@styleguide'
 import { UploadCloud } from 'lucide-react'
@@ -763,12 +764,10 @@ function ImageUploader({
           />
         )}
       </div>
-      <input
+      <HiddenFileUploadInput
         ref={inputRef}
-        type="file"
         accept="image/png,image/jpeg,image/gif"
-        className="hidden"
-        onChange={(e) => onFile(e.target.files?.[0])}
+        onChange={onFile}
       />
       <Button
         type="button"
