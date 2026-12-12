@@ -27,8 +27,8 @@ import { dirname, join, relative } from 'node:path'
 // dashboard or onboarding page; the two priority pages count because they
 // still fetch the priority itself to 404 on, while their read and results
 // load in the browser.
-// 2026-12-12: 18 -> 19 for the resident address step
-// (app/join/[officeSlug]/address). Its server render reads the resident's own
+// 2026-12-12: 18 -> 19 for the resident onboarding step
+// (app/resident/setup/[officeSlug]). Its server render reads the resident's own
 // profile for one reason only: to forward somebody who already answered on to
 // their shell instead of showing the step a second time. The data the step
 // shows is empty by construction, so there is nothing for the browser to load.

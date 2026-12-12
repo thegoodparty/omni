@@ -1,15 +1,18 @@
+/**
+ * The one public resident page: an office's landing page, keyed by the office's
+ * org slug. Everything a resident does past it lives under `/resident`, which
+ * is authenticated by its absence from `@shared/auth/publicPaths`.
+ */
+export const joinPath = (officeSlug: string): string =>
+  `/join/${encodeURIComponent(officeSlug)}`
+
 /** A resident's own shell for one office, keyed by the office's org slug. */
 export const residentPath = (officeSlug: string): string =>
   `/resident/${encodeURIComponent(officeSlug)}`
 
-/** Where both sign-up paths land once the membership is recorded. */
-export const joinDonePath = (officeSlug: string): string =>
-  `/join/${encodeURIComponent(officeSlug)}/done`
-
-/** The sign-up form itself, reached from the office's landing page. */
-export const joinStartPath = (officeSlug: string): string =>
-  `/join/${encodeURIComponent(officeSlug)}/start`
-
-/** The address and consent step a resident completes after joining. */
-export const joinAddressPath = (officeSlug: string): string =>
-  `/join/${encodeURIComponent(officeSlug)}/address`
+/**
+ * The resident's onboarding steps for one office. One page, one step at a
+ * time — the address and consent today, the voter-file match next.
+ */
+export const residentSetupPath = (officeSlug: string): string =>
+  `/resident/setup/${encodeURIComponent(officeSlug)}`

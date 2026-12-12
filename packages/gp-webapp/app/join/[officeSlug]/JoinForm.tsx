@@ -2,7 +2,6 @@
 
 import { type FormEvent, type ReactNode, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useSignUp } from '@clerk/nextjs/legacy'
 import {
   Button,
@@ -14,6 +13,8 @@ import {
   Label,
 } from '@styleguide'
 import { GoogleIcon } from 'app/sign-up/GoogleIcon'
+import { markPendingJoin } from '../pendingJoin'
+import { joinPath } from '../paths'
 
 // The classic Clerk hook throws a `ClerkAPIResponseError` whose `errors[]`
 // carry `longMessage`/`message`; surface the friendliest available text.
@@ -46,19 +47,26 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 )
 
-// A resident's sign-up for one office. The office slug arrives validated (the
-// page resolved the office before rendering this), and every way out of the
-// form — the email code, a Google sign-up, or the log-in link for an email
-// that already has an account — returns to that office's own path under this
-// same slug. Nothing here reads a redirect out of the URL.
+// A resident's sign-up for one office, rendered by that office's landing page
+// once the visitor presses Join. The office slug arrives validated (the page
+// resolved the office before rendering this), and every way out of the form —
+// the email code, a Google sign-up, or the log-in link for an email that
+// already has an account — comes back to this same page under this same slug.
+// Nothing here reads a redirect out of the URL.
+//
+// The form never navigates to a join URL of its own: an account that completes
+// reports `onSignedIn`, and the page that owns the join makes the one POST.
+// Google is the exception, because Clerk navigates away and returns; the page
+// marks the join pending before handing off and picks it up on the way back.
 export default function JoinForm({
   officeSlug,
   officeName,
+  onSignedIn,
 }: {
   officeSlug: string
   officeName: string
+  onSignedIn: () => void
 }): React.JSX.Element {
-  const router = useRouter()
   const clerk = useSignUp()
 
   const [firstName, setFirstName] = useState('')
@@ -74,8 +82,8 @@ export default function JoinForm({
   // where the fix is a link instead of a retry.
   const [needsLogin, setNeedsLogin] = useState(false)
 
-  const doneHref = `/join/${officeSlug}/done`
-  const loginHref = `/login?redirect_url=${encodeURIComponent(doneHref)}`
+  const backHref = joinPath(officeSlug)
+  const loginHref = `/login?redirect_url=${encodeURIComponent(backHref)}`
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -94,7 +102,7 @@ export default function JoinForm({
 
       if (attempt.status === 'complete') {
         await clerk.setActive({ session: attempt.createdSessionId })
-        router.push(doneHref)
+        onSignedIn()
         return
       }
 
@@ -121,7 +129,7 @@ export default function JoinForm({
       })
       if (attempt.status === 'complete') {
         await clerk.setActive({ session: attempt.createdSessionId })
-        router.push(doneHref)
+        onSignedIn()
         return
       }
       setError('We could not finish creating your account. Please try again.')
@@ -138,11 +146,13 @@ export default function JoinForm({
     try {
       // A Google account that already exists signs in rather than signing up,
       // and Clerk sends that case through the callback page, which forwards
-      // both outcomes to this office's own path.
+      // both outcomes back to this office's landing page. The marker is what
+      // tells that page its own Join button started this.
+      markPendingJoin(officeSlug)
       await clerk.signUp.authenticateWithRedirect({
         strategy: 'oauth_google',
         redirectUrl: `/join/${officeSlug}/sso-callback`,
-        redirectUrlComplete: doneHref,
+        redirectUrlComplete: backHref,
       })
     } catch (err) {
       setError(messageFrom(err))

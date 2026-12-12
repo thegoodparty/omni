@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import ResidentAddressPage from './page'
+import ResidentSetupPage from './page'
 
 const {
   auth,
@@ -36,13 +36,15 @@ vi.mock('next/navigation', () => ({
   },
 }))
 // AddressAutocomplete pulls the Google Places widget in; the page under test is
-// about its four exits, not that field.
+// about its gates and its exits, not that field.
 vi.mock('@shared/AddressAutocomplete', () => ({
   default: () => <input aria-label="Street address" />,
 }))
 
+const SLUG = 'eo-city-council'
+
 const office = {
-  officeSlug: 'eo-city-council',
+  officeSlug: SLUG,
   officeName: 'City Council',
   officialName: 'Dana Okafor',
 }
@@ -58,13 +60,13 @@ const ANSWERS = {
   consentAcceptedAt: new Date(),
 }
 
-// The page renders a form or it exits; either way the test sees one or the
+// The page renders a step or it exits; either way the test sees one or the
 // other, never both.
 const renderPage = async (): Promise<string | null> => {
   try {
     render(
-      await ResidentAddressPage({
-        params: Promise.resolve({ officeSlug: office.officeSlug }),
+      await ResidentSetupPage({
+        params: Promise.resolve({ officeSlug: SLUG }),
       } as never),
     )
     return null
@@ -82,12 +84,12 @@ beforeEach(() => {
   auth.mockResolvedValue({ userId: 'user_1' })
   unAuthFetch.mockResolvedValue({ office })
   getCurrentUserOrganizations.mockResolvedValue([
-    { slug: office.officeSlug, role: 'resident' },
+    { slug: SLUG, role: 'resident' },
   ])
   serverRequest.mockResolvedValue({ ok: true, data: { profile: null } })
 })
 
-describe('ResidentAddressPage', () => {
+describe('ResidentSetupPage', () => {
   it('renders the step for a resident who has not answered yet', async () => {
     await renderPage()
 
@@ -97,10 +99,16 @@ describe('ResidentAddressPage', () => {
     expect(screen.getByTestId('resident-address-form')).toBeVisible()
   })
 
-  it('sends a visitor with no session to the office sign-up', async () => {
+  // The page is under /resident, which the middleware authenticates. It still
+  // checks for itself, because a server component can be rendered by a path the
+  // matcher did not see and a redirect is cheaper than a failed write.
+  it('bounces a visitor with no session to sign in, and back here', async () => {
     auth.mockResolvedValue({ userId: null })
 
-    expect(await renderPage()).toBe('/join/eo-city-council/start')
+    expect(await renderPage()).toBe(
+      `/login?redirect_url=${encodeURIComponent('/resident/setup/eo-city-council')}`,
+    )
+    expect(serverRequest).not.toHaveBeenCalled()
   })
 
   it('404s an office that is not open to sign-up', async () => {
@@ -115,21 +123,19 @@ describe('ResidentAddressPage', () => {
     expect(await renderPage()).toBe('not-found')
   })
 
-  it.each([['campaignAdmin'], ['volunteer']])(
-    'sends a %s member of the office to the sign-up, never the resident step',
+  it.each([['campaignAdmin'], ['volunteer'], ['owner']])(
+    'sends a %s member of the office to the landing page, never the resident step',
     async (role) => {
-      getCurrentUserOrganizations.mockResolvedValue([
-        { slug: office.officeSlug, role },
-      ])
+      getCurrentUserOrganizations.mockResolvedValue([{ slug: SLUG, role }])
 
-      expect(await renderPage()).toBe('/join/eo-city-council/start')
+      expect(await renderPage()).toBe('/join/eo-city-council')
     },
   )
 
-  it('sends a signed-in visitor with no membership at all to the sign-up', async () => {
+  it('sends a signed-in visitor with no membership at all to the landing page', async () => {
     getCurrentUserOrganizations.mockResolvedValue([])
 
-    expect(await renderPage()).toBe('/join/eo-city-council/start')
+    expect(await renderPage()).toBe('/join/eo-city-council')
   })
 
   it('forwards a resident who already answered to their shell', async () => {

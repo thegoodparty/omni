@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import JoinLandingPage from './page'
 
-const { unAuthFetch, auth, getCurrentUserOrganizations, notFoundSignal } =
+const { unAuthFetch, auth, getCurrentUserOrganizations, ExitSignal } =
   vi.hoisted(() => {
-    class NotFoundSignal extends Error {}
+    class ExitSignal extends Error {}
     return {
       unAuthFetch: vi.fn(),
       auth: vi.fn(),
       getCurrentUserOrganizations: vi.fn(),
-      notFoundSignal: NotFoundSignal,
+      ExitSignal,
     }
   })
 
@@ -20,12 +20,18 @@ vi.mock('helpers/getCurrentUserOrganizations', () => ({
 }))
 // `notFound()` and `redirect()` both throw in real Next.js to halt rendering.
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
   notFound: () => {
-    throw new notFoundSignal('not-found')
+    throw new ExitSignal('not-found')
   },
   redirect: (url: string) => {
-    throw new notFoundSignal(url)
+    throw new ExitSignal(url)
   },
+}))
+// The panel's Clerk behaviour is covered by JoinPanel.test.tsx; here it only
+// has to render.
+vi.mock('@clerk/nextjs', () => ({
+  useUser: () => ({ isLoaded: false, isSignedIn: false }),
 }))
 
 const office = {
@@ -34,7 +40,7 @@ const office = {
   officialName: 'Dana Okafor',
 }
 
-const renderPage = async () => {
+const renderPage = async (): Promise<string | null> => {
   try {
     render(
       await JoinLandingPage({
@@ -43,7 +49,7 @@ const renderPage = async () => {
     )
     return null
   } catch (e) {
-    if (e instanceof notFoundSignal) return e.message
+    if (e instanceof ExitSignal) return e.message
     throw e
   }
 }
@@ -59,7 +65,7 @@ beforeEach(() => {
 
 describe('JoinLandingPage', () => {
   // The whole point of the landing page: a visitor who opens the link has not
-  // joined anything. Nothing on this page may write.
+  // joined anything. It is the one public resident route.
   it('describes the panel without posting anything', async () => {
     await renderPage()
 
@@ -69,10 +75,7 @@ describe('JoinLandingPage', () => {
     expect(
       screen.getByText(/Dana Okafor represents City Council/),
     ).toBeVisible()
-    expect(screen.getByTestId('join-start')).toHaveAttribute(
-      'href',
-      '/join/eo-city-council/start',
-    )
+    expect(screen.getByTestId('join-start')).toBeVisible()
     // The only network call is the public lookup that names the office.
     expect(unAuthFetch).toHaveBeenCalledWith(
       '/resident-join',
@@ -86,35 +89,35 @@ describe('JoinLandingPage', () => {
 
     await renderPage()
 
-    expect(screen.getByTestId('join-start')).toHaveAttribute(
-      'href',
-      '/join/eo-city-council/start',
-    )
+    expect(screen.getByTestId('join-start')).toBeVisible()
   })
 
-  // A resident goes to the address step, not straight to their shell: that
-  // page forwards anyone who already answered, so it is also the way back for
-  // somebody who joined and never finished the step.
-  it('sends a resident who is already signed up to the address step', async () => {
+  // A resident goes to their onboarding, not straight to their shell: that page
+  // forwards anyone who already finished it, so this is also the way back for
+  // somebody who joined and never answered.
+  it('sends a resident who is already signed up to their onboarding', async () => {
     auth.mockResolvedValue({ userId: 'user_1' })
     getCurrentUserOrganizations.mockResolvedValue([
       { slug: office.officeSlug, role: 'resident' },
     ])
 
-    expect(await renderPage()).toBe('/join/eo-city-council/address')
+    expect(await renderPage()).toBe('/resident/setup/eo-city-council')
   })
 
-  // A team member or the owner keeps their own home; the landing page does not
-  // tell them they are signed up when they are not.
-  it('leaves a team member on the landing page', async () => {
+  // A team member holds a seat on this office, which `/resident` is not: they
+  // go to the dashboard they already have instead of a resident page that would
+  // bounce them back here.
+  it.each([
+    ['campaignAdmin', '/dashboard'],
+    ['owner', '/dashboard'],
+    ['volunteer', '/volunteer'],
+  ])('sends a %s to %s', async (role, destination) => {
     auth.mockResolvedValue({ userId: 'user_1' })
     getCurrentUserOrganizations.mockResolvedValue([
-      { slug: office.officeSlug, role: 'campaignAdmin' },
+      { slug: office.officeSlug, role },
     ])
 
-    await renderPage()
-
-    expect(screen.getByTestId('join-start')).toBeVisible()
+    expect(await renderPage()).toBe(destination)
   })
 
   it('falls back to plain words when the office has no name on file', async () => {

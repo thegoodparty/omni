@@ -1,12 +1,12 @@
 import { notFound, redirect } from 'next/navigation'
 import { auth } from '@clerk/nextjs/server'
-import Link from 'next/link'
 import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
-import { Button, GoodPartyOrgLogo } from '@styleguide'
+import { GoodPartyOrgLogo } from '@styleguide'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { joinAddressPath, joinStartPath } from '../paths'
+import JoinPanel from './JoinPanel'
+import { residentSetupPath } from '../paths'
 
 const meta = pageMetaData({
   title: 'Sign up to hear from your elected official | GoodParty.org',
@@ -19,12 +19,17 @@ const meta = pageMetaData({
 export const metadata = { ...meta, robots: { index: false, follow: false } }
 export const dynamic = 'force-dynamic'
 
-// The landing page for one office. It describes the panel and does nothing
-// else: visiting this URL never joins anybody, signed in or not. Every office
-// that is not open to sign-up (unknown, not a Serve office, no approved panel,
-// panel stopped, or the rollout flag off for the office's owner) is a 404
-// before anything renders, which is what makes the slug a resident carries
-// forward trustworthy: it came from this page's own validated path.
+// The one public resident page, and the only path under `/join` that exists.
+// It describes the office and does nothing else: opening the link never joins
+// anybody, signed in or not, which is what makes the link safe to share. The
+// sign-up form is revealed here by pressing Join, and the POST that records
+// the membership runs from this page once Clerk has a session.
+//
+// Every office that is not open to sign-up (unknown, not a Serve office, no
+// approved panel, panel stopped, or the rollout flag off for the office's
+// owner) is a 404 before anything renders, which is what makes the slug a
+// resident carries forward trustworthy: it came from this page's own validated
+// path.
 export default async function JoinLandingPage({
   params,
 }: PageProps<'/join/[officeSlug]'>): Promise<React.JSX.Element> {
@@ -40,15 +45,19 @@ export default async function JoinLandingPage({
 
   const { userId } = await auth()
   // A viewer who already holds a seat with this office goes where their own
-  // access lives rather than through a sign-up they do not need. A RESIDENT is
-  // sent one step further, to the address step, not straight to their shell:
-  // that page forwards anyone who already answered, so this is also the path
-  // back for a resident who joined but never finished the step.
+  // access lives rather than through a sign-up they do not need. A resident is
+  // sent one step further, to their onboarding, not straight to their shell:
+  // that page forwards anyone who already finished it, so this is also the way
+  // back for a resident who joined but never answered. A team member goes to
+  // their own dashboard — `/resident` is not theirs and would bounce them back
+  // here.
   if (userId) {
     const existing = (await getCurrentUserOrganizations()).find(
       (org) => org.slug === officeSlug,
     )
-    if (existing?.role === 'resident') redirect(joinAddressPath(officeSlug))
+    if (existing?.role === 'resident') redirect(residentSetupPath(officeSlug))
+    if (existing?.role === 'volunteer') redirect('/volunteer')
+    if (existing) redirect('/dashboard')
   }
 
   const officeLabel = office.officeName ?? 'your elected official'
@@ -70,20 +79,7 @@ export default async function JoinLandingPage({
           </div>
         </div>
 
-        <div className="flex flex-col items-center gap-4">
-          <Button asChild className="w-full" data-testid="join-start">
-            <Link href={joinStartPath(officeSlug)}>Join</Link>
-          </Button>
-          <p className="text-center text-xs leading-4 text-muted-foreground">
-            Joining takes a minute, and you can leave at any time.
-          </p>
-        </div>
-
-        <p className="text-center text-sm text-muted-foreground">
-          <Link href="/" className="underline">
-            Learn about GoodParty.org
-          </Link>
-        </p>
+        <JoinPanel officeSlug={officeSlug} officeName={officeLabel} />
       </div>
     </div>
   )

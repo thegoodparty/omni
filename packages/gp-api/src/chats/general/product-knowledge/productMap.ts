@@ -594,7 +594,7 @@ const SERVE_AREAS: ProductArea[] = [
     inside: [
       'The page describes your panel and has one Join button. Opening the link joins nobody: the resident joins only by pressing Join and finishing the sign-up',
       'The resident makes an account, or continues with Google, and the page returns them to your office when it is done',
-      'After joining they answer one step, where they live and whether they agree to hear from you, then see one page: you, your office, and a sign-out. They have no dashboard and no outreach tools',
+      'After joining they answer one step at /resident/setup, where they live and whether they agree to hear from you, then see one page: you, your office, and a sign-out. They have no dashboard and no outreach tools',
       'Someone who already has an account signs in instead, and keeps whatever access they already had',
       'It only works for an office whose civic panel you approved and have not stopped. A paused civic panel still takes sign-ups, since pausing holds the invite texts',
     ],

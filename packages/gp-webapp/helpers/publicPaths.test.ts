@@ -25,6 +25,22 @@ describe('isPublicPath', () => {
     expect(isPublicPath('/dashboard/email')).toBe(false)
   })
 
+  // The rule the route restructure rests on: `/join` is the ONLY public resident
+  // path. Everything a resident does past the landing page lives under
+  // `/resident`, which is authenticated by its absence from the list — so a new
+  // resident page is private by default, not by anybody remembering to gate it.
+  it('makes the office landing page public and every other resident page private', () => {
+    expect(isPublicPath('/join/eo-city-council')).toBe(true)
+    expect(isPublicPath('/join/eo-city-council/sso-callback')).toBe(true)
+
+    expect(isPublicPath('/resident/eo-city-council')).toBe(false)
+    expect(isPublicPath('/resident/setup/eo-city-council')).toBe(false)
+  })
+
+  it('does not put /resident in the public list', () => {
+    expect(PUBLIC_PATH_PREFIXES).not.toContain('/resident')
+  })
+
   it('does not make a longer sibling public', () => {
     expect(isPublicPath('/developers')).toBe(false)
     expect(isPublicPath('/login-help')).toBe(false)

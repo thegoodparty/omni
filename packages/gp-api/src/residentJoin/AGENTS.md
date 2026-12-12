@@ -45,5 +45,6 @@ answers one onboarding step. Two resources, one module:
 - **Never copy a resident's address or consent into a fixture, a log or an
   error.** Tests (`tests/residentJoin.routes.test.ts`) seed their own rows.
 
-The page and its copy live in gp-webapp (`app/join/`, `app/resident/`); the
+The page and its copy live in gp-webapp (`app/join/` is the one public
+landing page; the setup step and the shell are under `app/resident/`); the
 product map entry is gp-api's `product-knowledge/productMap.ts`.

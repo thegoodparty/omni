@@ -4,7 +4,7 @@ import { screen } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import ResidentAddressForm from './ResidentAddressForm'
-import { RESIDENT_CONSENT_VERSION } from '../../consentCopy'
+import { RESIDENT_CONSENT_VERSION } from '../consentCopy'
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
 
