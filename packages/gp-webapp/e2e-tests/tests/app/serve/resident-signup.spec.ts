@@ -449,11 +449,26 @@ test('a resident signs up through the office’s link, and the office holds thei
  * What is missing is provenance in both forms: a warehouse read returning the
  * resident, and `sources` calling their address the sign-up's. Both flip on the
  * same switch, so this one test covers both.
+ *
+ * This body itself performs no read. It throws, so that removing `fixme` fails
+ * at once with the reason rather than passing on an empty function. Writing the
+ * real assertion means replacing the throw.
  */
 test.fixme('a warehouse read of the office’s people returns the resident with ContactSource residentSignup', async () => {
-  // Empty on purpose. Un-skipping this before the dbt column and the switch
-  // exist would make the people read fail at the warehouse, which is the
-  // whole reason the switch exists. When they land, this test repeats the
-  // flow above, then asserts the resident is in `GET /v1/contacts` for the
-  // office with `source: 'residentSignup'` and `isNewContact: false`.
+  // `fixme` means this body does not run today, so it is skipped and reported
+  // as "skipped (fixme)". The throw is for the day someone removes `fixme.`:
+  // without it this body is two comments, Playwright runs it, and it reports a
+  // PASS — which would be a lie, because nothing below asserts anything.
+  //
+  // So un-skipping this before the blocker clears fails immediately, with the
+  // reason and the way out, instead of quietly going green. Deleting the throw
+  // is the point at which somebody has written the real assertions.
+  throw new Error(
+    'Resident provenance is not assertable yet: PEOPLE_DBX_RESIDENT_LAYER is ' +
+      'false in every environment and gp_api_contact_overlay has no ' +
+      'contact_source column, so both a residentSignup people read and the ' +
+      'per-field resident_signup claim would fail at the warehouse. Replace ' +
+      'this body with the warehouse assertion when that column lands — see the ' +
+      'comment above for the exact dbt shape — rather than removing the throw.',
+  )
 })
