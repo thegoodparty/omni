@@ -79,7 +79,9 @@ const BASELINES = {
   // -2: the Archived tag matches its Dismissed sibling, and the ordinance
   // status tag drops a rounded-full Badge already has (Q7 of the design
   // refactor).
-  restyledComponents: 447,
+  // -1: the Applied filters values in the outreach and door-knocking details
+  // are plain outline Badges, not badges resized to look like filters.
+  restyledComponents: 446,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
