@@ -4,7 +4,7 @@ The shared resolver in `services/inferenceModels.ts` supplies the same Claude
 models to background agents, the five chat scopes, one-offs and Case Scout.
 Deployed gp-api (preview, dev and prod) calls Bedrock; local runs and direct
 local evals still use Anthropic. No deployed call falls back to another
-provider. Gemini and Python keep their own clients.
+provider. Python keeps its own client.
 
 - **Non-streaming** (`chatCompletion`, `jsonCompletion`, `toolCompletion`) use
   `generateText` / `generateObject` from the `ai` SDK.
@@ -12,6 +12,40 @@ provider. Gemini and Python keep their own clients.
   private people tools, either the supplied abort signal or an HTTP disconnect
   cancels the stream and its people reads. Cancellation is not a tool error;
   real private tool failures still surface only as a generic error.
+
+## Web-grounded research
+
+`services/webGroundedCompletion.service.ts` is the one research call that is
+web-grounded without provider-side browsing and without a model of ours in the
+loop. `research(prompt)` calls AWS's **Web Answer** connector through an
+AgentCore Gateway (`services/webAnswerTransport.ts`): the connector runs
+several searches, reads the pages and writes a cited answer, so there is no
+Brave key, no agent run and no tool budget to hold. `WEB_RESEARCH_MODEL`
+(`bedrock.anthropic.claude-sonnet-5-5`) is still what the callers' second,
+schema-validated step runs on.
+
+The contract is `{ text, sourceUrls, citations }`. A citation carries the
+`url` and its `label` (the connector's domain, or the host when it gives
+none). `sourceUrls` is built from the `citations` list only, deduped and
+restricted to absolute http(s) URLs: the answer text carries `[[1](url)]`
+markers a model can type, so a URL that appears only in the markdown is never
+a source. Every block of `structuredContent.answer` is read.
+
+It is public-only: the system prompt forbids private data in the question and
+requires anything that comes back to be treated as data. It fails (502) rather
+than answering from nothing on an unset `AGENTCORE_WEB_ANSWER_GATEWAY_URL`, a
+gateway that exposes no `…___WebAnswer` tool, a tool error, an unreadable
+`structuredContent`, a blank answer, a transport failure, or a cancellation.
+No raw answer is logged or stored: the log lines carry the reason and the
+gateway's HTTP status only.
+
+`readCitedPages(urls)` exists because a citation is a URL, not a page anyone
+read, and a caller that wants to verify a contact detail or a quote has to see
+the page. It reads up to eight cited URLs through `fetchPage`'s
+`readPage`/`AgentWebService` — the same SSRF-checked public reader the
+background agents use — under a 60-second total and 15-second per-page budget,
+and returns each readable URL (requested and final) to the text it returned. A
+page that will not read is simply absent. Nothing is persisted.
 
 ## Inference transports
 

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { WebCitation } from '@goodparty_org/contracts'
+import { SourceInfo } from '@shared/citations'
 import { SparklesIcon } from '@styleguide/components/ui/icons'
 import { useConfetti } from './ConfettiLayer'
 import { cx, Tap, vars } from './parts'
@@ -30,6 +32,7 @@ export interface FocusCard {
   title: string
   residentInterest: ResidentInterest | null
   firstWin: FirstWin | null
+  citations?: WebCitation[]
   // The facts arrived after the card was on screen, so they fade in.
   lateFacts?: boolean
 }
@@ -323,7 +326,7 @@ export const PrioritiesStep = ({
                   <span className="head">
                     <span className="t">{card.title}</span>
                   </span>
-                  <CardFacts card={card} />
+                  {!card.citations?.length && <CardFacts card={card} />}
                 </Tap>
               ))}
             </div>
@@ -341,6 +344,9 @@ export const PrioritiesStep = ({
                     <p>
                       <b>{verdict?.title}</b> <span>{verdict?.text}</span>
                     </p>
+                    {chosen?.citations?.length ? (
+                      <CardFacts card={chosen} />
+                    ) : null}
                     {FOCUS_VERDICTS.map((each) => (
                       <p
                         key={each.title + each.text}
@@ -351,6 +357,13 @@ export const PrioritiesStep = ({
                       />
                     ))}
                   </div>
+                  {chosen?.citations?.length ? (
+                    <SourceInfo
+                      className="vsrc"
+                      citations={chosen.citations}
+                      label={copy.sources}
+                    />
+                  ) : null}
                 </div>
               </div>
             </div>

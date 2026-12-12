@@ -383,9 +383,9 @@ export const JOBS = {
     concurrency: 2,
     maxConcurrent: 10,
   }),
-  // Serve onboarding's own start, off the request path: a Gemini search for
-  // starter issues plus both dispatches took 25 to 55 seconds, longer than a
-  // mobile browser holds a fetch open (ENG-11702).
+  // Serve onboarding's own start, off the request path: the original starter
+  // search plus both dispatches took 25 to 55 seconds, longer than a mobile
+  // browser held the fetch open (ENG-11702).
   communityIssueOnboarding: defineJob({
     schema: z.object({ organizationSlug: z.string().min(1) }),
     worker: (job, { get }) =>
@@ -397,10 +397,8 @@ export const JOBS = {
     // minute: it protects the officials behind it in a burst, while the one
     // already waiting is the reason it fires.
     alertAfterWaitingMinutes: 0.5,
-    // Each job holds its slot for a 25 to 55 second search, so the default
-    // one slot per task would queue a burst behind those searches. The
-    // org-slug key is what prevents a duplicate paid generation, so no cap on
-    // top of this.
+    // One slot per task would queue a burst behind the web research. The
+    // org-slug key prevents a duplicate paid generation in that burst.
     concurrency: 15,
   }),
   communityIssueWelcomeResearch: defineJob({

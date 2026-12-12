@@ -922,6 +922,11 @@ export const CampaignPlanPdfDocument = ({
   const numberedSections = getNumberedPlanSections(showStrategicLandscape)
   const numberFor = (key: PlanSectionKey): number =>
     numberedSections.find((s) => s.key === key)?.number ?? 0
+  const pressSources = new Map(
+    plan.pressOutlets.flatMap((outlet) =>
+      outlet.citations.map(({ url, label }) => [url, label] as const),
+    ),
+  )
   const tocSections: TocSection[] = numberedSections.map((s) => ({
     id: SECTION_ID[s.key],
     title: `${s.number}. ${s.title}`,
@@ -1221,6 +1226,18 @@ export const CampaignPlanPdfDocument = ({
             contact: o.contact,
           }))}
         />
+        {pressSources.size > 0 && (
+          <>
+            <Text style={styles.h3}>Sources</Text>
+            {[...pressSources].map(([url, label]) => (
+              <Text key={url} style={styles.para}>
+                <Link src={url} style={styles.linkInline}>
+                  {label}
+                </Link>
+              </Text>
+            ))}
+          </>
+        )}
       </SectionPage>
 
       <SectionPage

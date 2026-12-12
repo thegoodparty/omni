@@ -1,21 +1,22 @@
 model CommunityIssue {
-  id               String            @id @default(uuid(7))
-  organizationSlug String            @map("organization_slug")
-  organization     Organization      @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
+  id               String       @id @default(uuid(7))
+  organizationSlug String       @map("organization_slug")
+  organization     Organization @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
 
   list     CommunityIssueList
   category CommunityIssueCategory
   priority CommunityIssuePriority
   title    String
-  summary  String                  @db.Text
-  detail   Json?                   @db.JsonB
+  summary  String                 @db.Text
+  detail   Json?                  @db.JsonB
   rank     Int?
 
   // Null on a row no search has placed yet (a full run writes none).
-  firstWin       FirstWinHorizon? @map("first_win")
-  firstWinSource FocusFactSource? @map("first_win_source")
+  firstWin          FirstWinHorizon? @map("first_win")
+  firstWinSource    FocusFactSource? @map("first_win_source")
+  focusCitationUrls String[]         @default([]) @map("focus_citation_urls")
   // Completes "We'll help you make progress on ___."
-  recapLine      String?          @map("recap_line")
+  recapLine         String?          @map("recap_line")
 
   archivedAt         DateTime? @map("archived_at")
   lastRefreshedRunId String?   @map("last_refreshed_run_id")

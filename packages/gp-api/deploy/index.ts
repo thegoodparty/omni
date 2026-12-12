@@ -32,6 +32,10 @@ import {
 } from './components/data-platform-jobs'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
+import {
+  createWebAnswerGateway,
+  webAnswerGatewayUrl,
+} from './components/web-answer-gateway'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
@@ -804,6 +808,14 @@ export = async () => {
   const modelAgreements =
     environment === 'dev' ? await createBedrockModelAgreements(region) : []
 
+  // Web Answer is a managed connector behind an AgentCore Gateway, so it has
+  // no key to hold and no shape a preview can share: one gateway and one
+  // target per deployed environment, each with its own service role.
+  const webAnswerGateway =
+    environment === 'preview'
+      ? undefined
+      : createWebAnswerGateway({ environment })
+
   const service = createService({
     modelAgreements,
     dependsOn: rdsInstance ? [rdsInstance] : [],
@@ -1059,6 +1071,7 @@ jwIDAQAB
         ? `gpdb_pr_${prNumber}`
         : rdsCluster!.databaseName,
       SECRETS_MANAGER_KEYS: Object.keys(containerSecrets).join(','),
+      AGENTCORE_WEB_ANSWER_GATEWAY_URL: webAnswerGatewayUrl(webAnswerGateway),
       // Names, not credentials. The webhook accepts only this topic, and the
       // reply handler reads only this bucket.
       ...(environment !== 'preview'
@@ -1245,6 +1258,7 @@ jwIDAQAB
             },
           ]
         : []),
+      ...(webAnswerGateway ? [webAnswerGateway.invokePermission] : []),
     ],
   })
 

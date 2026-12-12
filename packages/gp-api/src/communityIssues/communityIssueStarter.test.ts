@@ -8,9 +8,10 @@ import {
   FirstWinHorizon,
   FocusFactSource,
 } from '../generated/prisma'
+import { LlmService } from '@/llm/services/llm.service'
+import { WebGroundedCompletionService } from '@/llm/services/webGroundedCompletion.service'
 import { useTestService } from '@/test-service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { GeminiService } from '@/vendors/google/services/gemini.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { addMinutes } from 'date-fns'
 import {
@@ -27,9 +28,15 @@ let eoOrgSlug: string
 
 const eoHeaders = () => ({ headers: { 'x-organization-slug': eoOrgSlug } })
 
-const structuredSpy = () => service.app.get(GeminiService).generateStructured
+const research = vi.fn()
+const jsonCompletion = vi.fn()
+
+const researchSpy = () => service.app.get(WebGroundedCompletionService).research
+const jsonCompletionSpy = () => service.app.get(LlmService).jsonCompletion
 const dispatchSpy = () =>
   service.app.get(CommunityIssueDispatchService).onElectedOfficeCreated
+
+const ROUTE_3_URL = 'https://news.example.com/route-3'
 
 const STARTER_ISSUES = {
   issues: [
@@ -43,7 +50,7 @@ const STARTER_ISSUES = {
       sources: [
         {
           name: 'Residents push back on Route 3 plan',
-          url: 'https://news.example.com/route-3',
+          url: ROUTE_3_URL,
           publisher: 'Maplewood Gazette',
           article_date: '2026-09-01',
         },
@@ -59,7 +66,15 @@ const STARTER_ISSUES = {
       sources: [{ name: 'No link', url: 'not a url' }],
     },
   ],
-}
+} as const
+
+const researched = (text: string, sourceUrls: string[]) => ({
+  text,
+  sourceUrls: new Set(sourceUrls),
+  citations: sourceUrls.map((url) => ({ url, label: new URL(url).hostname })),
+})
+
+const completed = (object: unknown) => ({ object })
 
 beforeEach(async () => {
   const id = uuidv7()
@@ -75,18 +90,17 @@ beforeEach(async () => {
     service.app.get(OrganizationsService),
     'resolveServeContext',
   ).mockResolvedValue({ state: 'MN', positionName: 'Maplewood City Council' })
+  research
+    .mockReset()
+    .mockResolvedValue(researched('search results', [ROUTE_3_URL]))
+  jsonCompletion.mockReset().mockResolvedValue(completed(STARTER_ISSUES))
   vi.spyOn(
-    service.app.get(GeminiService),
-    'generateWithSearch',
-  ).mockResolvedValue({
-    text: 'search results',
-    searchQueries: [],
-    sources: [],
-  })
-  vi.spyOn(
-    service.app.get(GeminiService),
-    'generateStructured',
-  ).mockResolvedValue(STARTER_ISSUES)
+    service.app.get(WebGroundedCompletionService),
+    'research',
+  ).mockImplementation(research)
+  vi.spyOn(service.app.get(LlmService), 'jsonCompletion').mockImplementation(
+    jsonCompletion,
+  )
   vi.spyOn(
     service.app.get(CommunityIssueDispatchService),
     'onElectedOfficeCreated',
@@ -106,9 +120,9 @@ describe('community issues onboarding start', () => {
       const dispatch = service.app.get(CommunityIssueDispatchService)
       const jobs = service.app.get(JobsService)
       const search = Promise.withResolvers<void>()
-      vi.mocked(structuredSpy()).mockImplementation(async () => {
+      research.mockImplementation(async () => {
         await search.promise
-        return STARTER_ISSUES
+        return researched('search results', [ROUTE_3_URL])
       })
       const browser = async () => {
         const res = await service.client.post(PATH, {}, eoHeaders())
@@ -160,7 +174,7 @@ describe('community issues onboarding start', () => {
         } else {
           await preVisit()
           jobs.wakeWorkersForTest([communityIssueWelcomeResearchJobName])
-          await vi.waitFor(() => expect(structuredSpy()).toHaveBeenCalledOnce())
+          await vi.waitFor(() => expect(researchSpy()).toHaveBeenCalledOnce())
           await browser()
         }
 
@@ -179,7 +193,7 @@ describe('community issues onboarding start', () => {
         await service.jobs.settle()
       }
 
-      expect(structuredSpy()).toHaveBeenCalledTimes(1)
+      expect(researchSpy()).toHaveBeenCalledTimes(1)
       expect((await readFocus()).data).toMatchObject({
         searchPending: false,
         options: [
@@ -204,9 +218,9 @@ describe('community issues onboarding start', () => {
           UPDATE pgboss.job SET state = 'retry' WHERE id = ${background}::uuid`
       }
       const search = Promise.withResolvers<void>()
-      vi.mocked(structuredSpy()).mockImplementation(async () => {
+      research.mockImplementation(async () => {
         await search.promise
-        return STARTER_ISSUES
+        return researched('search results', [ROUTE_3_URL])
       })
       const readFocus = () =>
         service.client.get('/v1/priorities/onboarding/focus', eoHeaders())
@@ -223,7 +237,7 @@ describe('community issues onboarding start', () => {
           HttpStatus.OK,
         )
         jobs.wakeWorkersForTest([communityIssueOnboardingJobName])
-        await vi.waitFor(() => expect(structuredSpy()).toHaveBeenCalledOnce())
+        await vi.waitFor(() => expect(researchSpy()).toHaveBeenCalledOnce())
         expect((await readFocus()).data).toMatchObject({ searchPending: true })
         await service.prisma.$executeRaw`
           UPDATE pgboss.job SET start_after = now() WHERE id = ${background}::uuid`
@@ -245,7 +259,7 @@ describe('community issues onboarding start', () => {
         await service.jobs.settle()
       }
 
-      expect(structuredSpy()).toHaveBeenCalledTimes(1)
+      expect(researchSpy()).toHaveBeenCalledTimes(1)
       expect(dispatchSpy()).toHaveBeenCalledTimes(1)
       expect((await readFocus()).data).toMatchObject({ searchPending: false })
     },
@@ -256,9 +270,9 @@ describe('community issues onboarding start', () => {
     const searchHeld = new Promise<void>((resolve) => {
       releaseSearch = resolve
     })
-    vi.mocked(structuredSpy()).mockImplementation(async () => {
+    research.mockImplementation(async () => {
       await searchHeld
-      return STARTER_ISSUES
+      return researched('search results', [ROUTE_3_URL])
     })
 
     const res = await service.client.post<{ queued: boolean }>(
@@ -294,10 +308,170 @@ describe('community issues onboarding start', () => {
       recapLine: 'the Route 3 apartment proposal',
     })
     expect(rows[0]?.detail).toMatchObject({
-      sources: [{ id: 's1', url: 'https://news.example.com/route-3' }],
+      sources: [{ id: 's1', url: ROUTE_3_URL }],
       overview: { source_ids: ['s1'] },
     })
     expect(dispatchSpy()).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an issue whose only source the research never fetched', async () => {
+    research.mockResolvedValue(researched('search results', []))
+    jsonCompletion.mockResolvedValue(
+      completed({
+        issues: [
+          {
+            title: 'A story nobody read',
+            summary: 'Cites a page the research never opened.',
+            category: CommunityIssueCategory.other,
+            priority: CommunityIssuePriority.high,
+            first_win: FirstWinHorizon.weeks,
+            recap_line: 'the unread story',
+            sources: [
+              {
+                name: 'A plausible link',
+                url: 'https://news.example.com/never-fetched',
+              },
+            ],
+          },
+        ],
+      }),
+    )
+
+    await service.client.post(PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    expect(
+      await service.prisma.communityIssue.count({
+        where: { organizationSlug: eoOrgSlug },
+      }),
+    ).toBe(0)
+    expect(dispatchSpy()).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps only the sources the research fetched', async () => {
+    jsonCompletion.mockResolvedValue(
+      completed({
+        issues: [
+          {
+            ...STARTER_ISSUES.issues[0],
+            sources: [
+              ...STARTER_ISSUES.issues[0].sources,
+              {
+                name: 'Made up',
+                url: 'https://news.example.com/also-never-fetched',
+              },
+            ],
+          },
+        ],
+      }),
+    )
+
+    await service.client.post(PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    const [row] = await service.prisma.communityIssue.findMany({
+      where: { organizationSlug: eoOrgSlug },
+    })
+    expect(row?.detail).toMatchObject({
+      sources: [{ id: 's1', url: ROUTE_3_URL }],
+      overview: { source_ids: ['s1'] },
+    })
+  })
+
+  it('gives each issue only the citations it used, on the card and the detail page', async () => {
+    const libraryUrl = 'https://news.example.com/forbes-library-hours'
+    research.mockResolvedValue(
+      researched('search results', [ROUTE_3_URL, libraryUrl]),
+    )
+    jsonCompletion.mockResolvedValue(
+      completed({
+        issues: [
+          {
+            ...STARTER_ISSUES.issues[0],
+            sources: [
+              ...STARTER_ISSUES.issues[0].sources,
+              // The same page named twice must not become two sources.
+              ...STARTER_ISSUES.issues[0].sources,
+              {
+                name: 'Library hours',
+                url: 'https://news.example.com/invented',
+              },
+            ],
+          },
+          {
+            title: 'Sunday hours at Forbes Library',
+            summary: 'Residents want the Sunday hours restored.',
+            category: CommunityIssueCategory.quality_of_life,
+            priority: CommunityIssuePriority.high,
+            first_win: FirstWinHorizon.weeks,
+            recap_line: 'Sunday hours at Forbes Library',
+            sources: [
+              {
+                name: 'Library board weighs Sunday hours',
+                url: libraryUrl,
+                publisher: 'Maplewood Gazette',
+                article_date: '2026-10-04',
+              },
+            ],
+          },
+        ],
+      }),
+    )
+
+    await service.client.post(PATH, {}, eoHeaders())
+    await service.jobs.settle()
+
+    const cards = await service.client.get<{
+      issues: { id: string; title: string; citations?: { url: string }[] }[]
+    }>('/v1/community-issues?list=top_community', eoHeaders())
+    expect(cards.status).toBe(HttpStatus.OK)
+    const cardsByTitle = new Map(
+      cards.data.issues.map((issue) => [issue.title, issue]),
+    )
+    expect(cardsByTitle.get('Route 3 apartment proposal')?.citations).toEqual([
+      { url: ROUTE_3_URL, label: 'news.example.com' },
+    ])
+    expect(
+      cardsByTitle.get('Sunday hours at Forbes Library')?.citations,
+    ).toEqual([{ url: libraryUrl, label: 'news.example.com' }])
+
+    const detailOf = async (title: string) => {
+      const id = cardsByTitle.get(title)?.id ?? ''
+      return (
+        await service.client.get<{
+          detail: {
+            sources: {
+              id: string
+              url: string | null
+              name: string
+              publisher: string | null
+              article_date: string | null
+              retrieved_text_or_snapshot: string
+            }[]
+            overview: { summary: string; source_ids: string[] }
+          } | null
+        }>(`/v1/community-issues/${id}`, eoHeaders())
+      ).data.detail
+    }
+    const routeThree = await detailOf('Route 3 apartment proposal')
+    expect(routeThree?.sources).toHaveLength(1)
+    expect(routeThree?.sources[0]).toMatchObject({
+      id: 's1',
+      url: ROUTE_3_URL,
+      name: 'Residents push back on Route 3 plan',
+      publisher: 'Maplewood Gazette',
+      article_date: '2026-09-01',
+      retrieved_text_or_snapshot: STARTER_ISSUES.issues[0].summary,
+    })
+    expect(routeThree?.overview).toEqual({
+      summary: STARTER_ISSUES.issues[0].summary,
+      source_ids: ['s1'],
+    })
+    const library = await detailOf('Sunday hours at Forbes Library')
+    expect(library?.sources.map(({ url }) => url)).toEqual([libraryUrl])
+    expect(library?.overview.source_ids).toEqual(
+      library?.sources.map(({ id }) => id),
+    )
   })
 
   it('leaves an existing top list alone', async () => {
@@ -316,7 +490,7 @@ describe('community issues onboarding start', () => {
     await service.client.post(PATH, {}, eoHeaders())
     await service.jobs.settle()
 
-    expect(structuredSpy()).not.toHaveBeenCalled()
+    expect(jsonCompletionSpy()).not.toHaveBeenCalled()
     expect(
       await service.prisma.communityIssue.count({
         where: { organizationSlug: eoOrgSlug },
@@ -325,7 +499,7 @@ describe('community issues onboarding start', () => {
   })
 
   it('still dispatches the full runs when the quick search fails', async () => {
-    vi.mocked(structuredSpy()).mockRejectedValue(new Error('Gemini down'))
+    research.mockRejectedValue(new Error('search unavailable'))
 
     await service.client.post(PATH, {}, eoHeaders())
     await service.jobs.settle()
@@ -339,14 +513,14 @@ describe('community issues onboarding start', () => {
   })
 
   it('searches again on a retry when the first attempt wrote no starter issues', async () => {
-    vi.mocked(structuredSpy()).mockRejectedValueOnce(new Error('Gemini down'))
+    research.mockRejectedValueOnce(new Error('search unavailable'))
     vi.mocked(dispatchSpy()).mockRejectedValueOnce(new Error('dispatch failed'))
 
     await service.client.post(PATH, {}, eoHeaders())
     await service.jobs.settle()
 
     expect(dispatchSpy()).toHaveBeenCalledTimes(2)
-    expect(structuredSpy()).toHaveBeenCalledTimes(2)
+    expect(researchSpy()).toHaveBeenCalledTimes(2)
     expect(
       await service.prisma.communityIssue.count({
         where: { organizationSlug: eoOrgSlug },
@@ -368,7 +542,7 @@ describe('community issues onboarding start', () => {
     // seed guards the generation itself (inFlight, then hasTopList), so those
     // two counts hold even with two jobs.
     expect(dispatchSpy()).toHaveBeenCalledTimes(1)
-    expect(structuredSpy()).toHaveBeenCalledTimes(1)
+    expect(researchSpy()).toHaveBeenCalledTimes(1)
     expect(
       await service.prisma.communityIssue.count({
         where: { organizationSlug: eoOrgSlug },

@@ -1,8 +1,9 @@
 import jwt from 'jsonwebtoken'
 import { useTestService } from '@/test-service'
 import { Campaign, OrganizationRole } from '../generated/prisma'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { CampaignStoryRewriteService } from './services/campaignStoryRewrite.service'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { LlmService } from '@/llm/services/llm.service'
 import { CampaignStoryService } from './services/campaignStory.service'
 
 const service = useTestService()
@@ -118,15 +119,27 @@ describe('CampaignStory routes', () => {
     })
   })
 
-  // The real rewrite calls Gemini, so the happy path spies on the service to
-  // exercise the full HTTP pipeline (validation, controller name derivation,
-  // ZodResponseInterceptor) without a live LLM call.
+  // The rewrite reaches a real model, so every case here answers the LLM at
+  // the LlmService seam and exercises the full HTTP pipeline (validation,
+  // controller name derivation, the lifetime-cap ledger, ZodResponseInterceptor)
+  // without a live call.
   describe('POST /campaigns/mine/story/rewrite', () => {
-    it('returns the rewritten text on a valid request', async () => {
-      const rewriteService = service.app.get(CampaignStoryRewriteService)
+    const mockRewrite = (rewrite = 'Polished text.') => {
       const spy = vi
-        .spyOn(rewriteService, 'rewrite')
-        .mockResolvedValue({ rewrite: 'Polished text.' })
+        .spyOn(service.app.get(LlmService), 'jsonCompletion')
+        .mockResolvedValue({
+          object: { rewrite },
+          tokens: 1,
+          inputTokens: 1,
+          outputTokens: 1,
+          model: 'bedrock.anthropic.claude-sonnet-5-5',
+        })
+      onTestFinished(() => spy.mockRestore())
+      return spy
+    }
+
+    it('returns the rewritten text on a valid request', async () => {
+      const llm = mockRewrite()
 
       const result = await service.client.post(
         REWRITE_URL,
@@ -136,12 +149,50 @@ describe('CampaignStory routes', () => {
 
       expect(result.status).toBe(201)
       expect(result.data).toEqual({ rewrite: 'Polished text.' })
-      expect(spy).toHaveBeenCalledWith(
-        { field: 'why', text: REWRITE_TEXT },
-        'Johnny Goodparty',
-        campaign.id,
+      expect(llm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          models: ['bedrock.anthropic.claude-sonnet-5-5'],
+        }),
       )
-      spy.mockRestore()
+      const [options] = firstOrThrow(llm.mock.calls)
+      const prompt = JSON.stringify(options.messages)
+      expect(prompt).toContain('Johnny Goodparty')
+      expect(prompt).toContain(REWRITE_TEXT)
+    })
+
+    it('passes the policy title and draft to the model', async () => {
+      const llm = mockRewrite()
+      const title = 'Infrastructure'
+
+      const result = await service.client.post(
+        REWRITE_URL,
+        { field: 'issue', text: REWRITE_TEXT, title },
+        { headers },
+      )
+
+      expect(result.status).toBe(201)
+      const [options] = firstOrThrow(llm.mock.calls)
+      const prompt = JSON.stringify(options.messages)
+      expect(prompt).toContain(title)
+      expect(prompt).toContain(REWRITE_TEXT)
+    })
+
+    it('sends different guidance for different story fields', async () => {
+      const llm = mockRewrite()
+
+      for (const field of ['why', 'background'] as const) {
+        const result = await service.client.post(
+          REWRITE_URL,
+          { field, text: REWRITE_TEXT },
+          { headers },
+        )
+        expect(result.status).toBe(201)
+      }
+
+      const first = llm.mock.calls[0]?.[0].messages
+      const second = llm.mock.calls[1]?.[0].messages
+      expect(llm).toHaveBeenCalledTimes(2)
+      expect(first).not.toEqual(second)
     })
 
     // The story is the OWNER's voice — a Campaign Manager's "Improve with
@@ -163,10 +214,7 @@ describe('CampaignStory routes', () => {
           role: OrganizationRole.campaignAdmin,
         },
       })
-      const rewriteService = service.app.get(CampaignStoryRewriteService)
-      const spy = vi
-        .spyOn(rewriteService, 'rewrite')
-        .mockResolvedValue({ rewrite: 'Polished text.' })
+      const llm = mockRewrite()
 
       const result = await service.client.post(
         REWRITE_URL,
@@ -184,15 +232,13 @@ describe('CampaignStory routes', () => {
       )
 
       expect(result.status).toBe(201)
-      expect(spy).toHaveBeenCalledWith(
-        { field: 'why', text: REWRITE_TEXT },
-        'Johnny Goodparty',
-        campaign.id,
-      )
-      spy.mockRestore()
+      expect(llm).toHaveBeenCalledTimes(1)
+      const [options] = firstOrThrow(llm.mock.calls)
+      expect(JSON.stringify(options.messages)).toContain('Johnny Goodparty')
     })
 
     it('returns 403 once the lifetime rewrite limit is reached', async () => {
+      const llm = mockRewrite()
       await service.prisma.campaignStory.create({
         data: { campaignId: campaign.id, rewriteCount: 200 },
       })
@@ -204,6 +250,29 @@ describe('CampaignStory routes', () => {
       )
 
       expect(result.status).toBe(403)
+      expect(llm).not.toHaveBeenCalled()
+    })
+
+    it('returns 502 and refunds the attempt when the model call fails', async () => {
+      await service.prisma.campaignStory.create({
+        data: { campaignId: campaign.id, rewriteCount: 3 },
+      })
+      const llm = vi
+        .spyOn(service.app.get(LlmService), 'jsonCompletion')
+        .mockRejectedValue(new Error('model unavailable'))
+      onTestFinished(() => llm.mockRestore())
+
+      const result = await service.client.post(
+        REWRITE_URL,
+        { field: 'why', text: REWRITE_TEXT },
+        { headers },
+      )
+
+      expect(result.status).toBe(502)
+      const row = await service.prisma.campaignStory.findUnique({
+        where: { campaignId: campaign.id },
+      })
+      expect(row?.rewriteCount).toBe(3)
     })
 
     it('rejects an unknown field', async () => {
@@ -237,9 +306,9 @@ describe('CampaignStory routes', () => {
     })
   })
 
-  // Exercises the real upsert + atomic increment (the rewrite happy path mocks
-  // the service, so this is the only coverage of admitRewriteAttempt's lazy
-  // row-create branch).
+  // Exercises the real upsert + atomic increment (the rewrite happy path
+  // answers the model, so this is the only coverage of admitRewriteAttempt's
+  // lazy row-create branch).
   describe('admitRewriteAttempt', () => {
     it('creates the story row and counts the first attempt', async () => {
       const stories = service.app.get(CampaignStoryService)

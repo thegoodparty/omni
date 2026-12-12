@@ -4,7 +4,11 @@ import { HubspotService } from '@/crm/hubspot.service'
 import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { GeminiService } from '@/vendors/google/services/gemini.service'
+import { LlmService } from '@/llm/services/llm.service'
+import {
+  WEB_RESEARCH_MODEL,
+  WebGroundedCompletionService,
+} from '@/llm/services/webGroundedCompletion.service'
 import { CampaignsController } from '@/campaigns/campaigns.controller'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
 import {
@@ -565,34 +569,41 @@ describe('a win creates a dormant elected office', () => {
         positionName: 'Maplewood City Council',
         state: 'MN',
       })
+      const hearingUrl = 'https://news.example.com/hearing'
       vi.spyOn(
-        service.app.get(GeminiService),
-        'generateWithSearch',
+        service.app.get(WebGroundedCompletionService),
+        'research',
       ).mockResolvedValue({
         text: 'search results',
-        sources: [],
-        searchQueries: [],
+        sourceUrls: new Set([hearingUrl]),
+        citations: [{ url: hearingUrl, label: 'news.example.com' }],
       })
       const generate = vi
-        .spyOn(service.app.get(GeminiService), 'generateStructured')
-        .mockRejectedValueOnce(new Error('Gemini unavailable'))
+        .spyOn(service.app.get(LlmService), 'jsonCompletion')
+        .mockRejectedValueOnce(new Error('Web research unavailable'))
         .mockResolvedValue({
-          issues: [
-            {
-              title: 'Route 3 apartment proposal',
-              summary: 'Residents attended a hearing on the proposal.',
-              category: 'housing_and_development',
-              priority: 'high',
-              first_win: 'months',
-              recap_line: 'the Route 3 proposal',
-              sources: [
-                {
-                  name: 'Hearing coverage',
-                  url: 'https://news.example.com/hearing',
-                },
-              ],
-            },
-          ],
+          object: {
+            issues: [
+              {
+                title: 'Route 3 apartment proposal',
+                summary: 'Residents attended a hearing on the proposal.',
+                category: 'housing_and_development',
+                priority: 'high',
+                first_win: 'months',
+                recap_line: 'the Route 3 proposal',
+                sources: [
+                  {
+                    name: 'Hearing coverage',
+                    url: hearingUrl,
+                  },
+                ],
+              },
+            ],
+          },
+          tokens: 10,
+          inputTokens: 5,
+          outputTokens: 5,
+          model: WEB_RESEARCH_MODEL,
         })
 
       await service.jobs.runSchedule('winOfficeSweep')

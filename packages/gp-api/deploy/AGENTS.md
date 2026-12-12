@@ -17,6 +17,39 @@ credentials that can refresh each stack and `IMAGE_URI` set to that stack's
 serving image. Record the results on the PR. Do not merge if either plan has
 an unexplained replacement or deletion.
 
+## Web Answer gateway
+
+Web research (`src/llm/services/webGroundedCompletion.service.ts`) calls AWS's
+Web Answer connector through an AgentCore Gateway that env owns.
+`components/web-answer-gateway.ts` creates the gateway's service role, the
+gateway (`AWS_IAM` inbound, MCP) and the `web-answer` connector target, in
+**us-east-1** through its own provider, like the Loki export bucket: the
+connector exists in no other Region. Each dev and prod stack owns one; a
+preview gets none, so `AGENTCORE_WEB_ANSWER_GATEWAY_URL` is empty there and
+web research fails 502 instead of reaching another environment's gateway. The
+gateway URL is a stack resource output, not a Pulumi config value, so it never
+needs a human to copy it.
+
+Two grants pair with it, and both are least-privilege:
+
+- the gateway's own role may call `bedrock-agentcore:InvokeWebAnswer` on
+  `arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-answer.v1` and nothing
+  else;
+- the ECS task role gains `bedrock-agentcore:InvokeGateway` on that one
+  gateway ARN, returned by the component so the grant and the gateway cannot
+  drift. That is the whole integration: the gateway authenticates the caller
+  with the task role's SigV4 signature, so there is **no new secret**.
+
+The preview role's permissions boundary (`GpApiPreviewRoleBoundary`, owned by
+`thegoodparty/ops`) does not allow `bedrock-agentcore:InvokeGateway`, and a
+preview does not get a gateway anyway. Widening the boundary is only needed if
+a preview ever has to call one.
+
+`AWS_REGION` stays us-west-2 for everything else; the transport signs with
+`us-east-1` because that is where the gateway is. The gateway's MCP endpoint
+is reached over the public internet from the private subnets' NAT, like any
+other AWS API call, so no VPC endpoint is required.
+
 ## Bedrock model agreements
 
 The dev stack owns the shared account’s Marketplace agreements for all Bedrock
@@ -58,6 +91,7 @@ stays invoke-only.
 | `components/email-events.ts`                | Per-email SES events: the `outreach` set's Firehose destination, `ses-events-<env>` stream, `goodparty-ses-events-<env>` bucket (90-day expiry) and the SES and Firehose roles; dev and prod only                                                                                                                                                                                                                                                                                                     |
 | `components/email-inbound.ts`               | Outreach email replies: per-env SNS topic and webhook, `goodparty-email-inbound-<env>` bucket (30-day expiry), inbound MX, and the account's one receipt rule set (prod stack owns it); dev and prod only                                                                                                                                                                                                                                                                                             |
 | `components/panel-replies-ingest.ts`        | Swarm reply export to queue: tevyn bucket EventBridge notification, rule and queue target, queue policy, swarm host `PutObject` bucket policy, bucket-owner-enforced ownership; dev and prod stacks only                                                                                                                                                                                                                                                                                              |
+| `components/web-answer-gateway.ts`          | The AgentCore Gateway and `web-answer` connector target gp-api's web research calls, in us-east-1 with its own provider; dev and prod only, and the task role's `bedrock-agentcore:InvokeGateway` grant comes back with it                                                                                                                                                                                                                                                                            |
 | `components/election-db.ts`                 | The election Aurora cluster (`election-api-db-develop` / `-prod`) and its RDS-event log copy; dev and prod stacks only                                                                                                                                                                                                                                                                                                                                                                                |
 | `components/data-platform-jobs.ts`          | gp-data-platform's in-VPC Airflow jobs: the `data-platform-jobs-<env>` ECS cluster, the tasks' security group, and the cluster. Its 5432 door to the election DB is an entry in `rdsSecurityGroup`'s inline ingress in `index.ts`, because that group is shared with gp-api's Aurora and Pulumi deletes rules added beside an inline list (dev only; prod waits on the launcher function in gp-terraform-dataplatform); dev and prod only (task definition and roles are gp-terraform-dataplatform's) |
 | `components/preview-shared-alb.ts`          | Shared preview ALB (`gp-api-previews`) + `*.preview.goodparty.org`; created by the dev stack                                                                                                                                                                                                                                                                                                                                                                                                          |

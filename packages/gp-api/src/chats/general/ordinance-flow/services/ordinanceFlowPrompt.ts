@@ -1,4 +1,4 @@
-import { PUBLIC_SEARCH_RULES } from '@/chats/services/chatWebSearch.tool'
+import { PUBLIC_SEARCH_RULES } from '@/chats/services/publicSearch.rules'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import type {
   BallotReadyPositionLevel,

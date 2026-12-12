@@ -5,7 +5,6 @@ import axios from 'axios'
 import sanitizeHtml from 'sanitize-html'
 import TurndownService from 'turndown'
 import { isPublicAddress, ssrfSafeLookup } from '@/websites/util/ssrf.util'
-import type { ToolContext } from './tool'
 
 const TIMEOUT_MS = 30_000
 export const MAX_BYTES = 10 * 1024 * 1024
@@ -17,6 +16,10 @@ export const USER_AGENT =
 // sanitize-html and turndown block the event loop; a page past this is cut
 // before converting.
 const MAX_HTML_CONVERT_CHARS = 1_500_000
+
+// What a web read needs from its caller: the signal that ends it. An agent
+// passes its ToolContext, which carries one.
+export type WebReadContext = { signal: AbortSignal }
 
 export type WebFailure = {
   ok: false
@@ -126,7 +129,7 @@ export const markdownFromHtml = (html: string): string =>
 @Injectable()
 export class AgentWebService {
   async get(
-    ctx: ToolContext,
+    ctx: WebReadContext,
     url: string,
     maxBytes = MAX_BYTES,
   ): Promise<WebResponse | WebFailure> {
@@ -137,7 +140,7 @@ export class AgentWebService {
     return { ...response, via: 'http' }
   }
 
-  async head(ctx: ToolContext, url: string): Promise<WebHead | WebFailure> {
+  async head(ctx: WebReadContext, url: string): Promise<WebHead | WebFailure> {
     const refused = urlRefusal(url)
     if (refused) return refused
     const response = await this.follow('HEAD', url, ctx.signal)

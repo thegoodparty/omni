@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
+import { webCitations } from '@/shared/util/webCitations.util'
 import { isBefore, subHours } from 'date-fns'
 import {
   AgentRunStatus,
@@ -7,6 +8,7 @@ import {
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { toDateOnlyString } from 'src/shared/util/date.util'
+import { DetailSchema } from '../communityIssueArtifact.validation'
 
 // A run whose worker died mid-flight is left in a non-terminal status
 // (queued/running/superseded) forever. Left unguarded it reads as `running`
@@ -118,17 +120,29 @@ export class CommunityIssueReadService extends createPrismaBase(
     )
 
     return {
-      issues: issues.map((issue) => ({
-        id: issue.id,
-        list: issue.list,
-        category: issue.category,
-        priority: issue.priority,
-        title: issue.title,
-        summary: issue.summary,
-        rank: issue.rank,
-        prioritized: prioritizedIds.has(issue.id),
-        dismissed: issue.dismissedAt !== null,
-      })),
+      issues: issues.map((issue) => {
+        const detail =
+          issue.lastRefreshedRunId === null
+            ? DetailSchema.safeParse(issue.detail)
+            : null
+        const citations = detail?.success
+          ? webCitations(
+              detail.data.sources.flatMap(({ url }) => (url ? [url] : [])),
+            )
+          : []
+        return {
+          id: issue.id,
+          list: issue.list,
+          category: issue.category,
+          priority: issue.priority,
+          title: issue.title,
+          summary: issue.summary,
+          rank: issue.rank,
+          prioritized: prioritizedIds.has(issue.id),
+          dismissed: issue.dismissedAt !== null,
+          ...(citations.length ? { citations } : {}),
+        }
+      }),
       refresh,
     }
   }

@@ -100,7 +100,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   },
 
   GOOGLE_API_KEY: { tier: 'degradable', feature: 'google-services' },
-  GEMINI_API_KEY: { tier: 'degradable', feature: 'google-services' },
 
   SLACK_APP_ID: { tier: 'degradable', feature: 'slack-notifications' },
   SLACK_APP_BOT_TOKEN: { tier: 'degradable', feature: 'slack-notifications' },
@@ -288,6 +287,10 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
 
   GEOAPIFY_API_KEY: { tier: 'optional' },
   BRAVE_API_KEY: { tier: 'optional' },
+  // The AgentCore Gateway in front of AWS's Web Answer connector. Set by the
+  // dev and prod stacks; absent (a preview) means web research is not
+  // configured and the flows that need it fail with a 502 instead of a guess.
+  AGENTCORE_WEB_ANSWER_GATEWAY_URL: { tier: 'optional' },
   SEGMENT_WRITE_KEY: { tier: 'optional' },
 
   STRIPE_SECRET_KEY: { tier: 'optional' },

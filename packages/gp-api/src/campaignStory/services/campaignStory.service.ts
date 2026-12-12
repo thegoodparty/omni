@@ -5,7 +5,7 @@ import { CampaignStory } from '@goodparty_org/contracts'
 import { JobsService } from '@/jobs/jobs.service'
 import { UpdateCampaignStoryInput } from '../schemas/updateCampaignStory.schema'
 
-// Lifetime cap on AI "Help me rewrite" attempts per campaign, to bound Gemini
+// Lifetime cap on AI "Help me rewrite" attempts per campaign, to bound model
 // cost/abuse beyond the per-user hourly burst limit.
 export const REWRITE_LIFETIME_LIMIT = 200
 
@@ -111,7 +111,7 @@ export class CampaignStoryService extends createPrismaBase(
   }
 
   // Refunds an attempt admitted by admitRewriteAttempt when the downstream
-  // Gemini call fails, so an infra error (timeout, 502, bad output) doesn't
+  // model call fails, so an infra error (timeout, 502, bad output) doesn't
   // permanently burn one of the campaign's non-resetting lifetime slots. The
   // `gt: 0` guard keeps the counter from going negative.
   async rollbackRewriteAttempt(campaignId: number): Promise<void> {

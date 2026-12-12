@@ -1,6 +1,7 @@
 'use client'
 
 import { Separator, Skeleton, SourceCitation } from '@styleguide'
+import { SourceInfo } from '@shared/citations'
 import { VoterDemographicsStep } from 'app/onboarding/components/VoterDemographicsStep'
 import PlanSectionNav, { type PlanSectionRef } from './PlanSectionNav'
 import type { PlanData } from './planContent'
@@ -103,15 +104,20 @@ export const SECTION_DOM_ID: Record<PlanSectionKey, string> = {
 
 interface SubsectionProps {
   title: string
+  action?: React.ReactNode
   children: React.ReactNode
 }
 
 const Subsection = ({
   title,
+  action,
   children,
 }: SubsectionProps): React.JSX.Element => (
   <div className="space-y-2">
-    <h3 className="text-lg font-semibold text-foreground">{title}</h3>
+    <div className="flex items-center gap-1.5">
+      <h3 className="text-lg font-semibold text-foreground">{title}</h3>
+      {action}
+    </div>
     <div className="space-y-3 text-sm text-foreground">{children}</div>
   </div>
 )
@@ -453,6 +459,16 @@ const PlanSections = ({
   const isStrategyError = strategyState?.isError ?? false
   const isPressOutletsGenerating = pressOutletsState?.isGenerating ?? false
   const isPressOutletsError = pressOutletsState?.isError ?? false
+  // One source mark for the whole outlets table: every page any listed outlet
+  // was read from, once per URL, so two outlets citing the same page do not
+  // repeat it. An outlet with no citations adds nothing.
+  const pressOutletSources = [
+    ...new Map(
+      plan.pressOutlets
+        .flatMap((outlet) => outlet.citations)
+        .map((citation) => [citation.url, citation] as const),
+    ).values(),
+  ]
   // Hide section 2 entirely on error (per product decision), and also
   // hide it when the strategy resolved ready-but-empty. Ready-empty
   // happens when gp-api short-circuits an election-api 404 with
@@ -862,7 +878,17 @@ const PlanSections = ({
             showing at a civic association meeting can move more voters than any
             paid channel at this budget.
           </p>
-          <Subsection title="Press & Media Outlets">
+          <Subsection
+            title="Press & Media Outlets"
+            action={
+              !isPressOutletsGenerating && !isPressOutletsError ? (
+                <SourceInfo
+                  citations={pressOutletSources}
+                  label="Sources for Press & Media Outlets"
+                />
+              ) : null
+            }
+          >
             <p>
               Target at least one earned-media placement per week between{' '}
               <span className="font-semibold text-foreground">

@@ -17,6 +17,8 @@ import {
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { DetailSchema } from '@/communityIssues/communityIssueArtifact.validation'
+import { webCitations } from '@/shared/util/webCitations.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
 import {
@@ -72,6 +74,7 @@ const ranOnCard = (row: Priority): FocusCard => {
     firstWin: firstWin.value,
     firstWinSource: firstWin.source,
     recapLine: cleanRecapLine(row.recapLine) ?? row.title,
+    citations: webCitations(row.focusCitationUrls),
   }
 }
 
@@ -79,6 +82,10 @@ const ranOnCard = (row: Priority): FocusCard => {
 // from resident attention in local sources.
 const communityCard = (issue: CommunityIssue): FocusCard => {
   const firstWin = ratedFact(issue.firstWin, issue.firstWinSource)
+  const detail = DetailSchema.safeParse(issue.detail)
+  const issueUrls = detail.success
+    ? detail.data.sources.flatMap(({ url }) => (url ? [url] : []))
+    : []
   return {
     key: issue.id,
     kind: PriorityFocusOptionKind.community,
@@ -89,6 +96,7 @@ const communityCard = (issue: CommunityIssue): FocusCard => {
     firstWin: firstWin.value,
     firstWinSource: firstWin.source,
     recapLine: cleanRecapLine(issue.recapLine) ?? issue.title,
+    citations: webCitations([...issueUrls, ...issue.focusCitationUrls]),
   }
 }
 
@@ -201,6 +209,7 @@ export class PriorityFocusService extends createPrismaBase(
         residentInterest: card.residentInterest,
         firstWin: card.firstWin,
         recapLine: card.recapLine,
+        ...(card.citations?.length ? { citations: card.citations } : {}),
       })),
       searchPending,
       saved:
@@ -217,6 +226,9 @@ export class PriorityFocusService extends createPrismaBase(
                 title: option.title,
                 residentInterest: option.residentInterest,
                 firstWin: option.firstWin,
+                ...(option.focusCitationUrls.length
+                  ? { citations: webCitations(option.focusCitationUrls) }
+                  : {}),
                 picked: option.picked,
               })),
             }
@@ -322,6 +334,9 @@ export class PriorityFocusService extends createPrismaBase(
               : null,
             firstWin: withFacts ? card.firstWin : null,
             firstWinSource: withFacts ? card.firstWinSource : null,
+            focusCitationUrls: withFacts
+              ? (card.citations ?? []).map(({ url }) => url)
+              : [],
             picked: card.key === focusKey,
           }
         }),

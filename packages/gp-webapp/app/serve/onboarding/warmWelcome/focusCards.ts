@@ -11,16 +11,22 @@ const FOCUS_CARD_COUNT = 3
 export interface ShownFocusCard extends FocusOption {
   lateFacts: boolean
 }
-
 export const isRated = (
   card: Pick<FocusOption, 'residentInterest' | 'firstWin'>,
 ): boolean => card.residentInterest !== null && card.firstWin !== null
 
-// A card with one fact shows neither: a rating is both or nothing.
+// A card with one fact shows neither: a rating is both or nothing, and a
+// card that claims no rating claims no sources either.
 const asShown = (option: FocusOption, lateFacts: boolean): ShownFocusCard =>
   isRated(option)
     ? { ...option, lateFacts }
-    : { ...option, residentInterest: null, firstWin: null, lateFacts: false }
+    : {
+        ...option,
+        residentInterest: null,
+        firstWin: null,
+        citations: [],
+        lateFacts: false,
+      }
 
 // Every card there will be is here and rated.
 export const cardsReady = (

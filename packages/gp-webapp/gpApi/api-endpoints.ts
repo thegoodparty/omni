@@ -1799,19 +1799,7 @@ export type APIEndpoints = {
       state: string
       office: string
     }
-    Response:
-      | { status: 'pending' }
-      | {
-          status: 'ready'
-          outlets: Array<{
-            name: string
-            type: 'TV' | 'print' | 'radio'
-            description: string
-            email?: string | null
-            phone?: string | null
-            address?: string | null
-          }>
-        }
+    Response: import('@goodparty_org/contracts').LocalNewsResponse
   }
 
   'GET /v1/onboarding/voter-issues': {
@@ -3149,6 +3137,7 @@ export type CommunityIssueCard = {
   rank: number | null
   prioritized: boolean
   dismissed: boolean
+  citations?: import('@goodparty_org/contracts').WebCitation[]
 }
 
 export type CommunityIssueSource = {

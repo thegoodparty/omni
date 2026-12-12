@@ -10,8 +10,8 @@ export const FOCUS_CARD_COUNT = 3
 
 const RECAP_LINE_MAX_LENGTH = 80
 
-// A card as the welcome shows it, plus where each fact came from. The
-// sources are stored with the pick and never returned to a client.
+// The visibility of each fact's basis is separate from its public citation links.
+// Keep the basis with the pick for audit without exposing the internal enums.
 export type FocusCard = FocusOption & {
   residentInterestSource: FocusFactSource | null
   firstWinSource: FocusFactSource | null
