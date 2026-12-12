@@ -72,7 +72,11 @@ const BASELINES = {
   // the design refactor).
   // -2: ChannelBadge and the Verification tag take a Badge color variant
   // instead of a className tint.
-  restyledComponents: 436,
+  // +13 (2026-12-11): re-measured after fixing the counter, no new restyles. It no
+  // longer reads a className from an element passed as a prop (8 false
+  // alarms), and an apostrophe in a comment between props no longer hides
+  // the tag's own className (21 restyles it had missed).
+  restyledComponents: 449,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -138,6 +142,12 @@ function* openingTags(contents) {
       const ch = contents[i]
       if (quote) {
         if (ch === quote && contents[i - 1] !== '\\') quote = null
+      } else if (contents.startsWith('//', i)) {
+        i = contents.indexOf('\n', i)
+        if (i === -1) i = contents.length
+      } else if (contents.startsWith('/*', i)) {
+        i = contents.indexOf('*/', i) + 1
+        if (i === 0) i = contents.length
       } else if (ch === '"' || ch === "'" || ch === '`') quote = ch
       else if (ch === '{') depth++
       else if (ch === '}') depth--
@@ -152,8 +162,36 @@ function* openingTags(contents) {
   }
 }
 
+// The tag's own className sits outside every `{}`: one inside braces belongs
+// to an element passed as a prop (`icon={<Icon className="size-4" />}`).
+const ownClassNameAt = (attrs) => {
+  let depth = 0
+  let quote = null
+  for (let i = 0; i < attrs.length; i++) {
+    const ch = attrs[i]
+    if (quote) {
+      if (ch === quote && attrs[i - 1] !== '\\') quote = null
+    } else if (attrs.startsWith('//', i)) {
+      i = attrs.indexOf('\n', i)
+      if (i === -1) return -1
+    } else if (attrs.startsWith('/*', i)) {
+      i = attrs.indexOf('*/', i) + 1
+      if (i === 0) return -1
+    } else if (ch === '"' || ch === "'" || ch === '`') quote = ch
+    else if (ch === '{') depth++
+    else if (ch === '}') depth--
+    else if (
+      depth === 0 &&
+      attrs.startsWith('className=', i) &&
+      !/[\w$]/.test(attrs[i - 1] ?? ' ')
+    )
+      return i
+  }
+  return -1
+}
+
 const classNameTokens = (attrs) => {
-  const at = attrs.search(/\bclassName=/)
+  const at = ownClassNameAt(attrs)
   if (at === -1) return []
   const rest = attrs.slice(at + 'className='.length)
   let value = rest
