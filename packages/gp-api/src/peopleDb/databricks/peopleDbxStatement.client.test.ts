@@ -15,6 +15,7 @@ import {
   PeopleDbxStatementTooLargeError,
   PeopleDbxTimeoutError,
   PeopleDbxUnavailableError,
+  PeopleDbxWarehouseNotReadyError,
   statementIdCollector,
 } from './peopleDbxStatement.client'
 import type { DbxStatement } from './databricksVoterSql.util'
@@ -84,6 +85,7 @@ describe('PeopleDbxStatementClient', () => {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -103,7 +105,9 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
-        wait_timeout: '30s',
+        // Short on purpose: the long poll is not where the warehouse wait is
+        // bounded (see the cold-start tests below).
+        wait_timeout: '5s',
         on_wait_timeout: 'CONTINUE',
         warehouse_id: 'wh1',
       })
@@ -609,7 +613,246 @@ describe('PeopleDbxStatementClient', () => {
     })
   })
 
+  // A cold-starting warehouse accepts the submit and holds the statement in
+  // PENDING without ever executing it: on 2026-11-17 all 87 statements
+  // submitted during an 18.9-minute boot were cancelled at the 60s ceiling
+  // after running for zero milliseconds. The waiting side is what these pin:
+  // it gets seconds, and only until the warehouse picks the statement up.
+  describe('a statement the warehouse has not started', () => {
+    // Each fetch is a round trip, and the poll loop sleeps 500ms between them;
+    // fake timers drive both so the two sides of the ceiling are exact.
+    const startPending = (state: string) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state } }),
+      )
+      return client.query(stmt('SELECT 1'))
+    }
+
+    // The short ceiling is evidence-driven, so a test that wants it has to give
+    // the client the history it needs: watch the warehouse serve one statement,
+    // then stay silent past WAREHOUSE_SERVING_WINDOW_MS. That silence is also
+    // what the window is under test for -- remove it, or widen it so any
+    // earlier execution still counts, and the pending statement below survives
+    // to the full budget instead of failing in seconds.
+    const serveThenGoQuiet = async () => {
+      await client.query(stmt('SELECT 0'))
+      await vi.advanceTimersByTimeAsync(61_000)
+    }
+
+    it.each(['PENDING', 'QUEUED'])(
+      'gives up in seconds once the warehouse has gone quiet in %s',
+      async (state) => {
+        vi.useFakeTimers()
+        await serveThenGoQuiet()
+        const failure = startPending(state).then(
+          () => null,
+          (e: PeopleDbxWarehouseNotReadyError) => e,
+        )
+        await vi.advanceTimersByTimeAsync(70_000)
+
+        const err = await failure
+        expect(err).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
+        expect(err?.state).toBe(state)
+        // Seconds, not the whole budget: the caller answers 503 and the reader
+        // retries instead of watching a minute-long spinner. Advancing past the
+        // full budget is what makes this fail on a crisp assertion rather than
+        // a test timeout when the window is widened to keep the evidence fresh.
+        expect(err?.elapsedMs).toBeLessThan(15_000)
+        // Cancelling frees the queue behind a boot, so the next retry is not
+        // waiting behind this statement too.
+        expect(callsMatching('/cancel')).toHaveLength(1)
+      },
+    )
+
+    // The cancel is fire-and-forget, but which log it writes decides what an
+    // agent read's diagnostics carry: the non-agent one attaches the vendor's
+    // response body. An agent read can reach this branch -- the warehouse's own
+    // CANCEL on submit is not a client invariant -- so the flag has to travel
+    // with this cancel as it does on the abort and full-budget ones.
+    it("keeps an agent read's cleanup failure out of the vendor log", async () => {
+      vi.useFakeTimers()
+      await serveThenGoQuiet()
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock.mockImplementation((url) =>
+        String(url).includes('/cancel')
+          ? Promise.reject(new Error('synthetic cancel failure'))
+          : Promise.resolve(
+              jsonResponse({
+                statement_id: statementId,
+                status: { state: 'PENDING' },
+              }),
+            ),
+      )
+
+      const failure = client
+        .query(stmt('SELECT 1'), { agentRead: true })
+        .catch((err: Error) => err)
+      await vi.advanceTimersByTimeAsync(15_000)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(await failure).toMatchObject({ code: 'statement_failed' })
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
+    })
+
+    // The population a deploy creates, and the false 503 an earlier round of
+    // review found: a process that has never served a read has no record to
+    // spend, and a missing record is not evidence about a warehouse the whole
+    // fleet shares. Prod runs 4 to 24 tasks and every deploy replaces them
+    // all, while the release train's burst after that deploy queues reads for
+    // up to a minute without the warehouse being cold (ENG-11574). Failing
+    // such a read at 10s is a hard failure for work that would have run, and
+    // it pages. With no record the client keeps the full budget.
+    //
+    // The limit this leaves, and why it is accepted: a task idle past the
+    // window looks the same as a warehouse that stopped, so it does take the
+    // short ceiling. That half of the heuristic is documented in AGENTS.md
+    // ("Two ceilings") rather than fixed here, because closing it needs a
+    // timestamp shared across tasks.
+    it('keeps the full budget for a queued statement it has no evidence about', async () => {
+      vi.useFakeTimers()
+      const startedAt = Date.now()
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(
+          Date.now() - startedAt >= 20_000
+            ? jsonResponse(succeeded([['1']]))
+            : jsonResponse({
+                statement_id: 's1',
+                status: { state: 'PENDING' },
+              }),
+        ),
+      )
+
+      const queued = client.query(stmt('SELECT 1'))
+      await vi.advanceTimersByTimeAsync(25_000)
+
+      expect((await queued).rows).toEqual([['1']])
+      expect(callsMatching('/cancel')).toHaveLength(0)
+    })
+
+    // Same absence of evidence, and the statement really is stuck. The answer
+    // is unchanged -- not-ready, because it never executed -- so a boot still
+    // answers the 503 that pages; only the wait is the full budget, which is
+    // the price of not guessing.
+    it('answers not-ready at the full budget when there is no evidence at all', async () => {
+      vi.useFakeTimers()
+      const failure = startPending('PENDING').then(
+        () => null,
+        (e: PeopleDbxWarehouseNotReadyError) => e,
+      )
+      await vi.advanceTimersByTimeAsync(70_000)
+
+      const err = await failure
+      expect(err).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
+      expect(err?.elapsedMs).toBeGreaterThanOrEqual(60_000)
+      expect(callsMatching('/cancel')).toHaveLength(1)
+    })
+
+    // The other side of the change, and the one a wrong fix breaks: a query
+    // that IS executing keeps the full 60s budget. The measured reads on this
+    // path take 2.4-20.1s, so a 20s RUNNING statement has to keep succeeding
+    // long after the cold-start ceiling has passed.
+    it('still gives an executing statement the full budget', async () => {
+      vi.useFakeTimers()
+      const startedAt = Date.now()
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(
+          Date.now() - startedAt >= 20_000
+            ? jsonResponse(succeeded([['1']]))
+            : jsonResponse({
+                statement_id: 's1',
+                status: { state: 'RUNNING' },
+              }),
+        ),
+      )
+
+      const pending = client.query(stmt('SELECT 1'))
+      await vi.advanceTimersByTimeAsync(25_000)
+
+      expect((await pending).rows).toEqual([['1']])
+      expect(callsMatching('/cancel')).toHaveLength(0)
+    })
+
+    // A cold start is the usual shape: the submit is PENDING, the warehouse
+    // comes up mid-flight, and the read then runs past the short ceiling. Only
+    // the transition onto an executing state earns the rest of the budget, so
+    // deleting that flip would turn every cold-started read into a 503.
+    it('keeps going once a pending statement starts executing', async () => {
+      vi.useFakeTimers()
+      const startedAt = Date.now()
+      fetchMock.mockImplementation(() => {
+        const elapsed = Date.now() - startedAt
+        if (elapsed >= 20_000) {
+          return Promise.resolve(jsonResponse(succeeded([['1']])))
+        }
+        return Promise.resolve(
+          jsonResponse({
+            statement_id: 's1',
+            status: { state: elapsed >= 2_000 ? 'RUNNING' : 'PENDING' },
+          }),
+        )
+      })
+
+      const pending = client.query(stmt('SELECT 1'))
+      await vi.advanceTimersByTimeAsync(25_000)
+
+      expect((await pending).rows).toEqual([['1']])
+      expect(callsMatching('/cancel')).toHaveLength(0)
+    })
+
+    // PENDING is not only a boot signal: on a warm warehouse it means queued
+    // behind a busy cluster, which ENG-11574 measured at up to a minute. That
+    // read used to succeed, so it keeps the full budget -- the evidence being
+    // that this same client just saw the warehouse execute something.
+    it('keeps the full budget for a queued statement while the warehouse serves', async () => {
+      vi.useFakeTimers()
+      const startedAt = Date.now()
+      let calls = 0
+      fetchMock.mockImplementation(() => {
+        calls += 1
+        // The first statement completes at once, which is what tells the
+        // client the warehouse is up rather than booting.
+        if (calls === 1) {
+          return Promise.resolve(jsonResponse(succeeded([['1']])))
+        }
+        return Promise.resolve(
+          Date.now() - startedAt >= 20_000
+            ? jsonResponse(succeeded([['2']]))
+            : jsonResponse({
+                statement_id: 's2',
+                status: { state: 'PENDING' },
+              }),
+        )
+      })
+
+      await client.query(stmt('SELECT 1'))
+      const queued = client.query(stmt('SELECT 2'))
+      await vi.advanceTimersByTimeAsync(25_000)
+
+      expect((await queued).rows).toEqual([['2']])
+      expect(callsMatching('/cancel')).toHaveLength(0)
+    })
+  })
+
   describe('startCsvExport', () => {
+    it('reports an export the warehouse never started as not ready', async () => {
+      vi.useFakeTimers()
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'PENDING' } }),
+      )
+
+      const failure = client
+        .startCsvExport(stmt('SELECT 1'))
+        .catch((err: PeopleDbxWarehouseNotReadyError) => err)
+      // No prior execution, so this export gets the full budget before it is
+      // answered not-ready: the short ceiling needs evidence (evidenceSaysCold).
+      await vi.advanceTimersByTimeAsync(70_000)
+
+      expect(await failure).toBeInstanceOf(PeopleDbxWarehouseNotReadyError)
+    })
+
     it('requests external CSV links and returns chunk zero', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse({

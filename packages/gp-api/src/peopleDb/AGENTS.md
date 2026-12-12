@@ -217,6 +217,73 @@ and dropping it would bias the measurement toward reads that were already
 fast. Voter data has one store, so a warehouse failure propagates rather than
 degrading to a second answer.
 
+## Two ceilings, because "not started" is not "slow"
+
+`databricks/peopleDbxStatement.client.ts` bounds a statement twice, and which
+one fires is what the caller is told:
+
+- **10s (`EXECUTION_START_CEILING_MS`) while the API still reports `PENDING` or
+  `QUEUED`, once this process has evidence the warehouse stopped serving.** That
+  state means the warehouse has not begun executing the statement: it is
+  starting from a cold stop, or every cluster is busy. `PeopleDbxWarehouseNotReadyError`,
+  and the caller answers 503 with `VOTER_DATA_STARTING` so the advice is "try
+  again in a moment". The submit's `wait_timeout` is 5s for the same reason --
+  the long poll is not where this wait is bounded. An agent read (`agentRead`)
+  keeps the longer 20s wait with `on_wait_timeout: CANCEL`, because that path is
+  bounded end to end by its own caller and deadline signals, so the warehouse
+  cancelling the statement is what ends it there.
+- **60s (`STATEMENT_TIMEOUT_MS`)**, which is a genuinely slow read.
+  `PeopleDbxTimeoutError`, and the caller answers 504 with `VOTER_QUERY_TIMEOUT`:
+  narrow the audience. A statement that never executed at all takes this
+  ceiling too and is still answered `PeopleDbxWarehouseNotReadyError`, not a
+  timeout: which ceiling ran out says how long the read waited, never what it
+  is told. A statement that never started is not ready, however long the wait.
+
+The two states are indistinguishable in the statement status and need opposite
+answers: a boot has no compute to give, while a queued statement on a busy
+warehouse is about to run and has historically waited up to a minute for it
+(ENG-11574). The client separates them with the only evidence available, the
+timestamp of when this process last watched a statement execute
+(`evidenceSaysCold`):
+
+- **Execution inside `WAREHOUSE_SERVING_WINDOW_MS` (60s) buys the full
+  budget.**
+- **No record at all is not evidence.** A process that has never served a read
+  knows nothing about the warehouse, so it waits the full budget and is
+  answered 503 if the statement never started, rather than failed at ten
+  seconds on a guess. A deploy replaces all 4 to 24 tasks, so this is the
+  population a release-train burst lands on first.
+- **A record older than the window is spent as evidence** that the warehouse
+  stopped, and the statement takes the short ceiling.
+
+The third rule is the heuristic's limit, not a distinction the client can
+draw: a task that has served nothing for the window and a warehouse that
+_stopped_ leave the same old timestamp. So a task idle past the window that
+submits while another task's reads hold the queue cancels at about 10.5s and
+answers the 503 that pages, for a read that would have run. That is the
+accepted cost of answering a real boot in seconds; closing it needs a
+last-executed timestamp shared across tasks, which needs a shared store gp-api
+does not have (no Redis, and a Postgres row would join the deploy's CDC
+publication for a 60s heartbeat).
+
+There is no warehouse-state API to ask instead -- `CAN MONITOR` is not granted
+to the service principal.
+
+Both cancel the statement, so a boot stall does not leave a queue behind it.
+A read that gives up this way logs at `warn` and, unlike a 504 on `contacts`,
+reaches the route alerts: one boot fails every read on the route at once, so
+it is an operator's signal, where a 504 there is one oversized filter. See
+`VOTER_QUERY_TIMEOUTS_NOT_PAGED` in `deploy/components/alerts.ts`.
+The short ceiling is calibrated against wh-gp-api's own boots -- p50 2.4s, p99
+3.8s across 705 starts in the 30 days to 2026-11-23, against the six that
+stalled at 36s to 63.5 minutes. On 2026-11-17 an 18.9-minute boot held all 87
+statements submitted inside it at `PENDING` until the 60s ceiling cancelled
+each one without it ever executing, and the route 504'd after 62 seconds
+(ENG-11608). Shortening those queries would not have helped; they never ran.
+
+Stopping the cold start itself (an always-on `wh-gp-api`, `auto_stop_minutes =
+0`) is the infra half of that ticket and is not in this package.
+
 ## District stats is aggregated on demand, not read from a table
 
 `stats` computes all five dimensions from the voter rows rather than reading a
