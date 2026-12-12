@@ -12,7 +12,7 @@ import {
 } from '@styleguide'
 import { useQuery } from '@tanstack/react-query'
 import Fuse, { type IFuseOptions } from 'fuse.js'
-import { Loader2, Search } from 'lucide-react'
+import { Loader2Icon, SearchIcon } from '@styleguide/components/ui/icons'
 import { useMemo, useState, useEffect } from 'react'
 import { clientFetch } from 'gpApi/clientFetch'
 import { apiRoutes } from 'gpApi/routes'
@@ -304,7 +304,7 @@ export default function ServeOfficePicker({
       {showResults ? (
         <div className="space-y-4">
           <Input
-            icon={<Search />}
+            icon={<SearchIcon />}
             aria-label="Search by office name"
             placeholder="Search by office name"
             value={nameFilter}
@@ -328,7 +328,7 @@ export default function ServeOfficePicker({
 
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             {query.isFetching ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
             ) : null}
             {`${filteredPositions.length} office${
               filteredPositions.length === 1 ? '' : 's'

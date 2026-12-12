@@ -168,4 +168,14 @@ export {
   FlaskConical as FlaskConicalIcon,
   PenLine as PenLineIcon,
   ChartColumnIncreasing as ChartColumnIncreasingIcon,
+  Ban as BanIcon,
+  Camera as CameraIcon,
+  ChartLine as ChartLineIcon,
+  CircleCheckBig as CircleCheckBigIcon,
+  CloudUpload as CloudUploadIcon,
+  Handshake as HandshakeIcon,
+  MessageSquareOff as MessageSquareOffIcon,
+  MicOff as MicOffIcon,
+  Signpost as SignpostIcon,
 } from 'lucide-react'
+export type { LucideIcon } from 'lucide-react'

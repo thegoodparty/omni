@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { MapPin, ArrowRight } from 'lucide-react'
+import { ArrowRightIcon, MapPinIcon } from '@styleguide/components/ui/icons'
 import { Button, buttonVariants, UploadIcon } from '@styleguide'
 import { countdownLabel } from '@shared/briefings/dateHelpers'
 import type { BriefingSummary } from '@shared/briefings/types'
@@ -53,7 +53,7 @@ export default function UpcomingCountdownCard({
         </h2>
         <p className="text-sm text-muted-foreground">{summary.meetingDate}</p>
         <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <MapPin className="size-3.5" aria-hidden />
+          <MapPinIcon className="size-3.5" aria-hidden />
           {summary.location}
         </p>
       </div>
@@ -65,7 +65,7 @@ export default function UpcomingCountdownCard({
             className={buttonVariants()}
           >
             View briefing
-            <ArrowRight className="size-4" aria-hidden />
+            <ArrowRightIcon className="size-4" aria-hidden />
           </Link>
           {canUpload ? (
             <Button

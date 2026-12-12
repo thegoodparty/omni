@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useClerk } from '@clerk/nextjs'
 import { useSearchParams } from 'next/navigation'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRightIcon } from '@styleguide/components/ui/icons'
 import { Button, GoodPartyOrgLogoWordmark } from '@styleguide'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { WIN_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
@@ -177,7 +177,7 @@ export default function WinWelcomeContent() {
                 disabled={!loaded}
                 loading={redeeming}
                 loadingText="Signing you in…"
-                icon={<ArrowRight className="h-4 w-4" />}
+                icon={<ArrowRightIcon className="h-4 w-4" />}
                 iconPosition="right"
               >
                 Continue to GoodParty

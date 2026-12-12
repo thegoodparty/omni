@@ -1,6 +1,10 @@
 'use client'
 
-import { Circle, CircleCheck, CircleCheckBig } from 'lucide-react'
+import {
+  CircleCheckBigIcon,
+  CircleCheckIcon,
+  CircleIcon,
+} from '@styleguide/components/ui/icons'
 import { cn } from '@styleguide/lib/utils'
 
 interface TaskCheckboxProps {
@@ -27,11 +31,15 @@ export default function TaskCheckbox({
       )}
     >
       {checked ? (
-        <CircleCheckBig size={20} strokeWidth={1.5} />
+        <CircleCheckBigIcon size={20} strokeWidth={1.5} />
       ) : (
         <>
-          <Circle size={20} strokeWidth={1.5} className="group-hover:hidden" />
-          <CircleCheck
+          <CircleIcon
+            size={20}
+            strokeWidth={1.5}
+            className="group-hover:hidden"
+          />
+          <CircleCheckIcon
             size={20}
             strokeWidth={1.5}
             className="hidden group-hover:block"

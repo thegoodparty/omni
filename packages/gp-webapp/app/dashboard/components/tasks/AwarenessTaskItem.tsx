@@ -1,6 +1,9 @@
 'use client'
 
-import { CalendarCheck, ChevronRight } from 'lucide-react'
+import {
+  CalendarCheckIcon,
+  ChevronRightIcon,
+} from '@styleguide/components/ui/icons'
 import { cn } from '@styleguide/lib/utils'
 
 interface AwarenessTaskItemProps {
@@ -24,7 +27,7 @@ export default function AwarenessTaskItem({
       className={cn('flex w-full items-center font-opensans', className)}
     >
       <div className="flex shrink-0 items-start justify-center self-stretch pb-3 pl-8 pr-3 pt-3.5">
-        <CalendarCheck
+        <CalendarCheckIcon
           size={20}
           strokeWidth={1.5}
           className="text-base-foreground"
@@ -41,7 +44,7 @@ export default function AwarenessTaskItem({
             <p className="min-w-0 flex-1 text-base font-medium text-base-foreground group-hover:text-primary line-clamp-1">
               {title}
             </p>
-            <ChevronRight
+            <ChevronRightIcon
               size={18}
               className="shrink-0 text-base-foreground md:opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
             />

@@ -1,7 +1,12 @@
 'use client'
 
 import { Button, Card, CardContent } from '@styleguide'
-import { CalendarCheck, Target, UsersRound, Wand2 } from 'lucide-react'
+import {
+  CalendarCheckIcon,
+  TargetIcon,
+  UsersRoundIcon,
+  WandSparklesIcon,
+} from '@styleguide/components/ui/icons'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -238,25 +243,25 @@ const welcomeCards = [
     title: 'Know how many votes you need to win',
     description:
       "We use real voter data and historical local turnout to project the number of votes you'll need to win.",
-    Icon: Target,
+    Icon: TargetIcon,
   },
   {
     title: 'Learn what issues matter to your voters',
     description:
       'We analyze your local voter data to surface and rank their top issues and concerns.',
-    Icon: UsersRound,
+    Icon: UsersRoundIcon,
   },
   {
     title: 'Get a powerful outreach plan & materials',
     description:
       'We create personalized stump speeches, door-knocking scripts, fundraising emails, social posts, all drafted from your profile and platform.',
-    Icon: Wand2,
+    Icon: WandSparklesIcon,
   },
   {
     title: 'Plan with a budget and calendar of tasks',
     description:
       'We provide you with a minimum resources budget and an interactive weekly plan of tasks & actions that give you the best chances of winning.',
-    Icon: CalendarCheck,
+    Icon: CalendarCheckIcon,
   },
 ]
 

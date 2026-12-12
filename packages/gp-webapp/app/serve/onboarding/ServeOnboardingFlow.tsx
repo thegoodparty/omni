@@ -8,11 +8,14 @@ import {
   AlertAction,
   AlertDescription,
 } from '@styleguide/components/ui/alert'
-import { InfoIcon } from '@styleguide/components/ui/icons'
+import {
+  InfoIcon,
+  LoaderCircleIcon,
+  PencilIcon,
+} from '@styleguide/components/ui/icons'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { cn } from '@styleguide/lib/utils'
-import { LoaderCircle, Pencil } from 'lucide-react'
 import { clientRequest } from 'gpApi/typed-request'
 import type {
   ElectedOffice,
@@ -1352,7 +1355,7 @@ function StepperOnboardingFlow(): React.JSX.Element {
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <LoaderCircle className="animate-spin" />
+        <LoaderCircleIcon className="animate-spin" />
       </div>
     )
   }
@@ -1798,7 +1801,7 @@ const ConfirmRow = ({
       </div>
     </div>
     <Button type="button" variant="link" size="small" onClick={onChange}>
-      <Pencil />
+      <PencilIcon />
       {changeLabel}
     </Button>
   </div>
@@ -1937,7 +1940,7 @@ const PrioritiesStep = ({
         </div>
       ) : options === null ? (
         <div className="mt-8 flex flex-col items-center gap-3 text-sm text-muted-foreground">
-          <LoaderCircle className="animate-spin" />
+          <LoaderCircleIcon className="animate-spin" />
           {SERVE_PRIORITIES_LIST_COPY.searching}
         </div>
       ) : (
@@ -1952,7 +1955,7 @@ const PrioritiesStep = ({
             </div>
           ) : searching ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircle className="h-4 w-4 animate-spin" />
+              <LoaderCircleIcon className="h-4 w-4 animate-spin" />
               {SERVE_PRIORITIES_LIST_COPY.searching}
             </p>
           ) : (

@@ -1,5 +1,4 @@
 import type { ComponentProps, ReactNode } from 'react'
-import { MessageSquareOff } from 'lucide-react'
 import {
   Badge,
   StatusText,
@@ -17,16 +16,17 @@ import {
   ClockIcon,
   DoorOpenIcon,
   HeadsetIcon,
-  LockIcon,
   Loader2Icon,
+  LockIcon,
   MailIcon,
   MessageSquareIcon,
+  MessageSquareOffIcon,
   PencilIcon,
   PhoneIcon,
   Share2Icon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
   XCircleIcon,
-  ShieldAlertIcon,
 } from '@styleguide/components/ui/icons'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificationCopy'
@@ -202,7 +202,7 @@ const STATUS_DISPLAY: Record<
   'Verification in review': { icon: <Loader2Icon />, tone: 'primary' },
   'PIN needed': { icon: <ShieldCheckIcon />, tone: 'primary' },
   // The fifth has no next step: the texting window closed for this race.
-  'Texting closed': { icon: <MessageSquareOff />, tone: 'muted' },
+  'Texting closed': { icon: <MessageSquareOffIcon />, tone: 'muted' },
 }
 
 // `textingClosedReason` is the hover reason behind "Texting closed", the one
