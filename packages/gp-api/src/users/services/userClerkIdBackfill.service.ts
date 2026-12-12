@@ -119,6 +119,43 @@ const isIdentifierExists = (err: unknown): boolean => {
   )
 }
 
+const clerkErrorCodes = (err: unknown): string[] => {
+  if (!isClerkErrorShape(err) || !Array.isArray(err.errors)) return []
+  return err.errors
+    .map((e) => e?.code)
+    .filter((code): code is string => typeof code === 'string' && code !== '')
+}
+
+// What the row-level log line records. `err.message` alone is the bare HTTP
+// status text on every Clerk API error, so 99 different rows produced one
+// identical reason on 2026-12-12 and the cause was invisible from the logs.
+const describeError = (err: unknown): string => {
+  const message = err instanceof Error ? err.message : String(err)
+  const details = [
+    isClerkErrorShape(err) && err.status !== undefined
+      ? `status ${err.status}`
+      : undefined,
+    ...clerkErrorCodes(err),
+  ].filter((detail): detail is string => detail !== undefined)
+  return details.length > 0 ? `${message} (${details.join('; ')})` : message
+}
+
+/**
+ * Whether Clerk's answer is final for this address, so that no retry can change
+ * it.
+ *
+ * A 422 that is not the duplicate-address code is Clerk refusing the address
+ * itself: a domain that cannot receive mail, or a shape it will not create. A
+ * retry repeats the same answer, which is how 99 rows parked the whole dispatch
+ * in the dead-letter queue on 2026-12-12, and on every attempt after that.
+ *
+ * Other 4xx answers stay retryable on purpose. A 401 or 403 is this service's
+ * credential, not the row, and swallowing one as unmintable would hide a broken
+ * deploy instead of paging someone.
+ */
+const isUnmintableRefusal = (err: unknown): boolean =>
+  isClerkErrorShape(err) && err.status === 422 && !isIdentifierExists(err)
+
 export type ClerkIdBackfillCohort = 'unresolvable' | 'all'
 
 export type ClerkIdBackfillMode = 'count' | 'mint'
@@ -161,8 +198,22 @@ type Candidate = {
 type BackfillOutcome = {
   userId: number
   email: string
-  result: 'bound-existing' | 'created' | 'created-locked' | 'skipped' | 'failed'
+  /**
+   * `unmintable` is a refusal Clerk will repeat for this row, so nothing is
+   * gained by retrying it; `failed` is an answer a retry could change, and the
+   * summary fails the job when any row carries it.
+   */
+  result:
+    | 'bound-existing'
+    | 'created'
+    | 'created-locked'
+    | 'skipped'
+    | 'unmintable'
+    | 'failed'
   clerkId?: string
+  /** Clerk's HTTP status and field codes, when it answered with an error. */
+  clerkStatus?: number
+  clerkErrorCodes?: string[]
   reason?: string
 }
 
@@ -303,6 +354,10 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       '[ClerkIdBackfill] summary',
     )
 
+    // Only a `failed` row is worth another attempt. An `unmintable` one is
+    // already in `byResult`, and the job finishes so the dispatch reports the
+    // remainder instead of dead-lettering the whole batch over rows that can
+    // never succeed.
     if (failures.length > 0) {
       // Fails the job so pg-boss retries it. The retry stays inside the first
       // attempt's id prefix, so a limited dispatch never grows past `limit`.
@@ -457,12 +512,18 @@ export class UserClerkIdBackfillService extends createPrismaBase(MODELS.User) {
       }
     } catch (err) {
       // One user's failure must not abandon the rest of the run: the summary
-      // fails the job at the end, which is what pages someone.
+      // fails the job at the end for anything a retry could change, which is
+      // what pages someone.
+      const codes = clerkErrorCodes(err)
       return {
         userId: candidate.id,
         email,
-        result: 'failed',
-        reason: err instanceof Error ? err.message : String(err),
+        result: isUnmintableRefusal(err) ? 'unmintable' : 'failed',
+        ...(isClerkErrorShape(err) && err.status !== undefined
+          ? { clerkStatus: err.status }
+          : {}),
+        ...(codes.length > 0 ? { clerkErrorCodes: codes } : {}),
+        reason: describeError(err),
       }
     }
   }
