@@ -302,14 +302,23 @@ test('a resident signs up through the office’s link and the office can see whe
       'the match step recorded the resident’s person',
     ).toBeTruthy()
 
-    // The resident's own address is attributed to their sign-up — not to an
-    // upload, and not to the voter file. This is the per-field provenance the
-    // stack added, and it is answered from gp-api's Postgres, so it does not
-    // depend on the warehouse.
     const { data: sources } = await official.client.get<Sources>(
       `/v1/contacts/${personId}/sources`,
     )
-    expect(sources.fields.address).toEqual({ kind: 'resident_signup' })
+    // The resident's own address is attributed to their sign-up only where the
+    // read can honour that claim. `sourcesFor` requires `hasResidentLayer` —
+    // which is `PEOPLE_DBX_RESIDENT_LAYER === 'true'`, off in every environment
+    // — so with the layer off the address reports `constituent_file`, the same
+    // as any other L2 person. That is the CORRECT flag-off answer, not a
+    // failure: claiming `resident_signup` here would label an L2 address as one
+    // the resident typed, which is the bug the gating exists to prevent.
+    //
+    // So the flag-off behaviour is what is pinned, and the `resident_signup`
+    // claim is the other half of the fixme below.
+    expect(
+      sources.fields.address,
+      'with the resident layer off, the address is not claimed as the sign-up’s',
+    ).toEqual({ kind: 'constituent_file' })
 
     // 5. The people read's source vocabulary for this office.
     //
@@ -388,11 +397,15 @@ test('a resident signs up through the office’s link and the office can see whe
  *
  * **Until then**, the assertions above are the strongest true thing the suite
  * can reach: the resident's row exists with the right keys (the `resident`
- * membership, the profile, `User.residentPersonId`), the per-field provenance
- * reports `resident_signup`, and the read's `residentSignup` path compiles and
- * answers. What none of them can say is that a *warehouse* read returns the
- * resident — that is exactly what this test is for, and it cannot be said
- * honestly yet.
+ * membership, the profile, `User.residentPersonId`), the read's
+ * `residentSignup` filter is accepted where the Win-only values are refused and
+ * answers nobody, and the per-field source reports `constituent_file` — which
+ * is the *correct* flag-off answer, because `sourcesFor` requires
+ * `hasResidentLayer` before it will call an address the sign-up's.
+ *
+ * The other half of this test is that same `sourcesFor` call reporting
+ * `resident_signup`, plus a warehouse read returning the resident. Both flip on
+ * the same switch, so both wait on the same dbt change.
  */
 test.fixme('a warehouse read of the office’s people returns the resident with ContactSource residentSignup', async () => {
   // Empty on purpose. Un-skipping this before the dbt column and the switch
