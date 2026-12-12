@@ -40,7 +40,11 @@ describe('admin job dispatch', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
     const names = res.data.map((job: { name: string }) => job.name)
-    expect(names).toEqual(['winOfficeResearchBackfill', 'winReplyBackfill'])
+    expect(names).toEqual([
+      'userClerkIdBackfill',
+      'winOfficeResearchBackfill',
+      'winReplyBackfill',
+    ])
     const reply = res.data.find(
       (job: { name: string }) => job.name === 'winReplyBackfill',
     )
