@@ -256,15 +256,21 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       [row],
       { signal, strictAddress: true },
     )
-    const [top] = candidates
-    // Two candidates means two reads for one screen that shows one person, so
-    // only the strongest gets read back — and only when it is worth showing.
-    if (!top || !isWorthShowing(top)) return { candidates, people: new Map() }
+    // Ranked here, not read off the statement's row order, so the person this
+    // reads back is the same one runMatch offers the resident. The statement
+    // already orders by the same score, but only one of the two orderings may
+    // decide who gets shown.
+    const [top] = rankCandidates(candidates)
+    // One screen shows one person, so only the strongest gets read back — and
+    // only when it is worth showing.
+    if (!top || !isWorthShowing(top.candidate)) {
+      return { candidates, people: new Map() }
+    }
 
     const { people } = await this.voterQuery.findPeople(
       ListPeopleDTO.create({
         districtId: district.districtId,
-        filters: { id: { in: [top.personId] } },
+        filters: { id: { in: [top.candidate.personId] } },
         resultsPerPage: 1,
         page: 1,
         skipCount: true,
