@@ -33,9 +33,11 @@ export const ResidentProfileAddressSchema = z.object({
 })
 export type ResidentProfileAddress = z.infer<typeof ResidentProfileAddressSchema>
 
-// What the resident's onboarding step writes, and what it reads back. Only the
-// address and the consent come from the client: `consentAcceptedAt` is stamped
-// server-side, because a client-supplied timestamp is not evidence of consent.
+// What the resident's onboarding step writes. Only the address and the consent
+// version come from the client: `consentAcceptedAt` is stamped server-side,
+// because a client-supplied timestamp is not evidence of consent. It is not a
+// field here at all, so a body that carries one has it stripped before the
+// service ever sees it.
 export const ResidentProfileWriteRequestSchema =
   ResidentProfileAddressSchema.extend({
     officeSlug: z.string().min(1).max(100),
@@ -45,6 +47,11 @@ export type ResidentProfileWriteRequest = z.infer<
   typeof ResidentProfileWriteRequestSchema
 >
 
+// What the step reads back: the address, which is one fact about the resident
+// and shared by every office they join, plus the consent THIS office holds.
+// The consent fields are null until this office has its own, which is what
+// tells the webapp a second office still owes the step even though the address
+// is already saved.
 export const ResidentProfileSchema = z.object({
   addressLine1: z.string(),
   addressLine2: z.string().nullable(),
@@ -52,13 +59,15 @@ export const ResidentProfileSchema = z.object({
   state: z.string(),
   zip: z.string(),
   googlePlaceId: z.string().nullable(),
-  consentVersion: z.string(),
-  consentAcceptedAt: zCoerceDate(),
+  consentVersion: z.string().nullable(),
+  consentAcceptedAt: zCoerceDate().nullable(),
 })
 export type ResidentProfile = z.infer<typeof ResidentProfileSchema>
 
-// `profile` is null until the onboarding step is saved, which is what tells the
-// webapp whether a freshly joined resident still has the address step to do.
+// `profile` is null until the address step is saved for the resident at all,
+// which is a different thing from this office holding consent: a resident who
+// joins a second office reads back their address with null consent and is sent
+// through the step again, without being asked for the address twice.
 export const ResidentProfileLookupResponseSchema = z.object({
   profile: ResidentProfileSchema.nullable(),
 })

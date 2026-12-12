@@ -37,6 +37,12 @@ view and the team operations describe the same set of people, and a panel member
 is not in it. `syncRemovalToHubspot` counts only non-resident rows, so a panel
 membership cannot keep `team_role` alive on a removed member's contact.
 
+**A resident row carries its office's consent.** `consentVersion` and
+`consentAcceptedAt` are null for every team role and for a resident who has not
+finished setup; they are written only by `PUT /v1/resident-join/profile`, for
+the caller's own row. The address stays on `ResidentProfile`, one per user (ADR
+`2026-12-12-resident-address-per-user-consent-per-office.md`).
+
 **The active-org cookie never names a panel.** The org-slug cookie is the
 ambient organization for every request's `X-Organization-Slug`, and a resident
 row opens no org-scoped route, so naming it 403s the whole dashboard. The webapp

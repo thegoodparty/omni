@@ -39,7 +39,9 @@ vi.mock('next/navigation', () => ({
 // AddressAutocomplete pulls the Google Places widget in; the page under test is
 // about its gates and its exits, not that field.
 vi.mock('@shared/AddressAutocomplete', () => ({
-  default: () => <input aria-label="Street address" />,
+  default: ({ value }: { value?: string }) => (
+    <input aria-label="Street address" value={value ?? ''} readOnly />
+  ),
 }))
 
 const SLUG = 'eo-city-council'
@@ -145,16 +147,41 @@ describe('ResidentSetupPage', () => {
     expect(serverRequest).not.toHaveBeenCalled()
   })
 
-  it('forwards a resident who already answered to their shell', async () => {
+  it('forwards a resident who already consented for this office to their shell', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
     expect(await renderPage()).toBe('/resident/eo-city-council')
   })
 
+  // Consent is per office, and the address is per person. A resident who
+  // finished setup for office A and then joined office B has a profile but no
+  // consent for B, so they still owe B's step: sending them to B's shell would
+  // mean B never got its own agreement. The address they already gave comes
+  // back pre-filled, so the only new answer is the consent.
+  it('sends a resident with an address but no consent for THIS office to the step, with the address filled in', async () => {
+    serverRequest.mockResolvedValue({
+      ok: true,
+      data: {
+        profile: {
+          ...ANSWERS,
+          consentVersion: null,
+          consentAcceptedAt: null,
+        },
+      },
+    })
+
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
+    expect(screen.getByPlaceholderText('Asheville')).toHaveValue('Asheville')
+    expect(screen.getByPlaceholderText('28801')).toHaveValue('28801')
+    expect(screen.getByTestId('resident-consent')).not.toBeChecked()
+  })
+
   // The inverse of the org switcher's rule, from the same helper: onboarding is
   // one page under the setup path and the shell is where an org lives. A
   // resident who finished is sent to the shell, never back through the step.
-  it('never renders the step twice for the same resident', async () => {
+  it('never renders the step twice for the same resident and office', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
     const destination = await renderPage()

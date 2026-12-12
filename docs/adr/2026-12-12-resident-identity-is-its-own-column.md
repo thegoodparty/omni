@@ -58,8 +58,9 @@ would have to be re-parsed with all the ambiguity that implies.
   a hand-typed address and a Places suggestion differently.
 - **Key the profile to the membership instead of the user.** One row per
   `(office, user)` would re-ask a resident for the same address on every panel
-  they join, and lose the consent record when they leave one. The profile is a
-  fact about the person, not about the office.
+  they join, when the address is a fact about the person. Consent is the part
+  that belongs to an office, and it moved there instead — see
+  `2026-12-12-resident-address-per-user-consent-per-office.md`.
 
 ## Revisit if
 

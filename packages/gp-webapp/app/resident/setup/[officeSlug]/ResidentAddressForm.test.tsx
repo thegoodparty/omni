@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { screen } from '@testing-library/react'
+import type { ResidentProfile } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import ResidentAddressForm from './ResidentAddressForm'
@@ -93,16 +94,17 @@ beforeEach(() => {
         googlePlaceId: null,
         consentVersion: RESIDENT_CONSENT_VERSION,
         consentAcceptedAt: new Date(),
-      },
+      } satisfies ResidentProfile,
     },
   })
 })
 
-const renderForm = () =>
+const renderForm = (initialAddress: ResidentProfile | null = null) =>
   render(
     <ResidentAddressForm
       officeSlug="eo-city-council"
       officeName="City Council"
+      initialAddress={initialAddress}
     />,
   )
 
@@ -170,6 +172,49 @@ describe('ResidentAddressForm', () => {
       'href',
       '/resident/eo-city-council',
     )
+  })
+
+  // A resident who joined a second office already gave their address to the
+  // first one, so the form opens filled in and only the consent is new. The
+  // write still carries the address, which is what makes the row the same one
+  // they already had.
+  it('opens pre-filled for a resident who already gave an address, with consent unchecked', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm({
+      addressLine1: '12 Elm St',
+      addressLine2: null,
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: null,
+      consentVersion: null,
+      consentAcceptedAt: null,
+    })
+
+    expect(screen.getByLabelText('Street address')).toHaveValue('12 Elm St')
+    expect(screen.getByPlaceholderText('Asheville')).toHaveValue('Asheville')
+    expect(screen.getByTestId('resident-consent')).not.toBeChecked()
+    expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
+
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(writes).toEqual([
+      expect.objectContaining({
+        officeSlug: 'eo-city-council',
+        addressLine1: '12 Elm St',
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        consentVersion: RESIDENT_CONSENT_VERSION,
+      }),
+    ])
+    expect(replace).toHaveBeenCalledWith('/resident/eo-city-council')
   })
 })
 

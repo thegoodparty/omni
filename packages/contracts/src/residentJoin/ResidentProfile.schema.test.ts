@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ResidentProfileWriteRequestSchema,
   ResidentProfileAddressSchema,
+  ResidentProfileSchema,
 } from './ResidentProfile.schema'
 
 // The address is stored as its components, never a formatted line, because
@@ -123,5 +124,52 @@ describe('ResidentProfileWriteRequestSchema', () => {
         officeSlug: '',
       }).success,
     ).toBe(false)
+  })
+
+  // `consentAcceptedAt` is stamped by gp-api, so it is not a field the client
+  // can send. The schema strips it, which is what keeps a client-supplied time
+  // from ever reaching the service as evidence of consent.
+  it('drops a client-supplied consent timestamp', () => {
+    expect(
+      ResidentProfileWriteRequestSchema.parse({
+        ...base,
+        consentAcceptedAt: '2020-01-01T00:00:00.000Z',
+      }),
+    ).not.toHaveProperty('consentAcceptedAt')
+  })
+})
+
+describe('ResidentProfileSchema', () => {
+  const address = {
+    addressLine1: '12 Elm St',
+    addressLine2: null,
+    city: 'Asheville',
+    state: 'NC',
+    zip: '28801',
+    googlePlaceId: null,
+  }
+
+  // The read carries the address, which is one fact about the person, plus
+  // THIS office's consent. Null consent is a resident who joined a second
+  // office and still owes that office its agreement.
+  it('allows the consent to be absent for an office that has none', () => {
+    expect(
+      ResidentProfileSchema.parse({
+        ...address,
+        consentVersion: null,
+        consentAcceptedAt: null,
+      }),
+    ).toEqual({ ...address, consentVersion: null, consentAcceptedAt: null })
+  })
+
+  it('carries the consent when this office holds one', () => {
+    const parsed = ResidentProfileSchema.parse({
+      ...address,
+      consentVersion: 'v1',
+      consentAcceptedAt: '2026-12-12T00:00:00.000Z',
+    })
+
+    expect(parsed.consentVersion).toBe('v1')
+    expect(parsed.consentAcceptedAt).toBeInstanceOf(Date)
   })
 })

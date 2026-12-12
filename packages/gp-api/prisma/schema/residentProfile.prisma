@@ -1,26 +1,24 @@
-/// A resident's onboarding answers, one row per resident account. The address
-/// is what later matching resolves to a civics Person (written to
-/// `User.residentPersonId`); the consent version and timestamp are the record
-/// that they agreed to be contacted. Independent of any one office: the same
-/// resident can hold panel memberships on more than one, and moving out of one
-/// district does not lose the consent they gave.
+/// A resident's address, one row per resident account. The address is what
+/// later matching resolves to a civics Person (written to
+/// `User.residentPersonId`). The ADDRESS is a fact about the person, so it is
+/// stored once and reused for every office they join. CONSENT is an agreement
+/// with a specific office, so it lives on that office's
+/// `OrganizationMembership` row, not here.
 model ResidentProfile {
-  id                String   @id @default(uuid(7))
-  createdAt         DateTime @default(now()) @map("created_at")
-  updatedAt         DateTime @updatedAt @map("updated_at")
-  userId            Int      @unique @map("user_id")
-  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  addressLine1      String   @map("address_line1")
-  addressLine2      String?  @map("address_line2")
-  city              String
-  state             String
-  zip               String
+  id            String   @id @default(uuid(7))
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  userId        Int      @unique @map("user_id")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addressLine1  String   @map("address_line1")
+  addressLine2  String?  @map("address_line2")
+  city          String
+  state         String
+  zip           String
   /// Google Places' id for the suggestion the resident picked, or null when
   /// they typed the address in. Provenance only: it is never the source of the
   /// stored components.
-  googlePlaceId     String?  @map("google_place_id")
-  consentVersion    String   @map("consent_version")
-  consentAcceptedAt DateTime @map("consent_accepted_at")
+  googlePlaceId String?  @map("google_place_id")
 
   @@map("resident_profile")
 }

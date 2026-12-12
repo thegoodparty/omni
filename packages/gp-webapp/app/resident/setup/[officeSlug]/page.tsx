@@ -29,8 +29,14 @@ export const dynamic = 'force-dynamic'
 //
 // The steps live here rather than in the URL because they are one task with one
 // answer each, and the second (the voter-file match) is coming next: a resident
-// who has answered the address is forwarded to their shell, which keeps the
-// flow resumable without a step in the path.
+// who has consented for this office is forwarded to their shell, which keeps
+// the flow resumable without a step in the path.
+//
+// The gate is consent for THIS office, not "does a profile exist". The address
+// is a fact about the person and is stored once, but consent is an agreement
+// with one office: a resident who joined a second office has a profile already,
+// and must still be asked to agree to the second one. The form is pre-filled
+// with the address they already gave, so the only new answer is the consent.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -85,12 +91,17 @@ export default async function ResidentSetupPage({
       </div>
     )
   }
-  if (existing.data.profile) redirect(residentPath(officeSlug))
+  const profile = existing.data.profile
+  // Consent for this office is the whole gate. A resident who has an address
+  // but no consent here (a second office, or a first visit that never
+  // finished) still owes the step.
+  if (profile?.consentAcceptedAt) redirect(residentPath(officeSlug))
 
   return (
     <ResidentSetup
       officeSlug={officeSlug}
       officeName={office.officeName ?? 'your elected official'}
+      initialAddress={profile}
     />
   )
 }

@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import type { ResidentProfile } from '@goodparty_org/contracts'
 import {
   Button,
   Checkbox,
@@ -32,14 +33,6 @@ type AddressFields = {
   zip: string
 }
 
-const EMPTY_ADDRESS: AddressFields = {
-  addressLine1: '',
-  addressLine2: '',
-  city: '',
-  state: '',
-  zip: '',
-}
-
 const Field = ({
   id,
   label,
@@ -61,8 +54,11 @@ const Field = ({
 // but stored as its components (what later matching needs), and a resident who
 // types their address instead gets the same fields.
 //
-// There is no edit path: the setup page forwards a resident who already
-// answered, so this form only ever renders empty and always creates.
+// The address is a fact about the person, so a resident who joined a second
+// office arrives with theirs already filled in; the consent is an agreement
+// with THIS office, so it always starts unchecked. The save re-writes the same
+// address (harmlessly: it is unchanged) and stamps consent on this office's
+// membership.
 //
 // The consent line is a single placeholder constant with a version beside it,
 // so product can replace the words and bump the version in one place and every
@@ -70,13 +66,23 @@ const Field = ({
 export default function ResidentAddressForm({
   officeSlug,
   officeName,
+  initialAddress,
 }: {
   officeSlug: string
   officeName: string
+  initialAddress: ResidentProfile | null
 }): React.JSX.Element {
   const router = useRouter()
-  const [address, setAddress] = useState<AddressFields>(EMPTY_ADDRESS)
-  const [placeId, setPlaceId] = useState<string | null>(null)
+  const [address, setAddress] = useState<AddressFields>({
+    addressLine1: initialAddress?.addressLine1 ?? '',
+    addressLine2: initialAddress?.addressLine2 ?? '',
+    city: initialAddress?.city ?? '',
+    state: initialAddress?.state ?? '',
+    zip: initialAddress?.zip ?? '',
+  })
+  const [placeId, setPlaceId] = useState<string | null>(
+    initialAddress?.googlePlaceId ?? null,
+  )
   const [agreed, setAgreed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)

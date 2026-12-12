@@ -25,8 +25,9 @@ type ResidentJoinableOffice = {
   office: ResidentJoinOffice
 }
 
-// The one shape a resident profile is read back in. Spelled out rather than
-// returned whole so the row's id, user id and timestamps never cross.
+// The address half of a resident's onboarding answers. Spelled out rather than
+// returned whole so the row's id, user id and timestamps never cross. Consent
+// is NOT here: it is per office, and comes off the caller's membership.
 const RESIDENT_PROFILE_SELECT = {
   addressLine1: true,
   addressLine2: true,
@@ -34,8 +35,6 @@ const RESIDENT_PROFILE_SELECT = {
   state: true,
   zip: true,
   googlePlaceId: true,
-  consentVersion: true,
-  consentAcceptedAt: true,
 } as const
 
 // A resident signs themselves up for an elected official's civic panel. This
@@ -125,48 +124,94 @@ export class ResidentJoinService extends createPrismaBase(
   // same way the membership is: a resident row on a real, still-open Serve
   // office, or nothing. Uses the cached office resolution because a read
   // authorises no new row, so a repeat visit of this page costs no flag call.
+  //
+  // Two facts with two owners: the address, which is one per person, and the
+  // consent, which is an agreement with THIS office and lives on this office's
+  // membership. A resident who joined a second office reads back the address
+  // they already gave with null consent, which is how the page knows to ask
+  // them again for the office and not for the address.
   async profile(
     officeSlug: string,
     user: User,
   ): Promise<ResidentProfileLookupResponse> {
-    await this.requireResident(officeSlug, user, { cached: true })
-    const profile = await this.client.residentProfile.findUnique({
-      where: { userId: user.id },
-      select: RESIDENT_PROFILE_SELECT,
+    const organizationSlug = await this.requireResident(officeSlug, user, {
+      cached: true,
     })
-    return { profile }
+    const [profile, membership] = await Promise.all([
+      this.client.residentProfile.findUnique({
+        where: { userId: user.id },
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.findUnique({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug,
+            userId: user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    if (!profile) return { profile: null }
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership?.consentVersion ?? null,
+        consentAcceptedAt: membership?.consentAcceptedAt ?? null,
+      },
+    }
   }
 
   // Upsert, so the address step can be revisited without a second row, and
   // every write re-checks the gate: an office that closed since the resident
-  // joined stops accepting new answers. The consent timestamp is stamped here,
-  // never taken from the caller — a client-supplied time is not evidence of
-  // anything.
+  // joined stops accepting new answers. The address is written once per
+  // resident, because it is a fact about the person. The consent is stamped on
+  // THIS office's membership, because it is an agreement with this office: the
+  // timestamp comes from here, never from the caller, and re-saving the address
+  // for one office never touches another office's consent.
   async saveProfile(
     input: ResidentProfileWriteRequest,
     user: User,
   ): Promise<ResidentProfileUpsertResponse> {
     // The uncached resolution, for the same reason joining uses it: this
     // writes a real row and must see a panel the moment it closes.
-    await this.requireResident(input.officeSlug, user, { cached: false })
+    const organizationSlug = await this.requireResident(
+      input.officeSlug,
+      user,
+      { cached: false },
+    )
 
-    const answers = {
+    const address = {
       addressLine1: input.addressLine1,
       addressLine2: input.addressLine2,
       city: input.city,
       state: input.state,
       zip: input.zip,
       googlePlaceId: input.googlePlaceId,
-      consentVersion: input.consentVersion,
-      consentAcceptedAt: new Date(),
     }
-    const profile = await this.client.residentProfile.upsert({
-      where: { userId: user.id },
-      create: { userId: user.id, ...answers },
-      update: answers,
-      select: RESIDENT_PROFILE_SELECT,
-    })
-    return { profile }
+    const consentAcceptedAt = new Date()
+    const [profile, membership] = await this.client.$transaction([
+      this.client.residentProfile.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, ...address },
+        update: address,
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.update({
+        where: {
+          organizationSlug_userId: { organizationSlug, userId: user.id },
+        },
+        data: { consentVersion: input.consentVersion, consentAcceptedAt },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership.consentVersion,
+        consentAcceptedAt: membership.consentAcceptedAt,
+      },
+    }
   }
 
   // The write line for a resident profile: the caller must hold a `resident`
@@ -178,7 +223,7 @@ export class ResidentJoinService extends createPrismaBase(
     officeSlug: string,
     user: User,
     { cached }: { cached: boolean },
-  ): Promise<void> {
+  ): Promise<string> {
     const resolved = cached
       ? await this.resolveJoinableOfficeCached(officeSlug)
       : await this.resolveJoinableOffice(officeSlug)
@@ -196,6 +241,7 @@ export class ResidentJoinService extends createPrismaBase(
     if (membership?.role !== OrganizationRole.resident) {
       throw new NotFoundException('Office not found')
     }
+    return resolved.organization.slug
   }
 
   // The one predicate both routes share: a real Serve office (an `eo-` org

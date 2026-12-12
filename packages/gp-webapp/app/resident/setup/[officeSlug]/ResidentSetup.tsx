@@ -1,4 +1,5 @@
 import { Stepper } from '@styleguide'
+import type { ResidentProfile } from '@goodparty_org/contracts'
 import ResidentAddressForm from './ResidentAddressForm'
 
 // The resident's onboarding for one office, as one page with a step model
@@ -14,9 +15,11 @@ const SETUP_STEPS = ['Where you live'] as const
 export default function ResidentSetup({
   officeSlug,
   officeName,
+  initialAddress,
 }: {
   officeSlug: string
   officeName: string
+  initialAddress: ResidentProfile | null
 }): React.JSX.Element {
   const currentStep = 1
 
@@ -30,7 +33,11 @@ export default function ResidentSetup({
             overline={officeName}
           />
         )}
-        <ResidentAddressForm officeSlug={officeSlug} officeName={officeName} />
+        <ResidentAddressForm
+          officeSlug={officeSlug}
+          officeName={officeName}
+          initialAddress={initialAddress}
+        />
       </div>
     </div>
   )
