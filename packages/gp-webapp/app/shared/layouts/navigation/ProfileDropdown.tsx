@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { FaChevronDown, FaExternalLinkAlt, FaUserCircle } from 'react-icons/fa'
-import { Settings } from 'lucide-react'
+import { SettingsIcon } from '@styleguide/components/ui/icons'
 import { memo, useEffect } from 'react'
 import { RiLogoutBoxFill } from 'react-icons/ri'
 import UserAvatar from '@shared/user/UserAvatar'
@@ -33,7 +33,7 @@ const ACCOUNT_LINK: NavLink = {
   id: 'account',
   label: 'Account Settings',
   href: '/dashboard/account',
-  icon: <Settings size={16} />,
+  icon: <SettingsIcon size={16} />,
 }
 
 interface ProfileDropdownProps {

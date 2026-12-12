@@ -1,6 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { LoaderCircle } from 'lucide-react'
 import { cn } from '@styleguide/lib/utils'
 import {
   IconButton,
@@ -8,7 +7,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@styleguide'
-import { InfoIcon, RefreshIcon } from '@styleguide/components/ui/icons'
+import {
+  InfoIcon,
+  LoaderCircleIcon,
+  RefreshIcon,
+} from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { onboardingDistrictStatsQueryOptions } from 'app/onboarding/components/VoterDemographicsStep'
@@ -172,7 +175,7 @@ export const DistrictStoryStep = ({
         className="flex min-h-[40vh] items-center justify-center"
         data-testid="district-story-loading"
       >
-        <LoaderCircle className="animate-spin text-muted-foreground" />
+        <LoaderCircleIcon className="animate-spin text-muted-foreground" />
       </div>
     )
   }

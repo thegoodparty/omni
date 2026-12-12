@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRightIcon } from '@styleguide/components/ui/icons'
 import { formatDayTime, formatShortDate } from '@shared/briefings/dateHelpers'
 import type { BriefingSummary, BriefingStatus } from '@shared/briefings/types'
 
@@ -72,7 +72,7 @@ export default function BriefingListRow({ summary }: Props): React.JSX.Element {
         </span>
       ) : null}
 
-      <ChevronRight
+      <ChevronRightIcon
         aria-hidden
         className="size-4 shrink-0 text-muted-foreground"
       />

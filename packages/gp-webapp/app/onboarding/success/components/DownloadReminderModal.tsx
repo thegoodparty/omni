@@ -1,6 +1,6 @@
 'use client'
 
-import { Download } from 'lucide-react'
+import { DownloadIcon } from '@styleguide/components/ui/icons'
 import {
   Button,
   Dialog,
@@ -54,7 +54,7 @@ const DownloadReminderModal = ({
     <Button
       type="button"
       variant="default"
-      icon={<Download className="size-5" />}
+      icon={<DownloadIcon className="size-5" />}
       loading={downloading || !planReady}
       loadingText={!planReady && !downloading ? 'Preparing Plan…' : undefined}
       onClick={onDownloadNow}

@@ -1,6 +1,12 @@
 'use client'
 
-import { Camera, FileText, Pencil, X, Loader2 } from 'lucide-react'
+import {
+  CameraIcon,
+  FileTextIcon,
+  Loader2Icon,
+  PencilIcon,
+  XMarkIcon,
+} from '@styleguide/components/ui/icons'
 
 export type NotePillKind = 'typed' | 'image' | 'file'
 
@@ -16,9 +22,9 @@ type Props = {
 }
 
 const ICON_FOR_KIND = {
-  typed: Pencil,
-  image: Camera,
-  file: FileText,
+  typed: PencilIcon,
+  image: CameraIcon,
+  file: FileTextIcon,
 } as const
 
 /**
@@ -47,9 +53,9 @@ export default function NotePill({
         className="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? (
-          <Loader2 className="size-3 animate-spin" aria-hidden />
+          <Loader2Icon className="size-3 animate-spin" aria-hidden />
         ) : (
-          <X className="size-3" aria-hidden />
+          <XMarkIcon className="size-3" aria-hidden />
         )}
       </button>
     </span>

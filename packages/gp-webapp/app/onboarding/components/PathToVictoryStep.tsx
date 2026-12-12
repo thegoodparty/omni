@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, Sparkles } from 'lucide-react'
+import { CheckIcon, SparklesIcon } from '@styleguide/components/ui/icons'
 import {
   Accordion,
   AccordionContent,
@@ -231,7 +231,7 @@ const ChecklistItem = ({
         isChecked ? 'bg-blue-600 text-white' : 'bg-muted text-muted-foreground'
       }`}
     >
-      <Check className="size-4" aria-hidden="true" />
+      <CheckIcon className="size-4" aria-hidden="true" />
     </span>
     <span className="text-sm leading-6 text-foreground">{text}</span>
   </li>
@@ -249,7 +249,7 @@ const BuildingPathToVictory = ({
   <Card className="mx-auto max-w-2xl rounded-2xl border-blue-100 bg-linear-to-b from-blue-50 to-white shadow-none">
     <CardContent className="space-y-6 p-8 text-center">
       <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-blue-100 text-components-input-active">
-        <Sparkles className="size-5" aria-hidden="true" />
+        <SparklesIcon className="size-5" aria-hidden="true" />
       </span>
       <div className="space-y-2">
         <h2 className="text-2xl leading-8 font-bold text-foreground">

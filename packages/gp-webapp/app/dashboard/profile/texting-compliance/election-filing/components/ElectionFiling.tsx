@@ -1,5 +1,5 @@
 'use client'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeftIcon } from '@styleguide/components/ui/icons'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import ElectionFilingForm from './ElectionFilingForm'
@@ -14,7 +14,7 @@ export default function ElectionFiling(): React.JSX.Element {
       <div className="mx-auto w-full max-w-2xl p-4">
         <div className="flex items-center justify-between">
           <Link href="/dashboard/account" aria-label="Back to account">
-            <ChevronLeft className="h-6 w-6" />
+            <ChevronLeftIcon className="h-6 w-6" />
           </Link>
           <div className="font-medium md:text-xl">Election filing</div>
           <div>&nbsp;</div>

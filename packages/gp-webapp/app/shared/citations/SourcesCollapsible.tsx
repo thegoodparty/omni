@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Plus, ExternalLink } from 'lucide-react'
+import { ExternalLinkIcon, PlusIcon } from '@styleguide/components/ui/icons'
 import {
   Collapsible,
   CollapsibleContent,
@@ -46,7 +46,7 @@ const SourcesCollapsible = ({
         className="flex w-full items-center justify-between rounded-md py-2 text-left text-sm font-semibold text-foreground transition-colors [&[data-state=open]>svg]:rotate-45"
       >
         <span>Sources ({sources.length})</span>
-        <Plus
+        <PlusIcon
           aria-hidden
           className="size-4 shrink-0 text-muted-foreground transition-transform duration-[250ms] ease-out"
         />
@@ -79,7 +79,7 @@ const SourcesCollapsible = ({
                       className="inline-flex items-start gap-1 text-sm font-semibold text-info-600 hover:underline"
                     >
                       <span>{s.displayName}</span>
-                      <ExternalLink
+                      <ExternalLinkIcon
                         aria-hidden
                         className="mt-1 size-3 shrink-0"
                       />

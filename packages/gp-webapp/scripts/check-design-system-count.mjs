@@ -50,7 +50,7 @@ const BASELINES = {
   // main without lowering the baseline.
   rawElements: 130,
   hexClasses: 24,
-  lucideImporters: 61,
+  lucideImporters: 0,
   // 2026-11-11: initial baseline, measured on main.
   // +1: ImportedInFilter's Select all link copies VoterFileStep's group
   // heading (section 7, step 1).

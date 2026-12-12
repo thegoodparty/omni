@@ -1,5 +1,5 @@
 'use client'
-import { Mic, MicOff } from 'lucide-react'
+import { MicIcon, MicOffIcon } from '@styleguide/components/ui/icons'
 import { useDictation } from '../../shared/dictation/useDictation'
 
 const FEATURE_FLAG_ENABLED =
@@ -56,9 +56,9 @@ export default function DictationDemoWidget() {
           className="inline-flex items-center justify-center gap-2 rounded-full border border-foreground bg-background px-4 h-9 text-sm font-semibold transition-colors hover:bg-base-accent hover:text-base-accent-foreground disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isActive ? (
-            <MicOff className="h-4 w-4" />
+            <MicOffIcon className="h-4 w-4" />
           ) : (
-            <Mic className="h-4 w-4" />
+            <MicIcon className="h-4 w-4" />
           )}
           {buttonLabel}
         </button>
