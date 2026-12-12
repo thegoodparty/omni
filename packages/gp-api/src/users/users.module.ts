@@ -10,7 +10,6 @@ import { StripeModule } from '@/vendors/stripe/stripe.module'
 import { CrmUsersService } from './services/crmUsers.service'
 import { UsersService } from './services/users.service'
 import { UserAvatarService } from './services/userAvatar.service'
-import { UserClerkIdBackfillService } from './services/userClerkIdBackfill.service'
 import { UsersController } from './users.controller'
 
 @Global()
@@ -20,13 +19,11 @@ import { UsersController } from './users.controller'
     UsersService,
     CrmUsersService,
     UserAvatarService,
-    UserClerkIdBackfillService,
   ],
   exports: [
     UsersService,
     CrmUsersService,
     UserAvatarService,
-    UserClerkIdBackfillService,
   ],
   imports: [
     AwsModule,

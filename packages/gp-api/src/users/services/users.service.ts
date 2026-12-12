@@ -218,21 +218,19 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         )
         return this.maybeIngestAvatar(backfilled, data.avatarUrl)
       }
-      if (existingByEmail.clerkId) {
-        this.logger.warn(
-          {
-            userId: existingByEmail.id,
-            existingClerkId: existingByEmail.clerkId,
-            incomingClerkId: data.clerkId,
-          },
-          'Refused clerkId rebind: user already has a Clerk identity',
-        )
-        return null
-      }
-      const bound = await this.tryBindClerkId(existingByEmail.id, data.clerkId)
-      if (!bound) return bound
-      const backfilled = await this.maybeBackfillPhone(bound, data.phone)
-      return this.maybeIngestAvatar(backfilled, data.avatarUrl)
+      // `clerkId` is non-null on every row, so an email match always carries a
+      // different identity than the one signing in. Rebinding it would move a
+      // user's account to whichever Clerk identity claimed their address, so
+      // this refuses rather than links.
+      this.logger.warn(
+        {
+          userId: existingByEmail.id,
+          existingClerkId: existingByEmail.clerkId,
+          incomingClerkId: data.clerkId,
+        },
+        'Refused clerkId rebind: user already has a Clerk identity',
+      )
+      return null
     }
 
     const firstName = normalizePersonName(data.firstName)
@@ -323,30 +321,6 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     return user
   }
 
-  private async tryBindClerkId(
-    userId: number,
-    clerkId: string,
-  ): Promise<User | null> {
-    const updated = await this.model.updateMany({
-      where: { id: userId, clerkId: null },
-      data: { clerkId },
-    })
-    if (updated.count === 0) {
-      const refetched = await this.findUser({ id: userId })
-      if (refetched?.clerkId === clerkId) return refetched
-      this.logger.warn(
-        { userId, incomingClerkId: clerkId },
-        'Refused clerkId rebind: concurrent writer set clerkId first',
-      )
-      return null
-    }
-    this.logger.info(
-      { userId, clerkId },
-      'Linking legacy user to Clerk account',
-    )
-    return this.findUser({ id: userId })
-  }
-
   private async resolveAfterP2002(data: {
     clerkId: string
     email: string
@@ -373,7 +347,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       )
       return null
     }
-    if (byEmail.clerkId && byEmail.clerkId !== data.clerkId) {
+    if (byEmail.clerkId !== data.clerkId) {
       this.logger.warn(
         {
           userId: byEmail.id,
@@ -383,12 +357,6 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         'P2002 race: email match has different clerkId, refusing rebind',
       )
       return null
-    }
-    if (!byEmail.clerkId) {
-      const bound = await this.tryBindClerkId(byEmail.id, data.clerkId)
-      if (!bound) return bound
-      const backfilled = await this.maybeBackfillPhone(bound, data.phone)
-      return this.maybeIngestAvatar(backfilled, data.avatarUrl)
     }
     const backfilled = await this.maybeBackfillPhone(byEmail, data.phone)
     return this.maybeIngestAvatar(backfilled, data.avatarUrl)
