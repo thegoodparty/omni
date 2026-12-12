@@ -13,6 +13,9 @@ import { PinoLogger } from 'nestjs-pino'
 interface CallhubErrorData {
   error_message?: string
   detail?: string
+  // CallHub's generic "something went wrong, please try again" 4xx nests its
+  // text one level deeper than the DRF shapes above.
+  data?: { error?: string }
   [key: string]: unknown
 }
 
@@ -131,6 +134,20 @@ const isImportInProgress = (data: unknown): boolean =>
       typeof message === 'string' && IMPORT_IN_PROGRESS_PATTERN.test(message),
   )
 
+// CallHub's generic retryable error: a 400 with no code whose text asks the
+// caller to try again, nested at data.data.error. The DRF readers above never
+// looked there, so the status alone read it as permanent and a vendor blip
+// failed the caller outright (ENG-11880, 2026-12-10). Matched by phrase
+// because the body carries no code.
+const GENERIC_RETRYABLE_ERROR_PATTERN = /try again/i
+
+const isGenericRetryableError = (data?: CallhubErrorData): boolean => {
+  const message = data?.data?.error
+  return (
+    typeof message === 'string' && GENERIC_RETRYABLE_ERROR_PATTERN.test(message)
+  )
+}
+
 // Our own code for that collision, carried as `callhubDetail` on the
 // CallhubRecoverableError. CallHub sends no code for it, so this one is
 // synthetic; it lets a caller tell the collision apart from other transient
@@ -149,7 +166,40 @@ const isRecoverableDetail = (data?: CallhubErrorData): boolean => {
 }
 
 const isRecoverableBody = (data?: CallhubErrorData): boolean =>
-  isRecoverableDetail(data) || isImportInProgress(data)
+  isRecoverableDetail(data) ||
+  isImportInProgress(data) ||
+  isGenericRetryableError(data)
+
+// Statuses the shared classifier treats as TRANSIENT: 429 throttle, 401 auth (a
+// rotated/expired token recovers on the next attempt), 408 request timeout.
+// handleApiError reads the whole list, so a caller that does not repeat the
+// request keeps treating every one of them as retryable-by-someone.
+const RECOVERABLE_4XX_STATUSES = [401, 408, 429]
+
+// The subset of the above a caller may actually REPEAT the request on. A 408 is
+// transient but not repeat-safe: it says only that we stopped waiting, not that
+// CallHub refused the request before processing it, so the work may already
+// have happened. That is money on the rental POST (POST /v1/numbers/rent/
+// carries a recurring charge) — repeating a 408 there can rent and bill a
+// second number (Cursor Bugbot finding, 2026-12-10).
+const REPEATABLE_4XX_STATUSES = [401, 429]
+
+// True when a CallHub failure is safe for a caller to repeat: CallHub rejected
+// the request BEFORE processing it (a 4xx) and the shared classifier reads it
+// as transient, by status or by the verbatim vendor body. 5xx, 408 and network
+// failures are false because the request may already have executed — retrying
+// a rental on one of those could rent (and bill) a second number.
+export const isRecoverableCallhubError = (error: unknown): boolean => {
+  if (error instanceof CallhubRecoverableError) return true
+  if (error instanceof CallhubPermanentError) return false
+  if (!isAxiosError<CallhubErrorData>(error)) return false
+  const status = error.response?.status
+  if (typeof status !== 'number' || status < 400 || status >= 500) return false
+  return (
+    REPEATABLE_4XX_STATUSES.includes(status) ||
+    isRecoverableBody(error.response?.data)
+  )
+}
 
 @Injectable()
 export class CallhubErrorHandlingService {
@@ -184,12 +234,11 @@ export class CallhubErrorHandlingService {
       // 502s; the subclass only signals "permanent" to callers that retry.
       // Recoverable by STATUS (the whole class retries) or by BODY (a specific
       // code on an otherwise-permanent status — see RECOVERABLE_4XX_DETAILS).
-      const RECOVERABLE_4XX = [401, 408, 429]
       const permanent =
         typeof status === 'number' &&
         status >= 400 &&
         status < 500 &&
-        !RECOVERABLE_4XX.includes(status) &&
+        !RECOVERABLE_4XX_STATUSES.includes(status) &&
         !isRecoverableBody(data)
       if (permanent) {
         throw new CallhubPermanentError(

@@ -7,6 +7,7 @@ import {
   CallhubPermanentError,
   CallhubRecoverableError,
   CALLHUB_IMPORT_IN_PROGRESS_DETAIL,
+  isRecoverableCallhubError,
 } from './callhubErrorHandling.service'
 
 const axiosError = (status: number, data: unknown): AxiosError => {
@@ -179,6 +180,35 @@ describe('CallhubErrorHandlingService', () => {
       )
     })
 
+    // 2026-12-10, ENG-11880: CallHub answered the robocall number rental with
+    // its generic retryable 400, nesting the text at data.data.error. Neither
+    // reader above looked there, so the blip became a permanent 502.
+    it('classifies the nested generic "try again" 400 as transient', () => {
+      const thrown = classifyBody(400, {
+        data: {
+          error:
+            'Something went wrong, please try again. If problem persists, please contact support',
+        },
+      })
+
+      expect(thrown).toBeInstanceOf(CallhubRecoverableError)
+      expect(thrown).not.toBeInstanceOf(CallhubPermanentError)
+    })
+
+    it('still classifies a genuine nested 400 as permanent', () => {
+      expect(
+        classifyBody(400, { data: { error: 'Invalid campaign_type' } }),
+      ).toBeInstanceOf(CallhubPermanentError)
+    })
+
+    // The nested error is vendor-supplied, so it is not guaranteed to be a
+    // string either.
+    it('treats a non-string nested error as permanent rather than throwing', () => {
+      expect(
+        classifyBody(400, { data: { error: { message: 'try again' } } }),
+      ).toBeInstanceOf(CallhubPermanentError)
+    })
+
     it('still classifies other 400 detail codes as permanent', () => {
       expect(
         classifyBody(400, { detail: 'Status already changed!' }),
@@ -205,6 +235,64 @@ describe('CallhubErrorHandlingService', () => {
       const thrown = classifyBody(400, { detail: { code: 'x' } })
       expect(thrown).toBeInstanceOf(CallhubPermanentError)
       expect((thrown as CallhubPermanentError).callhubDetail).toBeUndefined()
+    })
+  })
+
+  // The rental path retries once on this answer, so the predicate is the one
+  // place that decides what may be repeated: a request CallHub refused before
+  // processing (4xx), never a 5xx or a network failure that may have executed.
+  describe('isRecoverableCallhubError', () => {
+    it('is true for the nested generic "try again" 400', () => {
+      expect(
+        isRecoverableCallhubError(
+          axiosError(400, {
+            data: {
+              error: 'Something went wrong, please try again.',
+            },
+          }),
+        ),
+      ).toBe(true)
+    })
+
+    it('is true for a body-recoverable detail and for a 429', () => {
+      expect(
+        isRecoverableCallhubError(
+          axiosError(400, { detail: 'over_cps_limit' }),
+        ),
+      ).toBe(true)
+      expect(isRecoverableCallhubError(axiosError(429, {}))).toBe(true)
+    })
+
+    it('is false for a permanent 400', () => {
+      expect(
+        isRecoverableCallhubError(
+          axiosError(400, { data: { error: 'Invalid' } }),
+        ),
+      ).toBe(false)
+    })
+
+    it('is false for a 408 request timeout, which may have executed', () => {
+      // 408 stays transient for handleApiError (a non-repeating caller is
+      // unchanged) but is not repeat-safe: CallHub may have processed the
+      // request before we stopped waiting.
+      expect(isRecoverableCallhubError(axiosError(408, {}))).toBe(false)
+      expect(isRecoverableCallhubError(axiosError(401, {}))).toBe(true)
+    })
+
+    it('is false for a 5xx and for a network failure with no response', () => {
+      expect(isRecoverableCallhubError(axiosError(502, {}))).toBe(false)
+      expect(isRecoverableCallhubError(new AxiosError('Network Error'))).toBe(
+        false,
+      )
+    })
+
+    it('is true for an already-mapped recoverable error and false for a permanent one', () => {
+      expect(
+        isRecoverableCallhubError(new CallhubRecoverableError('throttled')),
+      ).toBe(true)
+      expect(isRecoverableCallhubError(new CallhubPermanentError('bad'))).toBe(
+        false,
+      )
     })
   })
 })
