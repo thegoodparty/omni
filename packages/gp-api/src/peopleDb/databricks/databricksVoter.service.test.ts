@@ -151,10 +151,12 @@ describe('DatabricksVoterService', () => {
         base: 'voters',
         overlayOrgSlug: 'eo-a',
         overlayDistrictId: DISTRICT_ID,
+        overlayUploads: true,
       })
       const orgB = await service.resolveDistrict(DISTRICT_ID, {
         base: 'voters',
         overlayOrgSlug: 'eo-b',
+        overlayUploads: true,
       })
       const plain = await service.resolveDistrict(DISTRICT_ID, {
         base: 'voters',
@@ -409,6 +411,7 @@ describe('DatabricksVoterService', () => {
           base: 'voters',
           overlayOrgSlug: 'campaign-1',
           overlayDistrictId: DISTRICT_ID,
+          overlayUploads: true,
         },
         { countNewContacts: true },
       )

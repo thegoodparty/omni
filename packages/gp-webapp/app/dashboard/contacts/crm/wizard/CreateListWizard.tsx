@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FetchError } from 'ofetch'
 import { Button, DrawerTitle, Input, Stepper } from '@styleguide'
 import { useSnackbar } from 'helpers/useSnackbar'
@@ -56,6 +56,7 @@ import OverlapBar from './OverlapBar'
 import { trackListCreated } from '../shared/trackListCreated.util'
 import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import { useServeImportContactsFlag } from 'app/shared/experiments/serveImportContactsFlag'
+import { districtStatsQueryOptions } from 'app/dashboard/polls/shared/queries'
 
 type WizardStepName = 'branch' | 'conditions' | 'boundary' | 'name'
 
@@ -103,11 +104,16 @@ export default function CreateListWizard({
   const { enabled: citizenPanelsEnabled } =
     useServeCitizenPanelsFlag(isElectedOfficial)
   const { enabled: importContactsEnabled } = useServeImportContactsFlag(false)
+  // The server's own answer to whether a resident sign-up can match anyone:
+  // the stats read joins residents only when the layer is on and the office
+  // has a matched one, and only then does it report a count. Serving the pill
+  // on the flag alone offered a value that returned nobody.
+  const { data: districtStats } = useQuery(districtStatsQueryOptions)
   // Win offers the voter file and its own imports; Serve offers its residents'
   // own sign-ups. The server narrows the same two lists in
   // getFilterDimensions, so a pill here is a value the read can match.
   const sourceOptions = isElectedOfficial
-    ? citizenPanelsEnabled
+    ? citizenPanelsEnabled && (districtStats?.residentSignupCount ?? 0) > 0
       ? RESIDENT_SOURCE_OPTIONS
       : []
     : canUseProFeatures && importContactsEnabled

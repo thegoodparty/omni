@@ -23,7 +23,10 @@ export class StatsService {
   async findStats(
     dto: StatsDTO,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<ComputedDistrictStats | null> {
     return this.readLog.measure({
       op: 'stats',

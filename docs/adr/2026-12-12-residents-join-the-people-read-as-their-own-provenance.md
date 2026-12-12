@@ -50,6 +50,24 @@ The office is on the membership row, not on the field: a field-level office
 slug would leak one office's affiliation onto a person another office can read,
 and the provenance claim ("this came from their sign-up") does not need it.
 
+## The join carries two switches, not one
+
+The resident layer and the import overlay are gated by **different** feature
+flags. A Serve office can have residents with `serve-import-contacts` off, so
+controlling the shared join with a single "overlay" bit hands it data it may
+not read: an uploaded phone number that wins over L2's, a person only an
+import added, a record labelled `imported`. `PeopleDataset` therefore carries
+`overlayUploads` and `residentLayer` separately, and `contactOverlayTable`
+restricts the overlay side to `contact_source = 'resident_signup'` when
+`overlayUploads` is absent. Without it, upload-first columns project L2 alone
+(no `coalesce` fallback), `Email` and `ContactIsNew` project their empty
+values, and `ContactSource` never says `imported`.
+
+The upload marker every "how many did I upload" answer keys on is
+`o.id IS NOT NULL AND contact_source <> 'resident_signup'`, not mere presence
+of a view row: a resident has an id there too, and would otherwise be counted
+as an uploaded contact.
+
 ## The join is gated exactly like imports
 
 Databricks caches no federated query, so a join opened on a class of orgs that

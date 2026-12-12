@@ -377,14 +377,15 @@ export class ContactsService {
 
   // A Win campaign with imported contacts also reports how many of its
   // people only an import added (new contacts, not voters), so the product
-  // can show voters as the total less them. Serve counts everyone together.
+  // can show voters as the total less them. Serve counts everyone together,
+  // and an office that only joins for its residents has no imports to count.
   private countsNewContacts(
     organization: Organization,
     dataset: PeopleDataset,
   ): boolean {
     return (
       !this.hasElectedOfficeAccess(organization) &&
-      dataset.overlayOrgSlug !== undefined
+      dataset.overlayUploads === true
     )
   }
 
@@ -3399,6 +3400,10 @@ export class ContactsService {
       ({ districtId, dataset }) =>
         this.fetchStatsByDistrictId(districtId, dataset, {
           countNewContacts: this.countsNewContacts(organization, dataset),
+          // Offered to the list builder so it never shows a Source value that
+          // cannot match anyone: the resident layer has to be on for the read
+          // to be able to answer.
+          countResidentSignups: dataset.residentLayer === true,
         }),
     )
   }
@@ -3416,7 +3421,10 @@ export class ContactsService {
   async fetchStatsByDistrictId(
     districtId: string,
     dataset: PeopleDataset,
-    options: { countNewContacts?: boolean } = {},
+    options: {
+      countNewContacts?: boolean
+      countResidentSignups?: boolean
+    } = {},
   ): Promise<StatsResponse> {
     const stats = await this.peopleStatsService.findStats(
       StatsDTO.create({ districtId }),

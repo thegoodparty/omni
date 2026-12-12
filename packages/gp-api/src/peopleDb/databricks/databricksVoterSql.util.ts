@@ -214,10 +214,18 @@ const UPLOAD_FIRST_COLUMNS = [
 // Registered_Voter and inflate Win's new-contact totals, which are about
 // imports alone.
 //
+// What the join may reach is `overlayUploads` and `residentLayer`, separately,
+// because the orgs those two serve are gated by different flags. An office
+// whose only reason to join is its residents must not see an upload's values
+// or a person only an import added, which its `serve-import-contacts` flag is
+// off for. So without `overlayUploads` the overlay side is restricted to the
+// resident rows, and every upload column projects what an org with no imports
+// reads.
+//
 // The resident branch reads `contact_source`, which the view gains with the
-// resident layer (`residentLayer`), so the column is referenced only for an
-// org that has residents and only with the switch on. Before that view lands,
-// naming it fails every joined read.
+// resident layer, so the column is referenced only when `residentLayer` is set
+// for an org that has residents and only with the switch on. Before that view
+// lands, naming it fails every joined read.
 export const contactOverlayTable = (
   district: Omit<DbxDistrict, 'table'>,
   personIdMarker?: string,
@@ -231,6 +239,22 @@ export const contactOverlayTable = (
   if (!OVERLAY_VIEW_RE.test(view)) {
     throw new Error(`Refusing to read a contact overlay view named ${view}`)
   }
+  const uploads = dataset.overlayUploads === true
+  const residents = dataset.residentLayer === true
+  // `contact_source` names what the view's row is, so it is also what tells an
+  // upload row from a resident's. An upload row matched to an L2 person has
+  // `is_new` false, so `is_new` cannot stand in for this: a resident-only org
+  // would read that upload's values. Named only when the resident layer is on:
+  // on the view without it, every overlay row was an upload.
+  // Unqualified, for the overlay subquery's own WHERE; `o` is the alias it
+  // takes once the join binds it.
+  const residentRow = `${ident('contact_source')} = ${stringLiteral('resident_signup')}`
+  const isResidentRow = `o.${residentRow}`
+  const overlayRow = !residents
+    ? 'TRUE'
+    : !uploads
+      ? 'FALSE'
+      : `o.${ident('contact_source')} <> ${stringLiteral('resident_signup')}`
   const ownDistrict = district.districtId === dataset.overlayDistrictId
   const value = options?.bind ?? stringLiteral
   const state = value(district.state)
@@ -247,33 +271,53 @@ export const contactOverlayTable = (
   replace('id', 'coalesce(b.`id`, o.`id`)')
   replace('FirstName', 'coalesce(b.`FirstName`, o.`first_name`)')
   replace('LastName', 'coalesce(b.`LastName`, o.`last_name`)')
+  // An org that may not read uploads keeps L2's value even where L2 has none:
+  // a fallback would still hand it an upload's number for a person L2 left
+  // blank, which is the leak the flag exists to prevent.
   for (const [column, upload] of UPLOAD_FIRST_COLUMNS) {
-    replace(column, `coalesce(o.${ident(upload)}, b.${ident(column)})`)
+    replace(
+      column,
+      uploads
+        ? `coalesce(o.${ident(upload)}, b.${ident(column)})`
+        : `b.${ident(column)}`,
+    )
   }
   replace(
     'Residence_Addresses_State',
     `coalesce(b.\`Residence_Addresses_State\`, ${state})`,
   )
   const residentSignup = stringLiteral('residentSignup')
-  const source = dataset.residentLayer
-    ? `CASE WHEN o.${ident('contact_source')} =` +
-      ` ${stringLiteral('resident_signup')} THEN ${residentSignup}` +
-      ` WHEN coalesce(o.${ident('is_new')}, false)` +
-      ` THEN ${stringLiteral('imported')}` +
+  // What the join may say a person is. An org that may not read its uploads
+  // cannot call a person imported either, so its only sources are the file and
+  // a resident sign-up.
+  const source = residents
+    ? `CASE WHEN ${isResidentRow} THEN ${residentSignup}` +
+      (uploads
+        ? ` WHEN coalesce(o.${ident('is_new')}, false)` +
+          ` THEN ${stringLiteral('imported')}`
+        : '') +
       ` ELSE ${stringLiteral('l2')} END`
     : `CASE WHEN coalesce(o.${ident('is_new')}, false)` +
       ` THEN ${stringLiteral('imported')}` +
       ` ELSE ${stringLiteral('l2')} END`
+  // `ContactIsNew` is the import flag, never a resident's: a resident who is
+  // also an L2 voter would otherwise read as a fabricated contact.
+  const contactIsNew = uploads
+    ? `coalesce(o.${ident('is_new')}, false)`
+    : 'false'
   const projection = [
     `b.* EXCEPT (${[...replaced.keys()].map(ident).join(', ')})`,
     ...[...replaced].map(
       ([column, expression]) => `${expression} AS ${ident(column)}`,
     ),
-    'o.`email` AS `Email`',
-    'coalesce(o.`is_new`, false) AS `ContactIsNew`',
+    uploads ? 'o.`email` AS `Email`' : 'CAST(NULL AS STRING) AS `Email`',
+    `${contactIsNew} AS ${ident('ContactIsNew')}`,
     `${source} AS ${ident('ContactSource')}`,
     ...(options?.includeUploadMarker
-      ? ['o.`id` IS NOT NULL AS `OnUploadedList`']
+      ? [
+          `(o.${ident('id')} IS NOT NULL AND ${overlayRow})` +
+            ` AS ${ident('OnUploadedList')}`,
+        ]
       : []),
   ].join(', ')
   const onePerson =
@@ -282,11 +326,14 @@ export const contactOverlayTable = (
     `SELECT * FROM ${peopleTable(dataset)}` +
     ` WHERE ${scope.map(([column, value]) => `${ident(column)} = ${value}`).join(' AND ')}` +
     onePerson
-  const overlay =
-    `SELECT * FROM ${TABLE(view)}` +
-    ` WHERE organization_slug = ${value(orgSlug)}` +
-    (ownDistrict ? '' : ' AND NOT is_new') +
-    onePerson
+  // Without uploads the overlay side is the org's residents alone, so its
+  // imports cannot reach this read at all.
+  const overlayWhere = [
+    `organization_slug = ${value(orgSlug)}`,
+    ...(ownDistrict ? [] : ['NOT is_new']),
+    ...(uploads ? [] : [residentRow]),
+  ].join(' AND ')
+  const overlay = `SELECT * FROM ${TABLE(view)} WHERE ${overlayWhere}${onePerson}`
   return (
     `(SELECT ${projection} FROM (${base}) b` +
     ` FULL OUTER JOIN (${overlay}) o ON o.\`id\` = b.\`id\`)`

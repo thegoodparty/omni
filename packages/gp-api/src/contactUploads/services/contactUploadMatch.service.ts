@@ -10,6 +10,7 @@ import {
   Prisma,
 } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 
 // The rows that make an upload row part of a person: matched or added when
 // the upload ran, or picked by hand in review.
@@ -32,6 +33,10 @@ export type ContactUploadMatchForFeed = Prisma.ContactUploadMatchGetPayload<{
 export class ContactUploadMatchService extends createPrismaBase(
   MODELS.ContactUploadMatch,
 ) {
+  constructor(private readonly peopleDataset: PeopleDatasetService) {
+    super()
+  }
+
   // Every upload row pointing at this person. Unbounded on purpose: a person
   // has at most one row per upload in practice, so the person feed takes the
   // whole set rather than windowing it like the interaction channels.
@@ -50,26 +55,12 @@ export class ContactUploadMatchService extends createPrismaBase(
     organization: Organization,
     personId: string,
   ): Promise<ContactSourcesResponse> {
-    const [rows, resident] = await Promise.all([
-      this.model.findMany({
-        where: {
-          organizationSlug: organization.slug,
-          personId,
-          outcome: { in: PERSON_OUTCOMES },
-        },
-        include: {
-          upload: { select: { id: true, name: true, createdAt: true } },
-        },
-        orderBy: [
-          { upload: { createdAt: Prisma.SortOrder.desc } },
-          { rowIndex: Prisma.SortOrder.desc },
-        ],
-      }),
-      // The resident whose sign-up put this person on the office's list, if
-      // any. A resident's own address is the newest thing we know about them,
-      // so neither an upload nor the file behind it is what the field came
-      // from.
-      this.client.organizationMembership.findFirst({
+    // A field may claim a sign-up only where the read honours it: the resident
+    // layer on, and this office holding this resident. Claiming it otherwise
+    // labels an L2 address as one the resident typed.
+    const residentLayer =
+      (await this.peopleDataset.hasResidentLayer(organization.slug)) &&
+      (await this.client.organizationMembership.findFirst({
         where: {
           organizationSlug: organization.slug,
           role: OrganizationRole.resident,
@@ -79,8 +70,21 @@ export class ContactUploadMatchService extends createPrismaBase(
           },
         },
         select: { id: true },
-      }),
-    ])
+      })) !== null
+    const rows = await this.model.findMany({
+      where: {
+        organizationSlug: organization.slug,
+        personId,
+        outcome: { in: PERSON_OUTCOMES },
+      },
+      include: {
+        upload: { select: { id: true, name: true, createdAt: true } },
+      },
+      orderBy: [
+        { upload: { createdAt: Prisma.SortOrder.desc } },
+        { rowIndex: Prisma.SortOrder.desc },
+      ],
+    })
     // A person gp-api minted has no constituent file behind the fields no
     // upload supplied.
     const fallback: ContactFieldSource | null = rows.some(
@@ -88,10 +92,10 @@ export class ContactUploadMatchService extends createPrismaBase(
     )
       ? null
       : { kind: 'constituent_file' }
-    // The address a resident typed themselves, which is theirs alone: an
-    // upload can supply a line, city and ZIP too, but not on a person who
-    // signed themselves up.
-    const residentAddress: ContactFieldSource | null = resident
+    // The address a resident typed themselves. Only the address: their email
+    // and phones still come from the file or an upload, and the profile has no
+    // consent to claim those.
+    const residentAddress: ContactFieldSource | null = residentLayer
       ? { kind: 'resident_signup' }
       : null
     const sourceOf = (

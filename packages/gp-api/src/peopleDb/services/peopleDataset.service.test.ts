@@ -91,6 +91,7 @@ describe('PeopleDatasetService.resolve', () => {
       base: 'voters',
       overlayOrgSlug: 'campaign-1',
       overlayDistrictId: 'district-1',
+      overlayUploads: true,
     })
     expect(isFeatureEnabled).toHaveBeenCalledWith({
       user: 7,
@@ -135,6 +136,7 @@ describe('PeopleDatasetService.resolve', () => {
       base: 'voters',
       overlayOrgSlug: 'eo-1',
       overlayDistrictId: 'district-1',
+      overlayUploads: true,
     })
     expect(isFeatureEnabled).toHaveBeenCalledWith({
       user: 7,
@@ -155,6 +157,7 @@ describe('PeopleDatasetService.resolve', () => {
       base: 'voters',
       overlayOrgSlug: 'eo-1',
       overlayDistrictId: 'override-1',
+      overlayUploads: true,
     })
     expect(getPositionById).not.toHaveBeenCalled()
   })

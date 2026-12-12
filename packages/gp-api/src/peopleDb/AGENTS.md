@@ -142,12 +142,31 @@ a sign-up.
 It is gated exactly like imports, and for the reason ENG-11574 taught: a live
 `hasResidentLayer` existence check, so an office with no matched residents
 never joins the view, and reads the plain table as if the layer did not exist.
-`PeopleDataset.residentLayer` carries the answer; `contactOverlayTable` reads
-`contact_source` only when it is true. A second, env-level switch
-(`PEOPLE_DBX_RESIDENT_LAYER`, off everywhere) holds the whole layer back until
-gp-data-platform ships the column: naming a column the view lacks fails every
-joined read, so the reference cannot go out ahead of it, and the same switch is
-the kill switch afterwards.
+A second, env-level switch (`PEOPLE_DBX_RESIDENT_LAYER`, off everywhere) holds
+the whole layer back until gp-data-platform ships the column: naming a column
+the view lacks fails every joined read, so the reference cannot go out ahead of
+it, and the same switch is the kill switch afterwards.
+
+**The join has two flags, not one, and that is load-bearing.** The resident
+layer and the import overlay are gated by *different* feature flags — a Serve
+office can have residents and `serve-import-contacts` off — so
+`PeopleDataset` carries `overlayUploads` and `residentLayer` separately, and
+`contactOverlayTable` varies what the overlay side may reach on both:
+
+- Without `overlayUploads` the overlay subquery is filtered to
+  `contact_source = 'resident_signup'`, so an upload row cannot join at all.
+- Upload-first projections then read L2 only (`b.\`…\``, no `coalesce` with
+  `o.` — a fallback would still hand the office an upload's number for a person
+  L2 left blank), `Email` projects NULL, `ContactIsNew` projects false, and
+  `ContactSource` never says `imported`.
+- The upload marker (`OnUploadedList`) keys on `o.id IS NOT NULL AND
+  contact_source <> 'resident_signup'`, never on mere presence of a view row: a
+  resident row carries an id too, and `readUploadedContactCounts` would
+  otherwise count residents as uploaded contacts.
+
+Anything that asks "does this read see imports" keys on `overlayUploads`;
+anything that asks "does it see residents" keys on `residentLayer`. The
+overlay's *presence* only means the join happens at all.
 
 Two properties are load-bearing:
 
@@ -157,11 +176,19 @@ Two properties are load-bearing:
   column carries the provenance instead.
 - **The resident field source is the address, and it is the resident's own.**
   `ContactSourcesResponse.fields.address` reads `{ kind: 'resident_signup' }`
-  when the requesting org has that resident, and nothing else changes: their
-  email and phones are still the file's or an upload's. The kind carries no
-  office slug on purpose (`ContactFieldSourceSchema`), because the membership
-  row already carries the office and a field-level one would leak one office's
-  affiliation onto a person another office can read.
+  only when the read can honour it — `hasResidentLayer` true *and* this org
+  holding this resident — because until the view makes the resident's address
+  win over L2's, the field still returns L2's line and claiming otherwise
+  labels a value we never read. Their email and phones always stay the file's
+  or an upload's. The kind carries no office slug on purpose
+  (`ContactFieldSourceSchema`), because the membership row already carries the
+  office and a field-level one would leak one office's affiliation onto a
+  person another office can read.
+- **`GET /v1/contacts/stats` reports `residentSignupCount`** when the read
+  joins residents. Zero is a real answer, and it is what the list builder reads
+  to decide whether the Source filter's `residentSignup` value could match
+  anyone — the server's own answer, rather than a second flag check in the
+  button.
 
 `gp-data-platform` must land the view change before the switch goes on; the
 PR that shipped this names the exact dbt shape under "What must land in

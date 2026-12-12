@@ -365,13 +365,59 @@ describe('new contacts on Win', () => {
       expect(count).not.toContain('ContactIsNew')
     })
 
-    it('rejects a source filter for Serve', async () => {
+    it('rejects the Win source values for Serve', async () => {
+      const slug = await createServeOrg()
+      stubWarehouse(true)
+
+      for (const source of [['voterFile'], ['imported']]) {
+        const response = await service.client.post(
+          '/v1/contacts/count',
+          { source },
+          {
+            headers: { [ORG_SLUG_HEADER]: slug },
+            validateStatus: () => true,
+          },
+        )
+
+        expect(response.status).toBe(400)
+        expect(response.data.message).toBe(
+          'Source filtering is not available for this organization',
+        )
+      }
+    })
+
+    // Serve's own source value. It is orthogonal to the Win pair — a resident
+    // matched to an L2 row is in the voter file AND a sign-up — so the read
+    // selects it on the projected ContactSource column, not on is_new.
+    it('counts residents who signed themselves up for Serve', async () => {
+      const slug = await createServeOrg()
+      const query = stubWarehouse(true)
+
+      const response = await service.client.post(
+        '/v1/contacts/count',
+        { source: ['residentSignup'] },
+        { headers: { [ORG_SLUG_HEADER]: slug } },
+      )
+
+      expect(response.status).toBe(201)
+      const count = statementsFor(query).find((sql) =>
+        sql.includes('AS voter_count'),
+      )
+      expect(count).toContain(" AND v.`ContactSource` = 'residentSignup'")
+    })
+
+    it.each([
+      ['imported'],
+      ['voterFile'],
+      ['residentSignup', 'imported'],
+      ['residentSignup', 'voterFile'],
+    ])('still rejects %s for Serve', async (...source) => {
       const slug = await createServeOrg()
       stubWarehouse(true)
 
       const response = await service.client.post(
         '/v1/contacts/count',
-        { source: ['voterFile'] },
+        { source },
         {
           headers: { [ORG_SLUG_HEADER]: slug },
           validateStatus: () => true,
@@ -379,9 +425,6 @@ describe('new contacts on Win', () => {
       )
 
       expect(response.status).toBe(400)
-      expect(response.data.message).toBe(
-        'Source filtering is not available for this organization',
-      )
     })
   })
 })

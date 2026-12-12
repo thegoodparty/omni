@@ -358,11 +358,36 @@ describe('savedFilterBlockedForElectedOffice', () => {
     )
   })
 
-  it('blocks a source filter', () => {
+  it('blocks the Win source values', () => {
     expect(savedFilterBlockedForElectedOffice({ source: ['voterFile'] })).toBe(
       true,
     )
+    expect(savedFilterBlockedForElectedOffice({ source: ['imported'] })).toBe(
+      true,
+    )
     expect(savedFilterBlockedForElectedOffice({ source: [] })).toBe(false)
+  })
+
+  // Serve's own source value: the residents who signed themselves up. A list
+  // saved on it is one an office may hold, so it is not dropped from its own
+  // lists index the way a Win-only dimension is.
+  it('keeps a list whose only source is the resident sign-up', () => {
+    expect(
+      savedFilterBlockedForElectedOffice({ source: ['residentSignup'] }),
+    ).toBe(false)
+  })
+
+  it('blocks a list mixing the resident sign-up with a Win source value', () => {
+    expect(
+      savedFilterBlockedForElectedOffice({
+        source: ['residentSignup', 'voterFile'],
+      }),
+    ).toBe(true)
+    expect(
+      savedFilterBlockedForElectedOffice({
+        source: ['residentSignup', 'imported'],
+      }),
+    ).toBe(true)
   })
 
   it('allows a list built only from Serve-safe dimensions', () => {

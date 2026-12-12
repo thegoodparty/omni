@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { HttpStatus } from '@nestjs/common'
-import { beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from 'vitest'
 import {
   CONTACT_UPLOAD_MAX_BYTES,
   CONTACT_UPLOAD_MAX_ROWS,
@@ -2311,6 +2319,10 @@ describe('a list filtered to "Imported in"', () => {
 })
 
 describe('GET /v1/contacts/:personId/sources', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('names the latest upload per field and falls back to the constituent file', async () => {
     const first = await upload(
       `${HEADER_ROW}\nAnn,Able,ann@example.com,616-555-0101,,\n`,
@@ -2370,6 +2382,7 @@ describe('GET /v1/contacts/:personId/sources', () => {
   })
 
   it('says a resident typed the address themselves', async () => {
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
     // A resident of this office, matched to PERSON_A, who gave an address on
     // their own sign-up. No upload ever ran for them.
     const residentUser = await service.prisma.user.create({
@@ -2412,7 +2425,44 @@ describe('GET /v1/contacts/:personId/sources', () => {
     expect(res.data.uploadRows).toEqual([])
   })
 
+  it('says nothing when the switch is off, because the read cannot honour it', async () => {
+    // The layer is off, so the read still returns L2's address: claiming the
+    // sign-up supplied it would label a value we never read.
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'false')
+    const residentUser = await service.prisma.user.create({
+      data: {
+        email: `resident-${randomUUID()}@example.com`,
+        residentPersonId: PERSON_A,
+        residentProfile: {
+          create: {
+            addressLine1: '9 Resident Rd',
+            city: 'Lansing',
+            state: 'MI',
+            zip: '48933',
+            consentVersion: 'test-v1',
+            consentAcceptedAt: new Date(),
+          },
+        },
+      },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: residentUser.id,
+        role: 'resident',
+      },
+    })
+
+    const res = await service.client.get(`/v1/contacts/${PERSON_A}/sources`, {
+      headers: { [HEADER]: slug },
+    })
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.fields.address).toEqual({ kind: 'constituent_file' })
+  })
+
   it("leaves the address on the upload when the resident is another office's", async () => {
+    vi.stubEnv('PEOPLE_DBX_RESIDENT_LAYER', 'true')
     const otherSlug = `eo-import-${randomUUID()}`
     await service.prisma.organization.create({
       data: { slug: otherSlug, ownerId: service.user.id },

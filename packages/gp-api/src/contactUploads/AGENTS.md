@@ -33,9 +33,16 @@ NULL in every voter-only column. Contracts: `contracts/src/contactUploads/`.
 A field's source is the latest upload that supplied it, else
 `{ kind: 'constituent_file' }` for a file-backed person, else null for one an
 import minted. A resident of the requesting org who signed themselves up adds
-`{ kind: 'resident_signup' }` for the address they typed, which wins over both:
-it is the newest thing we know about them, and it carries no office slug
-because the membership row already has the office (`ContactFieldSourceSchema`).
+`{ kind: 'resident_signup' }` for the address they typed, and only when the
+read can honour that claim: `PeopleDatasetService.hasResidentLayer` is true
+(the switch on, the office matching this person) as well as the membership row
+existing. Until the view makes the resident's address win over L2's, the field
+still returns L2's line, so claiming otherwise would label a value we never
+read. The kind carries no office slug because the membership row already has
+the office (`ContactFieldSourceSchema`).
+
+The service takes `PeopleDatasetService` for that one check; both live in
+modules this one already imports, so nothing else changed.
 
 The person feed (`GET /v1/contact-engagement/:id/activities`) reads this
 person's rows as `CONTACT_IMPORT` items (`ContactUploadMatchService.findForActivityFeed`),

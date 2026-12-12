@@ -15,10 +15,16 @@ export type PeopleDataset = {
   base: 'voters' | 'constituents'
   overlayOrgSlug?: string
   overlayDistrictId?: string
+  // The org may read its own uploads through the join: `serve-import-contacts`
+  // on, with at least one matched upload. Absent for an office whose only
+  // reason to join is its residents, and that absence is load-bearing — the
+  // join would otherwise hand it uploaded values and imported people the
+  // flag says it may not read (`contactOverlayTable`).
+  overlayUploads?: true
   // Whether the org's residents are in the overlay view yet: it sets
   // `contact_source`, the column that names a resident sign-up. Read only
   // when true, because a view without the column fails every joined read.
-  residentLayer?: boolean
+  residentLayer?: true
 }
 
 export const SERVE_CONSUMER_DATA_FLAG = 'serve-consumer-data'
@@ -65,6 +71,7 @@ export class PeopleDatasetService {
         overlay: {
           organizationSlug: organization.slug,
           districtId,
+          ...(includeOverlay && { uploads: true }),
           ...(residents && { residents: true }),
         },
       }),
@@ -173,6 +180,7 @@ export class PeopleDatasetService {
       overlayOrgSlug: organization.slug,
       overlayDistrictId:
         organization.overrideDistrictId ?? position?.district?.id,
+      ...(includeOverlay && { overlayUploads: true }),
       ...(residentLayer && { residentLayer: true }),
     }
   }
@@ -216,7 +224,11 @@ export class PeopleDatasetService {
   // the resident columns: the reference alone fails every joined read, and a
   // resident with no L2 row would join the view for nobody meanwhile. Turn it
   // on per environment with the dbt change, and off again as the kill switch.
-  private hasResidentLayer = async (slug: string): Promise<boolean> =>
+  //
+  // Public because `ContactUploadMatchService` asks the same question before
+  // it claims a field came from a sign-up: a claim the read cannot honour is
+  // worse than no claim.
+  hasResidentLayer = async (slug: string): Promise<boolean> =>
     process.env.PEOPLE_DBX_RESIDENT_LAYER === 'true' &&
     (await this.prisma.organizationMembership.findFirst({
       where: {
