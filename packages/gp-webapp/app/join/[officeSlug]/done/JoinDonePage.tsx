@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useUser } from '@clerk/nextjs'
 import { Button, Spinner } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
-import { residentPath } from '../../paths'
+import { joinAddressPath } from '../../paths'
 
 // Where every sign-up path lands: an already-signed-in resident pressing
 // "Sign up" on the office's page, a fresh email sign-up, or a Google one. The
@@ -42,10 +42,12 @@ export default function JoinDonePage({
         })
         // An owner or a team member already has a product account and the POST
         // left their role alone, so they go where their own access lives
-        // instead of being handed a second, empty shell.
+        // instead of being handed a second, empty shell. A new resident owes
+        // the address step next, and that page forwards anyone who already
+        // answered straight on to the shell.
         router.replace(
           data.role === 'resident'
-            ? residentPath(officeSlug)
+            ? joinAddressPath(officeSlug)
             : data.role === 'volunteer'
               ? '/volunteer'
               : '/dashboard',

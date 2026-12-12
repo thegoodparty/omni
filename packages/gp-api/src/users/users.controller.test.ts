@@ -35,6 +35,7 @@ const mockUser: User = {
   passwordResetToken: null,
   clerkId: null,
   personId: null,
+  residentPersonId: null,
   peerlyAgentId: null,
 }
 

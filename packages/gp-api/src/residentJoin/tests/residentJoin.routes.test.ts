@@ -426,3 +426,235 @@ describe('residents stay out of the team list', () => {
     ).not.toContain(resident.id)
   })
 })
+
+describe('GET /v1/resident-join/profile', () => {
+  const readProfile = (officeSlug: string, session = true) =>
+    service.client.get('/v1/resident-join/profile', {
+      params: { officeSlug },
+      headers: session ? {} : { Authorization: 'Bearer not-a-session' },
+    })
+
+  const asResident = async () => {
+    pinFlag(true)
+    const seeded = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: seeded.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    return seeded
+  }
+
+  it('reads back null until the onboarding step is saved', async () => {
+    const { slug } = await asResident()
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toBeNull()
+  })
+
+  it('reads back exactly what the write stored', async () => {
+    const { slug } = await asResident()
+    await service.client.put('/v1/resident-join/profile', {
+      officeSlug: slug,
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'place-1',
+      consentVersion: 'v1',
+    })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toEqual({
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'place-1',
+      consentVersion: 'v1',
+      consentAcceptedAt: expect.any(String),
+    })
+  })
+
+  // The gate is the resident row plus the office still being open, so an
+  // office that closes after the join takes the profile route with it.
+  it('404s once the panel is stopped', async () => {
+    const { slug } = await asResident()
+    await service.prisma.managedCivicPanel.update({
+      where: { organizationSlug: slug },
+      data: { status: ManagedCivicPanelStatus.stopped },
+    })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(404)
+  })
+
+  it.each([OrganizationRole.campaignAdmin, OrganizationRole.volunteer])(
+    '404s a %s member of the same office: only a resident has answers here',
+    async (role) => {
+      pinFlag(true)
+      const { slug } = await seedOffice()
+      await service.prisma.organizationMembership.create({
+        data: { organizationSlug: slug, userId: service.user.id, role },
+      })
+
+      const res = await readProfile(slug)
+
+      expect(res.status).toBe(404)
+    },
+  )
+
+  it('404s the office owner', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice({ ownerId: service.user.id })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(404)
+  })
+
+  it('is authenticated', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await readProfile(slug, false)
+
+    expect(res.status).toBe(401)
+  })
+})
+
+describe('PUT /v1/resident-join/profile', () => {
+  const writeProfile = (officeSlug: string, patch = {}) =>
+    service.client.put('/v1/resident-join/profile', {
+      officeSlug,
+      addressLine1: '12 Elm St',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      consentVersion: 'v1',
+      ...patch,
+    })
+
+  const asResident = async () => {
+    pinFlag(true)
+    const seeded = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: seeded.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    return seeded
+  }
+
+  it('writes the address and stamps consent server-side', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.addressLine1).toBe('12 Elm St')
+    expect(res.data.profile.consentVersion).toBe('v1')
+    const row = await service.prisma.residentProfile.findUniqueOrThrow({
+      where: { userId: service.user.id },
+    })
+    expect(row.consentAcceptedAt).toBeInstanceOf(Date)
+  })
+
+  it('upserts: a revisit replaces the one row', async () => {
+    const { slug } = await asResident()
+    await writeProfile(slug)
+
+    await writeProfile(slug, { addressLine1: '14 Elm St' })
+
+    const rows = await service.prisma.residentProfile.findMany({
+      where: { userId: service.user.id },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.addressLine1).toBe('14 Elm St')
+  })
+
+  it('accepts a hand-typed address with no place id and no unit line', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { addressLine2: '' })
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.googlePlaceId).toBeNull()
+    expect(res.data.profile.addressLine2).toBeNull()
+  })
+
+  it('404s a non-resident and writes nothing', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        role: OrganizationRole.volunteer,
+      },
+    })
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(404)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('404s an office the flag closes and writes nothing', async () => {
+    const { slug } = await asResident()
+    pinFlag(false)
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(404)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('is authenticated', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await service.client.put(
+      '/v1/resident-join/profile',
+      { officeSlug: slug, addressLine1: '12 Elm St' },
+      { headers: { Authorization: 'Bearer not-a-session' } },
+    )
+
+    expect(res.status).toBe(401)
+  })
+
+  it('rejects a state that is not a 2-letter code', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { state: 'North Carolina' })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('rejects a missing consent version', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { consentVersion: '' })
+
+    expect(res.status).toBe(400)
+  })
+})

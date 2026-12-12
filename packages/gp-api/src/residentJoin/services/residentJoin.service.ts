@@ -4,6 +4,9 @@ import {
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
+  type ResidentProfileLookupResponse,
+  type ResidentProfileUpsertResponse,
+  type ResidentProfileWriteRequest,
 } from '@goodparty_org/contracts'
 import {
   ManagedCivicPanelStatus,
@@ -21,6 +24,19 @@ type ResidentJoinableOffice = {
   organization: Organization
   office: ResidentJoinOffice
 }
+
+// The one shape a resident profile is read back in. Spelled out rather than
+// returned whole so the row's id, user id and timestamps never cross.
+const RESIDENT_PROFILE_SELECT = {
+  addressLine1: true,
+  addressLine2: true,
+  city: true,
+  state: true,
+  zip: true,
+  googlePlaceId: true,
+  consentVersion: true,
+  consentAcceptedAt: true,
+} as const
 
 // A resident signs themselves up for an elected official's civic panel. This
 // service resolves which office is open to sign-up and writes the membership;
@@ -102,6 +118,83 @@ export class ResidentJoinService extends createPrismaBase(
         select: { role: true },
       })
       return { office, role: raced.role, alreadyMember: true }
+    }
+  }
+
+  // The resident's own onboarding answers, read for one office. Guarded the
+  // same way the membership is: a resident row on a real, still-open Serve
+  // office, or nothing. Uses the cached office resolution because a read
+  // authorises no new row, so a repeat visit of this page costs no flag call.
+  async profile(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentProfileLookupResponse> {
+    await this.requireResident(officeSlug, user, { cached: true })
+    const profile = await this.client.residentProfile.findUnique({
+      where: { userId: user.id },
+      select: RESIDENT_PROFILE_SELECT,
+    })
+    return { profile }
+  }
+
+  // Upsert, so the address step can be revisited without a second row, and
+  // every write re-checks the gate: an office that closed since the resident
+  // joined stops accepting new answers. The consent timestamp is stamped here,
+  // never taken from the caller — a client-supplied time is not evidence of
+  // anything.
+  async saveProfile(
+    input: ResidentProfileWriteRequest,
+    user: User,
+  ): Promise<ResidentProfileUpsertResponse> {
+    // The uncached resolution, for the same reason joining uses it: this
+    // writes a real row and must see a panel the moment it closes.
+    await this.requireResident(input.officeSlug, user, { cached: false })
+
+    const answers = {
+      addressLine1: input.addressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      zip: input.zip,
+      googlePlaceId: input.googlePlaceId,
+      consentVersion: input.consentVersion,
+      consentAcceptedAt: new Date(),
+    }
+    const profile = await this.client.residentProfile.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, ...answers },
+      update: answers,
+      select: RESIDENT_PROFILE_SELECT,
+    })
+    return { profile }
+  }
+
+  // The write line for a resident profile: the caller must hold a `resident`
+  // row on an office that still resolves as open. The owner and every team
+  // role are NOT residents of their own office and are refused, as is anyone
+  // with no row at all. A 404, never a 403, matching the join routes: an office
+  // that is not open must not say whether it exists.
+  private async requireResident(
+    officeSlug: string,
+    user: User,
+    { cached }: { cached: boolean },
+  ): Promise<void> {
+    const resolved = cached
+      ? await this.resolveJoinableOfficeCached(officeSlug)
+      : await this.resolveJoinableOffice(officeSlug)
+    if (!resolved) throw new NotFoundException('Office not found')
+
+    const membership = await this.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.organization.slug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    if (membership?.role !== OrganizationRole.resident) {
+      throw new NotFoundException('Office not found')
     }
   }
 

@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import {
+  ResidentProfileWriteRequestSchema,
+  ResidentProfileAddressSchema,
+} from './ResidentProfile.schema'
+
+// The address is stored as its components, never a formatted line, because
+// every later reader (matching, district resolution) needs the parts. Google
+// Places fills them in; a resident who types the address gets the same shape.
+describe('ResidentProfileAddressSchema', () => {
+  it('keeps the components apart', () => {
+    const parsed = ResidentProfileAddressSchema.parse({
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'ChIJabc',
+    })
+
+    expect(parsed).toEqual({
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'ChIJabc',
+    })
+  })
+
+  it('normalizes a lower-case state to its abbreviation', () => {
+    expect(
+      ResidentProfileAddressSchema.parse({
+        addressLine1: '12 Elm St',
+        city: 'Asheville',
+        state: 'nc',
+        zip: '28801',
+      }).state,
+    ).toBe('NC')
+  })
+
+  // A blank unit line and a missing one are the same answer, so both land as
+  // null rather than leaving an empty string for every reader to interpret.
+  it.each([
+    ['absent', undefined],
+    ['null', null],
+    ['blank', ''],
+    ['whitespace', '   '],
+  ])('stores an %s unit line as null', (_label, addressLine2) => {
+    expect(
+      ResidentProfileAddressSchema.parse({
+        addressLine1: '12 Elm St',
+        addressLine2,
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+      }).addressLine2,
+    ).toBeNull()
+  })
+
+  it('treats a missing place id as null', () => {
+    expect(
+      ResidentProfileAddressSchema.parse({
+        addressLine1: '12 Elm St',
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: '',
+      }).googlePlaceId,
+    ).toBeNull()
+  })
+
+  it.each([
+    ['a state written out', { state: 'North Carolina' }],
+    ['a one-letter state', { state: 'N' }],
+    ['a ZIP with too few digits', { zip: '2880' }],
+    ['an empty street', { addressLine1: '' }],
+    ['an empty city', { city: '' }],
+  ])('rejects %s', (_label, patch) => {
+    const result = ResidentProfileAddressSchema.safeParse({
+      addressLine1: '12 Elm St',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      ...patch,
+    })
+
+    expect(result.success).toBe(false)
+  })
+})
+
+describe('ResidentProfileWriteRequestSchema', () => {
+  const base = {
+    officeSlug: 'eo-city-council',
+    addressLine1: '12 Elm St',
+    city: 'Asheville',
+    state: 'NC',
+    zip: '28801',
+    consentVersion: 'v1',
+  }
+
+  it('accepts an address with the office and the consent version', () => {
+    expect(ResidentProfileWriteRequestSchema.parse(base).officeSlug).toBe(
+      'eo-city-council',
+    )
+  })
+
+  // Consent is the record that they agreed; a request with no version cannot
+  // be one, so it is not a request this route will accept.
+  it('requires a consent version', () => {
+    expect(
+      ResidentProfileWriteRequestSchema.safeParse({
+        ...base,
+        consentVersion: '',
+      }).success,
+    ).toBe(false)
+  })
+
+  it('requires the office', () => {
+    expect(
+      ResidentProfileWriteRequestSchema.safeParse({
+        ...base,
+        officeSlug: '',
+      }).success,
+    ).toBe(false)
+  })
+})
