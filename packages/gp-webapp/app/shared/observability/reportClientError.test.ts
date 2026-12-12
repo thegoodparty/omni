@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { faro, LogLevel } = vi.hoisted(() => ({
-  faro: { api: { pushError: vi.fn(), pushLog: vi.fn() } },
+  faro: {
+    api: { pushError: vi.fn(), pushLog: vi.fn(), pushMeasurement: vi.fn() },
+  },
   LogLevel: { WARN: 'warn' },
 }))
 
@@ -10,6 +12,7 @@ vi.mock('@grafana/faro-web-sdk', () => ({ faro, LogLevel }))
 import {
   reportClientError,
   reportClientInterruption,
+  reportClientMeasurement,
 } from './reportClientError'
 
 describe('reportClientError', () => {
@@ -77,6 +80,32 @@ describe('reportClientInterruption', () => {
       level: 'warn',
       context: { surface: 'campaign-manager-chat', step: 'iterate' },
     })
+    expect(faro.api.pushError).not.toHaveBeenCalled()
+  })
+})
+
+describe('reportClientMeasurement', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  // The prod stream stores measurements but not interruption log lines, so a
+  // failure kept out of the exception stream is counted here (ENG-11836).
+  it('pushes a count measurement and no exception', () => {
+    reportClientMeasurement('checkout_payment_interrupted', {
+      stripeError: { message: 'Your security code is incomplete.', code: null },
+    })
+
+    expect(faro.api.pushMeasurement).toHaveBeenCalledWith(
+      {
+        type: 'checkout_payment_interrupted',
+        values: { count: 1 },
+      },
+      {
+        context: {
+          stripeError:
+            '{"message":"Your security code is incomplete.","code":null}',
+        },
+      },
+    )
     expect(faro.api.pushError).not.toHaveBeenCalled()
   })
 })
