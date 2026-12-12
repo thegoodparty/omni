@@ -37,8 +37,6 @@ const CLERK_TEST_OTP_CODE = '424242'
  *   `consentAcceptedAt` server-side — read back by the resident's own session,
  * - the shell names this official, which `seedPanelOfficial` refuses to proceed
  *   without,
- * - the match step wrote a person for the resident's own session (the route
- *   derives it from the session, never from the body),
  * - `source: ['residentSignup']` is a legal filter for this office (never a 400)
  *   and with the layer off it answers `count: 0`, while the Win-only source
  *   values are refused for it.
@@ -53,12 +51,10 @@ const CLERK_TEST_OTP_CODE = '424242'
  * could fail. Both provenance forms flip on that one switch, so both live in the
  * `test.fixme()` at the bottom, which names the exact switch and dbt change.
  *
- * **The one thing this spec needs no warehouse for is the person id.** The match
- * step writes it on every ending, and `reject` mints one without reading the
- * warehouse at all — which is why the spec drives `reject` when the step left
- * the answer unset. That keeps `expect(personId).toBeTruthy()` honest on a
- * machine with no warehouse credentials. It does NOT make any provenance
- * assertion honest: provenance is not asserted here at all, see above.
+ * **Nothing here needs a warehouse, and nothing here asserts the match.** The
+ * match's recorded person is not checkable from a spec: a `reject` always mints
+ * one, so a truthy id proves only that the call was made, not that the UI step
+ * worked. That assertion is in the fixme with the rest.
  *
  * **The match step is driven both ways.** A run with a reachable warehouse and
  * a resident named after a real voter gets a candidate and waits for an answer;
@@ -287,52 +283,20 @@ test('a resident signs up through the office’s link, and the office holds thei
     // Stamped server-side: a client cannot supply its own consent time.
     expect(profile.profile?.consentAcceptedAt).toBeTruthy()
 
-    // 4. The match's own write: a person, recorded for this session.
+    // 4. NOT asserted: that the match recorded a person.
     //
-    // The UI step recorded this already — it either answered its own question
-    // or minted — so this reads the answer back rather than forcing a second
-    // one. A `reject` here is only needed when the UI run left the step
-    // unanswered (`unavailable`, which writes nothing, or a resident who
-    // skipped). `settled` is the outcome that says it is already recorded.
-    let personId: string | null = null
-    const settled = await residentApi.post('/api/v1/resident-join/match', {
-      data: { officeSlug: official.officeSlug },
-    })
-    expect(settled.ok()).toBe(true)
-    const current = (await settled.json()) as {
-      outcome: string
-      residentPersonId: string | null
-    }
-    if (current.residentPersonId) {
-      personId = current.residentPersonId
-    } else {
-      // Nothing recorded yet (an unreadable warehouse, which is
-      // `unavailable` and writes nothing). `reject` mints a person and writes
-      // `residentPersonId` without reading the warehouse, which is the one
-      // ending that works in every environment.
-      const matchResponse = await residentApi.post(
-        '/api/v1/resident-join/match',
-        { data: { officeSlug: official.officeSlug, decision: 'reject' } },
-      )
-      expect(matchResponse.ok()).toBe(true)
-      const answered = (await matchResponse.json()) as {
-        outcome: string
-        residentPersonId: string | null
-      }
-      personId = answered.residentPersonId
-    }
-
-    // The one thing about the match that can be asserted from here: it recorded
-    // a person for the resident's own session, and the route derives that from
-    // the session rather than the body, so nothing a caller sends chooses it.
+    // There is no assertion here that can fail. The first POST returns
+    // `settled` only when `residentPersonId` is already set, and otherwise runs
+    // a fresh match that may mint and store one itself; a `reject` always does
+    // (`record(user, uuidv7(), 'new')`, unconditionally). So a fallback reject
+    // guarantees a truthy id whatever the UI step did — and without the
+    // fallback, a null id would mean only that the warehouse was unreadable,
+    // which is an environment fact rather than a defect.
     //
-    // Deliberately NOT re-read: once `residentPersonId` is set, every later call
-    // returns it from the early return in `ResidentMatchService.match`, so a
-    // second read compares that column with itself and can never fail.
-    expect(
-      personId,
-      'the match step recorded the resident’s person',
-    ).toBeTruthy()
+    // The honest statement is the one step 3 already makes from the resident's
+    // own session: they hold a `resident` row on this office and their profile
+    // came back. The match's own write is covered — with the warehouse — by the
+    // fixme below.
 
     // 5. NOT asserted: `sources` provenance.
     //
