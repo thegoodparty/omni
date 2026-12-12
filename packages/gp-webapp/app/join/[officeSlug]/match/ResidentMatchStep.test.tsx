@@ -181,6 +181,7 @@ describe('ResidentMatchStep', () => {
       data: {
         ...VERIFIED,
         outcome: 'needs_confirmation',
+        candidate: { ...CANDIDATE, age: null, addressLine: null },
         match: {
           nameAgrees: true,
           phoneAgrees: false,
@@ -192,6 +193,9 @@ describe('ResidentMatchStep', () => {
     renderStep()
 
     expect(await screen.findByText('We matched your name.')).toBeInTheDocument()
+    // A name-only candidate withholds the stranger's street and age, so the
+    // card carries nothing but the name.
+    expect(screen.queryByText(/123 Oak St/)).not.toBeInTheDocument()
   })
 
   it('explains an address-and-phone match when both agree', async () => {

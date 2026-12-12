@@ -14,6 +14,7 @@ import type {
 const service = useTestService()
 
 const PERSON_A = '0a0a0a0a-0000-4000-8000-00000000000a'
+const PERSON_B = '0b0b0b0b-0000-4000-8000-00000000000b'
 
 const pinFlag = (enabled: boolean) => {
   const spy = vi
@@ -259,8 +260,84 @@ describe('POST /v1/resident-join/match', () => {
       candidate: null,
     })
     expect(await residentPersonId()).toBe(PERSON_A)
-    // A confirm is the resident's answer, never a second match.
-    expect(read).toHaveBeenCalledTimes(1)
+    // The match runs again on confirm, so the answer is checked against what
+    // this resident is offered rather than trusted from the body.
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  // Confirming an id the server never offered would skip the name-and-address
+  // gate this step exists to enforce, lock the real person out of their own
+  // account (`residentPersonId` is @unique), and let a caller probe which ids
+  // are taken by watching `settled` versus `unavailable`.
+  it('refuses a confirm for a person it never offered', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug, {
+      decision: 'confirm',
+      personId: PERSON_B,
+    })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  it('refuses a confirm when this resident is offered nobody', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([])
+
+    const res = await match(slug, {
+      decision: 'confirm',
+      personId: PERSON_A,
+    })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A name-only match must not hand back a stranger's street and age: the
+  // caller chose their own name and address, so a name-only agreement is
+  // reproducible against any district.
+  it('hides the street and age of a name-only candidate', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, {
+        addressAgrees: false,
+        firstNameMatch: 'prefix' as FirstNameMatch,
+      }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'Janet', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      match: { matchedOn: 'name_only' },
+      candidate: { personId: PERSON_A, age: null, addressLine: null },
+    })
+  })
+
+  it('shows the street and age when the address agrees', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data.candidate).toMatchObject({
+      personId: PERSON_A,
+      age: 41,
+      addressLine: '123 Oak St',
+    })
   })
 
   it('mints a new person when the resident says the candidate is not them', async () => {
@@ -287,10 +364,11 @@ describe('POST /v1/resident-join/match', () => {
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
     await match(slug)
     await match(slug, { decision: 'confirm', personId: PERSON_A })
-    const read = vi.spyOn(
-      service.app.get(VoterQueryService),
-      'matchContactUploadRows',
-    )
+    // An answered resident short-circuits before any warehouse read, so a
+    // clear spy still sees nothing after this call.
+    const read = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockClear()
 
     const res = await match(slug)
 
@@ -300,7 +378,7 @@ describe('POST /v1/resident-join/match', () => {
       candidate: null,
       match: null,
     })
-    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).not.toHaveBeenCalled()
   })
 
   // The resident is watching this screen, so a warehouse that cannot answer
@@ -480,11 +558,13 @@ describe('POST /v1/resident-join/match', () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+    await match(slug)
     // Somebody else already recorded this person as themselves.
-    const taken = await service.prisma.user.create({
+    await service.prisma.user.create({
       data: { email: `taken-${slug}@example.com`, residentPersonId: PERSON_A },
     })
-    expect(taken.residentPersonId).toBe(PERSON_A)
 
     const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
 

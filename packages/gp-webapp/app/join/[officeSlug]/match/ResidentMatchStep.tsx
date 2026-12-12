@@ -16,7 +16,12 @@ const nameOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.firstName, candidate.lastName].filter(Boolean).join(' ') ||
   'this person'
 
-const addressOf = (candidate: ResidentMatchCandidate): string =>
+// The street and the age, when the match agreed on more than the name. A
+// name-only candidate arrives with both null, and then there is nothing to
+// show: the name is what was compared, and printing the street of whoever
+// else in the district shares it would make this step a name-to-address
+// lookup over the voter file.
+const detailsOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.addressLine, candidate.age === null ? null : `${candidate.age}`]
     .filter(Boolean)
     .join(', ')
@@ -129,9 +134,9 @@ export default function ResidentMatchStep({
               <p className="text-lg leading-6 font-semibold text-base-foreground">
                 {candidate ? nameOf(candidate) : 'Someone else'}
               </p>
-              {candidate && addressOf(candidate) !== '' && (
+              {candidate && detailsOf(candidate) !== '' && (
                 <p className="text-sm leading-5 text-muted-foreground">
-                  {addressOf(candidate)}
+                  {detailsOf(candidate)}
                 </p>
               )}
             </div>

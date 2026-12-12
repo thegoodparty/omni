@@ -134,6 +134,16 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     if (decision === 'confirm') {
       if (!personId) throw new BadRequestException('No person to confirm')
+      // The person has to be the one we offered THIS resident, checked by
+      // re-running the same match rather than trusting the id. Without it any
+      // resident could bind their account to a stranger's record, which both
+      // skips the name-and-address gate this step exists to enforce and locks
+      // that stranger out of their own account (`@unique`).
+      const offered = await this.offerTo(organization, user)
+      if (!offered) return UNAVAILABLE
+      if (offered.candidate?.personId !== personId) {
+        throw new BadRequestException('That person was not the one we found')
+      }
       return this.record(user, personId, 'settled')
     }
     // The resident knows who they are and the candidate is not them, which is
@@ -143,10 +153,26 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     return this.runMatch(organization, user)
   }
 
+  // What the resident is looking at, given their address and name. `mint` is
+  // the answer for nobody to show, decided by the caller so a confirm can
+  // compare against the same candidate without minting a second person.
   private async runMatch(
     organization: Organization,
     user: User,
   ): Promise<ResidentMatchResponse> {
+    const offered = await this.offerTo(organization, user)
+    if (!offered) return UNAVAILABLE
+    if (!offered.candidate) return this.record(user, uuidv7(), 'new')
+    return offered.response
+  }
+
+  private async offerTo(
+    organization: Organization,
+    user: User,
+  ): Promise<{
+    candidate: ResidentMatchCandidate | null
+    response: ResidentMatchResponse
+  } | null> {
     const profile = await this.client.residentProfile.findUnique({
       where: { userId: user.id },
     })
@@ -157,14 +183,22 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // score (it joins on the last name first), so the resident gets their own
     // record instead of a guess.
     if (!user.firstName || !user.lastName) {
-      return this.record(user, uuidv7(), 'new')
+      return {
+        candidate: null,
+        response: {
+          outcome: 'new',
+          residentPersonId: null,
+          candidate: null,
+          match: null,
+        },
+      }
     }
 
     const read = await this.readCandidate(
       organization,
       matchRowOf(user, profile),
     )
-    if (!read) return UNAVAILABLE
+    if (!read) return null
 
     const [top] = rankCandidates(read.candidates)
     const shown = top ? read.people.get(top.candidate.personId) : undefined
@@ -174,14 +208,34 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // between two people, and several people sharing the name with nothing
     // agreeing is no single person to recognise. Both mint rather than ask.
     if (!top || !shown || !isWorthShowing(top.candidate)) {
-      return this.record(user, uuidv7(), 'new')
+      return {
+        candidate: null,
+        response: {
+          outcome: 'new',
+          residentPersonId: null,
+          candidate: null,
+          match: null,
+        },
+      }
     }
 
+    // Name and age alone when the name is all that agreed. The name is the
+    // part the resident was matched on, and showing the street of whoever
+    // else in the district happens to share it would turn one resident's
+    // sign-up into a name-to-home-address lookup on the voter file.
+    const disclosed: ResidentMatchCandidate =
+      top.candidate.addressAgrees || top.candidate.phoneAgrees
+        ? shown
+        : { ...shown, age: null, addressLine: null }
+
     return {
-      outcome: isVerified(top.candidate) ? 'verified' : 'needs_confirmation',
-      residentPersonId: null,
       candidate: shown,
-      match: factsOf(top.candidate),
+      response: {
+        outcome: isVerified(top.candidate) ? 'verified' : 'needs_confirmation',
+        residentPersonId: null,
+        candidate: disclosed,
+        match: factsOf(top.candidate),
+      },
     }
   }
 
