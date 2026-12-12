@@ -16,39 +16,42 @@ import { withGatewayRetry } from '@goodparty_org/test-users'
 const CLERK_TEST_OTP_CODE = '424242'
 
 /**
- * The whole resident flow, end to end across the full seam rather than just
- * the UI: an elected official with an approved civic panel, the link they
- * share, a stranger signing up through it in a browser of their own, and what
- * the office can then read about them.
+ * The whole resident flow, end to end across the full seam rather than just the
+ * UI: an elected official with an approved civic panel, the link they share, a
+ * stranger signing up through it in a browser of their own, and the record the
+ * office is left holding afterwards.
  *
- * **What is asserted for real here:**
+ * The title deliberately says *holds their record*, not *sees where they came
+ * from*. The office cannot see provenance yet — the resident layer is off — and
+ * a title that claimed otherwise would be describing the `test.fixme` at the
+ * bottom rather than this test.
+ *
+ * **What is asserted for real here, and can actually fail:**
  *
  * - the office's link resolves, and opening it joins nobody,
- * - Join → Clerk sign-up → the done page's `POST /v1/resident-join` →
- *   the address + consent step → the match step → the resident shell,
+ * - Join → Clerk sign-up (with the email-code step handled if it appears) →
+ *   the done page's `POST /v1/resident-join` → the address + consent step →
+ *   the match step → the resident shell,
  * - the membership that `POST` writes is a `resident` row on that office,
- * - `PUT /v1/resident-join/profile` stores the address as components and
- *   stamps `consentAcceptedAt` server-side,
- * - the match step writes `User.residentPersonId`, and that id is the same one
- *   the resident's own `GET /v1/resident-join/profile` and match step report, so
- *   the read is about *this* resident and not an arbitrary person,
- * - the office's `GET /v1/contacts/:personId/sources` answers
- *   `fields.address = { kind: 'constituent_file' }` — which is the **correct**
- *   flag-off answer, not the provenance claim. `sourcesFor` only claims
- *   `resident_signup` where `hasResidentLayer` is true, so while the switch is
- *   off a resident's address is indistinguishable from any other L2 person's.
- *   The `resident_signup` claim is therefore **not** asserted here; it is in the
- *   `test.fixme` with the warehouse read, since both flip on the same switch.
+ * - `PUT /v1/resident-join/profile` stores the address as components and stamps
+ *   `consentAcceptedAt` server-side — read back by the resident's own session,
+ * - the shell names this official, which `seedPanelOfficial` refuses to proceed
+ *   without,
+ * - the match step wrote a person for the resident's own session (the route
+ *   derives it from the session, never from the body),
  * - `source: ['residentSignup']` is a legal filter for this office (never a 400)
  *   and with the layer off it answers `count: 0`, while the Win-only source
  *   values are refused for it.
  *
- * **What is NOT asserted for real, and why:** the warehouse does not carry the
- * resident layer yet. `PEOPLE_DBX_RESIDENT_LAYER` is `false` in every
- * environment, so `contactOverlayTable` never names the `contact_source` column
- * the `gp_api_contact_overlay` view does not have. Reading a resident's
- * provenance back out of Databricks would be a fiction today, so it is the
- * `test.fixme()` at the bottom, naming the exact switch and dbt change.
+ * **What is NOT asserted, and why:** provenance, in either of its two forms.
+ * `PEOPLE_DBX_RESIDENT_LAYER` is `false` in every environment, so
+ * `contactOverlayTable` never names the `contact_source` column the
+ * `gp_api_contact_overlay` view does not have, and `sourcesFor` will not claim
+ * `resident_signup` either (`hasResidentLayer` gates it). Measured: `sources`
+ * answers `constituent_file` for the resident, for a real district person, and
+ * for an id that exists nowhere — so no assertion available from that endpoint
+ * could fail. Both provenance forms flip on that one switch, so both live in the
+ * `test.fixme()` at the bottom, which names the exact switch and dbt change.
  *
  * **Two things this spec deliberately does not need a warehouse for.** The
  * resident's person id comes from the match step's own write, which every
@@ -82,15 +85,11 @@ type ResidentProfile = {
   consentAcceptedAt: string
 }
 
-type Sources = {
-  fields: { address: { kind: string } | null }
-}
-
 test.beforeEach(async ({ page }) => {
   await blockSlowScripts(page)
 })
 
-test('a resident signs up through the office’s link and the office can see where they came from', async ({
+test('a resident signs up through the office’s link, and the office holds their record', async ({
   page,
   browser,
 }) => {
@@ -325,44 +324,37 @@ test('a resident signs up through the office’s link and the office can see whe
       personId = answered.residentPersonId
     }
 
+    // The one thing about the match that can be asserted from here: it recorded
+    // a person for the resident's own session, and the route derives that from
+    // the session rather than the body, so nothing a caller sends chooses it.
+    //
+    // Deliberately NOT re-read: once `residentPersonId` is set, every later call
+    // returns it from the early return in `ResidentMatchService.match`, so a
+    // second read compares that column with itself and can never fail.
     expect(
       personId,
       'the match step recorded the resident’s person',
     ).toBeTruthy()
 
-    // The id the reads below use is the resident's OWN: the match route derives
-    // it from the session, so the office reading it back proves the row belongs
-    // to the person who just signed up rather than to somebody else in the
-    // district. Without this the `sources` answer below would be the same for
-    // any L2 person, and would not show the resident's record at all.
-    const recorded = await residentApi.post('/api/v1/resident-join/match', {
-      data: { officeSlug: official.officeSlug },
-    })
-    const recordedBody = (await recorded.json()) as {
-      residentPersonId: string | null
-    }
-    expect(
-      recordedBody.residentPersonId,
-      'the person the office reads is the one the resident’s own session recorded',
-    ).toBe(personId)
-
-    const { data: sources } = await official.client.get<Sources>(
-      `/v1/contacts/${personId}/sources`,
-    )
-    // The resident's own address is attributed to their sign-up only where the
-    // read can honour that claim. `sourcesFor` requires `hasResidentLayer` —
-    // which is `PEOPLE_DBX_RESIDENT_LAYER === 'true'`, off in every environment
-    // — so with the layer off the address reports `constituent_file`, the same
-    // as any other L2 person. That is the CORRECT flag-off answer, not a
-    // failure: claiming `resident_signup` here would label an L2 address as one
-    // the resident typed, which is the bug the gating exists to prevent.
+    // 5. NOT asserted: `sources` provenance.
     //
-    // So the flag-off behaviour is what is pinned, and the `resident_signup`
-    // claim is the other half of the fixme below.
-    expect(
-      sources.fields.address,
-      'with the resident layer off, the address is not claimed as the sign-up’s',
-    ).toEqual({ kind: 'constituent_file' })
+    // `sourcesFor` never 404s — it reads the person's upload rows, finds none,
+    // and answers the no-rows fallback — so with the resident layer off it says
+    // `constituent_file` for the resident, for a random real person, AND for an
+    // id that exists nowhere. Measured, not assumed: a fabricated uuidv7
+    // answered `200 { kind: 'constituent_file' }` on a local stack and on a
+    // preview with a live warehouse, and so did a real district person.
+    //
+    // That makes every assertion available here unable to fail: the resident's
+    // own answer is a constant, and comparing it against a fabricated id's
+    // answer compares two constants. Asserting either would look like coverage
+    // while proving nothing, so neither is here. The provenance claim waits on
+    // `hasResidentLayer`, so it lives in the fixme below with the warehouse
+    // read that flips on the same switch.
+    //
+    // `sourcesFor` answering 200 for an id that exists nowhere is recorded as an
+    // open question on the PR: it is a property of the endpoint, and this PR is
+    // a test, so it is reported rather than changed.
 
     // 5. The people read's source vocabulary for this office.
     //
@@ -449,17 +441,16 @@ test('a resident signs up through the office’s link and the office can see whe
  * `docs/adr/2026-12-12-residents-join-the-people-read-as-their-own-provenance.md`
  * and in PR #4506's body.
  *
- * **Until then**, the assertions above are the strongest true thing the suite
- * can reach: the resident's row exists with the right keys (the `resident`
- * membership, the profile, `User.residentPersonId`), the read's
+ * **Until then**, the assertions in the test above are the strongest true thing
+ * the suite can reach: the resident's row exists with the right keys (the
+ * `resident` membership, the profile read back by the resident's own session,
+ * `User.residentPersonId`), the shell names the official, and the read's
  * `residentSignup` filter is accepted where the Win-only values are refused and
- * answers nobody, and the per-field source reports `constituent_file` — which
- * is the *correct* flag-off answer, because `sourcesFor` requires
- * `hasResidentLayer` before it will call an address the sign-up's.
+ * answers `count: 0`.
  *
- * The other half of this test is that same `sourcesFor` call reporting
- * `resident_signup`, plus a warehouse read returning the resident. Both flip on
- * the same switch, so both wait on the same dbt change.
+ * What is missing is provenance in both forms: a warehouse read returning the
+ * resident, and `sources` calling their address the sign-up's. Both flip on the
+ * same switch, so this one test covers both.
  */
 test.fixme('a warehouse read of the office’s people returns the resident with ContactSource residentSignup', async () => {
   // Empty on purpose. Un-skipping this before the dbt column and the switch
