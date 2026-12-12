@@ -16,7 +16,7 @@ BEGIN
     ASSERT NOT EXISTS (SELECT 1 FROM pg_publication_tables
         WHERE schemaname = 'staff_agent_history');
 
-    INSERT INTO "user" (email, updated_at) VALUES ('legacy-archive@example.invalid', test_time)
+    INSERT INTO "user" (email, updated_at, clerk_id) VALUES ('legacy-archive@example.invalid', test_time, 'user_legacy_archive')
     RETURNING id INTO owner_id;
     INSERT INTO organization (slug, owner_id) VALUES (org, owner_id);
     INSERT INTO staff_agent_history.archived_run (

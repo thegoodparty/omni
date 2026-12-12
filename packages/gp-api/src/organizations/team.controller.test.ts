@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EmailService } from '@/email/email.service'
@@ -37,7 +38,10 @@ const createOrg = () =>
 
 const createMemberUser = (opts: { email: string; clerkId?: string }) =>
   service.prisma.user.create({
-    data: { email: opts.email, clerkId: opts.clerkId },
+    data: {
+      email: opts.email,
+      clerkId: opts.clerkId ?? `user_${randomUUID()}`,
+    },
   })
 
 const addMembership = (userId: number, role: OrganizationRole) =>
@@ -64,7 +68,7 @@ const createOutreachForOrg = async (organizationSlug = ORG_SLUG) => {
 
 const createOtherOwnedOrg = async () => {
   const otherOwner = await service.prisma.user.create({
-    data: { email: 'other-owner@example.com' },
+    data: { clerkId: `user_${randomUUID()}`, email: 'other-owner@example.com' },
   })
   return service.prisma.organization.create({
     data: { slug: ORG_SLUG, ownerId: otherOwner.id },
@@ -724,6 +728,7 @@ describe('POST /v1/organizations/team/invites', () => {
       await createCampaignWithHubspotId('company-123')
       const invitee = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'synced@example.com',
           firstName: 'Sandy',
           lastName: 'Synced',
@@ -1005,7 +1010,11 @@ describe('POST /v1/organizations/team/invites', () => {
     it('does not overwrite an existing phone on an existing user', async () => {
       await createOrg()
       const invitee = await service.prisma.user.create({
-        data: { email: 'phone-set@x.com', phone: '2025559999' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'phone-set@x.com',
+          phone: '2025559999',
+        },
       })
       vi.spyOn(stubEmail(), 'sendTeamMemberAddedEmail').mockResolvedValue(
         undefined as never,

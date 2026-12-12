@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { ElectionsService } from '@/elections/services/elections.service'
@@ -65,6 +66,7 @@ describe('PersonIdBackfillService.linkUserIfMissing', () => {
     // Another user already owns the personId — the @unique write will P2002.
     const other = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `owner-${Date.now()}@test.goodparty.org`,
         personId: PERSON_ID,
       },
@@ -96,7 +98,10 @@ describe('PersonIdBackfillService.reconcileNullPersonIds', () => {
     })
     // A user with no campaign/office is out of scope and must be left alone.
     const unscoped = await service.prisma.user.create({
-      data: { email: `unscoped-${Date.now()}@test.goodparty.org` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `unscoped-${Date.now()}@test.goodparty.org`,
+      },
     })
     const spy = spyElections(PERSON_ID)
 

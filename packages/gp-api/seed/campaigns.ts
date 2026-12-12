@@ -152,6 +152,9 @@ async function handleUserCreation(
     user = await prisma.user.create({
       data: {
         ...userData,
+        clerkId: `user_seed_${String(userData.email)
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '_')}`,
         metaData:
           userData.metaData !== null ? userData.metaData : Prisma.JsonNull,
       },

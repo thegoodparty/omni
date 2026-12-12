@@ -10,24 +10,13 @@ import { StripeModule } from '@/vendors/stripe/stripe.module'
 import { CrmUsersService } from './services/crmUsers.service'
 import { UsersService } from './services/users.service'
 import { UserAvatarService } from './services/userAvatar.service'
-import { UserClerkIdBackfillService } from './services/userClerkIdBackfill.service'
 import { UsersController } from './users.controller'
 
 @Global()
 @Module({
   controllers: [UsersController],
-  providers: [
-    UsersService,
-    CrmUsersService,
-    UserAvatarService,
-    UserClerkIdBackfillService,
-  ],
-  exports: [
-    UsersService,
-    CrmUsersService,
-    UserAvatarService,
-    UserClerkIdBackfillService,
-  ],
+  providers: [UsersService, CrmUsersService, UserAvatarService],
+  exports: [UsersService, CrmUsersService, UserAvatarService],
   imports: [
     AwsModule,
     AuthenticationModule,

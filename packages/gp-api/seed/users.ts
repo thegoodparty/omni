@@ -159,6 +159,15 @@ export const FIXED_EMAILS = new Set([
   HOMER_EMAIL,
 ])
 
+// `clerk_id` is NOT NULL, but a seed has to insert the row before Clerk can be
+// asked to create the identity: `ensureClerkUser` keys Clerk's `externalId` off
+// the local id, so the local row comes first. Each seeded row therefore starts
+// on a deterministic placeholder derived from its email, which `ensureClerkUser`
+// overwrites with the real Clerk id once the identity exists. A re-seed finds
+// the placeholder already there, so the column stays satisfied on update paths.
+const seedClerkId = (email: string) =>
+  `user_seed_${email.toLowerCase().replace(/[^a-z0-9]/g, '_')}`
+
 const FIXED_USERS: Partial<User>[] = [
   ADMIN_USER,
   SALES_USER,
@@ -176,6 +185,10 @@ const FIXED_USERS: Partial<User>[] = [
 export default async function seedUsers(prisma: PrismaClient) {
   const adminUser = await prisma.user.upsert({
     where: { email: ADMIN_USER.email },
+    create: {
+      ...(ADMIN_USER as Prisma.UserCreateInput),
+      clerkId: seedClerkId(ADMIN_USER.email!),
+    },
     update: {
       password: ADMIN_USER.password,
       hasPassword: ADMIN_USER.hasPassword,
@@ -184,11 +197,14 @@ export default async function seedUsers(prisma: PrismaClient) {
       name: ADMIN_USER.name,
       metaData: ADMIN_USER.metaData,
     },
-    create: ADMIN_USER as Prisma.UserCreateInput,
   })
 
   const candidateUser = await prisma.user.upsert({
     where: { email: CANDIDATE_USER.email },
+    create: {
+      ...(CANDIDATE_USER as Prisma.UserCreateInput),
+      clerkId: seedClerkId(CANDIDATE_USER.email!),
+    },
     update: {
       password: CANDIDATE_USER.password,
       hasPassword: CANDIDATE_USER.hasPassword,
@@ -196,7 +212,6 @@ export default async function seedUsers(prisma: PrismaClient) {
       lastName: CANDIDATE_USER.lastName,
       name: CANDIDATE_USER.name,
     },
-    create: CANDIDATE_USER as Prisma.UserCreateInput,
   })
 
   await ensureClerkUser(prisma, adminUser.id, {
@@ -216,7 +231,8 @@ export default async function seedUsers(prisma: PrismaClient) {
   const fakeUsers = new Array(NUM_USERS)
 
   for (let i = 0; i < NUM_USERS; i++) {
-    fakeUsers[i] = userFactory(FIXED_USERS[i])
+    const fake = userFactory(FIXED_USERS[i])
+    fakeUsers[i] = { ...fake, clerkId: seedClerkId(fake.email) }
   }
 
   const createdUsers = await prisma.user.createManyAndReturn({

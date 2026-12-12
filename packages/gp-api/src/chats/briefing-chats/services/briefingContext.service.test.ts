@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import {
   AnnotationKind,
@@ -104,6 +105,7 @@ describe('BriefingContextService', () => {
     it('throws NotFoundException when authorUserId mismatches (IDOR)', async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           id: 999,
           email: 'other@goodparty.org',
           firstName: 'Other',
@@ -233,6 +235,7 @@ describe('BriefingContextService', () => {
     it('throws NotFoundException when briefing belongs to another user', async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           id: 1001,
           email: 'cross-tenant@goodparty.org',
           firstName: 'Cross',
@@ -440,6 +443,7 @@ describe('BriefingContextService', () => {
     it("throws NotFoundException for another user's conversation (IDOR)", async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'by-conversation-other@goodparty.org',
           firstName: 'Other',
           lastName: 'Person',

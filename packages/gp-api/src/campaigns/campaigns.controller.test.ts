@@ -78,7 +78,7 @@ const userDefaults = {
   metaData: null,
   passwordResetToken: null,
   roles: [],
-  clerkId: null,
+  clerkId: 'user_campaigns_test',
   personId: null,
   peerlyAgentId: null,
 }

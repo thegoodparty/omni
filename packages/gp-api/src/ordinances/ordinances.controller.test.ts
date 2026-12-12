@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import {
   OrdinanceConfidence,
@@ -102,7 +103,10 @@ describe('GET /v1/organizations/:slug/ordinance-code', () => {
 
   it('404s for a user who does not own the organization', async () => {
     const otherOwner = await service.prisma.user.create({
-      data: { email: 'other-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-owner@goodparty.org',
+      },
     })
     await seedRecord('ord-read-other', otherOwner.id)
 

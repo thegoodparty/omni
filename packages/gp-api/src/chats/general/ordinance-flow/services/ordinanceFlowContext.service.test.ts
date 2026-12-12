@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import { ChatScope } from '../../../../generated/prisma'
 import { useTestService } from '@/test-service'
@@ -10,6 +11,7 @@ const seed = async (
 ) => {
   const user = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `ctx-${Math.random().toString(36).slice(2, 10)}@goodparty.org`,
     },
   })

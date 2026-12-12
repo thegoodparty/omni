@@ -427,24 +427,6 @@ cannot express, so it stays a route until it takes its cohort as a payload.
 `winReplyBackfill` and duplicates the Jobs page; fold it in when the SMS
 console next changes.
 
-`userClerkIdBackfill` is the reference for a backfill whose scope is a query
-rather than a record id. Three things it had to get right, and a new backfill
-with a query scope has the same three:
-
-- **A limit needs a closed window.** `clerk_id IS NULL ORDER BY id LIMIT n`
-  re-runs from a different place on a retry, because the rows attempt one bound
-  drop out of the predicate. `count` reports the highest id it would touch and
-  `mint` requires it as `maxUserId`, so a retry stays inside the batch the
-  operator reviewed instead of processing rows they never saw.
-- **A refusal is per row, not per payload.** `cohort: 'all'` contains the risky
-  rows too, so a guard keyed on the payload lets the unsafe combination through
-  by asking for more rather than less.
-- **Order side effects so a failure stays retryable.** That job locks a Clerk
-  identity before binding it, because a bound row drops out of the next
-  attempt's scope and a lock that failed once would never run again. It also
-  treats a duplicate-identity error from the create as "reuse what a previous
-  attempt made", so a retry cannot mint a second credential for one person.
-
 ## Dead letters
 
 Every job's queue has a dead-letter queue, `<name>-dlq`, that no worker

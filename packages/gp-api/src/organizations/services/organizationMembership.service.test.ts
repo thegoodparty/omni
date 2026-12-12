@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import { OrganizationRole } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
@@ -28,7 +29,10 @@ describe('OrganizationMembershipService.resolveRole', () => {
       data: { slug: 'resolve-member', ownerId: service.user.id },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'resolve-member@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'resolve-member@goodparty.org',
+      },
     })
     await service.prisma.organizationMembership.create({
       data: {
@@ -52,7 +56,10 @@ describe('OrganizationMembershipService.resolveRole', () => {
       data: { slug: 'resolve-non-member', ownerId: service.user.id },
     })
     const stranger = await service.prisma.user.create({
-      data: { email: 'resolve-stranger@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'resolve-stranger@goodparty.org',
+      },
     })
 
     const membershipService = service.app.get(OrganizationMembershipService)

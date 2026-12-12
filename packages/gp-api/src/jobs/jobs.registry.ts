@@ -58,11 +58,6 @@ import { OutreachDraftExpiryService } from '@/outreach/services/outreachDraftExp
 import { OutreachPollReviewOverdueService } from '@/outreach/services/outreachPollReviewOverdue.service'
 import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { UsersService } from '@/users/services/users.service'
-import {
-  ClerkIdBackfillCohort,
-  ClerkIdBackfillMode,
-  UserClerkIdBackfillService,
-} from '@/users/services/userClerkIdBackfill.service'
 import { OutreachRobocallBacklogAlertService } from '@/outreach/services/outreachRobocallBacklogAlert.service'
 import { OutreachRobocallCallhubCleanupService } from '@/outreach/services/outreachRobocallCallhubCleanup.service'
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
@@ -911,47 +906,6 @@ export const JOBS = {
     // 30-second webhook call and the Slack note.
     timeoutMinutes: 30,
     maxConcurrent: 1,
-  }),
-  // Staff-run from gp-admin: gives every user with no Clerk identity one, so
-  // User.clerkId can become NOT NULL. Dispatch `count` first — it writes
-  // nothing — then `mint` with a limit. Resumable: every write is conditioned
-  // on clerk_id IS NULL, so a retry covers only what the last attempt missed.
-  userClerkIdBackfill: defineJob({
-    schema: z
-      .object({
-        mode: z.enum([
-          'count',
-          'mint',
-        ] as const satisfies ClerkIdBackfillMode[]),
-        cohort: z.enum([
-          'unresolvable',
-          'all',
-        ] as const satisfies ClerkIdBackfillCohort[]),
-        limit: z.number().int().positive().max(1000),
-        lock: z.boolean(),
-        maxUserId: z.number().int().positive().optional(),
-        allowUnlockedUserIds: z.array(z.number().int().positive()).optional(),
-      })
-      // A mint must carry the window its count run reported. Otherwise a retry
-      // re-selects `clerk_id IS NULL` further down the table, so one limited
-      // dispatch grows past `limit` - and limit exists to stage Clerk writes in
-      // reviewable batches.
-      .refine((data) => data.mode === 'count' || data.maxUserId !== undefined, {
-        message: 'maxUserId is required for mode: mint; run count first',
-        path: ['maxUserId'],
-      }),
-    worker: (job, { get }) => get(UserClerkIdBackfillService).runBackfill(job),
-    alertAfterWaitingMinutes: 60,
-    // Four Clerk calls per user at once (lookup, create, lock read, lock),
-    // and one task's share of the Backend API budget is 2.5 req/s
-    // (clerkThrottle: 100 per 10s, two tasks, half the budget). That is
-    // 27 minutes at the payload's 1,000-user cap, so 90 leaves room for a
-    // retry without the two overlapping. Raising the cap without raising this
-    // is how a run times out half-finished.
-    timeoutMinutes: 90,
-    attempts: 2,
-    maxConcurrent: 1,
-    dispatchable: true,
   }),
 }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { describe, expect, it } from 'vitest'
 import { useTestService } from '../src/test-service'
@@ -26,6 +27,7 @@ describe('convert-free-texts-to-credits', () => {
   ): Promise<number> => {
     const user = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `owner-${unique()}@example.com`,
         firstName: 'Test',
         lastName: 'Owner',

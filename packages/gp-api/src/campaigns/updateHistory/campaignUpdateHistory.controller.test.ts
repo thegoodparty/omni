@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import { describe, expect, it } from 'vitest'
 
@@ -80,6 +81,7 @@ describe('GET /v1/campaigns/mine/update-history', () => {
     )
     const coworker = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'coworker@goodparty.org',
         firstName: 'Dana',
         lastName: 'Okafor',

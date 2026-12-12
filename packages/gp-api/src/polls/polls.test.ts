@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { StatsResponse } from '@/contacts/contacts.types'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { useTestService } from '@/test-service'
@@ -292,7 +293,10 @@ describe('GET /polls/:pollId/download-responses', () => {
     // belong to a different user. The caller still reaches the endpoint
     // through their own office header and is rejected on poll ownership.
     const otherUser = await service.prisma.user.create({
-      data: { email: `other-office-${uuidv7()}@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `other-office-${uuidv7()}@example.com`,
+      },
     })
     const otherEoId = uuidv7()
     const otherOrgSlug = `eo-${otherEoId}`

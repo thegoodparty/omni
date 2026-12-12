@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotFoundException } from '@nestjs/common'
 import { useTestService } from '@/test-service'
@@ -225,7 +226,11 @@ describe('PersonIdBackfillService.resyncLinkedUser collisions', () => {
   it('refuses the move when another user already owns the surviving id', async () => {
     await seedProfile(OLD)
     await service.prisma.user.create({
-      data: { email: `rival-${Date.now()}@test.goodparty.org`, personId: NEW },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `rival-${Date.now()}@test.goodparty.org`,
+        personId: NEW,
+      },
     })
     spyElections(NEW)
 
@@ -240,7 +245,11 @@ describe('PersonIdBackfillService.resyncLinkedUser collisions', () => {
   it('refuses a merge-forwarded move onto an id another user holds', async () => {
     await seedProfile(OLD)
     await service.prisma.user.create({
-      data: { email: `dupe-${Date.now()}@test.goodparty.org`, personId: NEW },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `dupe-${Date.now()}@test.goodparty.org`,
+        personId: NEW,
+      },
     })
     spyElections(null)
     spyMerge(NEW)
