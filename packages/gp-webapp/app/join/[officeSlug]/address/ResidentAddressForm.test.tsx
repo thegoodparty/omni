@@ -1,0 +1,206 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { screen } from '@testing-library/react'
+import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import ResidentAddressForm from './ResidentAddressForm'
+import { RESIDENT_CONSENT_VERSION } from '../../consentCopy'
+
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+}))
+
+// AddressAutocomplete pulls the Google Places widget in; the widget itself is
+// not what this test is about, so the input is stubbed with a plain one and the
+// form is driven the way a resident typing their own address drives it.
+vi.mock('@shared/AddressAutocomplete', () => ({
+  default: ({
+    value,
+    onChange,
+    onSelect,
+    placeholder,
+  }: {
+    value?: string
+    onChange?: (value: string) => void
+    onSelect?: (place: never) => void
+    placeholder?: string
+  }) => (
+    <>
+      <input
+        aria-label="Street address"
+        placeholder={placeholder}
+        value={value ?? ''}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+      <button
+        type="button"
+        data-testid="pick-place"
+        onClick={() =>
+          onSelect?.({
+            formatted_address: '12 Elm St, Asheville, NC 28801, USA',
+            place_id: 'place-1',
+            address_components: [
+              { types: ['street_number'], long_name: '12', short_name: '12' },
+              { types: ['route'], long_name: 'Elm St', short_name: 'Elm St' },
+              { types: ['subpremise'], long_name: 'Apt 3', short_name: '3' },
+              {
+                types: ['neighborhood'],
+                long_name: 'Downtown',
+                short_name: 'Downtown',
+              },
+              { types: ['locality'], long_name: 'Asheville', short_name: 'A' },
+              {
+                types: ['administrative_area_level_1'],
+                long_name: 'North Carolina',
+                short_name: 'NC',
+              },
+              {
+                types: ['postal_code'],
+                long_name: '28801',
+                short_name: '28801',
+              },
+            ],
+          } as never)
+        }
+      >
+        pick
+      </button>
+    </>
+  ),
+}))
+
+const fillAddress = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(screen.getByLabelText('Street address'), '12 Elm St')
+  await user.type(screen.getByPlaceholderText('Asheville'), 'Asheville')
+  await user.type(screen.getByPlaceholderText('28801'), '28801')
+  await user.click(screen.getByRole('combobox'))
+  await user.click(screen.getByRole('option', { name: 'NC' }))
+}
+
+beforeEach(() => {
+  replace.mockReset()
+  api.mock('PUT /v1/resident-join/profile', {
+    status: 200,
+    data: {
+      profile: {
+        addressLine1: '12 Elm St',
+        addressLine2: null,
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: null,
+        consentVersion: RESIDENT_CONSENT_VERSION,
+        consentAcceptedAt: new Date(),
+      },
+    },
+  })
+})
+
+const renderForm = () =>
+  render(
+    <ResidentAddressForm
+      officeSlug="eo-city-council"
+      officeName="City Council"
+    />,
+  )
+
+describe('ResidentAddressForm', () => {
+  it('writes the address and the consent version, then lands on the shell', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm()
+
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(writes).toEqual([
+      {
+        officeSlug: 'eo-city-council',
+        addressLine1: '12 Elm St',
+        addressLine2: null,
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: null,
+        consentVersion: RESIDENT_CONSENT_VERSION,
+      },
+    ])
+    expect(replace).toHaveBeenCalledWith('/resident/eo-city-council')
+  })
+
+  it('keeps the submit disabled until the address and the consent are both there', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
+
+    await fillAddress(user)
+    expect(screen.getByTestId('resident-address-submit')).toBeDisabled()
+
+    await user.click(screen.getByTestId('resident-consent'))
+    expect(screen.getByTestId('resident-address-submit')).toBeEnabled()
+  })
+
+  it('says so and stays put when the save fails', async () => {
+    api.mock('PUT /v1/resident-join/profile', { status: 500, data: {} })
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillAddress(user)
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not save your address. Please try again.',
+    )
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('offers a way to skip, pointed at the shell', async () => {
+    renderForm()
+
+    expect(screen.getByRole('link', { name: 'Skip for now' })).toHaveAttribute(
+      'href',
+      '/resident/eo-city-council',
+    )
+  })
+})
+
+// A picked Google Places suggestion fills the components the step stores,
+// which is the one path a resident takes when they do not type the address in.
+describe('ResidentAddressForm, from a Places suggestion', () => {
+  it('fills every component, keeps the unit, and records the place id', async () => {
+    const user = userEvent.setup()
+    const writes: unknown[] = []
+    api.mock('PUT /v1/resident-join/profile', ({ body }) => {
+      writes.push(body)
+      return { status: 200, data: { profile: {} as never } }
+    })
+    renderForm()
+
+    await user.click(screen.getByTestId('pick-place'))
+    await user.click(screen.getByTestId('resident-consent'))
+    await user.click(screen.getByTestId('resident-address-submit'))
+
+    expect(writes).toEqual([
+      expect.objectContaining({
+        addressLine1: '12 Elm St',
+        // The unit comes from the suggestion, not from a field the resident
+        // had to fill in again.
+        addressLine2: 'Apt 3',
+        // The locality wins over the neighborhood, which Places also returns.
+        city: 'Asheville',
+        state: 'NC',
+        zip: '28801',
+        googlePlaceId: 'place-1',
+      }),
+    ])
+  })
+})

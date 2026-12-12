@@ -1,0 +1,274 @@
+'use client'
+
+import { type FormEvent, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import {
+  Button,
+  Checkbox,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@styleguide'
+import { clientRequest } from 'gpApi/typed-request'
+import { flatStates, isStateAbbreviation } from 'helpers/statesHelper'
+import AddressAutocomplete from '@shared/AddressAutocomplete'
+import { extractPostalAddress } from 'app/dashboard/profile/texting-compliance/util/mapFormData.util'
+import {
+  RESIDENT_CONSENT_LABEL,
+  RESIDENT_CONSENT_VERSION,
+} from '../../consentCopy'
+import { residentPath } from '../../paths'
+
+type AddressFields = {
+  addressLine1: string
+  addressLine2: string
+  city: string
+  state: string
+  zip: string
+}
+
+const EMPTY_ADDRESS: AddressFields = {
+  addressLine1: '',
+  addressLine2: '',
+  city: '',
+  state: '',
+  zip: '',
+}
+
+const Field = ({
+  id,
+  label,
+  children,
+}: {
+  id: string
+  label: string
+  children: React.ReactNode
+}) => (
+  <div className="flex w-full flex-col gap-1.5">
+    <Label htmlFor={id}>{label}</Label>
+    {children}
+  </div>
+)
+
+// The address and consent step a resident owes right after joining. Both are
+// asked on one page because both are one answer to one question: where are you,
+// and may we write to you there. The address is captured through Google Places
+// but stored as its components (what later matching needs), and a resident who
+// types their address instead gets the same fields.
+//
+// There is no edit path: the page forwards a resident who already answered, so
+// this form only ever renders empty and always creates.
+//
+// The consent line is a single placeholder constant with a version beside it,
+// so product can replace the words and bump the version in one place and every
+// stored row keeps the words its owner agreed to.
+export default function ResidentAddressForm({
+  officeSlug,
+  officeName,
+}: {
+  officeSlug: string
+  officeName: string
+}): React.JSX.Element {
+  const router = useRouter()
+  const [address, setAddress] = useState<AddressFields>(EMPTY_ADDRESS)
+  const [placeId, setPlaceId] = useState<string | null>(null)
+  const [agreed, setAgreed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Any hand edit drops the selected place: the place id is provenance for the
+  // answer, and keeping it on an edited address would claim a suggestion the
+  // resident changed.
+  const edit = (patch: Partial<AddressFields>) => {
+    setAddress((current) => ({ ...current, ...patch }))
+    setPlaceId(null)
+    setError(null)
+  }
+
+  const complete =
+    address.addressLine1.trim() !== '' &&
+    address.city.trim() !== '' &&
+    isStateAbbreviation(address.state) &&
+    /^\d{5}(-\d{4})?$/.test(address.zip.trim())
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (submitting || !complete || !agreed) return
+    setError(null)
+    setSubmitting(true)
+    try {
+      await clientRequest('PUT /v1/resident-join/profile', {
+        officeSlug,
+        addressLine1: address.addressLine1,
+        addressLine2: address.addressLine2 || null,
+        city: address.city,
+        state: address.state,
+        zip: address.zip,
+        googlePlaceId: placeId,
+        consentVersion: RESIDENT_CONSENT_VERSION,
+      })
+      router.replace(residentPath(officeSlug))
+    } catch {
+      setError('We could not save your address. Please try again.')
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
+      <div className="flex w-full max-w-[480px] flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
+            Where do you live?
+          </h1>
+          <p className="text-sm leading-5 text-muted-foreground">
+            {`This tells ${officeName} which part of the district you're in.`}
+          </p>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-4"
+          data-testid="resident-address-form"
+        >
+          <Field id="resident-address-line1" label="Street address">
+            <AddressAutocomplete
+              id="resident-address-line1"
+              value={address.addressLine1}
+              onChange={(value) => edit({ addressLine1: value })}
+              onSelect={(place) => {
+                const components = extractPostalAddress(place)
+                // `extractPostalAddress` resolves the city as locality-or-
+                // neighborhood, so a neighborhood listed first would be
+                // stored as the city. Prefer the locality when Places gives
+                // one, and fall back to the helper's answer when it does not.
+                const locality = place.address_components?.find((component) =>
+                  component.types.includes('locality'),
+                )?.long_name
+                setAddress((current) => ({
+                  ...current,
+                  addressLine1:
+                    components.streetLines[0] || place.formatted_address || '',
+                  city: locality || components.city,
+                  state: components.state,
+                  zip: components.postalCode,
+                  // A picked suggestion can carry a unit line; it goes in the
+                  // unit field rather than being dropped or jammed into the
+                  // street line.
+                  addressLine2:
+                    place.address_components?.find((component) =>
+                      component.types.includes('subpremise'),
+                    )?.long_name ?? current.addressLine2,
+                }))
+                setPlaceId(place.place_id || null)
+                setError(null)
+              }}
+              placeholder="123 Main St"
+              className="w-full"
+            />
+          </Field>
+
+          <Field
+            id="resident-address-line2"
+            label="Apt, suite, unit (optional)"
+          >
+            <Input
+              id="resident-address-line2"
+              name="addressLine2"
+              autoComplete="address-line2"
+              placeholder="Apt 3"
+              value={address.addressLine2}
+              onChange={(e) => edit({ addressLine2: e.target.value })}
+            />
+          </Field>
+
+          <div className="flex flex-col gap-4 sm:flex-row">
+            <Field id="resident-city" label="City">
+              <Input
+                id="resident-city"
+                name="city"
+                autoComplete="address-level2"
+                placeholder="Asheville"
+                value={address.city}
+                onChange={(e) => edit({ city: e.target.value })}
+              />
+            </Field>
+            <div className="flex w-full flex-col gap-1.5 sm:max-w-28">
+              <Label htmlFor="resident-state">State</Label>
+              <Select
+                value={address.state}
+                onValueChange={(state) => edit({ state })}
+              >
+                <SelectTrigger id="resident-state" className="w-full">
+                  <SelectValue placeholder="State" />
+                </SelectTrigger>
+                <SelectContent>
+                  {flatStates.map((state) => (
+                    <SelectItem key={state} value={state}>
+                      {state}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Field id="resident-zip" label="ZIP">
+              <Input
+                id="resident-zip"
+                name="zip"
+                autoComplete="postal-code"
+                placeholder="28801"
+                inputMode="numeric"
+                value={address.zip}
+                onChange={(e) => edit({ zip: e.target.value })}
+              />
+            </Field>
+          </div>
+
+          <div className="flex w-full items-start gap-2">
+            <Checkbox
+              id="resident-consent"
+              checked={agreed}
+              onCheckedChange={(checked) => setAgreed(checked === true)}
+              className="mt-1"
+              data-testid="resident-consent"
+            />
+            <Label
+              htmlFor="resident-consent"
+              variant="secondary"
+              className="cursor-pointer"
+            >
+              {RESIDENT_CONSENT_LABEL}
+            </Label>
+          </div>
+
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <Button
+            type="submit"
+            className="w-full"
+            loading={submitting}
+            disabled={!complete || !agreed}
+            data-testid="resident-address-submit"
+          >
+            Save my address
+          </Button>
+
+          <p className="text-center text-sm text-muted-foreground">
+            <Link href={residentPath(officeSlug)} className="underline">
+              Skip for now
+            </Link>
+          </p>
+        </form>
+      </div>
+    </div>
+  )
+}
