@@ -6,7 +6,7 @@ import { serverRequest } from 'gpApi/server-request'
 import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { joinStartPath, residentPath } from '../../paths'
+import { joinMatchPath, joinStartPath } from '../../paths'
 import ResidentAddressForm from './ResidentAddressForm'
 
 const meta = pageMetaData({
@@ -25,9 +25,10 @@ export const dynamic = 'force-dynamic'
 // and that office is still open (the profile route re-checks all three, so a
 // page reached by URL cannot write anything the routes would refuse).
 //
-// A resident who has already answered is forwarded to their shell: this is the
-// one page in the flow that a revisit must not show again, because finishing
-// it twice would only rewrite the same row.
+// A resident who has already answered is forwarded to the match step: this is
+// the one page in the flow that a revisit must not show again, because
+// finishing it twice would only rewrite the same row. The match step forwards
+// anyone who has also answered that on to their shell.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -74,7 +75,7 @@ export default async function ResidentAddressPage({
       </div>
     )
   }
-  if (existing.data.profile) redirect(residentPath(officeSlug))
+  if (existing.data.profile) redirect(joinMatchPath(officeSlug))
 
   return (
     <ResidentAddressForm

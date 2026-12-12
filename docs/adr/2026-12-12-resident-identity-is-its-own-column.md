@@ -19,8 +19,11 @@ superseded_by:
 
 A resident's address is stored on a new `ResidentProfile` row (1:1 with `User`),
 and the civics Person a later match resolves it to is written to a new
-`User.residentPersonId` column. `User.personId` is untouched, and nothing in
-this record's scope writes either one yet.
+`User.residentPersonId` column. `User.personId` is untouched.
+
+That later match exists now: `POST /v1/resident-join/match` writes
+`residentPersonId` (see 2026-12-12, "A resident's match runs inline, shows one
+candidate, and never blocks onboarding").
 
 `User.personId` is the election-api `gp_candidate_id` of the **officeholder or
 candidate the account is**. It is written only by the data team's reverse-ETL

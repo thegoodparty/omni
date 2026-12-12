@@ -152,6 +152,65 @@ describe('buildContactUploadMatchSql', () => {
         ' + IF(phone_agrees, 20, 0) + IF(address_agrees, 20, 0) DESC, id) <= 10',
     )
   })
+
+  // The import path's predicate is left exactly as it was: it compares a first
+  // street token by prefix, which is what existing imports were built on.
+  it('keeps the import prefix predicate unless strictAddress is set', () => {
+    const { sql } = buildContactUploadMatchSql({ district: CITY, rows: [ROW] })
+
+    expect(sql).toContain(
+      "coalesce(i.house = p.house AND p.street_key LIKE concat(i.street_key, '%')",
+    )
+    expect(sql).not.toContain('p.house_key = i.house_key')
+    expect(sql).not.toContain('p.street_name_key = i.street_name_key')
+  })
+
+  // The resident path compares the whole house number (letter suffix included)
+  // and the whole street name exactly, because a single row cannot afford
+  // 'Oak St' agreeing with 'Oakwood Ave'.
+  it('compares the whole house number and street name under strictAddress', () => {
+    const { sql } = buildContactUploadMatchSql({
+      district: CITY,
+      rows: [{ ...ROW, houseKey: '123a', streetNameKey: 'oakhill' }],
+      strictAddress: true,
+    })
+
+    expect(sql).toContain(
+      'coalesce(i.house_key = p.house_key AND p.street_name_key = i.street_name_key AND (i.zip IS NULL OR i.zip = p.zip), false) AS address_agrees',
+    )
+    expect(sql).toContain(
+      "regexp_replace(lower(v.`Residence_Addresses_HouseNumber`), '[^a-z0-9]', '') AS house_key",
+    )
+    expect(sql).toContain(
+      "regexp_replace(lower(v.`Residence_Addresses_StreetName`), '[^a-z0-9]', '') AS street_name_key",
+    )
+    expect(sql).not.toContain('p.street_key LIKE')
+  })
+
+  it('omits the strict keys from the bound JSON when a row has none', () => {
+    const { params } = buildContactUploadMatchSql({
+      district: CITY,
+      rows: [ROW],
+    })
+
+    expect(params[0]?.value).not.toContain('house_key')
+    expect(params[0]?.value).not.toContain('street_name_key')
+  })
+
+  it('sends the strict keys when a row carries them', () => {
+    const { params } = buildContactUploadMatchSql({
+      district: CITY,
+      rows: [{ ...ROW, houseKey: '123a', streetNameKey: 'oakhill' }],
+      strictAddress: true,
+    })
+
+    expect(JSON.parse(params[0]?.value ?? '[]')).toEqual([
+      expect.objectContaining({
+        house_key: '123a',
+        street_name_key: 'oakhill',
+      }),
+    ])
+  })
 })
 
 describe('fitContactUploadMatchRows', () => {

@@ -32,7 +32,12 @@ import { dirname, join, relative } from 'node:path'
 // profile for one reason only: to forward somebody who already answered on to
 // their shell instead of showing the step a second time. The data the step
 // shows is empty by construction, so there is nothing for the browser to load.
-const BASELINE = 19
+// 2026-12-12: 19 -> 20 for the resident match step
+// (app/join/[officeSlug]/match). It reads the same profile to decide whether
+// the address was answered at all, because the match reads it: a resident who
+// has not answered goes back to the step that asks. The match itself, and the
+// candidate it shows, load in the browser.
+const BASELINE = 20
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

@@ -107,6 +107,11 @@ manual rows, else the upload's `createdAt`): the upload that brought them in.
    agrees, and who outscores every other; otherwise any candidates are
    `needs_input` by score, suggesting one only when it is the lone
    candidate and its first name is exact. Nothing about scores is stored.
+   The address predicate compares the house number and a PREFIX of the
+   first street token, which is right for a file of thousands of rows and
+   wrong for the resident onboarding's single row: `strictAddress` swaps
+   it for an exact house number (letter suffix included) and whole street
+   name, and only that path sets it. See `src/residentJoin/AGENTS.md`.
    New people get a uuid v7. Each chunk commits on its own and only `pending` rows are
    worked, so a retry resumes. A row landing on someone an earlier
    upload already gave values gets `changedFields`.

@@ -107,7 +107,7 @@ const renderForm = () =>
   )
 
 describe('ResidentAddressForm', () => {
-  it('writes the address and the consent version, then lands on the shell', async () => {
+  it('writes the address and the consent version, then lands on the match step', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
     api.mock('PUT /v1/resident-join/profile', ({ body }) => {
@@ -132,7 +132,7 @@ describe('ResidentAddressForm', () => {
         consentVersion: RESIDENT_CONSENT_VERSION,
       },
     ])
-    expect(replace).toHaveBeenCalledWith('/resident/eo-city-council')
+    expect(replace).toHaveBeenCalledWith('/join/eo-city-council/match')
   })
 
   it('keeps the submit disabled until the address and the consent are both there', async () => {

@@ -1,0 +1,419 @@
+import { BadRequestException, Injectable } from '@nestjs/common'
+import { v7 as uuidv7 } from 'uuid'
+import type {
+  ResidentMatchCandidate,
+  ResidentMatchFacts,
+  ResidentMatchResponse,
+} from '@goodparty_org/contracts'
+import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import type {
+  ContactUploadMatchCandidateRow,
+  ContactUploadMatchInputRow,
+} from '@/peopleDb/databricks/contactUploadMatchSql.util'
+import { ListPeopleDTO } from '@/peopleDb/schemas/people.schema'
+import {
+  addressParts,
+  firstNameAliases,
+  nameKey,
+  rankCandidates,
+} from '@/contactUploads/util/contactUploadMatching.util'
+import { normalizeZip } from '@/contactUploads/util/contactUploadCsv.util'
+import { ResidentJoinService } from './residentJoin.service'
+import type { Organization, ResidentProfile, User } from '@/generated/prisma'
+
+// The resident is on the screen waiting, so this read gets a fraction of the
+// statement's own 60s ceiling. A cold warehouse resume already eats 10-20s, so
+// the budget is generous enough to absorb one and still hand the resident an
+// answer.
+const DEFAULT_MATCH_BUDGET_MS = 15_000
+
+const matchBudgetMs = (): number =>
+  Number(process.env.RESIDENT_MATCH_TIMEOUT_MS) || DEFAULT_MATCH_BUDGET_MS
+
+const UNAVAILABLE: ResidentMatchResponse = {
+  outcome: 'unavailable',
+  residentPersonId: null,
+  candidate: null,
+  match: null,
+}
+
+const factsOf = (
+  candidate: ContactUploadMatchCandidateRow,
+): ResidentMatchFacts => ({
+  nameAgrees: candidate.firstNameMatch !== 'typo',
+  phoneAgrees: candidate.phoneAgrees,
+  addressAgrees: candidate.addressAgrees,
+  matchedOn: candidate.phoneAgrees
+    ? 'name_and_phone'
+    : candidate.addressAgrees
+      ? 'name_and_address'
+      : 'name_only',
+})
+
+type ShownCandidate = ResidentMatchCandidate
+
+const matchRowOf = (
+  user: User,
+  profile: ResidentProfile,
+): ContactUploadMatchInputRow => {
+  const firstKey = nameKey(user.firstName)
+  const { house, houseKey, streetKey, streetNameKey } = addressParts(
+    profile.addressLine1,
+  )
+  return {
+    rowIndex: 0,
+    firstKey,
+    firstAliases: firstNameAliases(firstKey),
+    lastKey: nameKey(user.lastName),
+    // This flow collects no phone, so nothing is ever compared against the
+    // file's numbers and `phoneAgrees` stays false. Sending one would be
+    // claiming a comparison that never happened.
+    cell: null,
+    landline: null,
+    house,
+    houseKey,
+    streetKey,
+    streetNameKey,
+    zip: normalizeZip(profile.zip),
+  }
+}
+
+// The resident's own match: one row through the contact-import engine, and at
+// most one candidate handed back for the resident to recognise.
+//
+// Three properties are load-bearing and deliberate:
+//
+// - Inline. The resident is waiting, so the read runs in the request and the
+//   response carries its answer. It never runs in a job.
+// - One candidate, never a list. A resident is asked "Is this you?" once and
+//   either confirms or says no; a list would ask them to pick a stranger out
+//   of their neighbours.
+// - Never blocking. Every way the read can fail (no district resolved, no
+//   warehouse, over budget) ends in `unavailable` with nothing written, so the
+//   resident continues and the step stays retryable. Onboarding is not a place
+//   to hold someone on an error screen.
+//
+// Nothing here writes `contact_upload_match`: that table needs a parent
+// ContactUpload, and one resident must not mint one.
+@Injectable()
+export class ResidentMatchService extends createPrismaBase(MODELS.User) {
+  constructor(
+    private readonly residentJoin: ResidentJoinService,
+    private readonly contacts: ContactsService,
+    private readonly voterQuery: VoterQueryService,
+  ) {
+    super()
+  }
+
+  // With no decision: run the match. With one: record the resident's answer.
+  async match(
+    officeSlug: string,
+    user: User,
+    decision?: 'confirm' | 'reject',
+    personId?: string | null,
+  ): Promise<ResidentMatchResponse> {
+    const { organization } = await this.residentJoin.assertResident(
+      officeSlug,
+      user,
+    )
+
+    // Already answered, on this visit or an earlier one. The step renders the
+    // answer it already has rather than re-running a match the resident has no
+    // way to undo.
+    if (user.residentPersonId) {
+      return {
+        outcome: 'settled',
+        residentPersonId: user.residentPersonId,
+        candidate: null,
+        match: null,
+      }
+    }
+
+    if (decision === 'confirm') {
+      if (!personId) throw new BadRequestException('No person to confirm')
+      // The person has to be the one we offered THIS resident, checked by
+      // re-running the same match rather than trusting the id. Without it any
+      // resident could bind their account to a stranger's record, which both
+      // skips the name-and-address gate this step exists to enforce and locks
+      // that stranger out of their own account (`@unique`).
+      const offered = await this.offerTo(organization, user)
+      if (!offered) return UNAVAILABLE
+      if (offered.candidate?.personId !== personId) {
+        throw new BadRequestException('That person was not the one we found')
+      }
+      return this.record(user, personId, 'settled')
+    }
+    // The resident knows who they are and the candidate is not them, which is
+    // the same answer as nobody being a candidate: their own record.
+    if (decision === 'reject') return this.record(user, uuidv7(), 'new')
+
+    return this.runMatch(organization, user)
+  }
+
+  // What the resident is looking at, given their address and name. `mint` is
+  // the answer for nobody to show, decided by the caller so a confirm can
+  // compare against the same candidate without minting a second person.
+  private async runMatch(
+    organization: Organization,
+    user: User,
+  ): Promise<ResidentMatchResponse> {
+    const offered = await this.offerTo(organization, user)
+    if (!offered) return UNAVAILABLE
+    if (!offered.candidate) return this.record(user, uuidv7(), 'new')
+    return offered.response
+  }
+
+  private async offerTo(
+    organization: Organization,
+    user: User,
+  ): Promise<{
+    candidate: ResidentMatchCandidate | null
+    response: ResidentMatchResponse
+  } | null> {
+    const profile = await this.client.residentProfile.findUnique({
+      where: { userId: user.id },
+    })
+    // The step sits behind the address page, so a missing profile is a page
+    // opened out of order rather than a resident who skipped something.
+    if (!profile) throw new BadRequestException('Answer the address step first')
+    // No name to gate on means every candidate would be one the engine cannot
+    // score (it joins on the last name first), so the resident gets their own
+    // record instead of a guess.
+    if (!user.firstName || !user.lastName) {
+      return {
+        candidate: null,
+        response: {
+          outcome: 'new',
+          residentPersonId: null,
+          candidate: null,
+          match: null,
+        },
+      }
+    }
+
+    const read = await this.readCandidate(
+      organization,
+      matchRowOf(user, profile),
+    )
+    if (!read) return null
+
+    const [top] = rankCandidates(read.candidates)
+    const shown = top ? read.people.get(top.candidate.personId) : undefined
+
+    // Only a candidate worth showing is offered. A first name one edit away
+    // from the resident's with nothing else to corroborate it is a coin flip
+    // between two people, and several people sharing the name with nothing
+    // agreeing is no single person to recognise. Both mint rather than ask.
+    if (!top || !shown || !isWorthShowing(top.candidate)) {
+      return {
+        candidate: null,
+        response: {
+          outcome: 'new',
+          residentPersonId: null,
+          candidate: null,
+          match: null,
+        },
+      }
+    }
+
+    // Name and age alone when the name is all that agreed. The name is the
+    // part the resident was matched on, and showing the street of whoever
+    // else in the district happens to share it would turn one resident's
+    // sign-up into a name-to-home-address lookup on the voter file.
+    const disclosed: ResidentMatchCandidate =
+      top.candidate.addressAgrees || top.candidate.phoneAgrees
+        ? shown
+        : { ...shown, age: null, addressLine: null }
+
+    return {
+      candidate: shown,
+      response: {
+        outcome: isVerified(top.candidate) ? 'verified' : 'needs_confirmation',
+        residentPersonId: null,
+        candidate: disclosed,
+        match: factsOf(top.candidate),
+      },
+    }
+  }
+
+  // The candidate, and the person behind it, read inside one budget. A
+  // failure or the budget running out is `null`, never a throw: the caller
+  // turns both into `unavailable`.
+  private async readCandidate(
+    organization: Organization,
+    row: ContactUploadMatchInputRow,
+  ): Promise<{
+    candidates: ContactUploadMatchCandidateRow[]
+    people: Map<string, ShownCandidate>
+  } | null> {
+    const abort = new AbortController()
+    const budgetMs = matchBudgetMs()
+    let timer: NodeJS.Timeout | undefined
+    const outOfTime = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), budgetMs)
+    })
+
+    const read = this.readWithinDistrict(organization, row, abort.signal).catch(
+      (err: Error) => {
+        // A read cut off by the budget below has already said why.
+        if (!abort.signal.aborted) {
+          this.logger.warn(
+            { err, organizationSlug: organization.slug },
+            'resident match read failed; the resident continues unmatched',
+          )
+        }
+        return null
+      },
+    )
+
+    const result = await Promise.race([read, outOfTime])
+    clearTimeout(timer)
+    if (result === null) {
+      abort.abort()
+      this.logger.warn(
+        { organizationSlug: organization.slug, budgetMs },
+        'resident match read timed out; the resident continues unmatched',
+      )
+    }
+    return result
+  }
+
+  // An office still being set up may have no district, and that is not
+  // something a resident can fix or should see as an error, so it degrades to
+  // "nobody to show" — a new record — rather than the 400 the contacts routes
+  // answer with.
+  private async readWithinDistrict(
+    organization: Organization,
+    row: ContactUploadMatchInputRow,
+    signal: AbortSignal,
+  ): Promise<{
+    candidates: ContactUploadMatchCandidateRow[]
+    people: Map<string, ShownCandidate>
+  }> {
+    const district = await this.contacts
+      .resolveEligibleDistrict(organization)
+      .catch((err: Error) => {
+        this.logger.warn(
+          { err, organizationSlug: organization.slug },
+          'resident match has no district; nobody is matched',
+        )
+        return null
+      })
+    if (!district) return { candidates: [], people: new Map() }
+
+    const candidates = await this.voterQuery.matchContactUploadRows(
+      district.districtId,
+      district.dataset,
+      [row],
+      { signal, strictAddress: true },
+    )
+    // Ranked here, not read off the statement's row order, so the person this
+    // reads back is the same one runMatch offers the resident. The statement
+    // already orders by the same score, but only one of the two orderings may
+    // decide who gets shown.
+    const [top] = rankCandidates(candidates)
+    // One screen shows one person, so only the strongest gets read back — and
+    // only when it is worth showing.
+    if (!top || !isWorthShowing(top.candidate)) {
+      return { candidates, people: new Map() }
+    }
+
+    const { people } = await this.voterQuery.findPeople(
+      ListPeopleDTO.create({
+        districtId: district.districtId,
+        filters: { id: { in: [top.candidate.personId] } },
+        resultsPerPage: 1,
+        page: 1,
+        skipCount: true,
+      }),
+      district.dataset,
+    )
+    const [person] = people
+    if (!person) return { candidates, people: new Map() }
+
+    return {
+      candidates,
+      people: new Map([
+        [
+          person.id,
+          {
+            personId: person.id,
+            firstName: person.firstName,
+            lastName: person.lastName,
+            age: person.age,
+            addressLine: person.address.line1,
+          },
+        ],
+      ]),
+    }
+  }
+
+  // Null when the person is already another account's, which reads to the
+  // resident the same as an unfinished match: nothing recorded, and they can
+  // come back. The collision is logged without the id, which belongs to
+  // somebody else.
+  //
+  // Written only while the column is still null, so two overlapping answers
+  // cannot overwrite each other: a double-clicked reject would otherwise mint
+  // two people and hand back an id that is no longer the stored one, and a
+  // confirm racing a reject would leave whichever landed last. The loser of
+  // that race reads back the winner's answer, which is what the resident ends
+  // up seeing either way.
+  private async record(
+    user: User,
+    personId: string,
+    outcome: 'settled' | 'new',
+  ): Promise<ResidentMatchResponse> {
+    try {
+      const { count } = await this.client.user.updateMany({
+        where: { id: user.id, residentPersonId: null },
+        data: { residentPersonId: personId },
+      })
+      if (count === 0) {
+        const current = await this.client.user.findUnique({
+          where: { id: user.id },
+          select: { residentPersonId: true },
+        })
+        return {
+          outcome: 'settled',
+          residentPersonId: current?.residentPersonId ?? null,
+          candidate: null,
+          match: null,
+        }
+      }
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err
+      this.logger.warn(
+        { userId: user.id },
+        'resident match person is already another account; nothing recorded',
+      )
+      return UNAVAILABLE
+    }
+    return {
+      outcome,
+      residentPersonId: personId,
+      candidate: null,
+      match: null,
+    }
+  }
+}
+
+// A candidate the resident is shown at all. A first name one edit away from
+// theirs with nothing else to corroborate it is a coin flip between two
+// people, and several people sharing the name with none of them agreeing is no
+// single person to recognise, so both mint instead of asking.
+const isWorthShowing = (candidate: ContactUploadMatchCandidateRow): boolean => {
+  if (candidate.phoneAgrees || candidate.addressAgrees) return true
+  return candidate.firstNameMatch !== 'typo' && candidate.candidateCount === 1
+}
+
+// The strongest a match gets: a first name closer than a typo and one hard
+// identifier agreeing, which is the import engine's own auto-match rule. The
+// name gate is kept rather than relaxed to any-two-of-three, because
+// address and phone agreeing under a different surname is a co-resident.
+const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
+  candidate.firstNameMatch !== 'typo' &&
+  (candidate.phoneAgrees || candidate.addressAgrees)

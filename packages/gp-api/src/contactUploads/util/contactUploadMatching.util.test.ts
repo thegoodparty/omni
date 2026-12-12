@@ -67,13 +67,102 @@ describe('firstNameAliases', () => {
 
 describe('addressParts', () => {
   it.each([
-    ['123 Oak St', { house: '123', streetKey: 'oak' }],
-    ['123 N Oak Street Apt 4', { house: '123', streetKey: 'oak' }],
-    ['123A Main', { house: '123', streetKey: 'main' }],
-    ['PO Box 5', { house: null, streetKey: null }],
-    [null, { house: null, streetKey: null }],
+    [
+      '123 Oak St',
+      { house: '123', houseKey: '123', streetKey: 'oak', streetNameKey: 'oak' },
+    ],
+    [
+      '123 N Oak Street Apt 4',
+      {
+        house: '123',
+        houseKey: '123',
+        streetKey: 'oak',
+        streetNameKey: 'oak',
+      },
+    ],
+    [
+      '123A Main',
+      {
+        house: '123',
+        houseKey: '123a',
+        streetKey: 'main',
+        streetNameKey: 'main',
+      },
+    ],
+    [
+      '123 N Oak Hill St',
+      {
+        house: '123',
+        houseKey: '123',
+        streetKey: 'oak',
+        streetNameKey: 'oakhill',
+      },
+    ],
+    [
+      'PO Box 5',
+      { house: null, houseKey: null, streetKey: null, streetNameKey: null },
+    ],
+    [
+      null,
+      { house: null, houseKey: null, streetKey: null, streetNameKey: null },
+    ],
   ])('%s', (input, expected) => {
     expect(addressParts(input)).toEqual(expected)
+  })
+
+  // The import path compares a first token by prefix, so 'Oak St' and
+  // 'Oakwood Ave' agree there: 'oakwood' LIKE 'oak%'. The resident path
+  // compares streetNameKey exactly, which is what tells them apart.
+  it('separates Oak St from Oakwood Ave in the whole-name key', () => {
+    expect(addressParts('123 Oak St').streetNameKey).not.toBe(
+      addressParts('123 Oakwood Ave').streetNameKey,
+    )
+    expect(
+      addressParts('123 Oakwood Ave').streetKey?.startsWith(
+        addressParts('123 Oak St').streetKey ?? '',
+      ),
+    ).toBe(true)
+  })
+
+  it('keeps a house number letter so 123A agrees with 123A', () => {
+    expect(addressParts('123A Oak St').houseKey).toBe(
+      addressParts('123A Oak St').houseKey,
+    )
+    expect(addressParts('123A Oak St').houseKey).not.toBe(
+      addressParts('123 Oak St').houseKey,
+    )
+  })
+
+  it('ignores a designator difference and a leading direction', () => {
+    expect(addressParts('123 North Oak Street').streetNameKey).toBe(
+      addressParts('123 Oak St').streetNameKey,
+    )
+  })
+
+  // The import path's `house` is the leading digit run, which is what it has
+  // always compared. Joining a hyphenated range would change an existing
+  // import's address agreement, and this PR promises imports are untouched.
+  it.each([
+    ['123-125 Main', '123'],
+    ['12-34 Oak', '12'],
+    ['123.5 Oak', '123'],
+    ['12B3 Oak', '12'],
+  ])('keeps the import house key for %s as %s', (line, expected) => {
+    expect(addressParts(line).house).toBe(expected)
+  })
+
+  // A street actually named Court, Way or Place is a real street. Stripping
+  // its only token to nothing would key it as null and silently never agree
+  // with the same street in the voter file.
+  it.each(['123 Court St', '123 Court Street', '99 Court'])(
+    'keeps the name of a street called %s',
+    (line) => {
+      expect(addressParts(line).streetNameKey).toBe('court')
+    },
+  )
+
+  it('still drops a trailing designator when a name precedes it', () => {
+    expect(addressParts('123 Washington Ave').streetNameKey).toBe('washington')
   })
 })
 

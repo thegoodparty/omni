@@ -9,6 +9,7 @@ answers one onboarding step. Two resources, one module:
 | `POST /v1/resident-join`         | session       | an `OrganizationMembership` (`resident` only) |
 | `GET /v1/resident-join/profile`  | session       | nothing                                     |
 | `PUT /v1/resident-join/profile`  | session       | the caller's one `ResidentProfile` row      |
+| `POST /v1/resident-join/match`   | session       | `User.residentPersonId`, on one of the three endings |
 
 - **One gate for all four endpoints.** `resolveJoinableOffice` is the whole
   predicate: an `eo-` org with an `ElectedOffice`, whose `ManagedCivicPanel` the
@@ -39,11 +40,39 @@ answers one onboarding step. Two resources, one module:
 - **`User.residentPersonId` is not `User.personId`.** The latter is the
   election-api `gp_candidate_id` of the officeholder or candidate the account
   IS, written only by the data team's reverse-ETL. `residentPersonId` is the
-  civics Person this account is as a RESIDENT, meant for a later match against
-  the voter file. One column for both would let a match overwrite an identity
-  the data team owns. Nothing writes `residentPersonId` yet.
+  civics Person this account is as a RESIDENT, matched against the voter file by
+  the match step. One column for both would let a match overwrite an identity
+  the data team owns. It is `@unique`: one Person is one account.
+- **The match runs inline and shows at most one candidate** (`ResidentMatchService`).
+  It sends one row through the contact-import engine (`VoterQueryService.matchContactUploadRows`
+  with `buildContactUploadMatchSql`), so the scoring is the import's and is not
+  forked. It never writes `contact_upload_match` — that table needs a parent
+  `ContactUpload`, and one resident must not mint one. `verified` is a name plus
+  one hard identifier that outscores every other candidate;
+  `needs_confirmation` is a single candidate worth showing (a name alone, a
+  nickname or a prefix); `new` is nobody to show, and mints a uuid v7. Both
+  `confirm` and `reject` write `residentPersonId` and land on the shell —
+  rejecting mints, so the resident never has to answer twice.
+- **The resident path uses the stricter address predicate** (`strictAddress`).
+  The import path compares a first street token by prefix (`street_key LIKE
+  'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
+  the whole house number (letter suffix included) and the whole street name
+  exactly. `addressParts` returns both key shapes; only the resident path reads
+  the strict pair, so existing imports match exactly as they did.
+- **The name gate is the import's, kept.** Last name equal and first name
+  near-exact, then phone or address. Address and phone agreeing under a
+  different surname is a co-resident, not the same person, so there is no
+  any-two-of-three rule.
+- **Matching never blocks onboarding.** The read has a budget
+  (`RESIDENT_MATCH_TIMEOUT_MS`, 15s) under the statement's 60s ceiling; an
+  unreachable warehouse, a timeout, or a failed read is `outcome:
+  'unavailable'` with nothing written, and the resident continues to the shell
+  with the step retryable. A `resolveEligibleDistrict` failure (an office still
+  being set up) is not a 400 here either: it degrades to `new`.
 - **Never copy a resident's address or consent into a fixture, a log or an
-  error.** Tests (`tests/residentJoin.routes.test.ts`) seed their own rows.
+  error.** Tests (`tests/residentJoin.routes.test.ts`,
+  `tests/residentMatch.routes.test.ts`) seed their own rows, and the match logs
+  only the caller's own user id and org slug.
 
 The page and its copy live in gp-webapp (`app/join/`, `app/resident/`); the
 product map entry is gp-api's `product-knowledge/productMap.ts`.

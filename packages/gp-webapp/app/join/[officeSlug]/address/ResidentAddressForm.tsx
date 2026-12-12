@@ -22,7 +22,7 @@ import {
   RESIDENT_CONSENT_LABEL,
   RESIDENT_CONSENT_VERSION,
 } from '../../consentCopy'
-import { residentPath } from '../../paths'
+import { joinMatchPath, residentPath } from '../../paths'
 
 type AddressFields = {
   addressLine1: string
@@ -112,7 +112,9 @@ export default function ResidentAddressForm({
         googlePlaceId: placeId,
         consentVersion: RESIDENT_CONSENT_VERSION,
       })
-      router.replace(residentPath(officeSlug))
+      // The match step, not the shell: it is where the resident says whether
+      // the person we found is them, and it lands on the shell either way.
+      router.replace(joinMatchPath(officeSlug))
     } catch {
       setError('We could not save your address. Please try again.')
       setSubmitting(false)

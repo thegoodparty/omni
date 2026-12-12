@@ -560,7 +560,13 @@ import { dirname, join, relative } from 'node:path'
 // (`JoinForm`'s useSignUp, `JoinDonePage`'s useUser, `SignOutLink`'s
 // useClerk), which only exist in a client boundary, and the sign-up form has
 // to own its own form state.
-const BASELINE = 607
+// 2026-12-12: 607 -> 608. ResidentMatchStep (the resident's "Is this you?"
+// step). The match runs inline in the request when the step mounts and the
+// candidate it finds is what the resident answers, so the step has to fetch
+// and hold the answer in the browser; a server render would run the warehouse
+// read before the page paints and then have nowhere to put the resident's
+// answer.
+const BASELINE = 608
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])
