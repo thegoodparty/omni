@@ -19,21 +19,29 @@ superseded_by:
 
 `PhoneSchema` is the **write** schema: it accepts E.164, bare 10 digits, 11
 digits with a leading 1, and formatted NANP input, and transforms every one of
-them to E.164. It only adds a country code when the caller sent none — a `+`
-means the caller named their own — and it strips only the separators a formatted
-number carries, so free text or an extension is rejected rather than collapsing
-into a different number.
+them to E.164 through `libphonenumber-js` — the parser the vendor paths already
+use. It strips only the separators a formatted number carries, so free text or an
+extension is rejected rather than collapsing into a different number.
 
-A +1 number is checked against NANP's own shape, never validator's locale table.
-That table is what rejected E.164 US numbers in the first place, and it also
+Bare digits have no country code, so only the two North American shapes are read
+as +1. An 11-digit non-1 number or a foreign national number has no region to
+infer and is rejected rather than guessed at: a foreign number names its own
+country with a `+`. A `+` keeps the country it names when libphonenumber says the
+number is real; a `+` in front of NANP digits that is not valid in the country
+those digits spell (`+5551234567`) lost its country code somewhere, so it is read
+as +1 rather than stored undialable.
+
+A +1 number is checked against NANP's own shape, never libphonenumber, which
 rejects exchanges a real carrier delivers. Only the area code is constrained; the
 exchange rule is a follow-up, because enforcing it would reject input every form
-in the product accepts today.
+in the product accepts today. Every other country has to be a number
+libphonenumber reports as valid.
 
 `StoredPhoneSchema` is the **read** schema: it only asks whether a value looks
 like a phone number, so it accepts anything the column can already hold — Clerk's
 own verified number, and rows written before this rule in whatever shape they
-were entered.
+were entered. It never asks libphonenumber whether a number is real: a verified
+E.164 number for a region the library does not know is a row it must accept.
 
 The split exists because the two questions are different. A request body is
 ours to canonicalize; a stored row is not, and a response that rejects one
@@ -78,13 +86,15 @@ stored shape, but nothing enforced one either.
   accept, is now rejected — those are not real numbers, and the tightening is
   the point of a shape check. The exchange gap is a data-cleanup follow-up, not
   a schema change.
-- **`libphonenumber-js` instead of `validator`.** It is the better parser and
-  the vendor paths already use it, but it is a new dependency in contracts,
-  which today has one (`validator`). Revisit if country-aware parsing is
-  actually needed.
+- **Keep the hand-rolled digit counting.** It cannot tell a bare 10-digit
+  national number from a `+` with NANP digits and no country code, which is the
+  bug: `+5551234567` is stored unchanged and no vendor can dial it. It also
+  guesses at an 11-digit non-1 number instead of refusing it. `libphonenumber-js`
+  is already a dependency of every consumer, so the cost is one package.json
+  line.
 
 ## Revisit if
 
-A non-US market opens: a bare 10-digit number is read as North American, and
-the forms send no country signal today. A value that carries its own `+` is
-already handled.
+A non-US market opens: a bare digit string has no country signal, so only the two
+North American shapes are read as +1 and everything else must carry its own `+`.
+That rule would have to become region-aware.
