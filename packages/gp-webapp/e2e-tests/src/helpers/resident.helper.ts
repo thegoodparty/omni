@@ -137,13 +137,26 @@ export const seedPanelOfficial = async ({
     office: { officeName: string | null; officialName: string | null }
   }>('/v1/resident-join', { params: { officeSlug } })
 
+  // A null name would make the shell assertion vacuous below — `toContainText('')`
+  // matches any heading — so a lookup that named nobody is a failure here, not a
+  // pass with a weaker check. `ResidentShell` also falls back to "Your elected
+  // official", so losing the name on the way to the page would still render a
+  // heading that matched an empty expectation.
+  const officialName = lookup.data.office?.officialName
+  if (!officialName) {
+    throw new Error(
+      `The resident join lookup named no official for ${officeSlug}; ` +
+        'the office has no owner name, so the shell assertion would assert nothing',
+    )
+  }
+
   return {
     user,
     client,
     officeSlug,
     electedOfficeId: office.id,
     officeName: lookup.data.office?.officeName ?? '',
-    officialName: lookup.data.office?.officialName ?? '',
+    officialName,
     panelStatus: approved.panel.status,
   }
 }
@@ -181,6 +194,11 @@ export const residentFormData = (overrides?: {
   return {
     firstName: overrides?.firstName ?? generated.firstName,
     lastName: overrides?.lastName ?? generated.lastName,
+    // `generateTestUserData` already appends `+clerk_test`, which is what makes
+    // Clerk treat the address as a test identity: it sends no mail, and any
+    // verification code is the fixed 424242. Asserted rather than assumed,
+    // because the whole sign-up hinges on it and a future change to the
+    // generator would otherwise surface as a mysterious timeout.
     email: generated.email,
     password: generated.password,
   }

@@ -11,6 +11,10 @@ import {
 import { setupClerkTestingToken } from '@clerk/testing/playwright'
 import { withGatewayRetry } from '@goodparty_org/test-users'
 
+// Clerk's fixed verification code for any `+clerk_test` address on a dev
+// instance (src/helpers/clerk.helper.ts holds the same constant for /sign-up).
+const CLERK_TEST_OTP_CODE = '424242'
+
 /**
  * The whole resident flow, end to end across the full seam rather than just
  * the UI: an elected official with an approved civic panel, the link they
@@ -25,12 +29,19 @@ import { withGatewayRetry } from '@goodparty_org/test-users'
  * - the membership that `POST` writes is a `resident` row on that office,
  * - `PUT /v1/resident-join/profile` stores the address as components and
  *   stamps `consentAcceptedAt` server-side,
- * - the match step writes `User.residentPersonId`, and the office's own
- *   `GET /v1/contacts/:personId/sources` reports
- *   `fields.address = { kind: 'resident_signup' }` — the provenance this stack
- *   exists to record,
- * - `source: ['residentSignup']` is a legal filter for this office and the read
- *   compiles and answers, while the Win-only source values are refused for it.
+ * - the match step writes `User.residentPersonId`, and that id is the same one
+ *   the resident's own `GET /v1/resident-join/profile` and match step report, so
+ *   the read is about *this* resident and not an arbitrary person,
+ * - the office's `GET /v1/contacts/:personId/sources` answers
+ *   `fields.address = { kind: 'constituent_file' }` — which is the **correct**
+ *   flag-off answer, not the provenance claim. `sourcesFor` only claims
+ *   `resident_signup` where `hasResidentLayer` is true, so while the switch is
+ *   off a resident's address is indistinguishable from any other L2 person's.
+ *   The `resident_signup` claim is therefore **not** asserted here; it is in the
+ *   `test.fixme` with the warehouse read, since both flip on the same switch.
+ * - `source: ['residentSignup']` is a legal filter for this office (never a 400)
+ *   and with the layer off it answers `count: 0`, while the Win-only source
+ *   values are refused for it.
  *
  * **What is NOT asserted for real, and why:** the warehouse does not carry the
  * resident layer yet. `PEOPLE_DBX_RESIDENT_LAYER` is `false` in every
@@ -147,6 +158,23 @@ test('a resident signs up through the office’s link and the office can see whe
     await residentPage.locator('input[name=password]').fill(form.password)
     await residentPage.getByTestId('join-terms').click()
     await residentPage.getByTestId('join-submit').click()
+
+    // Clerk completes a `+clerk_test` sign-up on `create()` when the instance
+    // requires no email verification, which is what the dev instance does
+    // today — this spec has never seen the code step. It is still handled,
+    // because the flow's own form renders it whenever `create()` returns
+    // anything but `complete` (`JoinForm.handleSubmit`), and an instance
+    // change would otherwise turn this into an unexplained 90s timeout. The
+    // code is Clerk's fixed dev-instance value for a test address.
+    const codeInput = residentPage.getByTestId('join-otp-input')
+    const askedForCode = await codeInput
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (askedForCode) {
+      await codeInput.fill(CLERK_TEST_OTP_CODE)
+      await residentPage.getByTestId('join-verify-submit').click()
+    }
 
     // --- the done page writes the membership, then the address step -------
     await residentPage.waitForURL(`**/join/${official.officeSlug}/address`, {
@@ -301,6 +329,22 @@ test('a resident signs up through the office’s link and the office can see whe
       personId,
       'the match step recorded the resident’s person',
     ).toBeTruthy()
+
+    // The id the reads below use is the resident's OWN: the match route derives
+    // it from the session, so the office reading it back proves the row belongs
+    // to the person who just signed up rather than to somebody else in the
+    // district. Without this the `sources` answer below would be the same for
+    // any L2 person, and would not show the resident's record at all.
+    const recorded = await residentApi.post('/api/v1/resident-join/match', {
+      data: { officeSlug: official.officeSlug },
+    })
+    const recordedBody = (await recorded.json()) as {
+      residentPersonId: string | null
+    }
+    expect(
+      recordedBody.residentPersonId,
+      'the person the office reads is the one the resident’s own session recorded',
+    ).toBe(personId)
 
     const { data: sources } = await official.client.get<Sources>(
       `/v1/contacts/${personId}/sources`,
