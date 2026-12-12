@@ -53,14 +53,12 @@ const CLERK_TEST_OTP_CODE = '424242'
  * could fail. Both provenance forms flip on that one switch, so both live in the
  * `test.fixme()` at the bottom, which names the exact switch and dbt change.
  *
- * **Two things this spec deliberately does not need a warehouse for.** The
- * resident's person id comes from the match step's own write, which every
- * ending performs; and the per-field provenance is answered from gp-api's own
- * Postgres, not from Databricks. That is what makes the provenance assertion
- * honest on a machine with no warehouse credentials, and it is also why the
- * `reject` decision is driven explicitly below: `reject` mints a new person
- * without reading the warehouse, so the assertion does not depend on whether
- * the district's data answered.
+ * **The one thing this spec needs no warehouse for is the person id.** The match
+ * step writes it on every ending, and `reject` mints one without reading the
+ * warehouse at all — which is why the spec drives `reject` when the step left
+ * the answer unset. That keeps `expect(personId).toBeTruthy()` honest on a
+ * machine with no warehouse credentials. It does NOT make any provenance
+ * assertion honest: provenance is not asserted here at all, see above.
  *
  * **The match step is driven both ways.** A run with a reachable warehouse and
  * a resident named after a real voter gets a candidate and waits for an answer;
@@ -251,9 +249,9 @@ test('a resident signs up through the office’s link, and the office holds thei
     const notMe = residentPage.getByTestId('resident-match-reject')
     if (asks && (await notMe.isEnabled().catch(() => false))) {
       // "That's not me" rather than "Yes, that's me": the candidate is a real
-      // district voter this spec has no claim on, and rejecting still records
-      // `residentPersonId` (it mints), so the provenance assertion below holds
-      // either way.
+      // district voter this spec has no claim on. Either answer records
+      // `residentPersonId` (rejecting mints one), which is what step 4 asserts a
+      // non-null value of.
       await notMe.click()
     }
 
@@ -289,7 +287,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     // Stamped server-side: a client cannot supply its own consent time.
     expect(profile.profile?.consentAcceptedAt).toBeTruthy()
 
-    // 4. The match's own write, and the provenance it buys.
+    // 4. The match's own write: a person, recorded for this session.
     //
     // The UI step recorded this already — it either answered its own question
     // or minted — so this reads the answer back rather than forcing a second
@@ -356,7 +354,7 @@ test('a resident signs up through the office’s link, and the office holds thei
     // open question on the PR: it is a property of the endpoint, and this PR is
     // a test, so it is reported rather than changed.
 
-    // 5. The people read's source vocabulary for this office.
+    // 6. The people read's source vocabulary for this office.
     //
     // `residentSignup` is the one source value Serve may filter on: the filter
     // is accepted where the Win-only values are refused. The refusal is the
