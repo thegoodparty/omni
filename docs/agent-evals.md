@@ -236,8 +236,9 @@ assertion. Only change an assertion if the behavior change is intended.
 
 The pairwise case stability workflow is paused. Leave
 `JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise runs resume. Case
-Scout cases are assertion cases now and land known-failing, so they need no
-stability verdict.
+Scout cases are assertion cases now and need no stability verdict: a prod
+case lands in `active` only in a PR whose fix makes it pass, or the reviewer
+moves it to `knownFailing`.
 
 ## Pass rule consistency
 

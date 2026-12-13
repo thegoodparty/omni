@@ -4,6 +4,7 @@ import { alertQueryModel } from '../grafana'
 import { Alert, RecordingRule } from './alerts.types'
 import { GEOAPIFY_DAILY_CREDIT_POOL } from './geoapify-budget-alerts'
 import { RECORDING_RULES } from './provisioned-alerts'
+import { replicationAlerts } from './replication-alerts'
 import {
   routeErrorAlerts,
   routeShedAlerts,
@@ -897,6 +898,7 @@ describe('evaluation error handling', () => {
       'gp-api-fleet-down',
       'ses-bounce-rate',
       'ses-complaint-rate',
+      ...replicationAlerts.map((a) => a.slug),
     ])
   })
 })

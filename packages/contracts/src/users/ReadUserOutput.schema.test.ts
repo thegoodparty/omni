@@ -16,6 +16,31 @@ const validUser = {
   phone: null,
 }
 
+describe('ReadUserOutputSchema phone', () => {
+  // Clerk stores and returns E.164 (`+15551234567`). ReadUserOutputSchema
+  // validates GET /v1/users/me through ZodResponseInterceptor, so a stored
+  // number in that shape must not 500 the route.
+  it.each([
+    ['an E.164 US number', '+15551234567'],
+    ['a plain 10-digit NANP number', '5551234567'],
+    ['an 11-digit NANP number with a leading 1', '15551234567'],
+    ['a formatted NANP number', '(555) 123-4567'],
+  ])('accepts %s', (_label, phone) => {
+    const result = ReadUserOutputSchema.safeParse({ ...validUser, phone })
+
+    expect(result.success).toBe(true)
+  })
+
+  it('still rejects a value that is not a phone number', () => {
+    const result = ReadUserOutputSchema.safeParse({
+      ...validUser,
+      phone: 'ARBITRARY-INJECTED-VALUE',
+    })
+
+    expect(result.success).toBe(false)
+  })
+})
+
 describe('ReadUserOutputSchema zip', () => {
   // The read schema describes what the `zip String?` column can hold, not what
   // the signup form accepts. Enforcing the input rule here 500ed GET /v1/users

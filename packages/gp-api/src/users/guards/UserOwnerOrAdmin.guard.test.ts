@@ -1,15 +1,11 @@
 import { ExecutionContext } from '@nestjs/common'
-import { UserRole } from '../../generated/prisma'
 import { describe, expect, it } from 'vitest'
 import { UserOwnerOrAdminGuard } from './UserOwnerOrAdmin.guard'
 
 describe('UserOwnerOrAdminGuard', () => {
   const guard = new UserOwnerOrAdminGuard()
 
-  const candidateUser = (id: number) => ({
-    id,
-    roles: [UserRole.candidate],
-  })
+  const sessionUser = (id: number) => ({ id })
 
   const mockContext = (req: object) =>
     ({
@@ -26,27 +22,27 @@ describe('UserOwnerOrAdminGuard', () => {
   it('allows owner accessing own resource', () => {
     const result = guard.canActivate(
       mockContext({
-        user: candidateUser(5),
+        user: sessionUser(5),
         params: { id: '5' },
       }),
     )
     expect(result).toBe(true)
   })
 
-  it('allows admin accessing another user', () => {
+  it('rejects a session user accessing another user', () => {
     const result = guard.canActivate(
       mockContext({
-        user: { id: 1, roles: [UserRole.admin] },
+        user: sessionUser(1),
         params: { id: '99' },
       }),
     )
-    expect(result).toBe(true)
+    expect(result).toBe(false)
   })
 
   it('rejects non-owner non-admin', () => {
     const result = guard.canActivate(
       mockContext({
-        user: candidateUser(5),
+        user: sessionUser(5),
         params: { id: '99' },
       }),
     )
@@ -61,7 +57,7 @@ describe('UserOwnerOrAdminGuard', () => {
   it('rejects scientific notation even when it equals user id', () => {
     const result = guard.canActivate(
       mockContext({
-        user: candidateUser(100),
+        user: sessionUser(100),
         params: { id: '1e2' },
       }),
     )
@@ -71,7 +67,7 @@ describe('UserOwnerOrAdminGuard', () => {
   it('rejects trailing-text IDs that parseInt would misparse', () => {
     const result = guard.canActivate(
       mockContext({
-        user: candidateUser(5),
+        user: sessionUser(5),
         params: { id: '5abc' },
       }),
     )
@@ -81,7 +77,7 @@ describe('UserOwnerOrAdminGuard', () => {
   it('rejects non-numeric param', () => {
     const result = guard.canActivate(
       mockContext({
-        user: candidateUser(1),
+        user: sessionUser(1),
         params: { id: 'abc' },
       }),
     )

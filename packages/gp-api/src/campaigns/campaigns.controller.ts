@@ -38,25 +38,15 @@ import {
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
-import {
-  Campaign,
-  ElectedOfficeWinSource,
-  User,
-  UserRole,
-} from '../generated/prisma'
+import { Campaign, ElectedOfficeWinSource, User } from '../generated/prisma'
 import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
 import { PinoLogger } from 'nestjs-pino'
 import { createZodDto, ZodValidationPipe } from 'nestjs-zod'
 import { z } from 'zod'
 import { AnalyticsService } from 'src/analytics/analytics.service'
-import {
-  getUserFullName,
-  isTestUser,
-  userHasRole,
-} from 'src/users/util/users.util'
+import { getUserFullName, isTestUser } from 'src/users/util/users.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { ReqUser } from '../authentication/decorators/ReqUser.decorator'
-import { Roles } from '../authentication/decorators/Roles.decorator'
 import { ReqCampaign } from './decorators/ReqCampaign.decorator'
 import { UseCampaign } from './decorators/UseCampaign.decorator'
 import {
@@ -271,34 +261,6 @@ export class CampaignsController {
     return { isPro: true }
   }
 
-  @Get('slug/:slug')
-  @Roles(UserRole.admin)
-  async findBySlug(@Param('slug') slug: string) {
-    const campaign = await this.campaigns.findFirst({
-      where: { slug },
-      include: {
-        organization: {
-          select: {
-            customPositionName: true,
-            positionId: true,
-          },
-        },
-      },
-    })
-
-    if (!campaign) throw new NotFoundException()
-
-    const [{ positionName }, liveMetrics] = await Promise.all([
-      this.organizations.resolvePositionContext({
-        customPositionName: campaign.organization?.customPositionName,
-        positionId: campaign.organization?.positionId,
-      }),
-      this.campaigns.fetchLiveRaceTargetMetrics(campaign),
-    ])
-
-    return { ...campaign, positionName, raceTargetMetrics: liveMetrics }
-  }
-
   @Post()
   async create(@ReqUser() user: User, @Body() body: CreateCampaignSchema) {
     const { canStartCampaign } = await this.eligibility.evaluate(user.id)
@@ -345,63 +307,46 @@ export class CampaignsController {
   @Put('mine')
   @UseCampaign({ continueIfNotFound: true })
   async update(
-    @ReqUser() user: User,
     @ReqCampaign() campaign: Campaign,
-    @Body() dto: UpdateCampaignSchema,
+    @Body() body: UpdateCampaignSchema,
   ) {
-    const { slug, ...body } = dto
-
     // Presence, not truthiness: a truthiness check let any non-admin persist
     // `false` and silently revoke an admin-granted federal download grant.
-    if (
-      body.canDownloadFederal !== undefined &&
-      !userHasRole(user, [UserRole.admin])
-    ) {
+    // Only gp-admin grants it now, through the M2M campaign route.
+    if (body.canDownloadFederal !== undefined) {
       throw new ForbiddenException(
         'User does not have permission to change federal data access',
       )
     }
 
-    const isAdminSlugOverride =
-      typeof slug === 'string' &&
-      campaign?.slug !== slug &&
-      userHasRole(user, [UserRole.admin, UserRole.sales])
+    if (!campaign) throw new NotFoundException('Campaign not found')
 
-    if (isAdminSlugOverride) {
-      campaign = await this.campaigns.findFirstOrThrow({
-        where: { slug },
-      })
+    if (body.details) {
+      const { pledged } = body.details
 
-      if (body?.details) {
-        const { pledged } = body.details
-
-        if (pledged) {
-          await this.analytics.identify(campaign.userId, { pledged })
-        }
-
-        // Office / election date / party are per-campaign facts. Pinning them
-        // to the user identity overwrites a prior campaign's values when the
-        // user runs again, so they ride the org-scoped group() instead.
-        await this.analytics.group(
-          campaign.userId,
-          campaign.organizationSlug,
-          toCampaignGroupTraits(body.details),
-        )
+      if (pledged) {
+        await this.analytics.identify(campaign.userId, { pledged })
       }
-    } else if (!campaign) throw new NotFoundException('Campaign not found')
 
-    this.logger.debug({ campaign, ...{ slug, body } }, 'Updating campaign')
+      // Office / election date / party are per-campaign facts. Pinning them
+      // to the user identity overwrites a prior campaign's values when the
+      // user runs again, so they ride the org-scoped group() instead.
+      await this.analytics.group(
+        campaign.userId,
+        campaign.organizationSlug,
+        toCampaignGroupTraits(body.details),
+      )
+    }
 
-    // The slug-override branch must not silently wipe a recorded result:
-    // didWin isn't in UpdateCampaignSchema, so an admin couldn't re-supply it
-    // through this endpoint.
+    this.logger.debug({ campaign, body }, 'Updating campaign')
+
     const updated = await this.campaigns.updateJsonFields(
       campaign.id,
       body,
       true,
       undefined,
       undefined,
-      isAdminSlugOverride ? {} : { resetStaleElectionResults: true },
+      { resetStaleElectionResults: true },
     )
     if (!updated) throw new NotFoundException('Campaign not found after update')
 
@@ -413,9 +358,7 @@ export class CampaignsController {
     ) {
       await this.winOffices.reconcile(
         updated.id,
-        isAdminSlugOverride
-          ? ElectedOfficeWinSource.staff
-          : ElectedOfficeWinSource.self_reported,
+        ElectedOfficeWinSource.self_reported,
       )
     }
 
@@ -528,32 +471,19 @@ export class CampaignsController {
   @ResponseSchema(SetDistrictOutputSchema)
   async setDistrict(
     @ReqCampaign() campaign: Campaign,
-    @ReqUser() user: User,
     @Body()
     {
-      slug,
       L2DistrictType: l2DistrictType,
       L2DistrictName: l2DistrictName,
     }: SetDistrictDTO,
   ) {
-    if (
-      slug &&
-      campaign?.slug !== slug &&
-      userHasRole(user, [UserRole.admin, UserRole.sales])
-    ) {
-      campaign = await this.campaigns.findFirstOrThrow({
-        where: { slug },
-      })
-    } else if (!campaign) throw new NotFoundException('Campaign not found')
+    if (!campaign) throw new NotFoundException('Campaign not found')
 
     this.logger.debug(
       {
         campaign,
-        ...{
-          slug,
-          L2DistrictType: l2DistrictType,
-          L2DistrictName: l2DistrictName,
-        },
+        L2DistrictType: l2DistrictType,
+        L2DistrictName: l2DistrictName,
       },
       'Updating campaign with district',
     )

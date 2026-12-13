@@ -4,7 +4,10 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Badge, Button, Flex, Separator, Text } from '@radix-ui/themes'
 import { HiRefresh } from 'react-icons/hi'
-import type { AgentRunListItem, BriefingDispatchPreview } from '@/shared/gpApi'
+import type {
+  BackgroundAgentRunListItem,
+  BriefingDispatchPreview,
+} from '@/shared/gpApi'
 import { InfoCard } from '@/app/dashboard/users/[id]/components/InfoCard'
 import { ProtectedContent } from '@/components/ProtectedContent'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -13,9 +16,8 @@ import { useToast } from '@/components/Toast'
 import { PERMISSIONS } from '@/lib/permissions'
 import {
   STATUS_BADGE_COLORS,
-  STATUS_BADGE_LABELS,
   formatTimestamp,
-} from '@/app/dashboard/agent-runs/types'
+} from '@/app/dashboard/background-agent-runs/types'
 import {
   AGENT_JOB_TYPES,
   describeBriefingPreview,
@@ -36,20 +38,22 @@ interface AgentJobsPanelProps {
   organizationSlug: string
 }
 
-function RunStatus({ run }: { run: AgentRunListItem | null }) {
+// The panel reads native runs only, so "no row" is not the same as "never ran"
+// — an office dispatched before the native engine has history this query cannot
+// see. Claiming it never ran sends staff to re-dispatch work that already
+// exists.
+function RunStatus({ run }: { run: BackgroundAgentRunListItem | null }) {
   if (!run) {
     return (
       <Text size="2" color="gray">
-        Never run
+        No native run recorded
       </Text>
     )
   }
   return (
     <Flex align="center" gap="2">
-      <Link href={`/dashboard/agent-runs/${run.runId}`}>
-        <Badge color={STATUS_BADGE_COLORS[run.status]}>
-          {STATUS_BADGE_LABELS[run.status] ?? run.status}
-        </Badge>
+      <Link href={`/dashboard/background-agent-runs/${run.runId}`}>
+        <Badge color={STATUS_BADGE_COLORS[run.status]}>{run.status}</Badge>
       </Link>
       <Text size="2" color="gray">
         {formatTimestamp(run.createdAt)}
@@ -181,7 +185,7 @@ function AgentJobsPanelInner({
   const topIssues = status?.[AGENT_JOB_TYPES.TOP_COMMUNITY_ISSUES] ?? null
   const trendingIssues = status?.[AGENT_JOB_TYPES.TRENDING_ISSUES] ?? null
   const issuesHaveCompleted =
-    topIssues?.status === 'COMPLETED' || trendingIssues?.status === 'COMPLETED'
+    topIssues?.status === 'completed' || trendingIssues?.status === 'completed'
 
   return (
     <InfoCard
@@ -349,7 +353,8 @@ function AgentJobsPanelInner({
         description={
           issuesHaveCompleted
             ? 'This office already has completed community-issue runs. Dispatching will re-run both jobs and replace the current results with fresh ones. Continue?'
-            : 'Dispatch top community issues and trending issues for this office?'
+            : 'Dispatch top community issues and trending issues for this office? ' +
+              'Any existing community-issue results are replaced with fresh ones.'
         }
         confirmLabel="Dispatch"
         color="blue"

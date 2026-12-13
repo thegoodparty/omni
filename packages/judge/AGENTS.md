@@ -306,7 +306,9 @@ links to the workflow, not raw outputs. See
 
 The pairwise case stability workflow defaults off while pairwise suites are
 paused. Do not turn it on until pairwise runs resume. Case Scout cases are
-assertion cases and land known-failing, so they need no stability verdict.
+assertion cases and need no stability verdict: a prod case lands in `active`
+only in a PR whose fix makes it pass, or the reviewer moves it to
+`knownFailing`.
 
 ## Pass rule consistency
 

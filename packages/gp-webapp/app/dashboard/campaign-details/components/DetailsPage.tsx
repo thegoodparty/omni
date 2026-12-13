@@ -16,7 +16,7 @@ import {
   USER_WEBSITE_QUERY_KEY,
 } from 'app/dashboard/website/util/website.util'
 import { Campaign, User, Website } from 'helpers/types'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 
 interface DetailsPageProps {
   pathname: string
@@ -54,7 +54,7 @@ export default function DetailsPage(
           publicUrl
             ? {
                 label: 'View public profile',
-                icon: <ExternalLink size={16} />,
+                icon: <ExternalLinkIcon size={16} />,
                 onClick: () =>
                   window.open(publicUrl, '_blank', 'noopener,noreferrer'),
               }

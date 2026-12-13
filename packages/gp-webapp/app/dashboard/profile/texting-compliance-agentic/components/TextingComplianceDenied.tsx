@@ -10,7 +10,7 @@ export default function TextingComplianceDenied(): React.JSX.Element {
       id="texting-compliance"
     >
       <div className="relative z-10 flex flex-col gap-1 pr-24">
-        <p className="text-lg font-semibold">
+        <p className="text-sm font-semibold">
           Your profile needs updates before sending texts
         </p>
         <p className="text-sm text-muted-foreground">

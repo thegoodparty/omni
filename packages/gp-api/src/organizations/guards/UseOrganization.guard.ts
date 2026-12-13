@@ -67,11 +67,22 @@ export class UseOrganizationGuard implements CanActivate {
 
     const resolved = await this.organizationMembership.resolveRole(slug, userId)
 
+    // A resident (a civic panel member) is not a member of the org's team: the
+    // row is a subscription to hear from the office, not access to it. So a
+    // route that degrades to "no organization" for a slug the caller cannot use
+    // (`continueIfNotFound`, e.g. GET /v1/experiment/variants, which every page
+    // seeds its flags from) degrades the same way for them instead of inheriting
+    // the office's context. Routes that require an organization keep their 403
+    // in OrganizationRoleGuard.
+    const usable =
+      resolved &&
+      !(continueIfNotFound && resolved.role === OrganizationRole.resident)
+
     // This guard only resolves and attaches — it doesn't gate on role.
     // OrganizationRoleGuard (next in @UseOrganization()'s guard chain)
     // enforces the team-role line, so a volunteer reaches it as a resolved
     // member and gets a 403 there, not a 404 here.
-    if (resolved) {
+    if (usable) {
       request.organization = resolved.organization
       request.organizationRole = resolved.role
       return true

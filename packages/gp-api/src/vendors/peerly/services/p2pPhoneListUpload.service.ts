@@ -28,6 +28,7 @@ import {
   resolveFilterAudience,
 } from '@/contacts/utils/audienceResolution.util'
 import { csvEscape } from '@/shared/util/csv.util'
+import { phoneDigitsKey } from '@/shared/util/strings.util'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import { OrganizationsService } from '../../../organizations/services/organizations.service'
@@ -600,6 +601,45 @@ export class P2pPhoneListUploadService {
     ])
   }
 
+  // The text's audience as buildPhoneList would load it, counted in the
+  // warehouse rather than resolved: cell forced on, the opt-out scrub
+  // excluded, and one per geo-targetable cell number. Peerly's own
+  // suppression can still trim the uploaded list below this.
+  async countPhoneList(
+    campaign: Campaign,
+    voterFileFilterId: number | undefined,
+  ): Promise<number> {
+    const resolvedFilterInput = await this.resolveFilterInput(
+      { voterFileFilterId },
+      campaign.organizationSlug,
+    )
+    if (resolvedFilterInput === null) {
+      throw new BadRequestException('Voter file filter not found')
+    }
+    const organization = await this.organizationsService.findFirst({
+      where: { slug: campaign.organizationSlug },
+    })
+    if (!organization) {
+      throw new BadRequestException('Organization not found for campaign')
+    }
+    const [excludePersonIds, optedOutPhoneKeys] = await Promise.all([
+      this.resolveOptOutScrub(organization.slug),
+      this.resolveOptedOutPhoneKeys(organization.slug),
+    ])
+    const { pagination } = await this.contactsService.findContactsForFilter(
+      { ...resolvedFilterInput, hasCellPhone: true },
+      {
+        resultsPerPage: 1,
+        page: 1,
+        distinctGeoTargetableCellPhone: true,
+        excludeCellPhoneKeys: [...optedOutPhoneKeys],
+      },
+      organization,
+      excludePersonIds,
+    )
+    return pagination.totalResults
+  }
+
   // Resolves a persisted voterFileFilterId into the full saved-segment
   // criteria, inline fields overriding — mirroring how getListDetail resolves
   // a persisted filter. Without this the id would be captured while the list
@@ -830,6 +870,9 @@ export class P2pPhoneListUploadService {
   }> {
     const recipients: PhoneListRecipient[] = []
     const rows = [CSV_HEADER_ROW]
+    const optedOutPhoneKeys = await this.resolveOptedOutPhoneKeys(
+      organization.slug,
+    )
 
     const audience = resolveFilterAudience(this.contactsService, {
       filterInput,
@@ -884,6 +927,11 @@ export class P2pPhoneListUploadService {
       if (sendCap !== null && recipients.length >= sendCap) break
       signal?.throwIfAborted()
       const person = next.value
+      const phoneKey = phoneDigitsKey(person.cellPhone)
+      if (phoneKey !== null && optedOutPhoneKeys.has(phoneKey)) {
+        next = await audience.next()
+        continue
+      }
       recipients.push({ personId: person.id, phone: person.cellPhone })
       if (recipients.length % BUILD_HEARTBEAT_RECIPIENTS === 0) {
         await this.peerlyPhoneListCapture.touchBuilding(buildId)
@@ -913,6 +961,18 @@ export class P2pPhoneListUploadService {
         ? next.value.excludedDuplicatePhoneCount
         : 0,
     }
+  }
+
+  // A STOP applies to the number, so another voter record on an opted-out
+  // number is left off the list too.
+  private async resolveOptedOutPhoneKeys(
+    organizationSlug: string,
+  ): Promise<Set<string>> {
+    const phones =
+      await this.contactInteractionTextService.findOptedOutPhones(
+        organizationSlug,
+      )
+    return new Set(phones.flatMap((phone) => phoneDigitsKey(phone) ?? []))
   }
 
   // ENG-10800: a person who opted out of a past text/p2p send in this org

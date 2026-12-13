@@ -125,17 +125,23 @@ export class CommunityIssueStarterService extends createPrismaBase(
   // has a top list (starter or agent), lacks an office, or the search finds
   // nothing usable; the full run still produces the list either way. A call
   // made while one for the same org is running shares that call's result.
-  seed(organizationSlug: string): Promise<number> {
+  seed(
+    organizationSlug: string,
+    { retryGeneration = false } = {},
+  ): Promise<number> {
     const running = this.inFlight.get(organizationSlug)
     if (running) return running
-    const started = this.seedOnce(organizationSlug).finally(() => {
-      this.inFlight.delete(organizationSlug)
-    })
+    const started = this.seedOnce(organizationSlug, retryGeneration).finally(
+      () => this.inFlight.delete(organizationSlug),
+    )
     this.inFlight.set(organizationSlug, started)
     return started
   }
 
-  private async seedOnce(organizationSlug: string): Promise<number> {
+  private async seedOnce(
+    organizationSlug: string,
+    retryGeneration: boolean,
+  ): Promise<number> {
     if (await this.hasTopList(organizationSlug)) return 0
 
     const organization = await this.client.organization.findUnique({
@@ -154,6 +160,7 @@ export class CommunityIssueStarterService extends createPrismaBase(
     try {
       issues = await this.generate(ctx.positionName, jurisdiction)
     } catch (err) {
+      if (retryGeneration) throw err
       this.logger.error(
         { err, organizationSlug },
         'starter community issues generation failed',

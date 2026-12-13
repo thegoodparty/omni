@@ -133,25 +133,25 @@ When the active step or view changes in a multi-step flow, always reset scroll p
 
 ## Pointer table — when in doubt
 
-| Doing                                                        | Read                                                             |
-| ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| Overall architecture / stack / module shape                  | `docs/architecture.md`                                           |
-| Auth (cookie/JWT, server vs client, impersonation)           | `docs/architecture.md` § Auth                                    |
-| Adding or migrating an API call                              | `docs/api-clients.md` + `gpApi/AGENTS.md`                        |
-| **Writing any user-facing copy**                             | **`docs/product-copy.md`** (repo root)                           |
-| Writing a unit/component test                                | `docs/testing.md`                                                |
-| Reproducing a front-end error locally                        | `docs/debugging.md`                                              |
-| State / providers / React Query patterns                     | `docs/state-management.md`                                       |
+| Doing                                                        | Read                                                                             |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| Overall architecture / stack / module shape                  | `docs/architecture.md`                                                           |
+| Auth (cookie/JWT, server vs client, impersonation)           | `docs/architecture.md` § Auth                                                    |
+| Adding or migrating an API call                              | `docs/api-clients.md` + `gpApi/AGENTS.md`                                        |
+| **Writing any user-facing copy**                             | **`docs/product-copy.md`** (repo root)                                           |
+| Writing a unit/component test                                | `docs/testing.md`                                                                |
+| Reproducing a front-end error locally                        | `docs/debugging.md`                                                              |
+| State / providers / React Query patterns                     | `docs/state-management.md`                                                       |
 | Changing how an organization switch affects client state     | `docs/adr/2026-11-23-switching-organization-remounts-and-clears-client-state.md` |
-| Adding or removing a feature flag                            | `docs/feature-flags.md`                                          |
-| Adding or changing analytics instrumentation                 | `.claude/skills/instrument-analytics-event/SKILL.md` (repo root) |
-| Working inside a dashboard feature                           | `app/dashboard/<feature>/AGENTS.md`                              |
-| Know Your Opponent (opposition research)                     | `app/dashboard/race-opponent/AGENTS.md`                          |
-| Working in `app/admin/`, `app/onboarding/`, or `app/shared/` | nested `AGENTS.md` in that dir                                   |
-| Working with helpers                                         | `helpers/AGENTS.md`                                              |
-| Working in `gpApi/`                                          | `gpApi/AGENTS.md`                                                |
-| Writing or running E2E tests                                 | `e2e-tests/AGENTS.md` (and `e2e-tests/README.md`)                |
-| Website feature internals                                    | `app/dashboard/website/README.md`                                |
+| Adding or removing a feature flag                            | `docs/feature-flags.md`                                                          |
+| Adding or changing analytics instrumentation                 | `.claude/skills/instrument-analytics-event/SKILL.md` (repo root)                 |
+| Working inside a dashboard feature                           | `app/dashboard/<feature>/AGENTS.md`                                              |
+| Know Your Opponent (opposition research)                     | `app/dashboard/race-opponent/AGENTS.md`                                          |
+| Working in `app/admin/`, `app/onboarding/`, or `app/shared/` | nested `AGENTS.md` in that dir                                                   |
+| Working with helpers                                         | `helpers/AGENTS.md`                                                              |
+| Working in `gpApi/`                                          | `gpApi/AGENTS.md`                                                                |
+| Writing or running E2E tests                                 | `e2e-tests/AGENTS.md` (and `e2e-tests/README.md`)                                |
+| Website feature internals                                    | `app/dashboard/website/README.md`                                                |
 
 ## Code Style
 
@@ -188,7 +188,7 @@ Always pass a defined `value` to controlled Radix components — never use `valu
 
 Always use `lucide-react` for icons. Never use `react-icons` or other icon libraries. Check `lucide-react` for an equivalent before considering any alternative.
 
-**Approved-icons gate.** New icon usage must go through `packages/styleguide/src/components/ui/icons.tsx`, not directly from `lucide-react`. That file is the curated set of icons the team has approved for use in the design system; importing from it (rather than `lucide-react`) keeps the catalog auditable and consistent. If the icon you need isn't there, add it to `icons.tsx` first (using the existing `Foo as FooIcon` alias pattern), then import from it. The full lucide catalog is at lucide.dev. Existing direct `lucide-react` imports in `app/` are grandfathered; do not add new ones.
+**Approved-icons gate.** New icon usage must go through `packages/styleguide/src/components/ui/icons.tsx`, not directly from `lucide-react`. That file is the curated set of icons the team has approved for use in the design system; importing from it (rather than `lucide-react`) keeps the catalog auditable and consistent. If the icon you need isn't there, add it to `icons.tsx` first (using the existing `Foo as FooIcon` alias pattern), then import from it. The full lucide catalog is at lucide.dev.
 
 ### Animations and illustrations
 

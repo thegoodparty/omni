@@ -1,5 +1,5 @@
 import { Alert, AlertDescription } from '@styleguide'
-import { CircleAlert } from 'lucide-react'
+import { CircleAlertIcon } from '@styleguide/components/ui/icons'
 
 /**
  * GoodParty.org does not back partisan (major-party) candidates or elected
@@ -16,7 +16,7 @@ export const MAJOR_PARTY_BLOCK_MESSAGE =
  * selected, shared so the wording and styling stay identical across flows.
  */
 export const MajorPartyBlockedAlert = (): React.JSX.Element => (
-  <Alert variant="destructive" icon={<CircleAlert />}>
+  <Alert variant="destructive" icon={<CircleAlertIcon />}>
     <AlertDescription>{MAJOR_PARTY_BLOCK_MESSAGE}</AlertDescription>
   </Alert>
 )

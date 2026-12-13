@@ -1,0 +1,165 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { screen, waitFor } from '@testing-library/react'
+import { render } from 'helpers/test-utils/render'
+import { api } from 'helpers/test-utils/api-mocking'
+import type { ResidentJoinResponse } from '@goodparty_org/contracts'
+import JoinPanel from './JoinPanel'
+
+const { replace, consumePendingJoin } = vi.hoisted(() => ({
+  replace: vi.fn(),
+  consumePendingJoin: vi.fn(),
+}))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+}))
+
+let signedIn = false
+vi.mock('@clerk/nextjs', () => ({
+  useUser: () => ({ isLoaded: true, isSignedIn: signedIn }),
+}))
+
+vi.mock('../pendingJoin', () => ({ consumePendingJoin }))
+
+// The form's own Clerk behaviour is covered by JoinForm.test.tsx; here the
+// panel's job is which of its three states shows and when it posts.
+vi.mock('./JoinForm', () => ({
+  default: ({ onSignedIn }: { onSignedIn: () => void }) => (
+    <button type="button" onClick={onSignedIn} data-testid="stub-signed-in">
+      stub form
+    </button>
+  ),
+}))
+
+const OFFICE = 'eo-city-council'
+
+const joinResponse = (role: ResidentJoinResponse['role']) => ({
+  status: 200 as const,
+  data: {
+    office: {
+      officeSlug: OFFICE,
+      officeName: 'City Council',
+      officialName: 'Dana Okafor',
+    },
+    role,
+    alreadyMember: false,
+  },
+})
+
+beforeEach(() => {
+  replace.mockReset()
+  consumePendingJoin.mockReset().mockReturnValue(false)
+  signedIn = false
+  api.mock('POST /v1/resident-join', joinResponse('resident'))
+})
+
+const renderPanel = () =>
+  render(<JoinPanel officeSlug={OFFICE} officeName="City Council" />)
+
+describe('JoinPanel', () => {
+  // Opening the page joins nobody: the POST is not made until Join is pressed
+  // and Clerk has a session. This is the property that makes the link safe to
+  // forward.
+  it('writes nothing until the visitor presses Join', async () => {
+    const writes: unknown[] = []
+    api.mock('POST /v1/resident-join', ({ body }) => {
+      writes.push(body)
+      return joinResponse('resident')
+    })
+    renderPanel()
+
+    expect(screen.getByTestId('join-start')).toBeVisible()
+    expect(writes).toEqual([])
+  })
+
+  it('reveals the sign-up form for a logged-out visitor', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+
+    expect(screen.getByTestId('stub-signed-in')).toBeVisible()
+  })
+
+  it('joins straight away for a visitor who is already signed in', async () => {
+    signedIn = true
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
+    )
+  })
+
+  // The email and Google paths end with a session and no navigation of their
+  // own: the form says so, and the panel makes the one POST from here.
+  it('joins once the form reports a session', async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+    await user.click(screen.getByTestId('stub-signed-in'))
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
+    )
+  })
+
+  // Back from Clerk's Google handshake, the marker this tab wrote before it
+  // left is the only thing that resumes the join.
+  it('resumes a join the tab left pending across the Google redirect', async () => {
+    signedIn = true
+    consumePendingJoin.mockReturnValue(true)
+
+    renderPanel()
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith('/resident/setup/eo-city-council'),
+    )
+    expect(consumePendingJoin).toHaveBeenCalledWith(OFFICE)
+  })
+
+  // The marker must survive until Clerk reports a session. Consuming it while
+  // signed out would burn it on a POST the API answers 401, and the Google
+  // return that wrote it would land on an idle page.
+  it('leaves the marker alone until there is a session', async () => {
+    consumePendingJoin.mockReturnValue(true)
+    render(<JoinPanel officeSlug={OFFICE} officeName="City Council" />)
+
+    expect(consumePendingJoin).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['owner', '/dashboard'],
+    ['campaignAdmin', '/dashboard'],
+    ['volunteer', '/volunteer'],
+  ] as const)('sends a %s to %s', async (role, destination) => {
+    signedIn = true
+    api.mock('POST /v1/resident-join', joinResponse(role))
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(destination))
+  })
+
+  it('says so and offers a retry when the join fails', async () => {
+    signedIn = true
+    api.mock('POST /v1/resident-join', { status: 500, data: {} })
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByTestId('join-start'))
+
+    expect(
+      await screen.findByText('We could not sign you up. Please try again.'),
+    ).toBeVisible()
+    expect(screen.getByTestId('join-retry')).toBeVisible()
+    expect(replace).not.toHaveBeenCalled()
+  })
+})

@@ -149,7 +149,7 @@ export const PersonalInformationCard = ({
   return (
     <Card className="w-full max-w-[640px] gap-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-xl font-semibold text-foreground">{title}</h2>
+        <h2 className="m-0 text-sm font-semibold text-foreground">{title}</h2>
         <div className="flex gap-2">
           <Button
             variant="outline"

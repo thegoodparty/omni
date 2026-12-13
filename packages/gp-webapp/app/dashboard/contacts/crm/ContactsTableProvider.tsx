@@ -129,6 +129,11 @@ const ContactsTableContext = createContext<ContactsTableContextValue | null>(
   null,
 )
 
+// For a component that also renders outside Contacts (the typeahead on the
+// texting opt-out list), where there is no table to read.
+export const useOptionalContactsTable = (): ContactsTableContextValue | null =>
+  useContext(ContactsTableContext)
+
 export const useContactsTable = (): ContactsTableContextValue => {
   const context = useContext(ContactsTableContext)
   if (!context) {

@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common'
 import { subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PaymentHoldsService } from '@/paymentHolds/services/paymentHolds.service'
@@ -9,8 +10,11 @@ import {
   OutreachEmailRecipientStatus,
   OutreachHoldState,
   OutreachStatus,
-  UserRole,
 } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachEmailPauseAlertService } from '../services/outreachEmailPauseAlert.service'
 import { OutreachEmailSendSweepService } from '../services/outreachEmailSendSweep.service'
 import { SesSendMetrics, SesService } from '../services/ses.service'
@@ -24,6 +28,14 @@ import {
 } from './emailSendFixtures'
 
 const service = useTestService()
+
+// Clears the machine bearer for one call, so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const BASE = '/v1/admin/outreach/email'
 
@@ -41,10 +53,12 @@ const metrics = (overrides: Partial<SesSendMetrics>): SesSendMetrics => ({
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The admin email routes are M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   orgs = await createEmailOrgs(service.prisma, service.user.id)
   ses = service.app.get(SesService)
   getSendMetrics.mockReset().mockResolvedValue(metrics({}))
@@ -156,13 +170,12 @@ describe('GET /v1/admin/outreach/email/paused', () => {
     expect(result.data.items).toHaveLength(0)
   })
 
-  it('is closed to people who are not staff', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
+  it('is closed to a session user', async () => {
+    // A real session token, so this fails on M2MOnly's 403 rather than a 401
+    // from JWT verification, which would pass with the guard removed.
+    asRealSession()
     const result = await service.client.get(`${BASE}/paused`)
-    expect(result.status).toBe(403)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
   })
 })
 
@@ -216,17 +229,14 @@ describe('POST /v1/admin/outreach/email/:id/resume', () => {
     expect(result.status).toBe(404)
   })
 
-  it('is closed to people who are not staff', async () => {
+  it('is closed to a session user', async () => {
     const send = await pausedSend()
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
+    asRealSession()
     const result = await service.client.post(
       `${BASE}/${send.outreachId}/resume`,
       {},
     )
-    expect(result.status).toBe(403)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
   })
 })
 

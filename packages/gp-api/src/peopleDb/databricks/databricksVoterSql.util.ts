@@ -109,6 +109,36 @@ const normalizedLandline = (): string => {
   )
 }
 
+const PHONE_KEY_RE = /^\d{10}$/
+
+// The cell numbers a text's phone list loads: one per distinct number, and
+// only for a person with the state, city and zip Peerly geo-targets on
+// (P2pPhoneListUploadService's hasGeoTargetableAddress), which the build
+// checks before it dedupes, less the numbers opted out of texts. Those are
+// inlined like idList's ids, since an org can hold more than the API binds;
+// the ten-digit shape is checked here, where it makes inlining safe.
+const geoTargetableCellPhone = (excludePhoneKeys: string[] = []): string => {
+  const present = (column: string) => `nullif(${col(column)}, '') IS NOT NULL`
+  const cell = col('VoterTelephones_CellPhoneFormatted')
+  const excluded = excludePhoneKeys.map((key) => {
+    if (!PHONE_KEY_RE.test(key)) {
+      throw new Error(`Refusing to inline a non-phone key: ${key}`)
+    }
+    return `'${key}'`
+  })
+  const notOptedOut = excluded.length
+    ? ` AND right(regexp_replace(${cell}, '[^0-9]', ''), 10)` +
+      ` NOT IN (${excluded.join(', ')})`
+    : ''
+  return (
+    `CASE WHEN ${present('Residence_Addresses_State')}` +
+    ` AND ${present('Residence_Addresses_City')}` +
+    ` AND ${present('Residence_Addresses_Zip')}` +
+    notOptedOut +
+    ` THEN nullif(${cell}, '') END`
+  )
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // The one value-shaped exception to binding: an id set can carry up to
@@ -1099,6 +1129,8 @@ export const buildCountSql = (
     groupByHousehold?: boolean
     countNewContacts?: boolean
     distinctLandline?: boolean
+    distinctGeoTargetableCellPhone?: boolean
+    excludeCellPhoneKeys?: string[]
   },
 ): DbxStatement => {
   const bag = createBag()
@@ -1106,13 +1138,16 @@ export const buildCountSql = (
   // matching the deduped page below.
   const countExpr = args.distinctLandline
     ? `COUNT(DISTINCT ${normalizedLandline()})`
-    : args.groupByHousehold
-      ? `COUNT(DISTINCT ${householdKey()})`
-      : 'COUNT(*)'
+    : args.distinctGeoTargetableCellPhone
+      ? `COUNT(DISTINCT ${geoTargetableCellPhone(args.excludeCellPhoneKeys)})`
+      : args.groupByHousehold
+        ? `COUNT(DISTINCT ${householdKey()})`
+        : 'COUNT(*)'
   const newCount =
     args.countNewContacts === true &&
     !args.groupByHousehold &&
     !args.distinctLandline &&
+    !args.distinctGeoTargetableCellPhone &&
     args.district.dataset.overlayOrgSlug !== undefined
       ? `, COUNT_IF(${newContactSql()}) AS new_count`
       : ''

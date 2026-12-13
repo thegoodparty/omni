@@ -238,7 +238,7 @@ describe('GitHub Actions OIDC service readers', () => {
     expect(res.status).toBe(403)
   })
 
-  it('does not let a GitHub OIDC token through AdminOrM2MGuard', async () => {
+  it('does not let a GitHub OIDC reader through M2MOnly', async () => {
     const res = await service.client.post(
       '/v1/person-profiles/removals',
       {

@@ -10,7 +10,6 @@ import { ChangeEmailDialog } from './ChangeEmailDialog'
 import { ProtectedContent } from '@/components/ProtectedContent'
 import { PERMISSIONS } from '@/lib/permissions'
 import { useUser } from '../context/UserContext'
-import { UserRole } from '@/shared/gpApi'
 import { stripeDashboardUrl } from '@/shared/util/stripeDashboard.util'
 
 const HUBSPOT_PORTAL_ID = '21589597'
@@ -27,16 +26,7 @@ export function UserSection({
   isPro,
   stripeLivemode = false,
 }: UserSectionProps) {
-  const {
-    id,
-    firstName,
-    lastName,
-    email,
-    phone,
-    zip,
-    metaData,
-    roles = [] as UserRole[],
-  } = useUser()
+  const { id, firstName, lastName, email, phone, zip, metaData } = useUser()
   const { hubspotId, textNotifications, customerId } = metaData ?? {}
 
   return (
@@ -107,22 +97,6 @@ export function UserSection({
             {textNotifications ? 'Enabled' : 'Disabled'}
           </Badge>
         </DataRow>
-      </InfoCard>
-
-      <InfoCard title="Roles">
-        <Flex gap="2" wrap="wrap">
-          {roles && roles.length > 0 ? (
-            roles.map((role) => (
-              <Badge key={role} color="blue" variant="soft">
-                {role}
-              </Badge>
-            ))
-          ) : (
-            <Badge color="gray" variant="soft">
-              No roles assigned
-            </Badge>
-          )}
-        </Flex>
       </InfoCard>
 
       <PublicProfileCard />

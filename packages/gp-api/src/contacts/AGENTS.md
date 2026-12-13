@@ -228,9 +228,10 @@ Moved to [`docs/debugging-playbook.md`](docs/debugging-playbook.md) (~10 KB). Gr
   (`SupportStatusService.derivedStatusSql` UNIONs both
   `contact_interaction_door_knock` and `contact_interaction_phone_banking`,
   ENG-10915); the filter buckets exist in **both** modes.
-- No paginated member browsing anywhere, by locked design — the list
+- No paginated member browsing of a list, by locked design — the list
   detail never shows people; individuals are reached via typeahead only.
-  Don't add a member table.
+  Don't add a member table. The one paged list of people is the texting
+  opt-out list (`GET /v1/contacts/opt-outs`), which is not a saved list.
 - Reachability has five channels: sms, robocall, phoneBanking, doorKnocking,
   polls. `email`/`metaAds` were removed (ENG-10783, no data source ever
   existed for them); `polls` mirrors the sms (has-cell-phone) count 1:1.
@@ -268,6 +269,7 @@ Moved to [`docs/debugging-playbook.md`](docs/debugging-playbook.md) (~10 KB). Gr
   `tests/contactNotes.routes.test.ts`,
   `tests/contactInteractions.routes.test.ts`,
   `tests/contactsOptedOutChip.routes.test.ts`,
+  `tests/textOptOutList.routes.test.ts`,
   `tests/contactsAgeFilters.routes.test.ts`,
   `tests/contactsVoterLikelihoodOverride.routes.test.ts`,
   `tests/contactsMade.routes.test.ts`,

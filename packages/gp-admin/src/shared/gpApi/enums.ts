@@ -1,6 +1,4 @@
 import {
-  USER_ROLE_VALUES,
-  type UserRole as UserRoleType,
   WHY_BROWSING_VALUES,
   type WhyBrowsing as WhyBrowsingType,
   CAMPAIGN_TIER_VALUES,
@@ -11,9 +9,6 @@ type EnumObject<T extends readonly string[]> = { [K in T[number]]: K }
 
 const toEnumObject = <T extends readonly string[]>(values: T): EnumObject<T> =>
   Object.fromEntries(values.map((v) => [v, v])) as EnumObject<T>
-
-export type UserRole = UserRoleType
-export const UserRole = toEnumObject(USER_ROLE_VALUES)
 
 export type WhyBrowsing = WhyBrowsingType
 export const WhyBrowsing = toEnumObject(WHY_BROWSING_VALUES)

@@ -58,6 +58,11 @@ export const listPeopleSchema = withDistrictInput({
   // Count distinct dialable landline numbers rather than people, matching the
   // numbers the robocall phonebook loads. Ungrouped count path only.
   distinctLandline: z.coerce.boolean().optional().default(false),
+  // Count the distinct cell numbers a text's phone list would load. Ungrouped
+  // count path only.
+  distinctGeoTargetableCellPhone: z.coerce.boolean().optional().default(false),
+  // Ten-digit cell numbers that count leaves out: numbers opted out of texts.
+  excludeCellPhoneKeys: z.array(z.string().regex(/^\d{10}$/)).optional(),
   // The phone-list build pages the full audience to completion and never
   // reads totalResults, so skip the per-page COUNT — otherwise a large send
   // runs one full-scan count per page. Only honored on the ungrouped path.

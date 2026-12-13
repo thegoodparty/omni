@@ -62,7 +62,7 @@ export default function DeleteAccountPage(): React.JSX.Element {
 
   return (
     <Card className="w-full max-w-[640px] gap-4 p-6">
-      <h2 className="m-0 text-xl font-semibold text-foreground">
+      <h2 className="m-0 text-sm font-semibold text-foreground">
         {deleteLabel}
       </h2>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

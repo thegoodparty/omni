@@ -66,6 +66,12 @@ describe('OrganizationRoleGuard', () => {
         guard().canActivate(buildContext(OrganizationRole.volunteer)),
       ).toThrow(ForbiddenException)
     })
+
+    it('denies resident with 403 (a civic panel member is not staff)', () => {
+      expect(() =>
+        guard().canActivate(buildContext(OrganizationRole.resident)),
+      ).toThrow(ForbiddenException)
+    })
   })
 
   describe('@OwnerOnly()', () => {
@@ -87,6 +93,12 @@ describe('OrganizationRoleGuard', () => {
     it('denies volunteer with 403', () => {
       expect(() =>
         guard().canActivate(buildContext(OrganizationRole.volunteer)),
+      ).toThrow(ForbiddenException)
+    })
+
+    it('denies resident with 403', () => {
+      expect(() =>
+        guard().canActivate(buildContext(OrganizationRole.resident)),
       ).toThrow(ForbiddenException)
     })
   })
@@ -115,6 +127,15 @@ describe('OrganizationRoleGuard', () => {
       expect(
         guard().canActivate(buildContext(OrganizationRole.volunteer)),
       ).toBe(true)
+    })
+
+    // @AllowVolunteer() is an allow-list, not "any resolved member": adding
+    // a role to the enum must never widen the volunteer surfaces. A resident
+    // joined a civic panel and holds no assignment, list or turf.
+    it('denies resident with 403', () => {
+      expect(() =>
+        guard().canActivate(buildContext(OrganizationRole.resident)),
+      ).toThrow(ForbiddenException)
     })
   })
 })

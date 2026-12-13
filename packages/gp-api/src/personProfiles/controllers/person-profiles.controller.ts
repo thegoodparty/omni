@@ -21,7 +21,7 @@ import {
 import { ZodValidationPipe } from 'nestjs-zod'
 import { CacheControls, MimeTypes } from 'http-constants-ts'
 import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -308,10 +308,8 @@ export class PersonProfilesController {
   // (the UI for these routes) authenticates with a shared M2M token and
   // authorizes the human in its own server action, so req.user is empty here
   // and AdminAuditInterceptor can record only the machine that called.
-  // Switching these routes to @Roles(admin) is not the fix: RolesGuard
-  // rejects M2M callers, which is exactly what gp-admin is.
   @Post('removals')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.OK)
   async setRemoval(@Body() body: SetPersonProfileRemovalDto) {
     const removal = await this.personProfilesService.setRemoval(
@@ -326,7 +324,7 @@ export class PersonProfilesController {
   }
 
   @Delete('removals')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.OK)
   async clearRemoval(@Body() body: ClearPersonProfileRemovalDto) {
     await this.personProfilesService.clearRemoval(body.personId, body.clearedBy)
@@ -350,7 +348,7 @@ export class PersonProfilesController {
   // their editor unlocks. Same admin/M2M gate as the takedown routes, for the
   // same reason: gp-admin calls with a shared M2M token.
   @Get('links')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(PersonProfileLinkSchema)
   async getLink(
@@ -360,7 +358,7 @@ export class PersonProfilesController {
   }
 
   @Post('links')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(PersonProfileLinkSchema)
@@ -379,7 +377,7 @@ export class PersonProfilesController {
   // as the writes — the service-readable /unlisted feed is personId-only for
   // precisely this reason.
   @Get('removals')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(PersonProfileRemovalListSchema)
   async listRemovals(
@@ -403,7 +401,7 @@ export class PersonProfilesController {
   // before submitting. Admin-gated because it maps a public slug onto identity
   // fields for an arbitrary person.
   @Get('removals/lookup')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(PersonLookupResponseSchema)
   async lookupPerson(

@@ -76,7 +76,6 @@ const CampaignDetailsSchema = z
   .partial()
 
 export const updateCampaignBodySchema = CampaignSchema.pick({
-  slug: true,
   data: true,
   formattedAddress: true,
   placeId: true,
@@ -125,7 +124,6 @@ export class CreateFollowOnCampaignSchema extends createZodDto(
 
 export class SetDistrictDTO extends createZodDto(
   z.object({
-    slug: z.string().optional(),
     L2DistrictType: z.string(),
     L2DistrictName: z.string(),
   }),

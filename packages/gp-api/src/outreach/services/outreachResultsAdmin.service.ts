@@ -34,7 +34,7 @@ import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
 
 /**
  * The staff side of the inbound half: a results inbox and a per-send upload,
- * both AdminOrM2M-gated, both consumed by gp-admin's
+ * both M2MOnly-gated, both consumed by gp-admin's
  * `/dashboard/outreach-results` pages.
  *
  * This replaces the `aws s3 cp` line fulfilment runs today. The identity of
@@ -79,7 +79,7 @@ const RESULTS_EXPECTED_BUSINESS_DAYS = 3
  * idempotent. Everything else — `pending`, `pending_payment`, `paid`,
  * `canceled`, `denied` — describes a send that has NOT been dispatched.
  *
- * Without this guard an AdminOrM2M caller could upload against a draft. The
+ * Without this guard an M2M-only caller could upload against a draft. The
  * ingest would find no recipient map, fall through to the People DB
  * fallback, and attribute the replies to real constituents anyway: message
  * rows written, reply and opt-out events applied to their CRM interaction
@@ -307,7 +307,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
    *
    * The request carries raw CSV text rather than parsed rows, and this is
    * where it is read. gp-admin parses too, but that is a preflight that
-   * saves the operator a round trip: this endpoint is AdminOrM2M-gated and
+   * saves the operator a round trip: this endpoint is M2MOnly-gated and
    * reachable by an M2M token that never loaded the page, so the file is
    * checked again here and nothing the page computed is trusted.
    *

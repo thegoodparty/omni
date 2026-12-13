@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { User, UserRole } from 'helpers/types'
+import { User } from 'helpers/types'
 import ProfileDropdown from './ProfileDropdown'
 
 const { mockUseOrganizationRole, mockUseHandleLogOut } = vi.hoisted(() => ({
@@ -23,7 +23,6 @@ const user: User = {
   lastName: 'Doe',
   email: 'jane@example.com',
   hasPassword: true,
-  roles: [UserRole.candidate],
 }
 
 beforeEach(() => {

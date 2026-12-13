@@ -19,6 +19,8 @@ interface ContactTypeaheadSearch {
 
 export const useContactTypeaheadSearch = (
   query: string,
+  // False outside the CRM, where a search is not a Contact Searched.
+  trackSearch = true,
 ): ContactTypeaheadSearch => {
   const orgSlug = useOrganization()?.slug
   const { isWin, isReady: isWinContextReady } = useWinVoterContext()
@@ -77,6 +79,7 @@ export const useContactTypeaheadSearch = (
       return
     }
     if (
+      !trackSearch ||
       settled === undefined ||
       !isWinContextReady ||
       lastTrackedTermRef.current === debouncedTerm
@@ -90,7 +93,7 @@ export const useContactTypeaheadSearch = (
         : EVENTS.ConstituentData.ContactSearched,
       { resultCount: settled.people.length },
     )
-  }, [isActive, settled, debouncedTerm, isWin, isWinContextReady])
+  }, [isActive, settled, debouncedTerm, isWin, isWinContextReady, trackSearch])
 
   return {
     results: settled?.people ?? [],

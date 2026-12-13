@@ -202,7 +202,14 @@ on the Win route. It keeps the send's own columns (`message`, plus `script`
 that the flow reopens from, as a Win text draft does, `imageUrl`,
 `voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
 `textCount` or `scheduledLocalDate`; the API uploads the image under
-`serve-text/<org>/draft/`. A card's text draft also carries `draftState.channel: 'text'` (the
+`serve-text/<org>/draft/`. The managed civic panel invite saves on the
+same routes with `draftState.channel: 'managed_invite'` and no image, list,
+count or `proposalKey`, gated on `serve-citizen-panels` rather than the SMS
+flag: one row per office, upserted under an advisory lock
+(`saveManagedInviteDraft`), read by `GET /outreach/serve/drafts/managed-invite`
+and deleted when the managed civic panel is approved. The schema refuses a
+list or count on it, on create and update alike. A PUT may not turn a
+text draft into the invite or back (404). A card's text draft also carries `draftState.channel: 'text'` (the
 priority, step, side, `roundTwoSize` and purpose), written on create only
 and only beside a `proposalKey`. `POST /outreach/serve/sms` takes
 `sourceDraftOutreachId` (refused beside a proposal key, a priority link or

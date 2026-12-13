@@ -47,13 +47,13 @@ const PROGRESS_INTERVAL = 100
 const CLERK_BATCH_SIZE = 100
 
 type AvatarBackfillRow = {
-  clerkId: string | null
+  clerkId: string
   avatar: string | null
 }
 
 export const isEligibleForAvatarBackfill = <T extends AvatarBackfillRow>(
   user: T,
-): user is T & { clerkId: string } => !!user.clerkId && !user.avatar?.trim()
+): boolean => !user.avatar?.trim()
 
 type ClerkBatchUser = {
   id: string
@@ -114,7 +114,7 @@ const main = async () => {
     const clerk = app.get<ClerkClient>(CLERK_CLIENT_PROVIDER_TOKEN)
 
     const candidates = await prisma.user.findMany({
-      where: { clerkId: { not: null }, OR: [{ avatar: null }, { avatar: '' }] },
+      where: { OR: [{ avatar: null }, { avatar: '' }] },
       select: { id: true, clerkId: true, avatar: true },
       orderBy: { id: Prisma.SortOrder.asc },
     })

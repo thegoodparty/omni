@@ -88,7 +88,7 @@ export type Alert = {
    */
   cloudwatchDimensions?: Record<string, string[]>
   /** The CloudWatch statistic, for a `cloudwatch` rule. Defaults to Average. */
-  cloudwatchStatistic?: 'Average' | 'Sum' | 'Maximum'
+  cloudwatchStatistic?: 'Average' | 'Sum' | 'Maximum' | 'Minimum'
   /**
    * The query expression. Use `$ENV` for the environment name.
    *
@@ -124,6 +124,12 @@ export type Alert = {
    * The unit depends on what your expr returns (e.g. percentage, milliseconds, count).
    */
   threshold: number
+  /**
+   * Which side of `threshold` fires. Defaults to `gt`, above the threshold.
+   * `lt` is for a rule that fires when a value falls below it, such as a
+   * load balancer's count of healthy targets.
+   */
+  thresholdType?: 'gt' | 'lt'
   /** A message to include in the Slack notification. */
   message: string
 

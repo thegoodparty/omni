@@ -1,0 +1,4 @@
+event: Outreach - Draft Resumed
+intent: changed
+reason: "Decided by bryclevgp: recipientCount on a Pro Win text draft now reads the draft's counted audience, so the draft and its events report the same opt-out-scrubbed audience the candidate saw on the audience step, and one audience shows one number. Outreach - Draft Saved and Campaign Created still report list reach."
+date: '2026-12-11'

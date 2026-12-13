@@ -22,6 +22,7 @@ import type {
 } from '../schemas/caseScoutBucket.schema'
 import {
   buildHandoff,
+  HANDOFF_SUITES,
   handoffWebhookId,
   namesASourceId,
   signStandardWebhook,
@@ -198,7 +199,11 @@ export class CaseScoutHandoffService {
       ({ agentId, severity, case: drafted }, index) =>
         `- \`${drafted.caseId}\` (${agentId}, severity ${severity}), ` +
         `conversation \`${conversationIds[index]}\`` +
-        (sentIds.has(drafted.caseId) ? '' : ' (bucket only: no suite yet)'),
+        (sentIds.has(drafted.caseId)
+          ? ''
+          : HANDOFF_SUITES[agentId] === undefined
+            ? ' (bucket only: no suite yet)'
+            : ' (bucket only: drafted before assertions)'),
     )
     const heldConversationIds = bundle.held.map(
       ({ case: drafted }) =>

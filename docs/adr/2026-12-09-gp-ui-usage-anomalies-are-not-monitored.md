@@ -1,13 +1,13 @@
 ---
 title: gp-ui usage anomalies are not routed to the swarm
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-12-09
 code: ['#4405']
 scope:
   - packages/vercel-config/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-11-gp-ui-usage-anomalies-page-at-high.md
 ---
 
 # gp-ui usage anomalies are not routed to the swarm

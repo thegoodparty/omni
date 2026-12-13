@@ -345,7 +345,7 @@ export const OutreachAssigneesSection = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={removeMutation.isPending}
               onClick={() =>
                 removeTarget && removeMutation.mutate(removeTarget.userId)

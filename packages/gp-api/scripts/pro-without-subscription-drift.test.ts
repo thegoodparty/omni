@@ -16,6 +16,7 @@ import {
 } from './pro-without-subscription-drift'
 import { useTestService } from '../src/test-service'
 import { run as backfillSubscribers } from './backfill-subscription-plan-columns'
+import { randomUUID } from 'crypto'
 
 // The fixtures below carry the real prod ids and timestamps of the incident
 // this report was written for, so the suite reads as the worked example.
@@ -421,6 +422,7 @@ describe('plan drift SQL against the database', () => {
   }): Promise<{ id: number; slug: string }> => {
     const user = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `owner-${unique()}@example.com`,
         firstName: 'Test',
         lastName: 'Owner',

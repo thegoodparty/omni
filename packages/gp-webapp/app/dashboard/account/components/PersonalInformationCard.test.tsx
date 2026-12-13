@@ -37,7 +37,6 @@ const baseUser: User = {
   lastName: 'Doe',
   hasPassword: true,
   email: 'jane@example.com',
-  roles: [],
 }
 
 beforeEach(() => {

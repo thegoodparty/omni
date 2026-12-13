@@ -1,5 +1,4 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common'
-import { UserRole } from '../../generated/prisma'
 import { M2MCaller } from '@/authentication/authentication.types'
 
 // TODO: I'm not a fan of this. But I've spent way too much time on it for now.
@@ -9,15 +8,11 @@ import { M2MCaller } from '@/authentication/authentication.types'
 export class UserOwnerOrAdminGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
     const { user, params, m2mToken } = context.switchToHttp().getRequest<{
-      user?: { id: number; roles: UserRole[] }
+      user?: { id: number }
       params: { id: string }
       m2mToken?: M2MCaller
     }>()
     const isDecimalInt = /^\d+$/.test(params.id)
-    return Boolean(
-      m2mToken ||
-      (isDecimalInt && user?.id === Number(params.id)) ||
-      user?.roles.includes(UserRole.admin),
-    )
+    return Boolean(m2mToken || (isDecimalInt && user?.id === Number(params.id)))
   }
 }

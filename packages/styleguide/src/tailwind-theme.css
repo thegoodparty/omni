@@ -126,6 +126,12 @@
     transparent
   );
   --color-info-contrast: var(--theme-info-foreground);
+  --color-tag-lavender: var(--theme-tag-lavender);
+  --color-tag-blue: var(--theme-tag-blue);
+  --color-tag-yellow: var(--theme-tag-yellow);
+  --color-tag-waxflower: var(--theme-tag-waxflower);
+  --color-tag-light-blue: var(--theme-tag-light-blue);
+  --color-tag-green: var(--theme-tag-green);
   --color-info-50: var(--tw-blue-50);
   --color-info-500: var(--tw-blue-500);
   --color-info-600: var(--tw-blue-600);

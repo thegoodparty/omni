@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { canPrepareOffice, campaignWinState } from './winOffice.util'
+import {
+  canPrepareOffice,
+  canResearchWelcome,
+  campaignWinState,
+} from './winOffice.util'
 
 const NOW = new Date('2026-11-02T12:00:00Z')
 
@@ -59,7 +63,7 @@ describe('campaignWinState', () => {
     expect(campaignWinState(rerun('2027-11-02'), NOW)).toEqual({
       state: 'not_won',
     })
-    expect(campaignWinState(rerun('2026-11-02'), NOW)).toEqual({
+    expect(campaignWinState(rerun('2026-11-02T20:00:00Z'), NOW)).toEqual({
       state: 'won',
       source: 'ddhq',
     })
@@ -75,6 +79,53 @@ describe('campaignWinState', () => {
       ),
     ).toEqual({ state: 'won', source: 'self_reported' })
   })
+})
+
+describe('canResearchWelcome', () => {
+  it.each([
+    ['tomorrow', '2026-11-03', false, false],
+    ['today', '2026-11-02', true, false],
+    ['30 days ago', '2026-10-03', true, false],
+    ['31 days ago', '2026-10-02', false, true],
+    ['12 months ago', '2025-11-02', false, true],
+    ['more than 12 months ago', '2025-11-01', false, false],
+    ['a partial date', '2026-10', false, false],
+    ['an invalid day', '2026-02-30', false, false],
+  ] as const)(
+    'checks both windows for %s',
+    (_label, electionDate, daily, backfill) => {
+      const pro = { isPro: true, details: { electionDate } }
+      expect(canResearchWelcome(pro, { now: NOW })).toBe(daily)
+      expect(canResearchWelcome(pro, { now: NOW, backfill: true })).toBe(
+        backfill,
+      )
+    },
+  )
+
+  it('counts calendar days across daylight saving changes', () => {
+    expect(
+      canResearchWelcome(
+        { isPro: true, details: { electionDate: '2026-03-02' } },
+        { now: new Date('2026-04-01T12:00:00Z') },
+      ),
+    ).toBe(true)
+  })
+
+  it.each([false, true])(
+    'requires a past Pro subscription (backfill=%s)',
+    (backfill) => {
+      const details = { electionDate: backfill ? '2026-10-02' : '2026-11-02' }
+      expect(
+        canResearchWelcome({ isPro: false, details }, { now: NOW, backfill }),
+      ).toBe(false)
+      expect(
+        canResearchWelcome(
+          { isPro: false, details: { ...details, subscriptionCanceledAt: 1 } },
+          { now: NOW, backfill },
+        ),
+      ).toBe(true)
+    },
+  )
 })
 
 describe('canPrepareOffice', () => {

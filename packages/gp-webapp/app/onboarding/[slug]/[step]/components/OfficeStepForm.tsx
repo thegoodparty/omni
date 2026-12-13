@@ -22,7 +22,6 @@ interface OfficeStepFormProps {
   onChange: (state: OfficeStepFormState) => void
   level?: string
   zip?: string
-  adminMode?: boolean
 }
 
 const fields: OfficeStepField[] = [
@@ -58,7 +57,6 @@ export default function OfficeStepForm({
   onChange,
   level,
   zip,
-  adminMode,
 }: OfficeStepFormProps): React.JSX.Element {
   const [state, setState] = useState<OfficeStepFormState>({
     zip: zip || '',
@@ -83,7 +81,7 @@ export default function OfficeStepForm({
   return (
     <>
       <H1 className="text-center">
-        Welcome, {adminMode ? '' : user?.firstName || ''}
+        Welcome, {user?.firstName || ''}
         <br />
         Let&apos;s find your office
       </H1>

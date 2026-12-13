@@ -766,6 +766,10 @@ export const EVENTS = {
     // Win candidate's test text: `surface` is 'confirmation' or 'drawer',
     // `result` is sent, not_cell, failed or mixed across the numbers.
     SmsTestCompleted: 'Outreach - SMS Test Completed',
+    // Someone confirmed adding a person to the texting opt-out list:
+    // `surface` is where the list was opened, 'sms_audience' (the text flow's
+    // audience step) or 'account_settings'.
+    OptOutListUserAdded: 'Outreach - Opt Out List User Added',
     // The SMS compliance cutoff notice that replaces a texting or compliance
     // surface once gp-api reports the window closed. Fired by SmsCutoffNotice:
     // Viewed carries `surface`, `cutoffDate` and `generalElectionDate`,

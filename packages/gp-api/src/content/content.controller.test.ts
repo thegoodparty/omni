@@ -1,10 +1,20 @@
 import { HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { UserRole } from '../generated/prisma'
 import { useTestService } from '@/test-service'
 import { ContentService } from './services/content.service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 
 const service = useTestService()
+
+const MACHINE_HEADERS = { Authorization: 'Bearer mt_test' }
+
+const asMachine = () =>
+  vi
+    .spyOn(service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN), 'verifyM2MToken')
+    .mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
 
 // The harness attaches a valid session token to any request that carries no
 // Authorization header, so an empty bearer is how a test reaches the
@@ -53,20 +63,19 @@ describe('content routes', () => {
       expect(syncContent).not.toHaveBeenCalled()
     })
 
-    it('rejects a signed-in non-admin without syncing', async () => {
+    it('rejects a signed-in user without syncing', async () => {
       const result = await service.client.get('/v1/content/sync')
 
       expect(result.status).toBe(HttpStatus.FORBIDDEN)
       expect(syncContent).not.toHaveBeenCalled()
     })
 
-    it('admits an admin', async () => {
-      await service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { roles: [UserRole.admin] },
-      })
+    it('admits a machine caller', async () => {
+      asMachine()
 
-      const result = await service.client.get('/v1/content/sync')
+      const result = await service.client.get('/v1/content/sync', {
+        headers: MACHINE_HEADERS,
+      })
 
       expect(result.status).toBe(HttpStatus.OK)
       expect(syncContent).toHaveBeenCalledOnce()

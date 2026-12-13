@@ -28,12 +28,9 @@ const user = userFactory()
 const campaign = campaignFactory({ userId: user.id })
 
 // Override specific properties
-const admin = userFactory({
-  email: 'admin@test.com',
-  roles: [UserRole.admin]
-})
+const proUser = userFactory({ email: 'pro@test.com' })
 
-const proCampaign = campaignFactory({ userId: admin.id, isPro: true })
+const proCampaign = campaignFactory({ userId: proUser.id, isPro: true })
 ```
 
 ## Key Features

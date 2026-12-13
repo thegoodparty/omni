@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Badge,
   Command,
@@ -11,7 +11,8 @@ import {
   LoaderCircleIcon,
 } from '@styleguide'
 import { useShowContactProModal } from './ContactProModal'
-import { useContactsTable } from './ContactsTableProvider'
+import { useOptionalContactsTable } from './ContactsTableProvider'
+import { useWinVoterContext } from '../../shared/useWinVoterContext'
 import {
   getContactsLabels,
   WIN_NEW_CONTACTS_LABELS,
@@ -33,15 +34,44 @@ const personMeta = (person: Person, isWinContext: boolean) =>
     .filter(Boolean)
     .join(' · ')
 
-export const ContactTypeahead = () => {
+type ContactTypeaheadProps = {
+  id?: string
+  // Replaces opening the person's record, for a caller outside Contacts.
+  onSelect?: (person: Person) => void
+  // A result this returns a reason for is shown with it and can't be picked.
+  disabledReason?: (person: Person) => string | null
+  // Each new set of results, so a caller can look up what disabledReason
+  // needs to know about them.
+  onResults?: (people: Person[]) => void
+  // False for a caller outside the CRM, whose searches are not Contact
+  // Searched.
+  trackSearch?: boolean
+}
+
+export const ContactTypeahead = ({
+  id,
+  onSelect,
+  disabledReason,
+  onResults,
+  trackSearch = true,
+}: ContactTypeaheadProps = {}) => {
   const showProUpgradeModal = useShowContactProModal()
-  const { canUseProFeatures, selectPerson, isWinContext } = useContactsTable()
+  const table = useOptionalContactsTable()
+  const winVoterContext = useWinVoterContext()
+  const canUseProFeatures = table?.canUseProFeatures ?? true
+  const isWinContext = table?.isWinContext ?? winVoterContext.isWin
   const labels = getContactsLabels(isWinContext)
   const [query, setQuery] = useState('')
   // Escape or selecting a result closes the dropdown until the next keystroke.
   const [dismissed, setDismissed] = useState(false)
-  const { results, isLoading, isEmpty, isError } =
-    useContactTypeaheadSearch(query)
+  const { results, isLoading, isEmpty, isError } = useContactTypeaheadSearch(
+    query,
+    trackSearch,
+  )
+
+  useEffect(() => {
+    onResults?.(results)
+  }, [results, onResults])
 
   const isDropdownOpen =
     !dismissed && query.trim().length >= MIN_TYPEAHEAD_QUERY_LENGTH
@@ -64,7 +94,8 @@ export const ContactTypeahead = () => {
   }
 
   const handleSelect = (person: Person) => {
-    selectPerson(person.id)
+    if (onSelect) onSelect(person)
+    else table?.selectPerson(person.id)
     setDismissed(true)
   }
 
@@ -82,6 +113,7 @@ export const ContactTypeahead = () => {
       className="border-components-input-border focus-within:border-components-input-active focus-within:ring-components-input-focus relative h-10 w-full overflow-visible rounded border bg-components-input-base transition-[color,box-shadow] focus-within:ring-[3px] [&_[data-slot=command-input-wrapper]]:border-b-0"
     >
       <CommandInput
+        id={id}
         placeholder={labels.searchPlaceholder}
         value={query}
         onValueChange={handleChange}
@@ -101,38 +133,46 @@ export const ContactTypeahead = () => {
           ) : isEmpty ? (
             <CommandEmpty>{labels.searchNoResults}</CommandEmpty>
           ) : (
-            results.map((person) => (
-              <CommandItem
-                key={person.id}
-                value={person.id}
-                onSelect={() => handleSelect(person)}
-              >
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate">{formatPersonName(person)}</span>
-                  {query.includes('@') &&
-                    person.email?.toLowerCase() ===
-                      query.trim().toLowerCase() && (
-                      <span className="text-muted-foreground truncate text-xs">
-                        {person.email}
-                      </span>
-                    )}
-                  <span className="text-muted-foreground truncate text-xs">
-                    {[person.address.line1, person.address.city]
-                      .filter(Boolean)
-                      .join(', ')}
-                  </span>
-                </div>
-                {isWinContext && person.isNewContact ? (
-                  <Badge variant="outline" className="ml-auto">
-                    {WIN_NEW_CONTACTS_LABELS.notInVoterFile}
-                  </Badge>
-                ) : (
-                  <span className="text-muted-foreground ml-auto shrink-0 text-xs">
-                    {personMeta(person, isWinContext)}
-                  </span>
-                )}
-              </CommandItem>
-            ))
+            results.map((person) => {
+              const disabled = disabledReason?.(person) ?? null
+              return (
+                <CommandItem
+                  key={person.id}
+                  value={person.id}
+                  disabled={disabled !== null}
+                  onSelect={() => handleSelect(person)}
+                >
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate">{formatPersonName(person)}</span>
+                    {query.includes('@') &&
+                      person.email?.toLowerCase() ===
+                        query.trim().toLowerCase() && (
+                        <span className="text-muted-foreground truncate text-xs">
+                          {person.email}
+                        </span>
+                      )}
+                    <span className="text-muted-foreground truncate text-xs">
+                      {[person.address.line1, person.address.city]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  </div>
+                  {disabled !== null ? (
+                    <Badge variant="outline" className="ml-auto">
+                      {disabled}
+                    </Badge>
+                  ) : isWinContext && person.isNewContact ? (
+                    <Badge variant="outline" className="ml-auto">
+                      {WIN_NEW_CONTACTS_LABELS.notInVoterFile}
+                    </Badge>
+                  ) : (
+                    <span className="text-muted-foreground ml-auto shrink-0 text-xs">
+                      {personMeta(person, isWinContext)}
+                    </span>
+                  )}
+                </CommandItem>
+              )
+            })
           )}
         </CommandList>
       )}

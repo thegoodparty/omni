@@ -197,9 +197,9 @@ export class UsersController {
   @UseGuards(UserOwnerOrAdminGuard)
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async delete(@Param() { id }: UserIdParamSchema, @ReqUser() reqUser: User) {
+  async delete(@Param() { id }: UserIdParamSchema, @ReqUser() reqUser?: User) {
     try {
-      return await this.usersService.deleteUser(id, reqUser.id)
+      return await this.usersService.deleteUser(id, reqUser?.id)
     } catch (error: unknown) {
       if (isPrismaError(error, 'P2025')) {
         this.logger.warn(

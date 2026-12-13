@@ -1,10 +1,15 @@
+import { randomUUID } from 'crypto'
 import { NotFoundException } from '@nestjs/common'
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { useTestService } from '@/test-service'
 import { PersonsService } from '@/electionDb/persons/persons.service'
 import { PersonMergesService } from '@/electionDb/personMerges/person-merges.service'
 import { UsersService } from '@/users/services/users.service'
-import { Prisma, UserRole } from '../../generated/prisma'
+import { Prisma } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { PersonLookupService } from '../services/person-lookup.service'
 
 const service = useTestService()
@@ -18,15 +23,21 @@ const LINKS = '/v1/person-profiles/links'
 
 type Person = Awaited<ReturnType<PersonsService['getPersonById']>>
 
-const promoteToAdmin = () =>
-  service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+const MACHINE = { headers: { Authorization: 'Bearer mt_test' } }
+
+// The link routes are M2M-only; the editor gate in this suite is not, so the
+// machine bearer goes on each call rather than on the client.
+const promoteToAdmin = () => {
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+}
 
 const createUser = (personId: string | null = null) =>
   service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `link-${Date.now()}-${Math.random()}@test.goodparty.org`,
       personId,
     },
@@ -36,7 +47,7 @@ const personIdOf = async (id: number) =>
   (await service.prisma.user.findUniqueOrThrow({ where: { id } })).personId
 
 const link = (userId: number, personId = PERSON_ID) =>
-  service.client.post(LINKS, { userId, personId, linkedBy: OPERATOR })
+  service.client.post(LINKS, { userId, personId, linkedBy: OPERATOR }, MACHINE)
 
 describe('/v1/person-profiles/links', () => {
   const spies: MockInstance[] = []
@@ -82,13 +93,15 @@ describe('/v1/person-profiles/links', () => {
     spies.splice(0).forEach((spy) => spy.mockRestore())
   })
 
-  it('refuses a non-admin caller', async () => {
+  it('refuses a caller that is not a machine', async () => {
     const target = await createUser()
     stubPerson(true)
 
     const res = await link(target.id)
 
-    expect(res.status).toBe(403)
+    // No session can reach these routes at all: the guard rejects it before
+    // authorization is even a question, so this is 401 rather than 403.
+    expect(res.status).toBe(401)
     expect(await personIdOf(target.id)).toBeNull()
   })
 
@@ -205,6 +218,7 @@ describe('/v1/person-profiles/links', () => {
 
     const res = await service.client.get(LINKS, {
       params: { userId: target.id },
+      ...MACHINE,
     })
 
     expect(res.status).toBe(200)
@@ -227,6 +241,7 @@ describe('/v1/person-profiles/links', () => {
 
     const res = await service.client.get(LINKS, {
       params: { userId: target.id },
+      ...MACHINE,
     })
 
     expect(res.data).toEqual({
@@ -238,7 +253,7 @@ describe('/v1/person-profiles/links', () => {
     })
   })
 
-  it('refuses the link state to a non-admin caller', async () => {
+  it('refuses the link state to a session caller', async () => {
     const target = await createUser()
     stubPerson(true)
 

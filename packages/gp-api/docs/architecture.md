@@ -29,17 +29,19 @@ src/<feature>/
 
 ## Auth chain
 
-Three global guards run on every request, in order:
+Two global guards run on every request, in order:
 
 1. `NonProdDeployGuard` — 404s routes marked `@NonProdDeployOnly()` (the test-fixture controllers) on a prod deploy, before any auth. It does nothing on unmarked routes.
 2. `SessionGuard` — accepts user JWTs from cookies, and verifies Clerk M2M (`mt_*`) tokens.
-3. `RolesGuard` — enforces `@Roles(...)` decorators.
 
 Route decorators:
 
-- `@PublicAccess()` — skip JWT/roles enforcement
-- `@Roles(UserRole.ADMIN)` — require role
+- `@PublicAccess()` — skip JWT enforcement
 - `@ReqUser()` — extract `request.user`
+
+There is no role tier. Admin surfaces are `@UseGuards(M2MOnly)` and reachable only by a machine
+token, which is how gp-admin calls them. Anything about a person's standing inside a campaign or
+elected office is `OrganizationRole`, never a global user role.
 
 ## Queue (SQS FIFO)
 

@@ -2,11 +2,7 @@ import { useTestService } from '@/test-service'
 import { randomUUID } from 'crypto'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { ClerkClient } from '@clerk/backend'
-import {
-  BadGatewayException,
-  BadRequestException,
-  ConflictException,
-} from '@nestjs/common'
+import { BadGatewayException, ConflictException } from '@nestjs/common'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EXISTING_ACCOUNT_MAGIC_LINK_ERROR,
@@ -15,11 +11,9 @@ import {
 } from './users.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { MarketingRevalidationService } from '@/personProfiles/services/marketing-revalidation.service'
-import { CrmUsersService } from './crmUsers.service'
 import { UserAvatarService } from './userAvatar.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { UserRole } from '../../generated/prisma'
 import { subDays, subHours } from 'date-fns'
 
 const service = useTestService()
@@ -63,6 +57,7 @@ describe('UsersService', () => {
     ) =>
       service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email,
           firstName: 'Cas',
           lastName: 'Swap',
@@ -158,7 +153,12 @@ describe('UsersService', () => {
   describe('setCustomerIdIfAbsent', () => {
     it('sets the customerId when meta_data is null (COALESCE path)', async () => {
       const user = await service.prisma.user.create({
-        data: { email: 'sci.null@example.com', firstName: 'S', lastName: 'N' },
+        data: {
+          clerkId: `user_${randomUUID()}`,
+          email: 'sci.null@example.com',
+          firstName: 'S',
+          lastName: 'N',
+        },
       })
 
       const won = await usersService.setCustomerIdIfAbsent(user.id, 'cus_new')
@@ -173,6 +173,7 @@ describe('UsersService', () => {
     it('sets the customerId when absent, preserving other meta_data keys', async () => {
       const user = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'sci.absent@example.com',
           firstName: 'S',
           lastName: 'A',
@@ -193,6 +194,7 @@ describe('UsersService', () => {
     it('refuses when a customerId is already stored, leaving it unchanged', async () => {
       const user = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'sci.present@example.com',
           firstName: 'S',
           lastName: 'P',
@@ -219,6 +221,7 @@ describe('UsersService', () => {
     it('rejects a case-variant duplicate at the DB level', async () => {
       await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'indexed.unique@example.com',
           firstName: 'Index',
           lastName: 'Guard',
@@ -228,99 +231,13 @@ describe('UsersService', () => {
       await expect(
         service.prisma.user.create({
           data: {
+            clerkId: `user_${randomUUID()}`,
             email: 'Indexed.Unique@Example.com',
             firstName: 'Index',
             lastName: 'Bypass',
           },
         }),
       ).rejects.toThrow(/unique/i)
-    })
-  })
-
-  describe('createUser', () => {
-    const stubCrm = () => {
-      const crm = service.app.get(CrmUsersService)
-      vi.spyOn(crm, 'submitCrmForm').mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-    }
-
-    afterEach(() => {
-      vi.restoreAllMocks()
-    })
-
-    it('rejects a lowercase email when a MixedCase row exists', async () => {
-      stubCrm()
-      await service.prisma.user.create({
-        data: {
-          email: 'MixedCase.Dup@Example.com',
-          firstName: 'Mixed',
-          lastName: 'Case',
-          name: 'Mixed Case',
-        },
-      })
-
-      await expect(
-        usersService.createUser({
-          email: 'mixedcase.dup@example.com',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('rejects a MixedCase email when a lowercase row exists', async () => {
-      stubCrm()
-      await expect(
-        usersService.createUser({
-          email: 'Tests@GoodParty.Org',
-          firstName: 'New',
-          lastName: 'User',
-        }),
-      ).rejects.toThrow(ConflictException)
-    })
-
-    it('persists the email lowercased and trimmed', async () => {
-      stubCrm()
-      const user = await usersService.createUser({
-        email: ' Fresh.Signup@Example.com ',
-        firstName: 'Fresh',
-        lastName: 'Signup',
-      })
-
-      expect(user.email).toBe('fresh.signup@example.com')
-      const persisted = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(persisted?.email).toBe('fresh.signup@example.com')
-    })
-
-    it('capitalizes an all-lowercase name in the row and the CRM form', async () => {
-      const crm = service.app.get(CrmUsersService)
-      const submitCrmForm = vi
-        .spyOn(crm, 'submitCrmForm')
-        .mockResolvedValue(undefined)
-      vi.spyOn(crm, 'trackUserUpdate').mockResolvedValue(undefined)
-
-      const user = await usersService.createUser({
-        email: 'lowercase.signup@example.com',
-        firstName: 'stewart',
-        lastName: 'eastman',
-      })
-
-      expect(user).toMatchObject({
-        firstName: 'Stewart',
-        lastName: 'Eastman',
-        name: 'Stewart Eastman',
-      })
-      expect(submitCrmForm).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.arrayContaining([
-          { name: 'firstName', value: 'Stewart', objectTypeId: '0-1' },
-          { name: 'lastName', value: 'Eastman', objectTypeId: '0-1' },
-        ]),
-        expect.anything(),
-        expect.anything(),
-      )
     })
   })
 
@@ -335,6 +252,7 @@ describe('UsersService', () => {
 
       const proUser = await prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `pro-user-${suffix}@test.goodparty.org`,
           firstName: 'Pro',
           lastName: 'User',
@@ -361,6 +279,7 @@ describe('UsersService', () => {
 
       const nonProUser = await prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `non-pro-user-${suffix}@test.goodparty.org`,
           firstName: 'NonPro',
           lastName: 'User',
@@ -387,6 +306,7 @@ describe('UsersService', () => {
 
       const noCampaignUser = await prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `no-camp-user-${suffix}@test.goodparty.org`,
           firstName: 'NoCamp',
           lastName: 'User',
@@ -1005,137 +925,6 @@ describe('UsersService', () => {
       ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
       expect(signIn).not.toHaveBeenCalled()
     })
-
-    it('refuses a legacy campaign-owning local user with no Clerk identity', async () => {
-      // The email matches a campaign-owning local row whose clerkId is null. The
-      // gate must run on this pre-existing row BEFORE any Clerk identity is
-      // minted or bound — so no Clerk user is created and the row's clerkId is
-      // left untouched.
-      const suffix = uniqueSuffix()
-      const email = `eo-legacy-camp-${suffix}@example.com`
-      const user = await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Legacy',
-          lastName: 'Candidate',
-          name: 'Legacy Candidate',
-          clerkId: null,
-        },
-      })
-      const orgSlug = `org-legacy-camp-${suffix}`
-      await service.prisma.organization.create({
-        data: { slug: orgSlug, ownerId: user.id },
-      })
-      await service.prisma.campaign.create({
-        data: {
-          slug: `camp-legacy-${suffix}`,
-          organizationSlug: orgSlug,
-          userId: user.id,
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [],
-        totalCount: 0,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      const createUser = vi
-        .spyOn(clerkClient.users, 'createUser')
-        .mockResolvedValue({ id: `clerk_legacy_${suffix}` } as never)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Legacy',
-          lastName: 'Candidate',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(createUser).not.toHaveBeenCalled()
-      expect(signIn).not.toHaveBeenCalled()
-      const refetched = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(refetched?.clerkId).toBeNull()
-    })
-
-    it('refuses a legacy staff/admin local user with no Clerk identity and no campaign', async () => {
-      // The account-takeover path: an admin-console-created staff row has
-      // clerkId: null and owns NO campaign, so the campaign gate alone misses
-      // it. The role gate refuses it — and runs before provisioning, so no Clerk
-      // identity is minted or bound to the privileged row and no token issues.
-      const suffix = uniqueSuffix()
-      const email = `eo-admin-${suffix}@example.com`
-      const user = await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Staff',
-          lastName: 'Admin',
-          name: 'Staff Admin',
-          clerkId: null,
-          roles: [UserRole.admin],
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [],
-        totalCount: 0,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      const createUser = vi
-        .spyOn(clerkClient.users, 'createUser')
-        .mockResolvedValue({ id: `clerk_admin_${suffix}` } as never)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Staff',
-          lastName: 'Admin',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(createUser).not.toHaveBeenCalled()
-      expect(signIn).not.toHaveBeenCalled()
-      // No foreign Clerk identity was bound onto the privileged row.
-      const refetched = await service.prisma.user.findUnique({
-        where: { id: user.id },
-      })
-      expect(refetched?.clerkId).toBeNull()
-    })
-
-    it('refuses a role-bearing account that already has a Clerk identity', async () => {
-      // A privileged account is refused even when the email already maps to a
-      // (bare passwordless) Clerk identity — the role gate, not the passwordless
-      // gate, is what blocks it, and no sign-in token is minted.
-      const suffix = uniqueSuffix()
-      const email = `eo-clerk-admin-${suffix}@example.com`
-      const clerkId = `clerk_admin_existing_${suffix}`
-      await service.prisma.user.create({
-        data: {
-          email,
-          firstName: 'Clerk',
-          lastName: 'Admin',
-          name: 'Clerk Admin',
-          clerkId,
-          roles: [UserRole.admin],
-        },
-      })
-      vi.spyOn(clerkClient.users, 'getUserList').mockResolvedValue({
-        data: [{ id: clerkId } as never],
-        totalCount: 1,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUserList>>)
-      // Mocked so the read-enrichment wrapper (findUserByEmail enriches a row
-      // that has a clerkId) doesn't reach the real Clerk API.
-      vi.spyOn(clerkClient.users, 'getUser').mockResolvedValue({
-        passwordEnabled: false,
-      } as Awaited<ReturnType<typeof clerkClient.users.getUser>>)
-      const signIn = vi.spyOn(clerkClient.signInTokens, 'createSignInToken')
-
-      await expect(
-        usersService.provisionMagicLinkUser({
-          email,
-          firstName: 'Clerk',
-          lastName: 'Admin',
-        }),
-      ).rejects.toThrow(EXISTING_ACCOUNT_MAGIC_LINK_ERROR)
-      expect(signIn).not.toHaveBeenCalled()
-    })
   })
 
   describe('impersonateUser', () => {
@@ -1161,39 +950,6 @@ describe('UsersService', () => {
         actor: { sub: 'user_actor_clerk_id' },
         expiresInSeconds: 3600,
       })
-    })
-
-    it('throws BadRequestException when target user has no clerkId', async () => {
-      const userWithoutClerkId = await service.prisma.user.create({
-        data: {
-          email: 'noclerk@example.com',
-          firstName: 'No',
-          lastName: 'Clerk',
-          clerkId: null,
-        },
-      })
-
-      await expect(
-        usersService.impersonateUser(
-          userWithoutClerkId.id,
-          'user_actor_clerk_id',
-        ),
-      ).rejects.toThrow(BadRequestException)
-    })
-
-    it('throws BadRequestException with message when user has no clerkId', async () => {
-      const userWithoutClerkId = await service.prisma.user.create({
-        data: {
-          email: 'noclerk2@example.com',
-          firstName: 'No',
-          lastName: 'Clerk',
-          clerkId: null,
-        },
-      })
-
-      await expect(
-        usersService.impersonateUser(userWithoutClerkId.id, 'actor_id'),
-      ).rejects.toThrow('User does not have an associated Clerk ID')
     })
 
     it('throws BadGatewayException when Clerk API call fails', async () => {
@@ -1284,21 +1040,6 @@ describe('UsersService', () => {
       )
     })
 
-    it('throws BadRequestException when target user has no clerkId', async () => {
-      const userWithoutClerkId = await service.prisma.user.create({
-        data: {
-          email: 'noclerk-signin@example.com',
-          firstName: 'No',
-          lastName: 'Clerk',
-          clerkId: null,
-        },
-      })
-
-      await expect(
-        usersService.createSignInLink(userWithoutClerkId.id),
-      ).rejects.toThrow('User does not have an associated Clerk ID')
-    })
-
     it('throws BadGatewayException when the Clerk call fails', async () => {
       vi.spyOn(clerkClient.signInTokens, 'createSignInToken').mockRejectedValue(
         new Error('Clerk API unavailable'),
@@ -1341,7 +1082,7 @@ describe('UsersService', () => {
         lastName: last,
       })
 
-    const createUser = (email: string, clerkId: string | null = null) =>
+    const createUser = (email: string, clerkId: string) =>
       service.prisma.user.create({
         data: { email, clerkId },
       })
@@ -1393,16 +1134,6 @@ describe('UsersService', () => {
         where: { id: victim.id },
       })
       expect(after?.clerkId).toBe('user_victim')
-    })
-
-    it('links legacy user with null clerkId', async () => {
-      const legacy = await createUser('legacy@test.goodparty.org')
-      const result = await provision('user_new', 'legacy@test.goodparty.org')
-      expect(result?.id).toBe(legacy.id)
-      const after = await service.prisma.user.findUnique({
-        where: { id: legacy.id },
-      })
-      expect(after?.clerkId).toBe('user_new')
     })
 
     it('creates a new user when no match', async () => {
@@ -1477,34 +1208,6 @@ describe('UsersService', () => {
       })
 
       expect(user?.avatar).toBe(null)
-    })
-
-    it('ingests the provider avatar when binding a legacy unlinked user', async () => {
-      const avatars = service.app.get(UserAvatarService)
-      const ingest = vi
-        .spyOn(avatars, 'ingestFromUrl')
-        .mockResolvedValue('https://assets.test/uploads/7/avatar.png')
-      const legacy = await createUser('bind-avatar@test.goodparty.org')
-
-      const result = await usersService.findOrProvisionByClerk({
-        clerkId: 'user_bind_avatar',
-        email: 'bind-avatar@test.goodparty.org',
-        firstName: 'Legacy',
-        lastName: 'User',
-        avatarUrl: 'https://img.clerk.com/bind',
-      })
-
-      expect(result?.id).toBe(legacy.id)
-      expect(ingest).toHaveBeenCalledWith(
-        legacy.id,
-        'https://img.clerk.com/bind',
-      )
-      expect(result?.avatar).toBe('https://assets.test/uploads/7/avatar.png')
-      const after = await service.prisma.user.findUnique({
-        where: { id: legacy.id },
-      })
-      expect(after?.clerkId).toBe('user_bind_avatar')
-      expect(after?.avatar).toBe('https://assets.test/uploads/7/avatar.png')
     })
 
     it('ingests the provider avatar for a user already linked to Clerk', async () => {
@@ -1619,39 +1322,6 @@ describe('UsersService', () => {
       expect(after?.avatar).toBe('https://assets.test/uploads/17/avatar.png')
     })
 
-    it('persists the ingested avatar over an empty-string avatar', async () => {
-      const avatars = service.app.get(UserAvatarService)
-      const ingest = vi
-        .spyOn(avatars, 'ingestFromUrl')
-        .mockResolvedValue('https://assets.test/uploads/11/avatar.png')
-      const legacy = await service.prisma.user.create({
-        data: {
-          email: 'bind-blank-avatar@test.goodparty.org',
-          clerkId: null,
-          avatar: '',
-        },
-      })
-
-      const result = await usersService.findOrProvisionByClerk({
-        clerkId: 'user_bind_blank_avatar',
-        email: 'bind-blank-avatar@test.goodparty.org',
-        firstName: 'Legacy',
-        lastName: 'User',
-        avatarUrl: 'https://img.clerk.com/bind',
-      })
-
-      expect(result?.id).toBe(legacy.id)
-      expect(ingest).toHaveBeenCalledWith(
-        legacy.id,
-        'https://img.clerk.com/bind',
-      )
-      expect(result?.avatar).toBe('https://assets.test/uploads/11/avatar.png')
-      const after = await service.prisma.user.findUnique({
-        where: { id: legacy.id },
-      })
-      expect(after?.avatar).toBe('https://assets.test/uploads/11/avatar.png')
-    })
-
     it('stores the sign-up phone on the row it provisions', async () => {
       const result = await usersService.findOrProvisionByClerk({
         clerkId: 'user_phone_create',
@@ -1732,71 +1402,6 @@ describe('UsersService', () => {
       expect(result?.phone).toBe('5550001111')
     })
 
-    it('keeps a self-uploaded avatar when binding a legacy unlinked user', async () => {
-      const avatars = service.app.get(UserAvatarService)
-      const ingest = vi
-        .spyOn(avatars, 'ingestFromUrl')
-        .mockResolvedValue('https://assets.test/uploads/8/avatar.png')
-      const legacy = await service.prisma.user.create({
-        data: {
-          email: 'bind-keeps-avatar@test.goodparty.org',
-          clerkId: null,
-          avatar: 'https://assets.test/uploads/8/self-uploaded.png',
-        },
-      })
-
-      const result = await usersService.findOrProvisionByClerk({
-        clerkId: 'user_bind_keeps_avatar',
-        email: 'bind-keeps-avatar@test.goodparty.org',
-        firstName: 'Legacy',
-        lastName: 'User',
-        avatarUrl: 'https://img.clerk.com/bind',
-      })
-
-      expect(result?.id).toBe(legacy.id)
-      expect(ingest).not.toHaveBeenCalled()
-      const after = await service.prisma.user.findUnique({
-        where: { id: legacy.id },
-      })
-      expect(after?.clerkId).toBe('user_bind_keeps_avatar')
-      expect(after?.avatar).toBe(
-        'https://assets.test/uploads/8/self-uploaded.png',
-      )
-    })
-
-    it('still binds the legacy user when avatar ingestion fails', async () => {
-      const avatars = service.app.get(UserAvatarService)
-      vi.spyOn(avatars, 'ingestFromUrl').mockResolvedValue(null)
-      const legacy = await createUser('bind-avatar-fail@test.goodparty.org')
-
-      const result = await usersService.findOrProvisionByClerk({
-        clerkId: 'user_bind_avatar_fail',
-        email: 'bind-avatar-fail@test.goodparty.org',
-        firstName: 'Legacy',
-        lastName: 'User',
-        avatarUrl: 'https://img.clerk.com/bind',
-      })
-
-      expect(result?.id).toBe(legacy.id)
-      expect(result?.clerkId).toBe('user_bind_avatar_fail')
-      expect(result?.avatar).toBe(null)
-      const after = await service.prisma.user.findUnique({
-        where: { id: legacy.id },
-      })
-      expect(after?.avatar).toBe(null)
-    })
-
-    it('returns user when updateMany loses race to same clerkId', async () => {
-      const legacy = await createUser('occ-same@test.goodparty.org')
-      await service.prisma.user.update({
-        where: { id: legacy.id },
-        data: { clerkId: 'user_same' },
-      })
-      const result = await provision('user_same', 'occ-same@test.goodparty.org')
-      expect(result?.id).toBe(legacy.id)
-      expect(result?.clerkId).toBe('user_same')
-    })
-
     describe('resolveAfterP2002 (race recovery)', () => {
       const resolveAfterP2002 = (
         clerkId: string,
@@ -1829,19 +1434,6 @@ describe('UsersService', () => {
           'p2002-diff@test.goodparty.org',
         )
         expect(result).toBeNull()
-      })
-
-      it('links legacy user with null clerkId', async () => {
-        const legacy = await createUser('p2002-legacy@test.goodparty.org')
-        const result = await resolveAfterP2002(
-          'user_p2002_linker',
-          'p2002-legacy@test.goodparty.org',
-        )
-        expect(result?.id).toBe(legacy.id)
-        const after = await service.prisma.user.findUnique({
-          where: { id: legacy.id },
-        })
-        expect(after?.clerkId).toBe('user_p2002_linker')
       })
 
       it('returns null when neither lookup resolves', async () => {
@@ -1877,29 +1469,6 @@ describe('UsersService', () => {
           where: { id: existing.id },
         })
         expect(after?.avatar).toBe('https://assets.test/uploads/12/avatar.png')
-      })
-
-      it('ingests the provider avatar when linking a legacy user', async () => {
-        const avatars = service.app.get(UserAvatarService)
-        vi.spyOn(avatars, 'ingestFromUrl').mockResolvedValue(
-          'https://assets.test/uploads/13/avatar.png',
-        )
-        const legacy = await createUser(
-          'p2002-legacy-avatar@test.goodparty.org',
-        )
-
-        const result = await resolveAfterP2002(
-          'user_p2002_legacy_avatar',
-          'p2002-legacy-avatar@test.goodparty.org',
-          'https://img.clerk.com/race',
-        )
-
-        expect(result?.id).toBe(legacy.id)
-        const after = await service.prisma.user.findUnique({
-          where: { id: legacy.id },
-        })
-        expect(after?.clerkId).toBe('user_p2002_legacy_avatar')
-        expect(after?.avatar).toBe('https://assets.test/uploads/13/avatar.png')
       })
 
       it('keeps a self-uploaded avatar on the race path', async () => {
@@ -1945,6 +1514,9 @@ describe('UsersService', () => {
       marketingRevalidation = service.app.get<MarketingRevalidationService>(
         MarketingRevalidationService,
       )
+      vi.spyOn(clerkClient.users, 'deleteUser').mockResolvedValue(
+        {} as Awaited<ReturnType<typeof clerkClient.users.deleteUser>>,
+      )
     })
 
     it('deletes the DB record and calls clerkClient.users.deleteUser when user has a clerkId', async () => {
@@ -1972,37 +1544,12 @@ describe('UsersService', () => {
       )
     })
 
-    it('deletes the DB record and skips Clerk when user has no clerkId', async () => {
-      const targetUser = await service.prisma.user.create({
-        data: {
-          email: 'no-clerk@example.com',
-          clerkId: null,
-        },
-      })
-      const deleteUserSpy = vi
-        .spyOn(clerkClient.users, 'deleteUser')
-        .mockResolvedValue(
-          {} as Awaited<ReturnType<typeof clerkClient.users.deleteUser>>,
-        )
-      vi.spyOn(analyticsService, 'track').mockResolvedValue(
-        {} as Awaited<ReturnType<typeof analyticsService.track>>,
-      )
-
-      await usersService.deleteUser(targetUser.id, service.user.id)
-
-      const found = await service.prisma.user.findUnique({
-        where: { id: targetUser.id },
-      })
-      expect(found).toBeNull()
-      expect(deleteUserSpy).not.toHaveBeenCalled()
-    })
-
     it('revalidates the public person page, naming no list, when the deleted user had a personId but no profile', async () => {
       const personId = randomUUID()
       const targetUser = await service.prisma.user.create({
         data: {
           email: 'claimed-profile-delete@example.com',
-          clerkId: null,
+          clerkId: `user_${randomUUID()}`,
           personId,
         },
       })
@@ -2033,7 +1580,11 @@ describe('UsersService', () => {
       async (_label, profile, listings) => {
         const personId = randomUUID()
         const targetUser = await service.prisma.user.create({
-          data: { email: `${personId}@example.com`, clerkId: null, personId },
+          data: {
+            email: `${personId}@example.com`,
+            clerkId: `user_${randomUUID()}`,
+            personId,
+          },
         })
         await service.prisma.personProfile.create({
           data: { personId, userId: targetUser.id, ...profile },
@@ -2055,7 +1606,7 @@ describe('UsersService', () => {
       const targetUser = await service.prisma.user.create({
         data: {
           email: 'no-person-delete@example.com',
-          clerkId: null,
+          clerkId: `user_${randomUUID()}`,
         },
       })
       vi.spyOn(analyticsService, 'track').mockResolvedValue(
@@ -2117,7 +1668,7 @@ describe('UsersService', () => {
       const targetUser = await service.prisma.user.create({
         data: {
           email: 'self-delete@example.com',
-          clerkId: null,
+          clerkId: `user_${randomUUID()}`,
         },
       })
       const trackSpy = vi
@@ -2140,7 +1691,7 @@ describe('UsersService', () => {
       const targetUser = await service.prisma.user.create({
         data: {
           email: 'admin-deleted@example.com',
-          clerkId: null,
+          clerkId: `user_${randomUUID()}`,
         },
       })
       const trackSpy = vi
@@ -2279,7 +1830,10 @@ describe('UsersService', () => {
     // committed left that webhook with nothing to find.
     it('cancels the subscription before the campaign row is deleted', async () => {
       const targetUser = await service.prisma.user.create({
-        data: { email: 'cancel-ordering@example.com', clerkId: null },
+        data: {
+          email: 'cancel-ordering@example.com',
+          clerkId: `user_${randomUUID()}`,
+        },
       })
       await service.prisma.organization.create({
         data: {
@@ -2321,7 +1875,10 @@ describe('UsersService', () => {
 
     it('cancels the subscription on every campaign, not just the first', async () => {
       const targetUser = await service.prisma.user.create({
-        data: { email: 'multi-campaign@example.com', clerkId: null },
+        data: {
+          email: 'multi-campaign@example.com',
+          clerkId: `user_${randomUUID()}`,
+        },
       })
       // One organization per campaign: Campaign.organizationSlug is unique.
       for (const [index, subscriptionId] of [
@@ -2362,7 +1919,10 @@ describe('UsersService', () => {
 
     it('keeps the user when the Stripe cancel fails, so billing is never left live on a deleted account', async () => {
       const targetUser = await service.prisma.user.create({
-        data: { email: 'cancel-fails@example.com', clerkId: null },
+        data: {
+          email: 'cancel-fails@example.com',
+          clerkId: `user_${randomUUID()}`,
+        },
       })
       await service.prisma.organization.create({
         data: {
@@ -2401,7 +1961,10 @@ describe('UsersService', () => {
 
     it('keeps the user when a second campaign has an uncancelable subscription', async () => {
       const targetUser = await service.prisma.user.create({
-        data: { email: 'second-cancel-fails@example.com', clerkId: null },
+        data: {
+          email: 'second-cancel-fails@example.com',
+          clerkId: `user_${randomUUID()}`,
+        },
       })
       for (const [index, subscriptionId] of [
         'sub_cancelable',
@@ -2467,42 +2030,49 @@ describe('UsersService', () => {
       const suffix = `${Date.now()}`
       const oldTest = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `old-${suffix}@test.goodparty.org`,
           createdAt: subDays(new Date(), 2),
         },
       })
       const fourHourTest = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `four-hour-${suffix}@test.goodparty.org`,
           createdAt: subHours(new Date(), 4),
         },
       })
       const recentTest = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `recent-${suffix}@test.goodparty.org`,
           createdAt: subHours(new Date(), 1),
         },
       })
       const fourHourFixture = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `qa-${randomUUID()}@goodparty.org`,
           createdAt: subHours(new Date(), 4),
         },
       })
       const oldReal = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `old-${suffix}@example.com`,
           createdAt: subDays(new Date(), 2),
         },
       })
       const oldFixture = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `qa-${randomUUID()}@goodparty.org`,
           createdAt: subDays(new Date(), 2),
         },
       })
       const oldStaffAlias = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `qa-team-${suffix}@goodparty.org`,
           createdAt: subDays(new Date(), 2),
         },
@@ -2631,6 +2201,7 @@ describe('UsersService', () => {
       const seedStaleTestUserWithUpload = async () => {
         const user = await service.prisma.user.create({
           data: {
+            clerkId: `user_${randomUUID()}`,
             email: `uploads-${randomUUID()}@test.goodparty.org`,
             createdAt: subDays(new Date(), 2),
           },
@@ -2715,6 +2286,7 @@ describe('UsersService', () => {
     it('returns the Postgres avatar unchanged', async () => {
       const created = await usersService.model.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `raw-read-${randomUUID()}@goodparty.org`,
           firstName: 'Raw',
           lastName: 'Row',

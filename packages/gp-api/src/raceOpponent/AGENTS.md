@@ -66,9 +66,6 @@ that:
   is `completed`. `opponents/manual` (confirmed input), `GET contrasts` (read-only
   list — `assertAccess` only), and **`self-research/*`** (the front door for the pass
   itself — gating it here would be circular) do **not**.
-- `contrasts/:id/review-verdict` is **admin-only** (`@Roles(admin)`) and intentionally
-  skips owner scope — it acts on one contrast across campaigns and needs a reviewer
-  identity (no pure-M2M caller).
 
 ## Agents it runs
 

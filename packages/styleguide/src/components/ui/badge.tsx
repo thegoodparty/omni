@@ -18,6 +18,12 @@ const badgeVariants = cva(
           'border-transparent bg-destructive text-destructive-foreground [a&]:hover:bg-destructive/80 dark:[a&]:hover:bg-destructive/70 [button&]:hover:bg-destructive/80 dark:[button&]:hover:bg-destructive/70 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
         outline:
           'text-foreground [a&]:hover:bg-base-accent [a&]:hover:text-base-accent-foreground [button&]:hover:bg-base-accent [button&]:hover:text-base-accent-foreground',
+        lavender: 'border-transparent bg-tag-lavender text-foreground',
+        blue: 'border-transparent bg-tag-blue text-foreground',
+        yellow: 'border-transparent bg-tag-yellow text-foreground',
+        waxflower: 'border-transparent bg-tag-waxflower text-foreground',
+        lightBlue: 'border-transparent bg-tag-light-blue text-foreground',
+        green: 'border-transparent bg-tag-green text-foreground',
       },
       shape: {
         default: 'rounded-full px-2.5 py-1',
@@ -34,7 +40,9 @@ const badgeVariants = cva(
 /**
  * At most one badge per card, and only if it says something true and specific to
  * that item (learned.md rules 18, 30). A date is muted text with a calendar
- * icon, not a badge. Use shape="pill" for counts.
+ * icon, not a badge. Use shape="pill" for counts. The color variants (lavender,
+ * blue, yellow, waxflower, lightBlue, green) fill a category tag, like an
+ * outreach channel; pick one through `variant`, never a className tint.
  *
  * @summary Use for a short tag or count on an item. For an item's status use
  * StatusText, for the Pro or Team plan ProBadge or TeamBadge, and for merge tags

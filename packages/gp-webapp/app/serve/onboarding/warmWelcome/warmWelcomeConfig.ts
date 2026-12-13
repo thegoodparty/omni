@@ -40,6 +40,18 @@ export const WARM_WELCOME_STEP_LABELS: Record<WarmWelcomeStepId, string> = {
   'warm-recap': 'Recap',
 }
 
+// The order a visit takes when the Priorities cards are not ready as the
+// winner gets to them: Residents first, so nobody waits on a search with a
+// step still ahead of them.
+const RESIDENTS_FIRST_STEPS: readonly WarmWelcomeStepId[] = [
+  'warm-won',
+  'warm-meeting',
+  'warm-briefing',
+  'warm-residents',
+  'warm-priorities',
+  'warm-recap',
+]
+
 // A step with nothing to show leaves the flow and its breadcrumb. First
 // meeting needs a meeting on the office's schedule to confirm. Meeting
 // Briefing needs a meeting date, from the schedule or from the official.
@@ -50,19 +62,37 @@ export const warmWelcomeSteps = ({
   meetingKnown,
   residents,
   priorities,
+  residentsFirst = false,
 }: {
   foundMeeting: boolean
   meetingKnown: boolean
   residents: boolean
   priorities: boolean
+  residentsFirst?: boolean
 }): WarmWelcomeStepId[] =>
-  WARM_WELCOME_STEPS.filter((step) => {
-    if (step === 'warm-meeting') return foundMeeting
-    if (step === 'warm-briefing') return meetingKnown
-    if (step === 'warm-priorities') return priorities
-    if (step === 'warm-residents') return residents
-    return true
-  })
+  (residentsFirst ? RESIDENTS_FIRST_STEPS : WARM_WELCOME_STEPS).filter(
+    (step) => {
+      if (step === 'warm-meeting') return foundMeeting
+      if (step === 'warm-briefing') return meetingKnown
+      if (step === 'warm-priorities') return priorities
+      if (step === 'warm-residents') return residents
+      return true
+    },
+  )
+
+// The step a move from `step` lands on once `step` is no longer in the
+// flow: the next one in the visit's order that still is.
+export const nextWarmWelcomeStep = (
+  step: WarmWelcomeStepId,
+  steps: WarmWelcomeStepId[],
+  residentsFirst: boolean,
+): WarmWelcomeStepId => {
+  const order = residentsFirst ? RESIDENTS_FIRST_STEPS : WARM_WELCOME_STEPS
+  return (
+    order.slice(order.indexOf(step)).find((id) => steps.includes(id)) ??
+    'warm-recap'
+  )
+}
 
 // The warm welcome is the onboarding for someone who just won: an office
 // that came from a campaign and is not finished. It has no party step, so
@@ -256,10 +286,17 @@ export const INVITE_GREETING_PARTS =
 // that is saved and sent carries the merge field, never one of these.
 export const SAMPLE_FIRST_NAMES = ['David', 'Maria', 'James', 'Priya']
 
+// The residents the welcome's words say a Civic Panel gathers. The same for
+// every district: the goal a district's own panel is sized to is not shown
+// here.
+export const WELCOME_PANEL_RESIDENTS = 100
+
 export const WARM_WELCOME_COPY = {
   back: 'Back',
   steps: 'Steps',
   brand: 'GoodParty.org',
+  // Opens whichever of Priorities and Residents comes last in the visit.
+  tease: 'One last thing',
   won: {
     title: (firstName: string | null): string =>
       firstName ? `Well done, ${firstName}. You won!` : 'Well done. You won!',
@@ -337,7 +374,6 @@ export const WARM_WELCOME_COPY = {
     ],
   },
   residents: {
-    tease: 'One last thing',
     mapTitle: (place: string | null): string =>
       `Here’s what people in ${place ?? 'your district'} are saying.`,
     mapAlt: (place: string | null): string =>
@@ -351,12 +387,8 @@ export const WARM_WELCOME_COPY = {
     askTitle: 'Most officials only hear from the loudest voices.',
     // `focus` is the phrase of the focus they picked on Priorities, the one
     // that completes "We'll help you make progress on ___.", never a title.
-    askLede: (
-      goal: number,
-      place: string | null,
-      focus: string | null,
-    ): string =>
-      `Let’s change that. In about two weeks we can have ${goal.toLocaleString('en-US')} ${place ? `${place} residents` : 'residents'} from every part of ${place ? 'town' : 'your district'} ready to answer your questions.${focus ? ` Your first one could be about ${focus}.` : ''} Want to set that up?`,
+    askLede: (place: string | null, focus: string | null): string =>
+      `Let’s change that. In about two weeks we can have ${WELCOME_PANEL_RESIDENTS} ${place ? `${place} residents` : 'residents'} from every part of ${place ? 'town' : 'your district'} ready to answer your questions.${focus ? ` Your first one could be about ${focus}.` : ''} Want to set that up?`,
     skip: 'Skip for now',
     yes: 'Yes',
     inviteTitle: 'Here’s the text we’ll send.',
@@ -457,10 +489,10 @@ export const WARM_WELCOME_COPY = {
       lead: `Invites go out ${sendDay}.`,
       strong: `Your Civic Panel should be ready around ${readyDay}.`,
     }),
-    panelAsk: (goal: number): RecapLine => ({
+    panelAsk: {
       lead: 'Want to stay connected to your community?',
-      strong: `We can gather ${goal.toLocaleString('en-US')} neighbors you can ask anything, by text.`,
-    }),
+      strong: `We can gather ${WELCOME_PANEL_RESIDENTS} neighbors you can ask anything, by text.`,
+    } satisfies RecapLine,
     panelOpen: 'See how the Civic Panel works',
     done: 'Done',
     saveFailed: 'We couldn’t finish setting up your office. Please try again.',

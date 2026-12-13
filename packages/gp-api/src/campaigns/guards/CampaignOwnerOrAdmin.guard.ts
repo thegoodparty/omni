@@ -1,6 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common'
 import { CampaignsService } from '../services/campaigns.service'
-import { UserRole } from '../../generated/prisma'
 
 // TODO: I'm not a fan of this. But I've spent way too much time on it for now.
 //  I'd prefer to have a more idiomatic way of composing Guards to accomplish this. But this works for now.
@@ -10,13 +9,13 @@ export class CampaignOwnerOrAdminGuard implements CanActivate {
   constructor(private campaignService: CampaignsService) {}
   async canActivate(context: ExecutionContext) {
     const { user, params } = context.switchToHttp().getRequest<{
-      user: { id: number; roles: UserRole[] }
+      user: { id: number }
       params: { id: string }
     }>()
     const { id: campaignId } = params
     const campaign = await this.campaignService.findFirst({
       where: { id: parseInt(campaignId) },
     })
-    return user.id === campaign?.userId || user.roles.includes(UserRole.admin)
+    return user.id === campaign?.userId
   }
 }

@@ -60,12 +60,66 @@ describe('SmsScheduleStep lead-time copy', () => {
 
     expect(screen.getByText(/at least 24 hours' notice/)).toBeInTheDocument()
     expect(screen.getByText(/need at least 24 hours/)).toBeInTheDocument()
-    expect(screen.queryByText(/48/)).toBeNull()
+    // Scoped to the phrase, not a bare /48/: the "Earliest send" line renders a
+    // clock time, and any minute or second reading 48 used to fail this on
+    // timing alone.
+    expect(screen.queryByText(/48 hours/)).toBeNull()
   })
 
   it('names 48 hours when it is off', () => {
     renderStep(48, false)
 
     expect(screen.getByText(/at least 48 hours' notice/)).toBeInTheDocument()
+  })
+})
+
+describe('SmsScheduleStep earliest send', () => {
+  // 18:00 UTC on Jan 15, 2026 is noon in Chicago and 1 PM in New York.
+  const earliestSend = Date.UTC(2026, 0, 15, 18, 0)
+
+  const renderStep = (timeZone: string) =>
+    render(
+      <SmsScheduleStep
+        name="Spring push"
+        onNameChange={vi.fn()}
+        date={undefined}
+        onDateChange={vi.fn()}
+        timeSlot="10"
+        onTimeSlotChange={vi.fn()}
+        customTime="10:00"
+        onCustomTimeChange={vi.fn()}
+        timeZone={timeZone}
+        earliestSend={earliestSend}
+        calendarFloor={earliestSend}
+        violatesLeadTime
+        leadTimeHours={24}
+        outsideWindow={false}
+      />,
+    )
+
+  it("shows the time in the campaign's timezone", () => {
+    renderStep('America/Chicago')
+
+    expect(
+      screen.getByText('Earliest send: Thu, Jan 15 at 12:00 PM.'),
+    ).toBeInTheDocument()
+  })
+
+  it('follows the campaign timezone, not the browser', () => {
+    renderStep('America/New_York')
+
+    expect(
+      screen.getByText('Earliest send: Thu, Jan 15 at 1:00 PM.'),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the spaces in the lead-time alert', () => {
+    renderStep('America/Chicago')
+
+    expect(
+      screen.getByText(
+        'Sends need at least 24 hours’ notice. Pick a date and time on or after Thu, Jan 15 at 12:00 PM.',
+      ),
+    ).toBeInTheDocument()
   })
 })

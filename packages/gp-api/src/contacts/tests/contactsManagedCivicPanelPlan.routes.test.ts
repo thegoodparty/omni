@@ -429,7 +429,10 @@ describe('managed civic panel plan org scoping', () => {
 
   it('refuses an office the user is not a member of', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: `managed-plan-${randomUUID()}@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `managed-plan-${randomUUID()}@example.com`,
+      },
     })
     const theirs = `eo-managed-plan-${randomUUID()}`
     await service.prisma.organization.create({

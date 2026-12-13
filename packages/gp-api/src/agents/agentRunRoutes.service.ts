@@ -20,6 +20,7 @@ import {
   type ResolvedOrganizationRole,
 } from '@/organizations/services/organizationMembership.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { isManagerOrAbove } from '@/organizations/util/organizationRole.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isJsonObject, snakeToCamelKeys } from '@/shared/util/objects.util'
 import { isTestUser } from '@/users/util/users.util'
@@ -196,8 +197,11 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
     }
   }
 
-  // Owner, else a membership row, as the org guards resolve it. A caller who
-  // does not belong gets the same 404 the guards give.
+  // Owner or a staff membership, resolved the way the org guards resolve it —
+  // these routes carry no @UseOrganization() chain of their own, so this is the
+  // only role line they have. A caller who is not staff gets the same 404 the
+  // guards give, which includes a resident: a civic panel membership opens no
+  // agent, and production would not answer these at all.
   private async requireMembership(
     organizationSlug: string,
     user: User,
@@ -206,7 +210,9 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
       organizationSlug,
       user.id,
     )
-    if (!resolved) throw new NotFoundException('Organization not found')
+    if (!resolved || !isManagerOrAbove(resolved.role)) {
+      throw new NotFoundException('Organization not found')
+    }
     return resolved
   }
 }

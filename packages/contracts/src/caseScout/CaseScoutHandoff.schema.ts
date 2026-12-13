@@ -12,8 +12,10 @@ export const CASE_SCOUT_HANDOFF_VERSION = 2
 
 // The assertion suites Delegate writes to, named as their files are:
 // packages/gp-api/src/chats/general/*/<suite>.eval.ts, whose cases live in
-// <suite>.cases.json (AssertionCaseListSchema). Delegate appends each case to
-// that file's `knownFailing` list, never to `active`.
+// <suite>.cases.json (AssertionCaseListSchema). A prod batch's case goes to
+// that file's `active` list in its own PR with an attempt to fix the agent
+// (the reviewer may move it to `knownFailing`); a dev batch's cases go to
+// `knownFailing`. See docs/adr/2026-12-11-delegate-adds-each-scout-case-and-tries-to-fix-it.md.
 export const CASE_SCOUT_SUITES = [
   'chief_of_staff_checks',
   'campaign_assistant_checks',

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { subDays } from 'date-fns'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -106,6 +107,7 @@ describe('the outreachDraftExpiry fixtures', () => {
   it("refuses another user's draft", async () => {
     const other = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: `other-${Math.random().toString(36).slice(2)}@example.com`,
         firstName: 'Other',
         lastName: 'User',

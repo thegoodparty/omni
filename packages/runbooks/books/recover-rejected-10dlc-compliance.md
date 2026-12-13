@@ -199,8 +199,8 @@ instead of re-dispatching.
 ## Step 4 — queue a new compliance run
 
 On the latest **Failed** native compliance run in gp-admin
-(`/dashboard/agent-runs/<runId>`), choose **Retry compliance run** after fixing
-its blocker. This also works for non-filing fixes, such as DNS, without editing
+(`/dashboard/background-agent-runs/<runId>`), choose **Retry compliance run**
+after fixing its blocker. This also works for non-filing fixes, such as DNS, without editing
 the filing or clearing an unrelated hold. Requires `write_agent_runs`.
 
 For the same action over HTTP, use the staff machine credentials for the target
@@ -220,7 +220,7 @@ If the response names a recent dispatch claim but there is no active run, wait
 **Verify the run:** HTTP 201 returns `{ "status": "queued", "runId": "…" }`.
 Gp-admin opens that new run after **Retry compliance run**. For an API call or a
 filing edit, take the returned or displayed ID to
-`/dashboard/agent-runs/<runId>`. Confirm it is a new run for the campaign and
+`/dashboard/background-agent-runs/<runId>`. Confirm it is a new run for the campaign and
 watch it move from Queued to Running or a terminal outcome. Queued does not mean
 submitted to Peerly. A 409 means this request did not queue a new run.
 

@@ -91,11 +91,11 @@ describe('PurchaseService', () => {
     avatar: null,
     password: null,
     hasPassword: false,
-    roles: [],
     metaData: null,
     passwordResetToken: null,
-    clerkId: null,
+    clerkId: 'user_test',
     personId: null,
+    residentPersonId: null,
     peerlyAgentId: null,
   }
 

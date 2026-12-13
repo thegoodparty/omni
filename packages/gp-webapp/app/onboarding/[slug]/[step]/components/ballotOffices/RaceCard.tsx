@@ -1,4 +1,8 @@
-import { Circle, CircleDot, LoaderCircle } from 'lucide-react'
+import {
+  CircleDotIcon,
+  CircleIcon,
+  LoaderCircleIcon,
+} from '@styleguide/components/ui/icons'
 import Body2 from '@shared/typography/Body2'
 import { dateUsHelper } from 'helpers/dateHelper'
 import H5 from '@shared/typography/H5'
@@ -42,12 +46,12 @@ export default function RaceCard({
     >
       <div className="flex items-center">
         {selected ? (
-          <CircleDot className="text-primary size-5" />
+          <CircleDotIcon className="text-primary size-5" />
         ) : (
-          <Circle className="text-indigo size-5" />
+          <CircleIcon className="text-indigo size-5" />
         )}
         {isHydrating ? (
-          <LoaderCircle size={16} className="ml-2 animate-spin" />
+          <LoaderCircleIcon size={16} className="ml-2 animate-spin" />
         ) : null}
         <div className="ml-3 text-left">
           <H5>{name}</H5>

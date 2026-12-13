@@ -1,11 +1,35 @@
+import { randomUUID } from 'crypto'
 import { BadGatewayException, NotFoundException } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import { useTestService } from '@/test-service'
 import { ElectionsService } from '@/elections/services/elections.service'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OrganizationRole } from '../generated/prisma'
 
 const service = useTestService()
+
+const MACHINE_HEADERS = { Authorization: 'Bearer mt_test' }
+
+// The admin org routes are M2M-only, so those suites call as a machine. The
+// harness client only adds a session bearer when none is set, so this default
+// is what makes the request a machine one; the 403 cases override it.
+const asMachine = () => {
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = MACHINE_HEADERS.Authorization
+}
+
+// Restored after each test so an admin block cannot leak into a self-service
+// one.
+const asSessionUser = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 describe('GET /v1/organizations', () => {
   it('returns empty list when user has no organizations', async () => {
@@ -38,7 +62,10 @@ describe('GET /v1/organizations', () => {
       data: { slug: 'campaign-owned', ownerId: service.user.id },
     })
     const otherOwner = await service.prisma.user.create({
-      data: { email: 'other-org-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-org-owner@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: { slug: 'campaign-member-of', ownerId: otherOwner.id },
@@ -65,6 +92,57 @@ describe('GET /v1/organizations', () => {
     )
   })
 
+  // A resident membership is a row on somebody else's office, and that office
+  // carries its own term dates. Without a role-aware order a resident who also
+  // holds their own campaign would find the panel first in this list, become
+  // their default org (the webapp picks organizations[0] when the cookie is
+  // missing or stale), and lose their dashboard. Ranked last, their own org
+  // stays the default.
+  it('never puts a resident membership ahead of the viewer own campaign', async () => {
+    const official = await service.prisma.user.create({
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'panel-official@example.com',
+      },
+    })
+    await service.prisma.organization.create({
+      data: {
+        slug: 'eo-resident-panel',
+        ownerId: official.id,
+        customPositionName: 'City Council',
+      },
+    })
+    await service.prisma.electedOffice.create({
+      data: {
+        organizationSlug: 'eo-resident-panel',
+        userId: official.id,
+        termStartDate: new Date('2025-01-01'),
+        termEndDate: new Date('2029-01-01'),
+        onboardingCompletedAt: new Date('2025-01-02'),
+      },
+    })
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: 'eo-resident-panel',
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    // Newer than the panel, so the query's newest-first order alone would put
+    // the panel behind it only by luck; the rank is what makes it hold even
+    // when the panel is the newer row.
+    await service.prisma.organization.create({
+      data: { slug: 'campaign-mine', ownerId: service.user.id },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result.status).toBe(200)
+    expect(
+      result.data.organizations.map((o: { slug: string }) => o.slug),
+    ).toEqual(['campaign-mine', 'eo-resident-panel'])
+  })
+
   it('carries the owner display name (ENG-11041)', async () => {
     await service.prisma.organization.create({
       data: { slug: 'campaign-owned-name', ownerId: service.user.id },
@@ -83,7 +161,10 @@ describe('GET /v1/organizations', () => {
 
   it('nulls the owner display name when the owner has no name on file', async () => {
     const namelessOwner = await service.prisma.user.create({
-      data: { email: 'nameless-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'nameless-owner@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: { slug: 'campaign-nameless-owner', ownerId: namelessOwner.id },
@@ -606,7 +687,7 @@ describe('GET /v1/organizations', () => {
 
   it('only returns organizations owned by the authenticated user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'other@goodparty.org' },
     })
 
     await service.prisma.organization.create({
@@ -974,7 +1055,7 @@ describe('GET /v1/organizations/:slug', () => {
 
   it('returns 404 for an organization owned by another user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other2@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'other2@goodparty.org' },
     })
 
     await service.prisma.organization.create({
@@ -1147,7 +1228,10 @@ describe('PATCH /v1/organizations/:slug', () => {
 
   it('returns 404 for an organization owned by another user', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'other-patch@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-patch@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1543,7 +1627,11 @@ describe('PATCH /v1/organizations/:slug', () => {
 })
 
 describe('GET /v1/organizations/admin/:slug', () => {
-  it('returns 403 for non-admin users without an M2M token', async () => {
+  beforeEach(asMachine)
+  afterEach(asSessionUser)
+
+  it('returns 403 for a session user', async () => {
+    asSessionUser()
     await service.prisma.organization.create({
       data: {
         slug: 'campaign-401',
@@ -1558,14 +1646,12 @@ describe('GET /v1/organizations/admin/:slug', () => {
     expect(result.status).toBe(403)
   })
 
-  it('returns an organization owned by another user when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('returns an organization owned by another user for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1599,12 +1685,7 @@ describe('GET /v1/organizations/admin/:slug', () => {
     })
   })
 
-  it('returns an EO organization owned by another user when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('returns an EO organization owned by another user for a machine caller', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
       id: 'pos-eo-admin',
@@ -1615,7 +1696,10 @@ describe('GET /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-eo-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-eo-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1642,12 +1726,7 @@ describe('GET /v1/organizations/admin/:slug', () => {
     })
   })
 
-  it('returns 404 for a non-existent slug when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('returns 404 for a non-existent slug for a machine caller', async () => {
     const result = await service.client.get(
       '/v1/organizations/admin/does-not-exist',
     )
@@ -1657,7 +1736,11 @@ describe('GET /v1/organizations/admin/:slug', () => {
 })
 
 describe('PATCH /v1/organizations/admin/:slug', () => {
-  it('returns 403 for non-admin users without an M2M token', async () => {
+  beforeEach(asMachine)
+  afterEach(asSessionUser)
+
+  it('returns 403 for a session user', async () => {
+    asSessionUser()
     await service.prisma.organization.create({
       data: {
         slug: 'campaign-501',
@@ -1673,14 +1756,12 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(result.status).toBe(403)
   })
 
-  it('updates an organization owned by another user when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('updates an organization owned by another user for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-patch-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-patch-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1719,12 +1800,7 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(updated?.customPositionName).toBe('Admin Set Name')
   })
 
-  it('resolves ballotReadyPositionId via election service when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('resolves ballotReadyPositionId via election service for a machine caller', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getPositionByBallotReadyId').mockResolvedValue({
       id: 'pos-admin-patch',
@@ -1742,7 +1818,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-patch-position@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-patch-position@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1774,12 +1853,7 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(updated?.positionId).toBe('pos-admin-patch')
   })
 
-  it('clears a stale customPositionName when admin picks a position', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('clears a stale customPositionName when a machine caller picks a position', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getPositionByBallotReadyId').mockResolvedValue({
       id: 'pos-admin-repick',
@@ -1797,7 +1871,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-repick-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-repick-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1836,12 +1913,7 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(updated?.customPositionName).toBeNull()
   })
 
-  it('sets overrideDistrictId when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('sets overrideDistrictId for a machine caller', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getDistrict').mockResolvedValue({
       id: 'admin-set-district',
@@ -1851,7 +1923,10 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     })
 
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-override-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-override-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1883,14 +1958,12 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(updated?.overrideDistrictId).toBe('admin-set-district')
   })
 
-  it('clears overrideDistrictId via null when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('clears overrideDistrictId via null for a machine caller', async () => {
     const otherUser = await service.prisma.user.create({
-      data: { email: 'admin-clear-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'admin-clear-target@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -1923,12 +1996,7 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
     expect(updated?.overrideDistrictId).toBeNull()
   })
 
-  it('returns 404 for a non-existent slug when caller is admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
+  it('returns 404 for a non-existent slug for a machine caller', async () => {
     const result = await service.client.patch(
       '/v1/organizations/admin/does-not-exist',
       { customPositionName: 'whatever' },
@@ -1939,20 +2007,20 @@ describe('PATCH /v1/organizations/admin/:slug', () => {
 })
 
 describe('GET /v1/organizations/admin/list', () => {
-  it('returns 403 for non-admin users without an M2M token', async () => {
+  beforeEach(asMachine)
+  afterEach(asSessionUser)
+
+  it('returns 403 for a session user', async () => {
+    asSessionUser()
     const result = await service.client.get('/v1/organizations/admin/list')
 
     expect(result.status).toBe(403)
   })
 
   it('returns organizations with extra owner and campaign fields', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
     const otherUser = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'org-owner@goodparty.org',
         firstName: 'Jane',
         lastName: 'Doe',
@@ -2003,13 +2071,11 @@ describe('GET /v1/organizations/admin/list', () => {
   })
 
   it('returns null campaign in extra when org has no campaign', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
     const otherUser = await service.prisma.user.create({
-      data: { email: 'no-campaign-owner@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'no-campaign-owner@goodparty.org',
+      },
     })
 
     await service.prisma.organization.create({
@@ -2028,16 +2094,11 @@ describe('GET /v1/organizations/admin/list', () => {
   })
 
   it('filters organizations by owner email', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
     const user1 = await service.prisma.user.create({
-      data: { email: 'alice@goodparty.org' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'alice@goodparty.org' },
     })
     const user2 = await service.prisma.user.create({
-      data: { email: 'bob@example.com' },
+      data: { clerkId: `user_${randomUUID()}`, email: 'bob@example.com' },
     })
 
     await service.prisma.organization.create({
@@ -2074,11 +2135,6 @@ describe('GET /v1/organizations/admin/list', () => {
   })
 
   it('returns empty list when filter matches no users', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
-
     const result = await service.client.get(
       '/v1/organizations/admin/list?filter=nonexistent@nowhere.com',
     )
@@ -2089,6 +2145,15 @@ describe('GET /v1/organizations/admin/list', () => {
 })
 
 describe('GET /v1/organizations when an org references a deleted election-db row', () => {
+  // The admin routes here are M2M-only. The bearer goes on those calls alone,
+  // because the surrounding GETs assert what a session user sees.
+  beforeEach(() => {
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  })
+
   it('still lists the org when its district override no longer exists', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getDistrict').mockRejectedValue(
@@ -2164,10 +2229,6 @@ describe('GET /v1/organizations when an org references a deleted election-db row
   })
 
   it('keeps a stale positionId when the patch does not touch the position', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getPositionById').mockRejectedValue(
       new NotFoundException('Position not found for id=pos-deleted'),
@@ -2183,6 +2244,7 @@ describe('GET /v1/organizations when an org references a deleted election-db row
     const result = await service.client.patch(
       '/v1/organizations/admin/campaign-46413',
       { overrideDistrictId: null },
+      { headers: MACHINE_HEADERS },
     )
 
     expect(result.status).toBe(200)
@@ -2193,16 +2255,15 @@ describe('GET /v1/organizations when an org references a deleted election-db row
   })
 
   it('still opens the org in gp-admin so staff can clear the override', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getDistrict').mockRejectedValue(
       new NotFoundException('District not found'),
     )
     const otherUser = await service.prisma.user.create({
-      data: { email: 'deleted-district-target@goodparty.org' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'deleted-district-target@goodparty.org',
+      },
     })
     await service.prisma.organization.create({
       data: {
@@ -2214,6 +2275,7 @@ describe('GET /v1/organizations when an org references a deleted election-db row
 
     const result = await service.client.get(
       '/v1/organizations/admin/campaign-46411',
+      { headers: MACHINE_HEADERS },
     )
 
     expect(result.status).toBe(200)
@@ -2224,10 +2286,6 @@ describe('GET /v1/organizations when an org references a deleted election-db row
   })
 
   it('still fails the admin read when the election API is down', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: ['admin'] },
-    })
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getDistrict').mockRejectedValue(
       new BadGatewayException('Election API GET districts/d-1 failed'),
@@ -2242,6 +2300,7 @@ describe('GET /v1/organizations when an org references a deleted election-db row
 
     const result = await service.client.get(
       '/v1/organizations/admin/campaign-46412',
+      { headers: MACHINE_HEADERS },
     )
 
     expect(result.status).toBe(502)

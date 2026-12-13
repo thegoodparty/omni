@@ -1216,7 +1216,25 @@ export class TestFixturesService {
     }
 
     if (action === 'cas.approve') {
-      await this.smsAdmin.approve(outreachId, { approvedBy: 'test-fixture' })
+      // Fixture users are on goodparty.org, so internal-traffic flags such as
+      // win-sms-auto-approve reach them: the automated review can book the
+      // text before the spec asks. approve() clears approvedAt again when the
+      // booking fails, so an approved row is a booked one.
+      if (!outreach.approvedAt) {
+        try {
+          await this.smsAdmin.approve(outreachId, {
+            approvedBy: 'test-fixture',
+          })
+        } catch (err) {
+          const current = await this.campaigns.client.outreach.findUnique({
+            where: { id: outreachId },
+            select: { approvedAt: true },
+          })
+          if (!(err instanceof ConflictException) || !current?.approvedAt) {
+            throw err
+          }
+        }
+      }
     } else {
       if (typeof payload !== 'string') {
         throw new BadRequestException(

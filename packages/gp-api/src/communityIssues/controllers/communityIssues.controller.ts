@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common'
 import { PrioritySchema } from '@goodparty_org/contracts'
 import { ZodValidationPipe } from 'nestjs-zod'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
 import { ReqElectedOffice } from 'src/electedOffice/decorators/ReqElectedOffice.decorator'
 import { UseElectedOffice } from 'src/electedOffice/decorators/UseElectedOffice.decorator'
@@ -65,7 +65,7 @@ export class CommunityIssuesController {
   }
 
   @Post('dispatch')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.OK)
   @ResponseSchema(DispatchResponseSchema)
   async dispatchCohort(@Body() body: DispatchRequestDto) {
