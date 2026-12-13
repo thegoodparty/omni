@@ -108,7 +108,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   ) {
     super()
   }
-
   // With no decision: run the match. With one: record the resident's answer.
   async match(
     officeSlug: string,
@@ -136,29 +135,24 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     if (decision === 'confirm') {
       if (!personId) throw new BadRequestException('No person to confirm')
-      // The person has to be the one we offered THIS resident, checked by
-      // re-running the same match rather than trusting the id. Without it any
-      // resident could bind their account to a stranger's record, which both
-      // skips the name-and-address gate this step exists to enforce and locks
-      // that stranger out of their own account (`@unique`).
+      // Confirming is OFF until a second channel can corroborate it. Every
+      // field the gate would check is typed by the resident themselves — their
+      // own editable name and the address they entered — so anyone could join
+      // a panel and type a target voter's name and street. There is no phone
+      // on this path (`matchRowOf` sends none), so "name and address agreed"
+      // is a statement about what was typed, not about who is asking.
       //
-      // A name-only candidate is shown but NOT confirmable. The name compared
-      // is the resident's own editable one, so anyone could sign up under a
-      // uniquely-named voter's name and claim their id. Offering it is only
-      // safe while saying "not me" (which mints) is the sole answer it takes;
-      // that is why `isConfirmable` needs a hard identifier and `isWorthShowing`
-      // does not.
-      const offered = await this.offerTo(organization, user)
-      if (!offered) return UNAVAILABLE
-      if (offered.candidate?.personId !== personId) {
-        throw new BadRequestException('That person was not the one we found')
-      }
-      if (!offered.confirmable) {
-        throw new BadRequestException(
-          'That person was not confirmed by enough of the details we hold',
-        )
-      }
-      return this.record(user, personId, 'settled')
+      // Binding on that would claim a write-once, `@unique` column for the
+      // wrong person permanently: the real voter then hits the unique
+      // constraint and is told `unavailable` with no way back. A claim nobody
+      // can undo is worse than a button that is not there, so the route stays
+      // in place (the later PR is additive) and refuses. `reject` still works
+      // and still mints. A verified phone or code — the corroboration this
+      // needs — is the follow-up that turns this back on; see the ADR
+      // `2026-12-13-confirm-needs-a-second-channel`.
+      throw new BadRequestException(
+        'Confirming needs a second way to verify it is you, which we do not collect yet',
+      )
     }
     // The resident knows who they are and the candidate is not them, which is
     // the same answer as nobody being a candidate: their own record.
@@ -185,12 +179,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     user: User,
   ): Promise<{
     candidate: ResidentMatchCandidate | null
-    // Whether the resident may CONFIRM the candidate. Showing and confirming
-    // are not the same permission: a name-only candidate is worth showing (the
-    // resident recognises the name or does not) but must never be confirmed,
-    // because the name is the resident's own and anyone could type a
-    // uniquely-named stranger's.
-    confirmable: boolean
     response: ResidentMatchResponse
   } | null> {
     const profile = await this.client.residentProfile.findUnique({
@@ -205,7 +193,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     if (!user.firstName || !user.lastName) {
       return {
         candidate: null,
-        confirmable: false,
         response: {
           outcome: 'new',
           residentPersonId: null,
@@ -234,7 +221,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     if (!top || !shown) {
       return {
         candidate: null,
-        confirmable: false,
         response: {
           outcome: 'new',
           residentPersonId: null,
@@ -265,7 +251,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     return {
       candidate: shown,
-      confirmable: isConfirmable(top.candidate) && decidesIt,
       response: {
         outcome:
           decidesIt && isVerified(top.candidate)
@@ -274,7 +259,10 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         residentPersonId: null,
         candidate: disclosed,
         match: factsOf(top.candidate),
-        confirmable: isConfirmable(top.candidate) && decidesIt,
+        // Always false until a second channel can corroborate the answer. The
+        // card offers only "That's not me", which is the one answer typed
+        // fields can honestly support.
+        confirmable: false,
       },
     }
   }
@@ -484,16 +472,6 @@ const isWorthShowing = (candidate: ContactUploadMatchCandidateRow): boolean => {
 // `verified` also needs the top candidate to outscore the runner-up; that part
 // is decided at the call site, where the runner-up is known.
 const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
-  candidate.firstNameMatch !== 'typo' &&
-  (candidate.phoneAgrees || candidate.addressAgrees)
-
-// What a resident may BIND their account to. A name alone is not enough: the
-// name compared is the resident's own editable one, so a name-only candidate is
-// offerable but not confirmable. Otherwise anyone could sign up under a
-// uniquely-named voter's name and claim their id, which skips the name-and-
-// address gate this whole step exists to enforce and locks the real person out
-// of their own account (`residentPersonId` is `@unique`).
-const isConfirmable = (candidate: ContactUploadMatchCandidateRow): boolean =>
   candidate.firstNameMatch !== 'typo' &&
   (candidate.phoneAgrees || candidate.addressAgrees)
 

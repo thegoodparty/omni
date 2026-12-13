@@ -80,11 +80,12 @@ export const ResidentMatchResponseSchema = z.object({
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
   match: ResidentMatchFactsSchema.nullable(),
-  // Whether the resident may say "yes" to the candidate we just showed. A
-  // name-only candidate is shown but not confirmable: the name compared is the
-  // resident's own editable one, so confirming it would let anyone bind a
-  // uniquely-named voter's id to their account. Only the confirm is refused;
-  // saying "not me" mints and always works.
+  // Whether the resident may say "yes" to the candidate we just showed. Always
+  // false today: confirming is off until a second channel can corroborate the
+  // answer, because every field the gate could check is typed by the resident.
+  // The route still takes `decision: 'confirm'` and refuses it with a 400, so
+  // the later PR that adds the channel is additive. See ADR
+  // `2026-12-13-confirm-needs-a-second-channel`.
   confirmable: z.boolean(),
 })
 export type ResidentMatchResponse = z.infer<typeof ResidentMatchResponseSchema>

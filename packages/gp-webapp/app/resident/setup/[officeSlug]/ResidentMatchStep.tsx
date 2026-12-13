@@ -38,10 +38,13 @@ const reasonOf = (match: ResidentMatchFacts): string => {
 }
 
 // The second setup step, after the address and consent for this office: one
-// person we think the resident might be, and one question. Confirming or
-// rejecting both write `residentPersonId` and both land on the shell, because
-// either way the resident has told us who they are, so there is no exit that
-// loses the answer.
+// person we think the resident might be, and one question. There is only one
+// answer today — "That's not me" — because confirming needs a second channel
+// to corroborate an answer, and this flow has none: the name and address it
+// compares are both typed by the resident. Confirming on those alone would let
+// anyone claim a stranger's voter record permanently. So the card offers the
+// one answer that is safe, and says plainly why the other is missing rather
+// than leaving a button that quietly does nothing.
 //
 // It is a client component that makes its own request because the match runs
 // inline and the resident watches it happen: the answer has to appear here,
@@ -139,7 +142,7 @@ export default function ResidentMatchStep({
         <p className="text-sm leading-5 text-muted-foreground">
           {confirmable
             ? `Confirming helps ${officeName} reach the right person.`
-            : `We couldn't check this against your address.`}
+            : `We can only check this against your name and address, so we can't ask you to confirm it.`}
         </p>
       </div>
 
@@ -181,10 +184,12 @@ export default function ResidentMatchStep({
       )}
 
       <div className="flex flex-col gap-3">
-        {/* A name-only candidate is shown but has no confirm: the name is the
-            resident's own editable one, so saying "yes" to it would let anyone
-            claim a uniquely-named voter's record. "That's not me" still works,
-            which is the honest answer to a name we cannot corroborate. */}
+        {/* The confirm is off until a second channel can corroborate the
+            answer: the name and address compared here are both typed by the
+            resident, so a "yes" would let anyone claim a stranger's voter
+            record permanently. The caption above says so in one line, rather
+            than leaving a button that quietly does nothing. "That's not me"
+            still works and still tells us who they are. */}
         {confirmable && (
           <Button
             type="button"

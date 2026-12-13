@@ -22,7 +22,7 @@ const CANDIDATE = {
 const VERIFIED = {
   outcome: 'verified',
   residentPersonId: null,
-  confirmable: true,
+  confirmable: false,
   candidate: CANDIDATE,
   match: {
     nameAgrees: true,
@@ -59,38 +59,22 @@ describe('ResidentMatchStep', () => {
     ).toBeInTheDocument()
   })
 
-  it('confirms the candidate and lands on the shell', async () => {
-    const user = userEvent.setup()
+  // Confirming is off until a second channel can corroborate the answer: the
+  // name and address compared here are both typed by the resident. The card
+  // offers the one safe answer and says why the other is missing, rather than
+  // leaving a button that quietly does nothing.
+  it('offers only the reject answer and says why, even on a verified match', async () => {
     api.mock('POST /v1/resident-join/match', { status: 200, data: VERIFIED })
-    const writes: unknown[] = []
     renderStep()
     await screen.findByText('Jane Doe')
 
-    api.mock('POST /v1/resident-join/match', ({ body }) => {
-      writes.push(body)
-      return {
-        status: 200,
-        data: {
-          outcome: 'settled',
-          residentPersonId: CANDIDATE.personId,
-          candidate: null,
-          match: null,
-          confirmable: false,
-        },
-      }
-    })
-    await user.click(screen.getByTestId('resident-match-confirm'))
-
-    expect(writes).toEqual([
-      {
-        officeSlug: 'eo-city-council',
-        decision: 'confirm',
-        personId: CANDIDATE.personId,
-      },
-    ])
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
-    )
+    expect(screen.queryByTestId('resident-match-confirm')).toBeNull()
+    expect(screen.getByTestId('resident-match-reject')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "We can only check this against your name and address, so we can't ask you to confirm it.",
+      ),
+    ).toBeInTheDocument()
   })
 
   it('rejects the candidate with no person id and lands on the shell', async () => {
@@ -172,7 +156,7 @@ describe('ResidentMatchStep', () => {
       status: 500,
       data: { message: 'nope' },
     })
-    await user.click(screen.getByTestId('resident-match-confirm'))
+    await user.click(screen.getByTestId('resident-match-reject'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We could not save your answer. Please try again.',
@@ -199,7 +183,7 @@ describe('ResidentMatchStep', () => {
         confirmable: false,
       },
     })
-    await user.click(screen.getByTestId('resident-match-confirm'))
+    await user.click(screen.getByTestId('resident-match-reject'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We could not save your answer. Please try again.',

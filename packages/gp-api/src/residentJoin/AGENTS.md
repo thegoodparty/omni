@@ -73,11 +73,17 @@ answers one onboarding step. Two resources, one module:
   `ContactUpload`, and one resident must not mint one. `verified` is a name plus
   one hard identifier that outscores every other candidate;
   `needs_confirmation` is a single candidate worth showing (a name alone, a
-  nickname or a prefix); `new` is nobody to show, and mints a uuid v7. Both
-  `confirm` and `reject` write `residentPersonId` and land on the shell —
-  rejecting mints, so the resident never has to answer twice. A `confirm` is
-  checked against the candidate re-offered to THIS resident, never trusted from
-  the body.
+  nickname or a prefix); `new` is nobody to show, and mints a uuid v7. Only
+  `reject` writes today, and it mints, so the resident never has to answer
+  twice.
+- **Confirming is off until a second channel can corroborate it.**
+  `decision: 'confirm'` is refused with a 400 and `confirmable` is always
+  `false`. Every field the gate could check is typed by the resident (their own
+  name, the address they entered), there is no phone on this path, and
+  `residentPersonId` is write-once and `@unique`: anyone could type a voter's
+  name and street and claim that voter's record permanently, locking the real
+  person out. The route and the contract stay so the PR that adds a verified
+  phone or code is additive. ADR `2026-12-13-confirm-needs-a-second-channel`.
 - **The resident path uses the stricter address predicate** (`strictAddress`).
   The import path compares a first street token by prefix (`street_key LIKE
   'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
@@ -110,14 +116,18 @@ answers one onboarding step. Two resources, one module:
   below it. `streetNameKey` drops one pre-direction, one designator and one
   post-direction, each only in its own position, so `123 North Street` keeps
   'north' and `123 Fox Run Rd` keeps 'foxrun'.
-- **A name-only candidate is shown but not confirmable** (`confirmable` on the
-  response). The name compared is the resident's own editable one, so anyone
-  could type a uniquely-named voter's name; `isConfirmable` needs a hard
-  identifier, while `isWorthShowing` does not. Only `confirm` is refused —
-  `reject` mints and always works.
+- **A name-only candidate is shown, and so is every candidate, without a
+  confirm.** `isWorthShowing` decides what is offered (`reject` mints and always
+  works); nothing is confirmable, for the reason above.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) get the caller's signal, and the match passes its
-  budget as `submitWaitMs` so the statement id comes back inside the budget.
+  budget as `submitWaitMs` so the statement id comes back inside the budget. The
+  signal is deliberately NOT handed to the submit itself: until that response
+  arrives there is no statement id to cancel, so aborting it would orphan a
+  statement running under `on_wait_timeout: 'CONTINUE'`. The submit finishes and
+  the abort is honoured on the next line. Agent reads keep the signal on their
+  submit, because they submit with `CANCEL` and the warehouse stops the
+  statement itself.
   Until an id exists `cancel()` has nothing to name, so a submit still waiting
   its default 30s would outlive the resident and leave the warehouse working.
   `PeopleDbxStatementClient` floors the wait at the API's own 5s minimum and
