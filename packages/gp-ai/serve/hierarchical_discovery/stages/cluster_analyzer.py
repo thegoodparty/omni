@@ -435,7 +435,7 @@ class ClusterAnalyzer:
                               total_clusters: int, person_metrics: Dict[str, Any]) -> str:
         """Create analysis prompt for cluster theme generation with person-level context"""
 
-        examples_text = "\n".join([f"- {text}" for text in example_texts[:10]])
+        examples_text = "\n".join([f"- {text}" for text in example_texts])
 
         unique_respondents = person_metrics.get('unique_respondents', cluster_size)
         avg_mentions = person_metrics.get('avg_mentions_per_respondent', 1.0)

@@ -66,6 +66,26 @@ class TestFeedbackFallbackPrompt:
         assert "The road is cracked" in prompt
         assert "Potholes everywhere" in prompt
 
+    def test_includes_every_sampled_note(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        analyzer = _make_analyzer(monkeypatch, theme_prompt_name=FEEDBACK_CLUSTER_ANALYSIS_PROMPT_NAME)
+        notes = [f"note number {i}" for i in range(25)]
+
+        prompt = analyzer._create_analysis_prompt(
+            cluster_id=1,
+            example_texts=notes,
+            cluster_size=25,
+            total_clusters=5,
+            person_metrics={
+                "unique_respondents": 25,
+                "avg_mentions_per_respondent": 1.0,
+                "respondent_coverage_pct": 40.0,
+            },
+        )
+
+        lines = set(prompt.splitlines())
+        for note in notes:
+            assert f"- {note}" in lines
+
     def test_instruction_text_has_none_of_the_banned_words(self) -> None:
         # The fallback prompt template itself legitimately mentions these words --
         # it's telling the LLM not to use them in its output. What must stay clean
