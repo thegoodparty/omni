@@ -107,12 +107,16 @@ export class VoterQueryService {
     })
   }
 
-  async findPeople(dto: ListPeopleDTO, dataset: PeopleDataset) {
+  async findPeople(
+    dto: ListPeopleDTO,
+    dataset: PeopleDataset,
+    options: { signal?: AbortSignal; submitWaitMs?: number } = {},
+  ) {
     return this.readLog.measure({
       op: 'list',
       districtId: dto.districtId,
       dataset,
-      read: () => this.databricks.findPeople(dto, dataset),
+      read: () => this.databricks.findPeople(dto, dataset, options),
     })
   }
 
@@ -208,6 +212,10 @@ export class VoterQueryService {
       // Exact house number and whole street name instead of the import path's
       // first-token prefix. See buildContactUploadMatchSql.
       strictAddress?: boolean
+      // How long the submit itself may wait inline. The resident match's budget
+      // is shorter than the 30s default, and an abort before a statement id
+      // exists cannot cancel anything.
+      submitWaitMs?: number
     } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     return this.readLog.measure({

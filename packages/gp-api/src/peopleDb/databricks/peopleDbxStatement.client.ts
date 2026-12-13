@@ -28,6 +28,9 @@ const MAX_STATEMENT_BYTES = 16_777_216
 // pathologically wide filter selection would hit first.
 const MAX_STATEMENT_PARAMETERS = 10_000
 const POLL_INTERVAL_MS = 500
+// The API's own floor for `wait_timeout`: anything shorter is rejected rather
+// than rounded.
+const MIN_SUBMIT_WAIT_SECONDS = 5
 const TOKEN_EXPIRY_SKEW_MS = 60_000
 
 const RESULT_ROW = z.array(z.string().nullable())
@@ -229,9 +232,20 @@ export class PeopleDbxStatementClient {
   // `rowLimit` caps the statement at the warehouse. It bounds what the API will
   // hand back, so it protects this process's memory, whereas cutting rows after
   // the fact only protects the caller's context.
+  //
+  // `submitWaitMs` shortens how long the submit itself waits inline. A caller
+  // with a budget under the 30s default (the resident match) needs the
+  // statement id back BEFORE its budget runs out: until then there is nothing
+  // for `cancel()` to name, so an abort would only drop the HTTP request and
+  // leave the warehouse working to the 60s ceiling.
   async query(
     statement: DbxStatement,
-    options: { signal?: AbortSignal; rowLimit?: number; agentRead?: true } = {},
+    options: {
+      signal?: AbortSignal
+      rowLimit?: number
+      agentRead?: true
+      submitWaitMs?: number
+    } = {},
   ): Promise<PeopleDbxRows> {
     const agent = options.agentRead
       ? {
@@ -259,7 +273,12 @@ export class PeopleDbxStatementClient {
             schema: PEOPLE_DBX_SCHEMA,
             format: 'JSON_ARRAY',
             disposition: 'INLINE',
-            wait_timeout: options.agentRead ? '20s' : '30s',
+            wait_timeout: options.agentRead
+              ? '20s'
+              : `${Math.max(
+                  MIN_SUBMIT_WAIT_SECONDS,
+                  Math.ceil((options.submitWaitMs ?? 30_000) / 1000),
+                )}s`,
             on_wait_timeout: options.agentRead ? 'CANCEL' : 'CONTINUE',
           },
           options.rowLimit,

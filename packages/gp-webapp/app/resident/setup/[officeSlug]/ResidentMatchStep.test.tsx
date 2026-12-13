@@ -176,6 +176,32 @@ describe('ResidentMatchStep', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  // `unavailable` on the FIRST read is "retry next visit" and sends them on.
+  // The same answer to a decision means the answer itself was not saved, so
+  // sending them on would let them believe it was.
+  it('keeps the resident on the step when their answer comes back unavailable', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/resident-join/match', { status: 200, data: VERIFIED })
+    renderStep()
+    await screen.findByText('Jane Doe')
+
+    api.mock('POST /v1/resident-join/match', {
+      status: 200,
+      data: {
+        outcome: 'unavailable',
+        residentPersonId: null,
+        candidate: null,
+        match: null,
+      },
+    })
+    await user.click(screen.getByTestId('resident-match-confirm'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We could not save your answer. Please try again.',
+    )
+    expect(replace).not.toHaveBeenCalled()
+  })
+
   it('says only the name matched when neither address nor phone agrees', async () => {
     api.mock('POST /v1/resident-join/match', {
       status: 200,

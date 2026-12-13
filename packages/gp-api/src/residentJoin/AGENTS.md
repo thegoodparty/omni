@@ -87,6 +87,17 @@ answers one onboarding step. Two resources, one module:
   'unavailable'` with nothing written, and the resident continues to the shell
   with the step retryable. A `resolveEligibleDistrict` failure (an office still
   being set up) is not a 400 here either: it degrades to `new`.
+- **The budget reaches the warehouse.** Both reads (the match statement and the
+  `findPeople` read-back) get the caller's signal, and the match passes its
+  budget as `submitWaitMs` so the statement id comes back inside the budget.
+  Until an id exists `cancel()` has nothing to name, so a submit still waiting
+  its default 30s would outlive the resident and leave the warehouse working.
+  `PeopleDbxStatementClient` floors the wait at the API's own 5s minimum and
+  cancels on abort once the id is there.
+- **`unavailable` after an answer keeps the resident on the step.** The first
+  read treats it as "try again next visit" and forwards them on. A decision that
+  comes back `unavailable` wrote nothing, so the step shows its retry alert
+  instead of letting the resident believe their answer was saved.
 - **Never copy a resident's address or consent into a fixture, a log or an
   error.** Tests (`tests/residentJoin.routes.test.ts`,
   `tests/residentMatch.routes.test.ts`) seed their own rows, and the match logs

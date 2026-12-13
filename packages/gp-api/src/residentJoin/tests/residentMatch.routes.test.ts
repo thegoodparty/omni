@@ -418,12 +418,7 @@ describe('POST /v1/resident-join/match', () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
-    const previous = process.env.RESIDENT_MATCH_TIMEOUT_MS
-    process.env.RESIDENT_MATCH_TIMEOUT_MS = '20'
-    onTestFinished(() => {
-      if (previous === undefined) delete process.env.RESIDENT_MATCH_TIMEOUT_MS
-      else process.env.RESIDENT_MATCH_TIMEOUT_MS = previous
-    })
+    vi.stubEnv('RESIDENT_MATCH_TIMEOUT_MS', '20')
     const spy = vi
       .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
       .mockImplementation(

@@ -256,18 +256,21 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       timer = setTimeout(() => resolve(null), budgetMs)
     })
 
-    const read = this.readWithinDistrict(organization, row, abort.signal).catch(
-      (err: Error) => {
-        // A read cut off by the budget below has already said why.
-        if (!abort.signal.aborted) {
-          this.logger.warn(
-            { err, organizationSlug: organization.slug },
-            'resident match read failed; the resident continues unmatched',
-          )
-        }
-        return null
-      },
-    )
+    const read = this.readWithinDistrict(
+      organization,
+      row,
+      abort.signal,
+      budgetMs,
+    ).catch((err: Error) => {
+      // A read cut off by the budget below has already said why.
+      if (!abort.signal.aborted) {
+        this.logger.warn(
+          { err, organizationSlug: organization.slug },
+          'resident match read failed; the resident continues unmatched',
+        )
+      }
+      return null
+    })
 
     const result = await Promise.race([read, outOfTime])
     clearTimeout(timer)
@@ -289,6 +292,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     organization: Organization,
     row: ContactUploadMatchInputRow,
     signal: AbortSignal,
+    budgetMs: number,
   ): Promise<{
     candidates: ContactUploadMatchCandidateRow[]
     people: Map<string, ShownCandidate>
@@ -304,11 +308,15 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       })
     if (!district) return { candidates: [], people: new Map() }
 
+    // The submit gets the whole budget as its own inline wait, so a statement
+    // id comes back in time for an abort to cancel it. Waiting the 30s default
+    // would spend the resident's whole budget before there was anything to
+    // cancel, and the statement would keep running with nobody waiting.
     const candidates = await this.voterQuery.matchContactUploadRows(
       district.districtId,
       district.dataset,
       [row],
-      { signal, strictAddress: true },
+      { signal, strictAddress: true, submitWaitMs: budgetMs },
     )
     // Ranked here, not read off the statement's row order, so the person this
     // reads back is the same one runMatch offers the resident. The statement
@@ -330,6 +338,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         skipCount: true,
       }),
       district.dataset,
+      { signal, submitWaitMs: budgetMs },
     )
     const [person] = people
     if (!person) return { candidates, people: new Map() }

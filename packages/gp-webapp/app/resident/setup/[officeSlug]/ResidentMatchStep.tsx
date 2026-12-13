@@ -99,11 +99,21 @@ export default function ResidentMatchStep({
     setError(null)
     setSaving(true)
     try {
-      await clientRequest('POST /v1/resident-join/match', {
+      const { data } = await clientRequest('POST /v1/resident-join/match', {
         officeSlug,
         decision,
         personId: decision === 'confirm' ? result.candidate.personId : null,
       })
+      // `unavailable` means the read behind the answer could not finish and
+      // nothing was written, so this is the one response that must NOT send the
+      // resident on: their answer was not saved, and the shell would let them
+      // believe it was. The initial read treats it as "try again next visit",
+      // but that is before they have told us anything.
+      if (data.outcome === 'unavailable') {
+        setError('We could not save your answer. Please try again.')
+        setSaving(false)
+        return
+      }
       router.replace(shell)
     } catch {
       setError('We could not save your answer. Please try again.')
