@@ -298,6 +298,33 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
   })
 
+  // Two voters in one district can score the same (a Sr/Jr pair at one house,
+  // same first-name tier, same address). Binding the wrong half to a write-once
+  // `@unique` column locks the right one out, so a tie is shown but never
+  // confirmed and never called verified.
+  it('shows a tied candidate but refuses it, and mints instead', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, { candidateCount: 2 }),
+      candidate(PERSON_B, { candidateCount: 2 }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const read = await match(slug)
+    expect(read.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      confirmable: false,
+      candidate: { personId: PERSON_A },
+    })
+
+    const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
   // A name-only candidate is shown so the resident can recognise the name, but
   // it can never be CONFIRMED: the name compared is the resident's own, so any
   // sign-up using a uniquely-named voter's name would bind that voter's id to
@@ -467,7 +494,11 @@ describe('POST /v1/resident-join/match', () => {
   // An office that has not resolved a district yet is a state the resident
   // cannot fix, so it is "nobody to show", not the 400 the contacts routes
   // answer with.
-  it('mints a new person when the office has no district', async () => {
+  // A district that cannot be resolved writes NOTHING. Minting here would
+  // stamp a made-up identity on the account, and because `residentPersonId` is
+  // write-once and global, that resident would never be matched against any
+  // office's voter file again. `unavailable` keeps the step retryable.
+  it('writes nothing when the office has no district', async () => {
     const slug = await asResident()
     await service.prisma.organization.update({
       where: { slug },
@@ -479,8 +510,14 @@ describe('POST /v1/resident-join/match', () => {
     const res = await match(slug)
 
     expect(res.status).toBe(200)
-    expect(res.data).toMatchObject({ outcome: 'new', candidate: null })
-    expect(await residentPersonId()).toBe(res.data.residentPersonId)
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
   })
 
   it('rejects a confirm with no person to confirm', async () => {

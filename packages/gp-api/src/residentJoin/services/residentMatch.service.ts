@@ -222,7 +222,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     )
     if (!read) return null
 
-    const [top] = rankCandidates(read.candidates)
+    const ranked = rankCandidates(read.candidates)
+    const [top, runnerUp] = ranked
     const shown = top ? read.people.get(top.candidate.personId) : undefined
 
     // Only a candidate worth showing is offered. A first name one edit away
@@ -243,6 +244,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       }
     }
 
+    // A tie is not a match. The import engine requires the top candidate to
+    // outscore every other, and the resident path needs that more than the
+    // import does: binding the wrong half of a Sr/Jr pair to a write-once,
+    // `@unique` column locks the right one out of their own account. A tie
+    // still shows the name (so the resident can say "that's not me"), but it
+    // is not verified and cannot be confirmed.
+    const decidesIt = !runnerUp || top.score > runnerUp.score
+
     // Name and age alone when the name is all that agreed. The name is the
     // part the resident was matched on, and showing the street of whoever
     // else in the district happens to share it would turn one resident's
@@ -254,13 +263,16 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     return {
       candidate: shown,
-      confirmable: isConfirmable(top.candidate),
+      confirmable: isConfirmable(top.candidate) && decidesIt,
       response: {
-        outcome: isVerified(top.candidate) ? 'verified' : 'needs_confirmation',
+        outcome:
+          decidesIt && isVerified(top.candidate)
+            ? 'verified'
+            : 'needs_confirmation',
         residentPersonId: null,
         candidate: disclosed,
         match: factsOf(top.candidate),
-        confirmable: isConfirmable(top.candidate),
+        confirmable: isConfirmable(top.candidate) && decidesIt,
       },
     }
   }
@@ -310,10 +322,14 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     return result
   }
 
-  // An office still being set up may have no district, and that is not
-  // something a resident can fix or should see as an error, so it degrades to
-  // "nobody to show" — a new record — rather than the 400 the contacts routes
-  // answer with.
+  // A district that cannot be resolved is `null`, which the caller turns into
+  // `unavailable` with nothing written. It is NOT "nobody to show": minting a
+  // new person here would stamp a made-up identity on the account, and because
+  // `residentPersonId` is write-once and global, that resident would never be
+  // matched against any office's voter file again. `resolveEligibleDistrict`
+  // does more than look for a district (org reads, an eligibility assertion, a
+  // dataset flag), so a transient failure lands here too and must stay
+  // retryable.
   private async readWithinDistrict(
     organization: Organization,
     row: ContactUploadMatchInputRow,
@@ -322,17 +338,17 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
   ): Promise<{
     candidates: ContactUploadMatchCandidateRow[]
     people: Map<string, ShownCandidate>
-  }> {
+  } | null> {
     const district = await this.contacts
       .resolveEligibleDistrict(organization)
       .catch((err: Error) => {
         this.logger.warn(
           { err, organizationSlug: organization.slug },
-          'resident match has no district; nobody is matched',
+          'resident match has no district; nothing is written',
         )
         return null
       })
-    if (!district) return { candidates: [], people: new Map() }
+    if (!district) return null
 
     // The submit gets HALF the budget, not all of it, so the statement id
     // comes back with time left to poll and then cancel. A wait as long as the

@@ -86,7 +86,20 @@ answers one onboarding step. Two resources, one module:
   unreachable warehouse, a timeout, or a failed read is `outcome:
   'unavailable'` with nothing written, and the resident continues to the shell
   with the step retryable. A `resolveEligibleDistrict` failure (an office still
-  being set up) is not a 400 here either: it degrades to `new`.
+  being set up, or a transient org/dataset read) is `unavailable` too, never
+  `new`: minting there would stamp a made-up identity on the account, and since
+  `residentPersonId` is write-once and global that resident would never be
+  matched against any office's voter file again.
+- **A tie is not a match.** The import engine requires the top candidate to
+  outscore every other, and resident path needs that more: binding the wrong
+  half of a Sr/Jr pair to a write-once `@unique` column locks the right one out.
+  A tie is shown (so the resident can say "that's not me") but is
+  `needs_confirmation`, not `verified`, and is not confirmable.
+- **A name-only candidate is shown but not confirmable** (`confirmable` on the
+  response). The name compared is the resident's own editable one, so anyone
+  could type a uniquely-named voter's name; `isConfirmable` needs a hard
+  identifier, while `isWorthShowing` does not. Only `confirm` is refused —
+  `reject` mints and always works.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) get the caller's signal, and the match passes its
   budget as `submitWaitMs` so the statement id comes back inside the budget.

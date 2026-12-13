@@ -167,7 +167,10 @@ export const addressParts = (
   // here and `123125` in houseKey, and `123.5 Oak` is `123` here, so reading
   // this off houseKey would change an existing import's address agreement.
   const house = /^\d+/.exec(match[1])?.[0] ?? null
-  const tokens = streetTokens(match[2])
+  // A `#` is an unambiguous unit separator, so it is cut before tokenizing:
+  // `123 Main St #4` keys as 'main', while `123 Highway 9` keeps its 9, which a
+  // bare trailing digit could not tell apart.
+  const tokens = streetTokens(match[2].split('#')[0] ?? '')
   const [first, second] = tokens
   const streetKey =
     first !== undefined && STREET_DIRECTIONS.has(first) && second
@@ -179,11 +182,22 @@ export const addressParts = (
   while (street.length > 0 && STREET_DIRECTIONS.has(street[0] ?? '')) {
     street.shift()
   }
-  if (
-    street.length > 1 &&
-    (STREET_DESIGNATORS.has(street.at(-1) ?? '') ||
-      STREET_DIRECTIONS.has(street.at(-1) ?? ''))
-  ) {
+  // At most one designator and at most one direction, because both are words a
+  // real street name can contain: Run, Pass, Way and Loop are designators here,
+  // so a run of pops keys `123 Fox Run Rd` as 'fox', which never equals the
+  // warehouse's 'foxrun'. L2 keeps the designator and any post-direction out of
+  // `StreetName`, so `Main St` and `Main St N` both key 'main'.
+  let droppedDesignator = false
+  let droppedDirection = false
+  while (street.length > 1) {
+    const last = street.at(-1) ?? ''
+    if (!droppedDirection && STREET_DIRECTIONS.has(last)) {
+      droppedDirection = true
+    } else if (!droppedDesignator && STREET_DESIGNATORS.has(last)) {
+      droppedDesignator = true
+    } else {
+      break
+    }
     street.pop()
   }
 

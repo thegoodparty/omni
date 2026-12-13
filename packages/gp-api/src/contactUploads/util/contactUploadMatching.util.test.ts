@@ -158,6 +158,21 @@ describe('addressParts', () => {
     },
   )
 
+  it('keeps a post-direction out of the key, one of them', () => {
+    expect(addressParts('123 Main St N').streetNameKey).toBe('main')
+    expect(addressParts('123 Main St NW').streetNameKey).toBe('main')
+  })
+
+  it('cuts a hash unit line off the name', () => {
+    expect(addressParts('123 Main St #4').streetNameKey).toBe('main')
+    expect(addressParts('123 Oak Ave #12').streetNameKey).toBe('oak')
+  })
+
+  // A bare number at the end is a highway, not a unit.
+  it('keeps a highway number in the name', () => {
+    expect(addressParts('123 Highway 9').streetNameKey).toBe('highway9')
+  })
+
   it('still drops a trailing designator when a name precedes it', () => {
     expect(addressParts('123 Washington Ave').streetNameKey).toBe('washington')
   })

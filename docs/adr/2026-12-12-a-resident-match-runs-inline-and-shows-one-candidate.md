@@ -55,8 +55,14 @@ The resident is on the screen waiting for the answer, which rules out a
 background job and rules in a budget. The statement's own ceiling is 60s and a
 cold warehouse resume eats 10-20s of it, so the read gets
 `RESIDENT_MATCH_TIMEOUT_MS` (15s default) and every failure — no district, no
-warehouse, over budget — ends in `unavailable` rather than an error. Onboarding
-is not a place to hold someone on a 502.
+warehouse, over budget — ends in `unavailable` rather than an error, with
+nothing written. Onboarding is not a place to hold someone on a 502, and it is
+not a place to stamp a made-up identity either: minting on a failed district
+read would be permanent, because the column is write-once and global.
+
+Only a candidate that outscores every other can be verified or confirmed. A
+tie is shown so the resident can say "that's not me", but binding the wrong
+half of a Sr/Jr pair to a `@unique` column would lock the right one out.
 
 One candidate, not a ranked list, because the question on the screen is "Is
 this you?". Asking a resident to pick a stranger out of their neighbours is a
