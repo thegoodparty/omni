@@ -16,7 +16,7 @@ and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it `false`.
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
 no environment sets until Delegate's instruction takes the version 2 handoff
-(an assertion case into `knownFailing`).
+(§ How a case PR merges).
 With it off, each night's handoff is held at `runs/<runId>/handoff.json` for a
 person to read, the Slack note still posts, and the marker still moves, so a
 held night is never sent later. Decision record:
