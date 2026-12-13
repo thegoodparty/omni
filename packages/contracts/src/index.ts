@@ -376,7 +376,7 @@ export {
 } from './people/PeopleAggregates.schema'
 
 export { EmailSchema } from './shared/Email.schema'
-export { PhoneSchema } from './shared/Phone.schema'
+export { PhoneSchema, StoredPhoneSchema } from './shared/Phone.schema'
 export { ZipSchema } from './shared/Zip.schema'
 export { PasswordSchema } from './shared/Password.schema'
 export {
@@ -1753,6 +1753,19 @@ export {
   ResidentJoinResponseSchema,
   type ResidentJoinResponse,
 } from './residentJoin/ResidentJoin.schema'
+
+export {
+  ResidentProfileAddressSchema,
+  type ResidentProfileAddress,
+  ResidentProfileWriteRequestSchema,
+  type ResidentProfileWriteRequest,
+  ResidentProfileSchema,
+  type ResidentProfile,
+  ResidentProfileLookupResponseSchema,
+  type ResidentProfileLookupResponse,
+  ResidentProfileUpsertResponseSchema,
+  type ResidentProfileUpsertResponse,
+} from './residentJoin/ResidentProfile.schema'
 
 export {
   ContactStatsBucketSchema,

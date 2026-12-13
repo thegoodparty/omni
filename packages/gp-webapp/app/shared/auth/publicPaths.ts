@@ -16,9 +16,12 @@ export const PUBLIC_PATH_PREFIXES = [
   '/login',
   '/logout',
   '/sign-up',
-  // Resident sign-up for an elected official's civic panel: an unlisted page a
-  // resident reaches from a link, and a visitor with no session must be able
-  // to read the office and sign up from it.
+  // The ONE public resident path. An office's landing page is unlisted, and a
+  // visitor with no session must be able to read the office and sign up from
+  // it. A prefix matches itself and its children, so nothing else may live
+  // under `/join`: every other resident page is under `/resident` and is
+  // authenticated BY DEFAULT, by not being in this list. Many resident pages
+  // are coming, and none of them may become public by accident.
   '/join',
   '/impersonate',
   // Dev-only local briefing gallery. Both the page and its API route hard-return

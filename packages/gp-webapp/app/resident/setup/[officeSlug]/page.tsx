@@ -1,0 +1,107 @@
+import { notFound, redirect } from 'next/navigation'
+import { auth } from '@clerk/nextjs/server'
+import type { ResidentJoinLookupResponse } from '@goodparty_org/contracts'
+import { unAuthFetch } from 'gpApi/unAuthFetch'
+import { serverRequest } from 'gpApi/server-request'
+import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
+import pageMetaData from 'helpers/metadataHelper'
+import { residentPath } from 'app/join/paths'
+import ResidentSetup from './ResidentSetup'
+
+const meta = pageMetaData({
+  title: 'Where do you live? | GoodParty.org',
+  description:
+    'Tell your elected official which part of the district you live in.',
+  slug: '/resident',
+})
+
+// Unlisted, like every resident surface.
+export const metadata = { ...meta, robots: { index: false, follow: false } }
+export const dynamic = 'force-dynamic'
+
+// A resident's onboarding for one office, and the only resident page that
+// writes anything. It is authenticated by being under `/resident`, which is not
+// in `PUBLIC_PATH_PREFIXES` — the middleware bounces a visitor with no session
+// to sign in and back. The page then checks the two things the middleware
+// cannot: the office is still open to sign-up, and this account actually holds
+// a `resident` row on it. Either failure is a 404, because a page that would
+// refuse to save anything must not say whether the office exists.
+//
+// The steps live here rather than in the URL because they are one task with one
+// answer each, and the second (the voter-file match) is coming next: a resident
+// who has consented for this office is forwarded to their shell, which keeps
+// the flow resumable without a step in the path.
+//
+// The gate is consent for THIS office, not "does a profile exist". The address
+// is a fact about the person and is stored once, but consent is an agreement
+// with one office: a resident who joined a second office has a profile already,
+// and must still be asked to agree to the second one. The form is pre-filled
+// with the address they already gave, so the only new answer is the consent.
+//
+// A profile read that FAILS is not the same as one that returns nothing. The
+// write is an upsert, so rendering the empty form at somebody who already
+// answered would silently replace their address and re-stamp their consent. A
+// failed read therefore shows an error and no form, which is the one exit that
+// cannot overwrite anything.
+export default async function ResidentSetupPage({
+  params,
+}: PageProps<'/resident/setup/[officeSlug]'>): Promise<React.JSX.Element> {
+  const { officeSlug } = await params
+  const { userId } = await auth()
+  if (!userId) {
+    redirect(
+      `/login?redirect_url=${encodeURIComponent(`/resident/setup/${officeSlug}`)}`,
+    )
+  }
+
+  const lookup = await unAuthFetch<ResidentJoinLookupResponse>(
+    '/resident-join',
+    { officeSlug },
+    0,
+  ).catch(() => null)
+  const office = lookup?.office
+  if (!office) notFound()
+
+  const membership = (await getCurrentUserOrganizations()).find(
+    (org) => org.slug === officeSlug,
+  )
+  // Somebody who does not hold a `resident` row on this office has no
+  // onboarding to do here: a manager, a volunteer, the office's own owner and a
+  // stranger all get the same 404. There is nowhere useful to send them, and a
+  // 404 is what the profile route answers the same caller.
+  if (membership?.role !== 'resident') notFound()
+
+  const existing = await serverRequest(
+    'GET /v1/resident-join/profile',
+    { officeSlug },
+    { ignoreResponseError: true },
+  )
+  if (!existing.ok) {
+    return (
+      <div className="flex min-h-[calc(100vh-64px)] items-center justify-center bg-white px-6 py-12">
+        <div className="flex w-full max-w-[480px] flex-col gap-4">
+          <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
+            Where do you live?
+          </h1>
+          <p role="alert" className="text-sm text-destructive">
+            We couldn&rsquo;t load what you saved. Refresh the page to try
+            again.
+          </p>
+        </div>
+      </div>
+    )
+  }
+  const profile = existing.data.profile
+  // Consent for this office is the whole gate. A resident who has an address
+  // but no consent here (a second office, or a first visit that never
+  // finished) still owes the step.
+  if (profile?.consentAcceptedAt) redirect(residentPath(officeSlug))
+
+  return (
+    <ResidentSetup
+      officeSlug={officeSlug}
+      officeName={office.officeName ?? 'your elected official'}
+      initialAddress={profile}
+    />
+  )
+}

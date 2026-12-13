@@ -819,9 +819,7 @@ export default function DraftDetail({
                         onSelect={() => changeStatus(s)}
                         className="gap-3"
                       >
-                        <Badge className={cn('rounded-full', meta.pillClass)}>
-                          {meta.label}
-                        </Badge>
+                        <Badge className={meta.pillClass}>{meta.label}</Badge>
                         {s === status ? (
                           <CheckIcon
                             className="ml-auto size-4 text-foreground"

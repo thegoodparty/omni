@@ -3,7 +3,7 @@
 import { useClerk } from '@clerk/nextjs'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { useUser } from '@shared/hooks/useUser'
-import { Ban } from 'lucide-react'
+import { BanIcon } from '@styleguide/components/ui/icons'
 import { Button } from '@styleguide/components/ui/button'
 import { stopImpersonatingAndReturnToAdmin } from '@shared/user/stopImpersonating'
 
@@ -35,7 +35,7 @@ export default function ImpersonationBanner() {
             size="small"
             onClick={handleStopImpersonating}
           >
-            <Ban />
+            <BanIcon />
             Stop Impersonating
           </Button>
         </div>

@@ -7,7 +7,10 @@ import {
 import { Campaign, TcrCompliance, User } from '../../../generated/prisma'
 import { format } from '@redtea/format-axios-error'
 import { isAxiosError } from 'axios'
-import { parsePhoneNumberWithError } from 'libphonenumber-js'
+import {
+  parsePhoneNumberFromString,
+  parsePhoneNumberWithError,
+} from 'libphonenumber-js'
 import { AreaCodeFromZipService } from 'src/ai/util/areaCodeFromZip.util'
 import { resolveJobGeographyFromAddress } from 'src/outreach/util/campaignGeography.util'
 import { P2P_JOB_DEFAULTS } from '../constants/p2pJob.constants'
@@ -816,6 +819,21 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     // this field existed have none, so fall back to the account holder's
     // name as before.
     const submissionName = candidateName ?? getUserFullName(user)
+
+    // Peerly CV takes the filing phone in E.164, and `TcrCompliance.phone` can
+    // hold any shape an older write or a hand-entered row left on it (bare
+    // digits, a formatted number), so it is converted here rather than sent as
+    // stored. `isPossible` is the bar rather than `isValid`: a NANP number with
+    // a 555 exchange is a real shape the product accepts and libphonenumber
+    // calls invalid, while a truncated or unplaceable value fails both. Sending
+    // an unconverted string through is the one thing that silently files a
+    // phone Peerly cannot verify, so a value nothing can parse is refused.
+    const parsedFilingPhone = parsePhoneNumberFromString(phone, 'US')
+    if (!parsedFilingPhone?.isPossible()) {
+      throw new BadRequestException(
+        `Filing phone could not be converted to a usable E.164 number: ${phone}`,
+      )
+    }
     const submitCVData = {
       name: this.isTestEnvironment ? `TEST-${submissionName}` : submissionName,
       general_campaign_email: email,
@@ -840,7 +858,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       // Peerly/CV can actually tell themselves if it's a landline or a cell message.
       // James from Peerly recommended we send this to cell to have a chance of text messages going through.
       filing_phone_type: 'cell',
-      filing_phone_number: phone,
+      filing_phone_number: parsedFilingPhone.number,
       state: filingAddress.state,
       campaign_website: domainName ? `https://${domainName}` : undefined,
       // Federal-specific fields

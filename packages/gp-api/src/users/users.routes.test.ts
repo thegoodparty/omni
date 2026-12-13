@@ -40,12 +40,30 @@ describe('GET /v1/users/me', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
   })
+
+  // Clerk stores and returns E.164 (`+15551234567`), and User.phone takes
+  // whatever the session guard copied off it. ReadUserOutputSchema used to
+  // reject that shape, and ZodResponseInterceptor turns a rejected response
+  // into a 500 — so a user who verified a phone with Clerk could not load
+  // their own account.
+  it('survives response validation with an E.164 phone', async () => {
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { phone: '+15551234567' },
+    })
+
+    const res = await service.client.get('/v1/users/me')
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.phone).toBe('+15551234567')
+  })
 })
 
 describe('GET /v1/users/:id', () => {
   const seedOtherUser = () =>
     service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'other@goodparty.org',
         firstName: 'Other',
         lastName: 'Person',
@@ -309,7 +327,12 @@ describe('POST /v1/users/me/sync-email', () => {
   it('refuses an email another account already holds', async () => {
     const before = service.user.email
     await service.prisma.user.create({
-      data: { email: 'taken@example.com', firstName: 'Ta', lastName: 'Ken' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'taken@example.com',
+        firstName: 'Ta',
+        lastName: 'Ken',
+      },
     })
     clerkGetUser({ emailAddress: 'Taken@example.com', status: 'verified' })
 
@@ -455,7 +478,12 @@ describe('PUT /v1/users/:id/email', () => {
   it('refuses an email another user holds, before touching Clerk', async () => {
     const before = service.user.email
     const taken = await service.prisma.user.create({
-      data: { email: NEW_EMAIL, firstName: 'Ta', lastName: 'Ken' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: NEW_EMAIL,
+        firstName: 'Ta',
+        lastName: 'Ken',
+      },
     })
     const getUserList = vi.spyOn(clerk().users, 'getUserList')
 
@@ -662,7 +690,10 @@ describe('POST /v1/users/me/crm-registration', () => {
 describe("account deletion purges the owned orgs' contact upload files", () => {
   const seedOwnerWithUploads = async () => {
     const owner = await service.prisma.user.create({
-      data: { email: `upload-owner-${randomUUID()}@goodparty.org` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `upload-owner-${randomUUID()}@goodparty.org`,
+      },
     })
     const slug = `eo-${randomUUID()}`
     await service.prisma.organization.create({
@@ -715,6 +746,13 @@ describe("account deletion purges the owned orgs' contact upload files", () => {
     vi.spyOn(analytics, 'track').mockResolvedValue(
       {} as Awaited<ReturnType<typeof analytics.track>>,
     )
+    // Every row has a Clerk identity now, so account deletion always reaches
+    // Clerk. Keep that off the network; tests that assert on the call spy
+    // again and override this.
+    vi.spyOn(
+      service.app.get<ClerkClient>(CLERK_CLIENT_PROVIDER_TOKEN).users,
+      'deleteUser',
+    ).mockResolvedValue({ id: 'user_deleted' } as never)
   })
 
   it.each([
@@ -779,7 +817,10 @@ describe("account deletion purges the owned orgs' contact upload files", () => {
 
   it('calls S3 not at all when the user owns no uploads', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: `no-uploads-${randomUUID()}@goodparty.org` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `no-uploads-${randomUUID()}@goodparty.org`,
+      },
     })
     const purge = deleteAllObjectVersions()
 

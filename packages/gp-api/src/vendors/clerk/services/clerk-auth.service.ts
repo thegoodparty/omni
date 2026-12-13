@@ -63,10 +63,13 @@ function isActorClaim(
 //
 // unsafeMetadata is writable by the user through Clerk's client SDK, and this
 // path bypasses the PhoneSchema check that guards the HTTP routes — so
-// whatever it holds is validated here before it can reach User.phone and,
-// from there, the HubSpot contact. The verified number skips that check
-// deliberately: Clerk returns E.164 (leading '+'), which PhoneSchema's
-// isMobilePhone rejects, and Clerk has already verified it.
+// whatever it holds is run through PhoneSchema here before it can reach
+// User.phone and, from there, the HubSpot contact. That also makes this one of
+// the writes that lands the canonical E.164 form on the column, rather than
+// whatever digits the form happened to send.
+//
+// The verified number is Clerk's own E.164 and is already canonical, so it is
+// taken as-is; Clerk has verified it besides.
 const phoneOf = (clerkUser: {
   primaryPhoneNumber?: { phoneNumber?: string | null } | null
   unsafeMetadata?: Record<string, unknown> | null
@@ -75,8 +78,8 @@ const phoneOf = (clerkUser: {
   if (native) return native
   const fromMetadata = clerkUser.unsafeMetadata?.phone
   if (typeof fromMetadata !== 'string') return undefined
-  const trimmed = fromMetadata.trim()
-  return PhoneSchema.safeParse(trimmed).success ? trimmed : undefined
+  const parsed = PhoneSchema.safeParse(fromMetadata)
+  return parsed.success ? parsed.data : undefined
 }
 
 @Injectable()

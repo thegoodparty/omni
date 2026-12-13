@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { createHmac } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -200,6 +201,7 @@ const seedConversation = async ({
   counter++
   const owner = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: email ?? `scout-owner-${counter}@example.com`,
       firstName,
       lastName,
@@ -253,6 +255,7 @@ const seedMessage = async (
 const seedGoldenNight = async () => {
   const owner = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: 'scout-org-owner@example.com',
       firstName: 'Avery',
       lastName: 'Quillon',

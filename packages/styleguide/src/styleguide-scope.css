@@ -72,6 +72,14 @@
   --color-destructive-dark: var(--theme-destructive-dark);
   --color-destructive-light: var(--theme-destructive-light);
 
+  /* Tag fills */
+  --color-tag-lavender: var(--theme-tag-lavender);
+  --color-tag-blue: var(--theme-tag-blue);
+  --color-tag-yellow: var(--theme-tag-yellow);
+  --color-tag-waxflower: var(--theme-tag-waxflower);
+  --color-tag-light-blue: var(--theme-tag-light-blue);
+  --color-tag-green: var(--theme-tag-green);
+
   /* Card */
   --card: var(--brand-surface-primary); /* #FFFFFF */
   --card-foreground: var(--brand-text-primary); /* #000000 */
@@ -287,6 +295,12 @@
   );
   --theme-info: var(--tw-blue-300);
   --theme-info-light: var(--tw-blue-900);
+  --theme-tag-lavender: var(--color-brand-lavender-900);
+  --theme-tag-blue: var(--color-brand-blue-900);
+  --theme-tag-yellow: var(--color-brand-bright-yellow-900);
+  --theme-tag-waxflower: var(--color-brand-waxflower-900);
+  --theme-tag-light-blue: var(--color-brand-midnight-800);
+  --theme-tag-green: var(--color-brand-halo-green-900);
   --theme-info-dark: var(--tw-blue-200);
   --theme-info-foreground: var(--tw-neutral-950);
   --theme-info-focus: color-mix(in srgb, var(--tw-blue-300) 50%, transparent);
@@ -432,6 +446,14 @@
   --color-destructive-foreground: var(--theme-destructive-foreground);
   --color-destructive-dark: var(--theme-destructive-dark);
   --color-destructive-light: var(--theme-destructive-light);
+
+  /* Tag fills */
+  --color-tag-lavender: var(--theme-tag-lavender);
+  --color-tag-blue: var(--theme-tag-blue);
+  --color-tag-yellow: var(--theme-tag-yellow);
+  --color-tag-waxflower: var(--theme-tag-waxflower);
+  --color-tag-light-blue: var(--theme-tag-light-blue);
+  --color-tag-green: var(--theme-tag-green);
 
   /* Info */
   --color-info: var(--theme-info);

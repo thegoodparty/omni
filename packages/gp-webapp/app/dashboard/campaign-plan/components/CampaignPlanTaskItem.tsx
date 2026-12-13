@@ -1,6 +1,6 @@
 'use client'
 
-import { ChevronRight, Lock } from 'lucide-react'
+import { ChevronRightIcon, LockIcon } from '@styleguide/components/ui/icons'
 import { format } from 'date-fns'
 import { cn } from '@styleguide/lib/utils'
 import TaskCheckbox from '../../components/tasks/TaskCheckbox'
@@ -79,14 +79,14 @@ export default function CampaignPlanTaskItem({
           {title}
         </p>
         {noLongerAvailable ? (
-          <Lock
+          <LockIcon
             size={18}
             strokeWidth={1.5}
             className="shrink-0 text-base-foreground"
           />
         ) : (
           isClickable && (
-            <ChevronRight
+            <ChevronRightIcon
               size={18}
               className="shrink-0 text-base-foreground md:opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
             />
@@ -152,7 +152,7 @@ export default function CampaignPlanTaskItem({
         {locked ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Lock
+              <LockIcon
                 size={20}
                 strokeWidth={1.5}
                 className="text-base-foreground ml-3"

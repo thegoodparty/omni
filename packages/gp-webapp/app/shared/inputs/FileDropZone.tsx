@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef } from 'react'
+import { HiddenFileUploadInput } from '@shared/inputs/HiddenFileUploadInput'
 import { useSnackbar } from 'helpers/useSnackbar'
 import Overline from '@shared/typography/Overline'
 import { LuCloudUpload } from 'react-icons/lu'
@@ -55,15 +56,11 @@ const FileDropZone = ({
     })
   }
 
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-
-    if (file) {
-      if (file.size <= maxSize) {
-        onChange(file)
-      } else {
-        notifyError('File size too large')
-      }
+  const handleFileInput = (file: File) => {
+    if (file.size <= maxSize) {
+      onChange(file)
+    } else {
+      notifyError('File size too large')
     }
   }
 
@@ -127,10 +124,8 @@ const FileDropZone = ({
         <LuCloudUpload size={24} className="inline" />
         {<Overline className="mt-2">{label}</Overline>}
       </div>
-      <input
+      <HiddenFileUploadInput
         ref={inputRef}
-        hidden
-        type="file"
         accept={fileTypes.join(',')}
         onChange={handleFileInput}
       />

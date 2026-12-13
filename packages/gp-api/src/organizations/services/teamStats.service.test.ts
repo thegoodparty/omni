@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
@@ -21,7 +22,9 @@ const createOrg = (slug: string) =>
   })
 
 const createMember = (email: string) =>
-  service.prisma.user.create({ data: { email } })
+  service.prisma.user.create({
+    data: { clerkId: `user_${randomUUID()}`, email },
+  })
 
 const addMembership = (
   organizationSlug: string,
@@ -152,7 +155,10 @@ describe('TeamStatsService.getTeamStats', () => {
   it("never leaks another organization's interaction rows", async () => {
     const org = await createOrg('team-stats-org-a')
     const otherOwner = await service.prisma.user.create({
-      data: { email: 'other-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-owner@example.com',
+      },
     })
     const otherOrg = await service.prisma.organization.create({
       data: { slug: 'team-stats-org-b', ownerId: otherOwner.id },

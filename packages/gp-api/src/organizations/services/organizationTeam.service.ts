@@ -16,6 +16,7 @@ import {
   InviteMemberResponse,
   MyPendingInviteResponse,
   PendingInvite,
+  PhoneSchema,
   TeamInviteMetadata,
   TeamInviteMetadataSchema,
   TeamInviteRole,
@@ -270,7 +271,15 @@ export class OrganizationTeamService {
           profileUpdate.name = metadata.name
         }
         if (metadata.phone && !currentUser?.phone) {
-          profileUpdate.phone = metadata.phone
+          // metadata.phone parses as stored, so an invite written before the
+          // canonical form can still resolve. It is not necessarily canonical
+          // though, and this is a write to the profile, so the canonical form
+          // is applied here; a phone that will not canonicalize is skipped
+          // rather than failing the whole accept.
+          const canonicalPhone = PhoneSchema.safeParse(metadata.phone)
+          if (canonicalPhone.success) {
+            profileUpdate.phone = canonicalPhone.data
+          }
         }
         if (Object.keys(profileUpdate).length > 0) {
           await tx.user.updateMany({

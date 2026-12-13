@@ -15,7 +15,7 @@ export const createMockUser = (overrides?: Partial<User>): User =>
     phone: '5555555555',
     zip: '12345',
     metaData: null,
-    clerkId: null,
+    clerkId: 'user_mock_7',
     passwordResetToken: null,
     roles: [],
     ...overrides,

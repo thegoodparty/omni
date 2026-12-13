@@ -10,14 +10,14 @@ const {
   prepareEmailAddressVerification,
   attemptEmailAddressVerification,
   setActive,
-  push,
+  onSignedIn,
 } = vi.hoisted(() => ({
   create: vi.fn(),
   authenticateWithRedirect: vi.fn(),
   prepareEmailAddressVerification: vi.fn(),
   attemptEmailAddressVerification: vi.fn(),
   setActive: vi.fn(),
-  push: vi.fn(),
+  onSignedIn: vi.fn(),
 }))
 
 vi.mock('@clerk/nextjs/legacy', () => ({
@@ -31,10 +31,6 @@ vi.mock('@clerk/nextjs/legacy', () => ({
       attemptEmailAddressVerification,
     },
   }),
-}))
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push }),
 }))
 
 const fillRequiredFields = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -54,19 +50,25 @@ beforeEach(() => {
   prepareEmailAddressVerification.mockReset().mockResolvedValue(undefined)
   attemptEmailAddressVerification.mockReset()
   setActive.mockReset()
-  push.mockReset()
+  onSignedIn.mockReset()
 })
 
-const DONE = '/join/eo-abc/done'
+const BACK = '/join/eo-abc'
 
 describe('JoinForm', () => {
   it('sends an email sign-up back to this office once the code verifies', async () => {
     const user = userEvent.setup()
-    render(<JoinForm officeSlug="eo-abc" officeName="City Council" />)
+    render(
+      <JoinForm
+        officeSlug="eo-abc"
+        officeName="City Council"
+        onSignedIn={onSignedIn}
+      />,
+    )
 
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
-    expect(push).not.toHaveBeenCalled()
+    expect(onSignedIn).not.toHaveBeenCalled()
 
     attemptEmailAddressVerification.mockResolvedValue({
       status: 'complete',
@@ -76,32 +78,44 @@ describe('JoinForm', () => {
     await user.click(screen.getByTestId('join-verify-submit'))
 
     expect(setActive).toHaveBeenCalledWith({ session: 'sess_1' })
-    expect(push).toHaveBeenCalledWith(DONE)
+    expect(onSignedIn).toHaveBeenCalledOnce()
   })
 
   it('sends Google straight to this office, never to a bare dashboard', async () => {
     const user = userEvent.setup()
-    render(<JoinForm officeSlug="eo-abc" officeName="City Council" />)
+    render(
+      <JoinForm
+        officeSlug="eo-abc"
+        officeName="City Council"
+        onSignedIn={onSignedIn}
+      />,
+    )
 
     await user.click(screen.getByTestId('join-google'))
 
     expect(authenticateWithRedirect).toHaveBeenCalledWith({
       strategy: 'oauth_google',
       redirectUrl: '/join/eo-abc/sso-callback',
-      redirectUrlComplete: DONE,
+      redirectUrlComplete: BACK,
     })
   })
 
   it('sends an account that completes outright to this office', async () => {
     create.mockResolvedValue({ status: 'complete', createdSessionId: 'sess_2' })
     const user = userEvent.setup()
-    render(<JoinForm officeSlug="eo-abc" officeName="City Council" />)
+    render(
+      <JoinForm
+        officeSlug="eo-abc"
+        officeName="City Council"
+        onSignedIn={onSignedIn}
+      />,
+    )
 
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
 
     expect(setActive).toHaveBeenCalledWith({ session: 'sess_2' })
-    expect(push).toHaveBeenCalledWith(DONE)
+    expect(onSignedIn).toHaveBeenCalledOnce()
   })
 
   it('offers log in, pointed at this office, when the email already has an account', async () => {
@@ -109,7 +123,13 @@ describe('JoinForm', () => {
       errors: [{ code: 'form_identifier_exists', message: 'exists' }],
     })
     const user = userEvent.setup()
-    render(<JoinForm officeSlug="eo-abc" officeName="City Council" />)
+    render(
+      <JoinForm
+        officeSlug="eo-abc"
+        officeName="City Council"
+        onSignedIn={onSignedIn}
+      />,
+    )
 
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('join-submit'))
@@ -117,7 +137,7 @@ describe('JoinForm', () => {
     const login = screen.getByRole('link', { name: 'Log in instead' })
     expect(login).toHaveAttribute(
       'href',
-      `/login?redirect_url=${encodeURIComponent(DONE)}`,
+      `/login?redirect_url=${encodeURIComponent(BACK)}`,
     )
   })
 })

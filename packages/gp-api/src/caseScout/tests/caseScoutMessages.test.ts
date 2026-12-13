@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { parseISO } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentMessageRole, ChatScope } from '@/generated/prisma'
@@ -17,7 +18,12 @@ let counter = 0
 const seedChat = async (email: string, scope = ChatScope.chief_of_staff) => {
   counter++
   const owner = await service.prisma.user.create({
-    data: { email, firstName: 'Robin', lastName: 'Vale' },
+    data: {
+      clerkId: `user_${randomUUID()}`,
+      email,
+      firstName: 'Robin',
+      lastName: 'Vale',
+    },
   })
   const conversation = await service.prisma.chatConversation.create({
     data: { id: `conv-read-${counter}`, ownerUserId: owner.id, scope },
@@ -78,6 +84,7 @@ describe('CaseScoutMessagesService', () => {
   it('builds the denylist from the account, the campaign and the office', async () => {
     const orgOwner = await service.prisma.user.create({
       data: {
+        clerkId: `user_${randomUUID()}`,
         email: 'owner@example.com',
         firstName: ' Avery ',
         lastName: 'Quillon',
@@ -107,7 +114,12 @@ describe('CaseScoutMessagesService', () => {
       },
     })
     const member = await service.prisma.user.create({
-      data: { email: 'member@example.com', firstName: 'Avery', lastName: '' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'member@example.com',
+        firstName: 'Avery',
+        lastName: '',
+      },
     })
     await service.prisma.chatConversation.create({
       data: {

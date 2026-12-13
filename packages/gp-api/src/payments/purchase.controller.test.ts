@@ -33,8 +33,9 @@ const mockUser: User = {
   zip: '12345',
   metaData: null,
   passwordResetToken: null,
-  clerkId: null,
+  clerkId: 'user_buyer',
   personId: null,
+  residentPersonId: null,
   peerlyAgentId: null,
 }
 

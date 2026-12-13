@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { Trash2Icon } from '@styleguide/components/ui/icons'
 import {
   Button,
   cn,
@@ -504,7 +504,7 @@ export default function AddNoteSheet({
               onClick={handleDeleteNote}
               className="self-center gap-1.5 text-destructive"
             >
-              <Trash2 className="size-4" aria-hidden />
+              <Trash2Icon className="size-4" aria-hidden />
               Delete note
             </Button>
           ) : null}

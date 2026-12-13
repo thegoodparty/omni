@@ -1309,4 +1309,31 @@ describe('ResidentOrgSwitcher', () => {
       '/resident/eo-3',
     )
   })
+
+  // Onboarding is a place a resident is sent through once, never where their
+  // org lives. A resident who already answered the address step must not be
+  // dropped back into the form just because they switched to their panel, so
+  // the org's home is the shell and the setup path is never a destination.
+  it('never sends an org switch into resident onboarding', async () => {
+    const user = userEvent.setup()
+    render(
+      <OrganizationProvider initialOrganizations={residentOrgs}>
+        <ResidentOrgSwitcher
+          organizations={residentOrgs}
+          activeSlug="campaign-1"
+        />
+      </OrganizationProvider>,
+    )
+
+    await user.click(screen.getByRole('button'))
+    const items = await screen.findAllByTestId('resident-org-picker-item')
+    await user.click(items[0] as HTMLElement)
+
+    await waitFor(() => {
+      expect(mockRouterPush).toHaveBeenCalledWith('/resident/eo-asheville')
+    })
+    expect(mockRouterPush).not.toHaveBeenCalledWith(
+      '/resident/setup/eo-asheville',
+    )
+  })
 })

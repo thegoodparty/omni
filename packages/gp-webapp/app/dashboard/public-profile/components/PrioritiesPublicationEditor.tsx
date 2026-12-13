@@ -2,7 +2,7 @@
 
 import type { JSX } from 'react'
 import { Button, Switch } from '@styleguide'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDownIcon, ChevronUpIcon } from '@styleguide/components/ui/icons'
 import type { PersonProfileIssueStatus } from '../shared/types'
 
 export interface PriorityRow {
@@ -73,7 +73,7 @@ export default function PrioritiesPublicationEditor({
               disabled={disabled || index === 0}
               onClick={() => move(index, -1)}
             >
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUpIcon className="h-4 w-4" />
             </Button>
             <Button
               type="button"
@@ -83,7 +83,7 @@ export default function PrioritiesPublicationEditor({
               disabled={disabled || index === rows.length - 1}
               onClick={() => move(index, 1)}
             >
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDownIcon className="h-4 w-4" />
             </Button>
           </div>
 

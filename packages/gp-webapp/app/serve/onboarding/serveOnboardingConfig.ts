@@ -1,18 +1,14 @@
 import {
-  CalendarCheck,
-  Flag,
-  Megaphone,
-  Signpost,
-  User,
-  Users,
-  Wand2,
-  type LucideIcon,
-} from 'lucide-react'
-import {
   CalendarCheckIcon,
   ClockIcon,
+  FlagIcon,
   MegaphoneIcon,
+  SignpostIcon,
+  UserIcon,
+  UsersIcon,
   UsersRoundIcon,
+  WandSparklesIcon,
+  type LucideIcon,
 } from '@styleguide/components/ui/icons'
 
 /**
@@ -460,22 +456,22 @@ export interface ServeValueProp {
 
 export const SERVE_WELCOME_VALUE_PROPS: ServeValueProp[] = [
   {
-    icon: Signpost,
+    icon: SignpostIcon,
     title: 'Get a clear roadmap to drive the change you were elected for',
     desc: 'We use real constituent data, legislation, and budgets to help solve the most important issues facing your constituents.',
   },
   {
-    icon: Megaphone,
+    icon: MegaphoneIcon,
     title: 'Monitor local community signals on what issues matter most',
     desc: 'We analyze your local constituent data, news, and social media to surface and rank their top issues and concerns.',
   },
   {
-    icon: CalendarCheck,
+    icon: CalendarCheckIcon,
     title: 'Be the most prepared person in the room with meeting briefings',
     desc: 'We provide personalized, actionable meeting briefings that help you cut through the noise and represent your community.',
   },
   {
-    icon: Wand2,
+    icon: WandSparklesIcon,
     title: 'Draft legislation and get feedback directly from your community',
     desc: 'We help you draft legislation based on what works in communities like yours. Share with your constituents and get early feedback.',
   },
@@ -571,19 +567,19 @@ export interface ServePledgeCommitment {
 
 export const SERVE_PLEDGE_COMMITMENTS: ServePledgeCommitment[] = [
   {
-    icon: User,
+    icon: UserIcon,
     title: 'Independent',
     detail:
       'I will run and serve as a non-partisan, independent or third party candidate or elected official, not as a Democrat or Republican. I will not accept endorsements from either the Republican or Democratic party.',
   },
   {
-    icon: Users,
+    icon: UsersIcon,
     title: 'People-powered',
     detail:
       'I get a majority of my funding from individuals, not from political action committees (PACs), lobbies, unions or corporations. I do not accept funding from either the Republican or Democratic party. Once elected, I will focus on solving the problems facing my constituents, not serving myself or special interests.',
   },
   {
-    icon: Flag,
+    icon: FlagIcon,
     title: 'Anti-Corruption',
     detail:
       'I will always uphold the highest level of integrity by being open, transparent and accountable about my donors, positions and progress. I only serve the people, so I will use the best tools and data available to stay connected and responsive to my constituents.',

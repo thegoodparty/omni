@@ -408,7 +408,10 @@ describe('GET /v1/resident-voices', () => {
 
   it('refuses an office the user does not belong to', async () => {
     const owner = await service.prisma.user.create({
-      data: { email: `fake-${randomUUID()}@example.com` },
+      data: {
+        email: `fake-${randomUUID()}@example.com`,
+        clerkId: `user_${randomUUID()}`,
+      },
     })
     const slug = `eo-resident-voices-${randomUUID()}`
     await service.prisma.organization.create({

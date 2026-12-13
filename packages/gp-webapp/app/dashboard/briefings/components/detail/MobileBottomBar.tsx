@@ -1,7 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { List, ChevronUp, MessageSquare, Sparkles } from 'lucide-react'
+import {
+  ChevronUpIcon,
+  ListIcon,
+  MessageSquareIcon,
+  SparklesIcon,
+} from '@styleguide/components/ui/icons'
 import {
   Button,
   IconButton,
@@ -168,9 +173,9 @@ export default function MobileBottomBar({
             onClick={() => setOpen(true)}
             className="min-w-0 flex-1 justify-between"
           >
-            <List className="size-4 shrink-0 text-primary" aria-hidden />
+            <ListIcon className="size-4 shrink-0 text-primary" aria-hidden />
             <span className="truncate">{currentLabel}</span>
-            <ChevronUp
+            <ChevronUpIcon
               className="size-4 shrink-0 text-muted-foreground"
               aria-hidden
             />
@@ -223,7 +228,7 @@ export default function MobileBottomBar({
           onClick={openAddNoteTopLevel}
           disabled={!activeCard}
         >
-          <MessageSquare className="size-5" aria-hidden />
+          <MessageSquareIcon className="size-5" aria-hidden />
         </IconButton>
         <IconButton
           type="button"
@@ -236,7 +241,7 @@ export default function MobileBottomBar({
           onClick={openCardLevelChat}
           disabled={!activeCard}
         >
-          <Sparkles className="size-5" aria-hidden />
+          <SparklesIcon className="size-5" aria-hidden />
         </IconButton>
       </div>
     </div>
