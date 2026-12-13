@@ -250,6 +250,46 @@ describe('PeopleDbxStatementClient', () => {
       )
     })
 
+    it('cancels the statement the submit created when the abort fired mid-submit', async () => {
+      const aborter = new AbortController()
+      // The resident's budget expires while the POST is still open, which is
+      // exactly when there is no id yet to cancel. The submit has to be allowed
+      // to finish so the id arrives to cancel with.
+      fetchMock.mockImplementationOnce(() => {
+        aborter.abort()
+        return Promise.resolve(
+          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
+        )
+      })
+
+      await expect(
+        client.query(stmt('SELECT 1'), { signal: aborter.signal }),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      // One submit and one cancel; no polling of a statement nobody wants.
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    // The submit POST must not carry the caller's signal: aborting it drops the
+    // request before the id comes back, and the statement then runs to the
+    // warehouse ceiling with nothing for `cancel()` to name.
+    it('does not abort the submit itself, only the work after it', async () => {
+      const aborter = new AbortController()
+      fetchMock.mockImplementationOnce(() => {
+        aborter.abort()
+        return Promise.resolve(
+          jsonResponse({ statement_id: 's1', status: { state: 'SUCCEEDED' } }),
+        )
+      })
+
+      await expect(
+        client.query(stmt('SELECT 1'), { signal: aborter.signal }),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+
+      expect(callAt(0).init?.signal).toBeUndefined()
+    })
+
     // A pg-boss worker has no HTTP request to hang a signal on, so the tool
     // hands one in directly and the statement still stops.
     it('cancels the statement and stops polling once a passed-in signal aborts', async () => {

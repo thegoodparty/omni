@@ -235,9 +235,14 @@ export class PeopleDbxStatementClient {
   //
   // `submitWaitMs` shortens how long the submit itself waits inline. A caller
   // with a budget under the 30s default (the resident match) needs the
-  // statement id back BEFORE its budget runs out: until then there is nothing
-  // for `cancel()` to name, so an abort would only drop the HTTP request and
-  // leave the warehouse working to the 60s ceiling.
+  // statement id back BEFORE its budget runs out, so a budget is spent on a
+  // statement that can still be cancelled rather than on a silent promise.
+  //
+  // The abort signal deliberately does NOT reach the submit: until that
+  // response arrives there is no statement id to cancel, so aborting the fetch
+  // would drop the request and leave the statement running under
+  // `on_wait_timeout: 'CONTINUE'` with nothing to name. The submit is left to
+  // finish, and the abort is honoured on the next line instead.
   async query(
     statement: DbxStatement,
     options: {
@@ -282,13 +287,19 @@ export class PeopleDbxStatementClient {
             on_wait_timeout: options.agentRead ? 'CANCEL' : 'CONTINUE',
           },
           options.rowLimit,
-          // The caller's signal reaches the submit too, not only the poll loop:
-          // a resident's 15s budget that expires while the statement is still
-          // being submitted otherwise leaves the warehouse working for a
-          // request nobody is waiting for.
-          signal,
+          // An agent read submits with `on_wait_timeout: 'CANCEL'`, so the
+          // warehouse stops the statement itself when the request goes away.
+          // A non-agent submit CONTINUEs, so aborting it would orphan one.
+          options.agentRead ? signal : undefined,
         )
         submitted(first.statement_id)
+        // An abort that fired during the submit is honoured now that there is
+        // an id: cancel the statement we just made instead of leaving it to the
+        // warehouse's ceiling.
+        if (signal?.aborted) {
+          this.cancel(config, first.statement_id, options.agentRead)
+          throw new PeopleDbxClientAbortedError()
+        }
         const settled = await this.awaitCompletion(
           config,
           first,

@@ -665,13 +665,26 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.status).toBe(401)
   })
 
+  // Consent is stamped by the same write that stores the address, so this test
+  // stamps it directly: it is about the profile gate, and without the consent
+  // the request would be refused one gate earlier for the other reason.
   it('refuses to match before the address step is answered', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
+    await service.prisma.organizationMembership.update({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: slug,
+          userId: service.user.id,
+        },
+      },
+      data: { consentVersion: 'v1', consentAcceptedAt: new Date() },
+    })
 
     const res = await match(slug)
 
     expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
   })
 
   // The name gate is the import engine's, kept rather than relaxed: a
