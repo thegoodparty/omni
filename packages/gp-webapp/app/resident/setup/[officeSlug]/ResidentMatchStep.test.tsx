@@ -235,7 +235,9 @@ describe('ResidentMatchStep', () => {
     renderStep()
 
     expect(
-      await screen.findByText('We matched your name, your address and your phone.'),
+      await screen.findByText(
+        'We matched your name, your address and your phone.',
+      ),
     ).toBeInTheDocument()
   })
 
