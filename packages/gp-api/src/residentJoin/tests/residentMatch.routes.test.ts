@@ -1,11 +1,12 @@
 import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ManagedCivicPanelStatus,
   OrganizationRole,
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
+import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type {
   ContactUploadMatchCandidateRow,
@@ -164,6 +165,16 @@ const matchWithCandidate = async (officeSlug: string) => {
 }
 
 describe('POST /v1/resident-join/match', () => {
+  // The route is metered per account, and every test here authenticates as the
+  // same seeded user, so each test starts by handing that account a fresh
+  // budget. The limit itself is covered once, at the end of this block.
+  beforeEach(() => {
+    const guard = service.app.get(ResidentMatchRateLimitGuard)
+    ;(
+      guard as unknown as { buckets: Map<string, unknown> }
+    ).buckets.clear()
+  })
+
   it('shows the one strong candidate and records nothing until the resident answers', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
@@ -714,6 +725,32 @@ describe('POST /v1/resident-join/match', () => {
   // The name gate is the import engine's, kept rather than relaxed: a
   // candidate whose surname differs is not this resident, even with the
   // address agreeing.
+  // A provider-created account can reach this step with no name (`firstName ??
+  // ''`), and this flow has no name field. A missing name means the engine
+  // cannot score the resident, which is an incomplete input, not "nobody
+  // matches": minting would stamp a random id on a write-once, global column
+  // and end this account's matching for every office forever.
+  it('writes nothing when the resident has no name to match on', async () => {
+    const slug = await asResident()
+    await nameCaller('', '')
+    await writeAddress(slug)
+    const read = mockCandidates([candidate(PERSON_A)])
+    mockPeople([])
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('asks nobody about an address that agrees under a different surname', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
@@ -802,5 +839,31 @@ describe('POST /v1/resident-join/match', () => {
       }),
     ).rejects.toThrow()
     expect(await residentPersonId()).toBeNull()
+  })
+
+  // Each call is up to two warehouse statements, only `reject` records an
+  // answer, and the inputs can be changed between calls with `PUT profile`. So
+  // an unmetered route is unbounded warehouse load and a scripted voter-file
+  // lookup. The budget is per account, not per IP.
+  it('refuses a read past the account’s budget, before touching the warehouse', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    // Every read fails, so the step stays retryable and records nothing: this
+    // is the loop the guard exists to bound.
+    const read = vi
+      .spyOn(service.app.get(VoterQueryService), 'matchContactUploadRows')
+      .mockRejectedValue(new Error('warehouse down'))
+    onTestFinished(() => read.mockRestore())
+
+    for (let i = 0; i < 10; i++) {
+      expect((await match(slug)).status).toBe(200)
+    }
+    expect(read).toHaveBeenCalledTimes(10)
+
+    const refused = await match(slug)
+
+    expect(refused.status).toBe(429)
+    expect(read).toHaveBeenCalledTimes(10)
   })
 })

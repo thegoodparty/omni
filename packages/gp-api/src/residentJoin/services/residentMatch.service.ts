@@ -187,20 +187,20 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // The step sits behind the address page, so a missing profile is a page
     // opened out of order rather than a resident who skipped something.
     if (!profile) throw new BadRequestException('Answer the address step first')
-    // No name to gate on means every candidate would be one the engine cannot
-    // score (it joins on the last name first), so the resident gets their own
-    // record instead of a guess.
+    // No name to gate on means the engine cannot score the resident at all (it
+    // joins on the last name first), so this is an incomplete input, not
+    // "nobody matches". It must not mint: `residentPersonId` is write-once and
+    // global, and a provider-created account can reach this step with an empty
+    // name (`Session.guard.ts` creates one from `firstName ?? ''`, and this
+    // flow has no name field), so a mint here would stamp a random id on the
+    // account and end its matching for every office forever. `null` is
+    // `unavailable`, which writes nothing and stays retryable.
     if (!user.firstName || !user.lastName) {
-      return {
-        candidate: null,
-        response: {
-          outcome: 'new',
-          residentPersonId: null,
-          candidate: null,
-          match: null,
-          confirmable: false,
-        },
-      }
+      this.logger.warn(
+        { userId: user.id },
+        'resident match has no name to score; nothing is written',
+      )
+      return null
     }
 
     const read = await this.readCandidate(

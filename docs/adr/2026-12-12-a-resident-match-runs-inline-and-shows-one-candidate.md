@@ -21,8 +21,10 @@ superseded_by:
 A resident's address is matched against the voter file **inline, in the
 request**, through the same statement and scoring the Import contacts job uses
 (`buildContactUploadMatchSql` via `VoterQueryService.matchContactUploadRows`,
-one row per call). The result is **at most one candidate**, confirmed or
-rejected on one screen, and the recorded answer is `User.residentPersonId`.
+one row per call). The result is **at most one candidate**, shown on one screen
+and answered there, and the recorded answer is `User.residentPersonId`.
+Confirmation is disabled by `2026-12-13-confirm-needs-a-second-channel` until a
+verified second channel exists; only the "that's not me" answer writes today.
 
 Three outcomes are visible to the resident: `verified` (name plus one hard
 identifier, unique candidate), `needs_confirmation` (a single candidate worth
@@ -60,9 +62,11 @@ nothing written. Onboarding is not a place to hold someone on a 502, and it is
 not a place to stamp a made-up identity either: minting on a failed district
 read would be permanent, because the column is write-once and global.
 
-Only a candidate that outscores every other can be verified or confirmed. A
-tie is shown so the resident can say "that's not me", but binding the wrong
-half of a Sr/Jr pair to a `@unique` column would lock the right one out.
+Only a candidate that outscores every other can be verified. A tie is shown so
+the resident can say "that's not me", but binding the wrong half of a Sr/Jr
+pair to a `@unique` column would lock the right one out.
+`2026-12-13-confirm-needs-a-second-channel` disables confirm entirely until a
+verified second channel exists, so no candidate is claimable today.
 
 One candidate, not a ranked list, because the question on the screen is "Is
 this you?". Asking a resident to pick a stranger out of their neighbours is a

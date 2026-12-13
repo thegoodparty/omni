@@ -27,14 +27,18 @@ const detailsOf = (candidate: ResidentMatchCandidate): string =>
     .join(', ')
 
 // The reason in the resident's own words, so "Is this you?" is answerable
-// rather than a demand for blind trust.
+// rather than a demand for blind trust. The name is only claimed as matched
+// when it did: a candidate whose first name is one edit away is still offered
+// (and still shows its street and age), so saying we matched the resident's own
+// name there would be the one line on the card that is wrong.
 const reasonOf = (match: ResidentMatchFacts): string => {
+  const name = match.nameAgrees ? 'your name' : 'a similar name'
   if (match.addressAgrees && match.phoneAgrees) {
-    return 'We matched your name, address and phone.'
+    return `We matched ${name}, your address and your phone.`
   }
-  if (match.addressAgrees) return 'We matched your name and address.'
-  if (match.phoneAgrees) return 'We matched your name and phone.'
-  return 'We matched your name.'
+  if (match.addressAgrees) return `We matched ${name} and your address.`
+  if (match.phoneAgrees) return `We matched ${name} and your phone.`
+  return `We matched ${name}.`
 }
 
 // The second setup step, after the address and consent for this office: one

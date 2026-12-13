@@ -52,7 +52,7 @@ describe('ResidentMatchStep', () => {
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByText('123 Oak St, 41')).toBeInTheDocument()
     expect(
-      screen.getByText('We matched your name and address.'),
+      screen.getByText('We matched your name and your address.'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Is this you?' }),
@@ -235,8 +235,34 @@ describe('ResidentMatchStep', () => {
     renderStep()
 
     expect(
-      await screen.findByText('We matched your name, address and phone.'),
+      await screen.findByText('We matched your name, your address and your phone.'),
     ).toBeInTheDocument()
+  })
+
+  // A candidate whose first name is one edit away is still offered, and still
+  // shows its street and age, so the card must not claim the resident's own
+  // name matched. `nameAgrees` is what says which of the two it is.
+  it('says a similar name matched when the first name did not', async () => {
+    api.mock('POST /v1/resident-join/match', {
+      status: 200,
+      data: {
+        ...VERIFIED,
+        match: {
+          nameAgrees: false,
+          phoneAgrees: false,
+          addressAgrees: true,
+          matchedOn: 'name_and_address',
+        },
+      },
+    })
+    renderStep()
+
+    expect(
+      await screen.findByText('We matched a similar name and your address.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('We matched your name and your address.'),
+    ).toBeNull()
   })
 
   it('offers a way to skip, pointed at the shell', async () => {

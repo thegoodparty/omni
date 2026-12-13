@@ -119,6 +119,13 @@ answers one onboarding step. Two resources, one module:
 - **A name-only candidate is shown, and so is every candidate, without a
   confirm.** `isWorthShowing` decides what is offered (`reject` mints and always
   works); nothing is confirmable, for the reason above.
+- **The match route is metered per account** (`ResidentMatchRateLimitGuard`,
+  10 burst then 10/min, keyed by user id rather than IP). Each call is up to two
+  warehouse statements, only `reject` records an answer, and the inputs can be
+  changed between calls with `PUT profile`, so an unmetered route is unbounded
+  warehouse load and a scripted voter-file lookup. Per account, not per IP: the
+  abuse needs a sign-up, and a household behind one address must not share a
+  budget.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) get the caller's signal, and the match passes its
   budget as `submitWaitMs` so the statement id comes back inside the budget. The
