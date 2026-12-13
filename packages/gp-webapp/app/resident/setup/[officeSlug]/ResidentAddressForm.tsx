@@ -2,7 +2,6 @@
 
 import { type FormEvent, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import type { ResidentProfile } from '@goodparty_org/contracts'
 import {
   Button,
@@ -58,21 +57,21 @@ const Field = ({
 // office arrives with theirs already filled in; the consent is an agreement
 // with THIS office, so it always starts unchecked. The save re-writes the same
 // address (harmlessly: it is unchanged) and stamps consent on this office's
-// membership.
+// membership. A successful save calls `onSaved`, which advances the page's own
+// stepper: the match step that follows reads the address that was just
+// written.
 //
-// The consent line is a single placeholder constant with a version beside it,
-// so product can replace the words and bump the version in one place and every
-// stored row keeps the words its owner agreed to.
 export default function ResidentAddressForm({
   officeSlug,
   officeName,
   initialAddress,
+  onSaved,
 }: {
   officeSlug: string
   officeName: string
   initialAddress: ResidentProfile | null
+  onSaved: () => void
 }): React.JSX.Element {
-  const router = useRouter()
   const [address, setAddress] = useState<AddressFields>({
     addressLine1: initialAddress?.addressLine1 ?? '',
     addressLine2: initialAddress?.addressLine2 ?? '',
@@ -118,7 +117,9 @@ export default function ResidentAddressForm({
         googlePlaceId: placeId,
         consentVersion: RESIDENT_CONSENT_VERSION,
       })
-      router.replace(residentPath(officeSlug))
+      // The match step is next on this same page, and it reads the address
+      // this write just stored, so the page advances rather than navigating.
+      onSaved()
     } catch {
       setError('We could not save your address. Please try again.')
       setSubmitting(false)
@@ -128,7 +129,11 @@ export default function ResidentAddressForm({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
-        <h1 className="text-[32px] leading-[44px] font-bold text-base-foreground font-outfit">
+        <h1
+          data-setup-step-title
+          tabIndex={-1}
+          className="text-[32px] leading-[44px] font-bold text-base-foreground outline-none font-outfit"
+        >
           Where do you live?
         </h1>
         <p className="text-sm leading-5 text-muted-foreground">

@@ -203,13 +203,24 @@ export class VoterQueryService {
     districtId: string,
     dataset: PeopleDataset,
     rows: ContactUploadMatchInputRow[],
+    options: {
+      signal?: AbortSignal
+      // Exact house number and whole street name instead of the import path's
+      // first-token prefix. See buildContactUploadMatchSql.
+      strictAddress?: boolean
+    } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     return this.readLog.measure({
       op: 'contact-upload-match',
       districtId,
       dataset,
       read: () =>
-        this.databricks.matchContactUploadRows(districtId, dataset, rows),
+        this.databricks.matchContactUploadRows(
+          districtId,
+          dataset,
+          rows,
+          options,
+        ),
     })
   }
 }

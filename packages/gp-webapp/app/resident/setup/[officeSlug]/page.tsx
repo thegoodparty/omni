@@ -5,7 +5,6 @@ import { unAuthFetch } from 'gpApi/unAuthFetch'
 import { serverRequest } from 'gpApi/server-request'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
 import pageMetaData from 'helpers/metadataHelper'
-import { residentPath } from 'app/join/paths'
 import ResidentSetup from './ResidentSetup'
 
 const meta = pageMetaData({
@@ -28,15 +27,21 @@ export const dynamic = 'force-dynamic'
 // refuse to save anything must not say whether the office exists.
 //
 // The steps live here rather than in the URL because they are one task with one
-// answer each, and the second (the voter-file match) is coming next: a resident
-// who has consented for this office is forwarded to their shell, which keeps
-// the flow resumable without a step in the path.
+// answer each: where the resident lives, and which person in the voter file
+// they are. `SETUP_STEPS` in `ResidentSetup` is the model, and the page only
+// decides where to start.
 //
 // The gate is consent for THIS office, not "does a profile exist". The address
 // is a fact about the person and is stored once, but consent is an agreement
 // with one office: a resident who joined a second office has a profile already,
 // and must still be asked to agree to the second one. The form is pre-filled
 // with the address they already gave, so the only new answer is the consent.
+//
+// A resident who HAS given consent for this office starts at the match step
+// instead, which is the answer to the question consent unlocks. That step asks
+// the match endpoint, which replies `settled` to a resident who already
+// answered anywhere and forwards them on to their shell, so this page never has
+// to read `residentPersonId` to know whether a question is left.
 //
 // A profile read that FAILS is not the same as one that returns nothing. The
 // write is an upsert, so rendering the empty form at somebody who already
@@ -92,16 +97,13 @@ export default async function ResidentSetupPage({
     )
   }
   const profile = existing.data.profile
-  // Consent for this office is the whole gate. A resident who has an address
-  // but no consent here (a second office, or a first visit that never
-  // finished) still owes the step.
-  if (profile?.consentAcceptedAt) redirect(residentPath(officeSlug))
 
   return (
     <ResidentSetup
       officeSlug={officeSlug}
       officeName={office.officeName ?? 'your elected official'}
       initialAddress={profile}
+      initialStep={profile?.consentAcceptedAt ? 2 : 1}
     />
   )
 }

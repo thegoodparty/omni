@@ -1768,6 +1768,26 @@ export {
 } from './residentJoin/ResidentProfile.schema'
 
 export {
+  RESIDENT_MATCH_OUTCOMES,
+  ResidentMatchOutcomeSchema,
+  type ResidentMatchOutcome,
+  ResidentMatchCandidateSchema,
+  type ResidentMatchCandidate,
+  RESIDENT_MATCH_BASES,
+  ResidentMatchBasisSchema,
+  type ResidentMatchBasis,
+  ResidentMatchFactsSchema,
+  type ResidentMatchFacts,
+  RESIDENT_MATCH_DECISIONS,
+  ResidentMatchDecisionSchema,
+  type ResidentMatchDecision,
+  ResidentMatchRequestSchema,
+  type ResidentMatchRequest,
+  ResidentMatchResponseSchema,
+  type ResidentMatchResponse,
+} from './residentJoin/ResidentMatch.schema'
+
+export {
   ContactStatsBucketSchema,
   type ContactStatsBucket,
   ContactsStatsSchema,

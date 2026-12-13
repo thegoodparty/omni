@@ -15,12 +15,16 @@ import {
   ResidentJoinLookupResponseSchema,
   ResidentJoinRequestSchema,
   ResidentJoinResponseSchema,
+  ResidentMatchRequestSchema,
+  ResidentMatchResponseSchema,
   ResidentProfileLookupResponseSchema,
   ResidentProfileUpsertResponseSchema,
   ResidentProfileWriteRequestSchema,
   type ResidentJoinLookupResponse,
   type ResidentJoinRequest,
   type ResidentJoinResponse,
+  type ResidentMatchRequest,
+  type ResidentMatchResponse,
   type ResidentProfileLookupResponse,
   type ResidentProfileUpsertResponse,
   type ResidentProfileWriteRequest,
@@ -31,6 +35,7 @@ import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { User } from '../generated/prisma'
 import { ResidentJoinService } from './services/residentJoin.service'
+import { ResidentMatchService } from './services/residentMatch.service'
 
 // The resident sign-up. `GET` is public (a logged-out visitor picks their
 // office there) and never throws: an office that is not open to sign-up reads
@@ -46,7 +51,10 @@ import { ResidentJoinService } from './services/residentJoin.service'
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
 export class ResidentJoinController {
-  constructor(private readonly residentJoin: ResidentJoinService) {}
+  constructor(
+    private readonly residentJoin: ResidentJoinService,
+    private readonly residentMatch: ResidentMatchService,
+  ) {}
 
   // Public: no @PublicAccess() on a route Nest resolves after the global
   // SessionGuard, since a visitor who is signed out has no token at all.
@@ -94,5 +102,25 @@ export class ResidentJoinController {
     @ReqUser() user: User,
   ): Promise<ResidentProfileUpsertResponse> {
     return this.residentJoin.saveProfile(body, user)
+  }
+
+  // The match step behind the address. One route for both halves, because
+  // both write the same column and both end the step: no decision runs the
+  // match, a decision records the resident's answer. It never throws on a
+  // warehouse problem — `outcome: 'unavailable'` is the retryable answer.
+  @Post('match')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(ResidentMatchResponseSchema)
+  async match(
+    @Body(new ZodValidationPipe(ResidentMatchRequestSchema))
+    body: ResidentMatchRequest,
+    @ReqUser() user: User,
+  ): Promise<ResidentMatchResponse> {
+    return this.residentMatch.match(
+      body.officeSlug,
+      user,
+      body.decision,
+      body.personId,
+    )
   }
 }

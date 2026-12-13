@@ -263,7 +263,11 @@ export class PeopleDbxStatementClient {
             on_wait_timeout: options.agentRead ? 'CANCEL' : 'CONTINUE',
           },
           options.rowLimit,
-          options.agentRead ? signal : undefined,
+          // The caller's signal reaches the submit too, not only the poll loop:
+          // a resident's 15s budget that expires while the statement is still
+          // being submitted otherwise leaves the warehouse working for a
+          // request nobody is waiting for.
+          signal,
         )
         submitted(first.statement_id)
         const settled = await this.awaitCompletion(

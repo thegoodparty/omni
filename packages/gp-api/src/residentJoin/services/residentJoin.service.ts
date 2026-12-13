@@ -219,12 +219,16 @@ export class ResidentJoinService extends createPrismaBase(
   // role are NOT residents of their own office and are refused, as is anyone
   // with no row at all. A 404, never a 403, matching the join routes: an office
   // that is not open must not say whether it exists.
-  private async requireResident(
+  //
+  // Public so `ResidentMatchService` gates the match step on exactly the same
+  // predicate rather than restating it; it returns the resolved office because
+  // the match needs the org to resolve a district.
+  async assertResident(
     officeSlug: string,
     user: User,
-    { cached }: { cached: boolean },
-  ): Promise<string> {
-    const resolved = cached
+    options: { cached: boolean } = { cached: false },
+  ): Promise<ResidentJoinableOffice> {
+    const resolved = options.cached
       ? await this.resolveJoinableOfficeCached(officeSlug)
       : await this.resolveJoinableOffice(officeSlug)
     if (!resolved) throw new NotFoundException('Office not found')
@@ -241,7 +245,18 @@ export class ResidentJoinService extends createPrismaBase(
     if (membership?.role !== OrganizationRole.resident) {
       throw new NotFoundException('Office not found')
     }
-    return resolved.organization.slug
+    return resolved
+  }
+
+  private async requireResident(
+    officeSlug: string,
+    user: User,
+    { cached }: { cached: boolean },
+  ): Promise<string> {
+    const { organization } = await this.assertResident(officeSlug, user, {
+      cached,
+    })
+    return organization.slug
   }
 
   // The one predicate both routes share: a real Serve office (an `eo-` org

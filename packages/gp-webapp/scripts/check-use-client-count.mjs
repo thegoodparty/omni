@@ -560,7 +560,16 @@ import { dirname, join, relative } from 'node:path'
 // (`JoinForm`'s useSignUp, `JoinDonePage`'s useUser, `SignOutLink`'s
 // useClerk), which only exist in a client boundary, and the sign-up form has
 // to own its own form state.
-const BASELINE = 607
+// 2026-12-12: 607 -> 609 for the resident's "Is this you?" step and the
+// stepper that owns it. ResidentMatchStep makes the match request when it
+// mounts and holds the candidate the resident answers, so it has to fetch and
+// hold the answer in the browser; a server render would run the warehouse read
+// before the page paints and then have nowhere to put the answer. ResidentSetup
+// was a server component with one step and is the client boundary now that it
+// holds which step is showing: the match is a step on the same page, not a
+// route, because `/resident/setup/<officeSlug>` already owns the consent gate
+// and the step model (`SETUP_STEPS`).
+const BASELINE = 609
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

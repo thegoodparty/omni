@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { residentPath, residentSetupPath } from 'app/join/paths'
+import { residentPath } from 'app/join/paths'
 import ResidentSetupPage from './page'
 
 const {
@@ -37,12 +37,24 @@ vi.mock('next/navigation', () => ({
   },
 }))
 // AddressAutocomplete pulls the Google Places widget in; the page under test is
-// about its gates and its exits, not that field.
+// about its gates, its step and its exits, not that field.
 vi.mock('@shared/AddressAutocomplete', () => ({
   default: ({ value }: { value?: string }) => (
     <input aria-label="Street address" value={value ?? ''} readOnly />
   ),
 }))
+// The match step makes its own request on mount. This suite is about which
+// step the page starts on, so the step itself is a labelled stub here and its
+// own test covers the question.
+vi.mock('./ResidentMatchStep', () => ({
+  default: ({ officeSlug }: { officeSlug: string }) => (
+    <div data-testid="resident-match-step">{officeSlug}</div>
+  ),
+}))
+
+// The setup stepper scrolls the window back to the top on every step change,
+// which is a design rule, not something jsdom implements.
+window.scrollTo = vi.fn()
 
 const SLUG = 'eo-city-council'
 
@@ -97,13 +109,14 @@ describe('ResidentSetupPage', () => {
   // step, which is why every join path can point at it unconditionally: the
   // landing page, the panel's POST and a resident returning to their link all
   // come here, and only somebody with no saved profile sees the form.
-  it('renders the step for a resident who has not answered yet', async () => {
+  it('starts a resident who has answered nothing at the address step', async () => {
     await renderPage()
 
     expect(
       screen.getByRole('heading', { name: 'Where do you live?' }),
     ).toBeVisible()
     expect(screen.getByTestId('resident-address-form')).toBeVisible()
+    expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 
   // The page is under /resident, which the middleware authenticates. It still
@@ -147,18 +160,24 @@ describe('ResidentSetupPage', () => {
     expect(serverRequest).not.toHaveBeenCalled()
   })
 
-  it('forwards a resident who already consented for this office to their shell', async () => {
+  // Consent for this office is what the match step's question is unlocked by,
+  // so a resident who has given it starts there. The match step itself reads
+  // whether a question is left: an answered resident is `settled` and forwarded
+  // on, which is why this page does not read `residentPersonId`.
+  it('starts a resident who consented for this office at the match step', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
-    expect(await renderPage()).toBe('/resident/eo-city-council')
+    expect(await renderPage()).toBeNull()
+    expect(screen.getByTestId('resident-match-step')).toBeVisible()
+    expect(screen.queryByTestId('resident-address-form')).toBeNull()
   })
 
   // Consent is per office, and the address is per person. A resident who
   // finished setup for office A and then joined office B has a profile but no
-  // consent for B, so they still owe B's step: sending them to B's shell would
-  // mean B never got its own agreement. The address they already gave comes
-  // back pre-filled, so the only new answer is the consent.
-  it('sends a resident with an address but no consent for THIS office to the step, with the address filled in', async () => {
+  // consent for B, so they still owe B's address-and-consent step: sending them
+  // to B's match would mean B never got its own agreement. The address they
+  // already gave comes back pre-filled, so the only new answer is the consent.
+  it('sends a resident with an address but no consent for THIS office to the address step, filled in', async () => {
     serverRequest.mockResolvedValue({
       ok: true,
       data: {
@@ -176,18 +195,20 @@ describe('ResidentSetupPage', () => {
     expect(screen.getByPlaceholderText('Asheville')).toHaveValue('Asheville')
     expect(screen.getByPlaceholderText('28801')).toHaveValue('28801')
     expect(screen.getByTestId('resident-consent')).not.toBeChecked()
+    expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 
   // The inverse of the org switcher's rule, from the same helper: onboarding is
-  // one page under the setup path and the shell is where an org lives. A
-  // resident who finished is sent to the shell, never back through the step.
-  it('never renders the step twice for the same resident and office', async () => {
+  // the setup page and the shell is where an org lives. A resident who finished
+  // the match is forwarded by the match step, and the shell stays the only
+  // place an org is.
+  it('is never the shell: finishing the flow is the match step forwarding on', async () => {
     serverRequest.mockResolvedValue({ ok: true, data: { profile: ANSWERS } })
 
     const destination = await renderPage()
 
-    expect(destination).toBe(residentPath(SLUG))
-    expect(destination).not.toBe(residentSetupPath(SLUG))
+    expect(destination).toBeNull()
+    expect(destination).not.toBe(residentPath(SLUG))
   })
 
   // The write is an upsert, so showing the empty form at somebody who already
@@ -203,5 +224,6 @@ describe('ResidentSetupPage', () => {
       'We couldn\u2019t load what you saved. Refresh the page to try again.',
     )
     expect(screen.queryByTestId('resident-address-form')).toBeNull()
+    expect(screen.queryByTestId('resident-match-step')).toBeNull()
   })
 })
