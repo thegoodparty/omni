@@ -21,6 +21,8 @@ export const AssertionCaseSchema = z.strictObject({
     .max(80)
     .regex(/^[A-Za-z0-9_-]+$/),
   turns: z.array(nonBlank(4_000)).min(1).max(10),
+  // Win suites only: the campaign's plan for this case. Pro unless 'free'.
+  plan: z.enum(['pro', 'free']).optional(),
   // For people and the scout's duplicate check. The statement judge never
   // sees it, so every statement has to stand on its own.
   condition: nonBlank(2_000),

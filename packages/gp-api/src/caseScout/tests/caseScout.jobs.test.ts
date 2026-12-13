@@ -1296,7 +1296,8 @@ describe('the handoff to Delegate', () => {
     expect(notes).toHaveLength(2)
   })
 
-  it('labels a case that stays in the bucket in the note, and only that one', async () => {
+  it("sends both covered agents' cases and labels none bucket-only", async () => {
+    sendToDelegate()
     await seedConversation({ id: 'conv-cos', scope: ChatScope.chief_of_staff })
     await seedMessage(
       'conv-cos',
@@ -1319,16 +1320,19 @@ describe('the handoff to Delegate', () => {
     scoreFor = () => scored(3)
     draftFor = (sessionId) =>
       sessionId.startsWith('conv-cos')
-        ? newCase('sent-case', 'one failure')
-        : newCase('home-case', 'another failure')
+        ? newCase('cos-case', 'one failure')
+        : newCase('ca-case', 'another failure')
 
     await service.jobs.runSchedule('caseScoutNightly')
 
-    const text = notes[0]?.text ?? ''
-    const line = (caseId: string) =>
-      text.split('\n').find((l) => l.includes(`\`${caseId}\``)) ?? ''
-    expect(line('sent-case')).not.toContain('bucket only')
-    expect(line('home-case')).toContain('(bucket only: no suite yet)')
+    const sent = CaseScoutHandoffSchema.parse(
+      JSON.parse(requests[0]?.body ?? '{}'),
+    )
+    expect(sent.cases.map(({ suite, id }) => [suite, id]).sort()).toEqual([
+      ['campaign_assistant_checks', 'ca-case'],
+      ['chief_of_staff_checks', 'cos-case'],
+    ])
+    expect(notes[0]?.text ?? '').not.toContain('bucket only')
   })
 
   it('sends again under the same webhook-id when delivery.json fails', async () => {

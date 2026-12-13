@@ -24,6 +24,7 @@ const CHAT_SUITES = [
   'chief_of_staff',
   'chief_of_staff_checks',
   'campaign_assistant',
+  'campaign_assistant_checks',
   'ordinance_flow',
   'priority_flow',
   'briefing_annotation',
@@ -108,7 +109,12 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: 'packages/gp-api/src/chats/general/crm-tools/',
-    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
+    suites: [
+      'chief_of_staff',
+      'chief_of_staff_checks',
+      'campaign_assistant',
+      'campaign_assistant_checks',
+    ],
     reach: 'some',
     note:
       'CRM tool implementations the chief-of-staff and campaign-manager ' +
@@ -116,7 +122,12 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: 'packages/gp-api/src/chats/general/product-knowledge/',
-    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
+    suites: [
+      'chief_of_staff',
+      'chief_of_staff_checks',
+      'campaign_assistant',
+      'campaign_assistant_checks',
+    ],
     reach: 'some',
     note:
       "The assistants' product map (root AGENTS.md: 'The Campaign Manager " +
@@ -145,6 +156,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
       'chief_of_staff',
       'chief_of_staff_checks',
       'campaign_assistant',
+      'campaign_assistant_checks',
       'priority_flow',
       'briefing_annotation',
     ],
@@ -177,7 +189,12 @@ export const CODE_MAP: readonly CodeMapRow[] = [
   },
   {
     path: `${COS_DIR}services/composeHandoff.tool.ts`,
-    suites: ['chief_of_staff', 'chief_of_staff_checks', 'campaign_assistant'],
+    suites: [
+      'chief_of_staff',
+      'chief_of_staff_checks',
+      'campaign_assistant',
+      'campaign_assistant_checks',
+    ],
     reach: 'some',
     note: 'The compose handoff tool both assistants offer.',
   },

@@ -33,6 +33,9 @@ export const SUITE_PATHS: Partial<Record<string, string>> = {
   chief_of_staff:
     'packages/gp-api/src/chats/general/chief-of-staff/' +
     'chief_of_staff_checks.cases.json',
+  campaign_assistant:
+    'packages/gp-api/src/chats/general/campaign-manager/' +
+    'campaign_assistant_checks.cases.json',
 }
 
 // About 25 cases per chat agent's list (Implementation Notes 2.8).

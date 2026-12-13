@@ -38,7 +38,7 @@ See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.e
 
 ### Chat assertion suites
 
-A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Example: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts). Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
+A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Examples: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts) and [campaign_assistant_checks](../packages/gp-api/src/chats/general/campaign-manager/campaign_assistant_checks.eval.ts), whose `run` seeds the race on record and sets Pro unless a case says `"plan": "free"`. Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
 
 ### Run against the preview
 
@@ -167,7 +167,7 @@ list marked `scored: false` is a normal case whose `condition` starts with
 The five `cases/<agent>.json` files those lists were are still in
 `packages/gp-api/src/chats/evals/judge/cases/`, but nothing judges them. The
 case scout reads case ids and conditions from an agent's assertion case list
-(`chief_of_staff_checks.cases.json`) when it has one, and from the JSON only
+(`chief_of_staff_checks.cases.json`, `campaign_assistant_checks.cases.json`) when it has one, and from the JSON only
 for an agent without one; the scout's bench reads them the same way from its
 own checkout. See `packages/gp-api/src/caseScout/AGENTS.md`.
 

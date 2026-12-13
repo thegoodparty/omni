@@ -16,7 +16,10 @@ export const CASE_SCOUT_HANDOFF_VERSION = 2
 // that file's `active` list in its own PR with an attempt to fix the agent
 // (the reviewer may move it to `knownFailing`); a dev batch's cases go to
 // `knownFailing`. See docs/adr/2026-12-11-delegate-adds-each-scout-case-and-tries-to-fix-it.md.
-export const CASE_SCOUT_SUITES = ['chief_of_staff_checks'] as const
+export const CASE_SCOUT_SUITES = [
+  'chief_of_staff_checks',
+  'campaign_assistant_checks',
+] as const
 export const CaseScoutSuiteSchema = z.enum(CASE_SCOUT_SUITES)
 export type CaseScoutSuite = z.infer<typeof CaseScoutSuiteSchema>
 
