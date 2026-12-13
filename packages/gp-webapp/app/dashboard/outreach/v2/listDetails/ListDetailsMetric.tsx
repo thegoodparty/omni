@@ -23,7 +23,7 @@ export const Metric = ({
 }: {
   icon: ReactNode
   label: string
-  value: string
+  value: ReactNode
   hint?: string
   pending?: boolean
   // Percent 0-100, or undefined for a stat that isn't a proportion. Undefined
