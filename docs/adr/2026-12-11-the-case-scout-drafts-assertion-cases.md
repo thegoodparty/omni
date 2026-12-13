@@ -3,7 +3,7 @@ title: The case scout drafts assertion cases and reads the assertion case lists
 status: active
 decided_by: [agent]
 date: 2026-12-11
-code: ['#<this PR>']
+code: ['#4473']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/contracts/src/caseScout/**
@@ -47,8 +47,8 @@ and are never sent.
 
 This replaces what `2026-11-25-case-scout-reads-the-judged-suites.md` decided.
 That record names a human decider, so it is marked superseded only once they
-confirm. Sending stays off (`2026-12-10-case-scout-sending-is-paused.md`) until
-Delegate's instruction takes version 2.
+confirm. Sending resumed in dev once Delegate's instruction took version 2
+(`2026-12-13-case-scout-sends-to-delegate-in-dev.md`).
 
 ## Revisit if
 

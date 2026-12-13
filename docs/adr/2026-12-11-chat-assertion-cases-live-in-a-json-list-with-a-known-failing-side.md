@@ -3,7 +3,7 @@ title: Chat assertion cases live in a JSON list with a known-failing side the PR
 status: active
 decided_by: [agent]
 date: 2026-12-11
-code: ['#<this PR>']
+code: ['#4472']
 scope:
   - packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.*
   - packages/contracts/src/caseScout/AssertionCaseList.schema.ts
