@@ -3,7 +3,7 @@ title: The case scout sends its nightly batch to Delegate in dev, and prod waits
 status: active
 decided_by: [dealvz]
 date: 2026-12-13
-code: ['#<this PR>']
+code: ['#4515']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/deploy/index.ts
