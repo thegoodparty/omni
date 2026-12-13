@@ -53,6 +53,7 @@ beforeEach(() => {
     data: {
       outcome: 'verified',
       residentPersonId: null,
+      confirmable: true,
       candidate: CANDIDATE,
       match: {
         nameAgrees: true,

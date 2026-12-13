@@ -46,6 +46,7 @@ describe('ResidentMatchResponseSchema', () => {
     const parsed = ResidentMatchResponseSchema.parse({
       outcome: 'verified',
       residentPersonId: null,
+      confirmable: true,
       candidate: {
         personId: 'person-a',
         firstName: 'Jane',
@@ -72,12 +73,14 @@ describe('ResidentMatchResponseSchema', () => {
         residentPersonId: 'person-b',
         candidate: null,
         match: null,
+        confirmable: false,
       }),
     ).toEqual({
       outcome: 'new',
       residentPersonId: 'person-b',
       candidate: null,
       match: null,
+      confirmable: false,
     })
   })
 
@@ -88,6 +91,7 @@ describe('ResidentMatchResponseSchema', () => {
         residentPersonId: null,
         candidate: null,
         match: null,
+        confirmable: false,
       }),
     ).toThrow()
   })

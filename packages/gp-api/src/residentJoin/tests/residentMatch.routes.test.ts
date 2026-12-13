@@ -177,6 +177,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'verified',
       residentPersonId: null,
+      confirmable: true,
       candidate: {
         personId: PERSON_A,
         firstName: 'Jane',
@@ -207,6 +208,8 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
       residentPersonId: null,
+      // Shown, but not claimable: the only agreement is on the name.
+      confirmable: false,
       candidate: { personId: PERSON_A },
       match: { matchedOn: 'name_only', nameAgrees: true },
     })
@@ -290,6 +293,29 @@ describe('POST /v1/resident-join/match', () => {
       decision: 'confirm',
       personId: PERSON_B,
     })
+
+    expect(res.status).toBe(400)
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A name-only candidate is shown so the resident can recognise the name, but
+  // it can never be CONFIRMED: the name compared is the resident's own, so any
+  // sign-up using a uniquely-named voter's name would bind that voter's id to
+  // the wrong account and lock the real person out (`residentPersonId` is
+  // `@unique`). The safe answer to a name-only card is "that's not me".
+  it('refuses a name-only candidate, which is shown but not claimable', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, {
+        addressAgrees: false,
+        firstNameMatch: 'prefix' as FirstNameMatch,
+      }),
+    ])
+    mockPeople([{ id: PERSON_A, firstName: 'Janet', lastName: 'Doe' }])
+
+    const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
 
     expect(res.status).toBe(400)
     expect(await residentPersonId()).toBeNull()
@@ -387,6 +413,7 @@ describe('POST /v1/resident-join/match', () => {
       residentPersonId: PERSON_A,
       candidate: null,
       match: null,
+      confirmable: false,
     })
     expect(read).not.toHaveBeenCalled()
   })
@@ -410,6 +437,7 @@ describe('POST /v1/resident-join/match', () => {
       residentPersonId: null,
       candidate: null,
       match: null,
+      confirmable: false,
     })
     expect(await residentPersonId()).toBeNull()
   })
@@ -581,6 +609,7 @@ describe('POST /v1/resident-join/match', () => {
       residentPersonId: other,
       candidate: null,
       match: null,
+      confirmable: false,
     })
     expect(await residentPersonId()).toBe(other)
   })

@@ -142,11 +142,13 @@ const streetTokens = (line: string): string[] =>
 //   compares by prefix: "Oak St" and "Oak Street" agree, and a leading
 //   direction is skipped because L2 keeps it out of
 //   `Residence_Addresses_StreetName`.
-// - `streetNameKey` is the whole name with a trailing direction or designator
-//   dropped, for an exact comparison: a first token alone cannot tell "Oak St"
-//   from "Oakwood Ave". It keeps the last token when that is all there is, so a
-//   street actually named `Court` or `Way` keeps its name instead of keying as
-//   empty and silently never agreeing.
+// - `streetNameKey` is the whole name with ONE trailing designator or
+//   direction dropped, for an exact comparison: a first token alone cannot tell
+//   "Oak St" from "Oakwood Ave". Exactly one, not a run of them, because
+//   `Run`, `Pass`, `Way` and `Loop` are also real street-name words: `123 Fox
+//   Run Rd` is "foxrun", not "fox". It keeps the last token when that is all
+//   there is, so a street actually named `Court` or `Way` keeps its name
+//   instead of keying as empty and silently never agreeing.
 export const addressParts = (
   addressLine: string | null,
 ): {
@@ -177,7 +179,7 @@ export const addressParts = (
   while (street.length > 0 && STREET_DIRECTIONS.has(street[0] ?? '')) {
     street.shift()
   }
-  while (
+  if (
     street.length > 1 &&
     (STREET_DESIGNATORS.has(street.at(-1) ?? '') ||
       STREET_DIRECTIONS.has(street.at(-1) ?? ''))

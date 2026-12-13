@@ -22,6 +22,7 @@ const CANDIDATE = {
 const VERIFIED = {
   outcome: 'verified',
   residentPersonId: null,
+  confirmable: true,
   candidate: CANDIDATE,
   match: {
     nameAgrees: true,
@@ -74,6 +75,7 @@ describe('ResidentMatchStep', () => {
           residentPersonId: CANDIDATE.personId,
           candidate: null,
           match: null,
+          confirmable: false,
         },
       }
     })
@@ -107,6 +109,7 @@ describe('ResidentMatchStep', () => {
           residentPersonId: '0c0c0c0c-0000-4000-8000-00000000000c',
           candidate: null,
           match: null,
+          confirmable: false,
         },
       }
     })
@@ -136,6 +139,7 @@ describe('ResidentMatchStep', () => {
             outcome === 'new' ? '0c0c0c0c-0000-4000-8000-00000000000c' : null,
           candidate: null,
           match: null,
+          confirmable: false,
         },
       })
       renderStep()
@@ -192,6 +196,7 @@ describe('ResidentMatchStep', () => {
         residentPersonId: null,
         candidate: null,
         match: null,
+        confirmable: false,
       },
     })
     await user.click(screen.getByTestId('resident-match-confirm'))
@@ -208,6 +213,7 @@ describe('ResidentMatchStep', () => {
       data: {
         ...VERIFIED,
         outcome: 'needs_confirmation',
+        confirmable: false,
         candidate: { ...CANDIDATE, age: null, addressLine: null },
         match: {
           nameAgrees: true,
@@ -220,6 +226,10 @@ describe('ResidentMatchStep', () => {
     renderStep()
 
     expect(await screen.findByText('We matched your name.')).toBeInTheDocument()
+    // Only "That's not me": a name-only card cannot be confirmed, because the
+    // name is the resident's own and anyone could type a stranger's.
+    expect(screen.queryByTestId('resident-match-confirm')).toBeNull()
+    expect(screen.getByTestId('resident-match-reject')).toBeInTheDocument()
     // A name-only candidate withholds the stranger's street and age, so the
     // card carries nothing but the name.
     expect(screen.queryByText(/123 Oak St/)).not.toBeInTheDocument()

@@ -80,5 +80,11 @@ export const ResidentMatchResponseSchema = z.object({
   residentPersonId: z.string().nullable(),
   candidate: ResidentMatchCandidateSchema.nullable(),
   match: ResidentMatchFactsSchema.nullable(),
+  // Whether the resident may say "yes" to the candidate we just showed. A
+  // name-only candidate is shown but not confirmable: the name compared is the
+  // resident's own editable one, so confirming it would let anyone bind a
+  // uniquely-named voter's id to their account. Only the confirm is refused;
+  // saying "not me" mints and always works.
+  confirmable: z.boolean(),
 })
 export type ResidentMatchResponse = z.infer<typeof ResidentMatchResponseSchema>

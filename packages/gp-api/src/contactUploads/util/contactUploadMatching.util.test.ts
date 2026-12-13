@@ -161,6 +161,18 @@ describe('addressParts', () => {
   it('still drops a trailing designator when a name precedes it', () => {
     expect(addressParts('123 Washington Ave').streetNameKey).toBe('washington')
   })
+
+  // Run, Pass, Way and Loop are real street-name words as well as designators.
+  // Popping a run of trailing designators would key 'Fox Run Rd' as 'fox', which
+  // never equals the warehouse's 'foxrun' and silently drops the address match.
+  it.each([
+    ['123 Fox Run Rd', 'foxrun'],
+    ['123 Cedar Pass Rd', 'cedarpass'],
+    ['123 Country Club Loop Rd', 'countryclubloop'],
+    ['123 Mill Run Dr', 'millrun'],
+  ])('keeps the name words of %s as %s', (line, expected) => {
+    expect(addressParts(line).streetNameKey).toBe(expected)
+  })
 })
 
 describe('decideFromCandidates', () => {

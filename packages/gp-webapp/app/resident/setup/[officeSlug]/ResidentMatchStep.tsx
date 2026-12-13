@@ -96,6 +96,7 @@ export default function ResidentMatchStep({
 
   const answer = async (decision: 'confirm' | 'reject') => {
     if (saving || !result?.candidate) return
+    if (decision === 'confirm' && !result.confirmable) return
     setError(null)
     setSaving(true)
     try {
@@ -123,6 +124,7 @@ export default function ResidentMatchStep({
 
   const candidate = result?.candidate ?? null
   const match = result?.match ?? null
+  const confirmable = result?.confirmable === true
 
   return (
     <div className="flex flex-col gap-6">
@@ -135,7 +137,9 @@ export default function ResidentMatchStep({
           Is this you?
         </h1>
         <p className="text-sm leading-5 text-muted-foreground">
-          {`Confirming helps ${officeName} reach the right person.`}
+          {confirmable
+            ? `Confirming helps ${officeName} reach the right person.`
+            : `We couldn't check this against your address.`}
         </p>
       </div>
 
@@ -146,13 +150,17 @@ export default function ResidentMatchStep({
             Looking you up&hellip;
           </p>
         </div>
+      ) : candidate === null ? (
+        <p className="text-sm leading-5 text-muted-foreground">
+          {`We couldn't find you. ${officeName} will still be in touch.`}
+        </p>
       ) : (
         <Card className="gap-3 p-6">
           <div className="flex flex-col gap-1">
             <p className="text-lg leading-6 font-semibold text-base-foreground">
-              {candidate ? nameOf(candidate) : 'Someone else'}
+              {nameOf(candidate)}
             </p>
-            {candidate && detailsOf(candidate) !== '' && (
+            {detailsOf(candidate) !== '' && (
               <p className="text-sm leading-5 text-muted-foreground">
                 {detailsOf(candidate)}
               </p>
@@ -173,16 +181,22 @@ export default function ResidentMatchStep({
       )}
 
       <div className="flex flex-col gap-3">
-        <Button
-          type="button"
-          className="w-full"
-          loading={saving}
-          disabled={!candidate}
-          onClick={() => void answer('confirm')}
-          data-testid="resident-match-confirm"
-        >
-          Yes, that&rsquo;s me
-        </Button>
+        {/* A name-only candidate is shown but has no confirm: the name is the
+            resident's own editable one, so saying "yes" to it would let anyone
+            claim a uniquely-named voter's record. "That's not me" still works,
+            which is the honest answer to a name we cannot corroborate. */}
+        {confirmable && (
+          <Button
+            type="button"
+            className="w-full"
+            loading={saving}
+            disabled={!candidate}
+            onClick={() => void answer('confirm')}
+            data-testid="resident-match-confirm"
+          >
+            Yes, that&rsquo;s me
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"

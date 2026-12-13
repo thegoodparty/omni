@@ -38,6 +38,7 @@ const UNAVAILABLE: ResidentMatchResponse = {
   residentPersonId: null,
   candidate: null,
   match: null,
+  confirmable: false,
 }
 
 const factsOf = (
@@ -129,6 +130,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         residentPersonId: user.residentPersonId,
         candidate: null,
         match: null,
+        confirmable: false,
       }
     }
 
@@ -139,10 +141,22 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       // resident could bind their account to a stranger's record, which both
       // skips the name-and-address gate this step exists to enforce and locks
       // that stranger out of their own account (`@unique`).
+      //
+      // A name-only candidate is shown but NOT confirmable. The name compared
+      // is the resident's own editable one, so anyone could sign up under a
+      // uniquely-named voter's name and claim their id. Offering it is only
+      // safe while saying "not me" (which mints) is the sole answer it takes;
+      // that is why `isConfirmable` needs a hard identifier and `isWorthShowing`
+      // does not.
       const offered = await this.offerTo(organization, user)
       if (!offered) return UNAVAILABLE
       if (offered.candidate?.personId !== personId) {
         throw new BadRequestException('That person was not the one we found')
+      }
+      if (!offered.confirmable) {
+        throw new BadRequestException(
+          'That person was not confirmed by enough of the details we hold',
+        )
       }
       return this.record(user, personId, 'settled')
     }
@@ -171,6 +185,12 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     user: User,
   ): Promise<{
     candidate: ResidentMatchCandidate | null
+    // Whether the resident may CONFIRM the candidate. Showing and confirming
+    // are not the same permission: a name-only candidate is worth showing (the
+    // resident recognises the name or does not) but must never be confirmed,
+    // because the name is the resident's own and anyone could type a
+    // uniquely-named stranger's.
+    confirmable: boolean
     response: ResidentMatchResponse
   } | null> {
     const profile = await this.client.residentProfile.findUnique({
@@ -185,11 +205,13 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     if (!user.firstName || !user.lastName) {
       return {
         candidate: null,
+        confirmable: false,
         response: {
           outcome: 'new',
           residentPersonId: null,
           candidate: null,
           match: null,
+          confirmable: false,
         },
       }
     }
@@ -210,11 +232,13 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     if (!top || !shown || !isWorthShowing(top.candidate)) {
       return {
         candidate: null,
+        confirmable: false,
         response: {
           outcome: 'new',
           residentPersonId: null,
           candidate: null,
           match: null,
+          confirmable: false,
         },
       }
     }
@@ -230,11 +254,13 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
 
     return {
       candidate: shown,
+      confirmable: isConfirmable(top.candidate),
       response: {
         outcome: isVerified(top.candidate) ? 'verified' : 'needs_confirmation',
         residentPersonId: null,
         candidate: disclosed,
         match: factsOf(top.candidate),
+        confirmable: isConfirmable(top.candidate),
       },
     }
   }
@@ -308,15 +334,17 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       })
     if (!district) return { candidates: [], people: new Map() }
 
-    // The submit gets the whole budget as its own inline wait, so a statement
-    // id comes back in time for an abort to cancel it. Waiting the 30s default
-    // would spend the resident's whole budget before there was anything to
-    // cancel, and the statement would keep running with nobody waiting.
+    // The submit gets HALF the budget, not all of it, so the statement id
+    // comes back with time left to poll and then cancel. A wait as long as the
+    // budget would return an id at the exact moment the budget expires, which
+    // is a statement nobody cancels.
+    const submitWaitMs = Math.floor(budgetMs / 2)
+
     const candidates = await this.voterQuery.matchContactUploadRows(
       district.districtId,
       district.dataset,
       [row],
-      { signal, strictAddress: true, submitWaitMs: budgetMs },
+      { signal, strictAddress: true, submitWaitMs },
     )
     // Ranked here, not read off the statement's row order, so the person this
     // reads back is the same one runMatch offers the resident. The statement
@@ -338,7 +366,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         skipCount: true,
       }),
       district.dataset,
-      { signal, submitWaitMs: budgetMs },
+      { signal, submitWaitMs },
     )
     const [person] = people
     if (!person) return { candidates, people: new Map() }
@@ -391,6 +419,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
           residentPersonId: current?.residentPersonId ?? null,
           candidate: null,
           match: null,
+          confirmable: false,
         }
       }
     } catch (err) {
@@ -406,6 +435,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       residentPersonId: personId,
       candidate: null,
       match: null,
+      confirmable: false,
     }
   }
 }
@@ -424,5 +454,15 @@ const isWorthShowing = (candidate: ContactUploadMatchCandidateRow): boolean => {
 // name gate is kept rather than relaxed to any-two-of-three, because
 // address and phone agreeing under a different surname is a co-resident.
 const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
+  candidate.firstNameMatch !== 'typo' &&
+  (candidate.phoneAgrees || candidate.addressAgrees)
+
+// What a resident may BIND their account to. A name alone is not enough: the
+// name compared is the resident's own editable one, so a name-only candidate is
+// offerable but not confirmable. Otherwise anyone could sign up under a
+// uniquely-named voter's name and claim their id, which skips the name-and-
+// address gate this whole step exists to enforce and locks the real person out
+// of their own account (`residentPersonId` is `@unique`).
+const isConfirmable = (candidate: ContactUploadMatchCandidateRow): boolean =>
   candidate.firstNameMatch !== 'typo' &&
   (candidate.phoneAgrees || candidate.addressAgrees)
