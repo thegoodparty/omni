@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from serve.hierarchical_discovery.models import PipelineConfig
@@ -94,3 +96,32 @@ class TestFeedbackFallbackPrompt:
 
         for banned in BANNED_FEEDBACK_WORDS:
             assert banned not in lowered, f"feedback system instruction must not contain '{banned}'"
+
+
+class TestThemeSample:
+    async def _shown_notes(self, monkeypatch: pytest.MonkeyPatch, theme_prompt_name: str | None) -> list[str]:
+        analyzer = _make_analyzer(monkeypatch, theme_prompt_name=theme_prompt_name)
+        analyzer.max_example_messages = 50
+        shown: list[str] = []
+
+        def capture(cluster_id: int, example_texts: list[str], *args: object) -> str:
+            shown.extend(example_texts)
+            return "prompt"
+
+        monkeypatch.setattr(analyzer, "_calculate_person_level_metrics", lambda *args: {})
+        monkeypatch.setattr(analyzer, "_create_analysis_prompt", capture)
+        monkeypatch.setattr(analyzer.llm_client, "generate_structured_content", lambda **kwargs: None)
+        messages = [SimpleNamespace(text=f"note number {i}") for i in range(80)]
+
+        await analyzer._analyze_single_cluster(1, messages, total_clusters=5, total_respondents=80)  # type: ignore[arg-type]
+        return shown
+
+    async def test_feedback_themes_read_every_note(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        shown = await self._shown_notes(monkeypatch, FEEDBACK_CLUSTER_ANALYSIS_PROMPT_NAME)
+
+        assert sorted(shown) == sorted(f"note number {i}" for i in range(80))
+
+    async def test_poll_themes_still_sample(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        shown = await self._shown_notes(monkeypatch, None)
+
+        assert len(shown) == 50

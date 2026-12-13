@@ -172,6 +172,8 @@ The pipeline also groups issue-capture memos for gp-api. gp-api uploads `feedbac
 
 A feedback run doesn't know which product (Win or Serve) it came from, so it names clusters with the hosted Braintrust prompt `feedback-cluster-analysis` instead of `cluster-analysis` (the poll prompt) -- product-neutral wording, canvasser notes instead of survey messages. `ClusterAnalyzer` picks the slug from `SOURCE_TYPE` via the orchestrator; see `shared/docs/braintrust.md`.
 
+A feedback theme is written from every note in its cluster, so a view only a few people raised is not sampled away; a poll theme still reads a random sample of `analysis.max_example_messages`. The feedback prompt asks for what the notes say, not only what most of them share. Its fallback text in `cluster_analyzer.py` and the hosted prompt must change together.
+
 To re-run one by hand, POST this body to `/serve/messages/process`:
 
 ```json
