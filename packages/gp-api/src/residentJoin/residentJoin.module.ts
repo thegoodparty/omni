@@ -19,6 +19,10 @@ import { ResidentMatchService } from './services/residentMatch.service'
     PeopleQueryModule,
   ],
   controllers: [ResidentJoinController],
-  providers: [ResidentJoinService, ResidentMatchService, ResidentMatchRateLimitGuard],
+  providers: [
+    ResidentJoinService,
+    ResidentMatchService,
+    ResidentMatchRateLimitGuard,
+  ],
 })
 export class ResidentJoinModule {}

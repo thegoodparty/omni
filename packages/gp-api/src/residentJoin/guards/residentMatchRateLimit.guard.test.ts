@@ -51,7 +51,9 @@ describe('ResidentMatchRateLimitGuard', () => {
   // guard from being the thing that lets a sessionless request through free.
   it('meters a request with no session rather than letting it through', () => {
     for (let i = 0; i < 10; i++) guard.canActivate(ctxForUser(undefined))
-    expect(() => guard.canActivate(ctxForUser(undefined))).toThrow(HttpException)
+    expect(() => guard.canActivate(ctxForUser(undefined))).toThrow(
+      HttpException,
+    )
   })
 
   it('sweeps idle full buckets after the idle TTL', () => {
@@ -72,9 +74,8 @@ describe('ResidentMatchRateLimitGuard', () => {
     for (let i = 1; i <= 12_000; i++) {
       guard.canActivate(ctxForUser(i))
     }
-    const buckets = (
-      guard as unknown as { buckets: Map<string, unknown> }
-    ).buckets
+    const buckets = (guard as unknown as { buckets: Map<string, unknown> })
+      .buckets
     expect(buckets.size).toBeLessThanOrEqual(10_000)
   })
 })

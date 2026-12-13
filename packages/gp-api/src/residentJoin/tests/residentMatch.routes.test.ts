@@ -170,9 +170,7 @@ describe('POST /v1/resident-join/match', () => {
   // budget. The limit itself is covered once, at the end of this block.
   beforeEach(() => {
     const guard = service.app.get(ResidentMatchRateLimitGuard)
-    ;(
-      guard as unknown as { buckets: Map<string, unknown> }
-    ).buckets.clear()
+    ;(guard as unknown as { buckets: Map<string, unknown> }).buckets.clear()
   })
 
   it('shows the one strong candidate and records nothing until the resident answers', async () => {
