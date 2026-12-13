@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Put,
   Query,
   UseInterceptors,
   UsePipes,
@@ -14,9 +15,15 @@ import {
   ResidentJoinLookupResponseSchema,
   ResidentJoinRequestSchema,
   ResidentJoinResponseSchema,
+  ResidentProfileLookupResponseSchema,
+  ResidentProfileUpsertResponseSchema,
+  ResidentProfileWriteRequestSchema,
   type ResidentJoinLookupResponse,
   type ResidentJoinRequest,
   type ResidentJoinResponse,
+  type ResidentProfileLookupResponse,
+  type ResidentProfileUpsertResponse,
+  type ResidentProfileWriteRequest,
 } from '@goodparty_org/contracts'
 import { PublicAccess } from '@/authentication/decorators/PublicAccess.decorator'
 import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
@@ -30,6 +37,11 @@ import { ResidentJoinService } from './services/residentJoin.service'
 // as `office: null`, which the webapp renders as its not-found page. `POST` is
 // authenticated — the membership is written for the session's own user, never
 // an id from the body — and idempotent.
+//
+// `profile` is the onboarding step behind the join, on the same three gates
+// plus one of its own: the caller must hold a `resident` row on that office.
+// The profile is written for the session's own user, so no route here takes a
+// user id at all.
 @Controller('resident-join')
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
@@ -57,5 +69,30 @@ export class ResidentJoinController {
     @ReqUser() user: User,
   ): Promise<ResidentJoinResponse> {
     return this.residentJoin.join(body.officeSlug, user)
+  }
+
+  // The resident's own answers. Declared after the bare `GET`/`POST` so the
+  // static segment is unambiguous either way.
+  @Get('profile')
+  @ResponseSchema(ResidentProfileLookupResponseSchema)
+  async readProfile(
+    @Query(new ZodValidationPipe(ResidentJoinRequestSchema))
+    query: ResidentJoinRequest,
+    @ReqUser() user: User,
+  ): Promise<ResidentProfileLookupResponse> {
+    return this.residentJoin.profile(query.officeSlug, user)
+  }
+
+  // PUT rather than POST: the step is an upsert of one row per resident, and a
+  // revisit (an address correction) replaces it rather than adding a second.
+  @Put('profile')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(ResidentProfileUpsertResponseSchema)
+  async saveProfile(
+    @Body(new ZodValidationPipe(ResidentProfileWriteRequestSchema))
+    body: ResidentProfileWriteRequest,
+    @ReqUser() user: User,
+  ): Promise<ResidentProfileUpsertResponse> {
+    return this.residentJoin.saveProfile(body, user)
   }
 }

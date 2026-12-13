@@ -34,7 +34,11 @@ export default async function ResidentPage({
 }: PageProps<'/resident/[officeSlug]'>): Promise<React.JSX.Element> {
   const { officeSlug } = await params
   const { userId } = await auth()
-  if (!userId) redirect(`/join/${encodeURIComponent(officeSlug)}`)
+  if (!userId) {
+    redirect(
+      `/login?redirect_url=${encodeURIComponent(`/resident/${officeSlug}`)}`,
+    )
+  }
 
   const organizations = await getCurrentUserOrganizations()
   const membership = organizations.find((org) => org.slug === officeSlug)

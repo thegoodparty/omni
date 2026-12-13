@@ -431,3 +431,378 @@ describe('residents stay out of the team list', () => {
     ).not.toContain(resident.id)
   })
 })
+
+describe('GET /v1/resident-join/profile', () => {
+  const readProfile = (officeSlug: string, session = true) =>
+    service.client.get('/v1/resident-join/profile', {
+      params: { officeSlug },
+      headers: session ? {} : { Authorization: 'Bearer not-a-session' },
+    })
+
+  const asResident = async () => {
+    pinFlag(true)
+    const seeded = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: seeded.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    return seeded
+  }
+
+  it('reads back null until the onboarding step is saved', async () => {
+    const { slug } = await asResident()
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toBeNull()
+  })
+
+  it('reads back exactly what the write stored', async () => {
+    const { slug } = await asResident()
+    await service.client.put('/v1/resident-join/profile', {
+      officeSlug: slug,
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'place-1',
+      consentVersion: 'v1',
+    })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toEqual({
+      addressLine1: '12 Elm St',
+      addressLine2: 'Apt 3',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: 'place-1',
+      consentVersion: 'v1',
+      consentAcceptedAt: expect.any(String),
+    })
+  })
+
+  // The address is a fact about the person, stored once. Consent is an
+  // agreement with one office. A resident who joins a second office reads back
+  // the address they already gave, with null consent, which is what sends them
+  // through that office's setup step without being asked for the address again.
+  it('reads back the address with null consent for a second office that has none', async () => {
+    pinFlag(true)
+    const first = await seedOffice()
+    const second = await seedOffice()
+    await service.prisma.organizationMembership.createMany({
+      data: [
+        {
+          organizationSlug: first.slug,
+          userId: service.user.id,
+          role: OrganizationRole.resident,
+        },
+        {
+          organizationSlug: second.slug,
+          userId: service.user.id,
+          role: OrganizationRole.resident,
+        },
+      ],
+    })
+    await service.client.put('/v1/resident-join/profile', {
+      officeSlug: first.slug,
+      addressLine1: '12 Elm St',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      consentVersion: 'v1',
+    })
+
+    const res = await readProfile(second.slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile).toEqual({
+      addressLine1: '12 Elm St',
+      addressLine2: null,
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      googlePlaceId: null,
+      consentVersion: null,
+      consentAcceptedAt: null,
+    })
+  })
+
+  // The gate is the resident row plus the office still being open, so an
+  // office that closes after the join takes the profile route with it.
+  it('404s once the panel is stopped', async () => {
+    const { slug } = await asResident()
+    await service.prisma.managedCivicPanel.update({
+      where: { organizationSlug: slug },
+      data: { status: ManagedCivicPanelStatus.stopped },
+    })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(404)
+  })
+
+  it.each([OrganizationRole.campaignAdmin, OrganizationRole.volunteer])(
+    '404s a %s member of the same office: only a resident has answers here',
+    async (role) => {
+      pinFlag(true)
+      const { slug } = await seedOffice()
+      await service.prisma.organizationMembership.create({
+        data: { organizationSlug: slug, userId: service.user.id, role },
+      })
+
+      const res = await readProfile(slug)
+
+      expect(res.status).toBe(404)
+    },
+  )
+
+  it('404s the office owner', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice({ ownerId: service.user.id })
+
+    const res = await readProfile(slug)
+
+    expect(res.status).toBe(404)
+  })
+
+  it('is authenticated', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await readProfile(slug, false)
+
+    expect(res.status).toBe(401)
+  })
+})
+
+describe('PUT /v1/resident-join/profile', () => {
+  const writeProfile = (officeSlug: string, patch = {}) =>
+    service.client.put('/v1/resident-join/profile', {
+      officeSlug,
+      addressLine1: '12 Elm St',
+      city: 'Asheville',
+      state: 'NC',
+      zip: '28801',
+      consentVersion: 'v1',
+      ...patch,
+    })
+
+  const asResident = async () => {
+    pinFlag(true)
+    const seeded = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: seeded.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    return seeded
+  }
+
+  it('writes the address and stamps consent on this office', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.addressLine1).toBe('12 Elm St')
+    expect(res.data.profile.consentVersion).toBe('v1')
+    const membership =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: slug,
+            userId: service.user.id,
+          },
+        },
+      })
+    expect(membership.consentVersion).toBe('v1')
+    expect(membership.consentAcceptedAt).toBeInstanceOf(Date)
+  })
+
+  // The whole reason consent moved off the profile: a second office must be
+  // able to collect its own agreement, and doing so must not disturb the first
+  // office's record of when the resident agreed to it. The address is not
+  // re-asked, but it is re-written by the same upsert, which leaves it intact.
+  it('records consent on a second office without touching the first', async () => {
+    pinFlag(true)
+    const first = await seedOffice()
+    const second = await seedOffice()
+    await service.prisma.organizationMembership.createMany({
+      data: [
+        {
+          organizationSlug: first.slug,
+          userId: service.user.id,
+          role: OrganizationRole.resident,
+        },
+        {
+          organizationSlug: second.slug,
+          userId: service.user.id,
+          role: OrganizationRole.resident,
+        },
+      ],
+    })
+    await writeProfile(first.slug, { consentVersion: 'v1' })
+    const firstBefore =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: first.slug,
+            userId: service.user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      })
+
+    const res = await writeProfile(second.slug, { consentVersion: 'v2' })
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.consentVersion).toBe('v2')
+    const firstAfter =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: first.slug,
+            userId: service.user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      })
+    const secondAfter =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: second.slug,
+            userId: service.user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      })
+    expect(firstAfter).toEqual(firstBefore)
+    expect(secondAfter.consentVersion).toBe('v2')
+    expect(secondAfter.consentAcceptedAt).toBeInstanceOf(Date)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(1)
+  })
+
+  it('upserts: a revisit replaces the one row', async () => {
+    const { slug } = await asResident()
+    await writeProfile(slug)
+
+    await writeProfile(slug, { addressLine1: '14 Elm St' })
+
+    const rows = await service.prisma.residentProfile.findMany({
+      where: { userId: service.user.id },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.addressLine1).toBe('14 Elm St')
+  })
+
+  it('accepts a hand-typed address with no place id and no unit line', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { addressLine2: '' })
+
+    expect(res.status).toBe(200)
+    expect(res.data.profile.googlePlaceId).toBeNull()
+    expect(res.data.profile.addressLine2).toBeNull()
+  })
+
+  it('404s a non-resident and writes nothing', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        role: OrganizationRole.volunteer,
+      },
+    })
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(404)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('404s an office the flag closes and writes nothing', async () => {
+    const { slug } = await asResident()
+    pinFlag(false)
+
+    const res = await writeProfile(slug)
+
+    expect(res.status).toBe(404)
+    expect(
+      await service.prisma.residentProfile.count({
+        where: { userId: service.user.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('is authenticated', async () => {
+    pinFlag(true)
+    const { slug } = await seedOffice()
+
+    const res = await service.client.put(
+      '/v1/resident-join/profile',
+      { officeSlug: slug, addressLine1: '12 Elm St' },
+      { headers: { Authorization: 'Bearer not-a-session' } },
+    )
+
+    expect(res.status).toBe(401)
+  })
+
+  it('rejects a state that is not a 2-letter code', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { state: 'North Carolina' })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('rejects a missing consent version', async () => {
+    const { slug } = await asResident()
+
+    const res = await writeProfile(slug, { consentVersion: '' })
+
+    expect(res.status).toBe(400)
+  })
+
+  // The timestamp is gp-api's evidence, not the client's claim, so there is no
+  // field for it: a body that carries one has it stripped, and the stored time
+  // is the server's.
+  it('ignores a client-supplied consent timestamp', async () => {
+    const { slug } = await asResident()
+
+    await writeProfile(slug, { consentAcceptedAt: '2020-01-01T00:00:00.000Z' })
+
+    const membership =
+      await service.prisma.organizationMembership.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: slug,
+            userId: service.user.id,
+          },
+        },
+      })
+    expect(membership.consentAcceptedAt?.getUTCFullYear()).toBe(
+      new Date().getUTCFullYear(),
+    )
+  })
+})

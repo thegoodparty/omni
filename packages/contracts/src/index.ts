@@ -1755,6 +1755,19 @@ export {
 } from './residentJoin/ResidentJoin.schema'
 
 export {
+  ResidentProfileAddressSchema,
+  type ResidentProfileAddress,
+  ResidentProfileWriteRequestSchema,
+  type ResidentProfileWriteRequest,
+  ResidentProfileSchema,
+  type ResidentProfile,
+  ResidentProfileLookupResponseSchema,
+  type ResidentProfileLookupResponse,
+  ResidentProfileUpsertResponseSchema,
+  type ResidentProfileUpsertResponse,
+} from './residentJoin/ResidentProfile.schema'
+
+export {
   ContactStatsBucketSchema,
   type ContactStatsBucket,
   ContactsStatsSchema,

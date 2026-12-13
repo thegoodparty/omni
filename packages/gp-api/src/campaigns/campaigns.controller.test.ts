@@ -80,6 +80,7 @@ const userDefaults = {
   roles: [],
   clerkId: 'user_campaigns_test',
   personId: null,
+  residentPersonId: null,
   peerlyAgentId: null,
 }
 

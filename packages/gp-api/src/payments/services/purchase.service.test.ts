@@ -95,6 +95,7 @@ describe('PurchaseService', () => {
     passwordResetToken: null,
     clerkId: 'user_test',
     personId: null,
+    residentPersonId: null,
     peerlyAgentId: null,
   }
 

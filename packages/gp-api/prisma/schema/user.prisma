@@ -16,6 +16,14 @@ model User {
   // data team's entity resolution mints a Person and reverse-ETL sets it here;
   // required before this user can own a public PersonProfile.
   personId                    String?                          @unique @map("person_id")
+  // The civics Person this user is as a RESIDENT, minted when a resident's
+  // address is matched against the voter file. Deliberately NOT `personId`:
+  // that column is the election-api gp_candidate_id of the officeholder or
+  // candidate this account is, written only by the data team's reverse-ETL, and
+  // a person who holds an office can also be a resident of somebody else's
+  // district. One column for both would let a match overwrite an identity the
+  // data team owns.
+  residentPersonId            String?                          @unique @map("resident_person_id")
   // The Peerly agent this user answers their text replies as, on our main
   // Peerly account. Set the first time they send a text, never cleared.
   peerlyAgentId               String?                          @map("peerly_agent_id")
@@ -36,6 +44,7 @@ model User {
   chatMessageFeedbacks        ChatMessageFeedback[]
   userAgendaUploads           UserAgendaUpload[]
   personProfile               PersonProfile?
+  residentProfile             ResidentProfile?
   contactStatusEvents         ContactStatusEvent[]
   phoneBankingCalls           ContactInteractionPhoneBanking[]
   contactNotes                ContactNote[]

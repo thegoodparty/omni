@@ -87,6 +87,9 @@ import type {
   ResidentJoinLookupResponse,
   ResidentJoinRequest,
   ResidentJoinResponse,
+  ResidentProfileLookupResponse,
+  ResidentProfileUpsertResponse,
+  ResidentProfileWriteRequest,
   SetOnboardingFocusInput,
   SetOnboardingFocusResult,
   StatedFirstMeeting,
@@ -1099,6 +1102,24 @@ export type APIEndpoints = {
   'POST /v1/resident-join': {
     Request: ResidentJoinRequest
     Response: ResidentJoinResponse
+  }
+
+  // The resident's own onboarding answers, on the office they hold a `resident`
+  // row for. `profile` is null until the address step is saved at all; a null
+  // consent inside it means THIS office has no agreement yet, which is what
+  // tells the webapp that step is still owed.
+  'GET /v1/resident-join/profile': {
+    Request: ResidentJoinRequest
+    Response: ResidentProfileLookupResponse
+  }
+
+  // Upsert of the one profile row: a revisit (a corrected address) replaces it
+  // rather than adding a second. The consent is stamped on this office's
+  // membership, and `consentAcceptedAt` is set by gp-api, so it is not part of
+  // the request.
+  'PUT /v1/resident-join/profile': {
+    Request: ResidentProfileWriteRequest
+    Response: ResidentProfileUpsertResponse
   }
 
   'GET /v1/organizations/:slug': {

@@ -74,7 +74,9 @@ A public page has no requester to bucket. The resident sign-up
 `packages/gp-api/src/residentJoin/services/residentJoin.service.ts`, and the
 page renders only what that lookup returns. It is not in
 `ORGANIZATION_FLAGS`, because nothing in the webapp's provider ever asks for
-it.
+it. `/join` is also the only public resident prefix: `/resident` (the setup
+step and the shell) is authenticated by default, see
+`app/shared/auth/publicPaths.ts`.
 
 Nothing changes at the call site: `useFlagOn`, the wrapper hooks and `getFlagVariants` already read the org's value, and the override cookie still wins. The provider resolves once per identity and sits above `OrganizationProvider`, so `OrganizationProvider` calls `refresh()` whenever the active org changes (the switcher, the volunteer sidebar's campaign list, the stale-cookie repair). On gp-api, a route gated on one of these flags passes the org's owner to `isFeatureEnabled`, never the requester.
 

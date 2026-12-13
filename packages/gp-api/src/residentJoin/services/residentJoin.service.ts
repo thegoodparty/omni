@@ -4,6 +4,9 @@ import {
   type ResidentJoinOffice,
   type ResidentJoinLookupResponse,
   type ResidentJoinResponse,
+  type ResidentProfileLookupResponse,
+  type ResidentProfileUpsertResponse,
+  type ResidentProfileWriteRequest,
 } from '@goodparty_org/contracts'
 import {
   ManagedCivicPanelStatus,
@@ -21,6 +24,18 @@ type ResidentJoinableOffice = {
   organization: Organization
   office: ResidentJoinOffice
 }
+
+// The address half of a resident's onboarding answers. Spelled out rather than
+// returned whole so the row's id, user id and timestamps never cross. Consent
+// is NOT here: it is per office, and comes off the caller's membership.
+const RESIDENT_PROFILE_SELECT = {
+  addressLine1: true,
+  addressLine2: true,
+  city: true,
+  state: true,
+  zip: true,
+  googlePlaceId: true,
+} as const
 
 // A resident signs themselves up for an elected official's civic panel. This
 // service resolves which office is open to sign-up and writes the membership;
@@ -103,6 +118,130 @@ export class ResidentJoinService extends createPrismaBase(
       })
       return { office, role: raced.role, alreadyMember: true }
     }
+  }
+
+  // The resident's own onboarding answers, read for one office. Guarded the
+  // same way the membership is: a resident row on a real, still-open Serve
+  // office, or nothing. Uses the cached office resolution because a read
+  // authorises no new row, so a repeat visit of this page costs no flag call.
+  //
+  // Two facts with two owners: the address, which is one per person, and the
+  // consent, which is an agreement with THIS office and lives on this office's
+  // membership. A resident who joined a second office reads back the address
+  // they already gave with null consent, which is how the page knows to ask
+  // them again for the office and not for the address.
+  async profile(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentProfileLookupResponse> {
+    const organizationSlug = await this.requireResident(officeSlug, user, {
+      cached: true,
+    })
+    const [profile, membership] = await Promise.all([
+      this.client.residentProfile.findUnique({
+        where: { userId: user.id },
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.findUnique({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug,
+            userId: user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    if (!profile) return { profile: null }
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership?.consentVersion ?? null,
+        consentAcceptedAt: membership?.consentAcceptedAt ?? null,
+      },
+    }
+  }
+
+  // Upsert, so the address step can be revisited without a second row, and
+  // every write re-checks the gate: an office that closed since the resident
+  // joined stops accepting new answers. The address is written once per
+  // resident, because it is a fact about the person. The consent is stamped on
+  // THIS office's membership, because it is an agreement with this office: the
+  // timestamp comes from here, never from the caller, and re-saving the address
+  // for one office never touches another office's consent.
+  async saveProfile(
+    input: ResidentProfileWriteRequest,
+    user: User,
+  ): Promise<ResidentProfileUpsertResponse> {
+    // The uncached resolution, for the same reason joining uses it: this
+    // writes a real row and must see a panel the moment it closes.
+    const organizationSlug = await this.requireResident(
+      input.officeSlug,
+      user,
+      { cached: false },
+    )
+
+    const address = {
+      addressLine1: input.addressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      zip: input.zip,
+      googlePlaceId: input.googlePlaceId,
+    }
+    const consentAcceptedAt = new Date()
+    const [profile, membership] = await this.client.$transaction([
+      this.client.residentProfile.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, ...address },
+        update: address,
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.update({
+        where: {
+          organizationSlug_userId: { organizationSlug, userId: user.id },
+        },
+        data: { consentVersion: input.consentVersion, consentAcceptedAt },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership.consentVersion,
+        consentAcceptedAt: membership.consentAcceptedAt,
+      },
+    }
+  }
+
+  // The write line for a resident profile: the caller must hold a `resident`
+  // row on an office that still resolves as open. The owner and every team
+  // role are NOT residents of their own office and are refused, as is anyone
+  // with no row at all. A 404, never a 403, matching the join routes: an office
+  // that is not open must not say whether it exists.
+  private async requireResident(
+    officeSlug: string,
+    user: User,
+    { cached }: { cached: boolean },
+  ): Promise<string> {
+    const resolved = cached
+      ? await this.resolveJoinableOfficeCached(officeSlug)
+      : await this.resolveJoinableOffice(officeSlug)
+    if (!resolved) throw new NotFoundException('Office not found')
+
+    const membership = await this.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.organization.slug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    if (membership?.role !== OrganizationRole.resident) {
+      throw new NotFoundException('Office not found')
+    }
+    return resolved.organization.slug
   }
 
   // The one predicate both routes share: a real Serve office (an `eo-` org
