@@ -445,6 +445,98 @@ describe('POST /v1/resident-join/match', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  // Consent is an agreement with ONE office, and the match writes one global
+  // column. A resident of two offices who agreed to the first owes the second
+  // its own consent, and the UI asks for it before this step; the API has to
+  // refuse the same call, or the route is reachable straight from a client.
+  it('refuses any answer for an office with no consent, and takes one once given', async () => {
+    const consented = await asResident()
+    const other = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(consented)
+    const read = mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const refused = await match(other)
+    const rejected = await match(other, { decision: 'reject' })
+
+    expect(refused.status).toBe(400)
+    expect(refused.data.message).toBe(
+      'Agree to share your address with this office first',
+    )
+    expect(rejected.status).toBe(400)
+    // Refused before the warehouse is read at all, and nothing recorded.
+    expect(read).not.toHaveBeenCalled()
+    expect(await residentPersonId()).toBeNull()
+
+    // Agreeing to THIS office is what unlocks it, and it is this office's
+    // stamp that the gate reads.
+    await writeAddress(other)
+
+    const allowed = await match(other)
+
+    expect(allowed.status).toBe(200)
+    expect(allowed.data).toMatchObject({
+      outcome: 'verified',
+      candidate: { personId: PERSON_A },
+    })
+  })
+
+  // The statement found somebody worth showing and the read-back of that
+  // person came back empty. That is a half-finished read, not "nobody":
+  // minting would stamp a permanent identity on a screen the resident never
+  // saw, so it stays retryable and writes nothing.
+  it('writes nothing when the candidate it found cannot be read back', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([])
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
+  // A stronger candidate the resident flow will not ask about must not veto
+  // the one it would: an exact name-only namesake (30) outranks the resident's
+  // own address match (25), and the namesake is not offerable when several
+  // people share the name. Taking the top row alone minted and threw that
+  // address match away.
+  it('asks about a corroborated candidate a stronger name-only one outranked', async () => {
+    const slug = await asResident()
+    await nameCaller('Joan', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([
+      candidate(PERSON_A, { addressAgrees: false, candidateCount: 2 }),
+      candidate(PERSON_B, {
+        firstNameMatch: 'typo' as FirstNameMatch,
+        candidateCount: 2,
+      }),
+    ])
+    mockPeople([{ id: PERSON_B, firstName: 'John', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.data).toMatchObject({
+      outcome: 'needs_confirmation',
+      candidate: { personId: PERSON_B },
+      match: { matchedOn: 'name_and_address' },
+      // The name is one edit away, so a yes is not taken: the card offers
+      // only "That's not me".
+      confirmable: false,
+    })
+    expect(await residentPersonId()).toBeNull()
+  })
+
   // The resident is watching this screen, so a warehouse that cannot answer
   // must not be the thing that ends onboarding.
   it('answers unavailable and writes nothing when the warehouse is unreachable', async () => {

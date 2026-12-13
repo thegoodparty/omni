@@ -136,6 +136,19 @@ describe('addressParts', () => {
     )
   })
 
+  // A street named after a direction is a street, and L2 keys it as its own
+  // name: `123 North Street` is 'north' there. Dropping the token leaves the
+  // bare designator, which never equals the warehouse's value.
+  it.each([
+    ['123 North Street', 'north'],
+    ['123 South Ave', 'south'],
+    ['123 East St', 'east'],
+    ['123 West Street', 'west'],
+    ['123 N North St', 'north'],
+  ])('keeps the name of a street called %s as %s', (line, expected) => {
+    expect(addressParts(line).streetNameKey).toBe(expected)
+  })
+
   // The import path's `house` is the leading digit run, which is what it has
   // always compared. Joining a hyphenated range would change an existing
   // import's address agreement, and this change promises imports are untouched.

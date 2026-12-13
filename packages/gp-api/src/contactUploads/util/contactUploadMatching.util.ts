@@ -179,26 +179,26 @@ export const addressParts = (
 
   const unitAt = tokens.findIndex((token) => UNIT_MARKERS.has(token))
   const street = unitAt >= 0 ? tokens.slice(0, unitAt) : [...tokens]
-  while (street.length > 0 && STREET_DIRECTIONS.has(street[0] ?? '')) {
-    street.shift()
-  }
-  // At most one designator and at most one direction, because both are words a
-  // real street name can contain: Run, Pass, Way and Loop are designators here,
-  // so a run of pops keys `123 Fox Run Rd` as 'fox', which never equals the
-  // warehouse's 'foxrun'. L2 keeps the designator and any post-direction out of
-  // `StreetName`, so `Main St` and `Main St N` both key 'main'.
-  let droppedDesignator = false
-  let droppedDirection = false
-  while (street.length > 1) {
-    const last = street.at(-1) ?? ''
-    if (!droppedDirection && STREET_DIRECTIONS.has(last)) {
-      droppedDirection = true
-    } else if (!droppedDesignator && STREET_DESIGNATORS.has(last)) {
-      droppedDesignator = true
-    } else {
-      break
-    }
+  // L2 keeps the pre-direction, the designator and any post-direction out of
+  // `StreetName`, so this key drops at most one of each — and only in the
+  // position that says what it is. Run, Pass, Way and Loop are real name words
+  // too, so a run of pops would key `123 Fox Run Rd` as 'fox', which never
+  // equals the warehouse's 'foxrun'.
+  const isPostDirection = (at: number): boolean =>
+    STREET_DIRECTIONS.has(street[at] ?? '') &&
+    STREET_DESIGNATORS.has(street[at - 1] ?? '')
+  if (street.length > 1 && isPostDirection(street.length - 1)) {
     street.pop()
+  }
+  if (street.length > 1 && STREET_DESIGNATORS.has(street.at(-1) ?? '')) {
+    street.pop()
+  }
+  // A leading direction is a pre-direction only when a name follows it: `123
+  // North Street` is a street named North, and L2 keys it as 'north', so
+  // stripping the token there would leave a bare designator that never agrees
+  // with the voter file.
+  if (street.length > 1 && STREET_DIRECTIONS.has(street[0] ?? '')) {
+    street.shift()
   }
 
   return { house, houseKey, streetKey, streetNameKey: street.join('') || null }

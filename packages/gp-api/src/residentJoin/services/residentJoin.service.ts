@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common'
 import {
   SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
   type ResidentJoinOffice,
@@ -244,6 +248,34 @@ export class ResidentJoinService extends createPrismaBase(
     })
     if (membership?.role !== OrganizationRole.resident) {
       throw new NotFoundException('Office not found')
+    }
+    return resolved
+  }
+
+  // The match route's gate: a `resident` row AND this office's own consent.
+  // The row alone is not enough, because consent is an agreement with one
+  // office and a resident who agreed to another one holds a row here too. The
+  // match writes the single global `residentPersonId`, so running it before
+  // this office has asked would record an answer to a question it never put.
+  // A 400, matching the other out-of-order answers on this module.
+  async assertConsented(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentJoinableOffice> {
+    const resolved = await this.assertResident(officeSlug, user)
+    const membership = await this.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.organization.slug,
+          userId: user.id,
+        },
+      },
+      select: { consentAcceptedAt: true },
+    })
+    if (!membership?.consentAcceptedAt) {
+      throw new BadRequestException(
+        'Agree to share your address with this office first',
+      )
     }
     return resolved
   }

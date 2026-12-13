@@ -23,6 +23,13 @@ answers one onboarding step. Two resources, one module:
   team role are refused, and so is anyone with no row. It is a 404, not a 403,
   matching the join: an office that is not open to sign-up must not say whether
   it exists.
+- **The match route also requires THIS office's consent.** `assertConsented` is
+  `assertResident` plus a non-null `consentAcceptedAt` on the same membership,
+  refused with a 400. The UI already forces address and consent before the
+  match, but a route reachable directly must not depend on the UI: a resident
+  who agreed to office A holds a row on office B too, and the match writes the
+  one global `residentPersonId`. The profile read does NOT gate on consent — it
+  is what tells the page whether consent is still owed.
 - **The lookup is cached per slug for 60s** (`resolveJoinableOfficeCached`), so a
   repeat view of a shared link costs no metered Amplitude call. `POST` and
   `PUT` deliberately read uncached: they authorise a real row and must see a
@@ -89,12 +96,20 @@ answers one onboarding step. Two resources, one module:
   being set up, or a transient org/dataset read) is `unavailable` too, never
   `new`: minting there would stamp a made-up identity on the account, and since
   `residentPersonId` is write-once and global that resident would never be
-  matched against any office's voter file again.
+  matched against any office's voter file again. A candidate the statement
+  found but the `findPeople` read-back could not name is the same answer, for
+  the same reason: a half-finished read is not "nobody".
 - **A tie is not a match.** The import engine requires the top candidate to
   outscore every other, and resident path needs that more: binding the wrong
   half of a Sr/Jr pair to a write-once `@unique` column locks the right one out.
   A tie is shown (so the resident can say "that's not me") but is
   `needs_confirmation`, not `verified`, and is not confirmable.
+- **Only candidates worth showing compete.** `offeredCandidates` filters before
+  ranking, so a stronger candidate the flow refuses to ask about (a name-only
+  namesake when several people share the name) cannot veto the corroborated one
+  below it. `streetNameKey` drops one pre-direction, one designator and one
+  post-direction, each only in its own position, so `123 North Street` keeps
+  'north' and `123 Fox Run Rd` keeps 'foxrun'.
 - **A name-only candidate is shown but not confirmable** (`confirmable` on the
   response). The name compared is the resident's own editable one, so anyone
   could type a uniquely-named voter's name; `isConfirmable` needs a hard

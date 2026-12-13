@@ -116,7 +116,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     decision?: 'confirm' | 'reject',
     personId?: string | null,
   ): Promise<ResidentMatchResponse> {
-    const { organization } = await this.residentJoin.assertResident(
+    const { organization } = await this.residentJoin.assertConsented(
       officeSlug,
       user,
     )
@@ -222,15 +222,16 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     )
     if (!read) return null
 
-    const ranked = rankCandidates(read.candidates)
+    const ranked = offeredCandidates(read.candidates)
     const [top, runnerUp] = ranked
     const shown = top ? read.people.get(top.candidate.personId) : undefined
 
-    // Only a candidate worth showing is offered. A first name one edit away
-    // from the resident's with nothing else to corroborate it is a coin flip
-    // between two people, and several people sharing the name with nothing
-    // agreeing is no single person to recognise. Both mint rather than ask.
-    if (!top || !shown || !isWorthShowing(top.candidate)) {
+    // `offeredCandidates` has already dropped everybody not worth showing: a
+    // first name one edit away with nothing else to corroborate it is a coin
+    // flip between two people, and several people sharing the name with
+    // nothing agreeing is no single person to recognise. Both mint rather than
+    // ask. A surviving candidate with no read-back person is the same answer.
+    if (!top || !shown) {
       return {
         candidate: null,
         confirmable: false,
@@ -249,7 +250,8 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // import does: binding the wrong half of a Sr/Jr pair to a write-once,
     // `@unique` column locks the right one out of their own account. A tie
     // still shows the name (so the resident can say "that's not me"), but it
-    // is not verified and cannot be confirmed.
+    // is not verified and cannot be confirmed. It is a tie among the candidates
+    // worth showing, because the others were never a question this screen asks.
     const decidesIt = !runnerUp || top.score > runnerUp.score
 
     // Name and age alone when the name is all that agreed. The name is the
@@ -316,7 +318,7 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       abort.abort()
       this.logger.warn(
         { organizationSlug: organization.slug, budgetMs },
-        'resident match read timed out; the resident continues unmatched',
+        'resident match read did not answer; the resident continues unmatched',
       )
     }
     return result
@@ -366,10 +368,10 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // reads back is the same one runMatch offers the resident. The statement
     // already orders by the same score, but only one of the two orderings may
     // decide who gets shown.
-    const [top] = rankCandidates(candidates)
-    // One screen shows one person, so only the strongest gets read back — and
-    // only when it is worth showing.
-    if (!top || !isWorthShowing(top.candidate)) {
+    const [top] = offeredCandidates(candidates)
+    // One screen shows one person, so only the strongest offered candidate gets
+    // read back.
+    if (!top) {
       return { candidates, people: new Map() }
     }
 
@@ -385,7 +387,17 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
       { signal, submitWaitMs },
     )
     const [person] = people
-    if (!person) return { candidates, people: new Map() }
+    // The statement found somebody worth showing and the read-back could not
+    // name them. That is an incomplete read, not "nobody": minting here would
+    // stamp a permanent identity on an answer the resident never got to see, so
+    // it stays retryable and writes nothing.
+    if (!person) {
+      this.logger.warn(
+        { organizationSlug: organization.slug },
+        'resident match candidate could not be read back; nothing is written',
+      )
+      return null
+    }
 
     return {
       candidates,
@@ -467,8 +479,10 @@ const isWorthShowing = (candidate: ContactUploadMatchCandidateRow): boolean => {
 
 // The strongest a match gets: a first name closer than a typo and one hard
 // identifier agreeing, which is the import engine's own auto-match rule. The
-// name gate is kept rather than relaxed to any-two-of-three, because
-// address and phone agreeing under a different surname is a co-resident.
+// name gate is kept rather than relaxed to any-two-of-three, because address
+// and phone agreeing under a different surname is a co-resident. Being
+// `verified` also needs the top candidate to outscore the runner-up; that part
+// is decided at the call site, where the runner-up is known.
 const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
   candidate.firstNameMatch !== 'typo' &&
   (candidate.phoneAgrees || candidate.addressAgrees)
@@ -482,3 +496,16 @@ const isVerified = (candidate: ContactUploadMatchCandidateRow): boolean =>
 const isConfirmable = (candidate: ContactUploadMatchCandidateRow): boolean =>
   candidate.firstNameMatch !== 'typo' &&
   (candidate.phoneAgrees || candidate.addressAgrees)
+
+// The candidates this screen asks about at all, strongest first. Filtering
+// before ranking what is shown and confirmed is what keeps a stronger
+// candidate the resident flow refuses to ask about from vetoing one it would:
+// an exact name-only namesake outranks the resident's own address match when
+// that name is one edit away, and minting instead would throw away the only
+// candidate with a hard identifier agreeing.
+const offeredCandidates = (
+  candidates: ContactUploadMatchCandidateRow[],
+): Array<{ candidate: ContactUploadMatchCandidateRow; score: number }> =>
+  rankCandidates(candidates).filter(({ candidate }) =>
+    isWorthShowing(candidate),
+  )
