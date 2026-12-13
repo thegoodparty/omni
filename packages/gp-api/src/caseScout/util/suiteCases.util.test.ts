@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { SUITE_PATHS } from '../services/caseScoutCaseLists.service'
 import { readSuiteCases, type SuiteCase } from './suiteCases.util'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..')
@@ -199,9 +198,17 @@ const casesFromAst = (file: string, source: string): SuiteCase[] => {
   return cases
 }
 
-// Delegate appends the scout's cases to these files; a shape the runtime
-// reader would misread fails here, in the PR that adds it.
-describe.each(Object.entries(SUITE_PATHS))(
+// The paused pairwise chat suites, which the case stability check
+// (.github/scripts/judge-added-cases.ts) reads with this reader.
+const PAIRWISE_SUITE_PATHS: Record<string, string | undefined> = {
+  campaign_assistant:
+    'packages/gp-api/src/chats/general/campaign-manager/' +
+    'campaign_assistant.eval.ts',
+  chief_of_staff:
+    'packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff.eval.ts',
+}
+
+describe.each(Object.entries(PAIRWISE_SUITE_PATHS))(
   'the judged %s suite',
   (agentId, suitePath) => {
     it('reads the same cases the TypeScript compiler does', () => {

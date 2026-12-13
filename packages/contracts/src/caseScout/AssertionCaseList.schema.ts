@@ -33,6 +33,8 @@ export type AssertionCase = z.infer<typeof AssertionCaseSchema>
 
 export const AssertionCaseListSchema = z
   .strictObject({
+    // What `run` sets up for every case, for the case scout's drafter.
+    fixture: nonBlank(2_000).optional(),
     active: z.array(AssertionCaseSchema).min(1),
     knownFailing: z.array(AssertionCaseSchema),
   })

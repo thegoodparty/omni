@@ -3,15 +3,24 @@ import {
   CASE_SCOUT_HANDOFF_VERSION,
   CaseScoutHandoffSchema,
   type CaseScoutHandoff,
+  type CaseScoutSuite,
 } from '@goodparty_org/contracts'
 import type { Bundle, Manifest } from '../schemas/caseScoutBucket.schema'
 import { WITHHELD_NEEDS_SETUP } from './gate.util'
 
+// The assertion suite each scouted agent's cases go to. An agent with no
+// entry has no suite yet: its drafts and needs-setup lines stay in the bucket
+// and are not sent.
+export const HANDOFF_SUITES: Partial<Record<string, CaseScoutSuite>> = {
+  chief_of_staff: 'chief_of_staff_checks',
+}
+
 // The night's handoff to the Delegate swarm, built from bundle.json and
 // nothing else. Only gated fields cross: a draft's turns (or its question),
-// condition, handledWhen and caseId, and a needs-setup line that passed the
+// condition, statements and caseId, and a needs-setup line that passed the
 // gate. failureSummary, list-full and held drafts, removals, the withheld
-// placeholder and every source id stay in the bucket.
+// placeholder, every source id, drafts for an agent with no suite, and drafts
+// written before assertions (no statements) stay in the bucket.
 export const buildHandoff = (
   bundle: Bundle,
   environment: CaseScoutHandoff['environment'],
@@ -20,25 +29,27 @@ export const buildHandoff = (
     version: CASE_SCOUT_HANDOFF_VERSION,
     runId: bundle.runId,
     environment,
-    cases: bundle.drafts.map(({ agentId, severity, case: drafted }) => ({
-      suite: agentId,
-      id: drafted.caseId,
-      turns:
-        drafted.turns ??
-        (drafted.question === undefined ? [] : [drafted.question]),
-      grading: {
-        condition: drafted.condition,
-        handledWhen: drafted.handledWhen,
-      },
-      severity,
-    })),
-    needsSetup: bundle.needsSetup
-      .filter(({ what }) => what !== WITHHELD_NEEDS_SETUP)
-      .map(({ agentId, severity, what }) => ({
-        suite: agentId,
-        what,
-        severity,
-      })),
+    cases: bundle.drafts.flatMap(({ agentId, severity, case: drafted }) => {
+      const suite = HANDOFF_SUITES[agentId]
+      if (suite === undefined || drafted.statements === undefined) return []
+      return [
+        {
+          suite,
+          id: drafted.caseId,
+          turns:
+            drafted.turns ??
+            (drafted.question === undefined ? [] : [drafted.question]),
+          condition: drafted.condition,
+          statements: drafted.statements,
+          severity,
+        },
+      ]
+    }),
+    needsSetup: bundle.needsSetup.flatMap(({ agentId, severity, what }) => {
+      const suite = HANDOFF_SUITES[agentId]
+      if (suite === undefined || what === WITHHELD_NEEDS_SETUP) return []
+      return [{ suite, what, severity }]
+    }),
   })
 
 // A second check behind the gate, on the exact bytes that leave: the night's

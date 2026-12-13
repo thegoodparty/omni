@@ -304,9 +304,11 @@ links to the workflow, not raw outputs. See
 
 ## The case stability check
 
-Case Scout's pairwise stability workflow defaults off while pairwise suites
-are paused. Do not turn it on until pairwise runs resume. The scout still
-proposes cases, but does not get a stability verdict to clear auto-merge.
+The pairwise case stability workflow defaults off while pairwise suites are
+paused. Do not turn it on until pairwise runs resume. Case Scout cases are
+assertion cases and need no stability verdict: a prod case lands in `active`
+only in a PR whose fix makes it pass, or the reviewer moves it to
+`knownFailing`.
 
 ## Pass rule consistency
 

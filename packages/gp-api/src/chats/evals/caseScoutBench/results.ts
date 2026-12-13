@@ -183,7 +183,7 @@ const FixtureResultSchema = z.strictObject({
           question: z.string().optional(),
           turns: z.array(z.string()).optional(),
           condition: z.string(),
-          handledWhen: z.string(),
+          statements: z.array(z.string()),
         })
         .nullable(),
       coveredBy: z.string().nullable(),

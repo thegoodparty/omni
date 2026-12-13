@@ -1,4 +1,6 @@
-// Reads case ids and grading conditions out of a pairwise suite's source.
+// Reads case ids and grading conditions out of a pairwise suite's source,
+// for the paused case stability check (.github/scripts/judge-added-cases.ts).
+// The scout itself reads the assertion case lists as JSON.
 // The suites cannot be imported here: the production build leaves out
 // `*.eval.ts`, they import a dev-only package, and importing one registers
 // vitest tests. suiteCases.util.test.ts checks this reader against the
