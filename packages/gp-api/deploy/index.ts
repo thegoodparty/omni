@@ -985,7 +985,7 @@ jwIDAQAB
       }),
       CASE_SCOUT_SEND_TO_DELEGATE: select({
         preview: 'false',
-        dev: 'false',
+        dev: 'true',
         prod: 'false',
       }),
       CASE_SCOUT_BUCKET: caseScoutName,

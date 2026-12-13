@@ -13,15 +13,14 @@ other agent's drafts stay in the bucket. Design: the Universal Judge Case Iterat
 TDD; decision records: `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`
 and `docs/adr/2026-12-11-the-case-scout-drafts-assertion-cases.md`.
 
-**On in dev and prod; sending to Delegate is paused.** Nothing runs unless
-`CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it `false`.
-Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
-no environment sets until Delegate's instruction takes the version 2 handoff
-(§ How a case PR merges).
-With it off, each night's handoff is held at `runs/<runId>/handoff.json` for a
-person to read, the Slack note still posts, and the marker still moves, so a
-held night is never sent later. Decision record:
-`docs/adr/2026-12-10-case-scout-sending-is-paused.md`.
+**On in dev and prod; sending to Delegate is on in dev only.** Nothing runs
+unless `CASE_SCOUT_ENABLED=true`, which dev and prod set; previews ship it
+`false`. Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`,
+which only dev sets. Prod turns on once a person has checked a real dev PR from
+Delegate's version 2 workflow. With it off, a night's handoff is held at
+`runs/<runId>/handoff.json` for a person to read, the Slack note still posts,
+and the marker still moves, so a held night is never sent later. Decision
+record: `docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
@@ -202,7 +201,7 @@ out. A held draft goes to `held` in `bundle.json` with its reason (`names
 ledger line and record count, and a line in the Slack note. It is never
 repaired and never handed off: a person reads it in the bucket and decides.
 
-Sending is paused, so every night is held. When it is on, sending is a POST
+In prod every night is held. In dev, sending is a POST
 of those bytes to `CASE_SCOUT_DELEGATE_WEBHOOK_URL`, signed
 per Standard Webhooks: `webhook-id` (`case-scout-<env>-<runId>`, the same on
 every retry), `webhook-timestamp` (unix seconds) and `webhook-signature`
@@ -250,7 +249,7 @@ record:
 
 ## How a case PR merges
 
-Sending is paused, so Delegate opens no case PRs. Once it resumes, Delegate's
+Delegate's
 `case-scout-handoff` workflow (changed by asking Delegate in Slack) opens one
 PR per prod case. The PR adds the case to the suite's `active` list and tries
 to fix the agent so the case passes. The PR's "AI Evals" check judges each
@@ -349,7 +348,7 @@ npm run eval -w packages/gp-api -- src/caseScout/caseScoutGate   # second read o
 suites included, so always pass the path. Both need `ANTHROPIC_API_KEY`. The model
 calls honor `ANTHROPIC_BASE_URL`, so unset it if your shell points it at a proxy.
 
-**Sending is paused, and the bar it cleared still holds.** It first turned
+**The privacy bar sending cleared still holds.** It first turned
 on once the de-identifier suite showed zero leaks, raw and released, on three
 consecutive full runs; the gate suite was fully green; the quality bench's
 released-case count was no lower than its last run; and a person had read the
