@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { v7 as uuidv7 } from 'uuid'
 import { useTestService } from '@/test-service'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -7,11 +8,17 @@ import {
 } from '../../generated/prisma'
 import { FeaturesService } from '@/features/services/features.service'
 import { ResidentMatchRateLimitGuard } from '../guards/residentMatchRateLimit.guard'
+import { ResidentJoinService } from '../services/residentJoin.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
 import type {
   ContactUploadMatchCandidateRow,
   FirstNameMatch,
 } from '@/peopleDb/databricks/contactUploadMatchSql.util'
+
+// The one path that reaches `record()`'s unique-constraint catch is a minted
+// id another account already holds, and the mint is a uuid v7. `spy: true`
+// keeps the real implementation for every other test in this file.
+vi.mock('uuid', { spy: true })
 
 const service = useTestService()
 
@@ -791,17 +798,28 @@ describe('POST /v1/resident-join/match', () => {
     )
   })
 
-  it('answers with the recorded answer when a second write loses the race', async () => {
+  // The null guard in `record()` is what stops a second answer overwriting the
+  // first. The competing write has to land AFTER this request loaded the user
+  // or the request short-circuits and the guard never runs, so the overlap is
+  // forced: the consent gate writes the column while this request is between
+  // its own read and its write.
+  it('answers with the recorded answer when a second write wins the race', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
-    // Somebody answered this account first; this request's own read of the
-    // column was before that, which is the race the null guard closes.
     const other = '0c0c0c0c-0000-4000-8000-00000000000c'
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { residentPersonId: other },
-    })
+    const join = service.app.get(ResidentJoinService)
+    const real = join.assertConsented.bind(join)
+    const gate = vi
+      .spyOn(join, 'assertConsented')
+      .mockImplementation(async (officeSlug, user) => {
+        await service.prisma.user.update({
+          where: { id: user.id },
+          data: { residentPersonId: other },
+        })
+        return real(officeSlug, user)
+      })
+    onTestFinished(() => gate.mockRestore())
 
     const res = await match(slug, { decision: 'reject' })
 
@@ -815,13 +833,13 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBe(other)
   })
 
-  // A `reject` writes too, so the same unique-constraint branch is reachable
-  // through it and reads back as nothing recorded.
-  it('records nothing when a second account reaches the same person', async () => {
+  // A `reject` mints, so a minted id that another account already holds is the
+  // one path that reaches the unique-constraint branch. It has to read back as
+  // nothing recorded rather than 500.
+  it('records nothing when the person it minted is already another account’s', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
-    // Somebody else already recorded this person as themselves.
     await service.prisma.user.create({
       data: {
         clerkId: `user_${randomUUID()}`,
@@ -829,13 +847,20 @@ describe('POST /v1/resident-join/match', () => {
         residentPersonId: PERSON_A,
       },
     })
+    // The mint is a uuid v7, so making it collide is the only way to reach the
+    // catch without a second live request.
+    const mint = vi.mocked(uuidv7).mockReturnValue(PERSON_A as never)
+    onTestFinished(() => mint.mockRestore())
 
-    await expect(
-      service.prisma.user.update({
-        where: { id: service.user.id },
-        data: { residentPersonId: PERSON_A },
-      }),
-    ).rejects.toThrow()
+    const res = await match(slug, { decision: 'reject' })
+
+    expect(res.data).toEqual({
+      outcome: 'unavailable',
+      residentPersonId: null,
+      candidate: null,
+      match: null,
+      confirmable: false,
+    })
     expect(await residentPersonId()).toBeNull()
   })
 
