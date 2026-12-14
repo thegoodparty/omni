@@ -3,6 +3,7 @@
 import { useClerk } from '@clerk/nextjs'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { useUser } from '@shared/hooks/useUser'
+import { Button } from '@styleguide/components/ui/button'
 import { stopImpersonatingAndReturnToAdmin } from '@shared/user/stopImpersonating'
 
 export default function ImpersonationBanner() {
@@ -23,15 +24,16 @@ export default function ImpersonationBanner() {
 
   return (
     <>
-      <div className="bg-white text-black border-b border-gray-200 px-4 py-1 text-center text-xs font-medium">
+      <div className="bg-white text-black border-b border-gray-200 px-4 py-1 text-center text-sm font-medium">
         You are impersonating <strong>{user?.email ?? 'this user'}</strong>
-        <button
-          type="button"
+        <Button
+          variant="ghostDestructive"
+          size="inline"
           onClick={handleStopImpersonating}
-          className="ml-2 text-red-600 hover:underline"
+          className="ml-1"
         >
           Stop
-        </button>
+        </Button>
       </div>
     </>
   )
