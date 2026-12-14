@@ -208,14 +208,15 @@ export const OutreachAssignModal = ({
           )}
         </div>
 
-        <button
+        <Button
           type="button"
-          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-base-border p-3 text-left transition-colors hover:bg-muted"
+          variant="outline"
+          className="w-full"
+          icon={<MailIcon />}
           onClick={onInviteVolunteer}
         >
-          <MailIcon className="size-4 text-primary" />
-          <span className="font-medium text-primary">Invite a volunteer</span>
-        </button>
+          Invite a volunteer
+        </Button>
       </DialogContent>
     </Dialog>
   )
