@@ -372,7 +372,7 @@ export const OfficeSelectionStep = ({
   // the parent feeding the new `selected` prop back through a re-render.
   const pendingHydrationRaceIdRef = useRef<string | null>(null)
 
-  const hydrateRace = async (race: Race): Promise<Race | null> => {
+  const fetchRaceDetails = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !submittedZip) {
       errorSnackbar('Could not load this office. Please try a different one.')
       return null
@@ -397,7 +397,7 @@ export const OfficeSelectionStep = ({
       // is live, so a race BallotReady has since deleted or re-dated is listed
       // but cannot load. Retrying cannot fix that, so say so and report it.
       reportClientError(error, {
-        context: 'onboarding.officeSelection.hydrateRace',
+        context: 'onboarding.officeSelection.fetchRaceDetails',
         raceId: race.id,
         brPositionId: race.brPositionId,
         electionDate: race.election.electionDay,
@@ -435,7 +435,7 @@ export const OfficeSelectionStep = ({
     onSelect(toSelectedOffice(race))
     onHydratingChange?.(true)
     const zipAtClick = submittedZip
-    const hydrated = await hydrateRace(race)
+    const hydrated = await fetchRaceDetails(race)
 
     // The user may have clicked a different race, deselected, or changed zip
     // while we were hydrating. If so, bail — the newer handler owns state.

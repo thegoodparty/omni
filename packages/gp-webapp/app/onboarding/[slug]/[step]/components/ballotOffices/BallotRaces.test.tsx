@@ -273,7 +273,7 @@ describe('BallotRaces', () => {
     expect(mockReportClientError).toHaveBeenCalledWith(
       expect.any(Error),
       expect.objectContaining({
-        context: 'onboarding.ballotRaces.hydrateRace',
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
       }),
     )
 

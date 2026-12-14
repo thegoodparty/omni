@@ -387,7 +387,7 @@ describe('OfficeSelectionStep', () => {
     expect(mockReportClientError).toHaveBeenCalledWith(
       expect.any(Error),
       expect.objectContaining({
-        context: 'onboarding.officeSelection.hydrateRace',
+        context: 'onboarding.officeSelection.fetchRaceDetails',
       }),
     )
 

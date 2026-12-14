@@ -183,7 +183,7 @@ export default function BallotRaces({
     return <div>No valid zip</div>
   }
 
-  const hydrateRace = async (race: Race): Promise<Race | null> => {
+  const fetchRaceDetails = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !zip) {
       errorSnackbar('Could not load this office. Please try a different one.')
       return null
@@ -207,7 +207,7 @@ export default function BallotRaces({
       // is live, so a race BallotReady has since deleted or re-dated is listed
       // but cannot load. Retrying cannot fix that, so say so and report it.
       reportClientError(error, {
-        context: 'onboarding.ballotRaces.hydrateRace',
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
         raceId: race.id,
         brPositionId: race.brPositionId,
         electionDate: race.election.electionDay,
@@ -233,7 +233,7 @@ export default function BallotRaces({
       return
     }
     setHydratingId(race.id)
-    const hydrated = await hydrateRace(matchedRace)
+    const hydrated = await fetchRaceDetails(matchedRace)
     setHydratingId(null)
     if (!hydrated) return
     setSelected(hydrated)
