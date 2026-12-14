@@ -64,6 +64,9 @@ These came from corrections. Each one changed a page.
   (an early signal, an outcome), say where it would come from, how reliable it
   is, and what the design should assume. Label anything uncertain "expected",
   not "scheduled".
+- **The long-running goal can be a habit.** It isn't always a feature object
+  like a project. Sometimes it is a behavior to build (asking constituents
+  before every meeting), and the beats show it taking hold.
 - **Reach the user more than they visit.** Most users won't open the app on a
   quiet day. Say which moments go to them (email, text) and which wait for a
   visit.
@@ -162,24 +165,30 @@ automation or needs a login, link it and say so; never fake a screenshot.
 ## The page
 
 One page, published with the `artifacts` skill (a Claude artifact only when
-the person asks for one). Sections, in order:
+the person asks for one). Run every step of the method, but most of what it
+produces is working notes. The page carries only what the reader needs to
+picture the journey, and should read in five minutes.
+
+Always include:
 
 1. One line on the journey and the cadence it orients around.
 2. A timeline drawing of the fixture story: the cadence on top, the
-   long-running goal below, meeting points marked.
-3. Where the user lands (day 0).
-4. Stages, one beat at a time, with durations.
-5. Moments where cadences meet.
-6. Return triggers.
-7. Roadmap.
-8. Data assumptions.
-9. Starting fresh: the greenfield lens.
-10. How other products do it: patterns, then each product with its screenshot,
-    what to borrow and a link.
-11. Directions for the main surface (rough).
-12. Handoff for the designer: what is fixed, what is open, which fixtures to
-    use.
-13. Decisions and settled answers.
+   long-running goal below, the points where they meet marked.
+3. The loop: what happens before, at and after the cadence's key moment.
+4. The one insight from the time math, in two or three sentences (here, the
+   agenda window is too short for a good round of answers, so the habit has to
+   move into the quiet weeks).
+5. The beats, from day 0 to the point the journey sticks.
+6. What pulls the user back: one table of triggers, each with what it leads
+   with, whether it exists today and its channel.
+7. How other products do it: 4 to 6 examples with screenshots, each tied to a
+   moment in the loop, and a one-line avoid list.
+8. For the designer: assumptions (data included) and what is open.
+
+Add only when the journey needs it or the person asks: a roadmap, durations
+for an event cadence, the greenfield lens, directions for the main surface,
+decisions. If a section doesn't change what the designer would draw, leave it
+in the notes.
 
 Write for a phone-first user. No state tables. Check the page with Playwright
 on desktop and phone width before you publish, with no console errors.
