@@ -390,11 +390,21 @@ const candidateSitesUsageAnomalies = new vercel.Monitor(
   { provider, protect: true },
 )
 
+// ENG-11895: this link goes. Every usage group the monitor recorded since the
+// split came from an automated client, the same crawler or a scanner, and only
+// the 2026-12-14 crawl scored high: 3,283 of that quarter hour's 3,998 requests,
+// across 251 sites, all 200s. A usage trigger filters on the meter name only, so
+// the floor is this monitor's one lever, and it cannot separate that crawl from
+// real growth: a burst 28% smaller than 3 December's largest reached high once
+// the baseline spread narrowed from 352 to 288. A protected resource cannot be
+// deleted, so its protection is dropped here and the link goes in the PR that
+// follows. The monitor stays and still records every alert in Observability, and
+// ar_default still emails the team owners at high severity.
 new vercel.MonitorWebhookNotification(
   'candidate-sites-usage-anomalies-delegate-swarm',
   {
     monitorId: candidateSitesUsageAnomalies.id,
     webhookId: DELEGATE_SWARM_WEBHOOK_ID,
   },
-  { provider, protect: true },
+  { provider },
 )

@@ -26,7 +26,7 @@ Team-level settings:
 | `project-anomalies` (`vercel.Monitor`) | Built-in monitor on gp-ui and candidate-sites: 5xx error anomaly, medium severity and up (created)                                                                                      |
 | `project-anomalies-delegate-swarm`     | Links that monitor to the Delegate swarm's team webhook, which files a Bugs ticket per alert (created)                                                                                  |
 | `gp-ui-usage-anomalies`                | gp-ui usage anomaly on all five metrics (CDN requests, Fast Data Transfer, function invocations, duration and CPU), high severity and up, plus its own `-delegate-swarm` link (created) |
-| `candidate-sites-usage-anomalies`      | candidate-sites usage anomaly on the same five metrics, high severity and up, plus its own `-delegate-swarm` link (created)                                                             |
+| `candidate-sites-usage-anomalies`      | candidate-sites usage anomaly on the same five metrics, high severity and up; its own `-delegate-swarm` link is unprotected here and deleted in the next PR (ENG-11895) (created)       |
 | `team-default-deployment-protection`   | Vercel Authentication copied to new projects: `all_except_custom_domains`, Standard Protection, as live (set through the CLI, see below)                                                |
 
 The projects are `getProject` lookups. Never add a `vercel.Project` resource:
@@ -104,10 +104,15 @@ How they behave:
 ### Anomaly alerts
 
 Alerts need Observability Plus, which covers every project except
-gp-marketing (above). Three monitors are scoped to gp-ui and candidate-sites,
-all linked to the Delegate swarm webhook: `project-anomalies` (5xx errors on
-both projects, medium), `gp-ui-usage-anomalies` (usage, high) and
-`candidate-sites-usage-anomalies` (usage, high).
+gp-marketing (above). Three monitors are scoped to gp-ui and candidate-sites.
+`project-anomalies` (5xx errors on both projects, medium) and
+`gp-ui-usage-anomalies` (usage, high) are linked to the Delegate swarm webhook.
+`candidate-sites-usage-anomalies` (usage, high) is not: its `-delegate-swarm`
+link is coming out (ENG-11895), because the one alert that project has scored
+high since the split was its crawler's routine walk of the fleet. The monitor
+still records every alert in Observability. Why the floor cannot do that job
+instead, and what lost to it:
+`docs/adr/2026-12-14-candidate-sites-usage-alerts-do-not-file-tickets.md`.
 
 Severity is set per monitor, not per project, so one floor shared by both
 projects is what ENG-11870 was: gp-ui's median is ~56k requests an hour and
@@ -129,8 +134,9 @@ traffic.
 Vercel's own default monitor, `ar_default`, covers every project at high
 severity and up and emails team owners. It is left alone: the API lets only
 its notification settings change, and the provider refuses to import it. The
-separate usage monitors sit on that same high bar and exist to route the alert
-to the swarm as a ticket, which `ar_default`'s owner email does not do.
+separate usage monitors sit on that same high bar; gp-ui's exists to route the
+alert to the swarm as a ticket, which `ar_default`'s owner email does not do,
+and candidate-sites' records without routing (ENG-11895).
 
 A team webhook gets alert events only from the monitors linked to it
 ([Vercel docs](https://vercel.com/docs/alerts/configure-alerts#configure-webhooks)),
