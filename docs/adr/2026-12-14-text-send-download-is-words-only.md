@@ -3,7 +3,7 @@ title: A text send's download is each reply's words and time, nothing that ident
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-14
-code: ['#TBD']
+code: ['#4533']
 scope:
   - packages/gp-api/src/constituentFeedback/services/feedbackNotesExport.service.ts
   - packages/gp-webapp/app/dashboard/issue-capture/**

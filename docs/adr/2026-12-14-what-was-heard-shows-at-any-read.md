@@ -3,7 +3,7 @@ title: A priority's results show what was heard at any read, labeled with how go
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-14
-code: ['#TBD']
+code: ['#4533']
 scope:
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/**
   - packages/gp-webapp/app/dashboard/issue-capture/**
