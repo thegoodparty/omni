@@ -187,10 +187,9 @@ describe('POST /v1/resident-join/match', () => {
       // Shown, but not claimable until a second channel can corroborate it.
       confirmable: false,
       candidate: {
-        personId: PERSON_A,
         firstName: 'Jane',
         lastName: 'Doe',
-        age: 41,
+        age: null,
       },
       match: {
         nameAgrees: true,
@@ -218,7 +217,7 @@ describe('POST /v1/resident-join/match', () => {
       residentPersonId: null,
       // Shown, but not claimable: the only agreement is on the name.
       confirmable: false,
-      candidate: { personId: PERSON_A },
+      candidate: { firstName: expect.any(String) },
       match: { matchedOn: 'name_only', nameAgrees: true },
     })
     expect(await residentPersonId()).toBeNull()
@@ -281,11 +280,11 @@ describe('POST /v1/resident-join/match', () => {
     // facts that agreed.
     expect(offered.data).toMatchObject({
       outcome: 'verified',
-      candidate: { personId: PERSON_A },
+      candidate: { firstName: expect.any(String) },
       confirmable: false,
     })
 
-    const res = await match(slug, { decision: 'confirm', personId: PERSON_A })
+    const res = await match(slug, { decision: 'confirm' })
 
     expect(res.status).toBe(400)
     expect(res.data.message).toBe(
@@ -294,10 +293,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(await residentPersonId()).toBeNull()
 
     // "That's not me" still works, and still mints.
-    const rejected = await match(slug, {
-      decision: 'reject',
-      personId: PERSON_A,
-    })
+    const rejected = await match(slug, { decision: 'reject' })
 
     expect(rejected.data).toMatchObject({ outcome: 'new', candidate: null })
     expect(rejected.data.residentPersonId).not.toBe(PERSON_A)
@@ -341,7 +337,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
       confirmable: false,
-      candidate: { personId: PERSON_A },
+      candidate: { firstName: expect.any(String) },
     })
   })
 
@@ -365,24 +361,21 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
-      candidate: { personId: PERSON_A },
+      candidate: { firstName: expect.any(String) },
       confirmable: false,
     })
   })
 
-  // A confirm is refused before anything is read, so it cannot be used to probe
-  // which ids are taken: the answer is the same whether or not the id exists.
-  it('refuses a confirm even for a person it never offered', async () => {
+  // A confirm is refused on the decision alone, before anything is read, so no
+  // request body can make it probe which ids are taken.
+  it('refuses a confirm without reading anything', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
     mockCandidates([candidate(PERSON_A)])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
 
-    const res = await match(slug, {
-      decision: 'confirm',
-      personId: PERSON_B,
-    })
+    const res = await match(slug, { decision: 'confirm' })
 
     expect(res.status).toBe(400)
     expect(await residentPersonId()).toBeNull()
@@ -408,11 +401,11 @@ describe('POST /v1/resident-join/match', () => {
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
       match: { matchedOn: 'name_only' },
-      candidate: { personId: PERSON_A, age: null, addressLine: null },
+      candidate: { firstName: 'Janet', age: null, addressLine: null },
     })
   })
 
-  it('shows the street and age when the address agrees', async () => {
+  it('shows the street the resident typed when the address agrees, but never the age', async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
@@ -421,11 +414,35 @@ describe('POST /v1/resident-join/match', () => {
 
     const res = await match(slug)
 
-    expect(res.data.candidate).toMatchObject({
-      personId: PERSON_A,
-      age: 41,
+    expect(res.data.candidate).toEqual({
+      firstName: 'Jane',
+      lastName: 'Doe',
+      age: null,
       addressLine: '123 Oak St',
     })
+  })
+
+  // The whole point of withholding: someone who typed a target's name and
+  // address learns that the name is registered at a street they already knew,
+  // and nothing else. No age to re-identify them with, no street beyond what
+  // was typed, and no internal id to carry into another endpoint.
+  it('discloses nothing beyond what the caller typed, on an exact hit', async () => {
+    const slug = await asResident()
+    await nameCaller('Jane', 'Doe')
+    await writeAddress(slug)
+    mockCandidates([candidate(PERSON_A)])
+    mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
+
+    const res = await match(slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data.candidate).toEqual({
+      firstName: 'Jane',
+      lastName: 'Doe',
+      age: null,
+      addressLine: '123 Oak St',
+    })
+    expect(JSON.stringify(res.data)).not.toContain(PERSON_A)
   })
 
   it('mints a new person when the resident says the candidate is not them', async () => {
@@ -433,11 +450,9 @@ describe('POST /v1/resident-join/match', () => {
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
     const first = await matchWithCandidate(slug)
+    expect(first.candidate?.firstName).toBe('Jane')
 
-    const res = await match(slug, {
-      decision: 'reject',
-      personId: first.candidate.personId,
-    })
+    const res = await match(slug, { decision: 'reject' })
 
     expect(res.data).toMatchObject({ outcome: 'new', candidate: null })
     expect(res.data.residentPersonId).not.toBe(PERSON_A)
@@ -454,10 +469,7 @@ describe('POST /v1/resident-join/match', () => {
     mockCandidates([candidate(PERSON_A)])
     mockPeople([{ id: PERSON_A, firstName: 'Jane', lastName: 'Doe' }])
     await match(slug)
-    const rejected = await match(slug, {
-      decision: 'reject',
-      personId: PERSON_A,
-    })
+    const rejected = await match(slug, { decision: 'reject' })
     // An answered resident short-circuits before any warehouse read, so a
     // clear spy still sees nothing after this call.
     const read = vi
@@ -509,7 +521,7 @@ describe('POST /v1/resident-join/match', () => {
     expect(allowed.status).toBe(200)
     expect(allowed.data).toMatchObject({
       outcome: 'verified',
-      candidate: { personId: PERSON_A },
+      candidate: { firstName: expect.any(String) },
     })
   })
 
@@ -559,7 +571,7 @@ describe('POST /v1/resident-join/match', () => {
 
     expect(res.data).toMatchObject({
       outcome: 'needs_confirmation',
-      candidate: { personId: PERSON_B },
+      candidate: { firstName: expect.any(String) },
       match: { matchedOn: 'name_and_address' },
       // The name is one edit away, so a yes is not taken: the card offers
       // only "That's not me".

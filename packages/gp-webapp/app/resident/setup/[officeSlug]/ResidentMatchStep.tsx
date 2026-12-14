@@ -110,7 +110,6 @@ export default function ResidentMatchStep({
       const { data } = await clientRequest('POST /v1/resident-join/match', {
         officeSlug,
         decision,
-        personId: decision === 'confirm' ? result.candidate.personId : null,
       })
       // `unavailable` means the read behind the answer could not finish and
       // nothing was written, so this is the one response that must NOT send the

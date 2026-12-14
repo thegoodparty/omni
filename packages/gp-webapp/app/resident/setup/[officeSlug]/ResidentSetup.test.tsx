@@ -35,10 +35,9 @@ vi.mock('@shared/AddressAutocomplete', () => ({
 }))
 
 const CANDIDATE = {
-  personId: '0a0a0a0a-0000-4000-8000-00000000000a',
   firstName: 'Jane',
   lastName: 'Doe',
-  age: 41,
+  age: null,
   addressLine: '12 Elm St',
 }
 

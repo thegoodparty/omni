@@ -116,6 +116,16 @@ new Date()` server-side, on the caller's membership for that office. A
   below it. `streetNameKey` drops one pre-direction, one designator and one
   post-direction, each only in its own position, so `123 North Street` keeps
   'north' and `123 Fox Run Rd` keeps 'foxrun'.
+- **The match discloses only what the resident brought.** The candidate is a
+  name, plus the street only when the address was the thing that agreed — and
+  that is the street the resident just typed. `age` is always `null`, and the
+  candidate carries no internal person id (`personId` is gone from the contract
+  and from the request). It has to be that narrow: anyone can join an office's
+  panel, give consent, and type a target voter's name and address, so anything
+  beyond what they typed turns this route into a voter-file lookup. The
+  caller's OWN id still comes back, as `residentPersonId`, and that is not a
+  disclosure. A verified second channel is what would let the card show more.
+  ADR `2026-12-13-confirm-needs-a-second-channel`.
 - **A name-only candidate is shown, and so is every candidate, without a
   confirm.** `isWorthShowing` decides what is offered (`reject` mints and always
   works); nothing is confirmable, for the reason above.

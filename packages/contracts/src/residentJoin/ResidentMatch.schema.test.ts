@@ -22,13 +22,25 @@ describe('ResidentMatchRequestSchema', () => {
     ).toEqual({ officeSlug: 'eo-city', decision: 'reject' })
   })
 
-  it('requires the person a confirm is confirming', () => {
-    expect(() =>
+  it('requires no person to confirm, because confirming is refused on decision alone', () => {
+    expect(
       ResidentMatchRequestSchema.parse({
         officeSlug: 'eo-city',
         decision: 'confirm',
       }),
-    ).toThrow(/confirm needs the person/)
+    ).toEqual({ officeSlug: 'eo-city', decision: 'confirm' })
+  })
+
+  // An id on the body has nothing to act on, so it must not survive parsing and
+  // give a later change something to bind.
+  it('drops a person id the caller sends', () => {
+    expect(
+      ResidentMatchRequestSchema.parse({
+        officeSlug: 'eo-city',
+        decision: 'confirm',
+        personId: '0a0a0a0a-0000-4000-8000-00000000000a',
+      }),
+    ).toEqual({ officeSlug: 'eo-city', decision: 'confirm' })
   })
 
   it('rejects a decision it does not know', () => {
@@ -48,7 +60,6 @@ describe('ResidentMatchResponseSchema', () => {
       residentPersonId: null,
       confirmable: true,
       candidate: {
-        personId: 'person-a',
         firstName: 'Jane',
         lastName: 'Doe',
         age: 41,
@@ -62,8 +73,35 @@ describe('ResidentMatchResponseSchema', () => {
       },
     })
 
-    expect(parsed.candidate?.personId).toBe('person-a')
+    expect(parsed.candidate?.firstName).toBe('Jane')
     expect(parsed.match?.matchedOn).toBe('name_and_address')
+  })
+
+  // The candidate is a name the resident is asked to recognise, not a lookup
+  // result about somebody else: no internal id, and nothing the caller did not
+  // bring. A `personId` here used to let any resident read back an internal
+  // voter id for a typed name.
+  it('carries no internal person id on the candidate', () => {
+    const parsed = ResidentMatchResponseSchema.parse({
+      outcome: 'verified',
+      residentPersonId: null,
+      confirmable: false,
+      candidate: {
+        firstName: 'Jane',
+        lastName: 'Doe',
+        age: null,
+        addressLine: '123 Oak St',
+        personId: 'person-a',
+      },
+      match: null,
+    })
+
+    expect(parsed.candidate).toEqual({
+      firstName: 'Jane',
+      lastName: 'Doe',
+      age: null,
+      addressLine: '123 Oak St',
+    })
   })
 
   it('carries a recorded person with no candidate', () => {

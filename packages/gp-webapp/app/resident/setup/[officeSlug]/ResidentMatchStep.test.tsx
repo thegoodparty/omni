@@ -12,10 +12,9 @@ vi.mock('next/navigation', () => ({
 }))
 
 const CANDIDATE = {
-  personId: '0a0a0a0a-0000-4000-8000-00000000000a',
   firstName: 'Jane',
   lastName: 'Doe',
-  age: 41,
+  age: null,
   addressLine: '123 Oak St',
 }
 
@@ -50,7 +49,7 @@ describe('ResidentMatchStep', () => {
     renderStep()
 
     expect(await screen.findByText('Jane Doe')).toBeInTheDocument()
-    expect(screen.getByText('123 Oak St, 41')).toBeInTheDocument()
+    expect(screen.getByText('123 Oak St')).toBeInTheDocument()
     expect(
       screen.getByText('We matched your name and your address.'),
     ).toBeInTheDocument()
@@ -100,7 +99,7 @@ describe('ResidentMatchStep', () => {
     await user.click(screen.getByTestId('resident-match-reject'))
 
     expect(writes).toEqual([
-      { officeSlug: 'eo-city-council', decision: 'reject', personId: null },
+      { officeSlug: 'eo-city-council', decision: 'reject' },
     ])
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
@@ -198,7 +197,7 @@ describe('ResidentMatchStep', () => {
         ...VERIFIED,
         outcome: 'needs_confirmation',
         confirmable: false,
-        candidate: { ...CANDIDATE, age: null, addressLine: null },
+        candidate: { ...CANDIDATE, addressLine: null },
         match: {
           nameAgrees: true,
           phoneAgrees: false,
@@ -214,8 +213,8 @@ describe('ResidentMatchStep', () => {
     // name is the resident's own and anyone could type a stranger's.
     expect(screen.queryByTestId('resident-match-confirm')).toBeNull()
     expect(screen.getByTestId('resident-match-reject')).toBeInTheDocument()
-    // A name-only candidate withholds the stranger's street and age, so the
-    // card carries nothing but the name.
+    // A name-only candidate withholds the street, and every candidate withholds
+    // the age, so the card carries nothing but the name.
     expect(screen.queryByText(/123 Oak St/)).not.toBeInTheDocument()
   })
 
@@ -242,7 +241,7 @@ describe('ResidentMatchStep', () => {
   })
 
   // A candidate whose first name is one edit away is still offered, and still
-  // shows its street and age, so the card must not claim the resident's own
+  // shows the street that agreed, so the card must not claim the resident's own
   // name matched. `nameAgrees` is what says which of the two it is.
   it('says a similar name matched when the first name did not', async () => {
     api.mock('POST /v1/resident-join/match', {

@@ -20,12 +20,19 @@ export const RESIDENT_MATCH_OUTCOMES = [
 export const ResidentMatchOutcomeSchema = z.enum(RESIDENT_MATCH_OUTCOMES)
 export type ResidentMatchOutcome = z.infer<typeof ResidentMatchOutcomeSchema>
 
-// What the resident is asked to recognise. Enough to tell themselves apart
-// from a namesake: name, age and the street they live on.
+// What the resident is asked to recognise: a name and nothing that would make
+// this route a lookup for somebody else. It deliberately carries NO internal
+// person id — the id is the caller's to receive only as `residentPersonId`,
+// once they have been matched to themselves — and no age, because age is a fact
+// about a voter the caller did not supply. `addressLine` survives for the one
+// case where the address was the thing that agreed, which the resident typed
+// themselves.
 export const ResidentMatchCandidateSchema = z.object({
-  personId: z.string(),
   firstName: z.string().nullable(),
   lastName: z.string().nullable(),
+  // Null on every response today. Kept on the shape so the card renders a
+  // candidate rather than a name, and so a later PR that can corroborate the
+  // answer (a verified channel, not typed fields) can fill it in.
   age: z.number().nullable(),
   addressLine: z.string().nullable(),
 })
@@ -61,16 +68,15 @@ export type ResidentMatchDecision = z.infer<typeof ResidentMatchDecisionSchema>
 // One route serves both halves: with no decision it runs the match and, when
 // nobody is a candidate, mints and records a new person; with a decision it
 // records the resident's answer.
-export const ResidentMatchRequestSchema = z
-  .object({
-    officeSlug: z.string().min(1).max(100),
-    decision: ResidentMatchDecisionSchema.optional(),
-    personId: z.guid().nullish(),
-  })
-  .refine((request) => request.decision !== 'confirm' || !!request.personId, {
-    message: 'A confirm needs the person it confirms',
-    path: ['personId'],
-  })
+//
+// The request carries no person id. `confirm` names nothing because confirming
+// is refused on `decision` alone — it needs a second channel the resident
+// cannot type here, so there is no id for the client to hand back. See ADR
+// `2026-12-13-confirm-needs-a-second-channel`.
+export const ResidentMatchRequestSchema = z.object({
+  officeSlug: z.string().min(1).max(100),
+  decision: ResidentMatchDecisionSchema.optional(),
+})
 export type ResidentMatchRequest = z.infer<typeof ResidentMatchRequestSchema>
 
 export const ResidentMatchResponseSchema = z.object({

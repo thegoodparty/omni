@@ -113,7 +113,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     officeSlug: string,
     user: User,
     decision?: 'confirm' | 'reject',
-    personId?: string | null,
   ): Promise<ResidentMatchResponse> {
     const { organization } = await this.residentJoin.assertConsented(
       officeSlug,
@@ -134,7 +133,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     }
 
     if (decision === 'confirm') {
-      if (!personId) throw new BadRequestException('No person to confirm')
       // Confirming is OFF until a second channel can corroborate it. Every
       // field the gate would check is typed by the resident themselves — their
       // own editable name and the address they entered — so anyone could join
@@ -240,14 +238,24 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
     // worth showing, because the others were never a question this screen asks.
     const decidesIt = !runnerUp || top.score > runnerUp.score
 
-    // Name and age alone when the name is all that agreed. The name is the
-    // part the resident was matched on, and showing the street of whoever
-    // else in the district happens to share it would turn one resident's
-    // sign-up into a name-to-home-address lookup on the voter file.
-    const disclosed: ResidentMatchCandidate =
-      top.candidate.addressAgrees || top.candidate.phoneAgrees
-        ? shown
-        : { ...shown, age: null, addressLine: null }
+    // The name alone, for every candidate. Showing the street of whoever else
+    // in the district happens to share a name would turn one resident's
+    // sign-up into a name-to-home-address lookup on the voter file, so it is
+    // only shown when the address was the thing that agreed — and that is the
+    // address the resident just typed. Age is withheld outright: it is a fact
+    // about a voter the caller never supplied, and on the public voter file it
+    // is enough to re-identify someone whose name is already common. Nothing
+    // corroborates this answer yet, so the card shows nothing the caller did
+    // not bring.
+    const disclosed: ResidentMatchCandidate = {
+      firstName: shown.firstName,
+      lastName: shown.lastName,
+      age: null,
+      addressLine:
+        top.candidate.addressAgrees || top.candidate.phoneAgrees
+          ? shown.addressLine
+          : null,
+    }
 
     return {
       candidate: shown,
@@ -383,7 +391,6 @@ export class ResidentMatchService extends createPrismaBase(MODELS.User) {
         [
           person.id,
           {
-            personId: person.id,
             firstName: person.firstName,
             lastName: person.lastName,
             age: person.age,

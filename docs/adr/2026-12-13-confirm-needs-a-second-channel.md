@@ -17,9 +17,15 @@ superseded_by:
 
 `POST /v1/resident-join/match` refuses `decision: 'confirm'` with a 400, and
 `ResidentMatchResponse.confirmable` is always `false`. The route stays, the
-contract shape stays, and the offer is unchanged: the candidate is still shown,
-still with the facts that agreed, and `reject` still works and still mints. Only
-the write that would bind a pre-existing voter id is refused.
+contract shape stays, and `reject` still works and still mints. Only the write
+that would bind a pre-existing voter id is refused.
+
+The read is closed as well, because refusing the write while still answering
+the question would leave the same lookup one request away. The candidate this
+route returns is a name the resident typed, plus the street **only** when the
+address was the thing that agreed — which is the street the resident typed.
+`age` is always `null`, and the candidate carries no internal person id; the
+only id on the response is the caller's own `residentPersonId`.
 
 This holds in the house's standing position that nothing unrecoverable is
 written on evidence the writer supplied. It is not a risk acceptance.
@@ -43,6 +49,14 @@ across every office — to the wrong account. The real voter's own confirm then
 hits the unique constraint and returns `unavailable` with no way back, because
 nothing in the product can undo the binding.
 
+The same attacker gets a read for free unless the read is closed too. Before
+this record the candidate carried `age` and the internal `personId`, so a
+resident who typed a stranger's name and address learned whether the name is
+registered at that address, how old they are, and an id they could carry into
+another endpoint — at no cost, with no corroboration, and repeatably as they
+vary the input. That is a voter-file lookup wearing an onboarding step, and a
+refused confirm does not stop it.
+
 A wrong claim that is permanent and unrecoverable is worse than a button that is
 not there. The step's whole value is that a resident tells us who they are; a
 button that cannot tell a resident from someone who typed their name is not
@@ -64,10 +78,16 @@ it narrows which strings agree, not who is asking.
   product, not something an agent records on their behalf.
 - **Remove the confirm route.** A later PR is additive if the route and the
   contract stay; removing and re-adding them churns the contract for no gain.
+- **Keep disclosing age behind the refused confirm.** "It cannot be claimed"
+  answers the write, not the read: the attacker never needed the claim, only
+  the answer. Withholding costs the card nothing it cannot get from the resident
+  later, once a channel can corroborate them.
 
 ## Revisit if
 
 A verified second channel exists on the resident path (a verified phone or a
-code), at which point `confirm` is re-enabled against it and `confirmable`
-becomes a real answer again. Also revisit if the resident's address ever comes
-from a place we verified rather than from a form field.
+code), at which point `confirm` is re-enabled against it, `confirmable`
+becomes a real answer again, and the candidate can show what recognising
+somebody actually needs — age and street included — because the answer is
+corroborated rather than typed. Also revisit if the resident's address ever
+comes from a place we verified rather than from a form field.

@@ -116,11 +116,6 @@ export class ResidentJoinController {
     body: ResidentMatchRequest,
     @ReqUser() user: User,
   ): Promise<ResidentMatchResponse> {
-    return this.residentMatch.match(
-      body.officeSlug,
-      user,
-      body.decision,
-      body.personId,
-    )
+    return this.residentMatch.match(body.officeSlug, user, body.decision)
   }
 }
