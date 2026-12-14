@@ -27,8 +27,9 @@ export class OrdinanceCodePersistService extends createPrismaBase(
   // rather than by the model.
   //
   // `onArtifact` can run twice for one run (a crash after it, before the run is
-  // marked complete), and the same-run replay guard below is what makes the
-  // second call a no-op.
+  // marked complete). The artifact is dated from the run's own start below, so
+  // a replay rebuilds the identical artifact and the guards in `persistRecord`
+  // make the second call a no-op.
   async onAgentArtifact(
     run: { runId: string; organizationSlug: string },
     output: FindExistingOrdinancesOutput,
@@ -52,7 +53,7 @@ export class OrdinanceCodePersistService extends createPrismaBase(
     const artifact = findExistingOrdinancesArtifact(output, {
       runId: run.runId,
       organizationSlug: agentRun.organizationSlug,
-      generatedAt: formatISO(new Date()),
+      generatedAt: formatISO(agentRun.createdAt),
     })
     await this.persistRecord(
       {
