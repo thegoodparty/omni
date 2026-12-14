@@ -121,14 +121,9 @@ new Date()` server-side, on the caller's membership for that office. A
   works); nothing is confirmable, for the reason above.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
   `findPeople` read-back) receive the caller's signal, and the match's own
-  budget races the read and aborts it when the resident's 15s runs out. The
-  signal is deliberately NOT handed to the submit itself: until that response
-  arrives there is no statement id to cancel, so aborting it would orphan a
-  statement running under `on_wait_timeout: 'CONTINUE'`. The submit finishes and
-  the abort is honoured on the next line. Agent reads keep the signal on their
-  submit, because they submit with `CANCEL` and the warehouse stops the
-  statement itself. How long the submit waits is the statement client's
-  business, not this module's: do not re-add a parameter here for it.
+  budget races the read and aborts it when the resident's 15s runs out. How
+  long the submit waits is the statement client's business, not this module's:
+  do not re-add a parameter here for it.
 - **`unavailable` after an answer keeps the resident on the step.** The first
   read treats it as "try again next visit" and forwards them on. A decision that
   comes back `unavailable` wrote nothing, so the step shows its retry alert

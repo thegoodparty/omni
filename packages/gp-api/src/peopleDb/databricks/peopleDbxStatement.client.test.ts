@@ -103,8 +103,8 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
-        wait_timeout: '30s',
-        on_wait_timeout: 'CONTINUE',
+        wait_timeout: '10s',
+        on_wait_timeout: 'CANCEL',
         warehouse_id: 'wh1',
       })
     })
@@ -184,8 +184,41 @@ describe('PeopleDbxStatementClient', () => {
       )
     })
 
-    // The distinct error type is what lets the caller answer 504 rather than
-    // 500, matching how the Postgres path classifies SQLSTATE 57014.
+    // `on_wait_timeout: 'CANCEL'` is the mechanism that stops an inline read,
+    // and the warehouse reports it as a state on a 200 — so the caller has to
+    // get the timeout type it already classifies as a 504, not an unmapped
+    // response error that surfaces as a 500.
+    it('surfaces a warehouse-cancelled submit as a typed timeout', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'CANCELED' } }),
+      )
+
+      await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
+        PeopleDbxTimeoutError,
+      )
+    })
+
+    // A request that went away is a 499, never a 504: the client-aborted error
+    // exists to keep superseded reads out of the >=500 alert filter, and a
+    // CANCELED first response is exactly what a superseded submit now returns.
+    it('reports a cancelled submit as an aborted client when the request aborted', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'CANCELED' } }),
+      )
+      const aborter = new AbortController()
+      aborter.abort()
+
+      await expect(
+        requestAbortSignal.run(aborter.signal, () =>
+          client.query(stmt('SELECT 1')),
+        ),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+    })
+
+    // The typed timeout is what lets the caller answer 504 rather than 500. The
+    // winner of this race has to be decided by whether the caller actually
+    // aborted, not by which check `awaitCompletion` happened to reach first: a
+    // cancel-on-abort can come back as CANCELED too, and that is a 499.
     it('raises a typed timeout once the ceiling passes', async () => {
       const start = Date.now()
       vi.spyOn(Date, 'now').mockImplementation(() => start)
@@ -228,46 +261,6 @@ describe('PeopleDbxStatementClient', () => {
       expect(JSON.parse(String(callAt(0).init?.body))).not.toHaveProperty(
         'row_limit',
       )
-    })
-
-    it('cancels the statement the submit created when the abort fired mid-submit', async () => {
-      const aborter = new AbortController()
-      // The resident's budget expires while the POST is still open, which is
-      // exactly when there is no id yet to cancel. The submit has to be allowed
-      // to finish so the id arrives to cancel with.
-      fetchMock.mockImplementationOnce(() => {
-        aborter.abort()
-        return Promise.resolve(
-          jsonResponse({ statement_id: 's1', status: { state: 'RUNNING' } }),
-        )
-      })
-
-      await expect(
-        client.query(stmt('SELECT 1'), { signal: aborter.signal }),
-      ).rejects.toThrow(PeopleDbxClientAbortedError)
-
-      expect(callsMatching('/cancel')).toHaveLength(1)
-      // One submit and one cancel; no polling of a statement nobody wants.
-      expect(fetchMock).toHaveBeenCalledTimes(2)
-    })
-
-    // The submit POST must not carry the caller's signal: aborting it drops the
-    // request before the id comes back, and the statement then runs to the
-    // warehouse ceiling with nothing for `cancel()` to name.
-    it('does not abort the submit itself, only the work after it', async () => {
-      const aborter = new AbortController()
-      fetchMock.mockImplementationOnce(() => {
-        aborter.abort()
-        return Promise.resolve(
-          jsonResponse({ statement_id: 's1', status: { state: 'SUCCEEDED' } }),
-        )
-      })
-
-      await expect(
-        client.query(stmt('SELECT 1'), { signal: aborter.signal }),
-      ).rejects.toThrow(PeopleDbxClientAbortedError)
-
-      expect(callAt(0).init?.signal).toBeUndefined()
     })
 
     // A pg-boss worker has no HTTP request to hang a signal on, so the tool

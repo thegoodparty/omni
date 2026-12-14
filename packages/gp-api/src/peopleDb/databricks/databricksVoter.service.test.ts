@@ -238,6 +238,35 @@ describe('DatabricksVoterService', () => {
       ).rejects.toThrow(GatewayTimeoutException)
     })
 
+    // The match runs under the resident's own budget, and anything here that
+    // is not a 504/502 is not the retryable answer it turns into `unavailable`.
+    // `on_wait_timeout: 'CANCEL'` surfaces as this timeout, so the import
+    // match and the resident's read of it both stay on the path they already
+    // handle rather than landing on a 500.
+    it('translates the warehouse cancelling a submit into a 504', async () => {
+      query.mockRejectedValueOnce(new PeopleDbxTimeoutError(10_000))
+
+      const cancelled = await service
+        .matchContactUploadRows(DISTRICT_ID, { base: 'voters' }, [
+          {
+            rowIndex: 0,
+            firstKey: 'jane',
+            firstAliases: ['jane'],
+            lastKey: 'doe',
+            cell: null,
+            landline: null,
+            house: '1',
+            streetKey: 'main',
+            zip: '90210',
+          },
+        ])
+        .catch((err: GatewayTimeoutException) => err.getResponse())
+
+      expect(cancelled).toMatchObject({
+        errorCode: 'VOTER_QUERY_TIMEOUT',
+      })
+    })
+
     // There is no fallback store, so an unreachable warehouse has to surface as
     // a diagnosable 502 — and critically NOT as an empty result, which the
     // product reads as "this office has no constituent data".
