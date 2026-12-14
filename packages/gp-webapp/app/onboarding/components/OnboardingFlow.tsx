@@ -473,7 +473,7 @@ export default function OnboardingFlow({
   const campaign = contextCampaign ?? initialCampaign
   const [user] = useUser()
   const effectiveSteps: NonEmptyArray<OnboardingStepConfig> = ONBOARDING_STEPS
-  // Only hydrate from campaign if explicitly resuming (not on first onboarding visit)
+  // Only prefill from the saved campaign if explicitly resuming (not on first onboarding visit)
   // If the router has ?resume=1 or similar, you could use that; for now, always start fresh
   const [answers, setAnswers] = useState<OnboardingAnswers>({})
   const [activeStepId, setActiveStepId] = useState<OnboardingStepId>(
@@ -873,7 +873,7 @@ export default function OnboardingFlow({
     // session. POST /campaigns returns the bare campaign without
     // raceTargetMetrics — those are only computed by GET /campaigns/mine —
     // so we invalidate instead of seeding the cache, forcing the next read
-    // to refetch the fully-hydrated record.
+    // to refetch the complete record, with those computed fields.
     void queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
     await identifyUser(user?.id, {
       ...trackingProperties,
@@ -1050,7 +1050,7 @@ export default function OnboardingFlow({
       return false
     }
     // Launch flips isActive + recomputes raceTargetMetrics on the next read.
-    // Invalidate so /dashboard's CampaignProvider refetches the hydrated
+    // Invalidate so /dashboard's CampaignProvider refetches the complete
     // campaign instead of serving the stale (or missing-metrics) entry that
     // was cached earlier in this session.
     void queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
