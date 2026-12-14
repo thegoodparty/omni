@@ -56,8 +56,9 @@ not the burst.
 
 A genuinely large candidate-sites usage event reaches a person through
 `ar_default`'s owner email rather than a swarm ticket. Alerts stay recorded in
-Observability. The monitor and its link carry `protect: true`, so the removal
-takes two applies: one drops the protection, the next deletes the link.
+Observability. The monitor carries `protect: true`; its link did too, and a
+protected resource cannot be deleted, so the removal takes two PRs: the first
+drops the link's protection, the second deletes the link.
 
 ## Revisit if
 
