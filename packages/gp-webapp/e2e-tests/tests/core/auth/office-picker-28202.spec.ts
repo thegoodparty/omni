@@ -145,14 +145,21 @@ test('a failed office hydration keeps the row selected and the step completable'
     .first()
   await office.waitFor({ state: 'visible', timeout: 30000 })
 
-  // Fail the hydrate read the way a replaced snapshot row does.
-  await page.route('**/api/v1/elections/race-by-id*', (route) =>
-    route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ message: 'Not Found', statusCode: 404 }),
-    }),
-  )
+  // Fail both hydrate reads: `race-by-id` the way a replaced snapshot row does,
+  // and the older position lookup the app falls back to for a gp-api that has
+  // not shipped the new route yet.
+  for (const route of [
+    '**/api/v1/elections/race-by-id*',
+    '**/api/v1/elections/race-by-position*',
+  ]) {
+    await page.route(route, (r) =>
+      r.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Not Found', statusCode: 404 }),
+      }),
+    )
+  }
 
   await office.click()
 

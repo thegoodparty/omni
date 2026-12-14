@@ -383,7 +383,14 @@ describe('OfficeSelectionStep', () => {
     // the BallotReady hash, so a failed hydrate leaves the selection standing
     // rather than clearing it and dead-ending the step (ENG-11899).
     expect(onSelect).toHaveBeenLastCalledWith(
-      expect.objectContaining({ raceId: 'br-hash-1', positionId: 'br-pos-1' }),
+      expect.objectContaining({
+        raceId: 'br-hash-1',
+        positionId: 'br-pos-1',
+        // The lean row's display level is title-case and `details.ballotLevel`
+        // is enum-validated server-side; its election carries no state.
+        level: 'LOCAL',
+        state: 'WY',
+      }),
     )
   })
 

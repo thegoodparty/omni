@@ -230,7 +230,7 @@ describe('BallotRaces', () => {
       id: 'race-1',
       brHashId: 'br-hash-123',
       brPositionId: 'br-pos-123',
-      position: { id: 'pos-1', name: 'Mayor' },
+      position: { id: 'pos-1', name: 'Mayor', level: 'City', state: 'TX' },
       election: { id: 'elec-1', electionDay: '2026-11-03' },
     }
 
@@ -242,7 +242,10 @@ describe('BallotRaces', () => {
       },
     })
 
-    vi.mocked(clientRequest).mockRejectedValueOnce(new Error('boom'))
+    // Both lookups fail: the snapshot row is gone, and so is the live race.
+    vi.mocked(clientRequest)
+      .mockRejectedValueOnce(new Error('no snapshot row'))
+      .mockRejectedValueOnce(new Error('no live race'))
 
     const onSelect = vi.fn()
 
@@ -263,12 +266,28 @@ describe('BallotRaces', () => {
       )
     })
 
+    // The older position lookup is the second attempt, so a gp-api that has not
+    // shipped race-by-id yet still hydrates.
+    expect(clientRequest).toHaveBeenCalledWith(
+      'GET /v1/elections/race-by-position',
+      {
+        brPositionId: 'br-pos-123',
+        zip: '78701',
+        electionDate: '2026-11-03',
+      },
+    )
+
     // The click is not swallowed: OfficeStep saves `id` as `details.raceId`,
     // which gp-api resolves as a BallotReady race hash, so the listed row's hash
     // replaces its elections-db uuid (ENG-11899).
+    // OfficeStep saves this row as-is, so the list row's title-case display
+    // level has to arrive enum-valid and its missing election state has to come
+    // from the position: `details.ballotLevel` is validated server-side.
     expect(onSelect).toHaveBeenCalledWith({
       ...leanRace,
       id: 'br-hash-123',
+      position: { ...leanRace.position, level: 'CITY' },
+      election: { ...leanRace.election, state: 'TX' },
     })
   })
 
@@ -363,7 +382,9 @@ describe('BallotRaces', () => {
       },
     })
 
-    vi.mocked(clientRequest).mockRejectedValueOnce(new Error('boom'))
+    vi.mocked(clientRequest)
+      .mockRejectedValueOnce(new Error('no snapshot row'))
+      .mockRejectedValueOnce(new Error('no live race'))
 
     const onSelect = vi.fn()
 

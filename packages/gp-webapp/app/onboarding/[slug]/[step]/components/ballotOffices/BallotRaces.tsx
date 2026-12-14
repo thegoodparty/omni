@@ -21,6 +21,7 @@ import { Campaign } from 'helpers/types'
 import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
+import { toBallotReadyPositionLevel } from 'app/onboarding/shared/officeLevel'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -187,29 +188,48 @@ export default function BallotRaces({
   }
 
   const hydrateRace = async (race: Race): Promise<Race | null> => {
-    try {
-      // Hydrate from the race row the list came from. Asking BallotReady for
-      // the office again by position and date could fail for an office the
-      // list offered, which left the click doing nothing and invited a retry
-      // that could never work (ENG-11899).
-      const { data } = await clientRequest('GET /v1/elections/race-by-id', {
-        raceId: race.id,
-      })
-      // Pass the hydrated race through unchanged so `data.id` (the BallotReady
-      // race hash) ends up on the selected race. The card-selected check uses
-      // `matchesSelected` which compares via (brPositionId, electionDay), so
-      // dropping the previous `id: race.id` override no longer breaks the UI.
-      return data
-    } catch (error) {
-      reportClientError(error, {
-        context: 'onboarding.ballotRaces.hydrateRace',
-        raceId: race.id,
-        brPositionId: race.brPositionId,
-        electionDate: race.election?.electionDay,
-        zip,
-      })
-      return null
+    // Hydrate from the race row the list came from. Asking BallotReady for the
+    // office again by position and date could fail for an office the list
+    // offered, which left the click doing nothing and invited a retry that
+    // could never work (ENG-11899).
+    const attempts = [
+      () => clientRequest('GET /v1/elections/race-by-id', { raceId: race.id }),
+    ]
+    if (race.brPositionId && race.election?.electionDay) {
+      // The position lookup is a second attempt, not the primary one: a gp-api
+      // revision that predates `race-by-id` (the deploy window, or a preview
+      // pairing this app with dev gp-api) answers exactly as a race the
+      // snapshot no longer has.
+      const { brPositionId, election } = race
+      attempts.push(() =>
+        clientRequest('GET /v1/elections/race-by-position', {
+          brPositionId,
+          zip: zip as string,
+          electionDate: election.electionDay,
+        }),
+      )
     }
+    let lastError: unknown
+    for (const attempt of attempts) {
+      try {
+        // The hydrated race is passed through unchanged so its BallotReady race
+        // hash ends up on the selected race. The card-selected check uses
+        // `matchesSelected`, which compares via (brPositionId, electionDay), so
+        // dropping the previous `id: race.id` override no longer breaks the UI.
+        const { data } = await attempt()
+        return data
+      } catch (error) {
+        lastError = error
+      }
+    }
+    reportClientError(lastError, {
+      context: 'onboarding.ballotRaces.hydrateRace',
+      raceId: race.id,
+      brPositionId: race.brPositionId,
+      electionDate: race.election?.electionDay,
+      zip,
+    })
+    return null
   }
 
   const handleSelect = async (race: { id: string }) => {
@@ -236,8 +256,22 @@ export default function BallotRaces({
     // so the row's elections-db uuid must never be saved in its place. A row
     // with no hash has no BallotReady race to hand over, so it stays the
     // blocking error it was (ENG-11899).
+    // OfficeStep saves this row straight onto the campaign, so it has to be in
+    // the shape the campaign schema takes: the list row's display level is
+    // title-case and its election carries no state.
     const fallback = matchedRace.brHashId
-      ? { ...matchedRace, id: matchedRace.brHashId }
+      ? {
+          ...matchedRace,
+          id: matchedRace.brHashId,
+          position: {
+            ...matchedRace.position,
+            level: toBallotReadyPositionLevel(matchedRace.position?.level),
+          },
+          election: {
+            ...matchedRace.election,
+            state: matchedRace.election?.state ?? matchedRace.position?.state,
+          },
+        }
       : null
     const chosen = hydrated ?? fallback
     if (!chosen) {
