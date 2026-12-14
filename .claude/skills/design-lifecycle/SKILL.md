@@ -141,8 +141,8 @@ aside, so the page reads for the feature and the method stays general.
 6. **List the moments where cadences meet or hand off,** and what the user
    needs from the product at each. User's terms only.
 7. **List return triggers.** Stop and ask first (stop 3). Mark each as
-   exists today or new, with its channel and what it leads with. Merge before
-   you add.
+   exists today or new, with when it fires and what it leads with. Merge
+   before you add.
 8. **Turn the lifecycle into a roadmap:** each long-running goal (here, a
    priority) across the coming beats of the cadence, with where each date came
    from and a nudge at each milestone.
