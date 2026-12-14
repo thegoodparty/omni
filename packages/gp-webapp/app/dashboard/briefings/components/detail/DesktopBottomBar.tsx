@@ -1,6 +1,9 @@
 'use client'
 
-import { MessageSquare, Sparkles } from 'lucide-react'
+import {
+  MessageSquareIcon,
+  SparklesIcon,
+} from '@styleguide/components/ui/icons'
 import { Button } from '@styleguide'
 import { useAnnotationsCtx } from '../annotations/AnnotationsScope'
 
@@ -34,7 +37,7 @@ export default function DesktopBottomBar(): React.JSX.Element {
           }
           className="text-sm!"
         >
-          <MessageSquare className="size-4" aria-hidden />
+          <MessageSquareIcon className="size-4" aria-hidden />
           Notes
         </Button>
         <Button
@@ -47,7 +50,7 @@ export default function DesktopBottomBar(): React.JSX.Element {
           }
           className="text-sm!"
         >
-          <Sparkles className="size-4" aria-hidden />
+          <SparklesIcon className="size-4" aria-hidden />
           Assistant
         </Button>
       </div>

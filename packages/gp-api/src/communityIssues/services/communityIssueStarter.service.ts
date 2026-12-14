@@ -12,7 +12,6 @@ import {
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { cleanRecapLine } from '@/priorities/util/focusCards.util'
-import { BraintrustService } from '@/vendors/braintrust/braintrust.service'
 import { GEMINI_MODEL } from '@/vendors/google/gemini.types'
 import { GeminiService } from '@/vendors/google/services/gemini.service'
 import { DetailSchema } from '../communityIssueArtifact.validation'
@@ -106,7 +105,6 @@ export class CommunityIssueStarterService extends createPrismaBase(
   constructor(
     private readonly organizations: OrganizationsService,
     private readonly gemini: GeminiService,
-    private readonly braintrust: BraintrustService,
   ) {
     super()
   }
@@ -127,17 +125,23 @@ export class CommunityIssueStarterService extends createPrismaBase(
   // has a top list (starter or agent), lacks an office, or the search finds
   // nothing usable; the full run still produces the list either way. A call
   // made while one for the same org is running shares that call's result.
-  seed(organizationSlug: string): Promise<number> {
+  seed(
+    organizationSlug: string,
+    { retryGeneration = false } = {},
+  ): Promise<number> {
     const running = this.inFlight.get(organizationSlug)
     if (running) return running
-    const started = this.seedOnce(organizationSlug).finally(() => {
-      this.inFlight.delete(organizationSlug)
-    })
+    const started = this.seedOnce(organizationSlug, retryGeneration).finally(
+      () => this.inFlight.delete(organizationSlug),
+    )
     this.inFlight.set(organizationSlug, started)
     return started
   }
 
-  private async seedOnce(organizationSlug: string): Promise<number> {
+  private async seedOnce(
+    organizationSlug: string,
+    retryGeneration: boolean,
+  ): Promise<number> {
     if (await this.hasTopList(organizationSlug)) return 0
 
     const organization = await this.client.organization.findUnique({
@@ -154,16 +158,9 @@ export class CommunityIssueStarterService extends createPrismaBase(
 
     let issues: StarterIssue[]
     try {
-      issues = await this.braintrust.tracedNested(
-        'community-issues:starter',
-        () => this.generate(ctx.positionName, jurisdiction),
-        {
-          input: { office: ctx.positionName, jurisdiction },
-          metadata: { organizationSlug },
-          type: 'task',
-        },
-      )
+      issues = await this.generate(ctx.positionName, jurisdiction)
     } catch (err) {
+      if (retryGeneration) throw err
       this.logger.error(
         { err, organizationSlug },
         'starter community issues generation failed',
@@ -207,20 +204,14 @@ export class CommunityIssueStarterService extends createPrismaBase(
   ): Promise<StarterIssue[]> {
     const context = describeJurisdiction(office, jurisdiction)
     const searchPrompt = `${SEARCH_PROMPT}\n\n${CONTEXT_INSTRUCTION}\n\n${context}`
-    const search = await this.braintrust.tracedNested(
-      'gemini:search',
-      () =>
-        this.gemini.generateWithSearch(searchPrompt, { model: STARTER_MODEL }),
-      { input: { prompt: searchPrompt }, type: 'llm' },
-    )
+    const search = await this.gemini.generateWithSearch(searchPrompt, {
+      model: STARTER_MODEL,
+    })
     const structuredPrompt = `${STRUCTURED_PROMPT}\n\n${CONTEXT_INSTRUCTION}\n\n${context}\n\nSEARCH RESULTS:\n${search.text}\n\nReturn a JSON object matching the schema.`
-    const structured = await this.braintrust.tracedNested(
-      'gemini:structured',
-      () =>
-        this.gemini.generateStructured(structuredPrompt, StarterIssuesSchema, {
-          model: STARTER_MODEL,
-        }),
-      { input: { prompt: structuredPrompt }, type: 'llm' },
+    const structured = await this.gemini.generateStructured(
+      structuredPrompt,
+      StarterIssuesSchema,
+      { model: STARTER_MODEL },
     )
     return structured.issues.slice(0, MAX_STARTER_ISSUES)
   }

@@ -13,7 +13,7 @@ import {
  * This is deliberately a SECOND copy of the rules gp-admin applies in
  * `lib/parseResultsCsv.ts`. gp-admin's server action is the authority for
  * gp-admin; it is not the authority for gp-api. This endpoint is
- * AdminOrM2M-gated, so an M2M token or a replayed request reaches it without
+ * M2MOnly-gated, so an M2M token or a replayed request reaches it without
  * ever passing through a Next.js action, and it is the only thing standing
  * between a truncated file and rows written against real constituents.
  *

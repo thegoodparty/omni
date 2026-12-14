@@ -1,11 +1,8 @@
 import { useTestService } from '@/test-service'
 import {
-  ArtifactReviewResourceType,
-  ArtifactReviewVerdict,
   RaceOpponentContrastStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
-  UserRole,
 } from '@/generated/prisma'
 import { describe, expect, it } from 'vitest'
 
@@ -105,17 +102,6 @@ const generate = () =>
 const list = () =>
   service.client.get(LIST_PATH, { headers: { [ORG_SLUG_HEADER]: SLUG } })
 
-const verdictPath = (id: number) =>
-  `/v1/campaigns/mine/race-opponent/contrasts/${id}/review-verdict`
-
-// The verdict route is AdminOrM2MGuard-gated; the default test user is not an
-// admin, so a reviewer test must promote it first.
-const makeReviewerAdmin = () =>
-  service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
-
 describe('POST /v1/campaigns/mine/race-opponent/contrasts/generate', () => {
   it('returns a clean contrast directly (cleared, candidate-visible)', async () => {
     const campaign = await seedCampaign({ isPro: true })
@@ -211,7 +197,7 @@ describe('POST /v1/campaigns/mine/race-opponent/contrasts/generate', () => {
     expect(listed.data.contrasts).toHaveLength(1)
   })
 
-  it('routes a near-the-line contrast to review and hides it from the candidate read path until a passed verdict lands', async () => {
+  it('routes a near-the-line contrast to review and hides it from the candidate read path', async () => {
     const campaign = await seedCampaign({ isPro: true })
     await seedCompletedSelfPass(campaign.id)
     await seedOpponentFindings(campaign.id, [
@@ -237,107 +223,9 @@ describe('POST /v1/campaigns/mine/race-opponent/contrasts/generate', () => {
     // The inflation term was stripped by the deterministic tone pass.
     expect(pending.contrastSentence).not.toContain('corrupt')
 
-    // Apply a real passed verdict through the controller (no setVerdict mock).
-    await makeReviewerAdmin()
-    const passed = await service.client.put(
-      verdictPath(pending.id),
-      { verdict: ArtifactReviewVerdict.passed },
-      { headers: { [ORG_SLUG_HEADER]: SLUG } },
-    )
-    expect(passed.status).toBe(200)
-    expect(passed.data.verdict).toBe(ArtifactReviewVerdict.passed)
-
-    // The verdict created a real ArtifactReview record for the contrast.
-    const review = await service.prisma.artifactReview.findFirstOrThrow({
-      where: {
-        resourceType: ArtifactReviewResourceType.race_opponent_contrast,
-        resourceId: String(pending.id),
-      },
-    })
-    expect(review.verdict).toBe(ArtifactReviewVerdict.passed)
-
-    // Now candidate-visible.
-    const afterVerdict = await list()
-    expect(afterVerdict.data.contrasts).toHaveLength(1)
-    expect(afterVerdict.data.contrasts[0].status).toBe(
-      RaceOpponentContrastStatus.cleared,
-    )
-  })
-
-  it('a failed verdict blocks the contrast (stays hidden, carries the reason)', async () => {
-    const campaign = await seedCampaign({ isPro: true })
-    await seedCompletedSelfPass(campaign.id)
-    await seedOpponentFindings(campaign.id, [
-      { category: 'voting_record', claim: INFLATED_CLAIM },
-    ])
-    await seedCandidatePosition(campaign.id, ISSUE, CANDIDATE_STANCE)
-
-    await generate()
-    const pending = await service.prisma.raceOpponentContrast.findFirstOrThrow({
-      where: { campaignId: campaign.id },
-    })
-
-    await makeReviewerAdmin()
-    const failed = await service.client.put(
-      verdictPath(pending.id),
-      {
-        verdict: ArtifactReviewVerdict.failed,
-        failReason: 'still reads as an attack',
-      },
-      { headers: { [ORG_SLUG_HEADER]: SLUG } },
-    )
-    expect(failed.status).toBe(200)
-    expect(failed.data.failReason).toBe('still reads as an attack')
-
-    const blocked = await service.prisma.raceOpponentContrast.findUniqueOrThrow(
-      {
-        where: { id: pending.id },
-      },
-    )
-    expect(blocked.status).toBe(RaceOpponentContrastStatus.blocked)
-
-    const listed = await list()
-    expect(listed.data.contrasts).toHaveLength(0)
-  })
-
-  it('409s when applying a verdict to an already-cleared contrast', async () => {
-    const campaign = await seedCampaign({ isPro: true })
-    await seedCompletedSelfPass(campaign.id)
-    await seedOpponentFindings(campaign.id, [
-      { category: 'voting_record', claim: INFLATED_CLAIM },
-    ])
-    await seedCandidatePosition(campaign.id, ISSUE, CANDIDATE_STANCE)
-
-    await generate()
-    const pending = await service.prisma.raceOpponentContrast.findFirstOrThrow({
-      where: { campaignId: campaign.id },
-    })
-    await makeReviewerAdmin()
-
-    const firstVerdict = await service.client.put(
-      verdictPath(pending.id),
-      { verdict: ArtifactReviewVerdict.passed },
-      { headers: { [ORG_SLUG_HEADER]: SLUG } },
-    )
-    expect(firstVerdict.status).toBe(200)
-
-    // A second verdict on the now-cleared contrast is a state conflict.
-    const secondVerdict = await service.client.put(
-      verdictPath(pending.id),
-      {
-        verdict: ArtifactReviewVerdict.failed,
-        failReason: 'changed my mind',
-      },
-      { headers: { [ORG_SLUG_HEADER]: SLUG } },
-    )
-    expect(secondVerdict.status).toBe(409)
-
-    // The contrast stayed cleared — the rejected verdict did not re-block it.
-    const unchanged =
-      await service.prisma.raceOpponentContrast.findUniqueOrThrow({
-        where: { id: pending.id },
-      })
-    expect(unchanged.status).toBe(RaceOpponentContrastStatus.cleared)
+    // Still absent on a re-read: nothing candidate-visible changed.
+    const stillHidden = await list()
+    expect(stillHidden.data.contrasts).toHaveLength(0)
   })
 
   it('rejects an out-of-allowlist category server-side (no contrast)', async () => {

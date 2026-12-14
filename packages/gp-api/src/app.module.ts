@@ -27,6 +27,7 @@ import { CrmModule } from '@/crm/crmModule'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ElectionsModule } from '@/elections/elections.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
+import { ResidentJoinModule } from '@/residentJoin/residentJoin.module'
 import { FeaturesModule } from '@/features/features.module'
 import { HealthModule } from '@/health/health.module'
 import { BlockedStateInterceptor } from '@/observability/blockedState/blockedState.interceptor'
@@ -57,7 +58,6 @@ import { SubscribeModule } from '@/subscribe/subscribe.module'
 import { TopIssuesModule } from '@/topIssues/topIssues.module'
 import { SessionsService } from '@/users/services/sessions.service'
 import { UsersModule } from '@/users/users.module'
-import { BraintrustModule } from '@/vendors/braintrust/braintrust.module'
 import { ContentfulModule } from '@/vendors/contentful/contentful.module'
 import { GeminiModule } from '@/vendors/google/gemini.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
@@ -105,7 +105,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
         return { cronJobs: enabled, intervals: enabled, timeouts: enabled }
       },
     }),
-    BraintrustModule,
     GeminiModule,
     CampaignStrategyModule,
     RaceOpponentModule,
@@ -172,6 +171,7 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     ArtifactReviewModule,
     ElectedOfficeModule,
     OrganizationsModule,
+    ResidentJoinModule,
     OnboardingModule,
     SpeechModule,
     BriefingChatsModule,

@@ -1,3 +1,4 @@
+import { AxiosHeaders } from 'axios'
 import type Stripe from 'stripe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
@@ -9,6 +10,7 @@ import {
 } from '@/shared/util/textPricing.util'
 import { PurchaseType } from '@/payments/purchase.types'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { PeerlyHttpService } from '@/vendors/peerly/services/peerlyHttp.service'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
@@ -231,6 +233,73 @@ const payWithPromo = async ({
   )
   return complete()
 }
+
+describe('Peerly job creation on a Win SMS hold checkout', () => {
+  it('links the job and list when Peerly returns an object for the assigned agent', async () => {
+    const draft = await seedReadyDraft(8_000)
+    const agentId = 'agent-1@mock-peerly'
+    const jobId = 'peerly-job-with-agent'
+    vi.mocked(
+      service.app.get(OutreachPeerlyAgentService).agentIdsForCampaign,
+    ).mockResolvedValue([agentId])
+    vi.mocked(
+      service.app.get(PeerlyP2pJobService).createPeerlyP2pJob,
+    ).mockRestore()
+    const response = {
+      status: 201,
+      statusText: 'Created',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    }
+    const peerlyPost = vi
+      .spyOn(service.app.get(PeerlyHttpService), 'post')
+      .mockRejectedValue(new Error('Unexpected Peerly POST'))
+      .mockResolvedValueOnce({ ...response, data: { media_id: 'media-1' } })
+      .mockResolvedValueOnce({
+        ...response,
+        data: {
+          Data: {
+            schedule_id: 1,
+            schedule_name: 'Send',
+            account: 'mock-peerly',
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        ...response,
+        data: {
+          id: jobId,
+          agents: { [agentId]: {} },
+          name: 'Send',
+          status: 'pending',
+          templates: [],
+        },
+      })
+      .mockResolvedValueOnce({ ...response, data: {} })
+
+    const res = await payWithPromo({
+      outreachId: draft.id,
+      holdInCents: calcTextAmountInCents(8_000),
+      discountInCents: 0,
+    })
+
+    expect(res.status).toBe(201)
+    expect(peerlyPost).toHaveBeenCalledWith(
+      '/1to1/jobs',
+      expect.objectContaining({ agent_ids: [agentId] }),
+    )
+    expect(peerlyPost).toHaveBeenCalledWith(`/1to1/jobs/${jobId}/assignlist`, {
+      list_id: PEERLY_LIST_ID,
+    })
+    const saved = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: draft.id },
+    })
+    expect(saved).toMatchObject({
+      projectId: jobId,
+      stripeCheckoutSessionId: SESSION_ID,
+    })
+  })
+})
 
 describe('a promotion code on a Win SMS hold checkout', () => {
   it('records the discount with the hold and captures the final count less the code', async () => {

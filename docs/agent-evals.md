@@ -36,6 +36,33 @@ export default defineExpectedResultEvalSuite('message_classifier', {
 
 See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. The automated SMS review's model half is the `sms_review` suite ([cases](../packages/gp-api/src/outreach/sms_review.cases.ts)); it needs `ANTHROPIC_API_KEY` and an `AI_MODELS` that names a catalog model, and its injection cases sit in the same file. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
 
+### Chat assertion suites
+
+A chat agent's assertion suite keeps its cases in `<suite>.cases.json` beside the eval file, checked by `AssertionCaseListSchema` from `@goodparty_org/contracts`. A case is fictional `turns`, a `condition` for people, and 1 to 4 `statements`. Each statement is judged alone against the transcript and never sees the condition, so it must stand on its own. Write one observable fact per statement, with no examples, no UI nouns the reply might not use, and no vague verbs like "explains". The file has two lists. `active` runs everywhere, including the PR guard. `knownFailing` holds cases that reproduce a failure the agent still has, and runs only with `JUDGE_KNOWN_FAILING=1`. Move a case to `active` in the PR that fixes the agent. Examples: [chief_of_staff_checks](../packages/gp-api/src/chats/general/chief-of-staff/chief_of_staff_checks.eval.ts) and [campaign_assistant_checks](../packages/gp-api/src/chats/general/campaign-manager/campaign_assistant_checks.eval.ts), whose `run` seeds the race on record and sets Pro unless a case says `"plan": "free"`. Decision: [ADR](adr/2026-12-11-chat-assertion-cases-live-in-a-json-list-with-a-known-failing-side.md).
+
+### Run against the preview
+
+An expected-result `run` gets only `{ annotate }`, with no signed-in user. To
+exercise the PR preview, create one inside `run` with `createPreviewContext`.
+It signs a new test user in to `JUDGE_CANDIDATE_URL` and returns the same
+`EvalContext` a pairwise suite gets, so `chatTurns` and `ctx.runAgent` work
+unchanged. Pass `annotate` so each turn lands on the attempt, and `profile` when
+the agent reads the office.
+
+```ts
+import { chatTurns, createPreviewContext } from '@goodparty_org/judge'
+
+run: async (input: string, { annotate }) => {
+  const ctx = await createPreviewContext({ mode: 'serve', annotate })
+  return chatTurns(ctx, { scope: 'chief_of_staff', turns: [input] })
+},
+```
+
+Each call makes a new user, so every attempt starts clean. It needs
+`JUDGE_CANDIDATE_URL` and `CLERK_SECRET_KEY`, which the PR guard sets, and
+fails the attempt naming whichever is missing. For what removes the test users
+afterwards, see [Signing in](../packages/judge/AGENTS.md#signing-in).
+
 ### Write checks in a case
 
 Import Vitest's `expect` for exact values. Use `expectResult('…')` for a
@@ -139,14 +166,10 @@ list marked `scored: false` is a normal case whose `condition` starts with
 
 The five `cases/<agent>.json` files those lists were are still in
 `packages/gp-api/src/chats/evals/judge/cases/`, but nothing judges them. The
-case scout reads case ids and conditions from the `campaign_assistant` and
-`chief_of_staff` suites themselves, by parsing their source off main, and
-reads the JSON only for its fixture note and as a fallback; the scout's bench
-reads both the same way from its own checkout. A change to one changes no
-verdict. A case in those two
-suites keeps its `id` and `grading.condition` as string literals (several
-joined by `+` is fine), or the scout's reader test fails: see
-`packages/gp-api/src/caseScout/AGENTS.md`.
+case scout reads case ids and conditions from an agent's assertion case list
+(`chief_of_staff_checks.cases.json`, `campaign_assistant_checks.cases.json`) when it has one, and from the JSON only
+for an agent without one; the scout's bench reads them the same way from its
+own checkout. See `packages/gp-api/src/caseScout/AGENTS.md`.
 
 ## Compliance setup
 
@@ -183,9 +206,10 @@ report when selected, but make no model calls.
 
 ## The PR guard
 
-[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **Universal
-judge** check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
-Only the `main` ruleset decides whether it blocks a merge.
+[`judge-guard.yml`](../.github/workflows/judge-guard.yml) runs the **AI Evals**
+check on ready, same-repository PRs when `JUDGE_GUARD_ENABLED=true`.
+Make `AI Evals` required in the `main` ruleset only after the workflow with
+that name is on `main`.
 
 1. **Select suites.** A change to an eval file or any path in its directory
    selects that suite. For shared code, the model picker can add at most five
@@ -194,9 +218,9 @@ Only the `main` ruleset decides whether it blocks a merge.
    still run. The picker doesn't read suite type or skip settings.
 2. **Wait for the preview.** When any suite is selected, the guard waits until
    the preview serves the PR head or merge commit. It gives evals the preview
-   URL in `JUDGE_CANDIDATE_URL`. A suite that exercises a deployed agent can
-   use that URL in its `run` adapter. In-process suites use the PR checkout.
-   The guard does not compare against dev.
+   URL in `JUDGE_CANDIDATE_URL`. A suite that exercises a deployed agent signs
+   in to it with `createPreviewContext` in its `run` adapter. In-process suites
+   use the PR checkout. The guard does not compare against dev.
 3. **Run Vitest.** The suite definitions control skips. The guard runs one
    suite file at a time with up to five cases in flight. Each expected-result
    case still needs three passing attempts. A failing eval, missing preview,
@@ -210,11 +234,11 @@ assertion. Only change an assertion if the behavior change is intended.
 
 ## The case stability check
 
-Case Scout's pairwise stability workflow is paused. It does not publish a
-stable verdict or clear Case Scout's auto-merge gate while pairwise suites are
-skipped. Leave `JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise
-runs resume. Case Scout still drafts cases; this does not change its privacy
-checks or handoff.
+The pairwise case stability workflow is paused. Leave
+`JUDGE_CASE_STABILITY_ENABLED` unset or false until pairwise runs resume. Case
+Scout cases are assertion cases now and need no stability verdict: a prod
+case lands in `active` only in a PR whose fix makes it pass, or the reviewer
+moves it to `knownFailing`.
 
 ## Pass rule consistency
 
@@ -289,6 +313,7 @@ nor a failure that recovers on retry stops it.
 | `Annotate`                         | [annotation.ts](../packages/judge/src/annotation.ts)         | Type an annotation callback.                                                |
 | `JudgeModel`                       | [judgeModel.ts](../packages/judge/src/judgeModel.ts)         | Type a schema-based model judgment call.                                    |
 | `definePairwiseAgentEvalSuite`     | [pairwise.ts](../packages/judge/src/pairwise.ts)             | Define and register a comparison suite.                                     |
+| `createPreviewContext`             | [previewContext.ts](../packages/judge/src/previewContext.ts) | Sign an expected-result `run` in to the PR preview as a new test user.      |
 | `chatTurns`                        | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Drive a scoped chat conversation and return its transcript.                 |
 | `ChatTurnsInput`                   | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Type a chat suite's input; each scope requires its own fields.              |
 | `ChatScope`                        | [chatTurns.ts](../packages/judge/src/chatTurns.ts)           | Every chat scope `chatTurns` drives.                                        |

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import {
+  ASSERTION_CASE_MAX_STATEMENTS,
+  ASSERTION_STATEMENT_MAX_CHARS,
+} from '@goodparty_org/contracts'
 import * as judgeCases from '@/chats/evals/judge/cases'
 import {
   ANSWERED_VALUES,
@@ -18,6 +22,8 @@ import {
   MAX_CASE_TURNS,
   MAX_CONDITION_CHARS,
   MAX_HANDLED_WHEN_CHARS,
+  MAX_STATEMENT_CHARS,
+  MAX_STATEMENTS,
 } from './draftedCase.schema'
 
 // The mirror exists only because the production build leaves out
@@ -37,6 +43,25 @@ describe('DraftedCaseSchema', () => {
     expect(MAX_CASE_TURNS).toBe(judgeCases.MAX_CASE_TURNS)
     expect(MAX_CONDITION_CHARS).toBe(judgeCases.MAX_CONDITION_CHARS)
     expect(MAX_HANDLED_WHEN_CHARS).toBe(judgeCases.MAX_HANDLED_WHEN_CHARS)
+  })
+
+  it('shares the statement bounds of the assertion case list', () => {
+    expect(MAX_STATEMENTS).toBe(ASSERTION_CASE_MAX_STATEMENTS)
+    expect(MAX_STATEMENT_CHARS).toBe(ASSERTION_STATEMENT_MAX_CHARS)
+  })
+
+  it('reads a draft with statements and one written before assertions', () => {
+    const { handledWhen: _legacy, ...rest } = base
+    expect(
+      DraftedCaseSchema.safeParse({ ...rest, statements: ['A statement.'] })
+        .success,
+    ).toBe(true)
+    expect(DraftedCaseSchema.safeParse(base).success).toBe(true)
+    expect(
+      DraftedCaseSchema.safeParse({ ...base, statements: ['A statement.'] })
+        .success,
+    ).toBe(false)
+    expect(DraftedCaseSchema.safeParse(rest).success).toBe(false)
   })
 
   it.each([

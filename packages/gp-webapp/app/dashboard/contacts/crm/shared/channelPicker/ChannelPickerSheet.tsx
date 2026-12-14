@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import { MessageSquareOff } from 'lucide-react'
+import { MessageSquareOffIcon } from '@styleguide/components/ui/icons'
 import {
   ChevronRightIcon,
   cn,
@@ -232,7 +232,7 @@ export default function ChannelPickerSheet({
                       className="flex cursor-default items-center gap-3 rounded-2xl border border-border bg-muted px-4 py-3 opacity-70"
                     >
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground [&>svg]:size-4">
-                        <MessageSquareOff aria-hidden />
+                        <MessageSquareOffIcon aria-hidden />
                       </span>
                       <span className="min-w-0 flex-1">
                         <h3 className="text-sm font-semibold">{meta.label}</h3>

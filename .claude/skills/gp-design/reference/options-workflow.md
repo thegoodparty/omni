@@ -138,27 +138,37 @@ copying them.
 4. **Write how we read the task.** It is not a product brief: when the ticket
    has a product brief or one-pager, read it, build on it and link it rather
    than restate it. Answer the questions in `reference/review-lens.md` from the
-   ticket, the code and, if you have it, Amplitude (device split, baseline). Write
+   ticket, the code and, if you have it, Amplitude (device split). Write
    "Unknown" where you can't answer, never a guess. Every Unknown, every
    conflict between the rulebook and the code, every ticket claim the code
    doesn't match, every ADR from step 1 an option would reverse or weaken, with the task clause that asks for it (its
    title and `decided_by`), and every decision for a person goes in
    `#questions` on the page and in the post-back, under "Decisions needed".
    Which list a rulebook vs code conflict goes in: "Existing screens" item 2
-   in `reference/wireframe-build.md`. For the baseline, try the
-   `query-analytics-data` skill (`amp` CLI), then the Amplitude MCP; if
-   neither is reachable, write "Unknown". Don't ask the person for it; list
-   it under "Decisions needed" with the query someone should run. When the
-   feature has no traffic yet, use the nearest sibling flow's numbers as a
-   proxy, labelled as a proxy, and put "Unknown" for the feature itself in
-   `#questions`. Before
-   you list a decision, answer it yourself if the rulebook, `learned.md` or
-   the designer's direction already does, and name the rule. When the
+   in `reference/wireframe-build.md`. Before you list a decision, answer it
+   yourself if the rulebook, `learned.md` or the designer's direction
+   already does, and name the rule. When the
    designer's direction and a rule disagree, neither answers it: list it with
    both sources. Rank "Decisions
    needed" with the ones that block the build first, and keep only what a
    person must decide. If this turns out to be a
    product or marketing problem rather than a design one, say so in the post-back.
+
+   **Decision checkpoint: stop before drawing.** Send the person the
+   decisions that would change what gets drawn, at most five, ranked, each
+   with the answer you'd pick and why in one line. Always include, when the
+   task has one: an ADR a person decided that a task clause asks to reverse
+   or weaken (step 1; quote the clause and the record's `decided_by`), a
+   part of today's screen the design would drop, code the other product (Win
+   or Serve) shares, and the designer's direction against a rule. Then wait.
+   Their answers bind like the direction: record each in `design.md`, take it
+   off Decisions needed, and when step 5 writes `coverage.md`, land each
+   answered clause on the screen key that draws the answer. What
+   doesn't change the drawing (a copy variant, the baseline query) stays on
+   the list for the hand-back. With three options, send the checkpoint in
+   the same message as step 5's proposal. A run with no person to ask draws
+   the answer it would pick for each and lists each under Decisions needed
+   as "Assumed".
 5. **Pick three options.** Start from the person's answer to "any paradigms in
    mind?" (`../SKILL.md` §1):
 
@@ -230,6 +240,24 @@ copying them.
    `python3 scripts/build.py <work>/page/src.html <work>/page`. It renders the
    flows with the real components (node and the repo's `node_modules`: run
    `npm ci` in the checkout first) and writes `index.html`.
+
+   **Main screen first.** Before the rest of the flow, draw only the screen
+   the task changes most (in each option, with three), with the fixture data.
+   The page's text isn't written yet, so fill `data-product` on `<main>` and
+   build with `python3 scripts/build.py <work>/page/src.html <work>/page
+   --draft`, which blanks the other placeholders; then run `node
+   scripts/flow/shoot.mjs <work>/page/index.html <work>/screens --only
+   a/<key>` (`b/<key>`, `c/<key>`). A `data-go` line naming a screen not
+   drawn yet is expected here; fix anything else it prints on the main
+   screen. Show the person the 375 and 1280 shots with one line on what to
+   look at, and wait. Fix what they say on that screen, then draw the other
+   steps, the states and the paths, and build without `--draft` as above.
+   With three options, `shared.tsx` holds only what the main screens need
+   before the stop (a shared main screen is drawn there, by you); each
+   subagent draws only its main screen and returns; you run the draft build
+   and the shots on all three, then finish `shared.tsx` and resume each
+   subagent with the person's corrections. A run with no person to ask goes
+   straight on.
 7. **Check.** Run both scripts and fix every line they print.
    - `python3 scripts/check.py --skip-build-shape <work>/page/index.html`
      checks the page against "Every option must have" and "Page rules" in

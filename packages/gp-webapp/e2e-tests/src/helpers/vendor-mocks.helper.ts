@@ -70,7 +70,7 @@ export const runJob = (client: AxiosInstance, name: string) =>
  * - `robocall.send_due_now`     → sets Outreach.date to now - 1 min (staging and send pick it up)
  * - `robocall.dialed_48h_ago`   → backdates dialedAt 49h (completion sweep settles it)
  * - `sms.start_date_today`      → moves an SMS send's start date to today (completion reads in_progress)
- * - `sms.start_date_passed`     → moves it to yesterday (completion reads completed)
+ * - `sms.start_date_passed`     → moves it two days back (its local send window has closed, so completion reads completed)
  * - `email.send_due_now`        → sets an email send's date to now - 1 min (the due sweep starts it)
  * - `email.send_in_2_days`      → sets it to now + 2 days, inside the hold placement sweep's 3-day lead
  * - `email.sent_6m_ago`         → backdates its sent emails 6 min (the settle sweep can finish it)

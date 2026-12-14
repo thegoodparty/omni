@@ -1,17 +1,14 @@
 import { CallHandler, ExecutionContext } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { User, UserRole } from '../../generated/prisma'
 import { PinoLogger } from 'nestjs-pino'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { AdminAuditInterceptor } from './AdminAudit.interceptor'
 
-const asUser = (id: number, email: string): User =>
-  ({ id, email }) as unknown as User
-
 type RequestOverrides = {
-  user?: User
-  actorUser?: User
-  actorSub?: string
+  m2mToken?: { id: string; subject: string; source: 'clerk' }
+  body?: unknown
+  query?: unknown
 }
 
 const buildContext = (overrides: RequestOverrides): ExecutionContext =>
@@ -36,11 +33,11 @@ describe('AdminAuditInterceptor', () => {
   let logger: PinoLogger
   let interceptor: AdminAuditInterceptor
 
-  const withRoles = (roles: UserRole[] | undefined) =>
+  const withGuards = (guards: unknown[]) =>
     new AdminAuditInterceptor(
       {
-        getAllAndOverride: vi.fn().mockReturnValue(roles),
-        getAllAndMerge: vi.fn().mockReturnValue([]),
+        getAllAndOverride: vi.fn(),
+        getAllAndMerge: vi.fn().mockReturnValue(guards),
       } as unknown as Reflector,
       logger,
     )
@@ -48,107 +45,103 @@ describe('AdminAuditInterceptor', () => {
   const loggedAudit = () =>
     vi.mocked(logger.info).mock.calls[0]?.[0] as Record<string, unknown>
 
+  const machineToken = {
+    id: 'mt_test',
+    subject: 'mch_gp_admin',
+    source: 'clerk',
+  } as const
+
   beforeEach(() => {
     logger = {
       info: vi.fn(),
       setContext: vi.fn(),
     } as unknown as PinoLogger
-    interceptor = withRoles([UserRole.admin])
+    interceptor = withGuards([M2MOnly])
   })
 
-  it('does not log routes that are not admin-gated', () => {
-    withRoles([UserRole.candidate]).intercept(
-      buildContext({ user: asUser(7, 'candidate@example.com') }),
+  it('does not log routes with no M2MOnly guard', () => {
+    withGuards([]).intercept(
+      buildContext({ m2mToken: machineToken }),
       nextHandler(),
     )
 
     expect(logger.info).not.toHaveBeenCalled()
   })
 
-  it('does not log routes with no @Roles() metadata', () => {
-    withRoles(undefined).intercept(
-      buildContext({ user: asUser(7, 'candidate@example.com') }),
-      nextHandler(),
-    )
+  it('does not log a route the caller reached with a session', () => {
+    interceptor.intercept(buildContext({}), nextHandler())
 
     expect(logger.info).not.toHaveBeenCalled()
   })
 
-  it('records the admin acting as themselves', () => {
+  it('logs the machine on an M2MOnly route', () => {
     interceptor.intercept(
-      buildContext({ user: asUser(99, 'admin@goodparty.org') }),
+      buildContext({ m2mToken: machineToken }),
       nextHandler(),
     )
 
     expect(loggedAudit()).toMatchObject({
-      userId: 99,
-      userEmail: 'admin@goodparty.org',
+      timestamp: expect.any(String),
+      authSource: 'm2m',
+      machineId: 'mch_gp_admin',
+      suppliedActorEmail: null,
       endpoint: '/v1/admin/users/7',
       httpMethod: 'DELETE',
+      ipAddress: '203.0.113.9',
+      userAgent: 'vitest',
+      body: { reason: 'cleanup' },
       msg: 'Admin route accessed',
     })
   })
 
-  it('omits impersonation fields when nobody is being impersonated', () => {
-    // Their absence has to mean "acted as themselves" rather than "we failed
-    // to record it", otherwise the field is useless for an auditor.
-    interceptor.intercept(
-      buildContext({ user: asUser(99, 'admin@goodparty.org') }),
-      nextHandler(),
-    )
-
-    expect(loggedAudit()).not.toHaveProperty('impersonatedUserId')
-    expect(loggedAudit()).not.toHaveProperty('unresolvedActorSub')
-  })
-
-  it('attributes an impersonated request to the admin, not the subject', () => {
-    // RolesGuard admits these routes on the actor's roles, so the actor is
-    // the accountable human. Naming the subject pointed the trail at the
-    // person the admin acted upon.
+  it('reads a staff member named in the body', () => {
     interceptor.intercept(
       buildContext({
-        user: asUser(7, 'candidate@example.com'),
-        actorUser: asUser(99, 'admin@goodparty.org'),
-        actorSub: 'user_clerkadmin',
+        m2mToken: machineToken,
+        body: { actorEmail: 'staff@goodparty.org' },
       }),
       nextHandler(),
     )
 
     expect(loggedAudit()).toMatchObject({
-      userId: 99,
-      userEmail: 'admin@goodparty.org',
-      impersonatedUserId: 7,
-      impersonatedUserEmail: 'candidate@example.com',
+      suppliedActorEmail: 'staff@goodparty.org',
     })
   })
 
-  it('flags an act claim that never resolved to a local user', () => {
-    // SessionGuard warns and continues here, and RolesGuard then falls back
-    // to the subject's own roles — so the subject is genuinely the authorized
-    // party, but the trail should not silently drop that impersonation was
-    // in play.
+  it('reads a staff member named in the query string', () => {
     interceptor.intercept(
       buildContext({
-        user: asUser(99, 'admin@goodparty.org'),
-        actorSub: 'user_unresolved',
+        m2mToken: machineToken,
+        body: {},
+        query: { actorEmail: 'from.query@goodparty.org' },
       }),
       nextHandler(),
     )
 
     expect(loggedAudit()).toMatchObject({
-      userId: 99,
-      unresolvedActorSub: 'user_unresolved',
+      suppliedActorEmail: 'from.query@goodparty.org',
     })
-    expect(loggedAudit()).not.toHaveProperty('impersonatedUserId')
+  })
+
+  it('prefers the body over the query string', () => {
+    interceptor.intercept(
+      buildContext({
+        m2mToken: machineToken,
+        body: { actorEmail: 'body@goodparty.org' },
+        query: { actorEmail: 'query@goodparty.org' },
+      }),
+      nextHandler(),
+    )
+
+    expect(loggedAudit()).toMatchObject({
+      suppliedActorEmail: 'body@goodparty.org',
+    })
   })
 
   it('always calls the next handler', () => {
     const next = nextHandler()
 
-    interceptor.intercept(
-      buildContext({ user: asUser(99, 'admin@goodparty.org') }),
-      next,
-    )
+    interceptor.intercept(buildContext({ m2mToken: machineToken }), next)
 
     expect(next.handle).toHaveBeenCalledOnce()
   })

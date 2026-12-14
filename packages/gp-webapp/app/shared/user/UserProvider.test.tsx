@@ -22,7 +22,6 @@ const baseUser: User = {
   lastName: 'Doe',
   hasPassword: true,
   email: 'old@example.com',
-  roles: [],
 }
 
 const clerkWithPrimary = (emailAddress: string, status: string) => ({

@@ -26,7 +26,6 @@ interface CampaignOfficeSelectionModalProps {
   show?: boolean
   onClose?: () => void
   onSelect?: () => void
-  adminMode?: boolean
   organizationSlug?: string
 }
 
@@ -35,7 +34,6 @@ export const CampaignOfficeSelectionModal = ({
   show = false,
   onClose = noop,
   onSelect = noop,
-  adminMode = false,
   organizationSlug,
 }: CampaignOfficeSelectionModalProps): React.JSX.Element => (
   <Modal
@@ -48,7 +46,6 @@ export const CampaignOfficeSelectionModal = ({
         campaign={campaign}
         step={undefined}
         updateCallback={onSelect}
-        adminMode={adminMode}
         organizationSlug={organizationSlug}
       />
     ) : organizationSlug ? (

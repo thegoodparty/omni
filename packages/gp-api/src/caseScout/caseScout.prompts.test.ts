@@ -24,7 +24,8 @@ const parts = (agentId: string): DraftPromptParts => ({
   maxCaseId: 80,
   maxTurns: 6,
   maxCondition: 400,
-  maxHandledWhen: 600,
+  maxStatements: 4,
+  maxStatementChars: 240,
 })
 
 describe('the scouted assistants', () => {

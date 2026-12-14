@@ -334,8 +334,19 @@ export const TextDraftStateSchema = z.object({
 })
 export type TextDraftState = z.infer<typeof TextDraftStateSchema>
 
+// The managed civic panel's invite, saved as the official writes it. An
+// office holds one, so the chat card and the outreach hub open the same
+// words. It has no list or image: GoodParty picks who gets it.
+export const ManagedInviteDraftStateSchema = z.object({
+  channel: z.literal('managed_invite'),
+})
+export type ManagedInviteDraftState = z.infer<
+  typeof ManagedInviteDraftStateSchema
+>
+
 export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
   TextDraftStateSchema,
+  ManagedInviteDraftStateSchema,
   SocialDraftStateSchema,
   PhoneBankingDraftStateSchema,
   DoorKnockingDraftStateSchema,

@@ -2,7 +2,7 @@
 
 import type { JSX } from 'react'
 import { Button, Input, Label, Textarea } from '@styleguide'
-import { Plus, Trash2 } from 'lucide-react'
+import { PlusIcon, Trash2Icon } from '@styleguide/components/ui/icons'
 import type {
   PersonProfileAccomplishment,
   PersonProfileRecentExperienceItem,
@@ -81,7 +81,7 @@ export function RecentExperienceEditor({
               disabled={disabled}
               onClick={() => onChange(value.filter((_, i) => i !== index))}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2Icon className="h-4 w-4" />
             </Button>
           </div>
           {row.source === 'ballotready' && (
@@ -103,7 +103,7 @@ export function RecentExperienceEditor({
           ])
         }
       >
-        <Plus className="mr-1 h-4 w-4" /> Add experience
+        <PlusIcon className="mr-1 h-4 w-4" /> Add experience
       </Button>
     </div>
   )
@@ -165,7 +165,7 @@ export function AccomplishmentsEditor({
               disabled={disabled}
               onClick={() => onChange(value.filter((_, i) => i !== index))}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2Icon className="h-4 w-4" />
             </Button>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -190,7 +190,7 @@ export function AccomplishmentsEditor({
           onChange([...value, { title: '', description: '', date: '' }])
         }
       >
-        <Plus className="mr-1 h-4 w-4" /> Add accomplishment
+        <PlusIcon className="mr-1 h-4 w-4" /> Add accomplishment
       </Button>
     </div>
   )

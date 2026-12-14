@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { OrganizationRole } from '@/generated/prisma'
 import { useTestService } from '@/test-service'
@@ -20,7 +21,10 @@ describe('GET /v1/experiment/variants', () => {
 
   const createOrg = async (slug: string) => {
     const owner = await service.prisma.user.create({
-      data: { email: `${slug}-owner@example.com` },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: `${slug}-owner@example.com`,
+      },
     })
     return service.prisma.organization.create({
       data: { slug, ownerId: owner.id },
@@ -46,6 +50,32 @@ describe('GET /v1/experiment/variants', () => {
     expect(getAllVariants).toHaveBeenCalledWith(
       expect.objectContaining({ id: service.user.id }),
       expect.objectContaining({ slug: org.slug, ownerId: org.ownerId }),
+    )
+  })
+
+  // A resident is a civic panel member: a membership row on somebody else's
+  // office, not a seat in it. Every page seeds flags from this call, so it has
+  // to degrade exactly like a slug the caller cannot use rather than 403 the
+  // whole session's flags off.
+  it('reads a resident membership as no org', async () => {
+    const org = await createOrg('flags-resident-org')
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: org.slug,
+        userId: service.user.id,
+        role: OrganizationRole.resident,
+      },
+    })
+    const getAllVariants = spyOnVariants()
+
+    const res = await service.client.get('/v1/experiment/variants', {
+      headers: { 'x-organization-slug': org.slug },
+    })
+
+    expect(res.status).toBe(200)
+    expect(getAllVariants).toHaveBeenCalledWith(
+      expect.objectContaining({ id: service.user.id }),
+      undefined,
     )
   })
 

@@ -12,7 +12,12 @@ import {
   startOfWeek,
 } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import type {
   OutreachDetail,
   OutreachEventDetails,
@@ -113,6 +118,7 @@ import {
   type ProposedAudience,
 } from '../audience/useOutreachAudience'
 import { purposeForRecommendedVariant } from '../audience/recommendedListMapping.util'
+import type { CountedReach } from '../audience/RecommendedListCard'
 import { outreachLandingStep } from '../landingStep'
 import { REVIEW_GATE_CTA, planReviewGateCta } from '../gate/gateCopy'
 import { useLockedAtOpen } from '../gate/useLockedAtOpen'
@@ -156,6 +162,11 @@ import type { CropBox } from './smsCrop.util'
 import { SmsPreviewStep } from './SmsPreviewStep'
 import { SmsTestSendForm } from './SmsTestSendForm'
 import { SmsComposeStep, type SmsRequiredPart } from './SmsComposeStep'
+import {
+  TEXT_OPT_OUTS_QUERY_KEY,
+  TextOptOutList,
+} from 'app/dashboard/shared/textOptOutList/TextOptOutList'
+import { TEXT_OPT_OUT_LIST_COPY } from 'app/dashboard/shared/textOptOutList/textOptOutListCopy'
 import { SmsReviewStep } from './SmsReviewStep'
 import { duplicateName } from '../duplicateOutreach'
 import { PHONE_LIST_BUILD_POLL_LIMIT } from './smsPhoneListPollLimit'
@@ -879,8 +890,23 @@ export const SmsFlow = ({
   // The build-status poll's handle — set from the same POST response as
   // `phoneListToken`, but the poll keys off this rather than the token
   // (gp-api resolves it before Peerly necessarily has anything to report).
-  const [phoneListBuildId, setPhoneListBuildId] = useState<string | null>(null)
+  const [phoneListBuildId, setPhoneListBuildIdState] = useState<string | null>(
+    null,
+  )
   const [phoneListCreating, setPhoneListCreating] = useState(false)
+  // Every reset bumps the generation, so a build or poll result that lands
+  // after it (an opt-out added mid-build) is dropped rather than restoring a
+  // list built without that person.
+  const phoneListGenerationRef = useRef(0)
+  const liveBuildIdRef = useRef<string | null>(null)
+  const setPhoneListBuildId = (buildId: string | null) => {
+    liveBuildIdRef.current = buildId
+    if (buildId === null) {
+      phoneListGenerationRef.current += 1
+      setPhoneListCreating(false)
+    }
+    setPhoneListBuildIdState(buildId)
+  }
   const [phoneListError, setPhoneListError] = useState(false)
   const [stopPolling, setStopPolling] = useState(false)
   // A priority text's follow-up, as the create settled it.
@@ -1028,13 +1054,19 @@ export const SmsFlow = ({
     !buildMode &&
     !scheduled &&
     !convertedInPlace
+  // The managed invite saves as it is written too, under its own slot: an
+  // office has one, so the chat card and the hub open the same words. Once
+  // set up, the panel holds the invite and gp-api clears the draft.
+  const managedSaves = managed && !managedApprove.isSuccess
   const autosave = useDraftAutosave({
-    enabled: autosavesDraft,
+    enabled: autosavesDraft || managedSaves,
     open,
     initialDraft: resumeDraft,
     create: () => createDraftRow(),
     update: (id) => updateDraftRow(id),
+    // The invite is no outreach of the official's, so it reports none.
     onCreated: (draft) =>
+      !managed &&
       trackEvent(
         EVENTS.Outreach.Draft.Saved,
         outreachEventProps({
@@ -1121,12 +1153,17 @@ export const SmsFlow = ({
     if (stepId === 'schedule' || stepId === 'review') {
       scheduleReachedRef.current = true
     }
-    if (previous === null || !autosavesDraft || previous === stepId) return
+    if (previous === null || previous === stepId) return
+    if (managedSaves) {
+      if (previous === 'compose') void saveAutosave()
+      return
+    }
+    if (!autosavesDraft) return
     const leftMessage =
       (previous === 'compose' || previous === 'preview') &&
       (stepId === 'preview' || stepId === 'schedule')
     if (leftMessage) void saveAutosave()
-  }, [open, stepId, autosavesDraft, saveAutosave, resumeDraft])
+  }, [open, stepId, autosavesDraft, managedSaves, saveAutosave, resumeDraft])
 
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
@@ -1216,7 +1253,114 @@ export const SmsFlow = ({
   })
   const { reset: resetAudience } = audience
   const selectedList = audience.selectedList
-  const reachableCount = audience.reachableCount
+  // A Pro candidate's text shows who it will actually reach: one per cell
+  // number, opt-outs scrubbed, the way the phone list is built. Opened from
+  // here, the opt-out list sits over this step.
+  const optOutListOffered = isWinSms && !managed && Boolean(campaign?.isPro)
+  const [optOutListOpen, setOptOutListOpen] = useState(false)
+  const optOutListRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (optOutListOpen) optOutListRef.current?.focus()
+  }, [optOutListOpen])
+  const textAudienceCounted =
+    optOutListOffered &&
+    audience.selectedListId !== null &&
+    !audience.selectedRecommendation
+  // The universe list has no criteria, so it is counted as the whole
+  // district under one key, before and after its list is saved.
+  const textAudienceCountOptions = (listId: number | null) => {
+    const universe = listId === null || listId === audience.universeListId
+    return {
+      queryKey: [
+        TEXT_OPT_OUTS_QUERY_KEY,
+        'audience-count',
+        universe ? 'universe' : listId,
+      ],
+      queryFn: () =>
+        clientRequest(
+          'POST /v1/p2p/phone-list/count',
+          universe || listId === null ? {} : { voterFileFilterId: listId },
+        ).then((res) => res.data.count),
+    }
+  }
+  const textAudienceCountQuery = useQuery({
+    ...textAudienceCountOptions(audience.selectedListId),
+    enabled: textAudienceCounted,
+  })
+  // Every option on the step is counted up front, not only the selected
+  // one, so an option shows the same number before and after it is picked.
+  // A card not saved as a list yet has nothing to count and keeps its own.
+  const textAudienceOptionIds: (number | null)[] =
+    optOutListOffered && audience.mode === 'picker'
+      ? [
+          ...(audience.universeName !== null ? [audience.universeListId] : []),
+          ...[
+            ...audience.recommendations,
+            ...(audience.preselectedRecommendation
+              ? [audience.preselectedRecommendation]
+              : []),
+          ].flatMap((recommendation) =>
+            recommendation.existingFilterId === null
+              ? []
+              : [recommendation.existingFilterId],
+          ),
+        ]
+      : []
+  const textAudienceOptionCounts = useQueries({
+    queries: textAudienceOptionIds.map(textAudienceCountOptions),
+  })
+  const countedReach = (listId: number | null): CountedReach | undefined => {
+    const index = textAudienceOptionIds.indexOf(listId)
+    const query = index === -1 ? undefined : textAudienceOptionCounts[index]
+    if (!query) return undefined
+    if (query.isError) return { state: 'failed' }
+    if (query.data === undefined) return { state: 'counting' }
+    return { state: 'counted', count: query.data }
+  }
+  // A failed count never falls back to the per-person reach, nor to a count
+  // from before the failure: either can disagree with what the send reaches.
+  const textAudienceCountFailed =
+    textAudienceCounted && textAudienceCountQuery.isError
+  // The error adds a line, which pushes the opt-out list button under the
+  // footer on a short window.
+  const optOutListActionsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (textAudienceCountFailed) {
+      optOutListActionsRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [textAudienceCountFailed])
+  const reachableCount = textAudienceCounted
+    ? textAudienceCountQuery.isError
+      ? null
+      : (textAudienceCountQuery.data ?? null)
+    : audience.reachableCount
+  // A draft save is a full replace, so a count still loading (or failed)
+  // must not wipe the number the row already holds for the same list.
+  const lastCountedRef = useRef<{ listId: number; count: number } | null>(null)
+  useEffect(() => {
+    if (!open) {
+      lastCountedRef.current = null
+      return
+    }
+    if (reachableCount !== null && audience.selectedListId !== null) {
+      lastCountedRef.current = {
+        listId: audience.selectedListId,
+        count: reachableCount,
+      }
+    }
+  }, [open, reachableCount, audience.selectedListId])
+  const plannedRecipientCount = (listId: number): number | null => {
+    if (reachableCount !== null) return reachableCount
+    if (lastCountedRef.current?.listId === listId) {
+      return lastCountedRef.current.count
+    }
+    return resumeDraft?.voterFileFilterId === listId
+      ? (resumeDraft.plannedRecipientCount ?? null)
+      : null
+  }
+  const reachableLoading =
+    audience.reachableLoading ||
+    (textAudienceCounted && textAudienceCountQuery.isLoading)
   const reachableOverCap =
     reachableCount !== null && reachableCount > SMS_MAX_RECIPIENTS
   const builderOverCap =
@@ -1294,10 +1438,23 @@ export const SmsFlow = ({
     if (managed) {
       draftRequestRef.current += 1
       setStepId('compose')
-      setKickoffDate(undefined)
+      // A saved invite reopens on its own words and the start day picked,
+      // while that day can still be the first.
+      // Saved as noon UTC on the picked day, so it reads back as that day in
+      // any time zone.
+      const plannedKickoff = resumeDraft?.plannedSendAt
+        ? parseISO(
+            formatInTimeZone(resumeDraft.plannedSendAt, 'UTC', 'yyyy-MM-dd'),
+          )
+        : null
+      setKickoffDate(
+        plannedKickoff && kickoffStillOpen(plannedKickoff)
+          ? plannedKickoff
+          : undefined,
+      )
       setPurpose(BUILD_CITIZENS_PANEL_PURPOSE)
       setTone('warm')
-      setMessage(initialScript ?? '')
+      setMessage(resumeDraft?.script ?? initialScript ?? '')
       seedUncheckedRef.current = null
       setOwnWords(true)
       setUndoText(null)
@@ -2086,7 +2243,9 @@ export const SmsFlow = ({
       setStopPolling(false)
       setPhoneListBuildFailed(false)
       setPhoneListCreating(true)
+      const generation = ++phoneListGenerationRef.current
       const result = await createP2pPhoneList(created, created.id)
+      if (generation !== phoneListGenerationRef.current) return
       setPhoneListCreating(false)
       if (!phoneListResultUsable(result)) {
         setPhoneListError(true)
@@ -2130,7 +2289,9 @@ export const SmsFlow = ({
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
     setPhoneListCreating(true)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(created, created.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2168,10 +2329,14 @@ export const SmsFlow = ({
       setStepId('compose')
       return
     }
+    setPhoneList(null)
+    setStopPolling(false)
     setPhoneListCreating(true)
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2200,7 +2365,9 @@ export const SmsFlow = ({
       setPhoneListCreating(true)
       setPhoneListError(false)
       setPhoneListBuildFailed(false)
+      const generation = ++phoneListGenerationRef.current
       const result = await createP2pPhoneList(selectedList, selectedList.id)
+      if (generation !== phoneListGenerationRef.current) return
       setPhoneListCreating(false)
       if (!phoneListResultUsable(result)) {
         setPhoneListError(true)
@@ -2226,6 +2393,10 @@ export const SmsFlow = ({
   // multipart payload and what has to be in hand before there is anything to
   // save. The 201/409 branching is the shared hook's.
   const createDraftRow = async () => {
+    if (managed) {
+      if (!hasWrittenBody) return null
+      return createOutreachDraft(managedInviteDraftFields())
+    }
     if (!audience.selectedListId || !image) return null
     return createOutreachDraft(
       {
@@ -2266,25 +2437,51 @@ export const SmsFlow = ({
 
   // What every save of this text writes, a full replace on an update. The
   // name falls back to the list's until the schedule step names the send.
-  const draftFields = (voterFileFilterId: number) => ({
-    outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
-    name: name.trim() || selectedList?.name || 'Text campaign',
-    voterFileFilterId,
-    script: composedMessage,
-    ...(audience.reachableCount !== null
-      ? { plannedRecipientCount: audience.reachableCount }
+  // The planned count is the number the audience step showed, so the draft
+  // in the history never shows a second number for the same audience.
+  const draftFields = (voterFileFilterId: number) => {
+    const plannedCount = plannedRecipientCount(voterFileFilterId)
+    return {
+      outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
+      name: name.trim() || selectedList?.name || 'Text campaign',
+      voterFileFilterId,
+      script: composedMessage,
+      ...(plannedCount !== null ? { plannedRecipientCount: plannedCount } : {}),
+      ...(tracker && !surface.isServe
+        ? { trackerTaskId: tracker.trackerTaskId }
+        : {}),
+      ...(scheduledAt && scheduleReachedRef.current
+        ? { plannedSendAt: scheduledAt }
+        : {}),
+    }
+  }
+
+  // The invite's words are the body the official edits; the locked lines are
+  // added again when it opens. No list, count or image: GoodParty picks who
+  // gets it.
+  const managedInviteDraftFields = () => ({
+    outreachType: 'text' as const,
+    name: MANAGED_PANEL_COPY.flow.header,
+    script: message,
+    ...(kickoffDate
+      ? {
+          plannedSendAt: new Date(
+            `${format(kickoffDate, 'yyyy-MM-dd')}T12:00:00Z`,
+          ),
+        }
       : {}),
-    ...(tracker && !surface.isServe
-      ? { trackerTaskId: tracker.trackerTaskId }
-      : {}),
-    ...(scheduledAt && scheduleReachedRef.current
-      ? { plannedSendAt: scheduledAt }
-      : {}),
+    draftState: { channel: 'managed_invite' as const },
   })
 
   // A paid candidate's saves after the first. The image goes only when it
   // changed since the last save; without one the draft keeps its own.
   const updateDraftRow = async (id: number) => {
+    if (managed) {
+      if (!hasWrittenBody) return null
+      return (
+        (await updateOutreachDraft(id, managedInviteDraftFields())) !== null
+      )
+    }
     if (!audience.selectedListId) return null
     const changedImage =
       image !== null && image !== lastSavedImageRef.current ? image : null
@@ -2309,10 +2506,14 @@ export const SmsFlow = ({
       return
     }
     if (!selectedList || phoneListCreating) return
+    setPhoneList(null)
+    setStopPolling(false)
     setPhoneListCreating(true)
     setPhoneListError(false)
     setPhoneListBuildFailed(false)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListError(true)
@@ -2334,7 +2535,9 @@ export const SmsFlow = ({
     setPhoneList(null)
     setStopPolling(false)
     setPhoneListCreating(true)
+    const generation = ++phoneListGenerationRef.current
     const result = await createP2pPhoneList(selectedList, selectedList.id)
+    if (generation !== phoneListGenerationRef.current) return
     setPhoneListCreating(false)
     if (!phoneListResultUsable(result)) {
       setPhoneListBuildFailed(true)
@@ -2660,8 +2863,15 @@ export const SmsFlow = ({
   }
 
   // Closing the managed invite without setting it up sends nothing.
+  // Closing it keeps the words as a draft; a save that fails keeps the flow
+  // open, saying so above the buttons.
   const closeFlow = managed
-    ? () => {
+    ? async () => {
+        if (managedSaves && hasWrittenBody) {
+          if (!(await autosave.save())) return
+          toast(DRAFT_AUTOSAVE_COPY.saved)
+          await onDraftSaved?.().catch(() => undefined)
+        }
         if (!managedApprove.isSuccess) {
           trackEvent(EVENTS.Contacts.CivicPanelInviteReviewDismissed, {
             edited: message !== (initialScript ?? ''),
@@ -2682,7 +2892,7 @@ export const SmsFlow = ({
 
   // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty = managed
-    ? message !== (initialScript ?? '')
+    ? false
     : !scheduled &&
       purpose !== null &&
       savedDraft === null &&
@@ -2750,12 +2960,18 @@ export const SmsFlow = ({
             }
           : stepId === 'audience'
             ? {
-                label: phoneListError
-                  ? 'Try again'
-                  : reachableCount !== null
-                    ? `Continue (${reachableCount.toLocaleString()})`
-                    : 'Continue',
+                // A Win text names its count once, on the list it reaches.
+                label:
+                  phoneListError || textAudienceCountFailed
+                    ? 'Try again'
+                    : surface.isServe && reachableCount !== null
+                      ? `Continue (${reachableCount.toLocaleString()})`
+                      : 'Continue',
                 onClick: () => {
+                  if (textAudienceCountFailed) {
+                    void textAudienceCountQuery.refetch()
+                    return
+                  }
                   if (audience.selectedRecommendation) {
                     void handleSelectedRecommendationContinue()
                     return
@@ -2763,18 +2979,19 @@ export const SmsFlow = ({
                   void handleAudienceContinue()
                 },
                 disabled:
-                  (!selectedList && !audience.selectedRecommendation) ||
-                  audience.reachableLoading ||
-                  reachableCount === null ||
-                  reachableCount === 0 ||
-                  reachableOverCap,
+                  !textAudienceCountFailed &&
+                  ((!selectedList && !audience.selectedRecommendation) ||
+                    reachableLoading ||
+                    reachableCount === null ||
+                    reachableCount === 0 ||
+                    reachableOverCap),
                 // A list the naming drawer just created lands here with its
                 // reachability fetch still in flight, so "Try again" would sit
                 // disabled with no explanation until the count resolves.
                 loading:
                   audience.createRecommendedListPending ||
                   phoneListCreating ||
-                  (phoneListError && audience.reachableLoading),
+                  (phoneListError && reachableLoading),
               }
             : // Build mode's name step is where the draft is written: a
               // free tier goes to the Pro gate from here, and a Pro candidate
@@ -2982,6 +3199,15 @@ export const SmsFlow = ({
     <OutreachFlowShell
       open={open}
       onClose={closeFlow}
+      // The drawer hears Escape first, so the opt-out list closes from here.
+      onEscapeKeyDown={
+        optOutListOpen
+          ? (e) => {
+              e.preventDefault()
+              setOptOutListOpen(false)
+            }
+          : undefined
+      }
       title={
         managed
           ? stepId === 'schedule'
@@ -3071,10 +3297,23 @@ export const SmsFlow = ({
         // The managed invite's agreement sits right above the button, so
         // pressing it is the consent.
         managed ? (
-          stepId === 'schedule' ? (
-            <p className="text-sm text-muted-foreground">
-              {MANAGED_PANEL_COPY.flow.agreement(managedInvite?.place ?? null)}
-            </p>
+          autosave.failed || stepId === 'schedule' ? (
+            <>
+              {autosave.failed ? (
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    {DRAFT_AUTOSAVE_COPY.failed}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {stepId === 'schedule' ? (
+                <p className="text-sm text-muted-foreground">
+                  {MANAGED_PANEL_COPY.flow.agreement(
+                    managedInvite?.place ?? null,
+                  )}
+                </p>
+              ) : null}
+            </>
           ) : undefined
         ) : autosave.failed && !scheduled ? (
           <Alert variant="destructive">
@@ -3111,6 +3350,8 @@ export const SmsFlow = ({
             getP2pPhoneListBuildStatus(phoneListBuildId)
           }
           onSuccess={(result) => {
+            // A poll that resolves after its build was reset stops here.
+            if (liveBuildIdRef.current !== phoneListBuildId) return true
             // `getP2pPhoneListBuildStatus` always resolves to a value — this
             // guard is only here because LongPoll's signature allows `void`.
             if (!result) return false
@@ -3142,6 +3383,7 @@ export const SmsFlow = ({
           }}
           limit={PHONE_LIST_BUILD_POLL_LIMIT}
           onLimitReached={() => {
+            if (liveBuildIdRef.current !== phoneListBuildId) return
             setPhoneListBuildFailed(true)
             setStopPolling(true)
           }}
@@ -3272,7 +3514,7 @@ export const SmsFlow = ({
             }
             reachableCount={reachableCount}
             reachableNewContactsCount={audience.reachableNewContactsCount}
-            reachableLoading={audience.reachableLoading}
+            reachableLoading={reachableLoading}
             pricePerContact={PRICE_PER_MESSAGE}
             builderFilters={audience.builderFilters}
             onBuilderFiltersChange={audience.setBuilderFilters}
@@ -3294,7 +3536,55 @@ export const SmsFlow = ({
             builderCounting={audience.builderCounting}
             builderCapError={audience.builderCapError}
             builderCountErrorMessage={audience.builderCountErrorMessage}
+            countedReach={optOutListOffered ? countedReach : undefined}
+            belowPrice={
+              optOutListOffered && audience.mode === 'picker' ? (
+                <div
+                  ref={optOutListActionsRef}
+                  className="flex flex-col items-start gap-3"
+                >
+                  {/* Under the price rather than at the step's foot, where
+                      the sticky footer covers it on a short window. */}
+                  {textAudienceCountFailed && (
+                    <p className="text-sm text-destructive">
+                      We couldn&apos;t count who this text reaches. Try again.
+                    </p>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="small"
+                    onClick={() => setOptOutListOpen(true)}
+                  >
+                    {TEXT_OPT_OUT_LIST_COPY.title}
+                  </Button>
+                </div>
+              ) : undefined
+            }
           />
+          {optOutListOpen && (
+            // Over the flow rather than a new route, so Back lands on this
+            // step with every choice as it was.
+            <div
+              ref={optOutListRef}
+              tabIndex={-1}
+              className="fixed inset-0 z-50 overflow-y-auto bg-muted outline-none"
+            >
+              <TextOptOutList
+                surface="sms_audience"
+                backLabel={TEXT_OPT_OUT_LIST_COPY.backToText}
+                onBack={() => setOptOutListOpen(false)}
+                onAdded={() => {
+                  // The phone list and its count were built without them.
+                  setPhoneListToken(null)
+                  setPhoneListBuildId(null)
+                  setPhoneList(null)
+                  setStopPolling(false)
+                  setPhoneListError(false)
+                  setPhoneListBuildFailed(false)
+                }}
+              />
+            </div>
+          )}
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
               {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}

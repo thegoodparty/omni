@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
-import { MessageSquareOff } from 'lucide-react'
+import { MessageSquareOffIcon } from '@styleguide/components/ui/icons'
 import {
   CalendarIcon,
   ChannelCard,
@@ -67,19 +67,10 @@ const preselectKey = (
   recommendedVariant: RecommendedListVariant | undefined,
 ): string => `${listId ?? ''}|${recommendedVariant ?? ''}`
 
-const tilePrice = (
-  type: OutreachType,
-  planPricing: boolean,
-  freePlan: boolean,
-): string => {
+const tilePrice = (type: OutreachType, planPricing: boolean): string => {
   const prices = planPricing ? CENTS_TILE_PRICES : TILE_PRICES
   if (type === OUTREACH_TYPES.text) return prices.text
   if (type === OUTREACH_TYPES.robocall) return prices.robocall
-  // Phone banking and door knocking cost nothing once a campaign has Pro, but
-  // a free campaign cannot use them, so its tiles say so.
-  if (planPricing && freePlan && type !== OUTREACH_TYPES.socialMedia) {
-    return CENTS_TILE_PRICES.freeWithPro
-  }
   return TILE_PRICES.free
 }
 
@@ -253,15 +244,13 @@ export const ChannelTileGrid = ({
     const card = (
       <ChannelCard
         key={type}
-        icon={textClosed ? <MessageSquareOff /> : meta.icon}
+        icon={textClosed ? <MessageSquareOffIcon /> : meta.icon}
         iconClassName={textClosed ? 'bg-grayscale-200' : meta.iconTint}
         label={meta.label}
         tag={tag}
         tagTone={hasFreeOffer && !smsCountdown ? 'info' : 'muted'}
         subCopy={
-          textClosed
-            ? SMS_TILE_CLOSED_COPY
-            : tilePrice(type, planPricing, freePlan)
+          textClosed ? SMS_TILE_CLOSED_COPY : tilePrice(type, planPricing)
         }
         className={cn(textClosed && 'bg-muted opacity-70 hover:border-border')}
         onClick={() => handleTileClick(type)}
@@ -324,10 +313,16 @@ export const ChannelTileGrid = ({
           </div>
           <div
             className={cn(
-              'flex flex-col gap-2 lg:col-span-4',
+              'relative flex flex-col gap-2 lg:col-span-4',
               onCreateEmail && 'lg:col-span-5',
             )}
           >
+            {/* Sits in the grid gap, so the tiles keep their widths. Below lg
+                the groups stack and their labels already divide them. */}
+            <div
+              aria-hidden
+              className="absolute top-8 bottom-0 -left-[6.5px] hidden w-px bg-base-border lg:block"
+            />
             <div className="flex h-6 items-center justify-between gap-4">
               <ProLockedLockup />
               <OutreachCreditBalance />

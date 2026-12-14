@@ -1,6 +1,6 @@
-import { CreateUserInputSchema } from './CreateUserInput.schema'
 import {
   ChangeUserEmailInputSchema as ChangeUserEmailContractSchema,
+  CreateUserInputSchema,
   UserMetaDataSchema,
 } from '@goodparty_org/contracts'
 import { createZodDto } from 'nestjs-zod'
@@ -11,7 +11,6 @@ import { createZodDto } from 'nestjs-zod'
 export class UpdateUserInputSchema extends createZodDto(
   CreateUserInputSchema.omit({
     password: true,
-    roles: true,
     email: true,
   }).partial(),
 ) {}

@@ -1,6 +1,11 @@
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { RESUME_COPY, type ResumeChannel } from '../gate/gateCopy'
-import { isEmailRow, type HistoryRow } from '../historyStatus.util'
+import { MANAGED_PANEL_COPY } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
+import {
+  isEmailRow,
+  isManagedInviteRow,
+  type HistoryRow,
+} from '../historyStatus.util'
 import { getOutreachHistoryCopy } from '../outreachHistoryCopy'
 import {
   CANCEL_COPY,
@@ -24,6 +29,13 @@ export const resumeChannelOf = (row: HistoryRow | null): ResumeChannel =>
             : row?.outreachType === 'poll'
               ? 'poll'
               : 'sms'
+
+// A draft's way forward, in its channel's words. The civic panel invite is
+// reviewed, not scheduled.
+export const draftResumeCta = (row: HistoryRow | null): string =>
+  isManagedInviteRow(row)
+    ? MANAGED_PANEL_COPY.reviewInvite
+    : RESUME_COPY[resumeChannelOf(row)].cta
 
 // The footer actions whose confirm or sheet lives in the details drawer. The
 // row menu opens the drawer with one of these already up.
@@ -66,10 +78,7 @@ export const rowFooterActions = ({
   if (row.archivedAt) return []
   const type = row.outreachType
   if (row.status === 'draft') {
-    const draft = draftFooterAction(
-      statusLabel ?? '',
-      RESUME_COPY[resumeChannelOf(row)].cta,
-    )
+    const draft = draftFooterAction(statusLabel ?? '', draftResumeCta(row))
     return [
       ...(draft.disabled
         ? []

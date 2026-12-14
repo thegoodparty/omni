@@ -74,6 +74,10 @@ npm run lint -w packages/gp-admin          # eslint .
 npm run test:coverage -w packages/gp-admin # vitest run --coverage
 ```
 
+## Jobs page
+
+`src/app/dashboard/jobs/` queues the gp-api jobs marked `dispatchable` (gp-api `src/jobs/AGENTS.md` § Dispatchable jobs). The list and the form both come from gp-api: `GET /admin/jobs` returns each name with its payload schema as JSON Schema, and `schemaForm.ts` turns that into fields (a select for an enum, a date input for `format: 'date'`, a JSON text box for anything it does not otherwise understand) and back into a typed payload. Queueing one `POST`s `{ data }` to `/admin/jobs/:name`. There is nothing to add here when a new backfill ships: mark it `dispatchable` in the gp-api registry and it appears. `org:admin` only, and the page is read-only apart from the dispatch, because a dispatch skips whatever normally sends that job.
+
 ## Job dead letters page
 
 `src/app/dashboard/job-dead-letters/` is staff recovery for pg-boss dead letters (gp-api `/admin/job-dead-letters`, reason and invariants in gp-api `src/jobs/AGENTS.md` § Dead letters). `org:admin` only — both the page and the gp-api guard, because a re-drive runs the job again and may re-send whatever it sends. The list shows the queue each job failed on, its last error, retries spent and when it died, filtered by a source queue dropdown that applies on change; the detail page shows the payload and last error. Re-drive and delete are confirm dialogs, and rows are multi-selectable for bulk re-drive or delete, which loop gp-api's one-job endpoints and report how many finished if one fails. The queue a re-drive goes back to is the dead letter's own recorded source queue, never one staff type, and a dead letter with none is listed read-only with the button disabled. gp-api answers 404 for a dead letter that is already gone and 409 when the source queue no longer exists or still holds a job under the same key; the dialog shows the message rather than letting it throw.
@@ -92,9 +96,34 @@ An agent that allows reopening failed runs resumes from its saved work on redriv
 
 `components/ApproveDenyActions.tsx` disables Approve when the row's send day is before today in Eastern — gp-api's approve guard refuses that date anyway, so the console must not offer the click. The day is `scheduledLocalDate`, else the Eastern day of `sendAt`; with neither, Approve is disabled too. Deny and Edit date stay live, so the row is still decidable and "set a new date" is one click away. A send dated today keeps Approve live all day: gp-api refuses it once that day's window has closed (21:00 in the send's zone), and `approveSms` returns that refusal as data so the toast shows it.
 
-## Two agent-run pages
+## Agent runs
 
-`src/app/dashboard/agent-runs/` lists legacy run history and current compliance setup runs. Staff with `write_agent_runs` can retry failed native compliance setup. The retry and filing-hold resubmit actions call the campaign-scoped API first. In preview only, a route-not-found response can fall back to legacy M2M retry when a failed run ID is available; a missing run or filing never triggers fallback. `src/app/dashboard/background-agent-runs/` — nav "Agent Run" — is gp-api's own `AgentRun` table (`src/agents`), read-only: staff look, they cannot retry. Its list filters on agent name, status, organization slug and a created range, and its detail page shows status, input, the artifact JSON, the error and the message transcript by role, with each tool call and result collapsed. No cost column anywhere on that page: no cost is stored, only tokens on the assistant rows. The client resource is `AdminBackgroundAgentRunsResource` over gp-api `/admin/background-agent-runs`; the first page uses `AdminAgentRunsResource`, and both go through `read_agent_runs`.
+`src/app/dashboard/background-agent-runs/` (nav "Agent Run") is gp-api's own
+`AgentRun` table (`src/agents`), the only agent-run surface here. Its list
+filters on agent name, status, organization slug and a created range, and its
+detail page shows status, input, the artifact JSON, the error and the message
+transcript by role, with each tool call and result collapsed. No cost column
+anywhere on that page: no cost is stored, only tokens on the assistant rows.
+The client resource is `AdminBackgroundAgentRunsResource` over gp-api
+`/admin/background-agent-runs`, behind `read_agent_runs`.
+
+The page is read-only except for one retry: a `failed` `compliance_setup` run
+shows "Retry compliance run" on its detail page to staff with
+`write_agent_runs`. It reads the campaign id out of the run's `input` and calls
+gp-api's campaign-scoped `retryComplianceRun`, then navigates to the new run.
+The action returns its error instead of throwing so the toast can show gp-api's
+refusal. In preview only, a route-not-found response from that route becomes a
+message pointing staff at the hold override or filing edit, which resubmit
+without it; a real missing-run 404 stays an error.
+
+The campaign page's filing-hold resubmit calls the same campaign-scoped route
+and keeps its own preview fallback: on a route-not-found response it looks up
+the latest failed native `compliance_setup` run for the campaign and retries
+that. A missing run or filing never triggers the fallback.
+
+Archived runs have no page here. A run that only exists in
+`staff_agent_history.archived_run` cannot be opened or retried from gp-admin;
+the 10DLC status page says so on the row rather than linking to a 404.
 
 ## Stripe links on the user and campaign pages
 

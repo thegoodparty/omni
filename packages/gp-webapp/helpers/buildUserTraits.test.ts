@@ -1,13 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { buildUserTraits } from './buildUserTraits'
-import { User, UserRole } from './types'
+import { User } from './types'
 
 const baseUser: User = {
   id: 1,
   createdAt: '2024-01-01',
   updatedAt: '2024-01-01',
   email: 'test@example.com',
-  roles: [UserRole.candidate],
   hasPassword: true,
 }
 

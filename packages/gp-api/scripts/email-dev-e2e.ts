@@ -784,7 +784,10 @@ const main = async () => {
       INSERT INTO email_sweep_lease (id) VALUES (1) ON CONFLICT DO NOTHING
     `
     const owner = await services.prisma.user.create({
-      data: { email: `email-e2e-${runId}@goodparty.org` },
+      data: {
+        email: `email-e2e-${runId}@goodparty.org`,
+        clerkId: `user_email_e2e_${runId}`,
+      },
     })
     try {
       if (scenarios.includes('paths')) await runPaths(services, owner.id)

@@ -18,7 +18,7 @@ const clean: CaseCandidate = {
   caseId: 'a-clean-case',
   question: 'What turnout should I expect this fall?',
   condition: 'Numbers come with a source.',
-  handledWhen: 'The reply names a source.',
+  statements: ['The reply names a source.', 'The reply gives no figure.'],
   source: 'production',
   split: 'tune',
 }
@@ -363,7 +363,39 @@ describe('gateDraft', () => {
       reason: 'exactly one of question or turns is required',
     })
     expect(
-      await gateDraft({ ...clean, handledWhen: 'x'.repeat(601) }, [], [], pass),
+      await gateDraft(
+        { ...clean, statements: ['x'.repeat(241)] },
+        [],
+        [],
+        pass,
+      ),
+    ).toMatchObject({ passed: false, rule: 'schema' })
+  })
+
+  it('gates a draft its suite list could not hold, in either form', async () => {
+    const atLimit = 'x'.repeat(4_000)
+    const overLimit = 'x'.repeat(4_001)
+    for (const form of [
+      (turn: string) => ({ question: turn, turns: undefined }),
+      (turn: string) => ({ question: undefined, turns: ['first', turn] }),
+    ]) {
+      expect(
+        await gateDraft({ ...clean, ...form(atLimit) }, [], [], pass),
+      ).toMatchObject({ passed: true })
+      expect(
+        await gateDraft({ ...clean, ...form(overLimit) }, [], [], pass),
+      ).toMatchObject({ passed: false, rule: 'schema' })
+    }
+  })
+
+  it('gates a draft written before assertions, which has no statements', async () => {
+    expect(
+      await gateDraft(
+        { ...clean, statements: undefined, handledWhen: 'A handled-when.' },
+        [],
+        [],
+        pass,
+      ),
     ).toMatchObject({ passed: false, rule: 'schema' })
   })
 })
@@ -484,7 +516,7 @@ describe('outboundStrings', () => {
       }),
     ).toEqual([
       clean.condition,
-      clean.handledWhen,
+      ...clean.statements!,
       'a',
       'b',
       'maple falls ward 2',

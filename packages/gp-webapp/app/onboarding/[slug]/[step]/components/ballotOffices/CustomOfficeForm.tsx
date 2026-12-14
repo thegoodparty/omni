@@ -215,7 +215,6 @@ export default function CustomOfficeForm({
           size="large"
           onClick={handleSave}
           disabled={Boolean(disableSubmit)}
-          className="bg-slate-800 hover:bg-slate-700"
         >
           Send request
         </Button>

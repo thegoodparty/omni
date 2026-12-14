@@ -416,3 +416,54 @@ export const EmailPausedSendsResponseSchema = z.object({
 export type EmailPausedSendsResponse = z.infer<
   typeof EmailPausedSendsResponseSchema
 >
+
+// Staff view (gp-admin): every recent email send, at any stage, so support
+// can answer "where is my email?" without reading the database (ENG-11894).
+// `stage` is the send's place in the lifecycle, finer than Outreach.status:
+// a send in progress is preparing, sending or paused.
+export const EMAIL_SEND_STAGES = [
+  'scheduled',
+  'preparing',
+  'sending',
+  'paused',
+  'stopping',
+  'completed',
+  'canceled',
+  'failed',
+] as const
+export const EmailSendStageSchema = z.enum(EMAIL_SEND_STAGES)
+export type EmailSendStage = z.infer<typeof EmailSendStageSchema>
+
+export const EmailAdminSendSchema = z.object({
+  outreachId: z.number().int(),
+  organizationSlug: z.string(),
+  senderName: z.string(),
+  subject: z.string(),
+  stage: EmailSendStageSchema,
+  sendAt: z.string().nullable(),
+  pauseReason: OutreachEmailPauseReasonSchema.nullable(),
+  recipientCap: z.number().int().nonnegative().nullable(),
+  // Kept on the send row by the send sweep, so it is live and costs no scan.
+  sentCount: z.number().int().nonnegative(),
+  // Set when the stall sweep has posted about this send.
+  stallAlertedAt: z.string().nullable(),
+  error: z.string().nullable(),
+  // Read from the recipient rows only for a send still scheduled or running,
+  // so the page never scans the recipients of finished sends. Null otherwise.
+  progress: z
+    .object({
+      // Recipients still waiting to be sent, and when the last one went out.
+      queuedCount: z.number().int().nonnegative(),
+      lastSentAt: z.string().nullable(),
+      deliveryCounts: EmailDeliveryCountsSchema,
+    })
+    .nullable(),
+})
+export type EmailAdminSend = z.infer<typeof EmailAdminSendSchema>
+
+export const EmailAdminSendsResponseSchema = z.object({
+  items: z.array(EmailAdminSendSchema),
+})
+export type EmailAdminSendsResponse = z.infer<
+  typeof EmailAdminSendsResponseSchema
+>

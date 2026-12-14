@@ -3,7 +3,6 @@ import {
   Controller,
   Delete,
   BadRequestException,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -19,16 +18,13 @@ import {
   UsePipes,
 } from '@nestjs/common'
 import { FastifyReply } from 'fastify'
-import { Campaign, Organization, User, UserRole } from '../../generated/prisma'
+import { Campaign, Organization } from '../../generated/prisma'
 import { ZodValidationPipe } from 'nestjs-zod'
-import { ReqUser } from 'src/authentication/decorators/ReqUser.decorator'
 import { ReqCampaign } from 'src/campaigns/decorators/ReqCampaign.decorator'
 import { UseCampaign } from 'src/campaigns/decorators/UseCampaign.decorator'
-import { CampaignsService } from 'src/campaigns/services/campaigns.service'
 import { ReqOrganization } from 'src/organizations/decorators/ReqOrganization.decorator'
 import { UseOrganization } from 'src/organizations/decorators/UseOrganization.decorator'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
-import { userHasRole } from 'src/users/util/users.util'
 import { CreateVoterFileFilterSchema } from '../schemas/CreateVoterFileFilterSchema'
 import { UpdateVoterFileFilterSchema } from '../schemas/UpdateVoterFileFilterSchema'
 import { VoterFileFilterService } from '../services/voterFileFilter.service'
@@ -47,7 +43,6 @@ import { unreachedAreaLabels } from '@/priorities/util/gridArea.util'
 export class VoterFileController {
   constructor(
     private readonly voterFileService: VoterFileService,
-    private readonly campaigns: CampaignsService,
     private readonly voterFileFilterService: VoterFileFilterService,
     // Safe here and not in VoterFileFilterService: nothing imports this
     // controller, so reaching into contacts closes no ES module cycle.
@@ -67,22 +62,11 @@ export class VoterFileController {
   })
   @UseGuards(CanDownloadVoterFileGuard)
   async getVoterFile(
-    @ReqUser() user: User,
     @ReqCampaign() campaign: Campaign,
-    @Query() { slug, ...query }: GetVoterFileSchema,
+    @Query() query: GetVoterFileSchema,
     @Res() res: FastifyReply,
   ) {
-    if (typeof slug === 'string' && campaign?.slug !== slug) {
-      if (!userHasRole(user, [UserRole.admin])) {
-        throw new ForbiddenException(
-          'You are not authorized to access this campaign',
-        )
-      }
-
-      campaign = await this.campaigns.findFirstOrThrow({
-        where: { slug },
-      })
-    } else if (!campaign) throw new NotFoundException('Campaign not found')
+    if (!campaign) throw new NotFoundException('Campaign not found')
 
     const organization = await this.organizationsService.findFirstOrThrow({
       where: { slug: campaign.organizationSlug },

@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common'
 import { subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PaymentHoldsService } from '@/paymentHolds/services/paymentHolds.service'
@@ -9,10 +10,14 @@ import {
   OutreachEmailRecipientStatus,
   OutreachHoldState,
   OutreachStatus,
-  UserRole,
 } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachEmailPauseAlertService } from '../services/outreachEmailPauseAlert.service'
 import { OutreachEmailSendSweepService } from '../services/outreachEmailSendSweep.service'
+import { OutreachEmailStallAlertService } from '../services/outreachEmailStallAlert.service'
 import { SesSendMetrics, SesService } from '../services/ses.service'
 import {
   createEmailOrgs,
@@ -24,6 +29,14 @@ import {
 } from './emailSendFixtures'
 
 const service = useTestService()
+
+// Clears the machine bearer for one call, so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const BASE = '/v1/admin/outreach/email'
 
@@ -41,10 +54,12 @@ const metrics = (overrides: Partial<SesSendMetrics>): SesSendMetrics => ({
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The admin email routes are M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   orgs = await createEmailOrgs(service.prisma, service.user.id)
   ses = service.app.get(SesService)
   getSendMetrics.mockReset().mockResolvedValue(metrics({}))
@@ -156,13 +171,198 @@ describe('GET /v1/admin/outreach/email/paused', () => {
     expect(result.data.items).toHaveLength(0)
   })
 
-  it('is closed to people who are not staff', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
+  it('is closed to a session user', async () => {
+    // A real session token, so this fails on M2MOnly's 403 rather than a 401
+    // from JWT verification, which would pass with the guard removed.
+    asRealSession()
     const result = await service.client.get(`${BASE}/paused`)
-    expect(result.status).toBe(403)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
+  })
+})
+
+describe('GET /v1/admin/outreach/email/sends', () => {
+  it('lists every send with its stage and progress', async () => {
+    const paused = await pausedSend()
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const running = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(2),
+      status: OutreachStatus.in_progress,
+      date: new Date(),
+      recipientCap: 2,
+      prepared: true,
+    })
+    await service.prisma.outreach.update({
+      where: { id: paused.outreachId },
+      data: { date: subMinutes(new Date(), 60) },
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    expect(result.status).toBe(200)
+    const byId = new Map(
+      result.data.items.map((item: { outreachId: number }) => [
+        item.outreachId,
+        item,
+      ]),
+    )
+    expect(byId.get(paused.outreachId)).toMatchObject({
+      stage: 'paused',
+      pauseReason: 'bounce_rate',
+      sentCount: 3,
+      progress: {
+        queuedCount: 0,
+        lastSentAt: expect.any(String),
+        deliveryCounts: { sent: 3 },
+      },
+    })
+    expect(byId.get(running.outreachId)).toMatchObject({
+      stage: 'sending',
+      progress: { queuedCount: 2, lastSentAt: null },
+    })
+  })
+
+  it('reads no recipient progress for a finished send', async () => {
+    const send = await pausedSend()
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { status: OutreachStatus.completed, date: new Date() },
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    const item = result.data.items.find(
+      (i: { outreachId: number }) => i.outreachId === send.outreachId,
+    )
+    expect(item).toMatchObject({
+      stage: 'completed',
+      sentCount: 3,
+      progress: null,
+    })
+  })
+
+  it('leaves out drafts', async () => {
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const draft = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(1),
+      date: new Date(),
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    expect(
+      result.data.items.map((item: { outreachId: number }) => item.outreachId),
+    ).not.toContain(draft.outreachId)
+  })
+
+  it('is closed to a session user', async () => {
+    asRealSession()
+    const result = await service.client.get(`${BASE}/sends`)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
+  })
+})
+
+describe('emailStallSweep', () => {
+  it('posts once for a stalled send, then not again within a day', async () => {
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockResolvedValue('ok')
+    const send = await pausedSend()
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { date: subMinutes(new Date(), 90) },
+    })
+    await service.prisma.outreachEmail.update({
+      where: { id: send.outreachEmailId },
+      data: { pausedAt: subMinutes(new Date(), 60) },
+    })
+    const stall = service.app.get(OutreachEmailStallAlertService)
+
+    await stall.sweep()
+    await stall.sweep()
+
+    const posts = message.mock.calls.filter(([m]) =>
+      String((m as { text: string }).text).includes(
+        `Outreach ${send.outreachId},`,
+      ),
+    )
+    expect(posts).toHaveLength(1)
+    const [post, channel] = posts[0] ?? []
+    expect(String((post as { text: string }).text)).toContain('is still paused')
+    expect(channel).toBe(SlackChannel.botDev)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).not.toBeNull()
+  })
+
+  // SlackService resolves undefined on failure instead of throwing; the claim
+  // is put back so the next run retries rather than going quiet for a day.
+  it('retries on the next run when the Slack post fails', async () => {
+    const send = await pausedSend()
+    let failedOnce = false
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockImplementation(async (m) => {
+        const mine = String(m.text).includes(`Outreach ${send.outreachId},`)
+        if (mine && !failedOnce) {
+          failedOnce = true
+          return undefined
+        }
+        return 'ok'
+      })
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { date: subMinutes(new Date(), 90) },
+    })
+    await service.prisma.outreachEmail.update({
+      where: { id: send.outreachEmailId },
+      data: { pausedAt: subMinutes(new Date(), 60) },
+    })
+    const stall = service.app.get(OutreachEmailStallAlertService)
+    const postsFor = () =>
+      message.mock.calls.filter(([m]) =>
+        String((m as { text: string }).text).includes(
+          `Outreach ${send.outreachId},`,
+        ),
+      )
+
+    await stall.sweep()
+    expect(postsFor()).toHaveLength(1)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).toBeNull()
+
+    await stall.sweep()
+    expect(postsFor()).toHaveLength(2)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).not.toBeNull()
+  })
+
+  it('leaves a healthy send alone', async () => {
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockResolvedValue('ok')
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const send = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(2),
+      status: OutreachStatus.in_progress,
+      date: subMinutes(new Date(), 5),
+      recipientCap: 2,
+      prepared: true,
+    })
+
+    await service.app.get(OutreachEmailStallAlertService).sweep()
+
+    expect(
+      message.mock.calls.some(([m]) =>
+        String((m as { text: string }).text).includes(
+          `Outreach ${send.outreachId},`,
+        ),
+      ),
+    ).toBe(false)
   })
 })
 
@@ -216,17 +416,14 @@ describe('POST /v1/admin/outreach/email/:id/resume', () => {
     expect(result.status).toBe(404)
   })
 
-  it('is closed to people who are not staff', async () => {
+  it('is closed to a session user', async () => {
     const send = await pausedSend()
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
+    asRealSession()
     const result = await service.client.post(
       `${BASE}/${send.outreachId}/resume`,
       {},
     )
-    expect(result.status).toBe(403)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
   })
 })
 

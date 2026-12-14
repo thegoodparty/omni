@@ -788,6 +788,9 @@ export class PaymentEventsService {
       await this.purchaseService.completeCheckoutSession(
         { checkoutSessionId: sessionId },
         prefetchedSession,
+        // This is the path Stripe redelivers; only it may carry the hold
+        // guard's retry hint (ENG-11887).
+        { caller: 'stripe-webhook' },
       )
     } catch (error) {
       // A BadRequestException here is a permanent content rejection (e.g.

@@ -69,6 +69,8 @@ export interface Outreach {
   plannedRecipientCount?: number | null
   // A paid draft's planned send time; null on everything else.
   plannedSendAt?: Date | string | null
+  // A saved flow's state; the civic panel invite's is `managed_invite`.
+  draftState?: { channel: string } | null
   archivedAt?: Date | string | null
   // For a door-knocking sibling: the id of the anchor Outreach whose
   // campaign it belongs to. Null on an anchor and on every non-door-knocking
@@ -86,6 +88,9 @@ export interface Outreach {
   // `hold_failed` settleState flags a payment that didn't go through, which
   // the candidate updates their card and resends from (reusing these fields).
   robocall?: OutreachRobocallDetail
+  // Present on an email row: a non-null pauseReason means the send is paused
+  // (staff or an auto-pause), which the history reads as Paused.
+  email?: { pauseReason: string | null }
 }
 
 // The setter takes an updater too, so a write that lands after an await

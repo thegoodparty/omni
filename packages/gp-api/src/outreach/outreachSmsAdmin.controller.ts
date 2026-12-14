@@ -37,7 +37,7 @@ import {
   type SmsReplyBackfillRequest,
   type SmsTestMessageRequest,
 } from '@goodparty_org/contracts'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { JobsService } from '@/jobs/jobs.service'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { OutreachSmsAdminService } from './services/outreachSmsAdmin.service'
@@ -47,7 +47,7 @@ import { OutreachSmsAdminService } from './services/outreachSmsAdmin.service'
 // `admin/sms` segments keep these clear of the social controller's `:id`
 // routes (find-my-way prefers static matches).
 @Controller('outreach/admin/sms')
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class OutreachSmsAdminController {
   constructor(
     private readonly adminService: OutreachSmsAdminService,

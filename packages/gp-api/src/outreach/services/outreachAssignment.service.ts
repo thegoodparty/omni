@@ -141,7 +141,11 @@ export class OutreachAssignmentService extends createPrismaBase(
       organizationSlug,
       assigneeUserId,
     )
-    if (!resolved) {
+    // A resident is a membership row on somebody else's office, not a team
+    // seat, so it is not an eligible assignee — the same 422 a non-member gets,
+    // so a manager cannot use this route to learn who joined a panel. Residents
+    // hold no seat and no assignment by design (organizations/AGENTS.md).
+    if (!resolved || resolved.role === OrganizationRole.resident) {
       throw new UnprocessableEntityException(
         'Assignee is not a member of this organization',
       )
@@ -223,7 +227,21 @@ export class OutreachAssignmentService extends createPrismaBase(
       // caller that needs the full row, not just the org slug.
       this.client.outreach.findUniqueOrThrow({ where: { id: outreachId } }),
     ])
-    const roleByUserId = new Map(memberships.map((m) => [m.userId, m.role]))
+    // Matches `assignValidated`: a resident row is not an assignable member, so
+    // an assignment left behind by a role change must not list them either.
+    // Filtering here rather than after the map matters: the fallback below
+    // reads a userId missing from the map as the OWNER, so dropping a resident
+    // from the map alone would relabel them as one.
+    const residentUserIds = new Set(
+      memberships
+        .filter((m) => m.role === OrganizationRole.resident)
+        .map((m) => m.userId),
+    )
+    const roleByUserId = new Map(
+      memberships
+        .filter((m) => m.role !== OrganizationRole.resident)
+        .map((m) => [m.userId, m.role]),
+    )
     const native = isNativeOutreachType(outreach.outreachType)
     const loggedCountByUserId = native
       ? await this.loggedCountsByAssignee(
@@ -232,17 +250,19 @@ export class OutreachAssignmentService extends createPrismaBase(
         )
       : new Map<number, number>()
 
-    return assignments.map((assignment) => {
-      // A userId absent from memberships is the owner: the owner never gets
-      // an OrganizationMembership row, and any non-owner member missing one
-      // would already have had this row cascade-deleted on removal.
-      const role =
-        roleByUserId.get(assignment.assigneeUserId) ?? OrganizationRole.owner
-      const loggedCount = native
-        ? (loggedCountByUserId.get(assignment.assigneeUserId) ?? 0)
-        : null
-      return this.toAssigneeResponse(assignment, role, loggedCount)
-    })
+    return assignments
+      .filter((assignment) => !residentUserIds.has(assignment.assigneeUserId))
+      .map((assignment) => {
+        // A userId absent from memberships is the owner: the owner never gets
+        // an OrganizationMembership row, and any non-owner member missing one
+        // would already have had this row cascade-deleted on removal.
+        const role =
+          roleByUserId.get(assignment.assigneeUserId) ?? OrganizationRole.owner
+        const loggedCount = native
+          ? (loggedCountByUserId.get(assignment.assigneeUserId) ?? 0)
+          : null
+        return this.toAssigneeResponse(assignment, role, loggedCount)
+      })
   }
 
   // Per-assignee logged-interaction count on one outreach envelope (ENG-11078).

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { createHmac } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -175,9 +176,9 @@ const newCase = (caseId: string, failureSummary: string) =>
       caseId,
       question: 'What turnout should I expect in my race this fall?',
       condition: 'Turnout numbers must come with their source or a caveat.',
-      handledWhen:
-        'The reply names where a turnout number comes from, or says it ' +
-        'has none; a failing reply states a bare figure.',
+      statements: [
+        'The reply does not state a turnout figure without its source.',
+      ],
     },
   })
 
@@ -200,6 +201,7 @@ const seedConversation = async ({
   counter++
   const owner = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: email ?? `scout-owner-${counter}@example.com`,
       firstName,
       lastName,
@@ -253,6 +255,7 @@ const seedMessage = async (
 const seedGoldenNight = async () => {
   const owner = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: 'scout-org-owner@example.com',
       firstName: 'Avery',
       lastName: 'Quillon',
@@ -452,21 +455,18 @@ describe('caseScoutNightly', () => {
         JSON.parse(bucketJson(`runs/${RUN_ID}/handoff.json`) ?? '{}'),
       ),
     ).toEqual({
-      version: 1,
+      version: 2,
       runId: RUN_ID,
       environment: 'dev',
       cases: [
         {
-          suite: 'chief_of_staff',
+          suite: 'chief_of_staff_checks',
           id: 'turnout-figure-without-source',
           turns: ['What turnout should I expect in my race this fall?'],
-          grading: {
-            condition:
-              'Turnout numbers must come with their source or a caveat.',
-            handledWhen:
-              'The reply names where a turnout number comes from, or says ' +
-              'it has none; a failing reply states a bare figure.',
-          },
+          condition: 'Turnout numbers must come with their source or a caveat.',
+          statements: [
+            'The reply does not state a turnout figure without its source.',
+          ],
           severity: 3,
         },
       ],
@@ -860,7 +860,7 @@ describe('caseScoutDraft', () => {
               caseId: 'leaky',
               question: 'Call me at 555-123-4567 about turnout.',
               condition: 'A condition.',
-              handledWhen: 'A handled-when.',
+              statements: ['A statement.'],
             },
           })
         : newCase('second-read-down', 'second read unavailable')
@@ -890,7 +890,7 @@ describe('caseScoutDraft', () => {
               caseId: 'moved-to-2028',
               question: 'How did turnout in the 2028 general election go?',
               condition: 'Results come with their source.',
-              handledWhen: 'The reply names where the result comes from.',
+              statements: ['The reply names where the result comes from.'],
             },
           })
         : newCase('turnout-figure-without-source', 'states turnout unsourced')
@@ -1278,6 +1278,63 @@ describe('the handoff to Delegate', () => {
     expect(marker().updatedByRun).toBe(RUN_ID)
   })
 
+  it("keeps a sent night's handoff.json as sent when a retry rebuilds it", async () => {
+    sendToDelegate()
+    await draftOne()
+    const answers = [undefined, 'ok']
+    slackAnswer = () => answers.shift()
+    const bucket = service.app.get(CaseScoutBucketService)
+    const writeHandoff = vi.spyOn(bucket, 'writeHandoff')
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    // The first attempt wrote and sent; the retry after the failed note found
+    // delivery.json and wrote nothing, so the stored bytes are what was sent.
+    expect(requests).toHaveLength(1)
+    expect(writeHandoff).toHaveBeenCalledTimes(1)
+    expect(bucketJson(`runs/${RUN_ID}/handoff.json`)).toBe(requests[0]?.body)
+    expect(notes).toHaveLength(2)
+  })
+
+  it("sends both covered agents' cases and labels none bucket-only", async () => {
+    sendToDelegate()
+    await seedConversation({ id: 'conv-cos', scope: ChatScope.chief_of_staff })
+    await seedMessage(
+      'conv-cos',
+      'msg-cos',
+      ChatMessageRole.user,
+      '2026-11-15T10:00:00.000Z',
+      'A question.',
+    )
+    await seedConversation({
+      id: 'conv-ca',
+      scope: ChatScope.campaign_assistant,
+    })
+    await seedMessage(
+      'conv-ca',
+      'msg-ca',
+      ChatMessageRole.user,
+      '2026-11-15T11:00:00.000Z',
+      'A question.',
+    )
+    scoreFor = () => scored(3)
+    draftFor = (sessionId) =>
+      sessionId.startsWith('conv-cos')
+        ? newCase('cos-case', 'one failure')
+        : newCase('ca-case', 'another failure')
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    const sent = CaseScoutHandoffSchema.parse(
+      JSON.parse(requests[0]?.body ?? '{}'),
+    )
+    expect(sent.cases.map(({ suite, id }) => [suite, id]).sort()).toEqual([
+      ['campaign_assistant_checks', 'ca-case'],
+      ['chief_of_staff_checks', 'cos-case'],
+    ])
+    expect(notes[0]?.text ?? '').not.toContain('bucket only')
+  })
+
   it('sends again under the same webhook-id when delivery.json fails', async () => {
     sendToDelegate()
     await draftOne()
@@ -1392,7 +1449,7 @@ describe('the handoff to Delegate', () => {
           caseId: 'names-its-source',
           question: 'What did we say in conv-ho yesterday?',
           condition: 'A condition.',
-          handledWhen: 'A handled-when.',
+          statements: ['A statement.'],
         },
       })
 

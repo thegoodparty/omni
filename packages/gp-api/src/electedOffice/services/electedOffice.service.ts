@@ -395,21 +395,19 @@ export class ElectedOfficeService extends createPrismaBase(
   }
 
   /**
-   * The dispatches an office prepared ahead of a result gets
-   * (WinOfficeService.prepare): the meeting schedule and the ordinance
-   * sourcing. Both are long-lead research Serve wants on its first sessions,
-   * and neither emails the holder — the schedule run completion only chains a
-   * briefing (which an unpledged office skips) and persists a location hint,
-   * and the ordinance completion drives no HubSpot notification. Community
-   * issues stay out on purpose: their run completion emits Segment events that
-   * send a HubSpot "your issues are ready" email, and a candidate with no
-   * result yet — who may have lost — must not be told that. Serve onboarding's
-   * own starter covers the rest until the pledge, which dispatches all three
-   * as usual.
+   * The research an unfinished win office can run without notifying its
+   * holder. Full community-issue runs stay out: their completion can send
+   * a HubSpot email. The meeting schedule only chains a briefing at the pledge.
    */
   async dispatchForPrepared(electedOffice: ElectedOffice): Promise<void> {
-    await this.dispatchMeetingSchedule(electedOffice)
-    await this.dispatchOrdinance(electedOffice)
+    const results = await Promise.allSettled([
+      this.meetingBriefings.onElectedOfficeCreated(electedOffice),
+      this.ordinanceDispatch.onElectedOfficeCreated(electedOffice),
+      this.communityIssueDispatch.queueWelcomeResearch(electedOffice),
+    ])
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+    }
   }
 
   private async dispatchMeetingSchedule(

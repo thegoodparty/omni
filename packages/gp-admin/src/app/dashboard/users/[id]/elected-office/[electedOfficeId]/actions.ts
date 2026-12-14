@@ -20,13 +20,13 @@ export const getAgentJobsStatus = async (
   }
   return gpAction(async (client) => {
     const entries = await Promise.all(
-      AGENT_JOB_TYPE_LIST.map(async (experimentType) => {
-        const result = await client.adminAgentRuns.list({
+      AGENT_JOB_TYPE_LIST.map(async (agentName) => {
+        const result = await client.adminBackgroundAgentRuns.list({
           organizationSlug,
-          experimentType,
+          agentName,
           limit: 1,
         })
-        return [experimentType, result.data?.[0] ?? null] as const
+        return [agentName, result.data?.[0] ?? null] as const
       })
     )
     return Object.fromEntries(entries) as AgentJobsStatus

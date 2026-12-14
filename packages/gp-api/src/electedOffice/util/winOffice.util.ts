@@ -1,7 +1,12 @@
 import { campaignWasEverPro } from '@goodparty_org/contracts'
-import { isAfter, isBefore, isValid, subDays } from 'date-fns'
+import { isAfter, isBefore, isValid, subDays, subMonths } from 'date-fns'
+import { toZonedTime } from 'date-fns-tz'
 import { Campaign, ElectedOfficeWinSource } from '../../generated/prisma'
-import { getMidnightForDate, parseIsoDateAsUTC } from '@/shared/util/date.util'
+import {
+  getMidnightForDate,
+  ISO_DATE_ONLY_RE,
+  parseIsoDateAsUTC,
+} from '@/shared/util/date.util'
 
 export type WinState =
   | { state: 'won'; source: ElectedOfficeWinSource }
@@ -17,10 +22,16 @@ const hubSpotResult = (data: WinFields['data']): boolean | null => {
   return null
 }
 
+const parseElectionDay = (electionDate: string | undefined): Date | null => {
+  const value = electionDate?.slice(0, 10)
+  if (!value || !ISO_DATE_ONLY_RE.test(value)) return null
+  const date = parseIsoDateAsUTC(value)
+  return isValid(date) ? date : null
+}
+
 const isFutureElection = (electionDate: string | undefined, now: Date) => {
-  if (!electionDate) return false
-  const parsed = parseIsoDateAsUTC(electionDate)
-  return isValid(parsed) && isAfter(parsed, getMidnightForDate(now))
+  const date = parseElectionDay(electionDate)
+  return date !== null && isAfter(date, getMidnightForDate(now))
 }
 
 /**
@@ -60,6 +71,25 @@ export const PREPARE_WINDOW_DAYS = 30
 
 type PrepareFields = WinFields & Pick<Campaign, 'isPro'>
 
+export const CONFIRMED_WIN_RESEARCH_MONTHS = 12
+
+export const canResearchWelcome = (
+  campaign: Pick<PrepareFields, 'isPro' | 'details'>,
+  { now = new Date(), backfill = false } = {},
+): boolean => {
+  if (!campaignWasEverPro(campaign)) return false
+  const electionDate = parseElectionDay(campaign.details?.electionDate)
+  if (!electionDate) return false
+  const date = toZonedTime(electionDate, 'UTC')
+  const today = toZonedTime(getMidnightForDate(now), 'UTC')
+  const prepareCutoff = subDays(today, PREPARE_WINDOW_DAYS)
+  if (!backfill) return !isAfter(date, today) && !isBefore(date, prepareCutoff)
+  return (
+    isBefore(date, prepareCutoff) &&
+    !isBefore(date, subMonths(today, CONFIRMED_WIN_RESEARCH_MONTHS))
+  )
+}
+
 /**
  * Whether the prepared sweep may build this campaign's office ahead of its
  * result: ever Pro, no result on record, and an election date that has passed
@@ -69,19 +99,9 @@ type PrepareFields = WinFields & Pick<Campaign, 'isPro'>
 export const canPrepareOffice = (
   campaign: PrepareFields,
   now: Date = new Date(),
-): boolean => {
-  if (!campaignWasEverPro(campaign)) return false
-  if (campaignWinState(campaign, now).state !== 'unknown') return false
-  const electionDate = campaign.details?.electionDate
-  if (!electionDate) return false
-  const date = parseIsoDateAsUTC(electionDate)
-  if (!isValid(date)) return false
-  const today = getMidnightForDate(now)
-  return (
-    !isAfter(date, today) &&
-    !isBefore(date, subDays(today, PREPARE_WINDOW_DAYS))
-  )
-}
+): boolean =>
+  campaignWinState(campaign, now).state === 'unknown' &&
+  canResearchWelcome(campaign, { now })
 
 export type ServeParty =
   | 'independent'

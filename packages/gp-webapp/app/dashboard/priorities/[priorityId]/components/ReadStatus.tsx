@@ -118,7 +118,7 @@ export const ReadStatusStrip = ({
               {READ_STATUS_COPY.statusLine(readStatus)}
             </span>
           </Link>
-          <Button asChild size="small" className="shrink-0 rounded-full">
+          <Button asChild size="small" className="shrink-0">
             <Link href={resultsHref(priorityId)}>
               {READ_STATUS_COPY.seeWhatWeHeard}
             </Link>
@@ -191,7 +191,7 @@ export const ReadStatusRailBlock = ({
             {READ_STATUS_COPY.label(readStatus)}
           </span>
         </div>
-        <Button asChild size="small" className="mt-1 self-start rounded-full">
+        <Button asChild size="small" className="mt-1 self-start">
           <Link href={resultsHref(priorityId)}>
             {READ_STATUS_COPY.seeWhatWeHeard}
           </Link>

@@ -13,6 +13,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { ElectedOfficeService } from '@/electedOffice/services/electedOffice.service'
 import { OrganizationMembershipService } from '@/organizations/services/organizationMembership.service'
+import { isManagerOrAbove } from '@/organizations/util/organizationRole.util'
 
 // Resolves the engagement context from `X-Organization-Slug` and attaches it
 // to the request: an ElectedOffice for `eo-` orgs (the existing poll path,
@@ -48,12 +49,13 @@ export class UseEngagementContextGuard implements CanActivate {
 
     const resolved = await this.organizationMembership.resolveRole(slug, userId)
     // Fail closed regardless of surface: a volunteer gets neither the Serve
-    // poll path nor the Win CRM engagement context. This is permanent
-    // posture for the CRM, not a Phase 1.5 stopgap — unlike the scoping
-    // guards (UseOrganizationGuard / UseCampaignGuard), which now resolve
-    // and attach any member and leave role enforcement to
+    // poll path nor the Win CRM engagement context, and a resident (a civic
+    // panel member) gets neither either — this guard admits staff roles only.
+    // This is permanent posture for the CRM, not a Phase 1.5 stopgap — unlike
+    // the scoping guards (UseOrganizationGuard / UseCampaignGuard), which now
+    // resolve and attach any member and leave role enforcement to
     // OrganizationRoleGuard, this guard keeps its own volunteer denial.
-    if (!resolved || resolved.role === OrganizationRole.volunteer) {
+    if (!resolved || !isManagerOrAbove(resolved.role)) {
       throw new NotFoundException()
     }
 

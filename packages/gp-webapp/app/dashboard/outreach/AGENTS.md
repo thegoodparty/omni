@@ -233,7 +233,11 @@ going out?"), `ServeSmsScheduleStep` with its `variant` (its own words,
 tomorrow to 30 days out with weekends closed, and a ready-week line in place
 of the send-time lines), opening on the earliest day so starting now is one
 tap, for an official not yet sworn in to start after they take office. No purpose, audience, image,
-checkout or payment, and it never creates an Outreach row. The
+checkout or payment. The words save as a draft as they are written (on
+leaving the message and on close, which says Draft saved): one Serve `text`
+row per office, `draftState.channel: 'managed_invite'`, read back by
+`GET /v1/outreach/serve/drafts/managed-invite` and reopened from the chat
+card or the hub's Your outreach (Review the invite). Set up deletes it. The
 editable body is `initialScript` (the first name merge tag a chip at its
 start; `managedInviteDraft` writes it from the official's full name, office
 and place in two paragraphs, and never names the civic panel). The JOIN line and the opt-out sit
@@ -354,6 +358,43 @@ modal. The predicate is `ChannelTileGrid`'s own `canUseProFeatures`
 ## v2/ — the Voter Outreach 2.0 hub (phases 1-2 + 3-4 slices)
 
 Moved to [`../../../docs/outreach-v2-hub.md`](../../../docs/outreach-v2-hub.md) (~199 KB). Grep it for the file, class, or route you are working on; do not read it whole.
+
+## Texting opt-out list
+
+A Pro Win text's audience step (picker mode, not a managed invite) shows an
+outline Texting opt-out list button under the cost line
+(`OutreachAudienceStep`'s `belowPrice`). It opens
+`dashboard/shared/textOptOutList/TextOptOutList` over the flow, the same
+list `/dashboard/account/opt-out-list` shows (reached from the account
+settings card): search with `ContactTypeahead`, confirm, and the person is
+logged as a manual text interaction with `opted_out`. The list is add-only.
+An add resets the flow's derived phone list, so the next Continue builds it
+again without that person. A reset bumps a build generation, so a build or status poll still in flight when it lands is dropped rather than restoring the old list. Escape closes the list through the flow shell's
+`onEscapeKeyDown`, since the drawer hears Escape before the list does. An
+add fires `Outreach - Opt Out List User Added` with `surface`
+(`sms_audience` or `account_settings`).
+
+The step's count is `POST /v1/p2p/phone-list/count`: distinct, geo-targetable
+cell phones with opt-outs scrubbed, the same people the phone list build
+uploads. So a Win text's Continue reads plain "Continue" (Serve keeps
+"Continue (N)") and the step never names how many people are opted out.
+A failed count never falls back to the list-detail reach, nor to a count
+from before the failure: the step says so under the price, the row reads
+"We couldn't count this list right now." and Continue becomes Try again,
+which refetches it. One audience shows one number: `SmsFlow` counts the All
+voters row and every Recommended card with a saved list on load, under the
+same query key the selected list reads, and passes them as
+`OutreachAudienceStep`'s `countedReach`, so picking an option changes no
+number and switching away keeps it. All voters is counted as the whole
+district (no `voterFileFilterId`) before and after its list is saved. A card
+not saved as a list yet keeps its own count.
+The draft's `plannedRecipientCount` is that same counted number, so its
+history row and drawer read what the step showed; a draft saved before
+this reads its old figure until it is saved again. A save is a full
+replace, so while the count is loading or failed it writes the last count
+known for that list (this open's, else the reopened row's), never null. `Outreach - Draft Saved`
+and the gated save's `Campaign Created` `recipientCount` still read the list-detail reach
+count; `Draft Resumed` and the draft delete read the row's planned count.
 
 ## SMS compliance cutoff
 

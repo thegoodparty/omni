@@ -24,7 +24,6 @@ import {
   LlmStreamUsage,
   LlmTool,
 } from '@/llm/services/llm.service'
-import { BraintrustService } from 'src/vendors/braintrust/braintrust.service'
 import {
   ChatMessageWithSegments,
   ChatStoreService,
@@ -143,10 +142,6 @@ export interface StreamArgs {
   // the model that produced it. Optional so only scopes that meter usage (the
   // ordinance flow) pay for it; a throw here is logged, never fails the turn.
   onUsage?: (usage: LlmStreamUsage, model: string) => void | Promise<void>
-  // Braintrust span name for this turn. This service is shared across chat
-  // scopes, so the caller supplies a scope-specific name (e.g.
-  // 'ordinance_flow-chat-stream'); falls back to a generic name if unset.
-  traceName?: string
   // The agent this turn is filed under in Grafana Agent Observability
   // (gen_ai.agent.name). Falls back to the scope, then to 'chat'. Set it for a
   // route that passes no scope but is still its own agent there: briefing chat
@@ -517,9 +512,7 @@ const buildAttachedDocumentsBlock = (docs: AttachedDocMeta[]): string => {
   ].join('\n')
 }
 
-export interface ChatStreamTraceMetrics {
-  textLength: number
-  toolCallCount: number
+interface ChatStreamMetrics {
   errorCode?: ChatStreamErrorCode
 }
 
@@ -531,7 +524,6 @@ export class ChatStreamService {
     private readonly store: ChatStoreService,
     private readonly llm: LlmService,
     private readonly logger: PinoLogger,
-    @Optional() private readonly braintrust?: BraintrustService,
     @Optional() private readonly chatAttachments?: ChatAttachmentsService,
     @Optional() private readonly s3?: S3Service,
     @Optional() private readonly analytics?: AnalyticsService,
@@ -749,7 +741,6 @@ export class ChatStreamService {
 
     const queue = new ChunkQueue(MAX_BUFFERED_CHUNKS, args.signal)
     const textBuffer: string[] = []
-    let toolCallCount = 0
 
     // The turn's tool calls, handed to finalizeText so a backstop can act on
     // what the tools reported. A result is paired to its call by toolCallId
@@ -893,7 +884,6 @@ export class ChatStreamService {
           void queue.push({ type: 'tool_input_start', toolName })
         },
         onToolCallStart: ({ name, input, toolCallId }) => {
-          toolCallCount += 1
           const args = isPrivatePeopleTool(name) ? PEOPLE_TOOL_RECEIPT : input
           toolEvents.push({ toolCallId, name, args, status: 'open' })
           segments.push({
@@ -1037,27 +1027,19 @@ export class ChatStreamService {
       }
     }
 
-    const tracedMetrics: ChatStreamTraceMetrics = {
-      textLength: 0,
-      toolCallCount: 0,
-    }
+    const metrics: ChatStreamMetrics = {}
 
-    const driveStream = async (): Promise<ChatStreamTraceMetrics> => {
+    const driveStream = async (): Promise<ChatStreamMetrics> => {
       const { error } = await consumeStream()
-      tracedMetrics.textLength = textBuffer.reduce(
-        (sum, s) => sum + s.length,
-        0,
-      )
-      tracedMetrics.toolCallCount = toolCallCount
       if (error) {
-        tracedMetrics.errorCode = classifyError(error, args.signal)
+        metrics.errorCode = classifyError(error, args.signal)
       }
       // Persist the moment generation finishes, decoupled from client draining:
       // an SSE client parked on write backpressure (or a slow/backgrounded tab)
       // must never cost us the turn. A clean tool-only finish still persists so
       // the widget replays on reload; an interrupt leaves it unpersisted here
       // and the finally writes the sentinel instead.
-      const cleanFinish = !args.signal?.aborted && !tracedMetrics.errorCode
+      const cleanFinish = !args.signal?.aborted && !metrics.errorCode
       await persistOnce(cleanFinish)
       if (cleanFinish && this.analytics) {
         const citationSegments = segments.filter(
@@ -1132,22 +1114,10 @@ export class ChatStreamService {
           )
         }
       }
-      return tracedMetrics
+      return metrics
     }
 
-    const streamDone = this.braintrust
-      ? this.braintrust.traced(args.traceName ?? 'chat-stream', driveStream, {
-          input: {
-            conversationId: args.conversationId,
-            userMessageLength: args.userMessage.length,
-          },
-          metadata: {
-            ownerUserId: args.ownerUserId,
-            toolNames: Object.keys(args.tools),
-            ...(args.models && { modelChain: args.models }),
-          },
-        })
-      : driveStream()
+    const streamDone = driveStream()
 
     let completedNormally = false
     try {
@@ -1159,14 +1129,14 @@ export class ChatStreamService {
         yield next.chunk
       }
 
-      const metrics = await streamDone
+      const result = await streamDone
 
-      if (metrics.errorCode) {
+      if (result.errorCode) {
         this.logger.error(
-          { conversationId: args.conversationId, code: metrics.errorCode },
+          { conversationId: args.conversationId, code: result.errorCode },
           'chat stream failed mid-stream',
         )
-        yield buildErrorChunk(metrics.errorCode)
+        yield buildErrorChunk(result.errorCode)
         return
       }
 

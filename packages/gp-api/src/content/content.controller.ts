@@ -12,7 +12,7 @@ import {
   InferredContentTypes,
 } from './CONTENT_TYPE_MAP.const'
 import { PublicAccess } from '../authentication/decorators/PublicAccess.decorator'
-import { AdminOrM2MGuard } from '../authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '../authentication/guards/M2MOnly.guard'
 
 @Controller('content')
 export class ContentController {
@@ -27,12 +27,11 @@ export class ContentController {
     return this.contentService.findByType({ type })
   }
 
-  // Admin or M2M rather than @Roles(admin): an M2M token carries no user, and
-  // the deploy-time caller is a machine. Preview deploys run the sync as their
-  // own process (`dist/content/syncContent.cli.js`), so this route exists for
-  // manual re-syncs only.
+  // M2M only: the deploy-time caller is a machine. Preview deploys run the sync
+  // as their own process (`dist/content/syncContent.cli.js`), so this route
+  // exists for manual re-syncs only.
   @Get('sync')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   async sync() {
     const { entries, createEntries, updateEntries, deletedEntries } =
       await this.contentService.syncContent()

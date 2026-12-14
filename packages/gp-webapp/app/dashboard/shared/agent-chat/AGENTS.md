@@ -382,7 +382,9 @@ are widgets in `chief-of-staff/components/chat/managedPanelWidgets.tsx`:
 - **`present_managed_panel_invite`** renders `ManagedPanelInviteCard`, a
   `CompactCardStatic` like the outreach proposal cards: Your civic panel
   invite, Text to <place> residents, and Review the invite (gone once the
-  panel is set up). The card never shows the message. A card drawn by the
+  panel is set up). The card never shows the message. Its button reads the
+  office's saved invite draft first and opens on it, so words written and
+  closed come back (`ManagedPanelInviteFlow`, shared with the Serve hub). A card drawn by the
   turn streaming now (not replayed history) marks its review pending, by
   tool call, and the saved turn's card that replaces it opens the review once
   the enrollment read says no civic panel is set up, since the official
@@ -478,10 +480,9 @@ Win, `priorities` with a priority, else `chief_of_staff`); a widget context's
 
 - **`ChatPill` lives in `shared/ai-chat/ChatPill.tsx`**, not here — `ChatComposer`
   imports it across the folder boundary. Don't duplicate it.
-- **`check:use-client` ratchet:** engine/helper modules here deliberately carry no
-  `'use client'` directive — they inherit it from their client-component consumers.
-  Adding a stray directive bumps the CI baseline count. Run `npm run check:use-client`
-  before pushing.
+- **Engine and helper modules here carry no `'use client'` directive** — they
+  inherit the boundary from their client-component consumers. A component that
+  holds state or needs the browser still takes one of its own.
 - **The composer has no built-in accessible name** beyond `ariaLabel`/placeholder —
   pass `ariaLabel` when a test or a11y needs a stable label.
 - **The action bar needs a persisted message id**, so it appears on committed

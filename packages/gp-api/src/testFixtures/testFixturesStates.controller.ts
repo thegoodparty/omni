@@ -20,7 +20,7 @@ import { TestFixturesService } from './services/testFixtures.service'
 // Applies a fixture state to an existing user. Callable by the signed-in test
 // user themselves (like the vendor-mock routes), so a Playwright spec that
 // registered its own user can upgrade it without admin credentials. Separate
-// from TestFixturesController, whose class-level AdminOrM2MGuard would block it.
+// from TestFixturesController, whose class-level M2MOnly would block it.
 @Controller('test-fixtures/users/:id/states')
 @NonProdDeployOnly()
 export class TestFixturesStatesController {

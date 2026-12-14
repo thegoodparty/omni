@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { createP2pPhoneList } from 'helpers/createP2pPhoneList'
+import { TEXT_OPT_OUTS_QUERY_KEY } from 'app/dashboard/shared/textOptOutList/TextOptOutList'
 import { SmsFlow } from './SmsFlow'
 
 // The gate has its own tests; here the flow's own path is under test, so the
@@ -90,6 +91,11 @@ beforeEach(() => {
     data: { message: 'No elected office' },
   })
   api.mock('GET /v1/outreach', { status: 200, data: [] })
+  // A saved list's text count, read before its Continue enables.
+  api.mock('POST /v1/p2p/phone-list/count', {
+    status: 200,
+    data: { count: 15000 },
+  })
 })
 
 const acceptedCalls = () =>
@@ -186,7 +192,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     )
 
     const continueButton = await screen.findByRole('button', {
-      name: 'Continue (19,000)',
+      name: 'Continue',
     })
     expect(continueButton).toBeEnabled()
     await userEvent.click(continueButton)
@@ -263,6 +269,10 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
         outreachHistory: [],
       },
     })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 17000 },
+    })
     const filterCalls: Record<string, unknown>[] = []
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       filterCalls.push(body)
@@ -280,16 +290,14 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
 
     // The saved list is what gets selected — never the stale card — and the
     // fresh card naming that list reads as picked.
-    expect(
-      await screen.findByRole('button', { name: 'Continue (17,000)' }),
-    ).toBeEnabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+    )
     expect(screen.getByTestId('recommended-list-card')).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Continue (17,000)' }),
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() =>
       expect(createP2pPhoneList).toHaveBeenCalledWith(
         expect.objectContaining({ id: 501 }),
@@ -319,7 +327,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Continue (19,000)' }),
+      await screen.findByRole('button', { name: 'Continue' }),
     )
 
     expect(
@@ -453,6 +461,125 @@ describe('SmsFlow — recommended lists', () => {
       modified: false,
       reusedExistingList: true,
     })
+  })
+
+  it('shows the selected saved recommendation with the same count as its row', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    api.mock('GET /v1/contacts/list-detail', {
+      status: 200,
+      data: {
+        demographics: { people: 19000, avgAge: null, avgIncome: null },
+        reachability: {
+          sms: 15000,
+          robocall: null,
+          phoneBanking: null,
+          doorKnocking: null,
+          email: 0,
+          polls: null,
+        },
+        outreachHistory: [],
+      },
+    })
+    const counted: (number | undefined)[] = []
+    api.mock('POST /v1/p2p/phone-list/count', ({ body }) => {
+      counted.push(body.voterFileFilterId)
+      return {
+        status: 200,
+        data: { count: body.voterFileFilterId === 501 ? 14990 : 55519 },
+      }
+    })
+    await openToAudience()
+
+    // Counted before it is picked, so picking it changes no number.
+    const card = await screen.findByTestId('recommended-list-card')
+    expect(await within(card).findByText('14,990 people')).toBeInTheDocument()
+    expect(
+      within(card).getByText('About $524.65 to reach them'),
+    ).toBeInTheDocument()
+    expect(within(card).queryByText('19,000 people')).toBeNull()
+    await userEvent.click(card)
+
+    expect(
+      await screen.findByText(/Message 14,990 voters for \$524\.65/),
+    ).toBeInTheDocument()
+    expect(within(card).getByText('14,990 people')).toBeInTheDocument()
+    expect(within(card).queryByText('19,000 people')).toBeNull()
+    // One call per audience: the selected list reads the card's count.
+    expect(counted.filter((id) => id === 501)).toHaveLength(1)
+  })
+
+  it('prices a counted card and its row to the cent checkout charges', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    // 16,449 x 0.035 in float is 575.7149..., a cent under gp-api's $575.72.
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 16449 },
+    })
+    await openToAudience()
+
+    const card = await screen.findByTestId('recommended-list-card')
+    expect(
+      await within(card).findByText('About $575.72 to reach them'),
+    ).toBeInTheDocument()
+    await userEvent.click(card)
+
+    expect(
+      await screen.findByText(/Message 16,449 voters for \$575\.72/),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no number on the selected list once its count fails', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 501, name: 'Undecided persuadables' }],
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [EXISTING_RECOMMENDATION],
+    })
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 200,
+      data: { count: 14990 },
+    })
+    await openToAudience()
+    const card = await screen.findByTestId('recommended-list-card')
+    await userEvent.click(card)
+    expect(
+      await screen.findByText(/Message 14,990 voters for \$524\.65/),
+    ).toBeInTheDocument()
+
+    // An opt-out add refetches every count; this one fails.
+    api.mock('POST /v1/p2p/phone-list/count', {
+      status: 500,
+      data: { message: 'Databricks timed out' },
+    })
+    await testQueryClient.invalidateQueries({
+      queryKey: [TEXT_OPT_OUTS_QUERY_KEY],
+    })
+
+    expect(
+      await screen.findByText(
+        "We couldn't count who this text reaches. Try again.",
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByText("We couldn't count this list right now.").length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/14,990/)).toBeNull()
   })
 
   // QA (Sep 9): internal accounts have no Peerly identity on their TCR

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { BadRequestException, HttpStatus } from '@nestjs/common'
 import {
   AxiosError,
@@ -230,7 +231,10 @@ describe('POST /v1/outreach/:id/sms/test', () => {
 
   it('404s another campaign’s outreach', async () => {
     const other = await service.prisma.user.create({
-      data: { email: 'other-candidate@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'other-candidate@example.com',
+      },
     })
     await service.prisma.organization.create({
       data: { slug: 'campaign-994', ownerId: other.id, positionId: 'pos-2' },

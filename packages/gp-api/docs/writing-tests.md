@@ -233,9 +233,8 @@ A claim whose winning path queues a job needs a suite with no workers
 job and the rollback has nothing left to assert. That is the one reason to open a
 file beside an area's worker suite instead of extending it:
 `src/campaigns/tcrCompliance/tests/agenticComplianceDispatch.test.ts` next to
-`tcrCompliance.jobs.test.ts`, and
-`src/admin/agentRuns/adminAgentRuns.retry.routes.test.ts` for the staff retry
-that shares the same claim.
+`tcrCompliance.jobs.test.ts`; it also holds the staff retry that shares the
+same claim.
 
 ## Running tests
 

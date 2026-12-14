@@ -14,6 +14,24 @@ export const emailOutreachIdentity = (environment: 'dev' | 'prod') =>
     : 'outreachmail-dev.goodparty.org'
 
 /**
+ * The task role's SES send statement, the one `createEmailOutreach` puts on the
+ * gp-api role. A bulk send that names a template is authorised against the
+ * legacy `ses:SendBulkTemplatedEmail` action as well as the v2
+ * `ses:SendBulkEmail`: granting only the v2 names is what refused every
+ * templated batch in prod (ENG-11894). `email-outreach.test.ts` checks this
+ * list against the send shapes in
+ * `src/emailOutreach/services/sesSendPermissions.ts`, since dev and preview
+ * send through the SES mock and never meet IAM.
+ */
+export const sesSendStatement = (
+  sendResources: string[],
+): { Effect: 'Allow'; Action: string[]; Resource: string[] } => ({
+  Effect: 'Allow',
+  Action: ['ses:SendEmail', 'ses:SendBulkEmail', 'ses:SendBulkTemplatedEmail'],
+  Resource: sendResources,
+})
+
+/**
  * Outreach email's SES sending side: the domain identity with Easy DKIM, a
  * custom MAIL FROM and DMARC, plus the two configuration sets.
  *
@@ -168,11 +186,7 @@ export const createEmailOutreach = ({
     Action: string[]
     Resource: string[]
   }[] = [
-    {
-      Effect: 'Allow',
-      Action: ['ses:SendBulkEmail', 'ses:SendEmail'],
-      Resource: sendResources,
-    },
+    sesSendStatement(sendResources),
     {
       Effect: 'Allow',
       Action: [

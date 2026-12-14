@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/lib/test-utils'
 import { UserForm } from './UserForm'
-import { UserRole, type User } from '@/shared/gpApi'
+import type { User } from '@/shared/gpApi'
 import type { UserFormData } from '../schema'
 
 vi.mock('next-navigation-guard', () => ({
@@ -22,7 +22,6 @@ const mockUser: User = {
   zip: null,
   avatar: null,
   hasPassword: true,
-  roles: [UserRole.candidate],
   metaData: null,
   createdAt: new Date('2025-01-01T00:00:00Z'),
 }
@@ -79,21 +78,6 @@ describe('UserForm', () => {
 
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
     expect(onSave).toHaveBeenCalledWith({ zip: '90210' })
-  })
-
-  it('submits the full roles array when a role is toggled', async () => {
-    renderForm()
-
-    await userEvent.click(screen.getAllByRole('checkbox')[0])
-    await save()
-
-    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
-    const payload = onSave.mock.calls[0][0]
-    expect(Object.keys(payload)).toEqual(['roles'])
-    expect(payload.roles).toEqual(
-      expect.arrayContaining([UserRole.admin, UserRole.candidate])
-    )
-    expect(payload.roles).toHaveLength(2)
   })
 
   it('submits only the changed metaData keys', async () => {

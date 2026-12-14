@@ -1,5 +1,6 @@
 'use client'
-import { Pencil, Plus } from 'lucide-react'
+import { Button } from '@styleguide'
+import { PencilIcon, PlusIcon } from '@styleguide/components/ui/icons'
 import { useState } from 'react'
 import { issueDescriptionText } from '@shared/utils/issueDescriptionText'
 import { ModalOrDrawer } from '@shared/ui/ModalOrDrawer'
@@ -125,19 +126,19 @@ export default function PolicyPriorities({
                   : ''}
               </div>
             </div>
-            <Pencil className="mt-1 h-4 w-4 shrink-0" aria-hidden />
+            <PencilIcon className="mt-1 h-4 w-4 shrink-0" aria-hidden />
           </button>
         ))}
-        <button
+        <Button
           type="button"
+          variant="outline"
+          className="w-full lg:w-auto lg:self-start"
           disabled={disabled}
           onClick={handleClickAdd}
-          aria-label="Add a policy priority"
-          className="flex items-center gap-2 rounded-md border border-dashed border-input bg-white px-3 py-2 text-base text-muted-foreground transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+          icon={<PlusIcon aria-hidden />}
         >
-          <Plus className="h-4 w-4" aria-hidden />
           Add a policy priority
-        </button>
+        </Button>
       </div>
 
       <ModalOrDrawer

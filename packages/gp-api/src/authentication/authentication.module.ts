@@ -1,9 +1,6 @@
 import { Logger, Module } from '@nestjs/common'
 import { AuthenticationService } from './authentication.service'
 import { JwtModule } from '@nestjs/jwt'
-import { AuthenticationController } from './authentication.controller'
-import { APP_GUARD } from '@nestjs/core'
-import { RolesGuard } from './guards/Roles.guard'
 import { EmailModule } from 'src/email/email.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { VercelOidcService } from './vercelOidc.service'
@@ -20,15 +17,7 @@ if (!process.env.AUTH_SECRET) {
 }
 
 @Module({
-  providers: [
-    AuthenticationService,
-    VercelOidcService,
-    GithubOidcService,
-    {
-      provide: APP_GUARD,
-      useClass: RolesGuard,
-    },
-  ],
+  providers: [AuthenticationService, VercelOidcService, GithubOidcService],
   imports: [
     ClerkModule,
     JwtModule.register({
@@ -45,6 +34,5 @@ if (!process.env.AUTH_SECRET) {
     JwtModule,
     ClerkModule,
   ],
-  controllers: [AuthenticationController],
 })
 export class AuthenticationModule {}

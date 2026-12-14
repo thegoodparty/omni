@@ -30,8 +30,8 @@ export const SERVE_ONBOARDING_STEPS = [
   'warm-won',
   'warm-meeting',
   'warm-briefing',
-  'warm-residents',
   'warm-priorities',
+  'warm-residents',
   'warm-recap',
 ] as const
 const ZServeOnboardingStep = z

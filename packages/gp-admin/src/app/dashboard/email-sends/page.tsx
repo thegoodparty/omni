@@ -3,12 +3,14 @@ import { auth } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { Container, Heading, Text } from '@radix-ui/themes'
 import { PERMISSIONS } from '@/lib/permissions'
-import { getPausedEmailSends } from './actions'
+import { getEmailSends, getPausedEmailSends } from './actions'
+import { AllSendsTable } from './components/AllSendsTable'
+import { AutoRefresh } from './components/AutoRefresh'
 import { PausedSendsTable } from './components/PausedSendsTable'
 
 export const metadata: Metadata = {
   title: 'Email sends | GP Admin',
-  description: 'Resume or cancel paused email sends',
+  description: 'Email send status, and paused sends to resume or cancel',
 }
 
 export const dynamic = 'force-dynamic'
@@ -19,7 +21,10 @@ export default async function Page() {
     redirect('/dashboard/users')
   }
 
-  const { items } = await getPausedEmailSends()
+  const [{ items }, { items: sends }] = await Promise.all([
+    getPausedEmailSends(),
+    getEmailSends(),
+  ])
   const canDecide = Boolean(has({ role: 'org:admin' }))
 
   return (
@@ -32,6 +37,16 @@ export default async function Page() {
         send last resumed.
       </Text>
       <PausedSendsTable items={items} canDecide={canDecide} />
+      <Heading size="4" mt="6" mb="1">
+        All sends
+      </Heading>
+      <Text color="gray" size="2" as="p" mb="4">
+        Every send from the last 30 days. Sent is live; Delivered comes from
+        Amazon SES and can lag a few minutes. This page refreshes every 30
+        seconds.
+      </Text>
+      <AllSendsTable items={sends} />
+      <AutoRefresh seconds={30} />
     </Container>
   )
 }

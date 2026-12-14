@@ -1,11 +1,15 @@
 import { HttpStatus } from '@nestjs/common'
 import { addDays, format } from 'date-fns'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { useAppEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import { PeerlyBaseConfig } from '@/vendors/peerly/config/peerlyBaseConfig'
 import { SmsApprovalQueueResponseSchema } from '@goodparty_org/contracts'
-import { OutreachStatus, OutreachType, UserRole } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { OutreachStatus, OutreachType } from '../../generated/prisma'
 
 useAppEnvOverrides({ IS_NON_PROD_DEPLOY: true, VENDOR_MODE: 'mock' })
 
@@ -15,6 +19,15 @@ const service = useTestService()
 // test app listens on a random port while vendorBaseUrl points at
 // localhost:3000, so the port is the one thing substituted.
 describe('GET /v1/outreach/admin/sms/queue in vendor-mock mode', () => {
+  // The route is M2M-only, so this suite calls as a machine.
+  beforeEach(() => {
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+    service.client.defaults.headers.Authorization = 'Bearer mt_test'
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
   })
@@ -23,10 +36,6 @@ describe('GET /v1/outreach/admin/sms/queue in vendor-mock mode', () => {
     vi.spyOn(PeerlyBaseConfig.prototype, 'baseUrl', 'get').mockReturnValue(
       `${String(service.client.defaults.baseURL)}/v1/vendor-mocks/peerly`,
     )
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
     const orgSlug = 'campaign-vendor-mock-queue'
     await service.prisma.organization.create({
       data: { slug: orgSlug, ownerId: service.user.id },

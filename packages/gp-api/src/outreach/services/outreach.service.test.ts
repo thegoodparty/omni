@@ -1286,6 +1286,7 @@ describe('OutreachService', () => {
               settleState: true,
             },
           },
+          email: { select: { pauseReason: true } },
         },
       })
       // `findByScope` collapses door-knocking siblings into their anchor and

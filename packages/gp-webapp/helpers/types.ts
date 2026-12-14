@@ -10,14 +10,6 @@ import type {
 
 // ===== User Types =====
 
-export enum UserRole {
-  admin = 'admin',
-  sales = 'sales',
-  candidate = 'candidate',
-  campaignManager = 'campaignManager',
-  demo = 'demo',
-}
-
 export enum WhyBrowsing {
   considering = 'considering',
   learning = 'learning',
@@ -53,7 +45,6 @@ export interface User {
   email: string
   phone?: string | null
   zip?: string | null
-  roles: UserRole[]
   metaData?: UserMetaData | null
   passwordResetToken?: string | null
 }

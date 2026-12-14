@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLinkIcon } from '@styleguide/components/ui/icons'
 import { Popover, PopoverContent, PopoverTrigger } from '@styleguide'
 import {
   toDisplaySource,
@@ -87,7 +87,10 @@ const SourcePill = ({ source }: { source: DisplaySource }) => {
                 className="inline-flex items-start gap-1 text-sm font-semibold leading-5 text-info-600 hover:underline"
               >
                 <span>{source.displayName}</span>
-                <ExternalLink aria-hidden className="mt-1 size-3 shrink-0" />
+                <ExternalLinkIcon
+                  aria-hidden
+                  className="mt-1 size-3 shrink-0"
+                />
               </a>
             ) : (
               <span className="text-sm font-semibold text-foreground">

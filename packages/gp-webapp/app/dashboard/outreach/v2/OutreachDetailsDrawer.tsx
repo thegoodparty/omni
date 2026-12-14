@@ -41,7 +41,9 @@ import {
   CalendarIcon,
   CheckCircleIcon,
   CircleAlertIcon,
+  CircleSlashIcon,
   ClockIcon,
+  CopyIcon,
   CreditCardIcon,
   DollarSignIcon,
   DoorOpenIcon,
@@ -49,10 +51,9 @@ import {
   HashIcon,
   ListChecksIcon,
   Loader2Icon,
-  RadioIcon,
-  CircleSlashIcon,
-  CopyIcon,
+  MessageSquareOffIcon,
   MoreHorizontalIcon,
+  RadioIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -72,7 +73,6 @@ import { reportQueryOptions } from 'app/dashboard/issue-capture/[outreachId]/que
 import type { VoterFileFilters } from 'helpers/types'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
 import { FetchError } from 'ofetch'
-import { MessageSquareOff } from 'lucide-react'
 import { clientRequest } from 'gpApi/typed-request'
 import { formatAudienceLabels } from 'app/dashboard/outreach/util/formatAudienceLabels.util'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
@@ -99,7 +99,7 @@ import {
   formatSmsCutoffDate,
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
-import { RESUME_COPY, type ResumeChannel } from './gate/gateCopy'
+import { type ResumeChannel } from './gate/gateCopy'
 import { shortOutreachDate } from './outreachDate.util'
 import {
   fetchOutreachDetail,
@@ -144,6 +144,7 @@ import { ListDetailsFooter } from './listDetails/ListDetailsFooter'
 import {
   EDIT_MESSAGE_LABEL,
   UPDATE_CARD_LABEL,
+  draftResumeCta,
   resumeChannelOf,
   type DrawerAction,
 } from './listDetails/rowFooterActions'
@@ -943,7 +944,7 @@ export const OutreachDetailsDrawer = ({
   const draftAction =
     draftLabel === null
       ? null
-      : draftFooterAction(draftLabel, RESUME_COPY[draftChannel].cta)
+      : draftFooterAction(draftLabel, draftResumeCta(row))
   const draftFooter =
     row && draftAction ? (
       <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
@@ -963,7 +964,7 @@ export const OutreachDetailsDrawer = ({
               <TooltipTrigger asChild>
                 <span tabIndex={0} className="flex flex-1">
                   <Button size="large" className="flex-1" disabled>
-                    <MessageSquareOff className="size-4" />
+                    <MessageSquareOffIcon className="size-4" />
                     {draftAction.label}
                   </Button>
                 </span>
@@ -1946,7 +1947,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={cancelMutation.isPending}
               onClick={() => row && cancelMutation.mutate(row.id)}
             >
@@ -1970,7 +1971,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={deleteDraftMutation.isPending}
               onClick={() =>
                 row &&
@@ -2002,7 +2003,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               disabled={deleteMutation.isPending}
               onClick={() =>
                 row &&

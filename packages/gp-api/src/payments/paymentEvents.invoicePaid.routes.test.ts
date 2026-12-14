@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
@@ -501,7 +502,10 @@ describe('POST /v1/payments/events — invoice.paid', () => {
       campaignId: String(campaign.id),
     })
     const newOwner = await service.prisma.user.create({
-      data: { email: 'new-campaign-owner@example.com' },
+      data: {
+        clerkId: `user_${randomUUID()}`,
+        email: 'new-campaign-owner@example.com',
+      },
     })
     const campaigns = service.app.get(CampaignsService)
     const setIsPro = campaigns.setIsPro.bind(campaigns)

@@ -1,7 +1,6 @@
 import type {
-  AgentRunListItem,
+  BackgroundAgentRunListItem,
   BriefingDispatchPreview,
-  ExperimentRunStatus,
 } from '@/shared/gpApi'
 
 export const AGENT_JOB_TYPES = {
@@ -21,15 +20,17 @@ export const AGENT_JOB_TYPE_LIST: readonly AgentJobType[] = [
   AGENT_JOB_TYPES.TRENDING_ISSUES,
 ]
 
-export type AgentJobsStatus = Record<AgentJobType, AgentRunListItem | null>
+export type AgentJobsStatus = Record<
+  AgentJobType,
+  BackgroundAgentRunListItem | null
+>
 
-const ACTIVE_STATUSES: readonly ExperimentRunStatus[] = [
-  'QUEUED',
-  'RUNNING',
-  'AWAITING_RESUME',
+const ACTIVE_STATUSES: readonly BackgroundAgentRunListItem['status'][] = [
+  'queued',
+  'running',
 ]
 
-export const isActiveRun = (run: AgentRunListItem | null): boolean =>
+export const isActiveRun = (run: BackgroundAgentRunListItem | null): boolean =>
   run !== null && ACTIVE_STATUSES.includes(run.status)
 
 export const hasActiveRun = (status: AgentJobsStatus | null): boolean =>

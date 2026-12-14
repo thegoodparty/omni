@@ -240,7 +240,7 @@ contracts.
 hot files, once, after everything it wires exists. This is why wave 1 tasks do
 not edit module files.
 
-**B2.** The admin upload endpoint, `AdminOrM2MGuard`, and the server-side
+**B2.** The admin upload endpoint, `M2MOnly`, and the server-side
 route: **SMS only** — parses straight to `ingestReplies`. Poll routing is out
 of scope, and so is retiring the `aws s3 cp` line (scope cut 2026-09-21; see
 below). A poll id 404s on this surface rather than routing anywhere.
@@ -410,8 +410,8 @@ something already approved.
 26 minutes earlier. Compare the review timestamp against the commit before
 acting on a finding.
 
-**Briefs must carry the repo's own gates.** Agents tripped `check:use-client`
-and nearly missed the product-map requirement because the briefs did not
+**Briefs must carry the repo's own gates.** Agents tripped a CI gate and
+nearly missed the product-map requirement because the briefs did not
 mention them. The gates are documented; the briefs simply did not relay them.
 
 ### What worked and is worth repeating

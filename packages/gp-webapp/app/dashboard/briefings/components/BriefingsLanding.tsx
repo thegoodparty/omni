@@ -1,4 +1,4 @@
-import { CalendarClock } from 'lucide-react'
+import { CalendarClockIcon } from '@styleguide/components/ui/icons'
 import UpcomingCountdownCard from './UpcomingCountdownCard'
 import BriefingListSection from './BriefingListSection'
 import DevAgentTriggerBar from './DevAgentTriggerBar'
@@ -33,7 +33,7 @@ const isFeaturedEligible = (s: BriefingSummary): boolean => {
 const EmptyState = () => (
   <section className="flex flex-col items-start gap-3 rounded-2xl border border-border bg-card p-6 shadow-sm">
     <span className="inline-flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-      <CalendarClock className="size-5" aria-hidden />
+      <CalendarClockIcon className="size-5" aria-hidden />
     </span>
     <h2 className="text-xl font-semibold leading-7 text-foreground">
       We&apos;re tracking down your meetings

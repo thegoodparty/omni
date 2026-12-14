@@ -22,6 +22,157 @@ Severity ranks (1 = loudest): 1 orphaned-firing / declared-not-in-use-still-firi
 drop, active elevated · 3 anomaly drop, active/system · 4 intent divergence · 5 dormant
 elevated · 6 instrumented-never-observed · 7 dormant (collapsed to a tail line).
 
+## 2026-12-14
+
+Basis: complete weeks before 2026-12-14. 787 events — active 340, retired 244, dormant 80, code_unknown 52, system 39, instrumented_never_observed 32. 131 flagged (76 priority in 6 cause(s), 55 dormant tail).
+
+### OKR anchors dormant (latched)
+
+| instrument | metric | broken since | pre-break level |
+| --- | --- | --- | --- |
+| Outreach - Campaign Completed[excluding method=manual, excluding product=serve] | win_activated_users | 2026-11-09 | 300.5 /wk |
+| Outreach - Door Knocking Door Logged[excluding product=win] | activated_serve_users | 2026-10-26 | 0.5 /wk |
+| Outreach - Phone Banking Call Logged[excluding product=serve] | win_activated_users | 2026-11-09 | 840.5 /wk |
+| Outreach - Phone Banking Call Logged[excluding product=win] | activated_serve_users | 2026-11-23 | 2.5 /wk |
+| Voter Outreach - Campaign Scheduled | win_activated_users | 2026-11-09 | 251.8 /wk |
+
+Clears on recovery, or when the metric's `anchored_on` changes in the semantic layer. There is no dismiss path.
+
+### Flagged (by cause)
+
+- **OKR anchor dormant** — 5 event(s) · elevated: Outreach - Campaign Completed[excluding method=manual, excluding product=serve], Outreach - Door Knocking Door Logged[excluding product=win], Outreach - Phone Banking Call Logged[excluding product=serve], Outreach - Phone Banking Call Logged[excluding product=win], Voter Outreach - Campaign Scheduled
+  Outreach - Campaign Completed[excluding method=manual, excluding product=serve] · Outreach - Door Knocking Door Logged[excluding product=win] · Outreach - Phone Banking Call Logged[excluding product=serve] · Outreach - Phone Banking Call Logged[excluding product=win] · Voter Outreach - Campaign Scheduled
+- **declared not-in-use, still firing** — 1 event(s)
+  Account - Pro Subscription Confirmed
+- **anomaly drop** — 5 event(s) · elevated: Voter Data - Contact Status Changed
+  Contacts - Segment Updated · Outreach - Phone Banking Call Sheet Downloaded · Voter Data - Contact Status Changed · Voter Guide - Claim Profile Clicked · Voter Outreach - Free Texts Offer Redeemed
+- **intent divergence** — 10 event(s) · elevated: Pro Upgrade - Banner: Click Get Pro, Pro Upgrade - Texting Setup Banner: Click Start
+  AI Assistant - Response Completed · AI Assistant - Response Failed · Pro Upgrade - Banner Viewed · Pro Upgrade - Banner: Click Get Pro · Pro Upgrade - EIN: Hover help · Pro Upgrade - Texting Setup Banner Viewed · Pro Upgrade - Texting Setup Banner: Click Start · Pro Upgrade - Value Prop Viewed · Pro Upgrade - Value Prop: Click Get Pro · Pro Upgrade - Value Prop: Click Maybe later
+- **dormant, elevated** — 25 event(s) · elevated: 10DLC - Compliance Submission Blocked, Community Issues - Ask AI Started, Onboarding - Magic Link Sent, Payment - Completed, Poll - Results Synthesis Complete, Polls - Create Poll Clicked, Polls - Poll Question Completed, Polls - Poll Results Overview Viewed, Polls - Schedule Poll Completed, Robocall - Hold Failed, Robocall - Receipt, Serve Onboarding - Add Image Viewed, Serve Onboarding - Constituency Profile Viewed, Serve Onboarding - Getting Started Viewed, Serve Onboarding - Meet Your Constituents Viewed, Serve Onboarding - Poll Image Uploaded, Serve Onboarding - Poll Preview Viewed, Serve Onboarding - Poll Strategy Viewed, Serve Onboarding - Poll Value Props Viewed, Serve Onboarding - SMS Poll Creation Failed, Serve Onboarding - SMS Poll Sent, Serve Onboarding - Success Page Viewed, Serve Onboarding - Sworn In Completed, Serve Onboarding - Sworn In Viewed, Voter Outreach - 10DLC Compliance Rejected
+  10DLC - Compliance Submission Blocked · Community Issues - Ask AI Started · Onboarding - Magic Link Sent · Payment - Completed · Poll - Results Synthesis Complete · Polls - Create Poll Clicked · Polls - Poll Question Completed · Polls - Poll Results Overview Viewed · Polls - Schedule Poll Completed · Robocall - Hold Failed · Robocall - Receipt · Serve Onboarding - Add Image Viewed · Serve Onboarding - Constituency Profile Viewed · Serve Onboarding - Getting Started Viewed · Serve Onboarding - Meet Your Constituents Viewed · Serve Onboarding - Poll Image Uploaded · Serve Onboarding - Poll Preview Viewed · Serve Onboarding - Poll Strategy Viewed · Serve Onboarding - Poll Value Props Viewed · Serve Onboarding - SMS Poll Creation Failed · Serve Onboarding - SMS Poll Sent · Serve Onboarding - Success Page Viewed · Serve Onboarding - Sworn In Completed · Serve Onboarding - Sworn In Viewed · Voter Outreach - 10DLC Compliance Rejected
+- **instrumented, never observed** — 30 event(s) · elevated: Priorities - Plan Completed, Priorities - Report Back Sent, Serve Onboarding - Priorities Errored
+  Constituent Data - Follow Up List Created · Constituent Feedback - Issue Captured · Constituent Feedback - Issue Confirmed · Constituent Feedback - Issue Skipped · Contacts - Match Changed · Issue Capture - Memo Transcription Failed · Issue Capture - Theme Viewed · Ordinances - Bug Report Errored · Ordinances - Bug Report Submitted · Ordinances - Draft Details Deleted · Ordinances - New Ordinance Errored · Outreach - Door Knocking Do Not Knock Cleared · Outreach - Door Knocking List Deleted · Outreach - Door Knocking List Edited · Outreach - Door Knocking Not A Voter Reason Cleared · Outreach - SMS Cutoff Notice Completed · Polls - Gather More Started · Polls - Poll Reply Favorited · Priorities - Get Answers Clicked · Priorities - Plan Completed · Priorities - Report Back Sent · Questions - Fun Fact Completed · Questions - Fun Fact Viewed · Questions - Occupation Completed · Questions - Occupation Viewed · Questions - Past Experience Completed · Questions - Past Experience Viewed · Serve Onboarding - Priorities Errored · Win - Opponent Activity Viewed · Win - Self Research Completed
+
+<details><summary>Per-event detail (76)</summary>
+
+| rank | event | status | elev | evidence | divergence |
+| --- | --- | --- | --- | --- | --- |
+| 0 OKR anchor dormant (latched) | Outreach - Phone Banking Call Logged[excluding product=serve] | okr_anchor_dormant | yes | 30d=414 |  |
+| 0 OKR anchor dormant (latched) | Outreach - Campaign Completed[excluding method=manual, excluding product=serve] | okr_anchor_dormant | yes | 30d=50 |  |
+| 0 OKR anchor dormant (latched) | Voter Outreach - Campaign Scheduled | active | yes | 30d=32; last_seen 2026-12-12; PR https://github.com/thegoodparty/omni/pull/2124 |  |
+| 0 OKR anchor dormant (latched) | Outreach - Phone Banking Call Logged[excluding product=win] | okr_anchor_dormant | yes | 30d=10 |  |
+| 0 OKR anchor dormant (latched) | Outreach - Door Knocking Door Logged[excluding product=win] | okr_anchor_dormant | yes | 30d=0 |  |
+| 1 orphaned-firing / not-in-use still firing | Account - Pro Subscription Confirmed | active |  | 30d=1; last_seen 2026-12-04; PR https://github.com/thegoodparty/gp-api/pull/319 | declared not-in-use but still firing |
+| 3 anomaly drop, active (elevated) | Voter Data - Contact Status Changed | active | yes | 30d=1; week 1 vs base 111.8; last_seen 2026-12-07 |  |
+| 4 anomaly drop, active | Contacts - Segment Updated | active |  | 30d=67; week 1 vs base 30.0; last_seen 2026-12-07; PR https://github.com/thegoodparty/gp-webapp/pull/958 |  |
+| 4 anomaly drop, active | Voter Guide - Claim Profile Clicked | code_unknown |  | 30d=5; week 2 vs base 127.2; last_seen 2026-12-09 |  |
+| 4 anomaly drop, active | Outreach - Phone Banking Call Sheet Downloaded | active |  | 30d=4; week 1 vs base 20.8; last_seen 2026-11-30 |  |
+| 4 anomaly drop, active | Voter Outreach - Free Texts Offer Redeemed | active |  | 30d=1; week 1 vs base 39.8; last_seen 2026-12-07; PR https://github.com/thegoodparty/gp-api/pull/520 |  |
+| 5 intent divergence | Pro Upgrade - Texting Setup Banner: Click Start | retired | yes | 30d=0; last_seen 2026-10-20; PR https://github.com/thegoodparty/omni/pull/1114 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Texting Setup Banner Viewed | retired |  | 30d=0; last_seen 2026-10-20; PR https://github.com/thegoodparty/omni/pull/1114 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - EIN: Hover help | retired |  | 30d=0; last_seen 2026-10-11; PR https://github.com/thegoodparty/gp-webapp/pull/1987 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Value Prop Viewed | retired |  | 30d=0; last_seen 2026-10-23; PR https://github.com/thegoodparty/gp-webapp/pull/1983 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Value Prop: Click Get Pro | retired |  | 30d=0; last_seen 2026-10-17; PR https://github.com/thegoodparty/gp-webapp/pull/1983 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Banner Viewed | retired |  | 30d=0; last_seen 2026-10-21; PR https://github.com/thegoodparty/gp-webapp/pull/2001 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Value Prop: Click Maybe later | retired |  | 30d=0; last_seen 2026-10-17; PR https://github.com/thegoodparty/gp-webapp/pull/1983 | declared in-use but code removed + quiet |
+| 5 intent divergence | Pro Upgrade - Banner: Click Get Pro | retired | yes | 30d=0; last_seen 2026-10-21; PR https://github.com/thegoodparty/gp-webapp/pull/2001 | declared in-use but code removed + quiet |
+| 5 intent divergence | AI Assistant - Response Completed | retired |  | 30d=0; last_seen 2026-07-29; PR https://github.com/thegoodparty/omni/pull/171 | declared in-use but code removed + quiet |
+| 5 intent divergence | AI Assistant - Response Failed | retired |  | 30d=0; last_seen 2026-07-27; PR https://github.com/thegoodparty/omni/pull/171 | declared in-use but code removed + quiet |
+| 6 dormant (elevated) | Polls - Poll Question Completed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1230 |  |
+| 6 dormant (elevated) | Serve Onboarding - Poll Strategy Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Add Image Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Poll Preview Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Meet Your Constituents Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Sworn In Completed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1103 |  |
+| 6 dormant (elevated) | Polls - Schedule Poll Completed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1230 |  |
+| 6 dormant (elevated) | Onboarding - Magic Link Sent | dormant | yes | 30d=0; last_seen 2026-11-03; PR https://github.com/thegoodparty/omni/pull/323 |  |
+| 6 dormant (elevated) | Serve Onboarding - Sworn In Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1098 |  |
+| 6 dormant (elevated) | Serve Onboarding - Constituency Profile Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | 10DLC - Compliance Submission Blocked | dormant | yes | 30d=0; last_seen 2026-10-30; PR https://github.com/thegoodparty/omni/pull/2747 |  |
+| 6 dormant (elevated) | Serve Onboarding - Success Page Viewed | dormant | yes | 30d=0; last_seen 2026-06-26; PR https://github.com/thegoodparty/gp-webapp/pull/1098 |  |
+| 6 dormant (elevated) | Poll - Results Synthesis Complete | dormant | yes | 30d=0; last_seen 2026-09-11; PR https://github.com/thegoodparty/gp-api/pull/636 |  |
+| 6 dormant (elevated) | Serve Onboarding - Getting Started Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Poll Image Uploaded | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Serve Onboarding - Poll Value Props Viewed | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Polls - Create Poll Clicked | dormant | yes | 30d=0; last_seen 2026-09-29; PR https://github.com/thegoodparty/gp-webapp/pull/1230 |  |
+| 6 dormant (elevated) | Robocall - Receipt | dormant | yes | 30d=0; last_seen 2026-11-05; PR https://github.com/thegoodparty/omni/pull/1557 |  |
+| 6 dormant (elevated) | Serve Onboarding - SMS Poll Sent | dormant | yes | 30d=0; last_seen 2026-06-26; PR https://github.com/thegoodparty/gp-webapp/pull/1022 |  |
+| 6 dormant (elevated) | Polls - Poll Results Overview Viewed | dormant | yes | 30d=0; last_seen 2026-10-07; PR https://github.com/thegoodparty/gp-webapp/pull/1135 |  |
+| 6 dormant (elevated) | Voter Outreach - 10DLC Compliance Rejected | dormant | yes | 30d=0; last_seen 2026-11-11; PR https://github.com/thegoodparty/omni/pull/974 |  |
+| 6 dormant (elevated) | Payment - Completed | dormant | yes | 30d=0; last_seen 2026-08-27; PR https://github.com/thegoodparty/gp-webapp/pull/1113 |  |
+| 6 dormant (elevated) | Robocall - Hold Failed | dormant | yes | 30d=0; last_seen 2026-11-03; PR https://github.com/thegoodparty/omni/pull/1529 |  |
+| 6 dormant (elevated) | Serve Onboarding - SMS Poll Creation Failed | dormant | yes | 30d=0; last_seen 2026-06-17; PR https://github.com/thegoodparty/gp-webapp/pull/1374 |  |
+| 6 dormant (elevated) | Community Issues - Ask AI Started | dormant | yes | 30d=0; last_seen 2026-11-05; PR https://github.com/thegoodparty/omni/pull/246 |  |
+| 7 instrumented, never observed | Constituent Data - Follow Up List Created | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/1990 |  |
+| 7 instrumented, never observed | Constituent Feedback - Issue Captured | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2145 |  |
+| 7 instrumented, never observed | Constituent Feedback - Issue Confirmed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2145 |  |
+| 7 instrumented, never observed | Constituent Feedback - Issue Skipped | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2145 |  |
+| 7 instrumented, never observed | Contacts - Match Changed | instrumented_never_observed |  | 30d=0 |  |
+| 7 instrumented, never observed | Issue Capture - Memo Transcription Failed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/3232 |  |
+| 7 instrumented, never observed | Issue Capture - Theme Viewed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/3232 |  |
+| 7 instrumented, never observed | Ordinances - Bug Report Errored | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Ordinances - Bug Report Submitted | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Ordinances - Draft Details Deleted | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/1039 |  |
+| 7 instrumented, never observed | Ordinances - New Ordinance Errored | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Outreach - Door Knocking Do Not Knock Cleared | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2215 |  |
+| 7 instrumented, never observed | Outreach - Door Knocking List Deleted | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2215 |  |
+| 7 instrumented, never observed | Outreach - Door Knocking List Edited | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2215 |  |
+| 7 instrumented, never observed | Outreach - Door Knocking Not A Voter Reason Cleared | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2215 |  |
+| 7 instrumented, never observed | Outreach - SMS Cutoff Notice Completed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2747 |  |
+| 7 instrumented, never observed | Polls - Gather More Started | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2808 |  |
+| 7 instrumented, never observed | Polls - Poll Reply Favorited | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/3473 |  |
+| 7 instrumented, never observed | Priorities - Get Answers Clicked | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2928 |  |
+| 7 instrumented, never observed | Priorities - Plan Completed | instrumented_never_observed | yes | 30d=0; PR https://github.com/thegoodparty/omni/pull/2538 |  |
+| 7 instrumented, never observed | Priorities - Report Back Sent | instrumented_never_observed | yes | 30d=0; PR https://github.com/thegoodparty/omni/pull/3249 |  |
+| 7 instrumented, never observed | Questions - Fun Fact Completed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Questions - Fun Fact Viewed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Questions - Occupation Completed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Questions - Occupation Viewed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Questions - Past Experience Completed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Questions - Past Experience Viewed | instrumented_never_observed |  | 30d=0; PR https://github.com/thegoodparty/omni/pull/2122 |  |
+| 7 instrumented, never observed | Serve Onboarding - Priorities Errored | instrumented_never_observed | yes | 30d=0; PR https://github.com/thegoodparty/omni/pull/3249 |  |
+| 7 instrumented, never observed | Win - Opponent Activity Viewed | instrumented_never_observed |  | 30d=0 |  |
+| 7 instrumented, never observed | Win - Self Research Completed | instrumented_never_observed |  | 30d=0 |  |
+
+</details>
+
+**Dormant tail (55)** — code present, 0 fires/30d, not elevated: Polls - Audience Selection Viewed · Polls - Add Image Completed · Polls - Poll Results Issue Details Viewed · Polls - Schedule Poll Viewed · P2P Upgrade - Modal: Modal Shown · Polls - Poll Question Viewed · Pro Upgrade - SMS Cutoff Notice Completed · Profile - Policy Priorities: Click Delete · Polls - Low Confidence Modal Clicked · Profile - Running Against: Click Add New · Polls - Poll Preview Completed · Ordinances - Draft Details Status Updated · Profile - Running Against: Submit Edit · Pro Upgrade - Candidate Profile Viewed · Constituent Data - List Boundary Saved · Profile - Running Against: Submit Add New · Robocall - Send Failed · Pro Upgrade - SMS Cutoff Notice Viewed · Polls - Poll Preview Viewed · Payment - Schedule and Pay Viewed · question_complete · Chief Of Staff - Link Fetch Failed · Contacts - Segment Created · Candidate Website - Purchased domain · P2P Upgrade - Modal: Click Button · Constituent Data - Follow Up Changed · Profile - Running Against: Click Edit · Polls - Add Image Viewed · Polls - Audience Selection Completed · P2P Upgrade - Modal: Exit · Profile - Running Against: Click Save · Voter Outreach - 10DLC Compliance PIN Resent · Voter Data - Activity List Created · Polls - Constituent Data Unavailable Viewed · Profile - Policy Priorities: Submit Delete · Outreach - Door Knocking Route Build Failed · Polls - Expand Poll Recommendations Viewed · Ordinances - Draft Details Downloaded · Briefing Assistant - Attachment Clicked · Polls - Expand Poll Recommendations Completed · Polls - Expand Poll Review Viewed · Payment - Review and Pay Screen Viewed · Voter Outreach - Recommended List Failed · Robocall - Canceled · Robocall - Reminder · Briefing Assistant - Agenda Submission Failed · Profile - Policy Priorities: Cancel Delete · Issue Capture - Synthesis Requested · Team - Member Removed · Outreach - Door Knocking Not A Voter Reason Set · Dashboard - Campaign Plan: Plan Shared · Chief Of Staff - Citation Opened · Ordinances - Draft Chat Opened · Priorities - Priority Archived · Constituent Data - Note Added
+
+**Too new to judge (2)**: instrumented in the last 30 days and not fired yet, so not flagged: Account - Paid Plan Updated · Outreach - Opt Out List User Added
+
+### Changes since last run
+
+- new: Contacts - Segment Created, Contacts - Segment Updated, Voter Data - Contact Status Changed, Voter Outreach - 10DLC Compliance Rejected
+- escalated: AI Assistant - Response Completed, AI Assistant - Response Failed, Pro Upgrade - SMS Cutoff Notice Viewed
+- resolved: Contacts - Import Failed, Contacts - Import Undone, Email - Send Completed, Outreach - SMS Cutoff Notice Viewed, Pro Upgrade - Committee Check Page: Hover "EIN number" help, Robocall - Hold Placed, Settings - Delete Account: Cancel Delete, Voter Data - Contact Searched
+- still open: 124 event(s)
+
+### Metadata completeness (description field)
+
+- Non-system events with a description: 554/716 (77%). Remaining are blank pending the historical backfill.
+- Onboarding / activation / compliance missing a description (fill first): 10DLC - Compliance Submission Blocked · 10DLC - Schedule Banner Clicked · Campaign Plan - Send Reminder Triggered · Campaign Plan - Task Rescheduled · Chief Of Staff - Task Viewed · Contacts - Civic Panel Invite Approved · Contacts - Civic Panel Membership Changed · Contacts - Civic Panel Status Changed · Contacts - Civic Panel Wave Sent · Onboarding V2 - Manual Office Viewed · Onboarding V2 - Signup Goal Completed · Onboarding V2 - Signup Goal Viewed · Outreach - Campaign Completed · Outreach - Door Knocking Door Logged · Outreach - Door Knocking List Created · Outreach - Phone Banking Call Logged · Polls - Poll Created · Pro Upgrade - Filing Details Submit Error · Robocall - Hold Failed · Robocall - Hold Placed · Robocall - Receipt · Robocall - Scheduled · Serve Onboarding - First Focus Completed · Serve Onboarding - First Focus Viewed · Serve Onboarding - Office Status Completed · Serve Onboarding - Party Designation Completed · Serve Onboarding - Recap Completed · Serve Onboarding - Recap Viewed · Serve Onboarding - Residents Completed · Serve Onboarding - Residents Viewed · Serve Onboarding - Term Dates Completed · Serve Onboarding - Welcome Completed · Serve Onboarding - You Won Completed · Serve Onboarding - You Won Viewed · Voter Data - Contact Searched · Voter Outreach - 10DLC Compliance Candidate Profile Submitted · Voter Outreach - 10DLC Compliance PIN Sent · Voter Outreach - 10DLC Compliance Rejected
+- Other non-system events missing a description: 124 (not listed).
+
+### Watchlist proposals (OKR legs)
+
+No OKR leg to add.
+
+50 new event(s) in watched families with no question; see the JSON report.
+
+### Labels
+
+7 event(s) with a missing or conflicting product label. Label each in Amplitude with the `event-metadata` skill, or add it to `dismissed:` in `monitored_events.yaml`:
+
+| event | finding | family | first seen |
+|---|---|---|---|
+| Email - Send Completed | no_product_label | other | 2026-12-11 |
+| Email - Draft Completed | no_product_label | other | 2026-12-03 |
+| Team - Role Changed | no_product_label | other | 2026-12-02 |
+| Issue Capture - Synthesis Completed | no_product_label | other | 2026-11-12 |
+| Priorities - Outreach Proposed | no_product_label | other | 2026-11-03 |
+| Chief Of Staff - Task Viewed | no_product_label | other | 2026-10-25 |
+| Campaign Manager - Prompt Card Action Taken | no_product_label | other | 2026-10-09 |
+
 ## 2026-12-10
 
 Basis: complete weeks before 2026-12-07. 774 events — active 335, retired 242, dormant 80, code_unknown 40, system 39, instrumented_never_observed 36, deprecating 2. 135 flagged (80 priority in 6 cause(s), 55 dormant tail).

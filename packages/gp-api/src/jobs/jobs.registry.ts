@@ -34,6 +34,7 @@ import { PollExecutionService } from '@/polls/services/pollExecution.service'
 import { OutreachEmailEventsService } from '@/emailOutreach/services/outreachEmailEvents.service'
 import { OutreachEmailInboundService } from '@/emailOutreach/services/outreachEmailInbound.service'
 import { OutreachEmailLifecycleService } from '@/emailOutreach/services/outreachEmailLifecycle.service'
+import { OutreachEmailStallAlertService } from '@/emailOutreach/services/outreachEmailStallAlert.service'
 import { OutreachEmailPrepareService } from '@/emailOutreach/services/outreachEmailPrepare.service'
 import { OutreachEmailSendSweepService } from '@/emailOutreach/services/outreachEmailSendSweep.service'
 import {
@@ -128,6 +129,11 @@ export type JobDefinition<T extends object> = {
   // Jobs of this type running at once across every gp-api task, however
   // many there are. Unset: no cap beyond concurrency per task.
   maxConcurrent?: number
+  // Staff can queue this job by hand from gp-admin's Jobs page
+  // (src/jobs/AGENTS.md § Dispatchable jobs). Backfills and replays only: a
+  // dispatch bypasses every gate the job's normal sender has, and the payload
+  // the console collects is whatever the schema above allows.
+  dispatchable?: boolean
 }
 
 // Infers the worker's payload type from the schema.
@@ -393,6 +399,16 @@ export const JOBS = {
     // top of this.
     concurrency: 15,
   }),
+  communityIssueWelcomeResearch: defineJob({
+    schema: z.object({ organizationSlug: z.string().min(1) }),
+    worker: (job, { get }) =>
+      get(CommunityIssueDispatchService).startOnboarding(job, {
+        starterOnly: true,
+      }),
+    alertAfterWaitingMinutes: 60,
+    concurrency: 15,
+    maxConcurrent: 15,
+  }),
   ordinanceRefreshDispatch: defineJob({
     schema: z.object({ organizationSlug: z.string().min(1) }),
     worker: (job, { get }) =>
@@ -574,6 +590,18 @@ export const JOBS = {
     alertAfterWaitingMinutes: 60,
     maxConcurrent: 3,
   }),
+  winOfficeResearchBackfill: defineJob({
+    schema: z.object({
+      campaignId: z.number().int().positive(),
+      cohort: z.enum(['confirmed', 'prepared']),
+      electionDate: z.iso.date(),
+    }),
+    worker: (job, { get }) => get(WinOfficeService).runResearchBackfill(job),
+    alertAfterWaitingMinutes: 60,
+    concurrency: 3,
+    maxConcurrent: 3,
+    dispatchable: true,
+  }),
   // One campaign's HubSpot company sync. The save path queues this instead of
   // awaiting it, so a stalled HubSpot call can no longer hold a candidate's
   // response (ENG-11842). Sends carry a per-campaign group, so one campaign's
@@ -613,6 +641,7 @@ export const JOBS = {
     timeoutMinutes: 240,
     attempts: 2,
     maxConcurrent: 1,
+    dispatchable: true,
   }),
   contactUploadAbandonedDelete: defineJob({
     schema: z.object({ uploadId: z.uuid() }),
@@ -1020,17 +1049,22 @@ export const SCHEDULES = {
     worker: (_job, { get }) => get(PriorityRoundTwoDrawService).fanOutDue(),
     alertAfterWaitingMinutes: 30,
   }),
-  // Every ten minutes at :03: SES's per-email events from the Firehose
-  // files in S3.
+  // Every two minutes: SES's per-email events from the Firehose files in S3.
+  // Firehose writes a file at least every 60 seconds, so delivered and opened
+  // counts land within about 2-3 minutes of the event (was every ten
+  // minutes; ENG-11894). Each run lists the hours since 6 before the newest
+  // applied file and downloads only new files, so the faster schedule adds
+  // S3 list calls, not reads.
   emailEventSweep: defineSchedule({
-    cron: '3-59/10 * * * *',
+    cron: '*/2 * * * *',
     worker: (job, { get }) =>
       get(OutreachEmailEventsService).sweepEvents(job.signal),
     alertAfterWaitingMinutes: 30,
-    // Runs of a schedule wait on each other. A run stops starting files at 3
-    // minutes, so this only ends one hung on an S3 read, before the next
-    // run is due. Each event is a status compare-and-set, so the retry
-    // overlapping a hung attempt applies nothing twice.
+    // Runs of a schedule wait on each other, so a run that takes longer than
+    // two minutes on a busy day only delays the next. A run stops starting
+    // files at 3 minutes, so this only ends one hung on an S3 read. Each event
+    // is a status compare-and-set, so the retry overlapping a hung attempt
+    // applies nothing twice.
     timeoutMinutes: 8,
   }),
   // Every minute: start held email sends that are due, and send the prepare
@@ -1054,6 +1088,14 @@ export const SCHEDULES = {
     // As emailDueSweep: each settle is a per-row compare-and-set or the hold
     // module's own claim.
     timeoutMinutes: 5,
+  }),
+  // Every five minutes: post to staff about an email send stalled at any
+  // stage (overdue, paused, stopped sending), once a day per send
+  // (ENG-11894). Detection only; it changes no send.
+  emailStallSweep: defineSchedule({
+    cron: '*/5 * * * *',
+    worker: (_job, { get }) => get(OutreachEmailStallAlertService).sweep(),
+    alertAfterWaitingMinutes: 30,
   }),
   // Every minute: one paced send tick of up to 50 seconds, under the
   // email_sweep_lease row, the single SES sender across tasks.

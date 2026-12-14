@@ -72,8 +72,8 @@ const fmtDate = (d: Date) =>
     year: 'numeric',
   })
 
-const fmtDateTime = (d: Date) =>
-  `${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} at ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+const fmtDateTime = (d: Date, timeZone: string) =>
+  `${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone })} at ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone })}`
 
 // Build mode's version of this step (design: the locked "when" step): a
 // candidate who cannot send yet names the campaign and nothing else, since a
@@ -194,7 +194,7 @@ export const SmsScheduleStep = ({
               </PopoverContent>
             </Popover>
             <p className="text-sm text-muted-foreground">
-              Earliest send: {fmtDateTime(new Date(earliestSend))}.
+              Earliest send: {fmtDateTime(new Date(earliestSend), timeZone)}.
             </p>
           </div>
 
@@ -228,8 +228,11 @@ export const SmsScheduleStep = ({
       {violatesLeadTime && (
         <Alert variant="destructive" icon={<CircleAlertIcon />}>
           <AlertDescription>
-            Sends need at least {leadTimeHours} hours&rsquo; notice. Pick a date
-            and time on or after {fmtDateTime(new Date(earliestSend))}.
+            <p>
+              Sends need at least {leadTimeHours} hours&rsquo; notice. Pick a
+              date and time on or after{' '}
+              {fmtDateTime(new Date(earliestSend), timeZone)}.
+            </p>
           </AlertDescription>
         </Alert>
       )}

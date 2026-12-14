@@ -8,13 +8,16 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common'
-import { EmailPausedSendsResponseSchema } from '@goodparty_org/contracts'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import {
+  EmailAdminSendsResponseSchema,
+  EmailPausedSendsResponseSchema,
+} from '@goodparty_org/contracts'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { OutreachEmailAdminService } from './services/outreachEmailAdmin.service'
 
 @Controller('admin/outreach/email')
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 export class OutreachEmailAdminController {
   constructor(private readonly admin: OutreachEmailAdminService) {}
 
@@ -22,6 +25,12 @@ export class OutreachEmailAdminController {
   @ResponseSchema(EmailPausedSendsResponseSchema)
   paused() {
     return this.admin.listPaused()
+  }
+
+  @Get('sends')
+  @ResponseSchema(EmailAdminSendsResponseSchema)
+  sends() {
+    return this.admin.listSends()
   }
 
   @Post(':id/resume')

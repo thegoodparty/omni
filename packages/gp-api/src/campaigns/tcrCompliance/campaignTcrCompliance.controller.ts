@@ -18,7 +18,7 @@ import {
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import {
   CampaignTcrComplianceService,
@@ -96,7 +96,7 @@ export class CampaignTcrComplianceController {
   // Admin (gp-admin via M2M) view of any campaign's compliance state — same
   // payload as `mine/compliance-state`, without the session-campaign scoping.
   @Get('admin/:campaignId/compliance-state')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ComplianceStateOutputSchema)
   async getComplianceStateForCampaign(
@@ -109,7 +109,7 @@ export class CampaignTcrComplianceController {
   // nightly Slack report renders, computed live by the same code. Includes
   // the registry-hold DNS sweep, so a large domain fleet can take seconds.
   @Get('admin/status-snapshot')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(TenDlcStatusSnapshotSchema)
   async getTenDlcStatusSnapshot() {
@@ -117,7 +117,7 @@ export class CampaignTcrComplianceController {
   }
 
   @Post('admin/:campaignId/resend-cv-pin')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.NO_CONTENT)
   async resendCampaignVerifyPinForCampaign(
     @Param('campaignId', ParseIntPipe) campaignId: number,
@@ -133,7 +133,7 @@ export class CampaignTcrComplianceController {
   // (@goodparty.org / @test.goodparty.org) account, so UI gates pass while
   // real P2P sends stay blocked. Refuses (409) when real compliance exists.
   @Post('admin/:campaignId/internal-testing-approval')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.NO_CONTENT)
   async grantInternalTestingApproval(
     @Param('campaignId', ParseIntPipe) campaignId: number,
@@ -149,7 +149,7 @@ export class CampaignTcrComplianceController {
   }
 
   @Delete('admin/:campaignId/internal-testing-approval')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.NO_CONTENT)
   async revokeInternalTestingApproval(
     @Param('campaignId', ParseIntPipe) campaignId: number,
@@ -166,7 +166,7 @@ export class CampaignTcrComplianceController {
   // the next time filingUrl/candidateName actually changes, forcing a fresh
   // validation on the new data rather than letting the old bypass carry over.
   @Post('admin/:campaignId/override-cv-validation')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @HttpCode(HttpStatus.NO_CONTENT)
   async overrideCvValidationForCampaign(
     @Param('campaignId', ParseIntPipe) campaignId: number,
@@ -178,7 +178,7 @@ export class CampaignTcrComplianceController {
   }
 
   @Post('admin/:campaignId/resubmit-agentic')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ResubmitComplianceOutputSchema)
   async resubmitAgenticComplianceForCampaign(
@@ -191,7 +191,7 @@ export class CampaignTcrComplianceController {
   }
 
   @Post('admin/:campaignId/agent-runs/:runId/retry')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(ResubmitComplianceOutputSchema)
   async retryComplianceRun(
@@ -208,7 +208,7 @@ export class CampaignTcrComplianceController {
   // Texts already composed keep the old footer (editable in the CAS SMS
   // console) and the Peerly brand is untouched — see the service method.
   @Patch('admin/:campaignId/committee-name')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(UpdateCommitteeNameOutputSchema)
   async updateCommitteeNameForCampaign(
@@ -227,7 +227,7 @@ export class CampaignTcrComplianceController {
   // method); 409 once a Peerly identity exists, since the URL was already
   // consumed by CampaignVerify.
   @Patch('admin/:campaignId/filing-url')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @UseInterceptors(ZodResponseInterceptor)
   @ResponseSchema(UpdateFilingUrlOutputSchema)
   async updateFilingUrlForCampaign(

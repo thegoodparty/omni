@@ -1,6 +1,11 @@
+import { HttpStatus } from '@nestjs/common'
 import { subDays } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -14,7 +19,6 @@ import {
   OutreachStatus,
   OutreachType,
   PollAudienceKind,
-  UserRole,
 } from '../generated/prisma'
 import { OutreachServePollCreateService } from './services/outreachServePollCreate.service'
 
@@ -24,6 +28,14 @@ import { OutreachServePollCreateService } from './services/outreachServePollCrea
 // an approved poll's outreachTextSend job can run end to end below.
 
 const service = useTestService({ jobs: true })
+
+// Clears the machine bearer for one call, so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const ORG_SLUG = 'eo-poll-admin'
 const OFFICE = 'Mayor'
@@ -88,10 +100,12 @@ const edit = (id: number, question: string) =>
   })
 
 beforeEach(async () => {
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The whole surface is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   await service.prisma.organization.create({
     data: {
       slug: ORG_SLUG,
@@ -108,14 +122,15 @@ beforeEach(async () => {
 })
 
 describe('access', () => {
-  it('refuses a signed-in user who is not an admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
+  it('refuses a session user', async () => {
+    asRealSession()
+    const queue = await service.client.get(`${BASE}/queue`)
+    const approved = await service.client.post(`${BASE}/${poll.id}/approve`, {
+      approvedBy: 'staffer@goodparty.org',
     })
 
-    expect((await service.client.get(`${BASE}/queue`)).status).toBe(403)
-    expect((await approve(poll.id)).status).toBe(403)
+    expect(queue.status).toBe(HttpStatus.FORBIDDEN)
+    expect(approved.status).toBe(HttpStatus.FORBIDDEN)
     expect(sendMany).not.toHaveBeenCalled()
     expect((await readPoll(poll.id)).approvedAt).toBeNull()
   })

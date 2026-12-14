@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { useTestService } from '@/test-service'
 import {
   Campaign,
@@ -627,6 +628,7 @@ describe('ContactEngagement routes', () => {
     it('rejects with 404 when the org is owned by another user', async () => {
       const otherUser = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: 'other-engagement@goodparty.org',
           firstName: 'Other',
           lastName: 'User',

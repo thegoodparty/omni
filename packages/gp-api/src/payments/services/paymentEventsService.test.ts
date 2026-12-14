@@ -199,6 +199,7 @@ describe('PaymentEventsService', () => {
       expect(purchaseService.completeCheckoutSession).toHaveBeenCalledWith(
         { checkoutSessionId: 'cs_async_test' },
         asyncPaymentEvent.data.object,
+        { caller: 'stripe-webhook' },
       )
     })
 
@@ -221,6 +222,7 @@ describe('PaymentEventsService', () => {
       expect(purchaseService.completeCheckoutSession).toHaveBeenCalledWith(
         { checkoutSessionId: 'cs_paid_test' },
         undefined,
+        { caller: 'stripe-webhook' },
       )
     })
 

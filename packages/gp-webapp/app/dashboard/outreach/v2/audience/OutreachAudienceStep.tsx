@@ -38,13 +38,14 @@ import { savedRecommendedListName } from 'app/dashboard/shared/robocallFreeOffer
 import { FreeOfferLabel } from 'app/dashboard/shared/robocallFreeOffer/FreeOfferLabel'
 import { FREE_OFFER_CARD_CLASS } from 'app/dashboard/shared/robocallFreeOffer/freeOfferStyles'
 import { RecommendedListNameDrawer } from './RecommendedListNameDrawer'
-import { RecommendedListCard } from './RecommendedListCard'
+import { type CountedReach, RecommendedListCard } from './RecommendedListCard'
 import { WIN_NEW_CONTACTS_LABELS } from 'app/dashboard/shared/contactsLabels'
 import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import type { CivicPanelAudience } from './useCivicPanelAudience'
 import { CIVIC_PANEL_AUDIENCE_NAME } from './civicPanelAudienceList.util'
 import { FILTER_GROUP_LABEL_CLASSNAME } from 'app/dashboard/contacts/crm/shared/constants'
 import { importListUploadId, importPickerLists } from './universeList.util'
+import { outreachCostCents } from 'app/dashboard/outreach/util/outreachPricing'
 
 export type OutreachAudienceMode = 'picker' | 'filters' | 'name'
 
@@ -240,6 +241,15 @@ interface OutreachAudienceStepProps {
   builderCounting: boolean
   builderCapError: boolean
   builderCountErrorMessage: string | undefined
+  // A secondary action under the price, on its own row (the Win text's
+  // opt-out list).
+  belowPrice?: ReactNode
+  // For a channel whose reach is not the list's size (the Win text's
+  // distinct, opt-out-scrubbed numbers): the count of a saved list, or of the
+  // universe for null. The cards and the universe row read it, selected or
+  // not, and reachableCount must come from the same count, so one audience
+  // shows one number. Undefined keeps an option's own count.
+  countedReach?: (listId: number | null) => CountedReach | undefined
 }
 
 const money = (n: number): string =>
@@ -307,6 +317,8 @@ export const OutreachAudienceStep = ({
   builderCounting,
   builderCapError,
   builderCountErrorMessage,
+  belowPrice,
+  countedReach,
 }: OutreachAudienceStepProps) => {
   const [open, setOpen] = useState(false)
   const { enabled: citizenPanelsEnabled } =
@@ -387,10 +399,23 @@ export const OutreachAudienceStep = ({
           ? `${copy.reachVerb} ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
           : `${copy.reachVerb} ${(count - newContactsCount).toLocaleString()} ${copy.reachNoun} and ${WIN_NEW_CONTACTS_LABELS.newContacts(newContactsCount)}`
 
-  const universeCountLine =
-    universeLoading || universeCount === null
+  const universeReach = countedReach?.(universeListId)
+  const universeCountLine = universeReach
+    ? universeReach.state === 'counting'
+      ? 'Counting…'
+      : universeReach.state === 'failed'
+        ? "We couldn't count this list right now."
+        : reachLine(universeReach.count, universeNewContactsCount)
+    : universeLoading || universeCount === null
       ? 'Counting…'
       : reachLine(universeCount, universeNewContactsCount)
+  const cardCountOverride = (recommendation: RecommendedList) => {
+    const reach =
+      recommendation.existingFilterId === null
+        ? undefined
+        : countedReach?.(recommendation.existingFilterId)
+    return reach ? { reach, pricePerContact } : undefined
+  }
 
   // The carried-in recommendation, applied once the picker can act on it:
   // its saved list selected when the picker has that row, the card itself
@@ -630,6 +655,7 @@ export const OutreachAudienceStep = ({
             channel={recommendedListsChannel}
             className={FREE_OFFER_CARD_CLASS}
             overline={<FreeOfferLabel className="mb-1" />}
+            countOverride={cardCountOverride(freeOffer.recommendation)}
             selected={
               selectedRecommendation?.variant ===
                 freeOffer.recommendation.variant ||
@@ -736,6 +762,7 @@ export const OutreachAudienceStep = ({
                     key={recommendation.variant}
                     recommendation={recommendation}
                     channel={recommendedListsChannel}
+                    countOverride={cardCountOverride(recommendation)}
                     selected={
                       selectedRecommendation?.variant ===
                         recommendation.variant ||
@@ -792,7 +819,9 @@ export const OutreachAudienceStep = ({
                 </p>
                 {!active &&
                   universeSelected &&
-                  (universeLoading || universeCount !== null) && (
+                  (universeReach !== undefined ||
+                    universeLoading ||
+                    universeCount !== null) && (
                     <p className="text-sm text-muted-foreground">
                       {universeCountLine}
                     </p>
@@ -808,7 +837,7 @@ export const OutreachAudienceStep = ({
                       <>
                         {reachLine(reachableCount, reachableNewContactsCount)}
                         {pricePerContact > 0 &&
-                          ` for $${money(reachableCount * pricePerContact)}`}
+                          ` for $${money(outreachCostCents(reachableCount, pricePerContact) / 100)}`}
                       </>
                     ) : (
                       "We couldn't count this list right now."
@@ -965,10 +994,21 @@ export const OutreachAudienceStep = ({
           </PopoverContent>
         </Popover>
       </div>
-      {pricePerContact > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
-        </p>
+      {belowPrice ? (
+        <div className="flex flex-col items-start gap-3">
+          {pricePerContact > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
+            </p>
+          )}
+          {belowPrice}
+        </div>
+      ) : (
+        pricePerContact > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {copy.unitCostLabel} ${pricePerContact.toFixed(3)}
+          </p>
+        )
       )}
       <RecommendedListNameDrawer
         open={pendingRecommendation !== null}

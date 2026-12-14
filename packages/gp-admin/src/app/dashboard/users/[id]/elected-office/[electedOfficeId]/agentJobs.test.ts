@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import type { AgentRunListItem, BriefingDispatchPreview } from '@/shared/gpApi'
+import type {
+  BackgroundAgentRunListItem,
+  BriefingDispatchPreview,
+} from '@/shared/gpApi'
 import { describeBriefingPreview, hasActiveRun, isActiveRun } from './agentJobs'
 
 const basePreview: BriefingDispatchPreview = {
@@ -13,37 +16,39 @@ const basePreview: BriefingDispatchPreview = {
   overrideWouldDispatch: true,
 }
 
-const run = (status: AgentRunListItem['status']): AgentRunListItem =>
-  ({ runId: 'run_1', status }) as AgentRunListItem
+const run = (
+  status: BackgroundAgentRunListItem['status']
+): BackgroundAgentRunListItem =>
+  ({ runId: 'run_1', status }) as BackgroundAgentRunListItem
 
 describe('isActiveRun / hasActiveRun', () => {
-  it('treats QUEUED, RUNNING and AWAITING_RESUME as active', () => {
-    expect(isActiveRun(run('QUEUED'))).toBe(true)
-    expect(isActiveRun(run('RUNNING'))).toBe(true)
-    expect(isActiveRun(run('AWAITING_RESUME'))).toBe(true)
+  it('treats queued and running as active', () => {
+    expect(isActiveRun(run('queued'))).toBe(true)
+    expect(isActiveRun(run('running'))).toBe(true)
   })
 
   it('treats terminal statuses and null as inactive', () => {
-    expect(isActiveRun(run('COMPLETED'))).toBe(false)
-    expect(isActiveRun(run('FAILED'))).toBe(false)
+    expect(isActiveRun(run('completed'))).toBe(false)
+    expect(isActiveRun(run('failed'))).toBe(false)
+    expect(isActiveRun(run('superseded'))).toBe(false)
     expect(isActiveRun(null)).toBe(false)
   })
 
   it('hasActiveRun is true when any run in the map is active', () => {
     expect(
       hasActiveRun({
-        meeting_schedule: run('COMPLETED'),
-        meeting_briefing: run('RUNNING'),
+        meeting_schedule: run('completed'),
+        meeting_briefing: run('running'),
         top_community_issues: null,
-        trending_issues: run('FAILED'),
+        trending_issues: run('failed'),
       })
     ).toBe(true)
     expect(
       hasActiveRun({
-        meeting_schedule: run('COMPLETED'),
+        meeting_schedule: run('completed'),
         meeting_briefing: null,
         top_community_issues: null,
-        trending_issues: run('FAILED'),
+        trending_issues: run('failed'),
       })
     ).toBe(false)
     expect(hasActiveRun(null)).toBe(false)

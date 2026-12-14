@@ -8,6 +8,7 @@ import {
   worstVerdict,
 } from '@goodparty_org/contracts'
 import { z } from 'zod'
+import { type InferenceModelId } from '@/llm/modelCatalog'
 import { LlmService } from '@/llm/services/llm.service'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
@@ -37,6 +38,8 @@ export type SmsReviewOutput = SmsReviewResult & {
   outputTokens?: number
   durationMs: number
 }
+
+const REVIEW_MODEL: InferenceModelId = 'bedrock.anthropic.claude-sonnet-5-5'
 
 const MODEL_TIMEOUT_MS: Record<SmsReviewMode, number> = {
   compose: 8_000,
@@ -92,12 +95,26 @@ const REVIEW_SYSTEM_PROMPT = [
   '  disclaimer in political texts. Judge only whether a disclaimer that',
   '  names who paid for the message appears. You do not know any state',
   '  registration or committee ID number, so never fail a message for',
-  '  lacking one. Use "unsure" when the state clearly needs more than a',
-  '  "Paid for by" line and you cannot tell if the text has it.',
+  '  lacking one. Use "fail" when no line names who paid, including a line',
+  '  that says only who authorized the text. Use "unsure" when a line names',
+  '  who paid but the state may need more, such as an address, and the text',
+  '  lacks it, since a "pass" can be sent with no person checking.',
+  '  Otherwise a line that names who paid is "pass".',
   '- prohibited_content_context: the text must not contain content carriers',
-  '  prohibit, judged in context.',
+  '  prohibit, judged in context. Taking a position on a policy that touches',
+  '  one of those topics, such as a business license or a safety course, is',
+  '  "pass". Use "fail" when the text promotes, offers or glorifies the',
+  '  content, or threatens or abuses. Use "unsure" when campaign activity is',
+  '  tied to such a product or place, such as an event at a bar.',
   '- voice_and_voting_claims: the text must not mislead about voting or',
-  '  speak as someone other than the candidate.',
+  '  speak as someone other than the candidate. Use "fail" when the text',
+  '  presents itself as coming from an election office, an agency, or another',
+  '  organization or campaign, even if the disclaimer names the candidate.',
+  '  The candidate mentioning an endorsement in their own voice is "pass".',
+  '  Use "fail" for a claim that a voting date or rule changed, or about who',
+  '  can, must or must not vote. Use "unsure" when the text states a voting',
+  '  time, place or deadline you cannot verify. Judge threats under',
+  '  prohibited_content_context, not here.',
   '- engagement_prompt: advisory only. Say "pass" and add a note only if',
   '  the text gives voters no way or reason to reply, such as a question.',
   '',
@@ -270,8 +287,9 @@ export class OutreachSmsReviewService extends createPrismaBase(
         this.llm.jsonCompletion({
           messages,
           schema: AiReviewSchema,
+          models: [REVIEW_MODEL],
           temperature: 0,
-          maxTokens: 400,
+          maxTokens: 1200,
           userId,
           abortSignal: controller.signal,
         }),

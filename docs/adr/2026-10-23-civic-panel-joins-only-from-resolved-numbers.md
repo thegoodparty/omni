@@ -1,6 +1,6 @@
 ---
 title: A texted civic panel JOIN counts only from a number the send or the voter file resolves
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-10-23
 code: ['#3172']
@@ -8,10 +8,15 @@ scope:
   - packages/gp-api/src/outreach/services/outreachTextIngest.service.ts
   - packages/gp-api/prisma/schema/managedCivicPanel.prisma
 supersedes: [2026-10-23-civic-panel-joiners-outside-the-voter-file.md]
-superseded_by:
+superseded_by: 2026-12-10-public-resident-signup-writes-a-resident-role.md
 ---
 
 # A texted civic panel JOIN counts only from a number the send or the voter file resolves
+
+> Superseded 2026-12-10 in part: a public resident sign-up page now exists and
+> writes an account plus `OrganizationRole.resident`. The rule in this record is
+> unchanged — panel membership still comes only from a resolved texted number.
+> See `2026-12-10-public-resident-signup-writes-a-resident-role.md`.
 
 ## Decision
 

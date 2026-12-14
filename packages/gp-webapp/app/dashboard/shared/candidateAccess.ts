@@ -4,13 +4,15 @@ import { redirect, unstable_rethrow } from 'next/navigation'
 import { apiRoutes } from 'gpApi/routes'
 import { serverFetch } from 'gpApi/serverFetch'
 import { getCurrentUserOrganizations } from 'helpers/getCurrentUserOrganizations'
-import { getServerUser } from 'helpers/userServerHelper'
 import {
   resolvePostAuthRedirectPath,
   CampaignStatus,
   VOLUNTEER_PATH,
 } from 'helpers/resolvePostAuthRedirectPath.util'
-import { isActiveOrgVolunteer } from '@shared/organizations/activeOrgVolunteer.server'
+import {
+  isActiveOrgVolunteer,
+  residentOnlyOfficeSlug,
+} from '@shared/organizations/activeOrgVolunteer.server'
 
 export async function fetchCampaignStatus(): Promise<CampaignStatus> {
   try {
@@ -57,20 +59,28 @@ const fetchHasElectedOfficeOrg = async (): Promise<boolean> => {
 
 export async function getPostAuthRedirectPath(): Promise<string> {
   const [
-    user,
     campaignStatus,
     hasCurrentEO,
     myElectedOffices,
     hasEoOrg,
     activeOrgIsVolunteer,
+    residentOfficeSlug,
   ] = await Promise.all([
-    getServerUser(),
     fetchCampaignStatus(),
     fetchHasCurrentElectedOffice(),
     fetchMyElectedOffices(),
     fetchHasElectedOfficeOrg(),
     isActiveOrgVolunteer(),
+    residentOnlyOfficeSlug(),
   ])
+
+  // Being a resident of a panel is the whole account: no campaign, no office,
+  // no volunteer seat. Every candidate and volunteer destination is wrong
+  // account state for that person, so they get their own shell. Somebody who
+  // also holds a campaign, an office or a volunteer seat resolves through the
+  // ordinary paths below and reaches the panel from the shell's switcher — a
+  // panel membership never decides where an established account signs in.
+  if (residentOfficeSlug) return `/resident/${residentOfficeSlug}`
 
   // Mirror the OTP /post-auth-redirect path: `/current` only resolves the
   // active-slug org's office (404s behind a campaign org), so scan every office
@@ -89,7 +99,6 @@ export async function getPostAuthRedirectPath(): Promise<string> {
     : true
 
   return resolvePostAuthRedirectPath(
-    user,
     campaignStatus,
     hasElectedOffice,
     electedOfficeOnboardingComplete,
@@ -112,6 +121,19 @@ export default async function candidateAccess(): Promise<void> {
     const organizations = await getCurrentUserOrganizations()
     if (organizations.length === 0) {
       return redirect('/onboarding/office-selection')
+    }
+    // A resident (a civic panel member) has no campaign, no work surface and
+    // no manager UI at all; their one product page is their own shell, so a
+    // typed /dashboard/* URL goes there instead of rendering a candidate's
+    // shell over an account that holds none of it.
+    //
+    // Only when being a resident is all they are. With a campaign, office or
+    // volunteer seat alongside it the dashboard is exactly theirs — the panel
+    // is a switcher destination, not their home — and bouncing them from here
+    // is what used to lock multi-org users out once the cookie went stale.
+    const residentOfficeSlug = await residentOnlyOfficeSlug()
+    if (residentOfficeSlug) {
+      return redirect(`/resident/${residentOfficeSlug}`)
     }
     // A volunteer's active org gets the reductive /volunteer shell instead
     // of the campaign dashboard (ENG-11052) — enforced here, not just in the

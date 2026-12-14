@@ -39,7 +39,6 @@ interface BallotRacesProps {
   updateCallback?: () => void
   zip?: string
   level?: string
-  adminMode?: boolean
   fuzzyFilter?: string
 }
 
@@ -134,7 +133,6 @@ export default function BallotRaces({
   updateCallback,
   zip,
   level,
-  adminMode,
   fuzzyFilter,
 }: BallotRacesProps): React.JSX.Element {
   const query = useQuery({
@@ -287,11 +285,7 @@ export default function BallotRaces({
       })
       router.push(`/onboarding/${campaign.slug}/${step + 1}`)
     } else {
-      if (adminMode && campaign) {
-        await updateCampaign(baseAttr, campaign.slug)
-      } else {
-        await updateCampaign(baseAttr)
-      }
+      await updateCampaign(baseAttr)
       if (campaign) {
         await clientRequest('PATCH /v1/organizations/:slug', {
           slug: `campaign-${campaign.id}`,

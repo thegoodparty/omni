@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { addDays, addMilliseconds } from 'date-fns'
 import { useTestService } from '@/test-service'
 import {
@@ -44,6 +45,7 @@ async function makeCampaign(
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const user = await service.prisma.user.create({
     data: {
+      clerkId: `user_${randomUUID()}`,
       email: `digest-${unique}@test.goodparty.org`,
       firstName: 'Test',
       lastName: 'User',

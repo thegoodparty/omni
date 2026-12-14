@@ -1970,14 +1970,20 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             settleState: true,
           },
         },
+        // A paused email keeps its spine at in_progress, so the history label
+        // needs the satellite's pauseReason to read Paused rather than
+        // Sending (ENG-11894).
+        email: { select: { pauseReason: true } },
       },
     })
 
-    // Prisma yields `null` for a row with no robocall satellite; the list
-    // contract carries the block as optional, so normalize null to undefined.
-    const withRobocall = rows.map(({ robocall, ...row }) => ({
+    // Prisma yields `null` for a row with no robocall or email satellite; the
+    // list contract carries both blocks as optional, so normalize null to
+    // undefined.
+    const withRobocall = rows.map(({ robocall, email, ...row }) => ({
       ...row,
       robocall: robocall ?? undefined,
+      email: email ?? undefined,
     }))
 
     return collapseDoorKnockingCampaigns(withRobocall)

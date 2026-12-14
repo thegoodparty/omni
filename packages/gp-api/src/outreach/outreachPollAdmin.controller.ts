@@ -24,7 +24,7 @@ import {
   type EditPollRequest,
   type PollQueueQuery,
 } from '@goodparty_org/contracts'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { OutreachPollAdminService } from './services/outreachPollAdmin.service'
@@ -32,7 +32,7 @@ import { OutreachPollAdminService } from './services/outreachPollAdmin.service'
 // The staff poll review queue (gp-admin via M2M). A paid poll sends nothing
 // until it is approved here.
 @Controller('outreach/admin/polls')
-@UseGuards(AdminOrM2MGuard)
+@UseGuards(M2MOnly)
 @UseInterceptors(ZodResponseInterceptor)
 export class OutreachPollAdminController {
   constructor(private readonly adminService: OutreachPollAdminService) {}

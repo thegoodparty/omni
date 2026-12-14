@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { addDays, differenceInMinutes, subMinutes } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -189,6 +190,7 @@ describe('the payment hold fixture hooks', () => {
     it("403s for another user's send", async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-${Math.random().toString(36).slice(2)}@test.goodparty.org`,
           name: 'Other',
           firstName: 'Other',

@@ -5,10 +5,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { PeerlyCdrCsvRow } from '@/vendors/peerly/schemas/peerlyJobResultsReport.schema'
 import { PeerlyJobResultsService } from '@/vendors/peerly/services/peerlyJobResults.service'
-import { OutreachType, UserRole } from '../../generated/prisma'
+import { OutreachType } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachInboundSweepService } from '../services/outreachInboundSweep.service'
 
 const service = useTestService({ jobs: true })
+// Clears the machine bearer for one call so the harness's request interceptor
+// fills in a real signed-in session token. A literal 'Bearer session' is not a
+// verifiable JWT and 401s before M2MOnly runs, so a test written that way still
+// passes with the guard removed.
+const asRealSession = () => {
+  delete service.client.defaults.headers.Authorization
+}
 
 const ENDPOINT = '/v1/outreach/admin/sms/backfill-replies'
 const PHONE_LIST_ID = 7001
@@ -63,10 +74,12 @@ const summaryLog = () =>
   )?.[0]
 
 beforeEach(async () => {
-  await service.prisma.user.update({
-    where: { id: service.user.id },
-    data: { roles: [UserRole.admin] },
-  })
+  // The route is M2M-only, so this suite calls as a machine.
+  vi.spyOn(
+    service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+    'verifyM2MToken',
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+  service.client.defaults.headers.Authorization = 'Bearer mt_test'
   campaignId = 7000
   const organizationSlug = `campaign-${campaignId}`
   await service.prisma.organization.create({
@@ -109,12 +122,8 @@ beforeEach(async () => {
 })
 
 describe('POST /outreach/admin/sms/backfill-replies', () => {
-  it('refuses a non-admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
-
+  it('refuses a session user', async () => {
+    asRealSession()
     const res = await service.client.post(ENDPOINT, { dryRun: true })
 
     expect(res.status).toBe(HttpStatus.FORBIDDEN)

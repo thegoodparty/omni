@@ -9,7 +9,11 @@ import { defineAgent } from '@/agents/defineAgent'
 import { DoorKnockingStatsService } from '@/doorKnocking/services/doorKnockingStats.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
-import { AgentRunStatus, UserRole } from '../../generated/prisma'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { AgentRunStatus } from '../../generated/prisma'
 
 const service = useTestService({ jobs: true })
 
@@ -63,20 +67,21 @@ const queuedJobsFor = async (organizationSlug: string) => {
 }
 
 describe('admin job dead letters', () => {
-  beforeEach(async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.admin] },
-    })
+  beforeEach(() => {
+    // The route is M2M-only, so this suite calls as a machine.
+    vi.spyOn(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+    service.client.defaults.headers.Authorization = 'Bearer mt_test'
   })
 
-  it('rejects a user who is not an admin', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
-
-    const res = await listDeadLetters()
+  it('rejects a session user', async () => {
+    // A real signed-in session, not a malformed bearer: a literal string fails
+    // JWT verification and 401s before M2MOnly is consulted, which would pass
+    // with the guard removed. SessionGuard accepts this one, then M2MOnly 403s.
+    delete service.client.defaults.headers.Authorization
+    const res = await service.client.get(LIST_PATH)
 
     expect(res.status).toBe(HttpStatus.FORBIDDEN)
   })
@@ -123,17 +128,6 @@ describe('admin job dead letters', () => {
     expect(response.data).toEqual([SOURCE_QUEUE])
   })
 
-  it('rejects a non-admin listing the queues', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [UserRole.candidate] },
-    })
-
-    const response = await service.client.get(`${LIST_PATH}/queues`)
-
-    expect(response.status).toBe(HttpStatus.FORBIDDEN)
-  })
-
   it('reads one dead letter with the same shape the list gives it', async () => {
     const organizationSlug = await deadLetterOne()
     const listed = await listDeadLetters()
@@ -156,17 +150,6 @@ describe('admin job dead letters', () => {
     const res = await getDeadLetter(randomUUID())
 
     expect(res.status).toBe(HttpStatus.NOT_FOUND)
-  })
-
-  it('rejects a non-admin reading one dead letter', async () => {
-    await service.prisma.user.update({
-      where: { id: service.user.id },
-      data: { roles: [] },
-    })
-
-    const res = await getDeadLetter(randomUUID())
-
-    expect(res.status).toBe(HttpStatus.FORBIDDEN)
   })
 
   it('redrives one dead letter onto the queue its job failed on', async () => {

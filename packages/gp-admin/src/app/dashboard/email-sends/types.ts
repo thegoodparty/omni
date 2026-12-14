@@ -1,5 +1,6 @@
 import type {
   EmailDeliveryCounts,
+  EmailSendStage,
   EmailPausedSend,
 } from '@goodparty_org/contracts'
 
@@ -25,3 +26,17 @@ export const DELIVERY_COUNT_LABELS: [keyof EmailDeliveryCounts, string][] = [
   ['opened', 'Opened (approximate)'],
   ['clicked', 'Clicked'],
 ]
+
+export const STAGE_LABELS: Record<
+  EmailSendStage,
+  { label: string; color: 'gray' | 'blue' | 'amber' | 'green' | 'red' }
+> = {
+  scheduled: { label: 'Scheduled', color: 'gray' },
+  preparing: { label: 'Preparing', color: 'blue' },
+  sending: { label: 'Sending', color: 'blue' },
+  paused: { label: 'Paused', color: 'amber' },
+  stopping: { label: 'Stopping', color: 'amber' },
+  completed: { label: 'Done', color: 'green' },
+  canceled: { label: 'Canceled', color: 'gray' },
+  failed: { label: 'Failed', color: 'red' },
+}

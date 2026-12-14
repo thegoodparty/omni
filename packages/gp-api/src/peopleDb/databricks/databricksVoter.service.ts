@@ -586,6 +586,9 @@ export class DatabricksVoterService {
               groupByHousehold,
               countNewContacts,
               distinctLandline: dto.distinctLandline,
+              distinctGeoTargetableCellPhone:
+                dto.distinctGeoTargetableCellPhone,
+              excludeCellPhoneKeys: dto.excludeCellPhoneKeys,
             }),
           ),
       this.run(

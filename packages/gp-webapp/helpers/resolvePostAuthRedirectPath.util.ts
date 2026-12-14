@@ -31,7 +31,6 @@ export const TEAM_INVITE_PATH = '/team-invite'
 export const VOLUNTEER_PATH = '/volunteer'
 
 export const resolvePostAuthRedirectPath = (
-  user: { roles?: string[] } | null,
   campaignStatus: CampaignStatus | null,
   hasElectedOffice = false,
   // Defaults to true so existing callers (and the win→serve dashboard path)
@@ -40,10 +39,9 @@ export const resolvePostAuthRedirectPath = (
   electedOfficeOnboardingComplete = true,
   // Set by the caller only after independently validating the signed-in
   // user's Clerk publicMetadata against TeamInviteMetadataSchema — this
-  // function trusts the flag, not the metadata itself. Checked right after
-  // the sales branch (an internal role that must keep landing sales reps on
-  // their own tool) but ahead of every candidate/onboarding branch, so a
-  // stranded invitee is never routed anywhere else first.
+  // function trusts the flag, not the metadata itself. Checked ahead of every
+  // candidate/onboarding branch, so a stranded invitee is never routed
+  // anywhere else first.
   hasPendingTeamInvite = false,
   // The viewer's role in their ACTIVE org (mirrors the org-picker's own
   // active-org resolution). A volunteer's active org never resolves a
@@ -53,9 +51,6 @@ export const resolvePostAuthRedirectPath = (
   // volunteer is misrouted into onboarding.
   isActiveOrgVolunteer = false,
 ): string => {
-  if (user?.roles?.includes('sales')) {
-    return '/sales/add-campaign'
-  }
   if (hasPendingTeamInvite) {
     return TEAM_INVITE_PATH
   }
@@ -91,19 +86,17 @@ const PHONE_STEP_LIVE_AT_MS = Date.parse('2026-09-17T15:49:15Z')
 /**
  * True when a signed-in user created since the phone step shipped has no phone
  * on record, so post-auth routing must send them to /sign-up/phone first.
- * Covers Google sign-ups that left that page and sales magic-link accounts,
- * which never see a sign-up form. Staff (sales) are exempt. Fails open: an
- * unknown user or createdAt never blocks sign-in.
+ * Covers Google sign-ups that left that page and magic-link accounts, which
+ * never see a sign-up form. Fails open: an unknown user or createdAt never
+ * blocks sign-in.
  */
 export const needsPhoneStep = (
   user: {
-    roles?: string[]
     phone?: string | null
     createdAt?: string | Date
   } | null,
 ): boolean => {
   if (!user || user.createdAt === undefined) return false
-  if (user.roles?.includes('sales')) return false
   if ((user.phone ?? '').trim()) return false
   const createdAtMs = new Date(user.createdAt).getTime()
   return Number.isFinite(createdAtMs) && createdAtMs >= PHONE_STEP_LIVE_AT_MS

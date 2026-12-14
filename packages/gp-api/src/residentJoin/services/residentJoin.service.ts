@@ -1,0 +1,348 @@
+import { Injectable, NotFoundException } from '@nestjs/common'
+import {
+  SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+  type ResidentJoinOffice,
+  type ResidentJoinLookupResponse,
+  type ResidentJoinResponse,
+  type ResidentProfileLookupResponse,
+  type ResidentProfileUpsertResponse,
+  type ResidentProfileWriteRequest,
+} from '@goodparty_org/contracts'
+import {
+  ManagedCivicPanelStatus,
+  Organization,
+  OrganizationRole,
+  User,
+} from '../../generated/prisma'
+import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
+import { FeaturesService } from '@/features/services/features.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { getUserFullName } from '@/users/util/users.util'
+
+type ResidentJoinableOffice = {
+  organization: Organization
+  office: ResidentJoinOffice
+}
+
+// The address half of a resident's onboarding answers. Spelled out rather than
+// returned whole so the row's id, user id and timestamps never cross. Consent
+// is NOT here: it is per office, and comes off the caller's membership.
+const RESIDENT_PROFILE_SELECT = {
+  addressLine1: true,
+  addressLine2: true,
+  city: true,
+  state: true,
+  zip: true,
+  googlePlaceId: true,
+} as const
+
+// A resident signs themselves up for an elected official's civic panel. This
+// service resolves which office is open to sign-up and writes the membership;
+// the page and its copy live in gp-webapp.
+//
+// Everything here fails closed: an unknown slug, a Win org, an office with no
+// approved panel, a stopped panel, a flag read that errors, or a flag that is
+// off all read as "no such office", and the caller 404s. Nothing about a
+// panel's members, goal or owner's account crosses to a logged-out visitor.
+@Injectable()
+export class ResidentJoinService extends createPrismaBase(
+  MODELS.OrganizationMembership,
+) {
+  constructor(
+    private readonly features: FeaturesService,
+    private readonly organizations: OrganizationsService,
+  ) {
+    super()
+  }
+
+  async lookup(officeSlug: string): Promise<ResidentJoinLookupResponse> {
+    const resolved = await this.resolveJoinableOfficeCached(officeSlug)
+    return { office: resolved?.office ?? null }
+  }
+
+  // Idempotent, and additive only: an owner or an existing member of any role
+  // gets their own role back and no row is touched, so joining a panel twice
+  // can never overwrite a manager or a volunteer. There is no path here that
+  // writes any role but `resident`, and none that grants staff or volunteer
+  // access.
+  async join(officeSlug: string, user: User): Promise<ResidentJoinResponse> {
+    // Deliberately the uncached read: this one authorises a real membership
+    // row, so it must see a panel the moment it closes rather than up to a
+    // minute later.
+    const resolved = await this.resolveJoinableOffice(officeSlug)
+    // A 404, never a 403: an office that is not open to sign-up must not say
+    // whether it exists.
+    if (!resolved) throw new NotFoundException('Office not found')
+    const { organization, office } = resolved
+
+    if (organization.ownerId === user.id) {
+      return { office, role: OrganizationRole.owner, alreadyMember: true }
+    }
+
+    const existing = await this.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: organization.slug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    if (existing) return { office, role: existing.role, alreadyMember: true }
+
+    try {
+      const created = await this.model.create({
+        data: {
+          organizationSlug: organization.slug,
+          userId: user.id,
+          role: OrganizationRole.resident,
+        },
+        select: { role: true },
+      })
+      return { office, role: created.role, alreadyMember: false }
+    } catch (err) {
+      // Two submits (a double-click, two tabs) race the read above.
+      // @@unique([organizationSlug, userId]) keeps one row; read back the
+      // winner rather than erroring, so the response is always the persisted
+      // row and never the request.
+      if (!isUniqueConstraintError(err)) throw err
+      const raced = await this.model.findUniqueOrThrow({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug: organization.slug,
+            userId: user.id,
+          },
+        },
+        select: { role: true },
+      })
+      return { office, role: raced.role, alreadyMember: true }
+    }
+  }
+
+  // The resident's own onboarding answers, read for one office. Guarded the
+  // same way the membership is: a resident row on a real, still-open Serve
+  // office, or nothing. Uses the cached office resolution because a read
+  // authorises no new row, so a repeat visit of this page costs no flag call.
+  //
+  // Two facts with two owners: the address, which is one per person, and the
+  // consent, which is an agreement with THIS office and lives on this office's
+  // membership. A resident who joined a second office reads back the address
+  // they already gave with null consent, which is how the page knows to ask
+  // them again for the office and not for the address.
+  async profile(
+    officeSlug: string,
+    user: User,
+  ): Promise<ResidentProfileLookupResponse> {
+    const organizationSlug = await this.requireResident(officeSlug, user, {
+      cached: true,
+    })
+    const [profile, membership] = await Promise.all([
+      this.client.residentProfile.findUnique({
+        where: { userId: user.id },
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.findUnique({
+        where: {
+          organizationSlug_userId: {
+            organizationSlug,
+            userId: user.id,
+          },
+        },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    if (!profile) return { profile: null }
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership?.consentVersion ?? null,
+        consentAcceptedAt: membership?.consentAcceptedAt ?? null,
+      },
+    }
+  }
+
+  // Upsert, so the address step can be revisited without a second row, and
+  // every write re-checks the gate: an office that closed since the resident
+  // joined stops accepting new answers. The address is written once per
+  // resident, because it is a fact about the person. The consent is stamped on
+  // THIS office's membership, because it is an agreement with this office: the
+  // timestamp comes from here, never from the caller, and re-saving the address
+  // for one office never touches another office's consent.
+  async saveProfile(
+    input: ResidentProfileWriteRequest,
+    user: User,
+  ): Promise<ResidentProfileUpsertResponse> {
+    // The uncached resolution, for the same reason joining uses it: this
+    // writes a real row and must see a panel the moment it closes.
+    const organizationSlug = await this.requireResident(
+      input.officeSlug,
+      user,
+      { cached: false },
+    )
+
+    const address = {
+      addressLine1: input.addressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      zip: input.zip,
+      googlePlaceId: input.googlePlaceId,
+    }
+    const consentAcceptedAt = new Date()
+    const [profile, membership] = await this.client.$transaction([
+      this.client.residentProfile.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, ...address },
+        update: address,
+        select: RESIDENT_PROFILE_SELECT,
+      }),
+      this.model.update({
+        where: {
+          organizationSlug_userId: { organizationSlug, userId: user.id },
+        },
+        data: { consentVersion: input.consentVersion, consentAcceptedAt },
+        select: { consentVersion: true, consentAcceptedAt: true },
+      }),
+    ])
+    return {
+      profile: {
+        ...profile,
+        consentVersion: membership.consentVersion,
+        consentAcceptedAt: membership.consentAcceptedAt,
+      },
+    }
+  }
+
+  // The write line for a resident profile: the caller must hold a `resident`
+  // row on an office that still resolves as open. The owner and every team
+  // role are NOT residents of their own office and are refused, as is anyone
+  // with no row at all. A 404, never a 403, matching the join routes: an office
+  // that is not open must not say whether it exists.
+  private async requireResident(
+    officeSlug: string,
+    user: User,
+    { cached }: { cached: boolean },
+  ): Promise<string> {
+    const resolved = cached
+      ? await this.resolveJoinableOfficeCached(officeSlug)
+      : await this.resolveJoinableOffice(officeSlug)
+    if (!resolved) throw new NotFoundException('Office not found')
+
+    const membership = await this.model.findUnique({
+      where: {
+        organizationSlug_userId: {
+          organizationSlug: resolved.organization.slug,
+          userId: user.id,
+        },
+      },
+      select: { role: true },
+    })
+    if (membership?.role !== OrganizationRole.resident) {
+      throw new NotFoundException('Office not found')
+    }
+    return resolved.organization.slug
+  }
+
+  // The one predicate both routes share: a real Serve office (an `eo-` org
+  // with an elected office on it), whose managed civic panel the official
+  // approved and has not stopped, and whose owner's `serve-civic-panel-sign-up`
+  // reads on. `paused` closes nothing here: pause holds the office's text
+  // invites, and a resident can still join the panel. The flag is read for the
+  // office's OWNER, never the visitor — the rollout follows the office, and a
+  // logged-out visitor has no identity to bucket.
+  // Keyed by slug, holding the resolved row (or null) and when it was read.
+  // Not a Nest cache provider: the entry is per slug, not per request identity,
+  // and the only invalidation that matters is the passage of time.
+  private readonly joinableCache = new Map<
+    string,
+    { value: ResidentJoinableOffice | null; at: number }
+  >()
+
+  private static readonly JOINABLE_TTL_MS = 60_000
+  private static readonly JOINABLE_CACHE_MAX = 1_000
+
+  // Cheap in front of the reads below, which include a metered Amplitude call.
+  //
+  // The answer is the same for every visitor of a slug, so a repeat view of a
+  // shared link costs nothing after the first. The trade is that turning a
+  // panel's rollout flag (or stopping its panel) takes up to a minute to show,
+  // which is well inside how fast a rollout propagates anyway. The miss path is
+  // fatal-safe: `resolveJoinableOffice` throws on a real failure, and a thrown
+  // read is never cached.
+  private async resolveJoinableOfficeCached(
+    officeSlug: string,
+  ): Promise<ResidentJoinableOffice | null> {
+    const cached = this.joinableCache.get(officeSlug)
+    if (
+      cached &&
+      Date.now() - cached.at < ResidentJoinService.JOINABLE_TTL_MS
+    ) {
+      return cached.value
+    }
+
+    const value = await this.resolveJoinableOffice(officeSlug)
+    if (this.joinableCache.size >= ResidentJoinService.JOINABLE_CACHE_MAX) {
+      const oldest = this.joinableCache.keys().next()
+      if (!oldest.done) this.joinableCache.delete(oldest.value)
+    }
+    this.joinableCache.set(officeSlug, { value, at: Date.now() })
+    return value
+  }
+
+  private async resolveJoinableOffice(
+    officeSlug: string,
+  ): Promise<ResidentJoinableOffice | null> {
+    const organization = await this.client.organization.findUnique({
+      where: { slug: officeSlug },
+      include: { owner: true },
+    })
+    if (!organization || !organization.slug.startsWith('eo-')) return null
+
+    const [electedOffice, panel] = await Promise.all([
+      this.client.electedOffice.findUnique({
+        where: { organizationSlug: organization.slug },
+        select: { id: true },
+      }),
+      this.client.managedCivicPanel.findUnique({
+        where: { organizationSlug: organization.slug },
+        select: { status: true },
+      }),
+    ])
+    if (!electedOffice || !panel) return null
+    if (panel.status === ManagedCivicPanelStatus.stopped) return null
+
+    const enabled = await this.features.isFeatureEnabled({
+      user: organization.ownerId,
+      feature: SERVE_CIVIC_PANEL_SIGN_UP_FLAG,
+    })
+    if (!enabled) return null
+
+    let officeName: string | null
+    try {
+      const { positionName } =
+        await this.organizations.resolvePositionContextByOrgSlug(
+          organization.slug,
+        )
+      officeName = positionName
+    } catch (err) {
+      // A dangling positionId is a repair job on a private office, and a
+      // public page must not be the thing that reports it. Read as closed.
+      this.logger.warn({
+        err,
+        officeSlug: organization.slug,
+        msg: 'Resident sign-up office position did not resolve; treating it as closed',
+      })
+      return null
+    }
+
+    return {
+      organization,
+      office: {
+        officeSlug: organization.slug,
+        officeName,
+        officialName: getUserFullName(organization.owner) || null,
+      },
+    }
+  }
+}

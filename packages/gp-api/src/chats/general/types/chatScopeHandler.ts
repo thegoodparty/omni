@@ -34,10 +34,6 @@ export interface ChatScopeHandler<
   models: readonly InferenceModelId[]
   // Raises the tool-loop step budget for research-heavy scopes.
   readonly maxSteps?: number
-  // Braintrust trace name for the turn. Defaults to `${scope}-chat-stream`.
-  // Set it only to keep a name that predates the registry: briefing chat's
-  // traces were filtered as `briefing-chat-stream` before it registered here.
-  readonly traceName?: string
   // Whether the first user message titles a still-untitled conversation.
   // Defaults to true. Off for briefing chat, whose conversations are named by
   // their annotation and were never titled on the briefing route.

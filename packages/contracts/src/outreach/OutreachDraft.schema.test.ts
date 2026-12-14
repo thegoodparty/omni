@@ -159,3 +159,52 @@ describe('CreateOutreachDraftRequestSchema door knocking drafts', () => {
     expect(result.success).toBe(false)
   })
 })
+
+describe('CreateOutreachDraftRequestSchema civic panel invite', () => {
+  const invite = {
+    outreachType: 'text',
+    name: 'Civic panel invite',
+    script: 'Hi {{firstName}}, this is Mayor Post.',
+    draftState: JSON.stringify({ channel: 'managed_invite' }),
+  }
+
+  it('takes the invite with no list, as multipart sends it', () => {
+    const parsed = CreateOutreachDraftRequestSchema.parse(invite)
+    expect(parsed.draftState).toEqual({ channel: 'managed_invite' })
+    expect(parsed.voterFileFilterId).toBeUndefined()
+  })
+
+  it('refuses a card key on the invite', () => {
+    const result = CreateOutreachDraftRequestSchema.safeParse({
+      ...invite,
+      proposalKey: KEY,
+    })
+    expect(result.success).toBe(false)
+  })
+
+  it.each([
+    ['a list', { voterFileFilterId: '41' }],
+    ['a recipient count', { plannedRecipientCount: '5000' }],
+  ])('refuses %s on the invite', (_name, extra) => {
+    const result = CreateOutreachDraftRequestSchema.safeParse({
+      ...invite,
+      ...extra,
+    })
+    expect(result.success).toBe(false)
+  })
+
+  it('refuses the invite state on another channel', () => {
+    const result = CreateOutreachDraftRequestSchema.safeParse({
+      ...invite,
+      outreachType: 'p2p',
+      voterFileFilterId: '41',
+    })
+    expect(result.success).toBe(false)
+  })
+
+  it('still requires a list on any other text', () => {
+    const { draftState: _, ...plain } = invite
+    const result = CreateOutreachDraftRequestSchema.safeParse(plain)
+    expect(result.success).toBe(false)
+  })
+})

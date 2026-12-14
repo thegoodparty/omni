@@ -25,8 +25,8 @@ import { AdminCampaignsService } from './adminCampaigns.service'
 class AdminSetPlanDto extends createZodDto(AdminSetPlanSchema) {}
 class AdminExtendPlanDto extends createZodDto(AdminExtendPlanSchema) {}
 
-// Its own controller because AdminCampaignsController is locked to
-// UserRole.admin by the global RolesGuard, which turns a machine caller away.
+// Its own controller: machine-only plan operations, kept apart from the
+// campaign CRUD it sits beside.
 @Controller('admin/campaigns')
 @UsePipes(ZodValidationPipe)
 @UseGuards(M2MOnly)

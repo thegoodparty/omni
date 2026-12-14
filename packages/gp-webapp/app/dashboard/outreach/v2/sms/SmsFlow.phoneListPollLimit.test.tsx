@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -140,6 +140,10 @@ beforeEach(() => {
       outreachHistory: [],
     },
   })
+  api.mock('POST /v1/p2p/phone-list/count', {
+    status: 200,
+    data: { count: 1200 },
+  })
   api.mock('GET /v1/elected-office/current', {
     status: 404,
     data: { message: 'No elected office' },
@@ -185,9 +189,10 @@ it('surfaces the build-failed retry card once the poll exhausts its ceiling, rat
   await userEvent.click(screen.getByText('Introduce myself to voters'))
   await userEvent.click(await screen.findByText('Choose a voter list'))
   await userEvent.click(await screen.findByText('Likely voters'))
-  await userEvent.click(
-    await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeEnabled(),
   )
+  await userEvent.click(screen.getByRole('button', { name: /^Continue$/ }))
   await screen.findByRole('textbox', { name: 'Message body' })
   await attachImage()
   await userEvent.click(await screen.findByRole('button', { name: 'Continue' }))

@@ -9,7 +9,6 @@ import {
   extractApiErrorMessage,
   isPreviewMissingPostRoute,
 } from '@/lib/utils/sdkError'
-import { COMPLIANCE_SETUP_EXPERIMENT } from '@/app/dashboard/agent-runs/[runId]/complianceSummary'
 import { SdkError } from '@/shared/gpApi'
 import type {
   Campaign,
@@ -138,17 +137,16 @@ const resubmitCompliance = async (
         if (!(error instanceof SdkError) || !isPreviewMissingPostRoute(error)) {
           throw error
         }
-        const { data } = await client.adminAgentRuns.list({
+        const { data } = await client.adminBackgroundAgentRuns.list({
           organizationSlug: `campaign-${campaignId}`,
-          experimentType: COMPLIANCE_SETUP_EXPERIMENT,
-          status: 'FAILED',
+          agentName: 'compliance_setup',
+          status: 'failed',
           limit: 1,
-          offset: 0,
         })
         const runId = data?.[0]?.runId
         if (!runId) return null
         return ResubmitComplianceOutputSchema.pick({ runId: true }).safeParse(
-          await client.adminAgentRuns.retry(runId)
+          await client.campaigns.retryComplianceRun(campaignId, runId)
         )
       })
     if (!result) {

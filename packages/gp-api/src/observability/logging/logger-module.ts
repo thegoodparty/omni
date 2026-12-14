@@ -41,13 +41,15 @@ const isLocal =
 /**
  * What a completed request contributes to its own `Request completed` line.
  *
- * `retryAfter` CARRIES THE READ SHED'S IDENTITY, and it is the only thing that
- * does (ENG-11848). A machine read refused by the election read cap answers
- * `503` with a `Retry-After` — the answer means "come back later", not "this
- * route is broken" — and once the response is written, the completion line is
- * the only line left that knows it. Without the mark the alert counted a
- * deliberate admission decision exactly like a fault, and paged once per route
- * on a crawl wave that was working as designed.
+ * `retryAfter` MARKS A DELIBERATE "COME BACK LATER" REPLY, and it is the only
+ * thing that does (ENG-11848, ENG-11887). The answer means "come back later",
+ * not "this route is broken", and once the response is written the completion
+ * line is the only line left that knows it. Without the mark the alert counted
+ * a deliberate decision exactly like a fault: the election read cap's `503`
+ * paged once per route on a crawl wave that was working as designed, and the
+ * Stripe webhook's Win SMS hold guard paged on every replay of one stranded
+ * session. The read shed was the first member of that class; the hold guard,
+ * which answers 500 and asks Stripe to redeliver, is the second.
  *
  * Nothing else in gp-api sets `Retry-After` on a reply (`HttpExceptionFilter`
  * is the only writer), and a response that tells the caller when to come back

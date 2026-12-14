@@ -51,6 +51,10 @@ model OutreachEmail {
   // counters here. Auto-pause reads them from the last staff resume on, so a
   // resume doesn't immediately re-pause.
   resumedAt                DateTime?                 @map("resumed_at")
+  // The last time the stall sweep posted about this send (overdue or dead).
+  // It posts again only a day later, so a send nobody acts on keeps
+  // resurfacing instead of scrolling away (ENG-11894).
+  stallAlertedAt           DateTime?                 @map("stall_alerted_at")
   recipients               OutreachEmailRecipient[]
   replies                  OutreachEmailReply[]
 

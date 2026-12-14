@@ -25,3 +25,17 @@ export const managedCivicPanelQueryOptions = (orgSlug: string | undefined) =>
       return data.panel
     },
   })
+
+// The invite the official saved while writing it, null until they have.
+// The chat card and the outreach hub open the same one.
+export const managedInviteDraftQueryOptions = (orgSlug: string | undefined) =>
+  queryOptions({
+    queryKey: ['civic-panel-invite-draft', orgSlug],
+    queryFn: async () => {
+      const { data } = await clientRequest(
+        'GET /v1/outreach/serve/drafts/managed-invite',
+        {},
+      )
+      return data.draft
+    },
+  })

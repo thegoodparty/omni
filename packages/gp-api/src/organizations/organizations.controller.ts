@@ -27,7 +27,7 @@ import {
   AdminPatchOrganizationDto,
   PatchOrganizationDto,
 } from './schemas/organization.schema'
-import { AdminOrM2MGuard } from '@/authentication/guards/AdminOrM2M.guard'
+import { M2MOnly } from '@/authentication/guards/M2MOnly.guard'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { organizationStatus } from '@/campaigns/util/eligibility.util'
@@ -285,7 +285,7 @@ export class OrganizationsController {
   // the static one (e.g. `GET /admin/list` would resolve to `adminGetOrganization`
   // with `slug = 'list'`).
   @Get('/admin/list')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @ResponseSchema(AdminListOrganizationsResponseSchema)
   async adminListOrganizations(@Query() query: AdminListOrganizationsDto) {
     const organizations =
@@ -317,7 +317,7 @@ export class OrganizationsController {
   }
 
   @Get('/admin/:slug')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @ResponseSchema(AdminOrganizationDetailSchema)
   async adminGetOrganization(
     @Param('slug') slug: string,
@@ -327,7 +327,7 @@ export class OrganizationsController {
   }
 
   @Patch('/admin/:slug')
-  @UseGuards(AdminOrM2MGuard)
+  @UseGuards(M2MOnly)
   @ResponseSchema(AdminOrganizationDetailSchema)
   async adminPatchOrganization(
     @Param('slug') slug: string,

@@ -1,5 +1,9 @@
 import type {
   AcceptSuggestedMatchesResponse,
+  ListTextOptOutsQuery,
+  ListTextOptOutsResponse,
+  TextAudienceCountRequest,
+  TextAudienceCountResponse,
   RaceFieldResponse,
   ContactSourcesResponse,
   ContactUpload,
@@ -80,6 +84,12 @@ import type {
   OnboardingFocus,
   OnboardingPriorityOptions,
   ResidentVoicesResponse,
+  ResidentJoinLookupResponse,
+  ResidentJoinRequest,
+  ResidentJoinResponse,
+  ResidentProfileLookupResponse,
+  ResidentProfileUpsertResponse,
+  ResidentProfileWriteRequest,
   SetOnboardingFocusInput,
   SetOnboardingFocusResult,
   StatedFirstMeeting,
@@ -98,6 +108,7 @@ import type {
   CandidateSmsTestResponse,
   CreateOutreachDraftRequest,
   UpdateOutreachDraftRequest,
+  ManagedInviteDraftResponse,
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
@@ -814,6 +825,12 @@ export type APIEndpoints = {
     Response: undefined
   }
 
+  // The office's saved civic panel invite, null before one is saved.
+  'GET /v1/outreach/serve/drafts/managed-invite': {
+    Request: {}
+    Response: ManagedInviteDraftResponse
+  }
+
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of
   // `GET /v1/outreach` / `GET /v1/outreach/:id`, scoped by organizationSlug
   // rather than campaignId. Empty array is a valid response (a fresh org has
@@ -1071,6 +1088,40 @@ export type APIEndpoints = {
       organizations: Organization[]
     }
   }
+
+  // The public resident sign-up lookup. `office` is null for any office that
+  // is not open to sign-up, which the page renders as its not-found state.
+  'GET /v1/resident-join': {
+    Request: ResidentJoinRequest
+    Response: ResidentJoinLookupResponse
+  }
+
+  // Idempotent and additive: a caller who is already an owner, manager or
+  // volunteer gets that role back and no row is touched; only a caller with no
+  // membership gets a new `resident` one.
+  'POST /v1/resident-join': {
+    Request: ResidentJoinRequest
+    Response: ResidentJoinResponse
+  }
+
+  // The resident's own onboarding answers, on the office they hold a `resident`
+  // row for. `profile` is null until the address step is saved at all; a null
+  // consent inside it means THIS office has no agreement yet, which is what
+  // tells the webapp that step is still owed.
+  'GET /v1/resident-join/profile': {
+    Request: ResidentJoinRequest
+    Response: ResidentProfileLookupResponse
+  }
+
+  // Upsert of the one profile row: a revisit (a corrected address) replaces it
+  // rather than adding a second. The consent is stamped on this office's
+  // membership, and `consentAcceptedAt` is set by gp-api, so it is not part of
+  // the request.
+  'PUT /v1/resident-join/profile': {
+    Request: ResidentProfileWriteRequest
+    Response: ResidentProfileUpsertResponse
+  }
+
   'GET /v1/organizations/:slug': {
     Request: {}
     Response: Organization
@@ -2277,6 +2328,16 @@ export type APIEndpoints = {
   'POST /v1/contacts/:personId/interactions': {
     Request: LogContactInteractionInput
     Response: LogContactInteractionResponse
+  }
+
+  'GET /v1/contacts/opt-outs': {
+    Request: ListTextOptOutsQuery
+    Response: ListTextOptOutsResponse
+  }
+
+  'POST /v1/p2p/phone-list/count': {
+    Request: TextAudienceCountRequest
+    Response: TextAudienceCountResponse
   }
 
   'GET /v1/contact-engagement/:id/issues': {

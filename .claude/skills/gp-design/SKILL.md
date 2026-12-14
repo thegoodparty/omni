@@ -10,8 +10,9 @@ decides what to make, sends the work to the right place, and checks the result
 against the docs that own the rules.
 
 Every run goes in this order: prototype (read the task, rules, code and prior
-art, write how we read the task), design (build the clickable phone and desktop flows
-from the design system and pass the checks), present (publish the prototype
+art, write how we read the task, then stop for the person's decisions), design
+(draw the main screen and stop for the person's eye, then build the clickable
+phone and desktop flows from the design system and pass the checks), present (publish the prototype
 and the canvas, hand it back per §4). A senior design review runs only when
 the person asks for one (§3). Quick pattern research on the web runs only on
 three-option runs, and only when the person says yes to it (§1).
@@ -84,10 +85,13 @@ anything else, from the repo root, and fix what is missing without asking:
   person now and use the fallback in `reference/senior-review.md`.
 - When this run is itself a subagent and can't message the person mid-run,
   "tell the person now" means the first lines of the hand-back: what step 0
-  found missing, before anything else.
-- Optional: the `amp` CLI or the Amplitude MCP for the baseline
-  (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
-  baseline is "Unknown" and the run goes on.
+  found missing, before anything else. It also has no one to ask at the
+  decision checkpoint or the main screen stop
+  (`reference/options-workflow.md` steps 4 and 6): it goes on as a run with
+  no person does.
+- Optional: the `amp` CLI or the Amplitude MCP for the phone and desktop
+  split (`.claude/skills/query-analytics-data/SKILL.md`). Without either,
+  the run goes on.
 
 ## 1. Take the task
 
@@ -127,9 +131,6 @@ Ask only what you can't find in the ticket, the code or the docs, in one message
   others solve the same use case to inform the options (step 5 of
   `reference/options-workflow.md`). When the one-or-three answer isn't in yet,
   ask this as "if three".
-
-Never ask the user for the measurement baseline: step 4 of
-`reference/options-workflow.md` says where it comes from.
 
 ## 2. Make it
 

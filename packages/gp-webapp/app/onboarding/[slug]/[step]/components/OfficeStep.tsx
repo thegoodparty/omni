@@ -38,7 +38,6 @@ interface OfficeStepProps {
   campaign?: Campaign
   step?: number
   updateCallback?: () => void | Promise<void>
-  adminMode?: boolean
   organizationSlug?: string
 }
 
@@ -46,7 +45,6 @@ export default function OfficeStep({
   campaign,
   step,
   updateCallback,
-  adminMode,
   organizationSlug,
 }: OfficeStepProps): React.JSX.Element {
   const router = useRouter()
@@ -184,9 +182,7 @@ export default function OfficeStep({
       })
     }
 
-    if (adminMode && campaign) {
-      await updateCampaign(attr, campaign.slug)
-    } else if (campaign) {
+    if (campaign) {
       await identifyUser(user?.id, trackingProperties)
       trackEvent(EVENTS.Onboarding.OfficeStep.OfficeCompleted, {
         ...trackingProperties,
@@ -291,7 +287,6 @@ export default function OfficeStep({
           onChange={updateState}
           zip={zip}
           level={ballotSearch?.level || ''}
-          adminMode={adminMode}
         />
         <>
           <div className="w-full max-w-2xl">
@@ -303,7 +298,6 @@ export default function OfficeStep({
               step={step}
               zip={zip}
               level={ballotSearch?.level}
-              adminMode={adminMode}
               fuzzyFilter={ballotSearch?.fuzzyFilter}
             />
           </div>

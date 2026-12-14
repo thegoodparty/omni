@@ -44,12 +44,7 @@ export default function VerificationSubmittedContent({
 
   return (
     <div className="space-y-6">
-      <Badge
-        shape="pill"
-        className="h-6.5 gap-1.5 border-transparent bg-info-light px-3 text-xs font-semibold text-foreground"
-      >
-        Verification
-      </Badge>
+      <Badge variant="blue">Verification</Badge>
 
       <Card className="items-center gap-3 p-8 text-center">
         <span className="flex size-16 items-center justify-center rounded-full bg-success-light">

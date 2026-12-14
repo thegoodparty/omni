@@ -9,7 +9,7 @@ const construction = vi.hoisted(() => ({
   options: null as unknown,
 }))
 
-const reportClientError = vi.hoisted(() => vi.fn())
+const reportClientInterruption = vi.hoisted(() => vi.fn())
 
 vi.mock('maplibre-gl', () => ({
   default: {
@@ -23,7 +23,8 @@ vi.mock('maplibre-gl', () => ({
 }))
 
 vi.mock('@shared/observability/reportClientError', () => ({
-  reportClientError: (...args: unknown[]) => reportClientError(...args),
+  reportClientInterruption: (...args: unknown[]) =>
+    reportClientInterruption(...args),
 }))
 
 const OPTIONS = { container: {} as HTMLElement, style: '{}' } as MapOptions
@@ -31,7 +32,7 @@ const OPTIONS = { container: {} as HTMLElement, style: '{}' } as MapOptions
 beforeEach(() => {
   construction.failure = null
   construction.options = null
-  reportClientError.mockReset()
+  reportClientInterruption.mockReset()
 })
 
 describe('createMap', () => {
@@ -40,7 +41,7 @@ describe('createMap', () => {
 
     expect(map).not.toBeNull()
     expect(construction.options).toBe(OPTIONS)
-    expect(reportClientError).not.toHaveBeenCalled()
+    expect(reportClientInterruption).not.toHaveBeenCalled()
   })
 
   // The reported bug: a browser whose GPU path is off or sandboxed throws out
@@ -51,8 +52,9 @@ describe('createMap', () => {
     construction.failure = refusal
 
     expect(createMap(OPTIONS, 'voter-map-canvas')).toBeNull()
-    expect(reportClientError).toHaveBeenCalledWith(refusal, {
-      mapSurface: 'voter-map-canvas',
-    })
+    expect(reportClientInterruption).toHaveBeenCalledExactlyOnceWith(
+      'map refused on voter-map-canvas',
+      { mapSurface: 'voter-map-canvas', error: 'Failed to initialize WebGL' },
+    )
   })
 })

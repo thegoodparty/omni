@@ -4,8 +4,6 @@ import {
   Get,
   Post,
   Delete,
-  Query,
-  ForbiddenException,
   Param,
   ParseIntPipe,
   HttpCode,
@@ -17,7 +15,7 @@ import { ZodValidationPipe } from 'nestjs-zod'
 import { CampaignsService } from '../services/campaigns.service'
 import { Campaign, User } from '../../generated/prisma'
 import { ReqUser } from 'src/authentication/decorators/ReqUser.decorator'
-import { getUserFullName, isAdmin } from 'src/users/util/users.util'
+import { getUserFullName } from 'src/users/util/users.util'
 import { CampaignUpdateHistoryService } from './campaignUpdateHistory.service'
 import { CreateUpdateHistorySchema } from './schemas/createUpdateHistory.schema'
 import { ReqCampaign } from '../decorators/ReqCampaign.decorator'
@@ -32,14 +30,8 @@ export class CampaignUpdateHistoryController {
   ) {}
 
   @Get()
-  async list(@ReqUser() user: User, @Query('slug') slug?: string) {
-    if (typeof slug === 'string' && !isAdmin(user)) {
-      throw new ForbiddenException()
-    }
-
-    const campaign = slug
-      ? await this.campaigns.findFirstOrThrow({ where: { slug } })
-      : await this.campaigns.findActiveByUserId(user.id)
+  async list(@ReqUser() user: User) {
+    const campaign = await this.campaigns.findActiveByUserId(user.id)
 
     if (!campaign) throw new NotFoundException()
 

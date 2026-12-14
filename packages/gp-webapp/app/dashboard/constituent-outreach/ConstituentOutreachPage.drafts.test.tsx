@@ -29,6 +29,21 @@ vi.mock('helpers/useSnackbar', () => ({
   }),
 }))
 
+const inviteFlowProps = vi.hoisted(() => ({
+  current: null as null | { savedDraft: { id: number } | null },
+}))
+vi.mock(
+  'app/dashboard/chief-of-staff/components/chat/managedPanelWidgets',
+  () => ({
+    ManagedPanelInviteFlow: (
+      props: NonNullable<typeof inviteFlowProps.current>,
+    ) => {
+      inviteFlowProps.current = props
+      return <div data-testid="invite-flow" />
+    },
+  }),
+)
+
 const desktopTable = () => screen.getAllByRole('table')[0] as HTMLElement
 
 const walkDraft: HistoryRow = {
@@ -56,5 +71,34 @@ describe('ConstituentOutreachPage door knocking drafts', () => {
     expect(router.push).toHaveBeenCalledWith(
       '/dashboard/door-knocking?draftId=61',
     )
+  })
+})
+
+const inviteDraft: HistoryRow = {
+  id: 62,
+  date: null,
+  outreachType: 'text',
+  name: 'Civic panel invite',
+  status: 'draft',
+  draftState: { channel: 'managed_invite' },
+}
+
+describe('ConstituentOutreachPage civic panel invite draft', () => {
+  it('reopens in the invite review, not the text flow', async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: { ...inviteDraft } as unknown as OutreachDetail,
+    })
+    render(<ConstituentOutreachPage outreaches={[inviteDraft]} />)
+
+    await userEvent.click(
+      within(desktopTable()).getByText('Civic panel invite'),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review the invite' }),
+    )
+
+    expect(await screen.findByTestId('invite-flow')).toBeInTheDocument()
+    expect(inviteFlowProps.current?.savedDraft).toMatchObject({ id: 62 })
   })
 })

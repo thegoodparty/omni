@@ -56,7 +56,7 @@ import {
   type CalendarId,
   type FirstMeeting,
 } from './firstMeeting'
-import { isRated, useShownFocus } from './focusCards'
+import { cardsReady, isRated, useShownFocus } from './focusCards'
 import { FOCUS_POLL_LIMIT_MS, FOCUS_POLL_MS } from './focusTiming'
 import { MeetingStep, type MeetingAnswer } from './MeetingStep'
 import { canSendOn, readyWeekLabel, sendDayLong } from './panelDays'
@@ -70,15 +70,16 @@ import {
 } from './ResidentsStep'
 import { WarmWelcomeShell } from './WarmWelcomeShell'
 import { WelcomeWait } from './WelcomeWait'
+import { rememberResidentsFirst, tookResidentsFirst } from './visitOrder'
 import { hideWelcomeBackdrop } from './welcomeBackdrop'
 import { WonStep } from './WonStep'
 import {
   inviteChunk,
   isWarmWelcomeOffice,
+  nextWarmWelcomeStep,
   officeWords,
   resumeWarmWelcomeStep,
   WARM_WELCOME_COPY,
-  WARM_WELCOME_STEPS,
   warmWelcomeSteps,
   type WarmWelcomeStepId,
 } from './warmWelcomeConfig'
@@ -171,6 +172,13 @@ const PANEL_CONSENT_VERSION = 'warm-welcome-set-it-up-2026-11-25'
 const composeInvite = (chunk: string): string =>
   composeManagedInvite(`${MANAGED_INVITE_GREETING}${chunk.trim()}`)
 
+// The phrase that names a focus mid-sentence. gp-api answers a title where
+// a card has no phrase of its own, and a title does not read there. A
+// priority reused for the pick can carry an older title than its card, so
+// the phrase is checked against both.
+const focusPhrase = (recapLine: string, titles: string[]): string | null =>
+  titles.includes(recapLine) ? null : recapLine
+
 const WarmWelcomeFlow = ({
   data,
 }: {
@@ -212,20 +220,20 @@ const WarmWelcomeFlow = ({
     queryFn: () =>
       clientRequest('GET /v1/resident-voices', {}).then((res) => res.data),
   })
-  // The Civic Panel: the district's goal, and whether one is already being
-  // built. An office that cannot have one is not offered it.
+  // The Civic Panel: whether one is already being built. An office that
+  // cannot have one is not offered it, and the summary is read only for
+  // that: where it answers 404 there is no offer.
   const panelQuery = useQuery({
     queryKey: ['serve-warm-welcome-panel', office.id] as const,
     staleTime: Infinity,
     retry: false,
     queryFn: async () => {
-      const [summary, managed, planned] = await Promise.all([
+      const [, managed, planned] = await Promise.all([
         clientRequest('GET /v1/contacts/civic-panel', {}),
         clientRequest('GET /v1/contacts/civic-panel/managed', {}),
         clientRequest('GET /v1/contacts/civic-panel/managed/plan', {}),
       ])
       return {
-        goal: summary.data.progress.goal,
         panel: managed.data.panel,
         plan: planned.data.plan,
       }
@@ -236,7 +244,9 @@ const WarmWelcomeFlow = ({
   // rates the cards starts with the flow, so it is usually done by the time
   // the official gets to Priorities. The cards are read again for as long as
   // that search runs, and once more when the step comes on show, so the step
-  // never shows cards as they were when the welcome opened.
+  // never shows cards as they were when the welcome opened. The reading has
+  // a time limit, which does not apply while a step that is waiting on the
+  // cards is on show: Priorities, and Residents where it came first.
   const [focusStartedAt] = useState(() => Date.now())
   const searchStart = useRef<Promise<void> | null>(null)
   const startSearch = useCallback((): Promise<void> => {
@@ -252,7 +262,7 @@ const WarmWelcomeFlow = ({
   useEffect(() => {
     void startSearch()
   }, [startSearch])
-  const onPriorities = useRef(false)
+  const watchingFocus = useRef(false)
   const focusQuery = useQuery({
     queryKey: ['serve-warm-welcome-focus', office.id] as const,
     retry: false,
@@ -270,7 +280,7 @@ const WarmWelcomeFlow = ({
     refetchInterval: (query) =>
       query.state.data?.searchPending &&
       !query.state.data.saved &&
-      (onPriorities.current ||
+      (watchingFocus.current ||
         Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS)
         ? FOCUS_POLL_MS
         : false,
@@ -305,7 +315,6 @@ const WarmWelcomeFlow = ({
   const syntheticCount = voicesQuery.data?.syntheticCount ?? 0
   const offer: PanelOffer | null = panelQuery.data
     ? {
-        goal: panelQuery.data.goal,
         sendHour: PANEL_SEND_HOUR,
         maxDaysOut: PANEL_MAX_DAYS_OUT,
         planMaxDaysOut: MANAGED_PANEL_PLAN_MAX_DAYS,
@@ -324,20 +333,49 @@ const WarmWelcomeFlow = ({
 
   const focus = focusQuery.data
   const options = useMemo(() => focus?.options ?? [], [focus])
+  const hasResidents = voices.length > 0 || offer !== null
+  // A search with no cards yet keeps Priorities in the flow. The time limit
+  // is for a flow with no Residents step, where the wait is on Priorities
+  // itself; with one, the wait is spent on Residents instead.
   const focusSearching =
     options.length === 0 &&
     (focusQuery.isLoading ||
       (focus?.searchPending === true &&
-        Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS))
+        (hasResidents || Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS)))
   const [pickedKey, setPickedKey] = useState<string | null>(null)
-  const [focusLine, setFocusLine] = useState<string | null>(null)
+  // The pick as this visit's save answered it: the recap's line, and the
+  // phrase the Civic Panel ask names.
+  const [savedNow, setSavedNow] = useState<{
+    line: string
+    phrase: string | null
+  } | null>(null)
   const picked = pickedKey ?? focus?.saved?.focusKey ?? null
 
+  const searchOver = focusQuery.isError || focus?.searchPending === false
+  const focusSaved = savedNow !== null || !!focus?.saved
+
+  const [step, setStep] = useState<WarmWelcomeStepId | null>(null)
+  // The order this visit takes. Priorities comes before Residents unless its
+  // cards were not ready when the winner got to it; then Residents goes
+  // first and the visit keeps that order, through Back and a reload.
+  const [cameResidentsFirst, setCameResidentsFirst] = useState(() =>
+    tookResidentsFirst(office.id),
+  )
+  const residentsFirst = cameResidentsFirst && hasResidents
   const steps = warmWelcomeSteps({
     foundMeeting: found !== null,
     meetingKnown: meeting !== null,
-    residents: voices.length > 0 || offer !== null,
-    priorities: options.length > 0 || focusSearching,
+    residents: hasResidents,
+    // After Residents nobody waits on the search: the cards are there, or
+    // the visit goes on without the step and does not bring it back from the
+    // Recap. Only a reload on the step waits, for its first read.
+    priorities: residentsFirst
+      ? (options.length > 0 ||
+          (focusQuery.isLoading &&
+            (step === null || step === 'warm-priorities'))) &&
+        (step !== 'warm-recap' || focusSaved)
+      : options.length > 0 || focusSearching,
+    residentsFirst,
   })
 
   const [waitOver, setWaitOver] = useState(false)
@@ -346,13 +384,59 @@ const WarmWelcomeFlow = ({
     return () => clearTimeout(timer)
   }, [])
 
+  // The cards the Priorities step has on screen. They are read again when
+  // the step comes on show, and only a read made since then can say that
+  // the search is over and nothing more is coming.
+  const [prioritiesSince, setPrioritiesSince] = useState<number | null>(null)
+  const refetchFocus = focusQuery.refetch
+  useEffect(() => {
+    const onPriorities = step === 'warm-priorities'
+    watchingFocus.current =
+      onPriorities || (residentsFirst && step === 'warm-residents')
+    if (!watchingFocus.current) return
+    if (onPriorities) setPrioritiesSince(Date.now())
+    void refetchFocus()
+  }, [step, residentsFirst, refetchFocus])
+  const readSince =
+    prioritiesSince !== null &&
+    Math.max(focusQuery.dataUpdatedAt, focusQuery.errorUpdatedAt) >=
+      prioritiesSince
+  const cards = useShownFocus({
+    options,
+    active: step === 'warm-priorities',
+    current: readSince,
+    searchOver,
+    saved: !!focus?.saved,
+    waited: residentsFirst,
+  })
+
+  // Whether Priorities would open on its cards. Where it would open on
+  // "Finding issues in your community" and Residents is still ahead,
+  // Residents goes first.
+  const focusReady =
+    cards !== null ||
+    (options.length > 0 &&
+      (!!focus?.saved || searchOver || cardsReady(options, false)))
+  const landing = (target: WarmWelcomeStepId): WarmWelcomeStepId => {
+    if (
+      target !== 'warm-priorities' ||
+      residentsFirst ||
+      focusReady ||
+      !hasResidents
+    ) {
+      return target
+    }
+    setCameResidentsFirst(true)
+    rememberResidentsFirst(office.id)
+    return 'warm-residents'
+  }
+
   // Chosen once, when the data the first screen needs is in: where to
   // resume, and which numbers the first step has to count to.
   const [start, setStart] = useState<{
     population: number | null
     votes: number | null
   } | null>(null)
-  const [step, setStep] = useState<WarmWelcomeStepId | null>(null)
   const settled =
     !statsQuery.isLoading &&
     !voicesQuery.isLoading &&
@@ -365,16 +449,15 @@ const WarmWelcomeFlow = ({
       population: statsQuery.data?.districtPopulation ?? null,
       votes: office.votesReceived ?? null,
     })
-    setStep(resumeWarmWelcomeStep(office.onboardingStep, steps))
-  }, [ready, start, office, steps, statsQuery.data])
+    setStep(landing(resumeWarmWelcomeStep(office.onboardingStep, steps)))
+  })
 
   // A step that loses what it shows (the search found nothing) hands over
   // to the next one that is still in the flow.
   useEffect(() => {
     if (!step || steps.includes(step)) return
-    const later = WARM_WELCOME_STEPS.slice(WARM_WELCOME_STEPS.indexOf(step))
-    setStep(later.find((id) => steps.includes(id)) ?? 'warm-recap')
-  }, [step, steps])
+    setStep(nextWarmWelcomeStep(step, steps, residentsFirst))
+  }, [step, steps, residentsFirst])
 
   useEffect(() => {
     if (!step) return
@@ -383,32 +466,10 @@ const WarmWelcomeFlow = ({
     })
   }, [step, office.id])
 
-  // The cards the Priorities step has on screen. They are read again when
-  // the step comes on show, and only a read made since then can say that
-  // the search is over and nothing more is coming.
-  const [prioritiesSince, setPrioritiesSince] = useState<number | null>(null)
-  const refetchFocus = focusQuery.refetch
-  useEffect(() => {
-    onPriorities.current = step === 'warm-priorities'
-    if (step !== 'warm-priorities') return
-    setPrioritiesSince(Date.now())
-    void refetchFocus()
-  }, [step, refetchFocus])
-  const readSince =
-    prioritiesSince !== null &&
-    Math.max(focusQuery.dataUpdatedAt, focusQuery.errorUpdatedAt) >=
-      prioritiesSince
-  const cards = useShownFocus({
-    options,
-    active: step === 'warm-priorities',
-    current: readSince,
-    searchOver: focusQuery.isError || focus?.searchPending === false,
-    saved: !!focus?.saved,
-  })
-
   const [saving, setSaving] = useState(false)
   const [exiting, setExiting] = useState(false)
-  const [residentsAt, setResidentsAt] = useState<'see' | 'ask'>('see')
+  const [residentsAt, setResidentsAt] = useState<'open' | 'see' | 'ask'>('open')
+  const [prioritiesAt, setPrioritiesAt] = useState<'open' | 'see'>('open')
 
   const checkpoint = (next: WarmWelcomeStepId): void => {
     clientRequest('PUT /v1/elected-office/:id', {
@@ -424,12 +485,20 @@ const WarmWelcomeFlow = ({
     properties: Record<string, string | number | boolean | null> = {},
   ): void => {
     if (step !== from) return
-    const next = steps[steps.indexOf(from) + 1]
-    if (!next) return
+    // The Recap's row opened the ask, and the focus is picked: back to the
+    // Recap, not through Priorities a second time.
+    const ahead =
+      from === 'warm-residents' && residentsAt === 'ask' && focusSaved
+        ? 'warm-recap'
+        : steps[steps.indexOf(from) + 1]
+    if (!ahead) return
+    const next = landing(ahead)
     trackServeOnboarding(WARM_WELCOME_EVENTS[from].completed, {
       electedOfficeId: office.id,
       ...properties,
     })
+    if (next === 'warm-residents') setResidentsAt('open')
+    if (next === 'warm-priorities') setPrioritiesAt('open')
     setStep(next)
     // The checkpoint is saved behind the move, so it never holds the motion.
     checkpoint(next)
@@ -514,7 +583,10 @@ const WarmWelcomeFlow = ({
           focusKey: card.key,
         },
       )
-      setFocusLine(saved.recapLine)
+      setSavedNow({
+        line: saved.recapLine,
+        phrase: focusPhrase(saved.recapLine, [saved.title, card.title]),
+      })
       advance('warm-priorities', {
         shown: cards.length,
         kind: focus?.kind ?? null,
@@ -597,6 +669,18 @@ const WarmWelcomeFlow = ({
 
   const copy = WARM_WELCOME_COPY.recap
   const pickedCard = options.find((each) => each.key === picked)
+  // What the ask names is the pick as it was saved, so a rating that lands
+  // while they read does not rewrite the sentence.
+  const askFocus = !pickedCard
+    ? null
+    : savedNow
+      ? savedNow.phrase
+      : focus?.saved
+        ? focusPhrase(focus.saved.recapLine, [
+            focus.saved.title,
+            pickedCard.title,
+          ])
+        : null
   const recapRows: RecapRow[] = [
     meeting
       ? { key: 'meeting', icon: 'file', line: copy.briefing(meeting) }
@@ -606,7 +690,7 @@ const WarmWelcomeFlow = ({
           key: 'focus',
           icon: 'flag',
           line: copy.focus(
-            focusLine ?? pickedCard.recapLine ?? pickedCard.title,
+            savedNow?.line ?? pickedCard.recapLine ?? pickedCard.title,
           ),
         }
       : { key: 'focus', icon: 'spark', line: copy.serve },
@@ -624,7 +708,7 @@ const WarmWelcomeFlow = ({
             : ({
                 key: 'panel',
                 icon: 'ear',
-                line: copy.panelAsk(offer.goal),
+                line: copy.panelAsk,
                 onOpen: () => {
                   setResidentsAt('ask')
                   setStep('warm-residents')
@@ -640,6 +724,7 @@ const WarmWelcomeFlow = ({
       step={step}
       onGoTo={(id) => {
         if (id === 'warm-residents') setResidentsAt('see')
+        if (id === 'warm-priorities') setPrioritiesAt('see')
         setStep(id)
       }}
       notice={notice}
@@ -699,7 +784,10 @@ const WarmWelcomeFlow = ({
               place={place}
               offer={offer}
               panelDay={panelDay}
-              startAt={residentsAt}
+              startAt={
+                residentsFirst && residentsAt === 'open' ? 'see' : residentsAt
+              }
+              focus={askFocus}
               inviteChunk={(elect) =>
                 inviteChunk({
                   name: fullName,
@@ -727,6 +815,7 @@ const WarmWelcomeFlow = ({
           return (
             <PrioritiesStep
               cards={cards}
+              tease={residentsFirst && prioritiesAt === 'open'}
               kind={focus?.kind ?? 'community'}
               place={place}
               words={words}

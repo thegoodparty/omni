@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { MessageSquare } from 'lucide-react'
+import { MessageSquareIcon } from '@styleguide/components/ui/icons'
 import { useAnnotationsCtx } from '../annotations/AnnotationsScope'
 
 type Props = {
@@ -84,7 +84,7 @@ export default function CardLevelNotesList({
                   span the whole card. */}
               <span className="inline-flex max-w-[260px] items-center gap-1.5 rounded-sm bg-info-500/20 px-1.5 py-0.5 transition-colors group-hover:bg-info-500/30">
                 <span className="min-w-0 truncate">{preview}</span>
-                <MessageSquare
+                <MessageSquareIcon
                   className="size-3.5 shrink-0 text-info-600"
                   aria-hidden
                 />

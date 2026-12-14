@@ -1,0 +1,4 @@
+event: Outreach - Opt Out List User Added
+intent: added
+reason: Requested by bryclevgp "to see if people use the list." Fires when a candidate confirms adding a person to their texting opt-out list, with surface (the text flow's audience step or Account settings) and product.
+date: '2026-12-10'

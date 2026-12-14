@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import {
   Annotation,
@@ -189,6 +190,7 @@ describe('BriefingChatsController (integration)', () => {
     it('returns 404 when briefing on that date belongs to another user (IDOR)', async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-post-create-idor-${Math.random().toString(36).slice(2, 8)}@goodparty.org`,
           firstName: 'Other',
           lastName: 'User',
@@ -240,6 +242,7 @@ describe('BriefingChatsController (integration)', () => {
     it('returns 404 when annotation belongs to another user (IDOR)', async () => {
       const other = await service.prisma.user.create({
         data: {
+          clerkId: `user_${randomUUID()}`,
           email: `other-del-idor-${Math.random().toString(36).slice(2, 8)}@goodparty.org`,
           firstName: 'Other',
           lastName: 'User',

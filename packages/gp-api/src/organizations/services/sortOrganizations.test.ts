@@ -142,6 +142,47 @@ describe('sortOrganizations', () => {
     expect(sorted.map((o) => o.slug)).toEqual(['eo-9', 'eo-10', 'campaign-1'])
   })
 
+  describe('a resident membership', () => {
+    // A resident row is a membership on somebody else's office. It carries that
+    // office's term dates, so without an explicit rank a resident who also has
+    // their own campaign would find the panel sorted ahead of it and become
+    // their default org — the lockout this ordering fixes.
+    const resident = (slug: string) => ({
+      ...heldOffice(slug),
+      role: 'resident' as const,
+    })
+
+    it('never leads, even on a held, onboarded, begun office', () => {
+      const onboarded = (slug: string) =>
+        org(slug, {
+          ...office('2030-01-01', '2025-01-01'),
+          onboardingCompletedAt: NOW,
+        })
+
+      const sorted = sortOrganizations(
+        [{ ...onboarded('eo-panel'), role: 'resident' }, org('campaign-1')],
+        NOW,
+      )
+
+      expect(sorted.map((o) => o.slug)).toEqual(['campaign-1', 'eo-panel'])
+    })
+
+    it('ranks behind every other office too', () => {
+      const sorted = sortOrganizations(
+        [resident('eo-panel'), endedOffice('eo-old')],
+        NOW,
+      )
+
+      expect(sorted.map((o) => o.slug)).toEqual(['eo-old', 'eo-panel'])
+    })
+
+    it('is the default when it is all the user holds', () => {
+      const sorted = sortOrganizations([resident('eo-panel')], NOW)
+
+      expect(sorted.map((o) => o.slug)).toEqual(['eo-panel'])
+    })
+  })
+
   it('is a no-op for a single-org user', () => {
     expect(
       sortOrganizations([org('campaign-1')], NOW).map((o) => o.slug),
