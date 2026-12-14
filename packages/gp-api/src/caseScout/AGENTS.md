@@ -294,7 +294,7 @@ capped session is never marked processed, so a later night reads it.
 
 ## Config
 
-`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (off everywhere, paused),
+`CASE_SCOUT_ENABLED`, `CASE_SCOUT_SEND_TO_DELEGATE` (on in dev only),
 `CASE_SCOUT_BUCKET`, `CASE_SCOUT_SPEND_CAP_USD` (per environment),
 `CASE_SCOUT_SESSION_CAP`, `CASE_SCOUT_NIGHTLY_CAP` (1 to 25; unset, blank or
 out of range keeps the merge-share ladder) and

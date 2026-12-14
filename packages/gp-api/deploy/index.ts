@@ -969,11 +969,12 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      // The bucket belongs to gp-ai's case-scout module. Sending to Delegate
-      // is paused in dev and prod while the pairwise suites it appends to are
-      // skipped, so each night's handoff is held in the bucket. Dev and prod
-      // keep the webhook keys; previews never run it or send, and hold none
-      // (deploy/gp-api-secret-keys.ts).
+      // The bucket belongs to gp-ai's case-scout module. Dev sends each
+      // night's handoff to Delegate; prod holds it in the bucket until a
+      // checked dev PR shows the version 2 handoff works
+      // (docs/adr/2026-12-13-case-scout-sends-to-delegate-in-dev.md). Dev and
+      // prod keep the webhook keys; previews never run it or send, and hold
+      // none (deploy/gp-api-secret-keys.ts).
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
