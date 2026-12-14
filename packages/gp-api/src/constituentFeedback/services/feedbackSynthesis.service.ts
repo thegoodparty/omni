@@ -443,7 +443,7 @@ export class FeedbackSynthesisService extends createPrismaBase(
     })
   }
 
-  private async rolledOutFor(organizationSlug: string): Promise<boolean> {
+  async rolledOutFor(organizationSlug: string): Promise<boolean> {
     const { ownerId } = await this.client.organization.findUniqueOrThrow({
       where: { slug: organizationSlug },
       select: { ownerId: true },

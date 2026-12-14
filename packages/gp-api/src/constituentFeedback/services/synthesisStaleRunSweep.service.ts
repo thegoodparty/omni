@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
-import { isAfter, subDays, subMinutes } from 'date-fns'
+import { isAfter, subDays, subHours, subMinutes } from 'date-fns'
 import { Prisma, SynthesisRunStatus, SynthesisScope } from '@/generated/prisma'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
@@ -22,6 +22,12 @@ const MAX_FAILED_RUNS = 3
 
 // How far back the sweep looks for efforts and priorities owed a run.
 const OWED_LOOKBACK_DAYS = 30
+
+// Late notes start a run only once none has been confirmed for this long.
+// An effort still being walked or called confirms notes all day, and a run
+// per sweep would supersede the last every ten minutes: a quiet effort is
+// the sweep's stand-in for a finished one.
+const QUIET_BEFORE_RUN_HOURS = 2
 
 const SETTLED_RUN_STATUSES: ReadonlySet<SynthesisRunStatus> = new Set([
   SynthesisRunStatus.completed,
@@ -83,9 +89,8 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
   }
 
   // The feedbackSynthesisStaleRuns schedule's worker
-  // (src/jobs/jobs.registry.ts). No deploy allowlist: the pass is one
-  // update against this deploy's own database, with no vendor call to
-  // stampede.
+  // (src/jobs/jobs.registry.ts). No deploy allowlist: it reads this
+  // deploy's own database, and asks the flag once per org with work owed.
   async sweep(job: JobRun<ScheduleData>): Promise<void> {
     const { count } = await this.model.updateMany({
       where: {
@@ -122,7 +127,11 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     // Nothing in the product starts a run by hand, so the sweep starts the
     // ones a completion trigger missed. Grouped by the effort, so two never
     // start at once.
-    const efforts = await this.effortsOwedARun()
+    const rolledOut = this.rolledOutOnce()
+    const efforts = await this.onlyRolledOut(
+      await this.effortsOwedARun(),
+      rolledOut,
+    )
     await this.jobs.sendMany(
       'feedbackSynthesisEffortRun',
       efforts.map((effort) => ({
@@ -133,7 +142,10 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     )
 
     // A priority's pooled run that failed is pooled again, the same way.
-    const priorities = await this.prioritiesOwedARun()
+    const priorities = await this.onlyRolledOut(
+      await this.prioritiesOwedARun(),
+      rolledOut,
+    )
     await this.jobs.sendMany(
       'feedbackSynthesisPriorityRun',
       priorities.map((priority) => ({
@@ -142,6 +154,29 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
         group: `priority:${priority.priorityId}`,
       })),
     )
+  }
+
+  // An org whose flag is off writes no run, so its efforts would stay owed
+  // and be sent again on every sweep. One lookup per org per sweep.
+  private rolledOutOnce(): (organizationSlug: string) => Promise<boolean> {
+    const seen = new Map<string, Promise<boolean>>()
+    return (organizationSlug) => {
+      const known = seen.get(organizationSlug)
+      if (known) return known
+      const asked = this.synthesis.rolledOutFor(organizationSlug)
+      seen.set(organizationSlug, asked)
+      return asked
+    }
+  }
+
+  private async onlyRolledOut<T extends { organizationSlug: string }>(
+    owed: T[],
+    rolledOut: (organizationSlug: string) => Promise<boolean>,
+  ): Promise<T[]> {
+    const keep = await Promise.all(
+      owed.map((item) => rolledOut(item.organizationSlug)),
+    )
+    return owed.filter((_, index) => keep[index])
   }
 
   // The feedbackSynthesisEffortRun job's worker.
@@ -180,13 +215,15 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
 
   // Efforts whose latest run failed, fewer than MAX_FAILED_RUNS in a row,
   // and efforts at the floor with a note confirmed since their latest run
-  // started, or with no run at all: the notes were confirmed after the
-  // turf's Done or the list's last call, often offline memos that synced
-  // late. A run in flight, or one that failed, is left to its own rule.
+  // started, or with no run at all, and none confirmed in the last
+  // QUIET_BEFORE_RUN_HOURS: the notes were confirmed after the turf's Done
+  // or the list's last call, often offline memos that synced late. A run in
+  // flight, or one that failed, is left to its own rule.
   private async effortsOwedARun(): Promise<
     Array<{ organizationSlug: string; outreachId: number }>
   > {
     const since = subDays(new Date(), OWED_LOOKBACK_DAYS)
+    const quietSince = subHours(new Date(), QUIET_BEFORE_RUN_HOURS)
     const runs = await this.model.findMany({
       where: {
         scope: SynthesisScope.effort,
@@ -228,6 +265,7 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     const lastRun = new Map(lastRuns.map((run) => [run.outreachId, run]))
     const withNewNotes = lastConfirmed.flatMap((row) => {
       if (row.outreachId === null || row._max.confirmedAt === null) return []
+      if (isAfter(row._max.confirmedAt, quietSince)) return []
       const run = lastRun.get(row.outreachId)
       const owed =
         run === undefined ||
