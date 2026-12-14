@@ -29,6 +29,10 @@ model Race {
   filingRequirements      String?       @map("filing_requirements")
   isRunoff                Boolean?      @map("is_runoff")
   isPrimary               Boolean?      @map("is_primary")
+  // A future race BallotReady no longer returns (deleted, or re-created under
+  // another election). Kept so campaigns that reference it still resolve; the
+  // office search excludes it.
+  isMissingUpstream       Boolean       @default(false) @map("is_missing_upstream")
   partisanType            String?       @map("partisan_type")
   filingDateStart         DateTime?     @map("filing_date_start")
   filingDateEnd           DateTime?     @map("filing_date_end")
