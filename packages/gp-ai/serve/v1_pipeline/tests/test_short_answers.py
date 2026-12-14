@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from serve.hierarchical_discovery.models import PipelineConfig, RawMessage
 from serve.hierarchical_discovery.stages.ai_message_processor import AIMessageProcessor
+from serve.hierarchical_discovery.stages.content_filter import EnhancedContentFilter
 from serve.v1_pipeline.adapters.clustering_adapter import ClusteringAdapter
 from serve.v1_pipeline.models.unified_record import ConsolidatedMessage
 from serve.v1_pipeline.tests.test_feedback_source import RUN_ID, _feedback_env, _run_pipeline
@@ -78,3 +80,21 @@ class TestQuestionReachesTheProcessor:
     def test_with_no_question_the_prompt_is_unchanged(self) -> None:
         assert "QUESTION THEY WERE ASKED" not in _prompt(None)
         assert _prompt(None) == _prompt("")
+
+
+def _passes_filter(text: str, question: str | None) -> bool:
+    content_filter = EnhancedContentFilter(PipelineConfig())
+    metadata = {"Question": question} if question else {}
+    return content_filter.filter_message(RawMessage(original_text=text, metadata=metadata)).passed
+
+
+class TestTinyAnswersPassTheFilter:
+    @pytest.mark.parametrize("reply", ["no", "A", "1"])
+    def test_a_one_or_two_character_answer_to_a_question_is_kept(self, reply: str) -> None:
+        assert _passes_filter(reply, "Should Oak Street get a stop sign? Reply yes or no.")
+
+    def test_with_no_question_a_tiny_reply_is_still_dropped(self) -> None:
+        assert not _passes_filter("no", None)
+
+    def test_stop_is_dropped_whatever_the_question(self) -> None:
+        assert not _passes_filter("STOP", QUESTION)
