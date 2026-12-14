@@ -422,7 +422,7 @@ describe('POST /v1/resident-join/match', () => {
   // answer: 'Mic' plus a surname finds Michael when nobody else shares the
   // surname, so echoing the file's name would make the route a name lookup by
   // prefix. The card gets the name the caller brought instead.
-  it('answers a prefix match with the caller\'s own first name, not the full name', async () => {
+  it("answers a prefix match with the caller's own first name, not the full name", async () => {
     const slug = await asResident()
     await nameCaller('Mic', 'Doe')
     await writeAddress(slug)
@@ -448,7 +448,7 @@ describe('POST /v1/resident-join/match', () => {
   // A typo plus an agreeing address is still offered, so the first name has to
   // stay masked there too: a known address and 'Joan' must not come back as
   // 'John lives here'.
-  it('answers a typo-with-address match with the caller\'s own first name', async () => {
+  it("answers a typo-with-address match with the caller's own first name", async () => {
     const slug = await asResident()
     await nameCaller('Joan', 'Doe')
     await writeAddress(slug)
@@ -471,7 +471,7 @@ describe('POST /v1/resident-join/match', () => {
 
   // An exact first name is the one case where echoing the voter's spelling is
   // not new information: the caller supplied that exact name.
-  it('answers an exact match with the voter\'s own first name', async () => {
+  it("answers an exact match with the voter's own first name", async () => {
     const slug = await asResident()
     await nameCaller('Jane', 'Doe')
     await writeAddress(slug)
