@@ -171,8 +171,14 @@ Rules 67 to 73 came from the texting opt-out list design on 2026-12-10
     under a rule holding quiet ghost actions (Improve with AI, the mic). (earned)
 24. Every icon-only button gets a tooltip that says what it does, except a
     close ×, which everyone already reads. (earned)
-25. An "add another" control under a list is a `Button variant="outline"` with
-    a plus icon, never a gray dashed box that reads as an empty slot. (earned)
+25. An "add another" control under a list of cards in a form is a
+    `Button variant="ghostPrimary"` with a plus icon, centered on desktop and
+    full width on a phone (Your Story, community issues, the candidate
+    profile's policy priorities, website issues, public profile experience and
+    accomplishments). Opponents keeps it centered at its own width. In a toolbar,
+    a map panel, a filter row or a dialog it is a `Button variant="outline"`
+    with a plus icon. Never a gray dashed box that reads as an empty slot.
+    Decided by Eugene 2026-12-14. (earned)
 26. End every page with 128px of space. See `product-design.md` §8. (earned)
 27. A page you step into and back out of drops the sidebar and opens on a back arrow. See `product-design.md` §8. (earned)
 36. Mobile first, fold first. See `product-design.md` §10. (earned)

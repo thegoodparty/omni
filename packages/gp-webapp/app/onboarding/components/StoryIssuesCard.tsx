@@ -85,7 +85,7 @@ export default function StoryIssuesCard({
 
       <Button
         type="button"
-        variant="outline"
+        variant="ghostPrimary"
         className="w-full lg:w-auto lg:self-center"
         onClick={add}
         icon={<PlusIcon aria-hidden />}
