@@ -1,5 +1,5 @@
 import { Button } from '@styleguide'
-import { FaCirclePlus } from 'react-icons/fa6'
+import { PlusIcon } from '@styleguide/components/ui/icons'
 
 interface AddNewIssueTriggerProps {
   onClick: () => void
@@ -9,11 +9,12 @@ export const AddNewIssueTrigger = ({
   onClick,
 }: AddNewIssueTriggerProps): React.JSX.Element => (
   <Button
+    variant="outline"
     size="large"
-    className="w-full mt-2 bg-slate-700  text-white font-semibold flex items-center cursor-pointer"
+    className="mt-2 w-full"
+    icon={<PlusIcon />}
     onClick={onClick}
   >
-    <FaCirclePlus />
-    <div className="ml-2">Add a new issue…</div>
+    Add a new issue…
   </Button>
 )

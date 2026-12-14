@@ -126,15 +126,16 @@ export default function StoryFieldBar({
               Improving…
             </span>
           ) : (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="small"
               onClick={() => void rewrite.requestRewrite()}
               disabled={improveDisabled || rewrite.limitReached}
-              className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-grayscale-100 disabled:pointer-events-none disabled:opacity-50 disabled:hover:bg-transparent"
+              icon={<SparklesIcon aria-hidden />}
             >
-              <SparklesIcon className="size-4" aria-hidden />
               Improve with AI
-            </button>
+            </Button>
           )}
 
           {dictation.active ? (

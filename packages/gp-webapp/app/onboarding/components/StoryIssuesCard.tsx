@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from '@styleguide'
 import { PlusIcon } from '@styleguide/components/ui/icons'
 import type { WebsiteIssue } from 'helpers/types'
 import StoryIssueRow from './StoryIssueRow'
@@ -82,14 +83,15 @@ export default function StoryIssuesCard({
         />
       ))}
 
-      <button
+      <Button
         type="button"
+        variant="outline"
+        className="w-full lg:w-auto lg:self-center"
         onClick={add}
-        className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border py-4 text-base font-medium text-link transition-colors hover:border-link hover:bg-link/5"
+        icon={<PlusIcon aria-hidden />}
       >
-        <PlusIcon className="size-5" aria-hidden />
         Add a policy priority
-      </button>
+      </Button>
     </div>
   )
 }

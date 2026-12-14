@@ -663,12 +663,7 @@ export const PersonSheet = ({
                 We couldn&apos;t load this person&apos;s information. Please try
                 again.
               </p>
-              <button
-                onClick={onClose}
-                className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90"
-              >
-                Close
-              </button>
+              <Button onClick={onClose}>Close</Button>
             </div>
           ) : isLoadingPerson ? (
             <div>
