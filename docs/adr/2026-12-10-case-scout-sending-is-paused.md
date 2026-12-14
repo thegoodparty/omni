@@ -1,6 +1,6 @@
 ---
 title: The case scout holds each night's handoff in the bucket and sends nothing to Delegate while pairwise suites are skipped
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-10
 code: ['#4447']
@@ -8,7 +8,7 @@ scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/deploy/index.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-13-case-scout-sends-to-delegate-in-dev.md
 ---
 
 # The case scout holds each night's handoff in the bucket and sends nothing to Delegate while pairwise suites are skipped

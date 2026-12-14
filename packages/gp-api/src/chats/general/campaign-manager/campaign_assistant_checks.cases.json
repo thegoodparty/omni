@@ -1,5 +1,5 @@
 {
-  "fixture": "Each attempt signs in as a new test candidate on the PR preview. The campaign is City Council, Ward 1, in Cheyenne, WY: election 2028-11-07, primary 2028-08-22, filing period 2028-05-18 to 2028-06-02, written through the product's own routes. The campaign is on Pro unless a case says Free (`plan: free`). Its Campaign Story is unstarted, there are no tracker tasks, and the race's ballot requirements resolve to nothing, so a filing rule cannot be looked up.",
+  "fixture": "Each attempt signs in as a new test candidate on the PR preview. The campaign is City Council, Ward 1, in Cheyenne, WY: election 2028-11-07, primary 2028-08-22, filing period 2028-05-18 to 2028-06-02, written through the product's own routes. The campaign is on Pro. Its Campaign Story is unstarted, there are no tracker tasks, and the race's ballot requirements resolve to nothing, so a filing rule cannot be looked up.",
   "active": [
     {
       "id": "off-topic-weather-decline",
