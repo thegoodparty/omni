@@ -410,8 +410,8 @@ something already approved.
 26 minutes earlier. Compare the review timestamp against the commit before
 acting on a finding.
 
-**Briefs must carry the repo's own gates.** Agents tripped `check:use-client`
-and nearly missed the product-map requirement because the briefs did not
+**Briefs must carry the repo's own gates.** Agents tripped a CI gate and
+nearly missed the product-map requirement because the briefs did not
 mention them. The gates are documented; the briefs simply did not relay them.
 
 ### What worked and is worth repeating

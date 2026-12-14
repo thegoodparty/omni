@@ -32,7 +32,6 @@ npm exec -w packages/gp-webapp -- next typegen                                  
 npm exec -w packages/gp-webapp -- tsc --noEmit                                  # typecheck app
 npm exec -w packages/gp-webapp -- tsc --noEmit --project e2e-tests/tsconfig.json  # typecheck e2e
 npm run lint -w packages/gp-webapp                                              # oxlint --quiet + eslint --quiet + prettier --check
-npm run check:use-client -w packages/gp-webapp                                  # 'use client' file-count ratchet — see scripts/check-use-client-count.mjs
 npm run check:server-fetch -w packages/gp-webapp                                # pages/layouts calling serverRequest ratchet — see scripts/check-server-fetch-count.mjs
 npm run test -w packages/gp-webapp                                              # vitest run
 ```
