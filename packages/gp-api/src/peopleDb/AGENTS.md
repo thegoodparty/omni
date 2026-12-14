@@ -236,6 +236,15 @@ the line are waiting in a queue rather than doing heavy work. A read still
 waiting at 10s is one the product should retry, and leaving it in the queue
 only makes the next read slower.
 
+The one arrival where that trade is genuinely close is the first read after a
+long idle, which pays a serverless resume of `waiting_for_compute_duration_ms`
+over 5s: 307 reads arrived more than 10 minutes after the previous one, and
+7.5% of those crossed 10s, against 0.21% of reads overall. That is a rare,
+self-clearing cost — the next read on a resumed warehouse is fast — so it is
+retried rather than paid for by holding every other read open. Do not raise
+the wait to cover it; if it ever becomes common the fix is a keep-warm or a
+retry, not a longer deadline for the 99.8% that are already fast.
+
 A cancelling submit surfaces as `PeopleDbxTimeoutError`, the same typed
 timeout the 60s ceiling raises, so every caller maps it the way it already
 maps a timeout: `DatabricksVoterService.run` answers a 504
@@ -243,6 +252,13 @@ maps a timeout: `DatabricksVoterService.run` answers a 504
 retryable `outcome: 'unavailable'`. A warehouse `CANCELED` that reached a
 caller unmapped would surface as a 500 and read to the product as a broken
 service rather than a retryable read.
+
+A `CANCELED` is only a timeout when nobody aborted. A request that went away
+is cancelled at the warehouse too, so it also comes back `CANCELED`, and that
+one has to stay a `PeopleDbxClientAbortedError` (499) — answering 504 would
+put a superseded read into the >=500 alert filter as a server fault, which is
+the whole reason the 499 exists. The client therefore decides the winner by
+checking the signal, not by which status happened to arrive first.
 
 Agent reads keep their own shape (`20s` + `CANCEL` + a 30s deadline) and are
 unchanged. `startCsvExport` also keeps `wait_timeout: '0s'` and polls: an

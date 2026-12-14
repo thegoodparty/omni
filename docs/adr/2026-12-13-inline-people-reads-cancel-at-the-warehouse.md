@@ -44,6 +44,21 @@ not doing heavy work. Large list pages and the pack build show no heavier tail
 than the small reads (p99 0.83s against 0.67s), so a shorter wait does not
 truncate the genuinely big reads — it drops the ones sitting in a queue.
 
+The one arrival where the trade is close is the first read after a long idle,
+which pays a serverless resume. 307 reads arrived more than 10 minutes after
+the previous one and 7.5% of those crossed 10s, against 0.21% of reads overall.
+That is rare and self-clearing — the next read on a resumed warehouse is fast —
+so it is accepted as a retryable miss. The tail also clusters in time (one
+hour held 144 of the 1,708 over-10s reads), so a queue incident will produce a
+burst of these rather than a steady trickle; that is the load the shorter wait
+is deliberately shedding, and it is worth watching with a queue-time alarm
+rather than pre-emptively lengthening the wait.
+
+Aborts are unaffected. A request that goes away is cancelled at the warehouse,
+so its statement also comes back `CANCELED`; the client checks the abort signal
+before deciding, and that case stays a `PeopleDbxClientAbortedError` (499) so a
+superseded read never enters the >=500 alert filter as a server fault.
+
 ## Alternatives rejected
 
 - **Keep `CONTINUE` and shrink the wait.** Still leaks on any abort, and the
@@ -53,7 +68,8 @@ truncate the genuinely big reads — it drops the ones sitting in a queue.
 - **A per-call `wait_timeout` override.** Proposed for the slow reads, but the
   measurement above shows the slow reads are queue-bound, not work-bound, so an
   override would spend longer waiting in the same queue. No call site justified
-  one.
+  one. Revisit if a caller appears whose reads are slow on `execution_duration_ms`
+  rather than on queueing.
 - **Raise the default to cover the tail.** That is the behaviour being removed:
   holding a request open for a read the product could retry.
 

@@ -11,8 +11,12 @@ import {
 } from './peopleDbx.config'
 import type { DbxParam, DbxStatement } from './databricksVoterSql.util'
 
-// Serverless warehouse resume can eat the first 10-20s after an idle period,
-// so this ceiling is deliberately loose. The long tail here is compute
+// Ceiling for the poll, well past the submit's own wait. Serverless warehouse
+// resume can eat the first 10-20s after an idle period, so on a cold warehouse
+// this is the part that spends it: the submit's 10s wait expires and the
+// warehouse cancels the statement, rather than this ceiling firing. The ceiling
+// is what stops a registered statement that runs long after it started, and it
+// stays loose for the same reason it always was — the long tail here is compute
 // startup, and killing it would turn every post-idle request into a 504.
 const STATEMENT_TIMEOUT_MS = 60_000
 
@@ -38,6 +42,12 @@ const POLL_INTERVAL_MS = 500
 // group was 0.75s). So a read still waiting at 10s is one the product should
 // retry rather than hold a request open for, and the queue behind it is better
 // off with the statement gone.
+//
+// The one arrival where that trade is close is the first read after a long idle
+// (`waiting_for_compute_duration_ms` over 5s: 225 statements in 14 days, 7.5% of
+// reads arriving more than 10 minutes after the last one, against 0.21% of
+// reads overall). Those are a cold warehouse's resume cost, which the product
+// retries; they are not a reason to hold every other read open for them.
 const DEFAULT_INLINE_WAIT_SECONDS = 10
 
 const TOKEN_EXPIRY_SKEW_MS = 60_000
@@ -307,6 +317,14 @@ export class PeopleDbxStatementClient {
             err instanceof PeopleDbxResponseError &&
             err.status === 'CANCELED'
           ) {
+            // A cancelled request's statement is cancelled at the warehouse
+            // too, so it comes back CANCELED even though the CANCELLED was the
+            // HTTP request's own doing. Answering 504 would put a superseded
+            // read into the >=500 alert filter as a server fault; 499 says what
+            // happened.
+            if (signal?.aborted || requestAbortSignal.getStore()?.aborted) {
+              throw new PeopleDbxClientAbortedError()
+            }
             throw new PeopleDbxTimeoutError(Date.now() - startedAt)
           }
           throw err
