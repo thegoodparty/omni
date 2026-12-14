@@ -16,11 +16,12 @@ const nameOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.firstName, candidate.lastName].filter(Boolean).join(' ') ||
   'this person'
 
-// The street and the age, when the match agreed on more than the name. A
-// name-only candidate arrives with both null, and then there is nothing to
-// show: the name is what was compared, and printing the street of whoever
-// else in the district shares it would make this step a name-to-address
-// lookup over the voter file.
+// The street, when the match agreed on the address. A name-only candidate
+// arrives with it null, and then there is nothing to show: the name is what was
+// compared, and printing the street of whoever else in the district shares it
+// would make this step a name-to-address lookup over the voter file. The age is
+// null on every candidate until a second channel can corroborate the answer, so
+// `detailsOf` renders nothing for it.
 const detailsOf = (candidate: ResidentMatchCandidate): string =>
   [candidate.addressLine, candidate.age === null ? null : `${candidate.age}`]
     .filter(Boolean)
@@ -29,8 +30,8 @@ const detailsOf = (candidate: ResidentMatchCandidate): string =>
 // The reason in the resident's own words, so "Is this you?" is answerable
 // rather than a demand for blind trust. The name is only claimed as matched
 // when it did: a candidate whose first name is one edit away is still offered
-// (and still shows its street and age), so saying we matched the resident's own
-// name there would be the one line on the card that is wrong.
+// (and still shows the street when the address agreed), so saying we matched
+// the resident's own name there would be the one line on the card that is wrong.
 const reasonOf = (match: ResidentMatchFacts): string => {
   const name = match.nameAgrees ? 'your name' : 'a similar name'
   if (match.addressAgrees && match.phoneAgrees) {
