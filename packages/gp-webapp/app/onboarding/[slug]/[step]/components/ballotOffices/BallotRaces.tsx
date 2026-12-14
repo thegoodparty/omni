@@ -21,6 +21,7 @@ import { Campaign } from 'helpers/types'
 import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { reportClientError } from '@shared/observability/reportClientError'
+import { FetchError } from 'ofetch'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -205,16 +206,21 @@ export default function BallotRaces({
     } catch (error) {
       // The list is served from our nightly copy of BallotReady while this read
       // is live, so a race BallotReady has since deleted or re-dated is listed
-      // but cannot load. Retrying cannot fix that, so say so and report it.
+      // but answers 404. Retrying cannot fix that one; anything else (network,
+      // 5xx, auth) may be transient, so it keeps the retry message.
+      const isStale = error instanceof FetchError && error.status === 404
       reportClientError(error, {
         context: 'onboarding.ballotRaces.fetchRaceDetails',
         raceId: race.id,
         brPositionId: race.brPositionId,
         electionDate: race.election.electionDay,
         zip: zip,
+        stale: isStale,
       })
       errorSnackbar(
-        'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
+        isStale
+          ? 'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".'
+          : 'Could not load office details. Please try again.',
       )
       return null
     }

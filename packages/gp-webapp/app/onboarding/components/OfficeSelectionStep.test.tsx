@@ -1,3 +1,4 @@
+import { FetchError } from 'ofetch'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   fireEvent,
@@ -380,14 +381,60 @@ describe('OfficeSelectionStep', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
+        'Could not load office details. Please try again.',
+      )
+    })
+    // A transient failure keeps the retry message and is reported as not stale.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        context: 'onboarding.officeSelection.fetchRaceDetails',
+        stale: false,
+      }),
+    )
+
+    // Hydration failure rolls the selection back.
+    expect(onSelect).toHaveBeenLastCalledWith(undefined)
+  })
+  it('reverts the optimistic selection and signals an error when hydration fails (404: the race left BallotReady)', async () => {
+    mockClientFetch.mockResolvedValueOnce({
+      data: [sampleRace()],
+      ok: true,
+    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+
+    mockClientRequest.mockRejectedValueOnce(
+      Object.assign(new FetchError('Not Found'), { status: 404 }),
+    )
+
+    const onSelect = vi.fn()
+    renderStep({ onSelect })
+    fireEvent.change(screen.getByLabelText(/zip code/i), {
+      target: { value: '82001' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /search/i }))
+
+    const raceButton = await screen.findByRole('radio', {
+      name: /city council election date/i,
+    })
+    onSelect.mockClear()
+    fireEvent.click(raceButton)
+
+    // Optimistic select fires immediately so the radio reflects the click.
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ raceId: 'race-1' }),
+    )
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalledWith(
         'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
       )
     })
     // The failure reaches Faro with what is needed to find the stale row.
     expect(mockReportClientError).toHaveBeenCalledWith(
-      expect.any(Error),
+      expect.any(FetchError),
       expect.objectContaining({
         context: 'onboarding.officeSelection.fetchRaceDetails',
+        stale: true,
       }),
     )
 

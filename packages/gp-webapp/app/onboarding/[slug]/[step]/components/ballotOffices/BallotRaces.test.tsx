@@ -1,3 +1,4 @@
+import { FetchError } from 'ofetch'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import BallotRaces from './BallotRaces'
@@ -266,14 +267,64 @@ describe('BallotRaces', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
+        'Could not load office details. Please try again.',
+      )
+    })
+    // A transient failure keeps the retry message and is reported as not stale.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        context: 'onboarding.ballotRaces.fetchRaceDetails',
+        stale: false,
+      }),
+    )
+
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+  it('shows an error snackbar and does not call onSelect when hydration errors (404: the race left BallotReady)', async () => {
+    const leanRace: Race = {
+      id: 'race-1',
+      brPositionId: 'br-pos-123',
+      position: { id: 'pos-1', name: 'Mayor' },
+      election: { id: 'elec-1', electionDay: '2026-11-03' },
+    }
+
+    useQueryMock.mockReturnValue({
+      isPending: false,
+      data: {
+        sortedRaces: [leanRace],
+        fuse: { search: () => [{ item: leanRace }] },
+      },
+    })
+
+    vi.mocked(clientRequest).mockRejectedValueOnce(
+      Object.assign(new FetchError('Not Found'), { status: 404 }),
+    )
+
+    const onSelect = vi.fn()
+
+    render(
+      <BallotRaces
+        campaign={campaign}
+        onSelect={onSelect}
+        zip="78701"
+        selectedOffice={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Mayor'))
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalledWith(
         'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
       )
     })
     // The failure reaches Faro with what is needed to find the stale row.
     expect(mockReportClientError).toHaveBeenCalledWith(
-      expect.any(Error),
+      expect.any(FetchError),
       expect.objectContaining({
         context: 'onboarding.ballotRaces.fetchRaceDetails',
+        stale: true,
       }),
     )
 
