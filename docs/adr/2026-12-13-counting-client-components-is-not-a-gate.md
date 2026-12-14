@@ -3,7 +3,7 @@ title: The number of `'use client'` files is not a gate
 status: active
 decided_by: [swain]
 date: 2026-12-13
-code: ['#TBD']
+code: ['#4517']
 scope:
   - packages/gp-webapp/app/**
   - packages/gp-webapp/scripts/**
