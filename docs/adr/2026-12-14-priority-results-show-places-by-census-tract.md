@@ -3,7 +3,7 @@ title: A priority's results show where answers came from by census tract, never 
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-14
-code: ['#PR']
+code: ['#4535']
 scope:
   - packages/contracts/src/priorities/PriorityResults.schema.ts
   - packages/gp-api/src/priorities/services/priorityResults.service.ts
