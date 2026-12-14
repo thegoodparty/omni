@@ -307,6 +307,36 @@ export class RacesService extends createElectionDbBase(ELECTION_MODELS.Race) {
     }
   }
 
+  /**
+   * One Race row by its own id, with the Position and Place the onboarding
+   * office picker shows. Backs `GET /v1/elections/race-by-id`, which hydrates
+   * a listed office from the same snapshot the list came from instead of
+   * depending on BallotReady agreeing with it (ENG-11899).
+   */
+  async findRaceRecordById(raceId: string) {
+    return this.model.findUnique({
+      where: { id: raceId },
+      select: {
+        id: true,
+        brHashId: true,
+        isPrimary: true,
+        partisanType: true,
+        positionGeoid: true,
+        positionLevel: true,
+        normalizedPositionName: true,
+        subAreaName: true,
+        subAreaValue: true,
+        frequency: true,
+        electionDate: true,
+        state: true,
+        filingDateStart: true,
+        filingDateEnd: true,
+        Position: { select: { brPositionId: true, name: true, level: true } },
+        Place: { select: { name: true } },
+      },
+    })
+  }
+
   private buildPlaceInclude(
     placeColumns: string | undefined | null,
     includePlace: boolean | undefined | null,

@@ -20,6 +20,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Campaign } from 'helpers/types'
 import { Race } from './types'
 import { useSnackbar } from 'helpers/useSnackbar'
+import { reportClientError } from '@shared/observability/reportClientError'
 
 interface BallotRacesCampaign extends Campaign {
   currentStep?: number
@@ -183,26 +184,30 @@ export default function BallotRaces({
   }
 
   const hydrateRace = async (race: Race): Promise<Race | null> => {
-    if (!race.brPositionId || !race.election?.electionDay || !zip) {
-      errorSnackbar('Could not load this office. Please try a different one.')
-      return null
-    }
     try {
-      const { data } = await clientRequest(
-        'GET /v1/elections/race-by-position',
-        {
-          brPositionId: race.brPositionId,
-          zip,
-          electionDate: race.election.electionDay,
-        },
-      )
+      // Hydrate from the race row the list came from. Asking BallotReady for
+      // the office again by position and date could fail for an office the
+      // list offered, which left the click doing nothing and invited a retry
+      // that could never work (ENG-11899).
+      const { data } = await clientRequest('GET /v1/elections/race-by-id', {
+        raceId: race.id,
+      })
       // Pass the hydrated race through unchanged so `data.id` (the BallotReady
       // race hash) ends up on the selected race. The card-selected check uses
       // `matchesSelected` which compares via (brPositionId, electionDay), so
       // dropping the previous `id: race.id` override no longer breaks the UI.
       return data
-    } catch {
-      errorSnackbar('Could not load office details. Please try again.')
+    } catch (error) {
+      reportClientError(error, {
+        context: 'onboarding.ballotRaces.hydrateRace',
+        raceId: race.id,
+        brPositionId: race.brPositionId,
+        electionDate: race.election?.electionDay,
+        zip,
+      })
+      errorSnackbar(
+        'Could not load every detail for this office. You can continue with it as it is.',
+      )
       return null
     }
   }
@@ -222,9 +227,12 @@ export default function BallotRaces({
     setHydratingId(race.id)
     const hydrated = await hydrateRace(matchedRace)
     setHydratingId(null)
-    if (!hydrated) return
-    setSelected(hydrated)
-    onSelect(hydrated)
+    // A failed hydrate keeps the listed row selected: it already carries the
+    // office, the date and the position id, so the step stays completable
+    // instead of the click doing nothing (ENG-11899).
+    const chosen = hydrated ?? matchedRace
+    setSelected(chosen)
+    onSelect(chosen)
   }
 
   const handleShowModal = () => {

@@ -15,6 +15,7 @@ import {
 import { ZodValidationPipe } from 'nestjs-zod'
 import { PublicAccess } from 'src/authentication/decorators/PublicAccess.decorator'
 import { RaceByPositionSchema } from './schemas/RaceByPosition.schema'
+import { RaceByIdSchema } from './schemas/RaceById.schema'
 import { RacesByZipSchema } from './schemas/RacesByZip.schema'
 import {
   GetDistrictNamesDTO,
@@ -48,6 +49,16 @@ export class ElectionsController {
       officeType,
       timeframe,
     })
+  }
+
+  // Hydrates a listed office from the race row the list itself came from, so a
+  // BallotReady race that is missing or re-dated upstream can no longer make a
+  // listed office unselectable (ENG-11899). BallotReady still supplies the
+  // fields the snapshot does not carry, but a miss is no longer fatal.
+  @Get('race-by-id')
+  @ResponseSchema(RaceFullSchema)
+  async getRaceById(@Query() dto: RaceByIdSchema) {
+    return this.racesService.getListedRaceById(dto.raceId)
   }
 
   @Get('race-by-position')

@@ -164,10 +164,10 @@ export const setupProCampaignUser = async (
 // The shared api-registration helper creates the campaign from the resolved
 // race and stores race.id — a ZipToPosition id — as details.raceId; EO
 // term derivation looks the cadence up by Race.brHashId, so that id never
-// resolves and termEndAt stays null. Mirror the real onboarding office picker
-// instead: hydrate the race via race-by-position (whose data.id IS the
-// BallotReady race hash) and repoint details.raceId at it BEFORE winning, so EO
-// creation derives the term.
+// resolves and termEndAt stays null. Do what the real onboarding office picker
+// does instead — end up holding the BallotReady race hash — by hydrating the
+// race by position and date (whose data.id IS that hash) and repointing
+// details.raceId at it BEFORE winning, so EO creation derives the term.
 export const setupReelectionEligibleUser = async (
   page: Page,
   raceOptions?: TestRace,

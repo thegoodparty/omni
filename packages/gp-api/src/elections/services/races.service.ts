@@ -4,6 +4,7 @@ import {
   RaceListItem,
 } from '@goodparty_org/contracts'
 import { Injectable, NotFoundException } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
 import { RacesByZipSchema } from '../schemas/RacesByZip.schema'
 import { expandLevelToDisplayLevels } from '../util/levelExpansion.util'
 import { BallotReadyService } from './ballotReady.service'
@@ -14,7 +15,10 @@ export class RacesService {
   constructor(
     private readonly ballotReadyService: BallotReadyService,
     private readonly elections: ElectionsService,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(RacesService.name)
+  }
 
   async getRaceById(raceId: string) {
     const raceNode = await this.ballotReadyService.fetchRaceById(raceId)
@@ -71,5 +75,64 @@ export class RacesService {
       )
     }
     return RaceFullSchema.parse(node)
+  }
+
+  /**
+   * Hydrate a race the picker listed, keyed on the elections-database id that
+   * the list row already carries.
+   *
+   * The snapshot row is the record: it is what the office list was served
+   * from, so a listed office resolves here whether or not BallotReady still
+   * has a race for that office and date. BallotReady is asked only for the
+   * fields the snapshot cannot carry (election id/name/timezone, the primary
+   * date and id, position hasPrimary/mtfcc/tier), and its absence — or an
+   * outage — leaves those blank instead of failing the read, because the
+   * picker completes happily on the snapshot row alone.
+   */
+  async getListedRaceById(raceId: string): Promise<RaceFull> {
+    const listed = await this.elections.getRaceFullById(raceId)
+    if (!listed) {
+      this.logger.warn(
+        { raceId },
+        'no elections-db race for a listed office; the list this race came from has gone stale',
+      )
+      throw new NotFoundException(`No race found for id ${raceId}`)
+    }
+    return await this.enrichFromBallotReady(listed)
+  }
+
+  private async enrichFromBallotReady(listed: RaceFull): Promise<RaceFull> {
+    const params = {
+      brPositionId: listed.position.id,
+      electionDate: listed.election.electionDay,
+    }
+    let live: RaceFull
+    try {
+      const node =
+        await this.ballotReadyService.fetchRaceByPositionAndDate(params)
+      if (!node) {
+        this.logger.warn(
+          { ...params, raceId: listed.id },
+          'BallotReady has no race for a listed office; serving the elections-db row',
+        )
+        return listed
+      }
+      live = RaceFullSchema.parse(node)
+    } catch (error) {
+      this.logger.warn(
+        { ...params, raceId: listed.id, error },
+        'BallotReady race lookup failed; serving the elections-db row',
+      )
+      return listed
+    }
+    // BallotReady wins the fields it answers, which keeps this response
+    // identical to the pre-ENG-11899 one for every office it still carries;
+    // the snapshot row fills whatever it leaves out.
+    return {
+      ...listed,
+      ...live,
+      position: { ...listed.position, ...live.position },
+      election: { ...listed.election, ...live.election },
+    }
   }
 }

@@ -3,6 +3,8 @@ import {
   NextElectionForPositionSchema,
   RaceFrequencyByBrHash,
   RaceFrequencyByBrHashSchema,
+  RaceFull,
+  RaceFullSchema,
   RaceListItem,
   RaceListItemArraySchema,
   ZipCodesArraySchema,
@@ -52,6 +54,10 @@ const DISTRICT_SELECT = {
 // undefined rather than needing a cast.
 const ELECTION_CODES: Record<string, PrismaElectionCode | undefined> =
   PrismaElectionCode
+
+// The elections tables store election and filing dates as `date` columns, so
+// the UTC calendar day is the whole value the wire schema carries.
+const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10)
 
 @Injectable()
 export class ElectionsService {
@@ -166,6 +172,64 @@ export class ElectionsService {
     const result =
       await this.zipToPosition.getZipCodesByBrPositionId(brPositionId)
     return ZipCodesArraySchema.parse(result)
+  }
+
+  /**
+   * The picker's full-row read, keyed on the elections-database race id that
+   * `RaceListItem.id` already carries. This is the same snapshot the office
+   * list is served from, so anything the list offers resolves here — the
+   * point of ENG-11899: the list and the click no longer need two sources to
+   * agree.
+   *
+   * Returns null when the snapshot has no such row (a race replaced between
+   * the list request and the click), which the caller reports.
+   *
+   * BallotReady-only fields are simply absent: election ids and name, timezone,
+   * the primary date/id, and position hasPrimary/mtfcc/tier. Callers merge
+   * those from the live read where it answers.
+   */
+  async getRaceFullById(raceId: string): Promise<RaceFull | null> {
+    const race = await this.races.findRaceRecordById(raceId)
+    if (!race?.Position) return null
+    return RaceFullSchema.parse({
+      // `id` is the BallotReady race hash, the value gp-api persists as
+      // `campaign.details.raceId`; the snapshot's own id is the fallback for a
+      // row the ingest has no hash for.
+      id: race.brHashId ?? race.id,
+      isPrimary: race.isPrimary,
+      position: {
+        id: race.Position.brPositionId,
+        name: race.Position.name,
+        level: race.Position.level ?? race.positionLevel,
+        state: race.state,
+        partisanType: race.partisanType,
+        electionFrequencies: [{ frequency: race.frequency }],
+        normalizedPosition: race.normalizedPositionName
+          ? { name: race.normalizedPositionName }
+          : null,
+        geoId: race.positionGeoid,
+        subAreaName: race.subAreaName,
+        subAreaValue: race.subAreaValue,
+      },
+      election: {
+        electionDay: toIsoDate(race.electionDate),
+        state: race.state,
+      },
+      filingPeriods:
+        race.filingDateStart || race.filingDateEnd
+          ? [
+              {
+                startOn: race.filingDateStart
+                  ? toIsoDate(race.filingDateStart)
+                  : null,
+                endOn: race.filingDateEnd
+                  ? toIsoDate(race.filingDateEnd)
+                  : null,
+              },
+            ]
+          : null,
+      city: race.Place?.name ?? null,
+    })
   }
 
   async getVoterIssues(params: {

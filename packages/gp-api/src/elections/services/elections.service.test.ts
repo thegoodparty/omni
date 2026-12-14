@@ -67,6 +67,7 @@ describe('ElectionsService', () => {
   let races: {
     findFilingFeeByBrHashId: ReturnType<typeof vi.fn>
     findFrequencyByBrHashId: ReturnType<typeof vi.fn>
+    findRaceRecordById: ReturnType<typeof vi.fn>
   }
   let campaignStrategyContext: {
     getCampaignStrategyContext: ReturnType<typeof vi.fn>
@@ -95,6 +96,7 @@ describe('ElectionsService', () => {
     races = {
       findFilingFeeByBrHashId: vi.fn(),
       findFrequencyByBrHashId: vi.fn(),
+      findRaceRecordById: vi.fn(),
     }
     campaignStrategyContext = { getCampaignStrategyContext: vi.fn() }
 
@@ -449,6 +451,80 @@ describe('ElectionsService', () => {
       const result = await service.getZipCodesByBrPositionId('br-pos-1')
 
       expect(result).toEqual([])
+    })
+  })
+
+  describe('getRaceFullById', () => {
+    const raceRecord = () => ({
+      id: 'race-uuid-1',
+      brHashId: 'br-race-hash',
+      isPrimary: false,
+      partisanType: 'nonpartisan',
+      positionGeoid: 'geo-1',
+      positionLevel: 'CITY',
+      normalizedPositionName: 'City Council',
+      subAreaName: 'District',
+      subAreaValue: '4',
+      frequency: [4],
+      electionDate: new Date('2027-11-02T00:00:00.000Z'),
+      state: 'FL',
+      filingDateStart: new Date('2027-08-01T00:00:00.000Z'),
+      filingDateEnd: new Date('2027-09-15T00:00:00.000Z'),
+      Position: { brPositionId: 'br-pos-1', name: 'City Council', level: null },
+      Place: { name: 'Miami' },
+    })
+
+    it('maps the snapshot row to the picker full-row shape', async () => {
+      races.findRaceRecordById.mockResolvedValue(raceRecord())
+
+      const result = await service.getRaceFullById('race-uuid-1')
+
+      expect(races.findRaceRecordById).toHaveBeenCalledWith('race-uuid-1')
+      expect(result).toEqual({
+        id: 'br-race-hash',
+        isPrimary: false,
+        position: {
+          id: 'br-pos-1',
+          name: 'City Council',
+          level: 'CITY',
+          state: 'FL',
+          partisanType: 'nonpartisan',
+          electionFrequencies: [{ frequency: [4] }],
+          normalizedPosition: { name: 'City Council' },
+          geoId: 'geo-1',
+          subAreaName: 'District',
+          subAreaValue: '4',
+        },
+        election: { electionDay: '2027-11-02', state: 'FL' },
+        filingPeriods: [{ startOn: '2027-08-01', endOn: '2027-09-15' }],
+        city: 'Miami',
+      })
+    })
+
+    it('falls back to the snapshot id when the row has no BallotReady hash', async () => {
+      races.findRaceRecordById.mockResolvedValue({
+        ...raceRecord(),
+        brHashId: null,
+      })
+
+      const result = await service.getRaceFullById('race-uuid-1')
+
+      expect(result?.id).toBe('race-uuid-1')
+    })
+
+    it('returns null when the snapshot has no row', async () => {
+      races.findRaceRecordById.mockResolvedValue(null)
+
+      await expect(service.getRaceFullById('race-uuid-1')).resolves.toBeNull()
+    })
+
+    it('returns null when the row has no Position', async () => {
+      races.findRaceRecordById.mockResolvedValue({
+        ...raceRecord(),
+        Position: null,
+      })
+
+      await expect(service.getRaceFullById('race-uuid-1')).resolves.toBeNull()
     })
   })
 

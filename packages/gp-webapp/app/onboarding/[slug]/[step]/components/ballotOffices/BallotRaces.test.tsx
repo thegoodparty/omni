@@ -151,7 +151,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('hydrates the selected race via /race-by-position and calls onSelect with full shape', async () => {
+  it('hydrates the selected race via /race-by-id and calls onSelect with full shape', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -206,12 +206,8 @@ describe('BallotRaces', () => {
 
     await waitFor(() => {
       expect(clientRequest).toHaveBeenCalledWith(
-        'GET /v1/elections/race-by-position',
-        {
-          brPositionId: 'br-pos-123',
-          zip: '78701',
-          electionDate: '2026-11-03',
-        },
+        'GET /v1/elections/race-by-id',
+        { raceId: 'race-1' },
       )
     })
 
@@ -219,7 +215,7 @@ describe('BallotRaces', () => {
       expect(onSelect).toHaveBeenCalledWith(
         expect.objectContaining({
           // After hydration, id is the BallotReady race hash from
-          // /race-by-position (no longer overridden by the lean row's id).
+          // /race-by-id (no longer overridden by the lean row's id).
           id: 'br-original-id',
           brPositionId: 'br-pos-123',
           filingPeriods: [{ startOn: '2026-01-01', endOn: '2026-02-01' }],
@@ -229,7 +225,7 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('shows an error snackbar and does not call onSelect when hydration errors', async () => {
+  it('keeps the listed row selected when hydration fails and reports the error', async () => {
     const leanRace: Race = {
       id: 'race-1',
       brPositionId: 'br-pos-123',
@@ -262,11 +258,13 @@ describe('BallotRaces', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
-        'Could not load office details. Please try again.',
+        'Could not load every detail for this office. You can continue with it as it is.',
       )
     })
 
-    expect(onSelect).not.toHaveBeenCalled()
+    // The list row already carries the office, the date and the position id,
+    // so a failed hydrate must not swallow the click (ENG-11899).
+    expect(onSelect).toHaveBeenCalledWith(leanRace)
   })
 
   it('pre-highlights the matching card via the (brPositionId, electionDay) composite when selectedOffice has only the persisted enrichment', async () => {

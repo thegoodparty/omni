@@ -264,12 +264,8 @@ describe('OfficeSelectionStep', () => {
 
     await waitFor(() => {
       expect(mockClientRequest).toHaveBeenCalledWith(
-        'GET /v1/elections/race-by-position',
-        {
-          brPositionId: 'br-pos-1',
-          zip: '82001',
-          electionDate: '2026-11-03',
-        },
+        'GET /v1/elections/race-by-id',
+        { raceId: 'race-1' },
       )
     })
 
@@ -277,7 +273,7 @@ describe('OfficeSelectionStep', () => {
       expect(onSelect).toHaveBeenLastCalledWith(
         expect.objectContaining({
           // After hydration, raceId is the BallotReady race hash returned by
-          // /race-by-position (no longer overridden by the lean search row's id).
+          // /race-by-id (no longer overridden by the lean search row's id).
           // positionId prefers brPositionId to stay aligned with `rowKey` so the
           // radio's selected key matches the row's key after hydration.
           raceId: 'race-server',
@@ -348,7 +344,7 @@ describe('OfficeSelectionStep', () => {
     })
   })
 
-  it('reverts the optimistic selection and signals an error when hydration fails', async () => {
+  it('keeps the listed row selected when hydration fails', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace()],
       ok: true,
@@ -376,12 +372,16 @@ describe('OfficeSelectionStep', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
-        'Could not load office details. Please try again.',
+        'Could not load every detail for this office. You can continue with it as it is.',
       )
     })
 
-    // Hydration failure rolls the selection back.
-    expect(onSelect).toHaveBeenLastCalledWith(undefined)
+    // The list row already carries the office, the date and the position id,
+    // so a failed hydrate leaves the selection standing rather than clearing
+    // it and dead-ending the step (ENG-11899).
+    expect(onSelect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ raceId: 'race-1', positionId: 'br-pos-1' }),
+    )
   })
 
   it('hides "I don\'t see my office" until results are showing', async () => {

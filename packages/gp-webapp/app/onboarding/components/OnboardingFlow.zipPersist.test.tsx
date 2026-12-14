@@ -93,11 +93,11 @@ beforeEach(() => {
     displaySnackbar: vi.fn(),
   })
 
-  // The office picker calls GET /v1/elections/race-by-position to hydrate the
+  // The office picker calls GET /v1/elections/race-by-id to hydrate the
   // clicked race; POST /v1/campaigns returns the created campaign so the flow
   // proceeds past creation.
   mockClientRequest.mockImplementation((route: string) => {
-    if (route === 'GET /v1/elections/race-by-position') {
+    if (route === 'GET /v1/elections/race-by-id') {
       return Promise.resolve({ data: searchRace } as never)
     }
     if (route === 'GET /v1/campaigns/mine') {

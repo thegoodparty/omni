@@ -140,7 +140,7 @@ beforeEach(() => {
     if (route === 'GET /v1/organizations') {
       return Promise.resolve({ data: { organizations: [] } } as never)
     }
-    if (route === 'GET /v1/elections/race-by-position') {
+    if (route === 'GET /v1/elections/race-by-id') {
       return Promise.resolve({ data: searchRace } as never)
     }
     if (route === 'POST /v1/campaigns/follow-on') {

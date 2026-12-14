@@ -2531,6 +2531,11 @@ export type APIEndpoints = {
     Response: void
   }
 
+  'GET /v1/elections/race-by-id': {
+    Request: { raceId: string }
+    Response: Race
+  }
+
   'GET /v1/elections/race-by-position': {
     Request: {
       brPositionId: string

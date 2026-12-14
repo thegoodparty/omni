@@ -20,6 +20,10 @@ import { clickOnboardingContinue } from '../../../src/helpers/onboarding.helper'
 // two "Charlotte City Mayor" rows and three City Council offices. The picker
 // lists only races dated today or later, so the zip has to keep a race that far
 // out; real-world-references.json lists both needs for the daily horizon check.
+//
+// The last test covers the other half of the same picker (ENG-11899): a click
+// hydrates from the race row the list came from, and when that read still fails
+// the row must stay selected and the step must stay completable.
 
 test.beforeEach(async ({ page }) => {
   await blockSlowScripts(page)
@@ -105,4 +109,57 @@ test('office picker filters by role pill and highlights one row for zip 28202', 
       return total > 0 && total === cityCouncil
     })
     .toBe(true)
+})
+
+// ENG-11899 — the picker hydrates the click from the race row the list was
+// served from (race-by-id), so a BallotReady race missing upstream no longer
+// dead-ends the step. The snapshot read can still miss (the row is replaced
+// between the list request and the click). When it does, the selection has to
+// stand and the step has to be completable, rather than the old behaviour of
+// clearing the selection and asking the candidate to try again — a retry that
+// could never succeed.
+test('a failed office hydration keeps the row selected and the step completable', async ({
+  page,
+}) => {
+  await setupClerkTestingToken({ page })
+
+  await page.goto('/sign-up')
+  await NavigationHelper.dismissOverlays(page)
+  await fillClerkSignUpForm(page)
+
+  await page.waitForURL((url) => url.pathname.startsWith('/onboarding/'), {
+    timeout: 15000,
+  })
+  await NavigationHelper.dismissOverlays(page)
+
+  await advanceToOfficeSelection(page)
+
+  await page.getByLabel(/zip code/i).fill('28202')
+  await page.getByRole('button', { name: /search/i }).click()
+
+  const officeGroup = page.getByRole('radiogroup', {
+    name: /available offices/i,
+  })
+  const office = officeGroup
+    .getByRole('radio', { name: /Charlotte City Council/i })
+    .first()
+  await office.waitFor({ state: 'visible', timeout: 30000 })
+
+  // Fail the hydrate read the way a replaced snapshot row does.
+  await page.route('**/api/v1/elections/race-by-id*', (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'Not Found', statusCode: 404 }),
+    }),
+  )
+
+  await office.click()
+
+  // The optimistic selection survives the failed read...
+  await expect(office).toBeChecked()
+  // ...and Continue still moves the flow on, so the office is a dead end for
+  // nobody: the listed row already carries the office, its date and its id.
+  await clickOnboardingContinue(page)
+  await expect(officeGroup).toBeHidden()
 })
