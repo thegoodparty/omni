@@ -15,6 +15,7 @@ import type {
   PriorityResults,
 } from '@goodparty_org/contracts'
 import {
+  CensusTractNameSource,
   ContactStatusField,
   DoorKnockOutcome,
   ManagedCivicPanelStatus,
@@ -28,6 +29,7 @@ import {
   SynthesisScope,
 } from '@/generated/prisma'
 import { ContactsService } from '@/contacts/services/contacts.service'
+import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
 import { StatsService } from '@/peopleDb/services/stats.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { seedTurfEffort } from '@/constituentFeedback/tests/issueCaptureFixtures'
@@ -131,13 +133,6 @@ const createCodedSend = async (respondentCount: number, older: number) => {
   return send
 }
 
-const pointsFor = (ids: string[]) =>
-  ids.map((id, index) => ({
-    id,
-    lat: 35.59 + index * 0.0101234,
-    lng: -82.55 - index * 0.0101234,
-  }))
-
 const createTextSend = async (
   respondentCount: number,
   silentCount: number,
@@ -210,13 +205,6 @@ beforeEach(async () => {
   ).id
   vi.spyOn(
     service.app.get(ContactsService),
-    'pointsForPeople',
-  ).mockImplementation(async (ids) => ({
-    points: pointsFor(ids),
-    truncated: false,
-  }))
-  vi.spyOn(
-    service.app.get(ContactsService),
     'resolveEligibleDistrict',
   ).mockResolvedValue({ districtId: 'd-1', dataset: { base: 'voters' } })
   readInputs = vi
@@ -251,12 +239,6 @@ describe('GET /v1/priorities/:id/results', () => {
       byChannel: { text: 12, phoneBanking: 0, doorKnocking: 0 },
       joinedCivicPanel: 1,
     })
-    expect(res.data.points).toHaveLength(12)
-    // Rounded to three places: a block, never a house.
-    for (const { lat, lng } of res.data.points) {
-      expect(Math.round(lat * 1000) / 1000).toBe(lat)
-      expect(Math.round(lng * 1000) / 1000).toBe(lng)
-    }
     // Nobody's answer is coded yet: no group has been heard.
     expect(res.data.readStatus).toEqual({
       answers: 12,
@@ -1394,6 +1376,88 @@ describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
       groupsHeard: 10,
     })
     expect(res.data.underrepresented).toContain('unreachedAreas')
+  })
+
+  it("shows each area by its first named tract's name", async () => {
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+    await service.prisma.censusTractName.create({
+      data: {
+        tractGeoid: TRACTS[0]!,
+        name: 'West Asheville',
+        source: CensusTractNameSource.neighborhood,
+      },
+    })
+
+    const res = await results()
+
+    expect(res.data.places).toHaveLength(30)
+    expect(
+      res.data.places.find((place) => place.key === '37119:1')?.label,
+    ).toBe('Around West Asheville')
+    expect(
+      res.data.places
+        .filter((place) => place.key !== '37119:1')
+        .every((place) => /^Area \d+$/.test(place.label)),
+    ).toBe(true)
+    expect(
+      res.data.places.reduce((sum, place) => sum + place.answerShare, 0),
+    ).toBeCloseTo(1)
+    expect(JSON.stringify(res.data)).not.toMatch(/"lat"|"lng"/)
+  })
+})
+
+describe('GET /v1/priorities/:id/results places', () => {
+  const TRACTS = ['37021000100', '37021000200']
+
+  it('names each major tract, by its number until it has a name', async () => {
+    const fillMissing = vi
+      .spyOn(service.app.get(CensusTractNameService), 'fillMissing')
+      .mockResolvedValue()
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: [
+        { count: 600, values: { tract: TRACTS[0]! } },
+        { count: 400, values: { tract: TRACTS[1]! } },
+      ],
+      answers: answers.map((_answer, i) => ({
+        answers: 1,
+        values: { tract: TRACTS[i % 4 === 0 ? 1 : 0]! },
+      })),
+      raceNameable: false,
+    }))
+    await createCodedSend(8, 0)
+    await service.prisma.censusTractName.create({
+      data: {
+        tractGeoid: TRACTS[0]!,
+        name: 'West Asheville',
+        source: CensusTractNameSource.neighborhood,
+      },
+    })
+
+    const res = await results()
+
+    expect(res.data.places).toEqual([
+      {
+        key: TRACTS[0],
+        label: 'West Asheville',
+        districtShare: 0.6,
+        answerShare: 0.75,
+      },
+      {
+        key: TRACTS[1],
+        label: 'Tract 2',
+        districtShare: 0.4,
+        answerShare: 0.25,
+      },
+    ])
+    expect(fillMissing).toHaveBeenCalledWith(
+      { districtId: 'd-1', dataset: { base: 'voters' } },
+      TRACTS,
+    )
   })
 })
 

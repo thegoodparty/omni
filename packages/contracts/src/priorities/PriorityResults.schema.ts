@@ -28,13 +28,6 @@ export const PriorityResultsSendSchema = z.object({
 })
 export type PriorityResultsSend = z.infer<typeof PriorityResultsSendSchema>
 
-// One respondent's home, rounded to about 100m so the map shows where people
-// are without pinning anyone's house. No ids ride with it.
-export const PriorityResultsPointSchema = z.object({
-  lat: z.number(),
-  lng: z.number(),
-})
-
 // Whether enough voices stand behind a theme: strong when every group the
 // read counts (the results page's "who you're hearing from") has at least
 // THEME_VOICES_PER_GROUP of the theme's people, fair when at least half the
@@ -244,6 +237,18 @@ export const PriorityResultsGroupSchema = z.object({
 })
 export type PriorityResultsGroup = z.infer<typeof PriorityResultsGroupSchema>
 
+// A major part of the district the read counts by: a census tract, or in a
+// large district an area of tracts. `label` is its human name ("West
+// Asheville", "Tract 25.03" until it has one). Shares only, like groups, so
+// no one's home is shown.
+export const PriorityResultsPlaceSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  districtShare: z.number(),
+  answerShare: z.number(),
+})
+export type PriorityResultsPlace = z.infer<typeof PriorityResultsPlaceSchema>
+
 export const PriorityResultsSchema = z.object({
   priorityId: z.string(),
   readStatus: PriorityReadStatusSchema,
@@ -262,10 +267,12 @@ export const PriorityResultsSchema = z.object({
   themes: z.array(PriorityThemeSchema),
   // A pooled run is in flight: the themes shown are the previous run's.
   summarizing: z.boolean(),
-  points: z.array(PriorityResultsPointSchema),
   // Each major group the read counts (age band, gender, and race when it may
   // be named): its share of the district and of the coded answers. Empty
   // when the district could not be read.
   groups: z.array(PriorityResultsGroupSchema),
+  // Each major tract or area, the same way. Empty when the district could
+  // not be read.
+  places: z.array(PriorityResultsPlaceSchema),
 })
 export type PriorityResults = z.infer<typeof PriorityResultsSchema>

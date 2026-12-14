@@ -3,7 +3,6 @@ import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { ElectedOfficeService } from '@/electedOffice/services/electedOffice.service'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { RacesService } from '@/elections/services/races.service'
-import { PersonsService } from '@/electionDb/persons/persons.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { ManagedPanelFundingReconcileService } from '@/outreach/services/managedPanelFundingReconcile.service'
 import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
@@ -806,13 +805,6 @@ describe('POST /v1/test-mode/apply civicPanel', () => {
       service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
       'themeCells',
     )
-    vi.spyOn(
-      service.app.get(PersonsService),
-      'getDistrictVoterDensityCells',
-    ).mockResolvedValue([
-      { lat: 35.6, lng: -82.5, count: 300 },
-      { lat: 35.7, lng: -82.6, count: 100 },
-    ])
     await service.app.get(PriorityReadService).currentRead(priority!.id)
 
     const res = await service.client.get<PriorityResults>(
@@ -821,7 +813,6 @@ describe('POST /v1/test-mode/apply civicPanel', () => {
     )
 
     expect(res.status).toBe(HttpStatus.OK)
-    expect(res.data.points).toHaveLength(answersNeeded())
     expect(res.data.groups.length).toBeGreaterThan(0)
     expect(res.data.themes.every((theme) => theme.voices)).toBe(true)
     expect(themeCells).not.toHaveBeenCalled()

@@ -80,7 +80,7 @@ Coverage: `tests/testMode.routes.test.ts` (routes on real Postgres),
   coding sweep and the managed panel funding reconcile skip test orgs, so
   nothing is texted, coded by a model or paged as unfunded. Reads that look
   people up in the warehouse (the panel's seats and bars, the priority read,
-  theme signal, the results map) read the district with no people and
+  theme signal) read the district with no people and
   spread the made-up ones across its real shares (`util/fixtureCensus.util.ts`)
   (`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
 - There is no undo. The presets are the reset.

@@ -21,12 +21,6 @@ vi.mock('app/dashboard/contacts/citizens-panel/managedPanelCopy', () => ({
   useServePlace: () => place.current,
 }))
 
-vi.mock('./RespondentHeatGrid', () => ({
-  RespondentHeatGrid: ({ points }: { points: unknown[] }) => (
-    <div data-testid="heat-grid">{points.length}</div>
-  ),
-}))
-
 const results = (
   overrides: Partial<PriorityResults> = {},
 ): PriorityResults => ({
@@ -64,7 +58,20 @@ const results = (
     },
   ],
   summarizing: false,
-  points: [{ lat: 35.595, lng: -82.551 }],
+  places: [
+    {
+      key: '37021000100',
+      label: 'West Asheville',
+      districtShare: 0.6,
+      answerShare: 0.3,
+    },
+    {
+      key: '37021000200',
+      label: 'Tract 2',
+      districtShare: 0.4,
+      answerShare: 0.7,
+    },
+  ],
   groups: [
     { group: 'age65plus', districtShare: 0.2, answerShare: 0.1 },
     { group: 'women', districtShare: 0.5, answerShare: 0.5 },
@@ -117,7 +124,7 @@ describe('PriorityResultsView', () => {
       )
       expect(screen.getByText('Top themes')).toBeInTheDocument()
       expect(screen.getByText('Drains back up into homes')).toBeInTheDocument()
-      expect(screen.getByTestId('heat-grid')).toBeInTheDocument()
+      expect(screen.getByTestId('priority-places-bloom')).toBeInTheDocument()
       expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
     })
 
@@ -199,7 +206,7 @@ describe('PriorityResultsView', () => {
     ).not.toBeInTheDocument()
     expect(screen.getByText('Top themes')).toBeInTheDocument()
     expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
-    expect(screen.getByTestId('heat-grid')).toBeInTheDocument()
+    expect(screen.getByTestId('priority-places-bloom')).toBeInTheDocument()
   })
 
   it('leads with who answered and Download all responses', () => {
@@ -212,7 +219,33 @@ describe('PriorityResultsView', () => {
     expect(
       screen.getByRole('link', { name: 'Download all responses' }),
     ).toHaveAttribute('href', '/api/v1/priorities/p1/results/comments/download')
-    expect(screen.getByTestId('heat-grid')).toHaveTextContent('1')
+  })
+
+  it('shows where answers came from as a petal per part of the district', () => {
+    renderView(results())
+
+    const places = screen.getByTestId('priority-places-bloom')
+    expect(
+      within(places).getAllByText('West Asheville').length,
+    ).toBeGreaterThan(0)
+    expect(
+      within(places).getAllByText('50% of its share').length,
+    ).toBeGreaterThan(0)
+    expect(
+      within(places).getAllByRole('img', {
+        name: '1 of 2 parts of your district have at least their share of answers.',
+      }).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('says where answers came from shows up as people reply', () => {
+    renderView(results({ places: [] }))
+
+    expect(
+      screen.getByText(
+        'Where answers came from shows up here as people reply.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('offers no download before anyone has answered', () => {

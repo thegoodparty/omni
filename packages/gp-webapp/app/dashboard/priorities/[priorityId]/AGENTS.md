@@ -471,7 +471,7 @@ See what we heard on the rail and phone strip, and from a priority send's
 priority (`Outreach.priorityId`) through `GET /v1/priorities/:id/results`
 (gp-api `PriorityResultsService`): who answered (with the channels that
 brought answers under the count), how many of those people are now civic
-panel members, a heat grid of where they live, and who you're hearing from
+panel members, where answers came from, and who you're hearing from
 against the district. The response also carries reach and answers per send; the page
 does not list sends, since the answered line gives those counts.
 
@@ -495,9 +495,14 @@ always.
   with outcome `answered`. A knock counts toward the walk whose envelope it
   was logged under (`ContactInteractionDoorKnock.outreachId`), never by the
   turf's stops, since a person can sit in two turfs.
-- **The map never pins a house.** Coordinates arrive rounded to about 100 m
-  with no ids, and `respondentGrid.ts` bins them into fixed ~400 m squares on
-  the contact map's tile style, so no new map dependency.
+- **Where answers came from is petals by census tract, never a point.**
+  `places` is each major tract of the read (an area of tracts in a large
+  district) with its share of the district and of the coded answers, and a
+  `label`: the tract's stored name, "Tract 9501.02" until it has one, or
+  "Around {name}" for an area. Drawn with `CivicPanelBloom` like who you're
+  hearing from, `placesSummary` speaking of parts of the district. No
+  places (no read yet) says it shows up as people reply
+  (`docs/adr/2026-12-14-priority-results-show-places-by-census-tract.md`).
 - **Who you're hearing from is the read's own groups**, drawn as petals
   (`CivicPanelBloom`, from the civic panel's components, reused with `showNext` off and a
   `summary` that speaks of answers). `groups` on the response is each major
@@ -505,7 +510,7 @@ always.
   (no neighborhoods, no housing): its share of the district and of the coded
   answers on that dimension (gp-api `answerGroups`). It is empty when the
   district could not be read, and the page says the figures are not
-  available. The results carry no places, so there are no seats.
+  available.
 - **Themes are pooled across every send.** "Top themes" reads the
   priority's latest completed `priority`-scope synthesis run (gp-api
   `FeedbackSynthesisService.requestPriorityRun`): text replies, door notes
