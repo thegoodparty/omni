@@ -213,5 +213,81 @@ describe('feedback synthesis workers', () => {
         })
       expect(untouched.status).toBe(SynthesisRunStatus.running)
     })
+
+    const effortRuns = () =>
+      service.prisma.feedbackSynthesisRun.findMany({
+        where: { outreachId, scope: SynthesisScope.effort },
+        orderBy: { createdAt: 'asc' },
+      })
+
+    const confirmFiveNotes = async () => {
+      const effort = await seedTurfEffort(service, slug, { people: 5 })
+      outreachId = effort.outreachId
+      for (const target of effort.targets) {
+        await seedKnockMemo(service, {
+          slug,
+          outreachId,
+          personId: target.personId,
+        })
+      }
+    }
+
+    const failedRun = (minutesAgo: number) =>
+      service.prisma.feedbackSynthesisRun.create({
+        data: {
+          organizationSlug: slug,
+          scope: SynthesisScope.effort,
+          outreachId,
+          status: SynthesisRunStatus.failed,
+          error: 'engine_failed',
+          conversations: 5,
+          memos: 5,
+          confirmed: 5,
+          engine: 'v1_pipeline',
+          createdAt: subMinutes(new Date(), minutesAgo),
+        },
+      })
+
+    it('starts a run for notes confirmed after the effort finished', async () => {
+      await confirmFiveNotes()
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('leaves an effort under the floor alone', async () => {
+      await seedKnockMemo(service, {
+        slug,
+        outreachId,
+        personId: randomUUID(),
+      })
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(0)
+    })
+
+    it('runs a failed effort again', async () => {
+      await confirmFiveNotes()
+      await failedRun(20)
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      const runs = await effortRuns()
+      expect(runs).toHaveLength(2)
+      expect(runs[1]!.status).not.toBe(SynthesisRunStatus.failed)
+    })
+
+    it('stops after three failed runs in a row', async () => {
+      await confirmFiveNotes()
+      await failedRun(40)
+      await failedRun(30)
+      await failedRun(20)
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(3)
+    })
   })
 })

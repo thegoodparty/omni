@@ -369,6 +369,27 @@ export class FeedbackSynthesisService extends createPrismaBase(
     )
   }
 
+  // The stale-run sweep's way in for an effort it found owed a run: one
+  // that failed, or that reached the floor after its completion trigger
+  // had already passed. Awaited, so a real failure retries the job.
+  async runOwedEffort(input: {
+    organizationSlug: string
+    outreachId: number
+  }): Promise<void> {
+    try {
+      await this.runIfRolledOut(input)
+    } catch (err) {
+      if (
+        !(
+          err instanceof HttpException &&
+          EXPECTED_TRIGGER_REFUSALS.has(err.getStatus())
+        )
+      ) {
+        throw err
+      }
+    }
+  }
+
   private quietly =
     (message: string, context: object) =>
     (err: Error): void => {

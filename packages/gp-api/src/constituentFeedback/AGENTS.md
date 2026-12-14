@@ -274,9 +274,9 @@ rows minus opt-outs and empty bodies (`textRepliesWhere` in
 `feedbackReport.service.ts`, the one predicate the floor, the run and the
 denominators share), each keyed by the reply row's id so the ingest can
 find it again; a reply is the constituent's own words and needs no
-confirming. Two ways in: the synthesize route (`trigger: 'button'`, which
+confirming. Three ways in: the synthesize route (`trigger: 'button'`, which
 no webapp surface calls today), which is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
-completed run), and the effort completing (a turf's Done in
+completed run), the stale-run sweep (below), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in
 `phoneBankingCall.service.ts`, a text send's committed results upload in
 `outreach/services/outreachResultsAdmin.service.ts`), which calls
@@ -310,6 +310,14 @@ from its `CampaignPosition`s first.
   `activeKey`. A run whose event never arrives is failed (`error: timeout`)
   after 30 minutes by the stale-run sweep, the `feedbackSynthesisStaleRuns`
   pg-boss schedule, every ten minutes.
+- **The sweep starts the runs nothing else would.** With no button in the
+  product, the same sweep sends one `feedbackSynthesisEffortRun` job per
+  effort owed a run, grouped by the effort, which goes through the
+  completion path (floor, then flag): an effort whose latest run failed,
+  until `MAX_FAILED_EFFORT_RUNS` (3) in a row have, and an effort with notes
+  confirmed in the last 30 days that reached the floor and never had a run,
+  most often offline memos that synced after the turf's Done. Effort runs
+  only; a priority's pooled run follows its own re-pool rule.
 
 ### Priority runs
 
