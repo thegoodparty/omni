@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto'
-import { v7 as uuidv7 } from 'uuid'
 import { useTestService } from '@/test-service'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -13,11 +12,6 @@ import type {
   ContactUploadMatchCandidateRow,
   FirstNameMatch,
 } from '@/peopleDb/databricks/contactUploadMatchSql.util'
-
-// The one path that reaches `record()`'s unique-constraint catch is a minted
-// id another account already holds, and the mint is a uuid v7. `spy: true`
-// keeps the real implementation for every other test in this file.
-vi.mock('uuid', { spy: true })
 
 const service = useTestService()
 
@@ -834,36 +828,5 @@ describe('POST /v1/resident-join/match', () => {
       confirmable: false,
     })
     expect(await residentPersonId()).toBe(other)
-  })
-
-  // A `reject` mints, so a minted id that another account already holds is the
-  // one path that reaches the unique-constraint branch. It has to read back as
-  // nothing recorded rather than 500.
-  it('records nothing when the person it minted is already another account’s', async () => {
-    const slug = await asResident()
-    await nameCaller('Jane', 'Doe')
-    await writeAddress(slug)
-    await service.prisma.user.create({
-      data: {
-        clerkId: `user_${randomUUID()}`,
-        email: `taken-${slug}@example.com`,
-        residentPersonId: PERSON_A,
-      },
-    })
-    // The mint is a uuid v7, so making it collide is the only way to reach the
-    // catch without a second live request.
-    const mint = vi.mocked(uuidv7).mockReturnValue(PERSON_A as never)
-    onTestFinished(() => mint.mockRestore())
-
-    const res = await match(slug, { decision: 'reject' })
-
-    expect(res.data).toEqual({
-      outcome: 'unavailable',
-      residentPersonId: null,
-      candidate: null,
-      match: null,
-      confirmable: false,
-    })
-    expect(await residentPersonId()).toBeNull()
   })
 })

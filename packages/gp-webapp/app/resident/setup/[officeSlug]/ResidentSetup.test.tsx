@@ -52,7 +52,7 @@ beforeEach(() => {
     data: {
       outcome: 'verified',
       residentPersonId: null,
-      confirmable: true,
+      confirmable: false,
       candidate: CANDIDATE,
       match: {
         nameAgrees: true,
@@ -123,7 +123,10 @@ describe('ResidentSetup', () => {
       }),
     ])
 
-    await user.click(screen.getByTestId('resident-match-confirm'))
+    // The only answer the card offers: confirming is off until a second
+    // channel can corroborate what the resident typed, and a walk that clicked
+    // a button the API never enables would be covering a path nobody takes.
+    await user.click(screen.getByTestId('resident-match-reject'))
 
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith('/resident/eo-city-council'),
