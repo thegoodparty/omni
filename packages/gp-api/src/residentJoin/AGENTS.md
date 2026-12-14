@@ -3,13 +3,13 @@
 A resident signs themselves up for one elected official's civic panel, and then
 answers one onboarding step. Two resources, one module:
 
-| Route                            | Auth          | Writes                                      |
-| -------------------------------- | ------------- | ------------------------------------------- |
-| `GET /v1/resident-join`          | public        | nothing                                     |
-| `POST /v1/resident-join`         | session       | an `OrganizationMembership` (`resident` only) |
-| `GET /v1/resident-join/profile`  | session       | nothing                                     |
-| `PUT /v1/resident-join/profile`  | session       | the caller's one `ResidentProfile` row, and this office's membership consent |
-| `POST /v1/resident-join/match`   | session       | `User.residentPersonId`, on one of the three endings |
+| Route                           | Auth    | Writes                                                                       |
+| ------------------------------- | ------- | ---------------------------------------------------------------------------- |
+| `GET /v1/resident-join`         | public  | nothing                                                                      |
+| `POST /v1/resident-join`        | session | an `OrganizationMembership` (`resident` only)                                |
+| `GET /v1/resident-join/profile` | session | nothing                                                                      |
+| `PUT /v1/resident-join/profile` | session | the caller's one `ResidentProfile` row, and this office's membership consent |
+| `POST /v1/resident-join/match`  | session | `User.residentPersonId`, on one of the three endings                         |
 
 - **One gate for all five endpoints.** `resolveJoinableOffice` is the whole
   predicate: an `eo-` org with an `ElectedOffice`, whose `ManagedCivicPanel` the
@@ -49,7 +49,7 @@ answers one onboarding step. Two resources, one module:
   setup page's gate is this office's `consentAcceptedAt`, not "does a profile
   exist". ADR `2026-12-12-resident-address-per-user-consent-per-office.md`.
 - **`PUT profile` upserts** the address on `User`, stamped `consentAcceptedAt:
-  new Date()` server-side, on the caller's membership for that office. A
+new Date()` server-side, on the caller's membership for that office. A
   client-supplied timestamp is not evidence of consent, and the request schema
   has no field for one. `addressLine2` and `googlePlaceId` store as `null` when
   empty, so "no unit line" has one representation.
@@ -86,7 +86,7 @@ answers one onboarding step. Two resources, one module:
   phone or code is additive. ADR `2026-12-13-confirm-needs-a-second-channel`.
 - **The resident path uses the stricter address predicate** (`strictAddress`).
   The import path compares a first street token by prefix (`street_key LIKE
-  'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
+'oak%'`), which agrees 'Oak St' with 'Oakwood Ave'. The resident path compares
   the whole house number (letter suffix included) and the whole street name
   exactly. `addressParts` returns both key shapes; only the resident path reads
   the strict pair, so existing imports match exactly as they did.
@@ -97,7 +97,7 @@ answers one onboarding step. Two resources, one module:
 - **Matching never blocks onboarding.** The read has a budget
   (`RESIDENT_MATCH_TIMEOUT_MS`, 15s) under the statement's 60s ceiling; an
   unreachable warehouse, a timeout, or a failed read is `outcome:
-  'unavailable'` with nothing written, and the resident continues to the shell
+'unavailable'` with nothing written, and the resident continues to the shell
   with the step retryable. A `resolveEligibleDistrict` failure (an office still
   being set up, or a transient org/dataset read) is `unavailable` too, never
   `new`: minting there would stamp a made-up identity on the account, and since
@@ -119,26 +119,16 @@ answers one onboarding step. Two resources, one module:
 - **A name-only candidate is shown, and so is every candidate, without a
   confirm.** `isWorthShowing` decides what is offered (`reject` mints and always
   works); nothing is confirmable, for the reason above.
-- **The match route is metered per account** (`ResidentMatchRateLimitGuard`,
-  10 burst then 10/min, keyed by user id rather than IP). Each call is up to two
-  warehouse statements, only `reject` records an answer, and the inputs can be
-  changed between calls with `PUT profile`, so an unmetered route is unbounded
-  warehouse load and a scripted voter-file lookup. Per account, not per IP: the
-  abuse needs a sign-up, and a household behind one address must not share a
-  budget.
 - **The budget reaches the warehouse.** Both reads (the match statement and the
-  `findPeople` read-back) get the caller's signal, and the match passes its
-  budget as `submitWaitMs` so the statement id comes back inside the budget. The
+  `findPeople` read-back) receive the caller's signal, and the match's own
+  budget races the read and aborts it when the resident's 15s runs out. The
   signal is deliberately NOT handed to the submit itself: until that response
   arrives there is no statement id to cancel, so aborting it would orphan a
   statement running under `on_wait_timeout: 'CONTINUE'`. The submit finishes and
   the abort is honoured on the next line. Agent reads keep the signal on their
   submit, because they submit with `CANCEL` and the warehouse stops the
-  statement itself.
-  Until an id exists `cancel()` has nothing to name, so a submit still waiting
-  its default 30s would outlive the resident and leave the warehouse working.
-  `PeopleDbxStatementClient` floors the wait at the API's own 5s minimum and
-  cancels on abort once the id is there.
+  statement itself. How long the submit waits is the statement client's
+  business, not this module's: do not re-add a parameter here for it.
 - **`unavailable` after an answer keeps the resident on the step.** The first
   read treats it as "try again next visit" and forwards them on. A decision that
   comes back `unavailable` wrote nothing, so the step shows its retry alert

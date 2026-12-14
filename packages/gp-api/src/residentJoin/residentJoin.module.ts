@@ -4,7 +4,6 @@ import { FeaturesModule } from '@/features/features.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
 import { ResidentJoinController } from './residentJoin.controller'
-import { ResidentMatchRateLimitGuard } from './guards/residentMatchRateLimit.guard'
 import { ResidentJoinService } from './services/residentJoin.service'
 import { ResidentMatchService } from './services/residentMatch.service'
 
@@ -19,10 +18,6 @@ import { ResidentMatchService } from './services/residentMatch.service'
     PeopleQueryModule,
   ],
   controllers: [ResidentJoinController],
-  providers: [
-    ResidentJoinService,
-    ResidentMatchService,
-    ResidentMatchRateLimitGuard,
-  ],
+  providers: [ResidentJoinService, ResidentMatchService],
 })
 export class ResidentJoinModule {}

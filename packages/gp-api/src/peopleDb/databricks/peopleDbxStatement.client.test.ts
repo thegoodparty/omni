@@ -109,26 +109,6 @@ describe('PeopleDbxStatementClient', () => {
       })
     })
 
-    // A caller whose budget is shorter than the 30s default needs the id back
-    // before its budget runs out; until then an abort has nothing to cancel.
-    it('shortens the submit wait to the caller’s budget', async () => {
-      await client.query(stmt('SELECT 1'), { submitWaitMs: 15_000 })
-
-      const body: Record<string, string> = JSON.parse(
-        String(callAt(0).init?.body),
-      )
-      expect(body.wait_timeout).toBe('15s')
-    })
-
-    it('never submits below the API’s five-second floor', async () => {
-      await client.query(stmt('SELECT 1'), { submitWaitMs: 1_200 })
-
-      const body: Record<string, string> = JSON.parse(
-        String(callAt(0).init?.body),
-      )
-      expect(body.wait_timeout).toBe('5s')
-    })
-
     it('returns rows positionally with nulls preserved', async () => {
       fetchMock.mockResolvedValue(jsonResponse(succeeded([['7828', null]])))
 

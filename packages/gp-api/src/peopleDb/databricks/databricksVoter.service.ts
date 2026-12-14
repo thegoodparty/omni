@@ -558,7 +558,7 @@ export class DatabricksVoterService {
   async findPeople(
     dto: ListPeopleDTO,
     dataset: PeopleDataset,
-    options: { signal?: AbortSignal; submitWaitMs?: number } = {},
+    options: { signal?: AbortSignal } = {},
   ) {
     const district = await this.resolveDistrict(dto.districtId, dataset)
     const { columnNames } = buildVoterSelectSql()
@@ -990,10 +990,6 @@ export class DatabricksVoterService {
       // Exact house number and whole street name instead of the import path's
       // first-token prefix. See buildContactUploadMatchSql.
       strictAddress?: boolean
-      // How long the submit itself may wait inline. The resident match's budget
-      // is shorter than the 30s default, and an abort before the statement id
-      // exists cannot cancel anything.
-      submitWaitMs?: number
     } = {},
   ): Promise<ContactUploadMatchCandidateRow[]> {
     const district = await this.resolveDistrict(districtId, dataset)
@@ -1010,7 +1006,7 @@ export class DatabricksVoterService {
 
   private async run(
     statement: DbxStatement,
-    options: { signal?: AbortSignal; submitWaitMs?: number } = {},
+    options: { signal?: AbortSignal } = {},
   ) {
     try {
       return await this.client.query(statement, options)
