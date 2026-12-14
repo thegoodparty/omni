@@ -10,8 +10,10 @@ const when = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleString() : '—'
 
 // Every recent send at any stage, for support to answer "where is my email?"
-// (ENG-11894). Sent comes from the send itself and is current; Delivered and
-// Opened come from SES's events, read every 10 minutes, so they lag.
+// (ENG-11894). Sent comes from the send itself and is current; Delivered comes
+// from SES's events, read every 10 minutes, so it lags. Waiting, last email
+// out and Delivered are read only for a send still scheduled or running
+// (`progress`); a finished send shows a dash.
 export function AllSendsTable({ items }: AllSendsTableProps) {
   if (items.length === 0) {
     return <Text color="gray">No email sends in the last 30 days.</Text>
@@ -63,12 +65,14 @@ export function AllSendsTable({ items }: AllSendsTableProps) {
               </Table.Cell>
               <Table.Cell>{when(item.sendAt)}</Table.Cell>
               <Table.Cell>
-                {item.deliveryCounts.sent}
+                {item.sentCount}
                 {item.recipientCap !== null && ` of ${item.recipientCap}`}
               </Table.Cell>
-              <Table.Cell>{item.queuedCount}</Table.Cell>
-              <Table.Cell>{when(item.lastSentAt)}</Table.Cell>
-              <Table.Cell>{item.deliveryCounts.delivered}</Table.Cell>
+              <Table.Cell>{item.progress?.queuedCount ?? '—'}</Table.Cell>
+              <Table.Cell>{when(item.progress?.lastSentAt ?? null)}</Table.Cell>
+              <Table.Cell>
+                {item.progress?.deliveryCounts.delivered ?? '—'}
+              </Table.Cell>
             </Table.Row>
           )
         })}

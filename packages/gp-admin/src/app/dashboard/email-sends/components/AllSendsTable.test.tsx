@@ -13,18 +13,21 @@ const send = (overrides: Partial<EmailAdminSend>): EmailAdminSend => ({
   sendAt: '2026-12-11T20:54:00.000Z',
   pauseReason: null,
   recipientCap: 4,
-  queuedCount: 4,
-  lastSentAt: null,
+  sentCount: 0,
   stallAlertedAt: null,
   error: null,
-  deliveryCounts: {
-    sent: 0,
-    delivered: 0,
-    bounced: 0,
-    complained: 0,
-    opened: 0,
-    clicked: 0,
-    optedOut: 0,
+  progress: {
+    queuedCount: 4,
+    lastSentAt: null,
+    deliveryCounts: {
+      sent: 0,
+      delivered: 0,
+      bounced: 0,
+      complained: 0,
+      opened: 0,
+      clicked: 0,
+      optedOut: 0,
+    },
   },
   ...overrides,
 })
@@ -50,6 +53,20 @@ describe('AllSendsTable', () => {
     expect(row.textContent).toContain('Stalled')
     expect(row.textContent).toContain('0 of 4')
     expect(row.textContent).toContain('outreach 91906')
+  })
+
+  it('shows dashes for a finished send, which carries no progress', () => {
+    render(
+      <Theme>
+        <AllSendsTable
+          items={[send({ stage: 'completed', sentCount: 4, progress: null })]}
+        />
+      </Theme>
+    )
+    const row = screen.getByTestId('send-row')
+    expect(row.textContent).toContain('Done')
+    expect(row.textContent).toContain('4 of 4')
+    expect(row.textContent).toContain('—')
   })
 
   it('says so when there are no sends', () => {

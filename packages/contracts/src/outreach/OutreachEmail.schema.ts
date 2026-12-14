@@ -443,13 +443,21 @@ export const EmailAdminSendSchema = z.object({
   sendAt: z.string().nullable(),
   pauseReason: OutreachEmailPauseReasonSchema.nullable(),
   recipientCap: z.number().int().nonnegative().nullable(),
-  // Recipients still waiting to be sent, and the time the last one went out.
-  queuedCount: z.number().int().nonnegative(),
-  lastSentAt: z.string().nullable(),
+  // Kept on the send row by the send sweep, so it is live and costs no scan.
+  sentCount: z.number().int().nonnegative(),
   // Set when the stall sweep has posted about this send.
   stallAlertedAt: z.string().nullable(),
   error: z.string().nullable(),
-  deliveryCounts: EmailDeliveryCountsSchema,
+  // Read from the recipient rows only for a send still scheduled or running,
+  // so the page never scans the recipients of finished sends. Null otherwise.
+  progress: z
+    .object({
+      // Recipients still waiting to be sent, and when the last one went out.
+      queuedCount: z.number().int().nonnegative(),
+      lastSentAt: z.string().nullable(),
+      deliveryCounts: EmailDeliveryCountsSchema,
+    })
+    .nullable(),
 })
 export type EmailAdminSend = z.infer<typeof EmailAdminSendSchema>
 

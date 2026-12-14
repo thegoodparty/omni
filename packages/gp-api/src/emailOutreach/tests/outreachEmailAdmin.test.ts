@@ -211,13 +211,35 @@ describe('GET /v1/admin/outreach/email/sends', () => {
     expect(byId.get(paused.outreachId)).toMatchObject({
       stage: 'paused',
       pauseReason: 'bounce_rate',
-      queuedCount: 0,
-      lastSentAt: expect.any(String),
+      sentCount: 3,
+      progress: {
+        queuedCount: 0,
+        lastSentAt: expect.any(String),
+        deliveryCounts: { sent: 3 },
+      },
     })
     expect(byId.get(running.outreachId)).toMatchObject({
       stage: 'sending',
-      queuedCount: 2,
-      lastSentAt: null,
+      progress: { queuedCount: 2, lastSentAt: null },
+    })
+  })
+
+  it('reads no recipient progress for a finished send', async () => {
+    const send = await pausedSend()
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { status: OutreachStatus.completed, date: new Date() },
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    const item = result.data.items.find(
+      (i: { outreachId: number }) => i.outreachId === send.outreachId,
+    )
+    expect(item).toMatchObject({
+      stage: 'completed',
+      sentCount: 3,
+      progress: null,
     })
   })
 
@@ -249,7 +271,7 @@ describe('emailStallSweep', () => {
   it('posts once for a stalled send, then not again within a day', async () => {
     const message = vi
       .spyOn(service.app.get(SlackService), 'message')
-      .mockResolvedValue(undefined)
+      .mockResolvedValue('ok')
     const send = await pausedSend()
     await service.prisma.outreach.update({
       where: { id: send.outreachId },
@@ -276,10 +298,50 @@ describe('emailStallSweep', () => {
     expect((await emailRow(send.outreachEmailId)).stallAlertedAt).not.toBeNull()
   })
 
+  // SlackService resolves undefined on failure instead of throwing; the claim
+  // is put back so the next run retries rather than going quiet for a day.
+  it('retries on the next run when the Slack post fails', async () => {
+    const send = await pausedSend()
+    let failedOnce = false
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockImplementation(async (m) => {
+        const mine = String(m.text).includes(`Outreach ${send.outreachId},`)
+        if (mine && !failedOnce) {
+          failedOnce = true
+          return undefined
+        }
+        return 'ok'
+      })
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { date: subMinutes(new Date(), 90) },
+    })
+    await service.prisma.outreachEmail.update({
+      where: { id: send.outreachEmailId },
+      data: { pausedAt: subMinutes(new Date(), 60) },
+    })
+    const stall = service.app.get(OutreachEmailStallAlertService)
+    const postsFor = () =>
+      message.mock.calls.filter(([m]) =>
+        String((m as { text: string }).text).includes(
+          `Outreach ${send.outreachId},`,
+        ),
+      )
+
+    await stall.sweep()
+    expect(postsFor()).toHaveLength(1)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).toBeNull()
+
+    await stall.sweep()
+    expect(postsFor()).toHaveLength(2)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).not.toBeNull()
+  })
+
   it('leaves a healthy send alone', async () => {
     const message = vi
       .spyOn(service.app.get(SlackService), 'message')
-      .mockResolvedValue(undefined)
+      .mockResolvedValue('ok')
     const sender = await createSender(service.prisma, orgs.winSlug)
     const send = await createSend(service.prisma, {
       organizationSlug: orgs.winSlug,

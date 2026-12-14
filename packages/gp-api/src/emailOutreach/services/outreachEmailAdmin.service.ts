@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common'
 import type {
   EmailAdminSend,
+  EmailDeliveryCounts,
   EmailPausedSend,
   EmailSendStage,
 } from '@goodparty_org/contracts'
@@ -22,6 +23,10 @@ import { SesService } from './ses.service'
 
 const ADMIN_SENDS_DAYS = 30
 const ADMIN_SENDS_LIMIT = 200
+const ACTIVE_STATUSES: (OutreachStatus | null)[] = [
+  OutreachStatus.pending,
+  OutreachStatus.in_progress,
+]
 const ADMIN_SEND_STATUSES = [
   OutreachStatus.pending,
   OutreachStatus.in_progress,
@@ -169,34 +174,44 @@ export class OutreachEmailAdminService extends createPrismaBase(
       orderBy: { outreach: { date: 'desc' } },
       take: ADMIN_SENDS_LIMIT,
     })
-    const ids = rows.map((row) => row.id)
-    const [counts, queued, lastSent] = await Promise.all([
-      this.emails.deliveryCounts(ids),
-      this.client.outreachEmailRecipient.groupBy({
-        by: ['outreachEmailId'],
-        where: {
-          outreachEmailId: { in: ids },
-          status: {
-            in: [
-              OutreachEmailRecipientStatus.queued,
-              OutreachEmailRecipientStatus.sending,
-            ],
-          },
-        },
-        _count: { _all: true },
-      }),
-      this.client.outreachEmailRecipient.groupBy({
-        by: ['outreachEmailId'],
-        where: { outreachEmailId: { in: ids }, sentAt: { not: null } },
-        _max: { sentAt: true },
-      }),
-    ])
+    // Only an unfinished send's progress is read from its recipients: a
+    // finished one's numbers no longer move, and its rows can run to the
+    // hundreds of thousands, so scanning them on every refresh would load the
+    // database the send sweep claims recipients from.
+    const active = rows
+      .filter((row) => ACTIVE_STATUSES.includes(row.outreach.status))
+      .map((row) => row.id)
+    const [counts, queued, lastSent] =
+      active.length === 0
+        ? [new Map<number, EmailDeliveryCounts>(), [], []]
+        : await Promise.all([
+            this.emails.deliveryCounts(active),
+            this.client.outreachEmailRecipient.groupBy({
+              by: ['outreachEmailId'],
+              where: {
+                outreachEmailId: { in: active },
+                status: {
+                  in: [
+                    OutreachEmailRecipientStatus.queued,
+                    OutreachEmailRecipientStatus.sending,
+                  ],
+                },
+              },
+              _count: { _all: true },
+            }),
+            this.client.outreachEmailRecipient.groupBy({
+              by: ['outreachEmailId'],
+              where: { outreachEmailId: { in: active }, sentAt: { not: null } },
+              _max: { sentAt: true },
+            }),
+          ])
     const queuedById = new Map(
       queued.map((g) => [g.outreachEmailId, g._count._all]),
     )
     const lastSentById = new Map(
       lastSent.map((g) => [g.outreachEmailId, g._max.sentAt]),
     )
+    const activeIds = new Set(active)
     return {
       items: rows.map((row) => ({
         outreachId: row.outreach.id,
@@ -208,11 +223,16 @@ export class OutreachEmailAdminService extends createPrismaBase(
         sendAt: row.outreach.date?.toISOString() ?? null,
         pauseReason: row.pauseReason,
         recipientCap: row.recipientCap,
-        queuedCount: queuedById.get(row.id) ?? 0,
-        lastSentAt: lastSentById.get(row.id)?.toISOString() ?? null,
+        sentCount: row.sentCount,
         stallAlertedAt: row.stallAlertedAt?.toISOString() ?? null,
         error: row.outreach.error,
-        deliveryCounts: counts.get(row.id) ?? NO_DELIVERIES,
+        progress: activeIds.has(row.id)
+          ? {
+              queuedCount: queuedById.get(row.id) ?? 0,
+              lastSentAt: lastSentById.get(row.id)?.toISOString() ?? null,
+              deliveryCounts: counts.get(row.id) ?? NO_DELIVERIES,
+            }
+          : null,
       })),
     }
   }
