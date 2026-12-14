@@ -276,6 +276,22 @@ describe('RacesService', () => {
       expect(logger.warn).not.toHaveBeenCalled()
     })
 
+    it('puts one hash on both fields when the live race differs from the snapshot', async () => {
+      electionsService.getRaceFullById.mockResolvedValue(listedRace())
+      ballotReadyService.fetchRaceByPositionAndDate.mockResolvedValue({
+        ...liveNode(),
+        id: 'br-rerolled-hash',
+      } as unknown as RaceNode)
+
+      const result = await service.getListedRaceById('race-1')
+
+      // Both pickers persist a race hash — one takes `id`, the other
+      // `brHashId` — and every gp-api reader resolves it against our own
+      // `Race.br_hash_id`, which is the snapshot's record of the listed office.
+      expect(result.id).toBe('br-race-hash')
+      expect(result.brHashId).toBe('br-race-hash')
+    })
+
     it('gives a hashless snapshot row the live BallotReady hash', async () => {
       electionsService.getRaceFullById.mockResolvedValue({
         ...listedRace(),

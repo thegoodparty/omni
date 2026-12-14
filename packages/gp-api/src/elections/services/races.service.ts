@@ -139,13 +139,21 @@ export class RacesService {
     }
     // BallotReady wins the fields it answers, which keeps this response
     // identical to the pre-ENG-11899 one for every office it still carries;
-    // the snapshot row fills whatever it leaves out. The live `id` is itself a
-    // BallotReady race hash, so a snapshot row the ingest has no hash for still
-    // gets one.
+    // the snapshot row fills whatever it leaves out.
+    //
+    // One hash goes on both `id` and `brHashId`. The live read can answer with
+    // a different BallotReady race than the snapshot recorded — a re-hash, or a
+    // primary and a general sharing a date — and every reader resolves
+    // `details.raceId` against our own `Race.br_hash_id`, which is the
+    // snapshot's record of the office the list served. The two pickers save
+    // `id` and `brHashId` on different paths, so the fields must not diverge.
+    // A snapshot row the ingest has no hash for still gets the live one.
+    const brHashId = listed.brHashId ?? live.id
     return {
       ...listed,
       ...live,
-      brHashId: listed.brHashId ?? live.id,
+      id: brHashId,
+      brHashId,
       position: { ...listed.position, ...live.position },
       election: { ...listed.election, ...live.election },
     }
