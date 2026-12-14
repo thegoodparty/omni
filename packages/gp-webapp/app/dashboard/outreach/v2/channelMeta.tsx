@@ -21,6 +21,7 @@ import {
   MailIcon,
   MessageSquareIcon,
   MessageSquareOffIcon,
+  PauseIcon,
   PencilIcon,
   PhoneIcon,
   Share2Icon,
@@ -179,6 +180,9 @@ const STATUS_DISPLAY: Record<
   // 'In progress', same axis position, same mark.
   Sending: { icon: <CircleDotIcon />, tone: 'primary' },
   Done: { icon: <CheckCircleIcon />, tone: 'primary' },
+  // An email send held by staff or an auto-pause: nothing more goes out until
+  // it is cleared. Warning, not destructive: the candidate has nothing to fix.
+  Paused: { icon: <PauseIcon />, tone: 'warning' },
   'Pending payment': { icon: <ClockIcon />, tone: 'warning' },
   // A robocall whose pay-time hold was declined. Destructive tone marks it as
   // needing the candidate to act — they update their card and resend.

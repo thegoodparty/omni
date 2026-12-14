@@ -17,6 +17,7 @@ import { AwsModule } from '@/vendors/aws/aws.module'
 import { OutreachEmailAdminController } from './outreachEmailAdmin.controller'
 import { OutreachEmailAdminService } from './services/outreachEmailAdmin.service'
 import { OutreachEmailPauseAlertService } from './services/outreachEmailPauseAlert.service'
+import { OutreachEmailStallAlertService } from './services/outreachEmailStallAlert.service'
 import { SlackModule } from '@/vendors/slack/slack.module'
 import { EmailPublicController } from './emailPublic.controller'
 import { OutreachEmailController } from './outreachEmail.controller'
@@ -90,6 +91,7 @@ import { OutreachEmailSenderService } from './services/outreachEmailSender.servi
     OutreachEmailSettlementAdapter,
     OutreachEmailAdminService,
     OutreachEmailPauseAlertService,
+    OutreachEmailStallAlertService,
   ],
 })
 export class EmailOutreachModule {
