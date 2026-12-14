@@ -392,8 +392,20 @@ export const OfficeSelectionStep = ({
       // (brPositionId, electionDay) via `rowKey` — so dropping the previous
       // `id: race.id` override no longer breaks the picker.
       return data
-    } catch {
-      errorSnackbar('Could not load office details. Please try again.')
+    } catch (error) {
+      // The list is served from our nightly copy of BallotReady while this read
+      // is live, so a race BallotReady has since deleted or re-dated is listed
+      // but cannot load. Retrying cannot fix that, so say so and report it.
+      reportClientError(error, {
+        context: 'onboarding.officeSelection.hydrateRace',
+        raceId: race.id,
+        brPositionId: race.brPositionId,
+        electionDate: race.election.electionDay,
+        zip: submittedZip,
+      })
+      errorSnackbar(
+        'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
+      )
       return null
     }
   }

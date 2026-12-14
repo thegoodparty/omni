@@ -35,6 +35,10 @@ vi.mock('gpApi/typed-request', () => ({
   clientRequest: vi.fn().mockResolvedValue({ data: {}, ok: true }),
 }))
 
+const mockReportClientError = vi.hoisted(() => vi.fn())
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: mockReportClientError,
+}))
 vi.mock('helpers/useSnackbar', () => ({
   useSnackbar: vi.fn(),
 }))
@@ -262,9 +266,16 @@ describe('BallotRaces', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
-        'Could not load office details. Please try again.',
+        'This office isn\'t available right now. Pick another, or choose "I don\'t see my office".',
       )
     })
+    // The failure reaches Faro with what is needed to find the stale row.
+    expect(mockReportClientError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        context: 'onboarding.ballotRaces.hydrateRace',
+      }),
+    )
 
     expect(onSelect).not.toHaveBeenCalled()
   })
