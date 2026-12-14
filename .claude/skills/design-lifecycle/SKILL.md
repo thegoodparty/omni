@@ -68,6 +68,32 @@ These came from corrections. Each one changed a page.
   quiet day. Say which moments go to them (email, text) and which wait for a
   visit.
 
+## Where to stop and ask
+
+Stop at three points to check with the person, because these are where a
+wrong guess bends everything after it. Never ask what the card, the code or
+the fixtures already answer.
+
+- **Stop 1, after step 2 (cadences).** Which cadence the lifecycle orients
+  around, its assumed interval, and whether the user can know things before
+  the system does.
+- **Stop 2, after step 5 (first lifecycle draft), before research.** Show the
+  stages with their durations. Ask which steps can be combined or run in
+  parallel, and whether any duration looks wrong.
+- **Stop 3, before step 7 (triggers).** Which triggers a human team already
+  owns, which existing sends to change instead of adding new ones, and what to
+  assume we can build (an outcome captured for the user, an early signal).
+
+Rules for every stop:
+
+- At most four questions, asked together with `AskUserQuestion`.
+- Each question offers the recommended answer first, so a quick yes keeps it
+  moving.
+- If the person says "just run it," skip the stops and list your assumptions
+  on the page instead.
+- Before step 1, ask only if there's no card and you can't tell where the user
+  lands or what their long-running goal is.
+
 ## The method
 
 Run the steps in order. Each step's instance details go in a "(here, ...)"
@@ -78,6 +104,7 @@ aside, so the page reads for the feature and the method stays general.
 2. **Find the cadences.** List every rhythm that gives the user a reason to
    come back, calendar or event. Pick the one the lifecycle orients around and
    assume its interval. Say what is known when and what sets each one off.
+   Then stop and ask (stop 1).
 3. **Do the time math.** What share of days does each cadence have something
    to say? For an event cadence, use how long each step usually takes. The
    cadence with something to say on most days leads by default.
@@ -86,11 +113,13 @@ aside, so the page reads for the feature and the method stays general.
    off).
 5. **Write the lifecycle one beat at a time,** from day 0 to the first win and
    back to the start. Each stage gets dates, what the user does, what the
-   product did for them, and how long it usually takes.
+   product did for them, and how long it usually takes. Then stop and ask
+   (stop 2).
 6. **List the moments where cadences meet or hand off,** and what the user
    needs from the product at each. User's terms only.
-7. **List return triggers.** Mark each as exists today or new, with its
-   channel and what it leads with. Merge before you add.
+7. **List return triggers.** Stop and ask first (stop 3). Mark each as
+   exists today or new, with its channel and what it leads with. Merge before
+   you add.
 8. **Turn the lifecycle into a roadmap:** each long-running goal (here, a
    priority) across the coming beats of the cadence, with where each date came
    from and a nudge at each milestone.
