@@ -136,9 +136,9 @@ test('new-office follow-on: office picker shown, new active org', async ({
     .first()
   await differentOffice.waitFor({ state: 'visible', timeout: 30_000 })
   await differentOffice.click()
-  // Selecting an office hydrates its race via race-by-position; FollowOnFlow
-  // keeps Continue disabled (canContinue → !isHydratingOffice) until that lands,
-  // so clickContinue's enabled-wait gates on the hydration — no fixed timeout.
+  // Selecting an office loads its race details via race-by-position; FollowOnFlow
+  // keeps Continue disabled (canContinue → !isLoadingOfficeDetails) until that lands,
+  // so clickContinue's enabled-wait gates on the details load — no fixed timeout.
   await clickContinue(page)
 
   // path-to-victory (not skipped — the picked office is structured).
