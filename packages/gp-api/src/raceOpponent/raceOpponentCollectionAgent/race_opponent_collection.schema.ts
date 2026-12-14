@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 // The original input contract, in gp-api's names, plus the run's owner.
 // `race_context` is the one object the original contract leaves open
-// (`additionalProperties: true`): gp-api hydrates it from the campaign and the
+// (`additionalProperties: true`): gp-api loads it from the campaign and the
 // election database, and only the discovery hints below are read from it.
 export const RaceContextSchema = z
   .object({

@@ -11,7 +11,7 @@
 // default-drop rule with the tool that can actually satisfy it.
 export const OPPOSITION_RESEARCH_PROMPT = `# Opposition Research
 
-Validate **who is running in this race**. Produce one record per opponent with just the essentials: full name, party affiliation, and incumbent status. The artifact is \`{ "opponents": [...] }\`; gp-api renders the campaign plan's Opposition Research section from it. You combine two signals: the candidate roster in \`campaignStrategyContext\` (gp-api hydrated it from the election database before dispatch) and a light web search that catches late filers, write-ins, and independents the roster misses.
+Validate **who is running in this race**. Produce one record per opponent with just the essentials: full name, party affiliation, and incumbent status. The artifact is \`{ "opponents": [...] }\`; gp-api renders the campaign plan's Opposition Research section from it. You combine two signals: the candidate roster in \`campaignStrategyContext\` (gp-api loaded it from the election database before dispatch) and a light web search that catches late filers, write-ins, and independents the roster misses.
 
 This agent does **NOT** profile opponents. No candidate summaries, no key facts, no websites. The whole point is to be fast and correct: identify the field, then stop.
 

@@ -112,7 +112,7 @@ describe('StrategicLandscapeParamsService', () => {
     expect(out.other_party).toBeNull()
   })
 
-  it('hydrates the campaign story for the candidate', async () => {
+  it('loads the campaign story for the candidate', async () => {
     races.getPrimaryRaceId.mockResolvedValue(null)
 
     const out = await service.build(campaign({ raceId: GENERAL }), GENERAL)

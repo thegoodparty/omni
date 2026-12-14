@@ -418,7 +418,7 @@ function StepperOnboardingFlow(): React.JSX.Element {
   // the blocking alert and keeps Continue disabled. Dedupe to once per session
   // via a ref so toggling between the two doesn't spam the event — mirrors the
   // Win flow's `PartyDesignationBlocked` tracking. Gated on the party step so a
-  // returning EO whose stored `party` hydrates to a major value on load (via
+  // returning EO whose stored `party` loads to a major value (via
   // setParty(eo.party)) doesn't emit the event before the user is actually on
   // the step — the Win flow's partyAffiliation only ever changes via step UI.
   const partyBlockedFiredRef = useRef(false)

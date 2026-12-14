@@ -65,10 +65,10 @@ dispatch = _load_sibling_module("dispatch")
 # autopilot does not understand yet fails closed (KeyError-free .get() miss)
 # rather than silently matching something it was never taught to parse.
 # taskCreated is deliberately absent even though the webhook subscribes to
-# it: nothing routes on it yet, and mapping it would pay a hydration task
-# read (with Lambda's async retry loop on a ClickUp blip) per created story
-# just to drop the event — the edge acks it as "not a triggering event"
-# instead. Add the row back when a taskCreated stage exists.
+# it: nothing routes on it yet, and mapping it would pay a task read just to
+# fetch details (with Lambda's async retry loop on a ClickUp blip) per
+# created story just to drop the event — the edge acks it as "not a
+# triggering event" instead. Add the row back when a taskCreated stage exists.
 RAW_EVENT_TO_KIND: dict[str, EventKind] = {
     "taskStatusUpdated": "statusUpdated",
     "taskCommentPosted": "commentPosted",
@@ -133,12 +133,12 @@ class AutopilotEvent:
     # Current board status at delivery time. Only meaningful for kinds with
     # no before/after pair of their own (commentPosted): the router uses it
     # to catch "a comment landed while the card sits in feedback needed".
-    # Hydrated from the task's own status by _hydrate_from_clickup — real
+    # Loaded from the task's own status by _fetch_details_from_clickup — real
     # deliveries never carry it.
     current_status: str | None = None
     # The task's ClickUp parent: a story's epic, None for a feature card —
     # this is also what card typing keys on (router.derive_card_type).
-    # Hydrated from the task read; real deliveries never carry it.
+    # Loaded from the task read; real deliveries never carry it.
     epic_task_id: str | None = None
     # The delivery's timestamp. Real taskCommentPosted deliveries carry NO
     # top-level `date` — the timestamp lives on the history items (verified
@@ -151,9 +151,9 @@ class AutopilotEvent:
     # own parking comment: without the distinction, every park would resume
     # itself the moment its own comment webhook lands.
     event_actor_id: str | None = None
-    # The most recently posted comment's text — hydrated ONLY for a
+    # The most recently posted comment's text — loaded ONLY for a
     # commentPosted delivery whose actor is the bot (see
-    # _hydrate_from_clickup), since that is the only case route()'s
+    # _fetch_details_from_clickup), since that is the only case route()'s
     # self-resume guard needs it for (the Slack-answer-relay exemption).
     # Real deliveries never carry it.
     latest_comment_text: str | None = None
@@ -341,9 +341,9 @@ def parse_webhook_event(body: dict) -> AutopilotEvent | None:
     # Real ClickUp deliveries carry only task_id + history_items — no list,
     # no current status, no parent (clickup_bot learned the same and fetches
     # the task). These three fields therefore normally stay None here and are
-    # hydrated by ONE task read in the async worker (_hydrate_from_clickup);
+    # loaded by ONE task read in the async worker (_fetch_details_from_clickup);
     # a payload that does carry them (tests, console invokes, the async
-    # round-trip of an already-hydrated event) is trusted as-is.
+    # round-trip of an already-loaded event) is trusted as-is.
     list_id = body.get("list_id")
     if not isinstance(list_id, str):
         list_id = None
@@ -453,7 +453,7 @@ def route_event(event: AutopilotEvent) -> None:
             # the first live resume died at startup without it. The parked
             # stage lives in the card's park marker, so this is the one
             # route that costs a comments read. A read failure RAISES for
-            # the same reason hydration's does: the sweep cannot reconstruct
+            # the same reason the details fetch does: the sweep cannot reconstruct
             # this trigger (STORY->in progress is an ambiguous pair it
             # skips), so only Lambda's async retry can save the event.
             try:
@@ -534,7 +534,7 @@ def enqueue_async_processing(autopilot_event: AutopilotEvent) -> bool:
 # for that new comment and drives it through the EXACT SAME hardened
 # commentPosted path a human's own reply takes (see router.route()'s
 # is_slack_relay_comment exemption); this file must never grow a second,
-# parallel comment-hydration path to short-circuit that.
+# parallel comment-details-fetch path to short-circuit that.
 # ---------------------------------------------------------------------------
 
 # Slack redelivers a "message" event it believes wasn't handled; claiming
@@ -768,24 +768,25 @@ def handle_slack_async_processing(event: dict) -> dict:
     return {"statusCode": 200, "body": json.dumps({"status": "relayed", "task_id": task_id})}
 
 
-def _hydrate_from_clickup(event: AutopilotEvent) -> AutopilotEvent:
+def _fetch_details_from_clickup(event: AutopilotEvent) -> AutopilotEvent:
     """Fills the fields a real ClickUp delivery doesn't carry — the task's
     list (scope gate), current status (comment routing), and parent (card
     typing + epic scoping) — with ONE task read. Runs only in the async
     worker, never on the fast-ack edge.
 
-    A failed read RAISES instead of degrading: routing unhydrated would
-    misclassify a story (unknown parent) as a feature card, and swallowing
-    the failure would permanently lose the event — ClickUp already got its
-    200 from the fast-ack, and commentPosted has no sweep reconstruction.
-    Raising here is what makes Lambda's async delivery retry the event
-    (async invokes discard the returned payload, so a returned 500 would NOT
-    retry — only a function error does), and it is duplicate-safe because
-    hydration runs before any claim or dispatch side effect."""
+    A failed read RAISES instead of degrading: routing on a payload whose
+    details were never fetched would misclassify a story (unknown parent) as
+    a feature card, and swallowing the failure would permanently lose the
+    event — ClickUp already got its 200 from the fast-ack, and commentPosted
+    has no sweep reconstruction. Raising here is what makes Lambda's async
+    delivery retry the event (async invokes discard the returned payload, so
+    a returned 500 would NOT retry — only a function error does), and it is
+    duplicate-safe because the details fetch runs before any claim or
+    dispatch side effect."""
     try:
         task = supervisor.get_task(event.task_id)
     except Exception as e:
-        print(f"ERROR: failed to hydrate task {event.task_id} from ClickUp: {type(e).__name__}")
+        print(f"ERROR: failed to fetch details for task {event.task_id} from ClickUp: {type(e).__name__}")
         raise
 
     task_list = task.get("list")
@@ -797,9 +798,9 @@ def _hydrate_from_clickup(event: AutopilotEvent) -> AutopilotEvent:
     # Only the self-resume guard's Slack-relay exemption (router.
     # is_slack_relay_comment) needs comment content, and only when the actor
     # IS the bot — a human comment never needs this read, so paying it on
-    # every commentPosted delivery would double this hydration step's
+    # every commentPosted delivery would double this details fetch's
     # ClickUp calls for no reason. A read failure is NOT caught here: it
-    # propagates out of _hydrate_from_clickup exactly like the task read
+    # propagates out of _fetch_details_from_clickup exactly like the task read
     # above, for the same reason (see this function's docstring) — losing it
     # silently would drop a real relayed answer with no retry.
     if event.kind == "commentPosted" and bot_user_id and event.event_actor_id == bot_user_id:
@@ -813,10 +814,10 @@ def _hydrate_from_clickup(event: AutopilotEvent) -> AutopilotEvent:
         current_status=_status_label(task.get("status")),
         epic_task_id=parent if isinstance(parent, str) else None,
         event_ts=event.event_ts,
-        # Delivery-derived, not task-derived: hydration must carry it through
-        # like event_ts, or every real delivery (which always hydrates) hits
-        # the comment-resume bot filter with None and the park self-resume
-        # loop comes back.
+        # Delivery-derived, not task-derived: the details fetch must carry it
+        # through like event_ts, or every real delivery (which always fetches
+        # details) hits the comment-resume bot filter with None and the park
+        # self-resume loop comes back.
         event_actor_id=event.event_actor_id,
         latest_comment_text=latest_text,
     )
@@ -837,34 +838,37 @@ def handle_async_processing(event: dict) -> dict:
     # list_id present means the payload already knows its board context (a
     # test/console payload, or the edge passed one through); absent means a
     # real ClickUp delivery that still needs the task read. commentPosted
-    # additionally hydrates whenever current_status is missing: it routes
-    # entirely on current_status + the parent, so a pre-hydrated payload that
-    # set list_id but skipped those would silently misclassify a story as a
-    # feature card and drop its resume trigger. A hydration failure raises
-    # out of the worker ON PURPOSE — see _hydrate_from_clickup for why that
-    # (and only that) is allowed to, despite the never-raise rule around
-    # route_event below.
+    # additionally fetches details whenever current_status is missing: it
+    # routes entirely on current_status + the parent, so a payload that
+    # carried list_id but skipped those would silently misclassify a story as
+    # a feature card and drop its resume trigger. A details-fetch failure
+    # raises out of the worker ON PURPOSE — see _fetch_details_from_clickup
+    # for why that (and only that) is allowed to, despite the never-raise
+    # rule around route_event below.
     # epic_task_id None is ambiguous for commentPosted ("feature card" vs
-    # "story whose payload skipped the parent"), so it hydrates too — for an
-    # actual feature card that costs one redundant read on synthetic payloads
-    # only (real deliveries always hydrate via list_id None).
-    needs_hydration = autopilot_event.list_id is None or (
+    # "story whose payload skipped the parent"), so it fetches details too —
+    # for an actual feature card that costs one redundant read on synthetic
+    # payloads only (real deliveries always fetch details via list_id None).
+    needs_details_fetch = autopilot_event.list_id is None or (
         autopilot_event.kind == "commentPosted"
         and (autopilot_event.current_status is None or autopilot_event.epic_task_id is None)
     )
-    if needs_hydration:
-        autopilot_event = _hydrate_from_clickup(autopilot_event)
+    if needs_details_fetch:
+        autopilot_event = _fetch_details_from_clickup(autopilot_event)
         if autopilot_event.list_id is None:
             # The read succeeded but the task's list field was unreadable —
             # falling through would drop this as "not in scope", losing the
             # event with no retry and a misleading log. Same contract as a
             # failed read: raise so Lambda's async delivery retries it.
-            print(f"ERROR: hydrated task {autopilot_event.task_id} has no readable list id; raising for retry")
-            raise RuntimeError(f"hydrated task {autopilot_event.task_id} returned no list id")
+            print(
+                f"ERROR: task {autopilot_event.task_id} has no readable list id "
+                "after fetching details; raising for retry"
+            )
+            raise RuntimeError(f"task {autopilot_event.task_id} returned no list id on the details fetch")
 
-    # Unconditional, not only on the hydration path: a pre-hydrated payload
-    # (console invoke, test) must not bypass the scope gate the edge applies
-    # to ALB-routed requests.
+    # Unconditional, not only on the details-fetch path: a payload that
+    # already carries its list (console invoke, test) must not bypass the
+    # scope gate the edge applies to ALB-routed requests.
     if autopilot_event.list_id not in in_scope_list_ids():
         return {"statusCode": 200, "body": json.dumps({"skipped": "list not in scope"})}
 
@@ -950,7 +954,7 @@ def handler(event: dict, context: Any) -> dict:
 
     # Scope can only be short-circuited here when the payload names its list —
     # real deliveries don't (see parse_webhook_event), so they pass through and
-    # the async worker's hydration read decides scope instead. The webhook
+    # the async worker's details read decides scope instead. The webhook
     # registration is folder-scoped, so nearly everything arriving is ours.
     if autopilot_event.list_id is not None and autopilot_event.list_id not in in_scope_list_ids():
         return {"statusCode": 200, "body": json.dumps({"skipped": "list not in scope"})}

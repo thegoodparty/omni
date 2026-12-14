@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { RaceOpponentThreatTierSchema } from '@goodparty_org/contracts'
 import { RaceContextSchema } from '../raceOpponentCollectionAgent/race_opponent_collection.schema'
 
-// The candidate's own platform, hydrated by gp-api from Website.content.about
+// The candidate's own platform, loaded by gp-api from Website.content.about
 // (NOT CampaignStory, which is the self-research duplicate the product avoids).
 // Absent when the campaign has no website bio yet, and then the run emits no
 // field_analysis.

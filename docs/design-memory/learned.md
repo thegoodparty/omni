@@ -160,6 +160,13 @@ Rule 78 came from the priority results "Who answered" redesign on
     action on its own row. A secondary action never shares a row with a
     number it doesn't change. (earned)
 
+## Naming
+
+76. An internal step that reads a record's full details is "loading details":
+    `loadDetails`/`fetchDetails` in code, "load details" in prose. Never
+    "hydrate", which in a React app already means the browser taking over the
+    server-rendered markup.
+
 ## Form
 
 15. Reuse the existing product family shell. Header, nav, card styling, typography,

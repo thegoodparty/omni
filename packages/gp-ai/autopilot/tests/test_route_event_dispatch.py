@@ -260,7 +260,7 @@ def test_resume_without_a_park_marker_is_refused_and_logged(fake_ecs, monkeypatc
 
 
 def test_resume_comments_read_failure_escapes_the_worker_as_a_function_error(fake_ecs, monkeypatch):
-    # Same retry contract as hydration: the sweep cannot reconstruct this
+    # Same retry contract as the details fetch: the sweep cannot reconstruct this
     # trigger (STORY -> in progress is an ambiguous pair it skips), so only
     # Lambda's async retry can save the event. That retry happens ONLY on a
     # function error — the worker's returned 500 counts as a successful async

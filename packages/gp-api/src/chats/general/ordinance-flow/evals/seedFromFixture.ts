@@ -35,7 +35,7 @@ const DEFAULT_JURISDICTION: SeedJurisdiction = {
 // end-state with that step's outputs (and every later step's) stripped, plus a
 // verified code record so the current-law/jurisdiction path has a real
 // municipality to ground on. Mirrors the ordinanceFlow integration seed but
-// hydrates the prior-step artifacts the real turn will read.
+// loads the prior-step artifacts the real turn will read.
 export const seedFromFixture = async (
   prisma: PrismaClient,
   userId: number,
