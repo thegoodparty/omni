@@ -1,6 +1,6 @@
 // No 'use client': both consumers (the election-result gate page and the loss
-// page) are already client components, so this stays out of the guarded
-// use-client count without changing the bundle boundary.
+// page) are already client components, so a directive here would change
+// nothing.
 import {
   Alert,
   AlertDescription,

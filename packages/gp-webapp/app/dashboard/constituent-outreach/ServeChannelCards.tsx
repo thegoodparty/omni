@@ -1,7 +1,6 @@
 // No 'use client' directive: this is a plain presentational component with
 // no hooks or browser-only APIs. It only ever renders inside
-// ConstituentOutreachPage, which is already a Client Component — no new
-// entry into the 'use client' ratchet is needed for it.
+// ConstituentOutreachPage, which is already a Client Component.
 import { ChannelCard } from '@styleguide'
 import {
   ClipboardListIcon,
@@ -106,7 +105,7 @@ interface ServeChannelCardsProps {
   onDoorKnockingClick: () => void
   // SMS is behind the `serve-sms-outreach` flag, and the flag is read by the
   // page rather than here so this stays a hookless presentational component
-  // outside the 'use client' ratchet. Undefined means "no SMS on this
+  // without a directive of its own. Undefined means "no SMS on this
   // render" — flag off, or still resolving.
   onSmsClick?: () => void
   // Same contract for the Poll / Survey card and `serve-self-serve-polls`.

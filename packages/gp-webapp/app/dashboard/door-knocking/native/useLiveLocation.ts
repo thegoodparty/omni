@@ -1,8 +1,6 @@
 // Deliberately no 'use client': every importer is already a client component
 // — NativeDoorKnockingPage, which calls this, carries the directive itself,
-// and VoterMapCanvas sits behind next/dynamic (ssr:false). Adding it here
-// would push the 'use client' ratchet (scripts/check-use-client-count.mjs) up
-// for nothing.
+// and VoterMapCanvas sits behind next/dynamic (ssr:false).
 import { useEffect, useState } from 'react'
 
 // A GPS fix worse than this can sit a canvasser several houses — often a

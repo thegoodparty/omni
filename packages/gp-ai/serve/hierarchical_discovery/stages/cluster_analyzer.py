@@ -61,8 +61,6 @@ Writing guidelines:
 - Do not quote the notes.
 - Never use the words "prioritize" or "priorities".
 
-Handling outliers: focus the theme and summary on what most notes share. Do not try to account for every note.
-
 Output:
 1. Theme: one 2-4 word label for the shared concern, in sentence case: capitalize the first word and proper nouns only. One topic only, no "and", "&" or commas. Be specific: "Storm drain maintenance", not "Infrastructure concerns". Keep names as they are: "Main Street flooding".
 2. Issues summary: one sentence, in active voice, saying what is wrong or what these residents want done.
@@ -354,7 +352,11 @@ class ClusterAnalyzer:
         person_metrics = self._calculate_person_level_metrics(messages, total_respondents)
 
         # Prepare example messages (up to max_example_messages) using random sampling
-        if len(messages) > self.max_example_messages:
+        if self.theme_prompt_name == FEEDBACK_CLUSTER_ANALYSIS_PROMPT_NAME:
+            # Feedback themes read every note so a view held by a few people is not sampled away.
+            # Shuffled so the quote and action-item passes, which take the first few, still draw at random.
+            sample_messages = random.sample(messages, len(messages))
+        elif len(messages) > self.max_example_messages:
             # Randomly sample messages for better cluster representation
             sample_messages = random.sample(messages, self.max_example_messages)
         else:
@@ -435,7 +437,7 @@ class ClusterAnalyzer:
                               total_clusters: int, person_metrics: Dict[str, Any]) -> str:
         """Create analysis prompt for cluster theme generation with person-level context"""
 
-        examples_text = "\n".join([f"- {text}" for text in example_texts[:10]])
+        examples_text = "\n".join([f"- {text}" for text in example_texts])
 
         unique_respondents = person_metrics.get('unique_respondents', cluster_size)
         avg_mentions = person_metrics.get('avg_mentions_per_respondent', 1.0)

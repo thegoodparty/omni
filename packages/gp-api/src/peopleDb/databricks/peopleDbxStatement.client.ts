@@ -11,8 +11,12 @@ import {
 } from './peopleDbx.config'
 import type { DbxParam, DbxStatement } from './databricksVoterSql.util'
 
-// Serverless warehouse resume can eat the first 10-20s after an idle period,
-// so this ceiling is deliberately loose. The long tail here is compute
+// Ceiling for the poll, well past the submit's own wait. Serverless warehouse
+// resume can eat the first 10-20s after an idle period, so on a cold warehouse
+// this is the part that spends it: the submit's 10s wait expires and the
+// warehouse cancels the statement, rather than this ceiling firing. The ceiling
+// is what stops a registered statement that runs long after it started, and it
+// stays loose for the same reason it always was — the long tail here is compute
 // startup, and killing it would turn every post-idle request into a 504.
 const STATEMENT_TIMEOUT_MS = 60_000
 
@@ -28,6 +32,24 @@ const MAX_STATEMENT_BYTES = 16_777_216
 // pathologically wide filter selection would hit first.
 const MAX_STATEMENT_PARAMETERS = 10_000
 const POLL_INTERVAL_MS = 500
+
+// How long an ordinary inline read waits inline before the warehouse stops it.
+//
+// 10s is past what a read that is actually returning rows costs: over the 14
+// days to 2026-12-12 the prod warehouse answered 809k gp-api statements at an
+// execution p99 of 0.7s, and the 1,651 that ran past 10s did so almost entirely
+// on compile and capacity queueing, not on the scan (median execution of that
+// group was 0.75s). So a read still waiting at 10s is one the product should
+// retry rather than hold a request open for, and the queue behind it is better
+// off with the statement gone.
+//
+// The one arrival where that trade is close is the first read after a long idle
+// (`waiting_for_compute_duration_ms` over 5s: 225 statements in 14 days, 7.5% of
+// reads arriving more than 10 minutes after the last one, against 0.21% of
+// reads overall). Those are a cold warehouse's resume cost, which the product
+// retries; they are not a reason to hold every other read open for them.
+const DEFAULT_INLINE_WAIT_SECONDS = 10
+
 const TOKEN_EXPIRY_SKEW_MS = 60_000
 
 const RESULT_ROW = z.array(z.string().nullable())
@@ -229,6 +251,14 @@ export class PeopleDbxStatementClient {
   // `rowLimit` caps the statement at the warehouse. It bounds what the API will
   // hand back, so it protects this process's memory, whereas cutting rows after
   // the fact only protects the caller's context.
+  //
+  // The submit CANCELS at the warehouse when its wait expires, so a read that
+  // is still queueing or compiling at the deadline is stopped rather than left
+  // running. That is what makes `signal` meaningful during the submit: a caller
+  // that gives up has nothing left to cancel, because the warehouse already
+  // stopped the statement, and no caller can orphan one by aborting before its
+  // id arrives. `startCsvExport` deliberately does not do this — an export has
+  // to outlive the request that asked for it, so it submits with `0s` and polls.
   async query(
     statement: DbxStatement,
     options: { signal?: AbortSignal; rowLimit?: number; agentRead?: true } = {},
@@ -259,20 +289,46 @@ export class PeopleDbxStatementClient {
             schema: PEOPLE_DBX_SCHEMA,
             format: 'JSON_ARRAY',
             disposition: 'INLINE',
-            wait_timeout: options.agentRead ? '20s' : '30s',
-            on_wait_timeout: options.agentRead ? 'CANCEL' : 'CONTINUE',
+            wait_timeout: options.agentRead
+              ? '20s'
+              : `${DEFAULT_INLINE_WAIT_SECONDS}s`,
+            on_wait_timeout: 'CANCEL',
           },
           options.rowLimit,
           options.agentRead ? signal : undefined,
         )
         submitted(first.statement_id)
+        // `on_wait_timeout: 'CANCEL'` is how this read stops waiting, so a
+        // statement the warehouse cancelled while nobody was aborting it is the
+        // wait expiring, not a broken query. It has to surface as the timeout
+        // every caller already handles — a 504 the product reads as retryable —
+        // rather than as an unmapped response error, which would reach the
+        // boundary as a 500 and tell the user nothing. The agent path keeps its
+        // own classification (`statement_canceled`), so it is left alone.
         const settled = await this.awaitCompletion(
           config,
           first,
           startedAt,
           signal,
           options.agentRead,
-        )
+        ).catch((err: unknown) => {
+          if (
+            !options.agentRead &&
+            err instanceof PeopleDbxResponseError &&
+            err.status === 'CANCELED'
+          ) {
+            // A cancelled request's statement is cancelled at the warehouse
+            // too, so it comes back CANCELED even though the CANCELLED was the
+            // HTTP request's own doing. Answering 504 would put a superseded
+            // read into the >=500 alert filter as a server fault; 499 says what
+            // happened.
+            if (signal?.aborted || requestAbortSignal.getStore()?.aborted) {
+              throw new PeopleDbxClientAbortedError()
+            }
+            throw new PeopleDbxTimeoutError(Date.now() - startedAt)
+          }
+          throw err
+        })
         const columns =
           settled.manifest?.schema?.columns.map((column) => column.name) ?? []
         const rows = [...(settled.result?.data_array ?? [])]

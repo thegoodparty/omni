@@ -103,8 +103,8 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
-        wait_timeout: '30s',
-        on_wait_timeout: 'CONTINUE',
+        wait_timeout: '10s',
+        on_wait_timeout: 'CANCEL',
         warehouse_id: 'wh1',
       })
     })
@@ -184,8 +184,41 @@ describe('PeopleDbxStatementClient', () => {
       )
     })
 
-    // The distinct error type is what lets the caller answer 504 rather than
-    // 500, matching how the Postgres path classifies SQLSTATE 57014.
+    // `on_wait_timeout: 'CANCEL'` is the mechanism that stops an inline read,
+    // and the warehouse reports it as a state on a 200 — so the caller has to
+    // get the timeout type it already classifies as a 504, not an unmapped
+    // response error that surfaces as a 500.
+    it('surfaces a warehouse-cancelled submit as a typed timeout', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'CANCELED' } }),
+      )
+
+      await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
+        PeopleDbxTimeoutError,
+      )
+    })
+
+    // A request that went away is a 499, never a 504: the client-aborted error
+    // exists to keep superseded reads out of the >=500 alert filter, and a
+    // CANCELED first response is exactly what a superseded submit now returns.
+    it('reports a cancelled submit as an aborted client when the request aborted', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ statement_id: 's1', status: { state: 'CANCELED' } }),
+      )
+      const aborter = new AbortController()
+      aborter.abort()
+
+      await expect(
+        requestAbortSignal.run(aborter.signal, () =>
+          client.query(stmt('SELECT 1')),
+        ),
+      ).rejects.toThrow(PeopleDbxClientAbortedError)
+    })
+
+    // The typed timeout is what lets the caller answer 504 rather than 500. The
+    // winner of this race has to be decided by whether the caller actually
+    // aborted, not by which check `awaitCompletion` happened to reach first: a
+    // cancel-on-abort can come back as CANCELED too, and that is a 499.
     it('raises a typed timeout once the ceiling passes', async () => {
       const start = Date.now()
       vi.spyOn(Date, 'now').mockImplementation(() => start)
