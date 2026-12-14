@@ -102,122 +102,51 @@ describe('PriorityResultsView', () => {
         },
       })
 
-    it('shows who answered and the answers that count as seats', () => {
+    it('shows what people said so far under a label saying it is not a good read yet', () => {
       renderView(early())
 
-      expect(screen.getByText('People who answered')).toBeInTheDocument()
-      expect(screen.getByText('25 by text')).toBeInTheDocument()
-      // 25 answered, but only 18 count toward a balanced read.
+      const read = screen.getByTestId('results-read-quality')
       expect(
-        screen.getByText('18 of the 96 answers we need.'),
+        within(read).getByRole('heading', { name: 'Not a good read yet' }),
       ).toBeInTheDocument()
-      expect(screen.queryByText(/groups heard/)).not.toBeInTheDocument()
-      const arc = screen.getByRole('img', {
-        name: '18 of the 96 answers we need',
-      })
-      expect(arc.querySelectorAll('[data-state="heard"]')).toHaveLength(19)
-      expect(arc.querySelectorAll('[data-state="needed"]')).toHaveLength(81)
-      expect(screen.getByText('Still needed')).toBeInTheDocument()
-    })
-
-    // jsdom applies no CSS, so this pins the classes that pick one by width.
-    it('shows the seats from lg up and the bar below it', () => {
-      renderView(early())
-
-      const arc = screen.getByRole('img', {
-        name: '18 of the 96 answers we need',
-      })
-      expect(arc).toHaveClass('hidden', 'lg:block')
-      expect(screen.getByText('Heard').closest('ul')).toHaveClass(
-        'hidden',
-        'lg:flex',
+      expect(read).toHaveTextContent(
+        'Still need to hear from men, and a few more answers from people 65 and over.',
       )
-      const bar = screen.getByRole('progressbar', {
-        name: '18 of the 96 answers we need',
-      })
-      expect(bar).toHaveClass('lg:hidden')
-      expect(bar).not.toHaveClass('hidden')
+      expect(read).toHaveTextContent(
+        'What people said so far may not reflect all of Asheville.',
+      )
+      expect(screen.getByText('Top themes')).toBeInTheDocument()
+      expect(screen.getByText('Drains back up into homes')).toBeInTheDocument()
+      expect(screen.getByTestId('heat-grid')).toBeInTheDocument()
+      expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
     })
 
-    it('holds back the themes, the map and the comparison behind one line', () => {
+    it('counts people, never the answers a read still needs', () => {
       renderView(early())
 
       expect(
-        screen.getByText(
-          "We'll show what people said once every group has enough answers, so a few loud voices can't tip the read.",
-        ),
+        screen.getByText('25 people have answered so far (25 by text).'),
       ).toBeInTheDocument()
-      expect(screen.queryByText('Top themes')).not.toBeInTheDocument()
+      expect(screen.queryByText(/answers we need/)).not.toBeInTheDocument()
       expect(
-        screen.queryByText('Drains back up into homes'),
+        screen.queryByRole('img', { name: /answers we need/ }),
       ).not.toBeInTheDocument()
-      expect(screen.queryByTestId('heat-grid')).not.toBeInTheDocument()
-      expect(
-        screen.queryByText("Who you're hearing from"),
-      ).not.toBeInTheDocument()
-    })
-
-    it('names the groups it still needs', () => {
-      renderView(early())
-
-      expect(
-        screen.getByText('Still need: men and people 65 and over.'),
-      ).toBeInTheDocument()
-      expect(screen.queryByText(/haven't answered/)).not.toBeInTheDocument()
-      expect(screen.queryByText('Hear from more')).not.toBeInTheDocument()
-    })
-
-    it('asks for a few more answers when every group has some', () => {
-      renderView(
-        results({
-          readStatus: {
-            answers: 40,
-            needed: 46,
-            groupsHeard: 10,
-            groupsTotal: 12,
-            good: false,
-            status: 'notYetRepresentative',
-            underrepresented: ['age65plus', 'age55to64'],
-            unheard: [],
-            checkOut: true,
-          },
-        }),
-      )
-
-      expect(
-        screen.getByRole('heading', { name: 'A few groups need more answers' }),
-      ).toBeInTheDocument()
-      expect(
-        screen.getByText('Still need: people 65 and over and people 55 to 64.'),
-      ).toBeInTheDocument()
-    })
-
-    it('waits on enough answers when the district could not be read', () => {
-      renderView(
-        results({
-          readStatus: {
-            answers: 30,
-            needed: 100,
-            groupsHeard: 0,
-            groupsTotal: 0,
-            good: false,
-            status: 'tooEarly',
-            underrepresented: [],
-            checkOut: true,
-          },
-        }),
-      )
-
-      expect(
-        screen.getByText(
-          "We'll show what we heard once enough people have answered.",
-        ),
-      ).toBeInTheDocument()
-      expect(screen.queryByRole('img')).not.toBeInTheDocument()
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Joined your civic panel'),
+      ).not.toBeInTheDocument()
     })
 
-    it('sends Get answers back to the priority to ask the agent', () => {
+    it('says your district when the place is not known', () => {
+      place.current = null
+      renderView(early())
+
+      expect(screen.getByTestId('results-read-quality')).toHaveTextContent(
+        'What people said so far may not reflect all of your district.',
+      )
+    })
+
+    it('offers Get answers beside the label, below Download', () => {
       renderView(early())
 
       expect(screen.getByRole('link', { name: 'Get answers' })).toHaveAttribute(
@@ -244,7 +173,7 @@ describe('PriorityResultsView', () => {
       }),
     )
 
-    expect(screen.queryByTestId('results-held-back')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('results-read-quality')).not.toBeInTheDocument()
     const warning = screen.getByTestId('results-short-civic-panel')
     expect(warning).toHaveTextContent('Your civic panel is short of its goal')
     expect(warning).toHaveTextContent(
@@ -259,21 +188,48 @@ describe('PriorityResultsView', () => {
   it('shows everything once there is a good read', () => {
     renderView(results())
 
-    expect(screen.queryByTestId('results-held-back')).not.toBeInTheDocument()
+    const read = screen.getByTestId('results-read-quality')
+    expect(
+      within(read).getByRole('heading', { name: 'This is a good read' }),
+    ).toBeInTheDocument()
+    expect(read).toHaveTextContent("You've heard from every group.")
+    expect(read).not.toHaveTextContent('may not reflect')
+    expect(
+      screen.queryByRole('link', { name: 'Get answers' }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText('Top themes')).toBeInTheDocument()
     expect(screen.getByText("Who you're hearing from")).toBeInTheDocument()
     expect(screen.getByTestId('heat-grid')).toBeInTheDocument()
   })
 
-  it('shows who answered, the panel and the map', () => {
+  it('leads with who answered and Download all responses', () => {
     renderView(results())
 
     expect(screen.getByText('What we heard on Flooding')).toBeInTheDocument()
-    expect(screen.getByText('People who answered')).toBeInTheDocument()
-    expect(screen.getByText('Joined your civic panel')).toBeInTheDocument()
-    expect(screen.getByText('25 by text')).toBeInTheDocument()
-    expect(screen.getByText('6')).toBeInTheDocument()
+    expect(
+      screen.getByText('25 people have answered so far (25 by text).'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Download all responses' }),
+    ).toHaveAttribute('href', '/api/v1/priorities/p1/results/comments/download')
     expect(screen.getByTestId('heat-grid')).toHaveTextContent('1')
+  })
+
+  it('offers no download before anyone has answered', () => {
+    renderView(
+      results({
+        respondents: {
+          total: 0,
+          byChannel: { text: 0, phoneBanking: 0, doorKnocking: 0 },
+          joinedCivicPanel: 0,
+        },
+        themes: [],
+      }),
+    )
+
+    expect(
+      screen.queryByRole('link', { name: 'Download all responses' }),
+    ).not.toBeInTheDocument()
   })
 
   it('shows the themes across every send, with how many people each covers', () => {
@@ -513,7 +469,7 @@ describe('PriorityResultsView', () => {
     })
   })
 
-  it('leaves the themes out while the results are held back', () => {
+  it('counts the themes shown before a good read too', () => {
     renderView(
       results({
         readStatus: {
@@ -534,8 +490,7 @@ describe('PriorityResultsView', () => {
         .mock.calls.find(
           ([event]) => event === EVENTS.Priorities.ResultsViewed,
         ) ?? []
-    expect(properties).toMatchObject({ heldBack: true })
-    expect(properties).not.toHaveProperty('themes')
+    expect(properties).toMatchObject({ heldBack: false, themes: 1 })
   })
 })
 
@@ -606,7 +561,7 @@ describe('PriorityResultsView theme responses', () => {
     ).toBeInTheDocument()
   })
 
-  it("downloads one theme's responses from the theme, and all of them from the list", async () => {
+  it("downloads one theme's responses from the theme, and all of them from the top", async () => {
     api.mock('GET /v1/priorities/:id/results/themes/:themeId/comments', {
       status: 200,
       data: { themeId: 't1', comments: [] },
@@ -654,7 +609,7 @@ describe('PriorityResultsView theme responses', () => {
     ).toBeInTheDocument()
   })
 
-  it('offers no responses or download while the results are held back', () => {
+  it('opens a theme before the read is good', () => {
     renderView(
       results({
         readStatus: {
@@ -670,11 +625,13 @@ describe('PriorityResultsView theme responses', () => {
     )
 
     expect(
-      screen.queryByRole('button', { name: /view responses/i }),
-    ).not.toBeInTheDocument()
+      screen.getByRole('button', {
+        name: 'View responses for Drains back up into homes',
+      }),
+    ).toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: /download/i }),
-    ).not.toBeInTheDocument()
+      screen.getByRole('link', { name: 'Download all responses' }),
+    ).toBeInTheDocument()
   })
 })
 

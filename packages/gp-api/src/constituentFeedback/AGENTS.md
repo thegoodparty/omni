@@ -132,17 +132,17 @@ uploadUrl, fields, expiresAt }`, a presigned POST. `@AllowVolunteer()`.
 - `GET /?personId=`: that person's memos, newest first, with their accepted
   tags. Default posture: owner or campaign manager (a volunteer gets 403),
   since it is the CRM's record of a person.
-- `GET efforts/:outreachId/report`: denominators, the latest run, themes.
+- `GET efforts/:outreachId/report`: denominators, the latest run, themes,
+  and the send's `priorityId` (null when none), so the webapp can open a
+  priority send's What we heard on the priority's results page.
 - `GET efforts/:outreachId/export`: every note on the effort as a CSV
   download, confirmed and pending, not the report's 200-note display cap.
   Same access posture as the report. Generated from the database rows, never
   from the pipeline's S3 input file; `services/feedbackNotesExport.service.ts`.
-  On a text send (Serve or Win) it is one row per person texted instead:
-  one `ContactInteractionText` per recipient, so non-repliers are rows too,
-  paged 1,000 at a time. Columns `Name, Phone, Texted at, Replied, Reply text,
-  Opted out`; several replies share one cell in time order. `Opted out` comes
-  from `ContactInteractionText.optedOutAt` (open question: Peerly's own flag
-  via the opt-out reconcile job is the alternative).
+  On a text send (Serve or Win) it is one row per reply with words instead
+  (`textRepliesWhere`, so no opt-outs or empty bodies), oldest first, paged
+  1,000 at a time. Columns `Replied at, Reply`: nothing that identifies who
+  sent it (`docs/adr/2026-12-14-text-send-download-is-words-only.md`).
 - `POST efforts/:outreachId/synthesize`: start a run. 422
   `{ confirmed, required }` under the floor, 429 in the cooldown, 409 while
   one is in flight.
@@ -274,8 +274,8 @@ rows minus opt-outs and empty bodies (`textRepliesWhere` in
 `feedbackReport.service.ts`, the one predicate the floor, the run and the
 denominators share), each keyed by the reply row's id so the ingest can
 find it again; a reply is the constituent's own words and needs no
-confirming. Two ways in: the report's button (`trigger: 'button'`), which
-is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
+confirming. Two ways in: the synthesize route (`trigger: 'button'`, which
+no webapp surface calls today), which is also refused inside `SYNTHESIS_COOLDOWN_MS` (10 minutes since the last
 completed run), and the effort completing (a turf's Done in
 `doorKnockingTurf.service.ts`, a list's last call in
 `phoneBankingCall.service.ts`, a text send's committed results upload in
@@ -318,8 +318,8 @@ from its `CampaignPosition`s first.
 send's memos or replies, loaded exactly as its own effort run would load
 them, against the same floor. It has no route and no cooldown of its own.
 `requestRunOnEffortCompleted` starts it alongside the effort's own run
-whenever a send on a priority finishes, and the report's Summarize button
-starts it after the send's own run, so the priority's themes never trail a
+whenever a send on a priority finishes, and the synthesize route starts it
+after the send's own run, so the priority's themes never trail a
 send's. Either way it runs whatever that send's own floor is, so a
 door walk after a text re-pools the same priority and the new run supersedes
 the last. The activeKey is `<org>:priority:<priorityId>`. A send that finishes
@@ -430,8 +430,6 @@ people who sent them, `confirmed` equals `memos` and `pending` is 0, and
 no issues, no actor, `confirmedAt` the moment it arrived). A theme page's
 reply member carries `textReplyId` and a null `feedbackId`. Nothing in the
 report, themes or the memo export ever returns the number a reply came from.
-The text-send export is the one exception: it lists each recipient's name and
-phone, and only an owner or campaign manager can download it.
 
 ## Tags
 

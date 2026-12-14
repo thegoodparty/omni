@@ -24,7 +24,7 @@ const DownloadNotesLink = ({
   if (!hasNotes) return null
 
   return (
-    <Button asChild variant="outline" size="small">
+    <Button asChild>
       <a
         href={`/api${API_VERSION_PREFIX}/constituent-feedback/efforts/${outreachId}/export`}
         download

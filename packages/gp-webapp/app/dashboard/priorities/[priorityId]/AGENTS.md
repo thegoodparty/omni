@@ -371,19 +371,15 @@ every dimension, so the groups can all have 3 before the total reaches the
 floor; the read is then `notYetRepresentative` with every group heard
 (`groupsHeard` equals `groupsTotal`), and the copy says "Need a few more
 answers overall" (`READ_STATUS_COPY`). It is a floor, not a promise, and no screen shows it: only analytics
-(`answersFloor`) and sizing read it. What the seats and bar show is
-`representativeAnswers` of `representativeNeeded`: the district's floor
+(`answersFloor`) and sizing read it. `representativeAnswers` of
+`representativeNeeded` is the district's floor
 (at least `answersNeeded` of the smallest major group), and the answers that
 count toward a balanced read of it. On each dimension the major groups
 share the floor by their part of the district (small groups and the pooled
 `other` hold no seats), a major group's answers count up to its share, the
 dimension furthest behind sets the count, and it never passes the people
-heard. So a group heard from plenty fills no extra seats, every group at its
-share means every major group has its three, and a good read fills every
-seat. Uncoded answers
-fill no seat yet. When the district cannot be read it is `answers` of
-`needed`. A read served before the fields existed falls back the same way
-(`representativeCount`).
+heard. Uncoded answers count toward nothing yet. No screen shows either
+count: the official sees whether it is a good read and what it is short of.
 `underrepresented` names, in `batchTargets` order (`civicPanelAllocation.util.ts`),
 the one or two groups short of three answers, largest share first; every
 tract reads as `unreachedAreas` (`underrepresentedGroupName` in contracts:
@@ -406,38 +402,27 @@ results page loads its results with `PriorityResultsLoader`.
 `<priority>` context of the priority flow and the Chief of Staff's
 `<priorities>`.
 
+- **The read is a label, not a gate** (`docs/adr/2026-12-14-what-was-heard-shows-at-any-read.md`).
+  What was heard is there to read as soon as anyone was asked, so "See
+  what we heard" (primary, to the results page) leads, and Get answers
+  (outline) is the way to a better read beside it. No seats, bar or answer
+  counts: those read as a quota to fill before anything shows.
 - **Phone** (below `lg`): a short bar outside the scroll: back, the title on
   one line, and a list button that opens "Where this stands" in the steps
-  sheet. Under it, while a check is out and the read is short, the count
-  ("34 of the 100 answers we need", `READ_STATUS_COPY.progress`), then a
-  row of its own with a thin red bar (`bg-destructive`, whatever the
-  status: the red is the signal the read isn't done) and Get answers. It
-  names no groups: `READ_STATUS_COPY.statusLine` ("Still need to hear from
-  men", "Need a few more answers from women and people 65 and over") is the
-  results page's. A good read
-  is a check, "You've heard from every group" (or "Enough people have
-  answered") with See what we heard beside it. Before a check is out with residents (`readStatus.checkOut`) the row
-  reads "No one asked yet" with no bar and no button, and while a follow-up
-  text is scheduled "Follow-up text to N people on Nov 3" stands in for the
-  button (`READ_STATUS_COPY.canGetAnswers`). The text links to the results page; the button is the one action.
+  sheet. Under it the read mark (a check on a good read, else the status
+  dot) and `READ_STATUS_COPY.statusLine` ("Still need to hear from men",
+  "You've heard from every group"), clamped to two lines, then a row with
+  See what we heard and Get answers. Before a check is out with residents
+  (`readStatus.checkOut`) the line reads "No one asked yet" with no buttons,
+  and while a follow-up text is scheduled "Follow-up text to N people on
+  Nov 3" stands in for Get answers (`READ_STATUS_COPY.canGetAnswers`).
 - **Desktop**: a 56px bar across the chat and the rail holds back and the
   title, so there is no title in the scroll with the flag on. The rail opens
-  with the status label and dot, the answer seats (below), "34 of the 100
-  answers we need" with a key (Heard, Still needed), and below `lg` the
-  same red bar as the phone; like the phone it names no groups. Then Get
-  answers, a quiet "What we heard" link, then "Where
-  this stands". With a good read the rail has See what we heard and
-  no second link to the same page.
-- **The answer seats** (`components/AnswerSeats.tsx`) are the civic panel's
-  100-seat arc (`seatSpots` from `citizens-panel/components/panelCharts.ts`,
-  reused, never changed for this), people, not groups: the share of
-  `representativeNeeded` that `representativeAnswers` fills, left to right,
-  in primary blue, the rest in a light grey ring. The arc is never full while
-  an answer is still needed, nor empty once one counts. They show from `lg`
-  up only; below it the rail block and the results held card keep the bar,
-  and the phone strip its thin bar, with the same numbers.
-  The switch is CSS (`hidden lg:block` / `lg:hidden`), never a width check,
-  so nothing jumps on load.
+  with the read mark and `READ_STATUS_COPY.readQuality` ("This is a good
+  read" or "Not a good read yet"; "No one asked yet" before a check is
+  out), the status line, See what we heard, Get answers, then "Where this
+  stands". Before the read status loads the rail falls back to the quiet
+  "What we heard" link under the steps.
 - **Get answers** queues one hidden `GET_ANSWERS_MESSAGE` turn (contracts,
   `GET_ANSWERS_MARKER`) behind any turn in flight, filtered from the
   transcript like the other app turns. It is a detour that returns: the agent
@@ -481,25 +466,27 @@ results page loads its results with `PriorityResultsLoader`.
 
 `/dashboard/priorities/[priorityId]/results`, titled "What we heard on" the
 priority to match each send's own "What we heard" report, and reached from
-the good read row and the "What we heard" link in the rail, pools every send linked to the
+See what we heard on the rail and phone strip, and from a priority send's
+"What we heard" in the outreach drawer, pools every send linked to the
 priority (`Outreach.priorityId`) through `GET /v1/priorities/:id/results`
 (gp-api `PriorityResultsService`): who answered (with the channels that
 brought answers under the count), how many of those people are now civic
 panel members, a heat grid of where they live, and who you're hearing from
 against the district. The response also carries reach and answers per send; the page
-does not list sends, since the tiles already give those counts.
+does not list sends, since the answered line gives those counts.
 
-Before a good read it shows the answered tiles, then a card with the status,
-the answer seats, larger and centered, with their key and "34 of the 100
-answers we need." (the bar instead below `lg`), one line (`READ_STATUS_COPY.heldBack`) holding back the themes, the
-map and who you're hearing from, "Still need: men and people 65 and over."
-(`READ_STATUS_COPY.stillNeed`), and a Get answers button. It never says nobody
-answered. After, it shows everything below. A read with `shortCivicPanel`
-(every send asked a civic panel that ran out of texts, short of its goal)
-shows everything below too, under an info `Alert` with the civic panel
-page's `shortOfGoal` words and Get answers inside it, the way the poll
-results page puts its gather button in its low confidence Alert;
-`Results Viewed` then sends `heldBack` false.
+Whatever the read, the page leads with the title, "N people have answered
+so far" with the channels (`RESULTS_COPY.answeredLine`) and Download all
+responses as its primary action on the right, then the read as a label
+(`results-read-quality`): the status dot, "This is a good read" or "Not a
+good read yet", the status line, and before a good read "What people said so
+far may not reflect all of {place}." (`READ_STATUS_COPY.earlyCaveat`) with
+Get answers. Then everything below: themes, where people answered from and
+who you're hearing from. A read with `shortCivicPanel` (every send asked a
+civic panel that ran out of texts, short of its goal) shows its info
+`Alert` with the civic panel page's `shortOfGoal` words and Get answers in
+place of the label. `Results Viewed` sends `heldBack` false and `themes`
+always.
 
 - **Behind `serve-citizen-panels`.** The link renders only with the flag on,
   the page reads the flag server-side (`getFlagVariants`) and 404s when off,
@@ -563,7 +550,7 @@ results page puts its gather button in its low confidence Alert;
   response carries none (`GET /v1/priorities/:id/results/themes/:themeId/comments`).
   A door or phone note is labeled "Notes from a conversation", never quoted
   as the resident's own words. Download responses (in the theme) and
-  Download all responses (under the list) are plain same-origin links to
+  Download all responses (the page's primary action, top right) are plain same-origin links to
   gp-api's CSV of comment and theme, the polls `DownloadResults` pattern.
   Neither fires an event: the poll page's theme view and download fire
   none.

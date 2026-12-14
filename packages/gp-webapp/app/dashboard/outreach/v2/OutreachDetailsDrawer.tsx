@@ -1395,6 +1395,14 @@ export const OutreachDetailsDrawer = ({
       >
         {row && (
           <>
+            {/* What people said is why an official opens a finished text,
+                so it leads the drawer as its main action. It says nothing
+                until somebody has replied, and a send on a priority opens
+                the priority's results, the same page Priorities shows. */}
+            {isServe && isSms && isCompleted && (
+              <WhatWeHeardLink outreachId={row.id} isServe primary />
+            )}
+
             {(audienceName || audienceLabels.length > 0) && (
               // "Applied filters" describes what BUILT the audience, which is
               // the right title for a send composed out of voter-file
@@ -1608,16 +1616,6 @@ export const OutreachDetailsDrawer = ({
                 filters — see SmsRepliesSection's own note. */}
             {isServe && isSms && isCompleted && (
               <>
-                {/* The replies are grouped into themes the way a turf's
-                    notes are, so a send with replies gets the same way into
-                    its report. The counted link rather than the drawer's
-                    action: it says nothing until somebody has replied, which
-                    for a text send is the whole question. */}
-                <WhatWeHeardLink
-                  outreachId={row.id}
-                  isServe
-                  className="rounded-lg border border-border bg-card p-4"
-                />
                 <SmsRepliesSection outreachId={row.id} mode="serve" />
               </>
             )}

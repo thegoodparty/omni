@@ -14,8 +14,6 @@ import {
   AlertTitle,
   Badge,
   Button,
-  cn,
-  Progress,
   Spinner,
   IconButton,
   Tooltip,
@@ -32,12 +30,9 @@ import { clientRequest } from 'gpApi/typed-request'
 import { RESULTS_COPY } from '../resultsCopy'
 import {
   READ_STATUS_COPY,
-  READ_PROGRESS_TONE,
   READ_STATUS_DOT,
   getAnswersHref,
-  readPercent,
 } from '../../readStatusCopy'
-import { AnswerSeatsArc, AnswerSeatsLegend } from '../../components/AnswerSeats'
 import { READ_STATUS_PROPERTY } from '../../readStatusProperty'
 import { CivicPanelBloom } from 'app/dashboard/contacts/citizens-panel/components/CivicPanelBloom'
 import { useServePlace } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
@@ -69,24 +64,6 @@ const Section = ({
   </section>
 )
 
-const Stat = ({
-  label,
-  value,
-  detail,
-}: {
-  label: string
-  value: number
-  detail?: string | null
-}) => (
-  <div className="rounded-lg border border-border bg-background p-4">
-    <p className="text-xs text-muted-foreground">{label}</p>
-    <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
-      {value.toLocaleString()}
-    </p>
-    {detail && <p className="mt-1 text-xs text-muted-foreground">{detail}</p>}
-  </div>
-)
-
 export const PriorityResultsView = ({
   priorityId,
   title,
@@ -98,9 +75,6 @@ export const PriorityResultsView = ({
 }) => {
   const { respondents, readStatus } = results
   const place = useServePlace()
-  // A civic panel short of its goal shows what it heard with a warning
-  // rather than holding it back.
-  const shown = readStatus.good || readStatus.shortCivicPanel === true
   const [openTheme, setOpenTheme] = useState<PriorityTheme | null>(null)
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -108,7 +82,7 @@ export const PriorityResultsView = ({
   useEffect(() => {
     trackEvent(EVENTS.Priorities.ResultsViewed, {
       priorityId,
-      heldBack: !shown,
+      heldBack: false,
       readStatus: READ_STATUS_PROPERTY[readStatus.status],
       answers: readStatus.answers,
       answersFloor: readStatus.needed,
@@ -117,11 +91,11 @@ export const PriorityResultsView = ({
       respondentCount: respondents.total,
       joinedCivicPanel: respondents.joinedCivicPanel,
       representationShown: results.groups.length > 0,
-      ...(shown ? { themes: results.themes.length } : {}),
+      themes: results.themes.length,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [priorityId])
-  if (openTheme && shown) {
+  if (openTheme) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 lg:p-6">
         <PollThemeDetail
@@ -146,115 +120,95 @@ export const PriorityResultsView = ({
   }
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 lg:p-6">
-      <div className="flex flex-col gap-1">
-        <Link
-          href={`/dashboard/priorities/${encodeURIComponent(priorityId)}`}
-          className="flex items-center gap-1 text-sm text-muted-foreground no-underline hover:underline"
-        >
-          <ArrowLeftIcon className="size-4" aria-hidden />
-          {RESULTS_COPY.backToPriority}
-        </Link>
-        <h1 className="text-xl font-semibold text-foreground">
-          {RESULTS_COPY.pageTitle(title)}
-        </h1>
-        <p className="text-sm text-muted-foreground">{RESULTS_COPY.caption}</p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <Stat
-          label={RESULTS_COPY.answered}
-          value={respondents.total}
-          detail={RESULTS_COPY.byChannel(respondents.byChannel)}
-        />
-        <Stat
-          label={RESULTS_COPY.joinedPanel}
-          value={respondents.joinedCivicPanel}
-        />
-      </div>
-
-      {!readStatus.good && shown ? (
-        <Alert
-          variant="info"
-          icon={<InfoIcon className="size-4" />}
-          data-testid="results-short-civic-panel"
-        >
-          <AlertTitle>{SERVE_CITIZENS_PANEL_COPY.shortOfGoal.title}</AlertTitle>
-          <AlertDescription>
-            <p>{SERVE_CITIZENS_PANEL_COPY.shortOfGoal.line(place)}</p>
-            {READ_STATUS_COPY.canGetAnswers(readStatus) ? (
-              <div className="mt-3">
-                <Button asChild size="small">
-                  <Link href={getAnswersHref(priorityId)}>
-                    {READ_STATUS_COPY.getAnswers}
-                  </Link>
-                </Button>
-              </div>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {shown ? (
-        <HeardSections
-          priorityId={priorityId}
-          results={results}
-          onOpenTheme={setOpenTheme}
-        />
-      ) : (
-        <section
-          data-testid="results-held-back"
-          className="flex flex-col gap-3 rounded-xl border border-border bg-background p-5"
-        >
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <span
-              aria-hidden
-              className={`size-2 shrink-0 rounded-full ${READ_STATUS_DOT[readStatus.status]}`}
-            />
-            {READ_STATUS_COPY.label(readStatus)}
-          </h2>
-          {readStatus.groupsTotal > 0 ? (
-            <div className="flex flex-col gap-2 lg:items-center">
-              {/* Seats on a computer, the bar below lg, by CSS alone so the
-                  card never jumps. */}
-              <AnswerSeatsArc
-                readStatus={readStatus}
-                className="hidden max-w-80 lg:block"
-              />
-              <AnswerSeatsLegend
-                readStatus={readStatus}
-                className="hidden justify-center lg:flex"
-              />
-              <p className="text-sm font-semibold text-foreground">
-                {READ_STATUS_COPY.progress(readStatus)}.
-              </p>
-              <Progress
-                value={readPercent(readStatus)}
-                aria-label={READ_STATUS_COPY.progress(readStatus)}
-                className={cn(
-                  'h-2 lg:hidden',
-                  READ_PROGRESS_TONE[readStatus.status],
-                )}
-              />
-            </div>
-          ) : null}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <Link
+            href={`/dashboard/priorities/${encodeURIComponent(priorityId)}`}
+            className="flex items-center gap-1 text-sm text-muted-foreground no-underline hover:underline"
+          >
+            <ArrowLeftIcon className="size-4" aria-hidden />
+            {RESULTS_COPY.backToPriority}
+          </Link>
+          <h1 className="text-xl font-semibold text-foreground">
+            {RESULTS_COPY.pageTitle(title)}
+          </h1>
           <p className="text-sm text-muted-foreground">
-            {READ_STATUS_COPY.heldBack(readStatus)}
+            {RESULTS_COPY.answeredLine(
+              respondents.total,
+              RESULTS_COPY.byChannel(respondents.byChannel),
+            )}
           </p>
-          {readStatus.checkOut && READ_STATUS_COPY.namesGroups(readStatus) ? (
-            <p className="text-sm text-foreground">
-              {READ_STATUS_COPY.stillNeed(readStatus)}
-            </p>
-          ) : null}
-          {READ_STATUS_COPY.canGetAnswers(readStatus) ? (
-            <Button asChild size="small" className="self-start">
-              <Link href={getAnswersHref(priorityId)}>
-                {READ_STATUS_COPY.getAnswers}
-              </Link>
-            </Button>
-          ) : null}
-        </section>
-      )}
+        </div>
+        {respondents.total > 0 ? (
+          <div className="shrink-0">
+            <PriorityCommentsDownload priorityId={priorityId} primary />
+          </div>
+        ) : null}
+      </div>
+
+      <ReadQuality priorityId={priorityId} results={results} place={place} />
+
+      <HeardSections results={results} onOpenTheme={setOpenTheme} />
     </div>
+  )
+}
+
+// Whether what was heard is a good read, above what was heard rather than
+// in its place: the official sees the answers either way.
+const ReadQuality = ({
+  priorityId,
+  results,
+  place,
+}: {
+  priorityId: string
+  results: PriorityResults
+  place: string | null
+}) => {
+  const { readStatus } = results
+  const getAnswers = READ_STATUS_COPY.canGetAnswers(readStatus) ? (
+    <Button asChild variant="outline" size="small" className="self-start">
+      <Link href={getAnswersHref(priorityId)}>
+        {READ_STATUS_COPY.getAnswers}
+      </Link>
+    </Button>
+  ) : null
+  if (!readStatus.good && readStatus.shortCivicPanel === true) {
+    return (
+      <Alert
+        variant="info"
+        icon={<InfoIcon className="size-4" />}
+        data-testid="results-short-civic-panel"
+      >
+        <AlertTitle>{SERVE_CITIZENS_PANEL_COPY.shortOfGoal.title}</AlertTitle>
+        <AlertDescription>
+          <p>{SERVE_CITIZENS_PANEL_COPY.shortOfGoal.line(place)}</p>
+          {getAnswers ? <div className="mt-3">{getAnswers}</div> : null}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+  return (
+    <section
+      data-testid="results-read-quality"
+      className="flex flex-col gap-2 rounded-xl border border-border bg-background p-5"
+    >
+      <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+        <span
+          aria-hidden
+          className={`size-2 shrink-0 rounded-full ${READ_STATUS_DOT[readStatus.status]}`}
+        />
+        {READ_STATUS_COPY.readQuality(readStatus)}
+      </h2>
+      <p className="text-sm text-foreground">
+        {READ_STATUS_COPY.statusLine(readStatus)}.
+      </p>
+      {readStatus.good ? null : (
+        <p className="text-sm text-muted-foreground">
+          {READ_STATUS_COPY.earlyCaveat(place)}
+        </p>
+      )}
+      {getAnswers}
+    </section>
   )
 }
 
@@ -291,14 +245,10 @@ const ThemeSignal = ({ voices }: { voices: ThemeVoices }) => {
   )
 }
 
-// Themes, the map and the census comparison: only once the answers are
-// enough to say what the community thinks.
 const HeardSections = ({
-  priorityId,
   results,
   onOpenTheme,
 }: {
-  priorityId: string
   results: PriorityResults
   onOpenTheme: (theme: PriorityTheme) => void
 }) => (
@@ -361,11 +311,6 @@ const HeardSections = ({
             </li>
           ))}
         </ol>
-      )}
-      {results.themes.length > 0 && (
-        <div>
-          <PriorityCommentsDownload priorityId={priorityId} />
-        </div>
       )}
     </Section>
 

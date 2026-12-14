@@ -8,7 +8,6 @@ import type {
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
-import { reportQueryKey } from '../queries'
 import { useSearchParams } from 'next/navigation'
 import WhatWeHeardPage from './WhatWeHeardPage'
 
@@ -17,20 +16,6 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => {
     await importOriginal<typeof import('helpers/analyticsHelper')>()
   return { ...actual, trackEvent: vi.fn() }
 })
-
-// A disabled Summarize says why in its tooltip, which opens on the focusable
-// wrapper the styleguide's disabled-tooltip pattern puts around it.
-const expectReason = async (text: string) => {
-  const trigger = await waitFor(() => {
-    const wrapper = screen
-      .getByRole('button', { name: 'Summarize notes' })
-      .closest('[data-slot="tooltip-trigger"]')
-    expect(wrapper).not.toBeNull()
-    return wrapper as HTMLElement
-  })
-  fireEvent.focus(trigger)
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(text)
-}
 
 // The real layout pulls in the user, the campaign and the nav, none of which
 // this page's states depend on.
@@ -119,6 +104,7 @@ const report = (
 ): FeedbackReportResponse => ({
   question: 'What should the city fix first?',
   channel: 'door_knock',
+  priorityId: null,
   floor: 5,
   denominators: { conversations: 84, memos: 61, confirmed: 54, pending: 7 },
   run: null,
@@ -318,7 +304,7 @@ describe('WhatWeHeardPage', () => {
   })
 
   describe('while a run is in flight', () => {
-    it('shows the banner with every note under it, and no button', async () => {
+    it('shows the banner with every note under it', async () => {
       mockReport(report({ run: run('running') }))
       renderPage()
 
@@ -335,9 +321,6 @@ describe('WhatWeHeardPage', () => {
       expect(
         screen.getByText('He thinks the new bike lanes slow down deliveries.'),
       ).toBeInTheDocument()
-      expect(
-        screen.queryByRole('button', { name: 'Summarize notes' }),
-      ).toBeNull()
     })
 
     it('polls until the run lands, then shows the themes in place', async () => {
@@ -400,7 +383,9 @@ describe('WhatWeHeardPage', () => {
       expect(
         await screen.findByRole('heading', { name: 'What people said so far' }),
       ).toBeInTheDocument()
-      await expectReason('Themes appear after 5 confirmed notes.')
+      expect(
+        screen.getByText('Themes appear after 5 confirmed notes.'),
+      ).toBeInTheDocument()
       expect(
         screen.getByText(
           'She wants the storm drains on Elm cleared before winter.',
@@ -408,10 +393,6 @@ describe('WhatWeHeardPage', () => {
       ).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: /see details/i })).toBeNull()
       expect(screen.queryByText('Street flooding')).toBeNull()
-      // Pressing it could only come back with the reason above.
-      expect(
-        screen.getByRole('button', { name: 'Summarize notes' }),
-      ).toBeDisabled()
     })
 
     it('takes the floor from the report rather than knowing it', async () => {
@@ -428,7 +409,9 @@ describe('WhatWeHeardPage', () => {
       )
       renderPage()
 
-      await expectReason('Themes appear after 8 confirmed notes.')
+      expect(
+        await screen.findByText('Themes appear after 8 confirmed notes.'),
+      ).toBeInTheDocument()
     })
   })
 
@@ -560,192 +543,29 @@ describe('WhatWeHeardPage', () => {
   })
 
   describe('when the last run failed', () => {
-    it('says so, offers the button again, and keeps the previous themes', async () => {
+    it('says so and keeps the previous themes', async () => {
       mockReport(report({ run: run('failed'), themes: [theme()] }))
       renderPage()
 
       expect(
         await screen.findByText("We couldn't summarize this time."),
       ).toBeInTheDocument()
-      expect(
-        screen.getByRole('button', { name: 'Summarize notes' }),
-      ).toBeEnabled()
       expect(screen.getByText('Street flooding')).toBeInTheDocument()
     })
   })
 
-  describe('the button', () => {
-    it('starts a run and shows the banner once the report says so', async () => {
-      let posted = 0
+  describe('the bar', () => {
+    it('offers the download as its one action, and no Summarize', async () => {
       mockReport(report())
-      api.mock(
-        'POST /v1/constituent-feedback/efforts/:outreachId/synthesize',
-        ({ params }) => {
-          posted += 1
-          expect(params.outreachId).toBe(String(OUTREACH_ID))
-          mockReport(report({ run: run('running') }))
-          return { status: 200, data: run('running') }
-        },
-      )
       renderPage()
 
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Summarize notes' }),
+      const download = await screen.findByRole('link', { name: 'Download' })
+      expect(download).toHaveAttribute(
+        'href',
+        expect.stringMatching(/constituent-feedback\/efforts\/\d+\/export$/),
       )
-
-      expect(
-        await screen.findByText(
-          'Summarizing what you heard. This usually takes a few minutes.',
-        ),
-      ).toBeInTheDocument()
-      expect(posted).toBe(1)
-      expect(trackEvent).toHaveBeenCalledWith(
-        EVENTS.IssueCapture.SynthesisRequested,
-        {
-          scope: 'effort',
-          channel: 'doorKnocking',
-          confirmedCount: 54,
-          product: 'win',
-        },
-      )
-    })
-
-    it('turns off with the floor as its reason on a 422', async () => {
-      mockReport(report())
-      api.mock('POST /v1/constituent-feedback/efforts/:outreachId/synthesize', {
-        status: 422,
-        data: {
-          message: 'Not enough confirmed notes to summarize',
-          confirmed: 4,
-          required: 5,
-        },
-      })
-      renderPage()
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Summarize notes' }),
-      )
-
-      await expectReason('Themes appear after 5 confirmed notes.')
-      expect(
-        screen.getByRole('button', { name: 'Summarize notes' }),
-      ).toBeDisabled()
-    })
-
-    it('turns off with the cooldown as its reason on a 429', async () => {
-      mockReport(report())
-      api.mock('POST /v1/constituent-feedback/efforts/:outreachId/synthesize', {
-        status: 429,
-        data: { message: 'This effort was summarized moments ago' },
-      })
-      renderPage()
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Summarize notes' }),
-      )
-
-      await expectReason(
-        'This was summarized a few minutes ago. Try again later.',
-      )
-      expect(
-        screen.getByRole('button', { name: 'Summarize notes' }),
-      ).toBeDisabled()
-    })
-
-    // The cooldown lifts by itself and the report cannot say when, so the
-    // next read of the report is when the button offers itself again.
-    it('offers itself again on the next read after a 429', async () => {
-      let reads = 0
-      api.mock(
-        'GET /v1/constituent-feedback/efforts/:outreachId/report',
-        () => {
-          reads += 1
-          return { status: 200, data: report() }
-        },
-      )
-      api.mock('POST /v1/constituent-feedback/efforts/:outreachId/synthesize', {
-        status: 429,
-        data: { message: 'This effort was summarized moments ago' },
-      })
-      renderPage()
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Summarize notes' }),
-      )
-      await expectReason(
-        'This was summarized a few minutes ago. Try again later.',
-      )
-      // A refusal changes nothing on the report, so it is not re-read.
-      expect(reads).toBe(1)
-
-      await act(async () => {
-        await testQueryClient.invalidateQueries({
-          queryKey: reportQueryKey(OUTREACH_ID),
-        })
-      })
-
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Summarize notes' }),
-        ).toBeEnabled(),
-      )
-      expect(reads).toBe(2)
-      expect(
-        screen.queryByText(
-          'This was summarized a few minutes ago. Try again later.',
-        ),
-      ).toBeNull()
-    })
-
-    it('offers itself again once confirmed notes reach the floor after a 422', async () => {
-      const at = (confirmed: number) =>
-        report({
-          denominators: { conversations: 9, memos: 7, confirmed, pending: 0 },
-        })
-      let reads = 0
-      api.mock(
-        'GET /v1/constituent-feedback/efforts/:outreachId/report',
-        () => {
-          reads += 1
-          // The page read 5 and the API counted fewer: one lost its
-          // confirmation in between. The re-read after the 422 still says
-          // 5; a later one says 6.
-          return { status: 200, data: at(reads <= 2 ? 5 : 6) }
-        },
-      )
-      api.mock('POST /v1/constituent-feedback/efforts/:outreachId/synthesize', {
-        status: 422,
-        data: {
-          message: 'Not enough confirmed notes to summarize',
-          confirmed: 4,
-          required: 5,
-        },
-      })
-      renderPage()
-
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Summarize notes' }),
-      )
-      await expectReason('Themes appear after 5 confirmed notes.')
-      await waitFor(() => expect(reads).toBe(2))
-      expect(
-        screen.getByRole('button', { name: 'Summarize notes' }),
-      ).toBeDisabled()
-
-      await act(async () => {
-        await testQueryClient.invalidateQueries({
-          queryKey: reportQueryKey(OUTREACH_ID),
-        })
-      })
-
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Summarize notes' }),
-        ).toBeEnabled(),
-      )
-      expect(
-        screen.queryByText('Themes appear after 5 confirmed notes.'),
-      ).toBeNull()
+      expect(download).toHaveAttribute('data-slot', 'button')
+      expect(screen.queryByRole('button', { name: /Summarize/ })).toBeNull()
     })
   })
 
@@ -853,6 +673,9 @@ describe('WhatWeHeardPage', () => {
       ).toBeInTheDocument()
       expect(screen.getByText('4 conversations')).toBeInTheDocument()
       expect(screen.queryByLabelText('Where people stand')).toBeNull()
+      // The themes and the download carry the replies once there are themes.
+      expect(screen.queryByRole('heading', { name: 'Every reply' })).toBeNull()
+      expect(screen.getByRole('link', { name: 'Download' })).toBeInTheDocument()
     })
 
     it('records the view under the sms channel', async () => {
