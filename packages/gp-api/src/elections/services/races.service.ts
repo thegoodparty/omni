@@ -98,7 +98,19 @@ export class RacesService {
       )
       throw new NotFoundException(`No race found for id ${raceId}`)
     }
-    return await this.enrichFromBallotReady(listed)
+    const hydrated = await this.enrichFromBallotReady(listed)
+    // Without a BallotReady race hash there is nothing the rest of the product
+    // can resolve this office by — campaign strategy, filing fee, milestones and
+    // the elected-office term all read `details.raceId` as that hash — so the
+    // snapshot's own uuid is never handed out in its place.
+    if (!hydrated.brHashId) {
+      this.logger.warn(
+        { raceId },
+        'listed office has no BallotReady race hash; refusing to hand over the elections-db id',
+      )
+      throw new NotFoundException(`No race hash found for id ${raceId}`)
+    }
+    return hydrated
   }
 
   private async enrichFromBallotReady(listed: RaceFull): Promise<RaceFull> {
@@ -127,10 +139,13 @@ export class RacesService {
     }
     // BallotReady wins the fields it answers, which keeps this response
     // identical to the pre-ENG-11899 one for every office it still carries;
-    // the snapshot row fills whatever it leaves out.
+    // the snapshot row fills whatever it leaves out. The live `id` is itself a
+    // BallotReady race hash, so a snapshot row the ingest has no hash for still
+    // gets one.
     return {
       ...listed,
       ...live,
+      brHashId: listed.brHashId ?? live.id,
       position: { ...listed.position, ...live.position },
       election: { ...listed.election, ...live.election },
     }

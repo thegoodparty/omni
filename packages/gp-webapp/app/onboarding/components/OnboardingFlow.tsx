@@ -784,7 +784,9 @@ export default function OnboardingFlow({
   ): Promise<boolean> => {
     const attr = [
       { key: 'details.electionId', value: office.electionId },
-      { key: 'details.raceId', value: office.raceId },
+      // Null, not omitted: a race the picker could not identify has to clear a
+      // previous office's raceId rather than leave it to look current.
+      { key: 'details.raceId', value: office.raceId ?? null },
       { key: 'details.state', value: office.state },
       { key: 'details.city', value: office.city },
       { key: 'details.district', value: '' },

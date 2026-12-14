@@ -502,6 +502,9 @@ describe('ElectionsService', () => {
       })
     })
 
+    // The schema needs an id string, so the mapping echoes the snapshot's own
+    // uuid for a row with no hash. `RacesService.getListedRaceById` is what
+    // refuses to hand that out (see races.service.test.ts).
     it('falls back to the snapshot id when the row has no BallotReady hash', async () => {
       races.findRaceRecordById.mockResolvedValue({
         ...raceRecord(),
@@ -511,6 +514,7 @@ describe('ElectionsService', () => {
       const result = await service.getRaceFullById('race-uuid-1')
 
       expect(result?.id).toBe('race-uuid-1')
+      expect(result?.brHashId).toBeNull()
     })
 
     it('returns null when the snapshot has no row', async () => {

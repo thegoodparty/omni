@@ -181,6 +181,7 @@ describe('RacesService', () => {
     // elections database carries, and none of the BallotReady-only ones.
     const listedRace = () => ({
       id: 'br-race-hash',
+      brHashId: 'br-race-hash',
       isPrimary: false,
       position: {
         id: 'p',
@@ -273,6 +274,37 @@ describe('RacesService', () => {
       expect(result.position.hasPrimary).toBe(false)
       expect(result.position.mtfcc).toBe('G4000')
       expect(logger.warn).not.toHaveBeenCalled()
+    })
+
+    it('gives a hashless snapshot row the live BallotReady hash', async () => {
+      electionsService.getRaceFullById.mockResolvedValue({
+        ...listedRace(),
+        id: 'race-uuid-1',
+        brHashId: null,
+      })
+      ballotReadyService.fetchRaceByPositionAndDate.mockResolvedValue(
+        liveNode() as unknown as RaceNode,
+      )
+
+      const result = await service.getListedRaceById('race-1')
+
+      // The live `id` is itself a BallotReady race hash, so the row keeps the
+      // identity every downstream reader resolves.
+      expect(result.brHashId).toBe('br-race-hash')
+    })
+
+    it('404s rather than hand over the elections-db id when no hash exists', async () => {
+      electionsService.getRaceFullById.mockResolvedValue({
+        ...listedRace(),
+        id: 'race-uuid-1',
+        brHashId: null,
+      })
+      ballotReadyService.fetchRaceByPositionAndDate.mockResolvedValue(null)
+
+      await expect(service.getListedRaceById('race-1')).rejects.toThrow(
+        NotFoundException,
+      )
+      expect(logger.warn).toHaveBeenCalled()
     })
 
     it('404s and logs when the snapshot has no such race', async () => {

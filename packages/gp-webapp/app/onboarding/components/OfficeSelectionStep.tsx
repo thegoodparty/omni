@@ -392,13 +392,23 @@ export const OfficeSelectionStep = ({
       // pairing this app with dev gp-api) answers exactly as a race the
       // snapshot no longer has.
       const { brPositionId, election } = race
-      attempts.push(() =>
-        clientRequest('GET /v1/elections/race-by-position', {
-          brPositionId,
-          zip: submittedZip ?? '',
-          electionDate: election.electionDay,
-        }),
-      )
+      attempts.push(async () => {
+        const response = await clientRequest(
+          'GET /v1/elections/race-by-position',
+          {
+            brPositionId,
+            zip: submittedZip ?? '',
+            electionDate: election.electionDay,
+          },
+        )
+        // A live read's `id` is itself the BallotReady race hash, and that route
+        // never carried it separately, so name it here: `toSelectedOffice` saves
+        // `brHashId` and nothing else as `details.raceId`.
+        return {
+          ...response,
+          data: { ...response.data, brHashId: response.data.id },
+        }
+      })
     }
     let lastError: unknown
     for (const attempt of attempts) {

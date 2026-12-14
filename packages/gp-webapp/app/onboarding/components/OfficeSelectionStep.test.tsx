@@ -394,6 +394,50 @@ describe('OfficeSelectionStep', () => {
     )
   })
 
+  it('hydrates through the older position lookup and keeps its hash', async () => {
+    mockClientFetch.mockResolvedValueOnce({
+      data: [sampleRace()],
+      ok: true,
+    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+
+    // A gp-api that predates race-by-id 404s it; the live position lookup
+    // answers with a BallotReady race, whose `id` is the hash.
+    mockClientRequest
+      .mockRejectedValueOnce(new Error('no route'))
+      .mockResolvedValueOnce({
+        data: {
+          id: 'br-live-hash',
+          position: { id: 'br-pos-1', name: 'City Council', level: 'CITY' },
+          election: { id: 'elec-1', electionDay: '2026-11-03', state: 'WY' },
+        },
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+      } as unknown as Awaited<ReturnType<typeof clientRequest>>)
+
+    const onSelect = vi.fn()
+    renderStep({ onSelect })
+    fireEvent.change(screen.getByLabelText(/zip code/i), {
+      target: { value: '82001' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /search/i }))
+
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /city council election date/i }),
+    )
+
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          raceId: 'br-live-hash',
+          positionId: 'br-pos-1',
+        }),
+      )
+    })
+    // No error is surfaced: the office hydrated on the second attempt.
+    expect(mockErrorSnackbar).not.toHaveBeenCalled()
+  })
+
   it('records no raceId when the failed row has no BallotReady hash', async () => {
     mockClientFetch.mockResolvedValueOnce({
       data: [sampleRace({ brHashId: null })],
