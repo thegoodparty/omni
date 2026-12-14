@@ -323,6 +323,12 @@ export const EVENTS = {
     // { answeredCount, themesShared, channel }.
     ReportBackSent: 'Priorities - Report Back Sent',
   },
+  // A Serve text send's last results file is in (staff marked the upload
+  // final). HubSpot sends the official the "your answers are in" email and
+  // text off it: { outreachId, priorityId, path, replyCount, peopleCount }.
+  ServeOutreach: {
+    ResultsReady: 'Serve Outreach - Results Ready',
+  },
   // Serve's civic panel, in the Contacts area. People join and leave by
   // replying, at a door or on a call, so all of it is server truth.
   // Attributed to the office's user; counts, ids and enums only, never who

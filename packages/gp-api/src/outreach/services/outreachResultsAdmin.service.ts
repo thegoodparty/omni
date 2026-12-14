@@ -20,7 +20,10 @@ import {
   OutreachType,
   PollIndividualMessageSender,
 } from '@/generated/prisma'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { textRepliesWhere } from '@/constituentFeedback/services/feedbackReport.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import {
   checkResultsCsv,
   NO_USABLE_ROWS_MESSAGE,
@@ -143,6 +146,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
     private readonly panelReplies: OutreachPanelRepliesService,
     private readonly s3Service: S3Service,
     private readonly moduleRef: ModuleRef,
+    private readonly analytics: AnalyticsService,
   ) {
     super()
   }
@@ -593,6 +597,15 @@ export class OutreachResultsAdminService extends createPrismaBase(
       })
     }
 
+    if (
+      result.committed &&
+      input.final === true &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      await this.markResultsFinal(outreachId, send.organizationSlug)
+    }
+
     // A row the parse threw out (a blank phone cell, an unreadable
     // timestamp) never reached the ingest, so the ingest cannot count it.
     // Fold those in here rather than quietly reporting a smaller file than
@@ -612,6 +625,57 @@ export class OutreachResultsAdminService extends createPrismaBase(
       unmatched: result.unmatched + parsed.skipped.length,
       optOuts: result.optOuts,
       committed: result.committed,
+    }
+  }
+
+  // Claimed on the column, so a second final file tells nobody twice. The
+  // event is what HubSpot sends the official's email and text from.
+  private async markResultsFinal(
+    outreachId: number,
+    organizationSlug: string,
+  ): Promise<void> {
+    const { count } = await this.model.updateMany({
+      where: { id: outreachId, resultsFinalAt: null },
+      data: { resultsFinalAt: new Date() },
+    })
+    if (count === 0) return
+    const [send, owner, people] = await Promise.all([
+      this.model.findUniqueOrThrow({
+        where: { id: outreachId },
+        select: { priorityId: true },
+      }),
+      this.client.organization.findUniqueOrThrow({
+        where: { slug: organizationSlug },
+        select: { ownerId: true },
+      }),
+      this.client.pollIndividualMessage.findMany({
+        where: textRepliesWhere(outreachId),
+        distinct: ['personId'],
+        select: { personId: true },
+      }),
+    ])
+    try {
+      await this.analytics.track(
+        owner.ownerId,
+        EVENTS.ServeOutreach.ResultsReady,
+        {
+          outreachId,
+          priorityId: send.priorityId,
+          path: send.priorityId
+            ? `/dashboard/priorities/${send.priorityId}/results`
+            : `/dashboard/issue-capture/${outreachId}`,
+          peopleCount: people.length,
+        },
+        undefined,
+        `serve-outreach-results-ready:${outreachId}`,
+      )
+    } catch (err) {
+      // Unclaimed, so uploading the final file again sends it.
+      await this.model.update({
+        where: { id: outreachId },
+        data: { resultsFinalAt: null },
+      })
+      throw err
     }
   }
 

@@ -7,7 +7,9 @@ import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
+import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbackSynthesis.service'
 import { useTestService } from '@/test-service'
 import { RESULTS_UPLOAD_BODY_LIMIT_BYTES } from './util/outreachResultsBodyLimit.util'
@@ -352,6 +354,82 @@ describe('POST /v1/outreach/admin/results/:outreachId', () => {
     })
     expect(res.status).toBe(HttpStatus.FORBIDDEN)
     expect(await messageCount()).toBe(0)
+  })
+})
+
+describe('POST /v1/outreach/admin/results/:outreachId — the last file', () => {
+  const uploadFinal = (final: boolean, dryRun = false) =>
+    post(outreach.id, {
+      fileName: 'results.csv',
+      csv: RESULTS_CSV,
+      dryRun,
+      sourceLabel: 'gp-admin upload by staffer@goodparty.org',
+      final,
+    })
+
+  const trackSpy = () => vi.spyOn(service.app.get(AnalyticsService), 'track')
+
+  const readyEvents = (track: ReturnType<typeof trackSpy>) =>
+    track.mock.calls.filter(
+      ([, event]) => event === EVENTS.ServeOutreach.ResultsReady,
+    )
+
+  it('tells the official once, with where to read their results', async () => {
+    const track = trackSpy()
+
+    await uploadFinal(true)
+    await uploadFinal(true)
+
+    const sent = readyEvents(track)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]![0]).toBe(service.user.id)
+    // The STOP reply is an opt-out, so one person answered.
+    expect(sent[0]![2]).toEqual({
+      outreachId: outreach.id,
+      priorityId: null,
+      path: `/dashboard/issue-capture/${outreach.id}`,
+      peopleCount: 1,
+    })
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: outreach.id },
+    })
+    expect(row.resultsFinalAt).not.toBeNull()
+  })
+
+  it('tells nobody about a file that is not the last', async () => {
+    const track = trackSpy()
+
+    await uploadFinal(false)
+
+    expect(readyEvents(track)).toHaveLength(0)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: outreach.id },
+    })
+    expect(row.resultsFinalAt).toBeNull()
+  })
+
+  it('tells nobody on a dry run', async () => {
+    const track = trackSpy()
+
+    await uploadFinal(true, true)
+
+    expect(readyEvents(track)).toHaveLength(0)
+  })
+
+  it('can be sent again when the event could not be sent', async () => {
+    const track = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockRejectedValueOnce(new Error('no user context'))
+
+    const failed = await uploadFinal(true)
+    expect(failed.status).toBe(HttpStatus.INTERNAL_SERVER_ERROR)
+    await uploadFinal(true)
+
+    expect(readyEvents(track)).toHaveLength(2)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: outreach.id },
+    })
+    expect(row.resultsFinalAt).not.toBeNull()
   })
 })
 

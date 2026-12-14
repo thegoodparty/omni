@@ -73,6 +73,7 @@ describe('commitResults', () => {
       csv: input.csv,
       sourceLabel: input.sourceLabel,
       dryRun: false,
+      final: false,
     })
     expect(result.committed).toBe(true)
   })

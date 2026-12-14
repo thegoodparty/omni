@@ -186,6 +186,17 @@ org has exactly one owner, so the lookup is identical for a Serve org and a
 Win campaign org and the layer does not have to know which product it is
 carrying.
 
+**The last file tells the official.** A staff upload can come in several
+files while replies trickle in, so a send is not "done" for the official
+until staff tick "This is the last file for this send" in gp-admin. That
+upload (`final: true`, committed, Serve only) claims `Outreach.resultsFinalAt`
+and fires `Serve Outreach - Results Ready` once, for the org's owner, with
+`path` (the priority's results page for a priority send, else the send's What
+we heard page) and `peopleCount` (people who replied with words). HubSpot's
+lifecycle workflow sends the email and text from that event. A failed track
+clears the claim and fails the request, so uploading the last file again
+retries it.
+
 **The civic panel ask rides the same ingest.** Only the managed civic
 panel's invite asks people to join: its waves write their rows with
 `asksToJoinCivicPanel` set, without the create route, and `createDraft` 400s
