@@ -3,7 +3,7 @@ title: The priority chat and Chief of Staff lead with what was heard at any read
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-14
-code: []
+code: ['#4539']
 scope:
   - packages/gp-webapp/app/dashboard/priorities/[priorityId]/**
   - packages/gp-webapp/app/dashboard/issue-capture/**
