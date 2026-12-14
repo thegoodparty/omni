@@ -182,6 +182,32 @@ describe('GET /v1/elections/race-by-id', () => {
     })
   })
 
+  it('serves the snapshot row when the BallotReady lookup throws', async () => {
+    stubSnapshot(snapshotRace())
+    vi.spyOn(
+      service.app.get(BallotReadyService),
+      'fetchRaceByPositionAndDate',
+    ).mockRejectedValue(new Error('BallotReady down'))
+
+    const result = await getRace(raceId, '10.6.0.8')
+
+    // An outage leaves the BallotReady-only fields blank; it must not fail the
+    // picker's only read path.
+    expect(result.status).toBe(HttpStatus.OK)
+    expect(result.data).toMatchObject({ id: 'br-race-hash' })
+    expect(result.data).not.toHaveProperty('election.id')
+  })
+
+  it('serves the snapshot row when the live node fails the response schema', async () => {
+    stubSnapshot(snapshotRace())
+    stubLive({ id: 'br-race-hash', election: { electionDay: 20271102 } })
+
+    const result = await getRace(raceId, '10.6.0.9')
+
+    expect(result.status).toBe(HttpStatus.OK)
+    expect(result.data).toMatchObject({ id: 'br-race-hash' })
+  })
+
   it("puts one hash on id and brHashId, the snapshot's, when the live race differs", async () => {
     stubSnapshot(snapshotRace())
     stubLive(liveNode('br-rerolled-hash'))

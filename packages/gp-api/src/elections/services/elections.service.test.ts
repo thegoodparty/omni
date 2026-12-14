@@ -504,7 +504,8 @@ describe('ElectionsService', () => {
 
     // The schema needs an id string, so the mapping echoes the snapshot's own
     // uuid for a row with no hash. `RacesService.getListedRaceById` is what
-    // refuses to hand that out (see races.service.test.ts).
+    // refuses to hand that out (see the `GET /v1/elections/race-by-id` route
+    // tests in elections.controller.test.ts).
     it('falls back to the snapshot id when the row has no BallotReady hash', async () => {
       races.findRaceRecordById.mockResolvedValue({
         ...raceRecord(),
