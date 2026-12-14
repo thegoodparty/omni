@@ -1,7 +1,7 @@
 {
   "job_name": "amplitude_event_provenance_backfill",
-  "last_processed_sha": "d21a35010ebb1122017cce99e86c0b9e679a9c63",
+  "last_processed_sha": "dc18c9265ff4c3005a6f41d0cdfa2918ce6fd5c1",
   "head_ref": "origin/main",
-  "commit_count": 16756,
-  "last_run_at": "2026-12-07T11:05:34"
+  "commit_count": 17231,
+  "last_run_at": "2026-12-14T11:06:30"
 }
