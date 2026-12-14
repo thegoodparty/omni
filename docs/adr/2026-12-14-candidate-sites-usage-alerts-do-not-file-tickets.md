@@ -3,7 +3,7 @@ title: candidate-sites usage alerts are recorded, not filed as swarm tickets
 status: active
 decided_by: [agent]
 date: 2026-12-14
-code: ['#4517']
+code: ['#4522']
 scope:
   - packages/vercel-config/**
 supersedes: []
