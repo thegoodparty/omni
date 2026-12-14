@@ -668,6 +668,17 @@ export const JOBS = {
       get(SynthesisStaleRunSweepService).runOwedEffort(job),
     alertAfterWaitingMinutes: 30,
   }),
+  // Pools a priority's sends again after its last pooled run failed. Sent
+  // by the stale-run sweep, grouped by the priority.
+  feedbackSynthesisPriorityRun: defineJob({
+    schema: z.object({
+      organizationSlug: z.string(),
+      priorityId: z.string(),
+    }),
+    worker: (job, { get }) =>
+      get(SynthesisStaleRunSweepService).runOwedPriority(job),
+    alertAfterWaitingMinutes: 30,
+  }),
   // Starts, polls or restarts one offline memo's Transcribe job. Sent every
   // minute, grouped by the memo.
   feedbackTranscriptionAdvance: defineJob({
@@ -1298,8 +1309,9 @@ export const SCHEDULES = {
     alertAfterWaitingMinutes: 30,
   }),
   // Every 10 minutes. Fails synthesis runs that never reported back, sends
-  // one feedbackSynthesisRepool job per run owed a re-pool, and one
-  // feedbackSynthesisEffortRun per effort owed a run.
+  // one feedbackSynthesisRepool job per run owed a re-pool, one
+  // feedbackSynthesisEffortRun per effort owed a run, and one
+  // feedbackSynthesisPriorityRun per priority whose pooled run failed.
   feedbackSynthesisStaleRuns: defineSchedule({
     cron: '*/10 * * * *',
     worker: (job, { get }) => get(SynthesisStaleRunSweepService).sweep(job),

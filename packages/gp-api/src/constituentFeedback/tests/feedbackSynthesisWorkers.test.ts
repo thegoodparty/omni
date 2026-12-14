@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { formatISO, subMinutes } from 'date-fns'
+import { formatISO, subDays, subMinutes } from 'date-fns'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
+  PrioritySource,
   SynthesisRunStatus,
   SynthesisScope,
   type FeedbackSynthesisRun,
@@ -288,6 +289,134 @@ describe('feedback synthesis workers', () => {
       await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
 
       expect(await effortRuns()).toHaveLength(3)
+    })
+
+    const settledRun = (createdAt: Date) =>
+      service.prisma.feedbackSynthesisRun.create({
+        data: {
+          organizationSlug: slug,
+          scope: SynthesisScope.effort,
+          outreachId,
+          status: SynthesisRunStatus.completed,
+          conversations: 5,
+          memos: 5,
+          confirmed: 5,
+          engine: 'v1_pipeline',
+          createdAt,
+        },
+      })
+
+    it('leaves an effort alone once a run has read all its notes', async () => {
+      await confirmFiveNotes()
+      await settledRun(new Date())
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    it('runs again for a note confirmed after the last run', async () => {
+      await confirmFiveNotes()
+      await settledRun(subMinutes(new Date(), 20))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(2)
+    })
+
+    it('leaves an effort alone whose notes and run are past the window', async () => {
+      await confirmFiveNotes()
+      await service.prisma.constituentFeedback.updateMany({
+        where: { outreachId },
+        data: { confirmedAt: subDays(new Date(), 40) },
+      })
+      await settledRun(subDays(new Date(), 45))
+
+      await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+      expect(await effortRuns()).toHaveLength(1)
+    })
+
+    describe('on a priority', () => {
+      let priorityId: string
+
+      const priorityRuns = () =>
+        service.prisma.feedbackSynthesisRun.findMany({
+          where: { priorityId, scope: SynthesisScope.priority },
+          orderBy: { createdAt: 'asc' },
+        })
+
+      const linkPriority = async () => {
+        const office = await service.prisma.electedOffice.findFirstOrThrow({
+          where: { organizationSlug: slug },
+        })
+        priorityId = (
+          await service.prisma.priority.create({
+            data: {
+              electedOfficeId: office.id,
+              title: 'Oak Street flooding',
+              description: 'Oak Street flooding',
+              source: PrioritySource.user_stated,
+            },
+          })
+        ).id
+        await service.prisma.outreach.update({
+          where: { id: outreachId },
+          data: { priorityId },
+        })
+      }
+
+      it("pools the priority again with an effort's late notes", async () => {
+        await confirmFiveNotes()
+        await linkPriority()
+
+        await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+        expect(await effortRuns()).toHaveLength(1)
+        expect(await priorityRuns()).toHaveLength(1)
+      })
+
+      const failedPriorityRun = (minutesAgo: number) =>
+        service.prisma.feedbackSynthesisRun.create({
+          data: {
+            organizationSlug: slug,
+            scope: SynthesisScope.priority,
+            priorityId,
+            status: SynthesisRunStatus.failed,
+            error: 'engine_failed',
+            conversations: 5,
+            memos: 5,
+            confirmed: 5,
+            engine: 'v1_pipeline',
+            createdAt: subMinutes(new Date(), minutesAgo),
+          },
+        })
+
+      it('pools a priority again after its pooled run failed', async () => {
+        await confirmFiveNotes()
+        await linkPriority()
+        await settledRun(new Date())
+        await failedPriorityRun(20)
+
+        await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+        const runs = await priorityRuns()
+        expect(runs).toHaveLength(2)
+        expect(runs[1]!.status).not.toBe(SynthesisRunStatus.failed)
+      })
+
+      it('stops pooling after three failed pooled runs in a row', async () => {
+        await confirmFiveNotes()
+        await linkPriority()
+        await settledRun(new Date())
+        await failedPriorityRun(40)
+        await failedPriorityRun(30)
+        await failedPriorityRun(20)
+
+        await service.jobs.runSchedule('feedbackSynthesisStaleRuns')
+
+        expect(await priorityRuns()).toHaveLength(3)
+      })
     })
   })
 })

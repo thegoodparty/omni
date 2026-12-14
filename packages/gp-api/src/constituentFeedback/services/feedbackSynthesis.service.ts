@@ -376,8 +376,26 @@ export class FeedbackSynthesisService extends createPrismaBase(
     organizationSlug: string
     outreachId: number
   }): Promise<void> {
+    await this.refusalsAreFine(this.runIfRolledOut(input))
+    await this.refusalsAreFine(this.runPriorityIfRolledOut(input))
+  }
+
+  // A priority's pooled run the stale-run sweep found owed: its last one
+  // failed.
+  async runOwedPriority(input: {
+    organizationSlug: string
+    priorityId: string
+  }): Promise<void> {
+    if (!(await this.rolledOutFor(input.organizationSlug))) return
+    await this.refusalsAreFine(
+      this.requestPriorityRun({ ...input, requestedByUserId: null }),
+    )
+  }
+
+  // Under the floor, in the cooldown or a run in flight: nothing is owed.
+  private async refusalsAreFine<T>(run: Promise<T>): Promise<void> {
     try {
-      await this.runIfRolledOut(input)
+      await run
     } catch (err) {
       if (
         !(

@@ -313,11 +313,15 @@ from its `CampaignPosition`s first.
 - **The sweep starts the runs nothing else would.** With no button in the
   product, the same sweep sends one `feedbackSynthesisEffortRun` job per
   effort owed a run, grouped by the effort, which goes through the
-  completion path (floor, then flag): an effort whose latest run failed,
-  until `MAX_FAILED_EFFORT_RUNS` (3) in a row have, and an effort with notes
-  confirmed in the last 30 days that reached the floor and never had a run,
-  most often offline memos that synced after the turf's Done. Effort runs
-  only; a priority's pooled run follows its own re-pool rule.
+  completion path (floor, then flag) and then re-pools the effort's
+  priority: an effort whose latest run failed, until `MAX_FAILED_RUNS` (3)
+  in a row have, and an effort at the floor with a note confirmed in the
+  last 30 days after its latest completed run started, or with no run at
+  all, most often offline memos that synced after the turf's Done. A run
+  reads every confirmed note when it starts, so the next sweep finds
+  nothing newer. It also sends one `feedbackSynthesisPriorityRun` job per
+  priority whose pooled run failed, under the same cap, grouped by the
+  priority.
 
 ### Priority runs
 

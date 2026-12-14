@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
-import { subDays, subMinutes } from 'date-fns'
+import { isAfter, subDays, subMinutes } from 'date-fns'
 import { Prisma, SynthesisRunStatus, SynthesisScope } from '@/generated/prisma'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
@@ -16,12 +16,50 @@ const EXPECTED_REPOOL_REFUSALS: ReadonlySet<number> = new Set([
 // lost its completion event, or its engine died mid-run.
 const STALE_AFTER_MINUTES = 30
 
-// A failed effort run is started again on each sweep until this many in a
-// row have failed: a run that fails the same way every time stops.
-const MAX_FAILED_EFFORT_RUNS = 3
+// A failed run is started again on each sweep until this many in a row
+// have failed: a run that fails the same way every time stops.
+const MAX_FAILED_RUNS = 3
 
-// How far back the sweep looks for efforts owed a run.
-const OWED_EFFORT_LOOKBACK_DAYS = 30
+// How far back the sweep looks for efforts and priorities owed a run.
+const OWED_LOOKBACK_DAYS = 30
+
+const SETTLED_RUN_STATUSES: ReadonlySet<SynthesisRunStatus> = new Set([
+  SynthesisRunStatus.completed,
+  SynthesisRunStatus.superseded,
+])
+
+// The keys whose newest runs failed, fewer than MAX_FAILED_RUNS in a row.
+// `runs` is newest first.
+const failedNotGivenUp = <K>(
+  runs: ReadonlyArray<{
+    key: K | null
+    organizationSlug: string
+    status: SynthesisRunStatus
+  }>,
+): Array<{ key: K; organizationSlug: string }> => {
+  const latest = new Map<
+    K,
+    { organizationSlug: string; failedInARow: number; settled: boolean }
+  >()
+  for (const run of runs) {
+    if (run.key === null) continue
+    const seen = latest.get(run.key) ?? {
+      organizationSlug: run.organizationSlug,
+      failedInARow: 0,
+      settled: false,
+    }
+    if (!seen.settled) {
+      if (run.status === SynthesisRunStatus.failed) seen.failedInARow += 1
+      else seen.settled = true
+    }
+    latest.set(run.key, seen)
+  }
+  return [...latest].flatMap(([key, seen]) =>
+    seen.failedInARow > 0 && seen.failedInARow < MAX_FAILED_RUNS
+      ? [{ key, organizationSlug: seen.organizationSlug }]
+      : [],
+  )
+}
 
 const OWED_REPOOL_WHERE = {
   scope: SynthesisScope.priority,
@@ -93,6 +131,17 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
         group: `effort:${effort.outreachId}`,
       })),
     )
+
+    // A priority's pooled run that failed is pooled again, the same way.
+    const priorities = await this.prioritiesOwedARun()
+    await this.jobs.sendMany(
+      'feedbackSynthesisPriorityRun',
+      priorities.map((priority) => ({
+        data: priority,
+        key: `${priority.priorityId}:${job.id}`,
+        group: `priority:${priority.priorityId}`,
+      })),
+    )
   }
 
   // The feedbackSynthesisEffortRun job's worker.
@@ -102,13 +151,42 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
     await this.synthesis.runOwedEffort(job.data)
   }
 
-  // Efforts whose latest run failed, fewer than MAX_FAILED_EFFORT_RUNS in a
-  // row, and efforts with enough confirmed notes that never had a run: the
-  // notes were confirmed after the turf's Done or the list's last call.
+  // The feedbackSynthesisPriorityRun job's worker.
+  async runOwedPriority(
+    job: JobRun<{ organizationSlug: string; priorityId: string }>,
+  ): Promise<void> {
+    await this.synthesis.runOwedPriority(job.data)
+  }
+
+  private async prioritiesOwedARun(): Promise<
+    Array<{ organizationSlug: string; priorityId: string }>
+  > {
+    const runs = await this.model.findMany({
+      where: {
+        scope: SynthesisScope.priority,
+        priorityId: { not: null },
+        createdAt: { gte: subDays(new Date(), OWED_LOOKBACK_DAYS) },
+      },
+      orderBy: { createdAt: Prisma.SortOrder.desc },
+      select: { organizationSlug: true, priorityId: true, status: true },
+    })
+    return failedNotGivenUp(
+      runs.map((run) => ({ ...run, key: run.priorityId })),
+    ).map(({ key, organizationSlug }) => ({
+      organizationSlug,
+      priorityId: key,
+    }))
+  }
+
+  // Efforts whose latest run failed, fewer than MAX_FAILED_RUNS in a row,
+  // and efforts at the floor with a note confirmed since their latest run
+  // started, or with no run at all: the notes were confirmed after the
+  // turf's Done or the list's last call, often offline memos that synced
+  // late. A run in flight, or one that failed, is left to its own rule.
   private async effortsOwedARun(): Promise<
     Array<{ organizationSlug: string; outreachId: number }>
   > {
-    const since = subDays(new Date(), OWED_EFFORT_LOOKBACK_DAYS)
+    const since = subDays(new Date(), OWED_LOOKBACK_DAYS)
     const runs = await this.model.findMany({
       where: {
         scope: SynthesisScope.effort,
@@ -118,68 +196,69 @@ export class SynthesisStaleRunSweepService extends createPrismaBase(
       orderBy: { createdAt: Prisma.SortOrder.desc },
       select: { organizationSlug: true, outreachId: true, status: true },
     })
-    const latest = new Map<
-      number,
-      { organizationSlug: string; failedInARow: number; settled: boolean }
-    >()
-    for (const run of runs) {
-      if (run.outreachId === null) continue
-      const seen = latest.get(run.outreachId) ?? {
-        organizationSlug: run.organizationSlug,
-        failedInARow: 0,
-        settled: false,
-      }
-      if (!seen.settled) {
-        if (run.status === SynthesisRunStatus.failed) seen.failedInARow += 1
-        else seen.settled = true
-      }
-      latest.set(run.outreachId, seen)
-    }
-    const retries = [...latest].flatMap(([outreachId, seen]) =>
-      seen.failedInARow > 0 && seen.failedInARow < MAX_FAILED_EFFORT_RUNS
-        ? [{ organizationSlug: seen.organizationSlug, outreachId }]
-        : [],
-    )
+    const retries = failedNotGivenUp(
+      runs.map((run) => ({ ...run, key: run.outreachId })),
+    ).map(({ key, organizationSlug }) => ({
+      organizationSlug,
+      outreachId: key,
+    }))
 
-    const recent = await this.client.constituentFeedback.findMany({
-      where: { outreachId: { not: null }, confirmedAt: { gte: since } },
-      select: { outreachId: true },
-      distinct: ['outreachId'],
-    })
-    const confirmed = await this.client.constituentFeedback.groupBy({
+    const lastConfirmed = await this.client.constituentFeedback.groupBy({
       by: ['organizationSlug', 'outreachId'],
       where: {
+        outreachId: { not: null },
+        confirmedAt: { gte: since },
+        transcript: { not: null },
+      },
+      _max: { confirmedAt: true },
+    })
+    const lastRuns = await this.model.findMany({
+      where: {
+        scope: SynthesisScope.effort,
         outreachId: {
-          in: recent.flatMap((row) =>
+          in: lastConfirmed.flatMap((row) =>
             row.outreachId === null ? [] : [row.outreachId],
           ),
         },
-        confirmedAt: { not: null },
-        transcript: { not: null },
       },
-      _count: { _all: true },
+      orderBy: { createdAt: Prisma.SortOrder.desc },
+      distinct: ['outreachId'],
+      select: { outreachId: true, status: true, createdAt: true },
     })
-    const neverRun = confirmed.flatMap((row) =>
-      row.outreachId !== null &&
-      row._count._all >= MIN_CONFIRMED_FOR_SYNTHESIS &&
-      !latest.has(row.outreachId)
+    const lastRun = new Map(lastRuns.map((run) => [run.outreachId, run]))
+    const withNewNotes = lastConfirmed.flatMap((row) => {
+      if (row.outreachId === null || row._max.confirmedAt === null) return []
+      const run = lastRun.get(row.outreachId)
+      const owed =
+        run === undefined ||
+        (SETTLED_RUN_STATUSES.has(run.status) &&
+          isAfter(row._max.confirmedAt, run.createdAt))
+      return owed
         ? [
             {
               organizationSlug: row.organizationSlug,
               outreachId: row.outreachId,
             },
           ]
-        : [],
-    )
-    const ranBefore = await this.model.findMany({
-      where: { outreachId: { in: neverRun.map((e) => e.outreachId) } },
-      select: { outreachId: true },
-      distinct: ['outreachId'],
+        : []
     })
-    const ran = new Set(ranBefore.map((run) => run.outreachId))
+    const counts = await this.client.constituentFeedback.groupBy({
+      by: ['outreachId'],
+      where: {
+        outreachId: { in: withNewNotes.map((effort) => effort.outreachId) },
+        confirmedAt: { not: null },
+        transcript: { not: null },
+      },
+      _count: { _all: true },
+    })
+    const atFloor = new Set(
+      counts.flatMap((row) =>
+        row._count._all >= MIN_CONFIRMED_FOR_SYNTHESIS ? [row.outreachId] : [],
+      ),
+    )
     return [
       ...retries,
-      ...neverRun.filter((effort) => !ran.has(effort.outreachId)),
+      ...withNewNotes.filter((effort) => atFloor.has(effort.outreachId)),
     ]
   }
 
