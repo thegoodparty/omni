@@ -48,6 +48,7 @@ const noOfficeEligibility = {
 
 const searchRace = {
   id: 'race-1',
+  brHashId: 'race-1',
   brPositionId: 'br-pos-1',
   position: {
     id: 'pos-1',

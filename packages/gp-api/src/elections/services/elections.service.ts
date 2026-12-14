@@ -196,6 +196,7 @@ export class ElectionsService {
       // `campaign.details.raceId`; the snapshot's own id is the fallback for a
       // row the ingest has no hash for.
       id: race.brHashId ?? race.id,
+      brHashId: race.brHashId,
       isPrimary: race.isPrimary,
       position: {
         id: race.Position.brPositionId,

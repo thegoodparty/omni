@@ -1,6 +1,6 @@
 'use client'
 import RaceCard from './RaceCard'
-import { useState, ReactNode } from 'react'
+import { useRef, useState, ReactNode } from 'react'
 import { LoaderCircleIcon } from '@styleguide/components/ui/icons'
 import {
   createCampaignWithOffice,
@@ -175,6 +175,9 @@ export default function BallotRaces({
   )
   const [showHelpModal, setShowHelpModal] = useState(false)
   const [hydratingId, setHydratingId] = useState<string | null>(null)
+  // Which click owns the in-flight hydrate, so a late result cannot overwrite a
+  // newer choice.
+  const lastClickRef = useRef(0)
 
   const router = useRouter()
   const { errorSnackbar } = useSnackbar()
@@ -205,9 +208,6 @@ export default function BallotRaces({
         electionDate: race.election?.electionDay,
         zip,
       })
-      errorSnackbar(
-        'Could not load every detail for this office. You can continue with it as it is.',
-      )
       return null
     }
   }
@@ -225,12 +225,30 @@ export default function BallotRaces({
       return
     }
     setHydratingId(race.id)
+    const clickToken = ++lastClickRef.current
     const hydrated = await hydrateRace(matchedRace)
+    // A slower earlier click must not replace the choice made since.
+    if (clickToken !== lastClickRef.current) return
     setHydratingId(null)
-    // A failed hydrate keeps the listed row selected: it already carries the
-    // office, the date and the position id, so the step stays completable
-    // instead of the click doing nothing (ENG-11899).
-    const chosen = hydrated ?? matchedRace
+    // A failed hydrate still hands over the listed row, but only with its
+    // BallotReady race hash on `id`: OfficeStep saves that as
+    // `details.raceId`, and every gp-api reader looks that value up as a hash,
+    // so the row's elections-db uuid must never be saved in its place. A row
+    // with no hash has no BallotReady race to hand over, so it stays the
+    // blocking error it was (ENG-11899).
+    const fallback = matchedRace.brHashId
+      ? { ...matchedRace, id: matchedRace.brHashId }
+      : null
+    const chosen = hydrated ?? fallback
+    if (!chosen) {
+      errorSnackbar('Could not load this office. Please try a different one.')
+      return
+    }
+    if (!hydrated) {
+      errorSnackbar(
+        'Could not load every detail for this office. You can continue with it as it is.',
+      )
+    }
     setSelected(chosen)
     onSelect(chosen)
   }

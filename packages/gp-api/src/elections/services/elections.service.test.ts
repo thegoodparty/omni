@@ -482,6 +482,7 @@ describe('ElectionsService', () => {
       expect(races.findRaceRecordById).toHaveBeenCalledWith('race-uuid-1')
       expect(result).toEqual({
         id: 'br-race-hash',
+        brHashId: 'br-race-hash',
         isPrimary: false,
         position: {
           id: 'br-pos-1',

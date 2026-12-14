@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import BallotRaces from './BallotRaces'
 import type { Campaign } from 'helpers/types'
 import { clientRequest } from 'gpApi/typed-request'
@@ -225,9 +225,10 @@ describe('BallotRaces', () => {
     })
   })
 
-  it('keeps the listed row selected when hydration fails and reports the error', async () => {
+  it('hands over the listed row with its BallotReady hash when hydration fails', async () => {
     const leanRace: Race = {
       id: 'race-1',
+      brHashId: 'br-hash-123',
       brPositionId: 'br-pos-123',
       position: { id: 'pos-1', name: 'Mayor' },
       election: { id: 'elec-1', electionDay: '2026-11-03' },
@@ -262,9 +263,130 @@ describe('BallotRaces', () => {
       )
     })
 
-    // The list row already carries the office, the date and the position id,
-    // so a failed hydrate must not swallow the click (ENG-11899).
-    expect(onSelect).toHaveBeenCalledWith(leanRace)
+    // The click is not swallowed: OfficeStep saves `id` as `details.raceId`,
+    // which gp-api resolves as a BallotReady race hash, so the listed row's hash
+    // replaces its elections-db uuid (ENG-11899).
+    expect(onSelect).toHaveBeenCalledWith({
+      ...leanRace,
+      id: 'br-hash-123',
+    })
+  })
+
+  it('ignores a slower earlier click that fails after a later choice', async () => {
+    const mayor: Race = {
+      id: 'race-1',
+      brHashId: 'br-hash-mayor',
+      brPositionId: 'br-pos-mayor',
+      position: { id: 'pos-1', name: 'Mayor' },
+      election: { id: 'elec-1', electionDay: '2026-11-03' },
+    }
+    const council: Race = {
+      id: 'race-2',
+      brHashId: 'br-hash-council',
+      brPositionId: 'br-pos-council',
+      position: { id: 'pos-2', name: 'Council Seat 1' },
+      election: { id: 'elec-2', electionDay: '2026-11-03' },
+    }
+
+    useQueryMock.mockReturnValue({
+      isPending: false,
+      data: {
+        sortedRaces: [mayor, council],
+        fuse: { search: () => [{ item: mayor }, { item: council }] },
+      },
+    })
+
+    let failMayor: (error: Error) => void = () => undefined
+    vi.mocked(clientRequest)
+      .mockImplementationOnce(
+        () =>
+          new Promise<never>((_, reject) => {
+            failMayor = reject
+          }) as ReturnType<typeof clientRequest>,
+      )
+      .mockResolvedValueOnce({
+        data: { ...council, id: 'br-hash-council' },
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+      } as any)
+
+    const onSelect = vi.fn()
+
+    render(
+      <BallotRaces
+        campaign={campaign}
+        onSelect={onSelect}
+        zip="78701"
+        selectedOffice={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Mayor'))
+    fireEvent.click(screen.getByText('Council Seat 1'))
+
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenCalledWith(
+        expect.objectContaining({ brPositionId: 'br-pos-council' }),
+      )
+    })
+
+    // The earlier click's failure lands last. It must not replace the choice
+    // the user has since made with the unhydrated row, and it raises no error
+    // for a click already superseded.
+    const callsAfterSuccess = onSelect.mock.calls.length
+    failMayor(new Error('boom'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(onSelect).toHaveBeenCalledTimes(callsAfterSuccess)
+    expect(onSelect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ brPositionId: 'br-pos-council' }),
+    )
+    expect(mockErrorSnackbar).not.toHaveBeenCalled()
+  })
+
+  it('keeps the click blocking when the row has no BallotReady hash', async () => {
+    const leanRace: Race = {
+      id: 'race-1',
+      brHashId: null,
+      brPositionId: 'br-pos-123',
+      position: { id: 'pos-1', name: 'Mayor' },
+      election: { id: 'elec-1', electionDay: '2026-11-03' },
+    }
+
+    useQueryMock.mockReturnValue({
+      isPending: false,
+      data: {
+        sortedRaces: [leanRace],
+        fuse: { search: () => [{ item: leanRace }] },
+      },
+    })
+
+    vi.mocked(clientRequest).mockRejectedValueOnce(new Error('boom'))
+
+    const onSelect = vi.fn()
+
+    render(
+      <BallotRaces
+        campaign={campaign}
+        onSelect={onSelect}
+        zip="78701"
+        selectedOffice={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Mayor'))
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalledWith(
+        'Could not load this office. Please try a different one.',
+      )
+    })
+
+    // Nothing resolves `details.raceId` for a row with no BallotReady race, so
+    // the elections-db uuid is never handed over in its place.
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it('pre-highlights the matching card via the (brPositionId, electionDay) composite when selectedOffice has only the persisted enrichment', async () => {

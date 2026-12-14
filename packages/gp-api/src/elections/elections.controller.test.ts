@@ -1,8 +1,8 @@
-import { HttpStatus, NotFoundException } from '@nestjs/common'
+import { HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { BallotReadyService } from './services/ballotReady.service'
 import { ElectionsService } from './services/elections.service'
-import { RacesService } from './services/races.service'
 
 const service = useTestService()
 
@@ -110,61 +110,65 @@ describe('GET /v1/elections/races-by-year', () => {
 })
 
 // ENG-11899: the office picker hydrates a click from the race row its own list
-// came from, keyed on that row's elections-database id.
+// came from, keyed on that row's elections-database id. The stubs sit below
+// RacesService so the route exercises the real not-found and merge decisions.
 describe('GET /v1/elections/race-by-id', () => {
-  const listedRace = {
+  const raceId = '3f1e5f8a-2f5d-4f1a-9a0e-2b8f0d6a1c33'
+
+  const snapshotRace = {
     id: 'br-race-hash',
+    brHashId: 'br-race-hash',
     isPrimary: false,
     position: { id: 'br-pos-1', name: 'City Council', level: 'CITY' },
     election: { electionDay: '2027-11-02', state: 'FL' },
     city: 'Miami',
   }
 
-  const getRace = (raceId: string, ip: string) =>
+  const getRace = (id: string, ip: string) =>
     service.client.get('/v1/elections/race-by-id', {
-      params: { raceId },
+      params: { raceId: id },
       headers: { 'X-Forwarded-For': ip },
     })
 
-  it('answers the hydrated race for a listed race id', async () => {
-    const getListedRaceById = vi
-      .spyOn(service.app.get(RacesService), 'getListedRaceById')
-      .mockResolvedValue(listedRace as never)
+  it('answers the snapshot row when BallotReady has no race for it', async () => {
+    vi.spyOn(
+      service.app.get(ElectionsService),
+      'getRaceFullById',
+    ).mockResolvedValue(snapshotRace as never)
+    vi.spyOn(
+      service.app.get(BallotReadyService),
+      'fetchRaceByPositionAndDate',
+    ).mockResolvedValue(null)
 
-    const result = await getRace(
-      '3f1e5f8a-2f5d-4f1a-9a0e-2b8f0d6a1c33',
-      '10.6.0.1',
-    )
+    const result = await getRace(raceId, '10.6.0.1')
 
     expect(result.status).toBe(HttpStatus.OK)
-    expect(getListedRaceById).toHaveBeenCalledWith(
-      '3f1e5f8a-2f5d-4f1a-9a0e-2b8f0d6a1c33',
-    )
-    expect(result.data).toMatchObject({ id: 'br-race-hash' })
+    expect(result.data).toMatchObject({
+      id: 'br-race-hash',
+      brHashId: 'br-race-hash',
+      election: { electionDay: '2027-11-02' },
+    })
   })
 
   it('refuses a race id that is not a uuid', async () => {
-    const getListedRaceById = vi.spyOn(
-      service.app.get(RacesService),
-      'getListedRaceById',
+    const getRaceFullById = vi.spyOn(
+      service.app.get(ElectionsService),
+      'getRaceFullById',
     )
 
     const result = await getRace('not-a-uuid', '10.6.0.2')
 
     expect(result.status).toBe(HttpStatus.BAD_REQUEST)
-    expect(getListedRaceById).not.toHaveBeenCalled()
+    expect(getRaceFullById).not.toHaveBeenCalled()
   })
 
   it('answers 404 when the snapshot has no such race', async () => {
     vi.spyOn(
-      service.app.get(RacesService),
-      'getListedRaceById',
-    ).mockRejectedValue(new NotFoundException('No race found'))
+      service.app.get(ElectionsService),
+      'getRaceFullById',
+    ).mockResolvedValue(null)
 
-    const result = await getRace(
-      '3f1e5f8a-2f5d-4f1a-9a0e-2b8f0d6a1c33',
-      '10.6.0.3',
-    )
+    const result = await getRace(raceId, '10.6.0.3')
 
     expect(result.status).toBe(HttpStatus.NOT_FOUND)
   })

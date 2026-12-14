@@ -97,6 +97,7 @@ export class ZipToPositionService extends createElectionDbBase(
       },
       select: {
         id: true,
+        brHashId: true,
         positionId: true,
         electionDate: true,
         isPrimary: true,
@@ -114,6 +115,9 @@ export class ZipToPositionService extends createElectionDbBase(
       return [
         {
           id: race.id,
+          // The BallotReady race hash, which the picker hands over as
+          // `details.raceId` when a click cannot be hydrated from the row.
+          brHashId: race.brHashId,
           brPositionId: meta.position.brPositionId,
           position: {
             name: meta.name,

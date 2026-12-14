@@ -30,6 +30,7 @@ const mockErrorSnackbar = vi.fn()
 
 const sampleRace = (overrides: Record<string, unknown> = {}) => ({
   id: 'race-1',
+  brHashId: 'br-hash-1',
   brPositionId: 'br-pos-1',
   position: {
     id: 'pos-1',
@@ -221,6 +222,7 @@ describe('OfficeSelectionStep', () => {
     mockClientRequest.mockResolvedValueOnce({
       data: {
         id: 'race-server',
+        brHashId: 'race-server',
         brPositionId: 'br-pos-1',
         position: {
           id: 'pos-1',
@@ -257,9 +259,10 @@ describe('OfficeSelectionStep', () => {
     })
     fireEvent.click(raceButton)
 
-    // Optimistic select fires synchronously with the click — no await.
+    // Optimistic select fires synchronously with the click — no await — and
+    // already carries the list row's BallotReady hash, not its elections-db id.
     expect(onSelect).toHaveBeenCalledWith(
-      expect.objectContaining({ raceId: 'race-1' }),
+      expect.objectContaining({ raceId: 'br-hash-1' }),
     )
 
     await waitFor(() => {
@@ -272,8 +275,8 @@ describe('OfficeSelectionStep', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          // After hydration, raceId is the BallotReady race hash returned by
-          // /race-by-id (no longer overridden by the lean search row's id).
+          // After hydration, raceId is the BallotReady race hash the row
+          // records (no longer the lean search row's elections-db id).
           // positionId prefers brPositionId to stay aligned with `rowKey` so the
           // radio's selected key matches the row's key after hydration.
           raceId: 'race-server',
@@ -367,7 +370,7 @@ describe('OfficeSelectionStep', () => {
 
     // Optimistic select fires immediately so the radio reflects the click.
     expect(onSelect).toHaveBeenCalledWith(
-      expect.objectContaining({ raceId: 'race-1' }),
+      expect.objectContaining({ raceId: 'br-hash-1' }),
     )
 
     await waitFor(() => {
@@ -376,12 +379,44 @@ describe('OfficeSelectionStep', () => {
       )
     })
 
-    // The list row already carries the office, the date and the position id,
-    // so a failed hydrate leaves the selection standing rather than clearing
-    // it and dead-ending the step (ENG-11899).
+    // The list row already carries the office, the date, the position id and
+    // the BallotReady hash, so a failed hydrate leaves the selection standing
+    // rather than clearing it and dead-ending the step (ENG-11899).
     expect(onSelect).toHaveBeenLastCalledWith(
-      expect.objectContaining({ raceId: 'race-1', positionId: 'br-pos-1' }),
+      expect.objectContaining({ raceId: 'br-hash-1', positionId: 'br-pos-1' }),
     )
+  })
+
+  it('records no raceId when the failed row has no BallotReady hash', async () => {
+    mockClientFetch.mockResolvedValueOnce({
+      data: [sampleRace({ brHashId: null })],
+      ok: true,
+    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+
+    mockClientRequest.mockRejectedValueOnce(new Error('boom'))
+
+    const onSelect = vi.fn()
+    renderStep({ onSelect })
+    fireEvent.change(screen.getByLabelText(/zip code/i), {
+      target: { value: '82001' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /search/i }))
+
+    await screen.findByRole('radio', { name: /city council election date/i })
+    onSelect.mockClear()
+    fireEvent.click(
+      screen.getByRole('radio', { name: /city council election date/i }),
+    )
+
+    await waitFor(() => {
+      expect(mockErrorSnackbar).toHaveBeenCalled()
+    })
+
+    // Every gp-api reader looks `details.raceId` up as a BallotReady race hash,
+    // so a row with none must not hand over the elections-db uuid in its place.
+    const last = onSelect.mock.lastCall?.[0]
+    expect(last).toMatchObject({ positionId: 'br-pos-1' })
+    expect(last?.raceId).toBeUndefined()
   })
 
   it('hides "I don\'t see my office" until results are showing', async () => {

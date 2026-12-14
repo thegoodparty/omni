@@ -1,5 +1,7 @@
 export type RaceListItem = {
   id: string
+  // The BallotReady race hash for this row, null when the ingest has none.
+  brHashId?: string | null
   brPositionId: string
   position: {
     name: string

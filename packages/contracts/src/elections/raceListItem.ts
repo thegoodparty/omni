@@ -1,7 +1,16 @@
 import { z } from 'zod'
 
 export const RaceListItemSchema = z.object({
+  // The elections-database race id. Not the BallotReady race hash — see
+  // `brHashId` for that.
   id: z.string(),
+  // The BallotReady race hash for this row (`Race.br_hash_id`), which is what
+  // gp-api readers key `campaign.details.raceId` on. Nullable upstream, and
+  // nullish here for the same deploy-ordering window as `isPrimary` below: a
+  // gp-api can call an election-api still running older code that predates the
+  // field. The onboarding office picker hands it over when a hydration fails
+  // instead of the row `id`, which no reader resolves as a race hash.
+  brHashId: z.string().nullish(),
   brPositionId: z.string(),
   position: z.object({
     name: z.string(),

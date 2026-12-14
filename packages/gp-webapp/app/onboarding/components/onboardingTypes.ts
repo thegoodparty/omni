@@ -53,7 +53,11 @@ export type SignupGoal =
   | 'exploring'
 
 export interface SelectedOffice {
-  raceId: string
+  // The BallotReady race hash, which gp-api reads `details.raceId` as
+  // (strategy context, filing fee, milestones, elected-office term). Absent when
+  // the picked row has no BallotReady race, so a value no reader resolves is
+  // never saved.
+  raceId?: string
   positionId?: string
   positionName: string
   level?: string

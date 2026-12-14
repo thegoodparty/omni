@@ -36,6 +36,11 @@ const ElectionFullSchema = z.object({
 
 export const RaceFullSchema = z.object({
   id: z.string(),
+  // The BallotReady race hash as our own snapshot records it (`Race.br_hash_id`),
+  // which is the value gp-api readers resolve `campaign.details.raceId` against.
+  // Absent on a race BallotReady answered for but the snapshot has no hash for,
+  // and on the live read itself.
+  brHashId: z.string().nullish(),
   isPrimary: z.boolean().nullable().optional(),
   position: PositionFullSchema,
   election: ElectionFullSchema,

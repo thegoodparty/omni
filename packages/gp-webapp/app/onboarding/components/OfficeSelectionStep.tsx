@@ -192,7 +192,11 @@ const calcTerm = (position: Race['position']): string | undefined => {
 const toSelectedOffice = (race: Race): SelectedOffice => {
   const filingPeriod = race.filingPeriods?.[0]
   return {
-    raceId: race.id,
+    // `details.raceId` is the BallotReady race hash, which every gp-api reader
+    // looks up as `Race.br_hash_id` (strategy context, filing fee, milestones,
+    // elected-office term). A race with no BallotReady counterpart has none, and
+    // this row's elections-db uuid must never be saved in its place.
+    raceId: race.brHashId ?? undefined,
     // Lean RaceListItem carries the BR position id at the top level
     // (`brPositionId`); the hydrated RaceFull surfaces it as `position.id`.
     // Priority matches `rowKey` below so `selectedRowKey` and `rowKey` always

@@ -39,6 +39,9 @@ export interface FilingPeriod {
 
 export interface Race {
   id: string
+  // The BallotReady race hash for a lean list row (`races-by-year`), null when
+  // that row has none. A hydrated race carries the hash on `id` instead.
+  brHashId?: string | null
   brPositionId?: string
   position: RacePosition
   election: RaceElection
