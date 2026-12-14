@@ -6,7 +6,10 @@ import { SdkError } from '@/shared/gpApi'
 import { PERMISSIONS } from '@/lib/permissions'
 import { extractApiErrorMessage } from '@/lib/utils/sdkError'
 import { gpAction } from '@/shared/util/gpClient.util'
-import type { EmailPausedSendsResponse } from '@goodparty_org/contracts'
+import type {
+  EmailAdminSendsResponse,
+  EmailPausedSendsResponse,
+} from '@goodparty_org/contracts'
 
 const ADMIN_ROLE = 'org:admin'
 
@@ -20,6 +23,14 @@ export const getPausedEmailSends =
     }
     return gpAction(async (client) => client.emailOutreachAdmin.getPaused())
   }
+
+export const getEmailSends = async (): Promise<EmailAdminSendsResponse> => {
+  const { has } = await auth()
+  if (!has?.({ permission: PERMISSIONS.READ_CAMPAIGNS })) {
+    throw new Error('Missing read_campaigns permission')
+  }
+  return gpAction(async (client) => client.emailOutreachAdmin.getSends())
+}
 
 const runDecision = async (
   call: () => Promise<void>,

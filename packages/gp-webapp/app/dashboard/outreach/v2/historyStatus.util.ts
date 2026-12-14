@@ -330,9 +330,12 @@ export const getHistoryStatusLabel = (
   }
   // An email's `pending` is paid and waiting for its send time, and its
   // `in_progress` is the send going out, so both read the way the email's own
-  // status page does rather than the map's request-review words.
+  // status page does rather than the map's request-review words. A paused send
+  // stays in_progress with nothing going out, so it reads Paused, as the status
+  // page does, rather than Sending forever (ENG-11894).
   if (isEmailRow(row)) {
     if (status === 'pending') return 'Scheduled'
+    if (status === 'in_progress' && row.email?.pauseReason) return 'Paused'
     if (status === 'in_progress') return 'Sending'
   }
   // A paid poll is HELD for staff approval, so `pending` stays "In review" (the

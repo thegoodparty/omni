@@ -88,6 +88,9 @@ export interface Outreach {
   // `hold_failed` settleState flags a payment that didn't go through, which
   // the candidate updates their card and resends from (reusing these fields).
   robocall?: OutreachRobocallDetail
+  // Present on an email row: a non-null pauseReason means the send is paused
+  // (staff or an auto-pause), which the history reads as Paused.
+  email?: { pauseReason: string | null }
 }
 
 // The setter takes an updater too, so a write that lands after an await

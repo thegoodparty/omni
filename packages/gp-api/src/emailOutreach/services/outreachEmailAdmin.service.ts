@@ -3,17 +3,58 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
-import type { EmailPausedSend } from '@goodparty_org/contracts'
-import { max as latestOf, startOfMinute } from 'date-fns'
+import type {
+  EmailAdminSend,
+  EmailPausedSend,
+  EmailSendStage,
+} from '@goodparty_org/contracts'
+import { max as latestOf, startOfMinute, subDays } from 'date-fns'
 import { PaymentHoldsService } from '@/paymentHolds/services/paymentHolds.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   OutreachEmailPauseReason,
+  OutreachEmailRecipientStatus,
   OutreachHoldState,
   OutreachStatus,
 } from '../../generated/prisma'
 import { NO_DELIVERIES, OutreachEmailService } from './outreachEmail.service'
 import { SesService } from './ses.service'
+
+const ADMIN_SENDS_DAYS = 30
+const ADMIN_SENDS_LIMIT = 200
+const ADMIN_SEND_STATUSES = [
+  OutreachStatus.pending,
+  OutreachStatus.in_progress,
+  OutreachStatus.completed,
+  OutreachStatus.canceled,
+  OutreachStatus.failed,
+]
+
+// Where a send is, finer than Outreach.status: in_progress splits into
+// preparing, sending, paused and stopping.
+export const sendStage = (
+  status: OutreachStatus | null,
+  row: {
+    preparedAt: Date | null
+    pausedAt: Date | null
+    stoppingAt: Date | null
+  },
+): EmailSendStage => {
+  switch (status) {
+    case OutreachStatus.completed:
+      return 'completed'
+    case OutreachStatus.canceled:
+      return 'canceled'
+    case OutreachStatus.failed:
+      return 'failed'
+    case OutreachStatus.in_progress:
+      if (row.stoppingAt) return 'stopping'
+      if (row.pausedAt) return 'paused'
+      return row.preparedAt ? 'sending' : 'preparing'
+    default:
+      return 'scheduled'
+  }
+}
 
 // Staff controls for paused sends. Everything is keyed on the Outreach id,
 // like the Win and Serve routes.
@@ -98,6 +139,81 @@ export class OutreachEmailAdminService extends createPrismaBase(
         'Reading SES metrics for a paused send failed',
       )
       return null
+    }
+  }
+
+  // Every send of the last ADMIN_SENDS_DAYS days that left draft, newest send
+  // time first, with its stage and progress, for support (ENG-11894).
+  async listSends(
+    now: Date = new Date(),
+  ): Promise<{ items: EmailAdminSend[] }> {
+    const rows = await this.model.findMany({
+      where: {
+        outreach: {
+          status: { in: ADMIN_SEND_STATUSES },
+          date: { gte: subDays(now, ADMIN_SENDS_DAYS) },
+        },
+      },
+      include: {
+        sender: { select: { displayName: true, organizationSlug: true } },
+        outreach: {
+          select: {
+            id: true,
+            organizationSlug: true,
+            status: true,
+            date: true,
+            error: true,
+          },
+        },
+      },
+      orderBy: { outreach: { date: 'desc' } },
+      take: ADMIN_SENDS_LIMIT,
+    })
+    const ids = rows.map((row) => row.id)
+    const [counts, queued, lastSent] = await Promise.all([
+      this.emails.deliveryCounts(ids),
+      this.client.outreachEmailRecipient.groupBy({
+        by: ['outreachEmailId'],
+        where: {
+          outreachEmailId: { in: ids },
+          status: {
+            in: [
+              OutreachEmailRecipientStatus.queued,
+              OutreachEmailRecipientStatus.sending,
+            ],
+          },
+        },
+        _count: { _all: true },
+      }),
+      this.client.outreachEmailRecipient.groupBy({
+        by: ['outreachEmailId'],
+        where: { outreachEmailId: { in: ids }, sentAt: { not: null } },
+        _max: { sentAt: true },
+      }),
+    ])
+    const queuedById = new Map(
+      queued.map((g) => [g.outreachEmailId, g._count._all]),
+    )
+    const lastSentById = new Map(
+      lastSent.map((g) => [g.outreachEmailId, g._max.sentAt]),
+    )
+    return {
+      items: rows.map((row) => ({
+        outreachId: row.outreach.id,
+        organizationSlug:
+          row.outreach.organizationSlug ?? row.sender.organizationSlug,
+        senderName: row.sender.displayName,
+        subject: row.subject,
+        stage: sendStage(row.outreach.status, row),
+        sendAt: row.outreach.date?.toISOString() ?? null,
+        pauseReason: row.pauseReason,
+        recipientCap: row.recipientCap,
+        queuedCount: queuedById.get(row.id) ?? 0,
+        lastSentAt: lastSentById.get(row.id)?.toISOString() ?? null,
+        stallAlertedAt: row.stallAlertedAt?.toISOString() ?? null,
+        error: row.outreach.error,
+        deliveryCounts: counts.get(row.id) ?? NO_DELIVERIES,
+      })),
     }
   }
 

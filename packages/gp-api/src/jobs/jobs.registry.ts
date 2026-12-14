@@ -34,6 +34,7 @@ import { PollExecutionService } from '@/polls/services/pollExecution.service'
 import { OutreachEmailEventsService } from '@/emailOutreach/services/outreachEmailEvents.service'
 import { OutreachEmailInboundService } from '@/emailOutreach/services/outreachEmailInbound.service'
 import { OutreachEmailLifecycleService } from '@/emailOutreach/services/outreachEmailLifecycle.service'
+import { OutreachEmailStallAlertService } from '@/emailOutreach/services/outreachEmailStallAlert.service'
 import { OutreachEmailPrepareService } from '@/emailOutreach/services/outreachEmailPrepare.service'
 import { OutreachEmailSendSweepService } from '@/emailOutreach/services/outreachEmailSendSweep.service'
 import {
@@ -1082,6 +1083,14 @@ export const SCHEDULES = {
     // As emailDueSweep: each settle is a per-row compare-and-set or the hold
     // module's own claim.
     timeoutMinutes: 5,
+  }),
+  // Every five minutes: post to staff about an email send stalled at any
+  // stage (overdue, paused, stopped sending), once a day per send
+  // (ENG-11894). Detection only; it changes no send.
+  emailStallSweep: defineSchedule({
+    cron: '*/5 * * * *',
+    worker: (_job, { get }) => get(OutreachEmailStallAlertService).sweep(),
+    alertAfterWaitingMinutes: 30,
   }),
   // Every minute: one paced send tick of up to 50 seconds, under the
   // email_sweep_lease row, the single SES sender across tasks.

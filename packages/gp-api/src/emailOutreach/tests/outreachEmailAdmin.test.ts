@@ -17,6 +17,7 @@ import {
 } from '@/authentication/interfaces/auth-provider.interface'
 import { OutreachEmailPauseAlertService } from '../services/outreachEmailPauseAlert.service'
 import { OutreachEmailSendSweepService } from '../services/outreachEmailSendSweep.service'
+import { OutreachEmailStallAlertService } from '../services/outreachEmailStallAlert.service'
 import { SesSendMetrics, SesService } from '../services/ses.service'
 import {
   createEmailOrgs,
@@ -176,6 +177,130 @@ describe('GET /v1/admin/outreach/email/paused', () => {
     asRealSession()
     const result = await service.client.get(`${BASE}/paused`)
     expect(result.status).toBe(HttpStatus.FORBIDDEN)
+  })
+})
+
+describe('GET /v1/admin/outreach/email/sends', () => {
+  it('lists every send with its stage and progress', async () => {
+    const paused = await pausedSend()
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const running = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(2),
+      status: OutreachStatus.in_progress,
+      date: new Date(),
+      recipientCap: 2,
+      prepared: true,
+    })
+    await service.prisma.outreach.update({
+      where: { id: paused.outreachId },
+      data: { date: subMinutes(new Date(), 60) },
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    expect(result.status).toBe(200)
+    const byId = new Map(
+      result.data.items.map((item: { outreachId: number }) => [
+        item.outreachId,
+        item,
+      ]),
+    )
+    expect(byId.get(paused.outreachId)).toMatchObject({
+      stage: 'paused',
+      pauseReason: 'bounce_rate',
+      queuedCount: 0,
+      lastSentAt: expect.any(String),
+    })
+    expect(byId.get(running.outreachId)).toMatchObject({
+      stage: 'sending',
+      queuedCount: 2,
+      lastSentAt: null,
+    })
+  })
+
+  it('leaves out drafts', async () => {
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const draft = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(1),
+      date: new Date(),
+    })
+
+    const result = await service.client.get(`${BASE}/sends`)
+
+    expect(
+      result.data.items.map((item: { outreachId: number }) => item.outreachId),
+    ).not.toContain(draft.outreachId)
+  })
+
+  it('is closed to a session user', async () => {
+    asRealSession()
+    const result = await service.client.get(`${BASE}/sends`)
+    expect(result.status).toBe(HttpStatus.FORBIDDEN)
+  })
+})
+
+describe('emailStallSweep', () => {
+  it('posts once for a stalled send, then not again within a day', async () => {
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockResolvedValue(undefined)
+    const send = await pausedSend()
+    await service.prisma.outreach.update({
+      where: { id: send.outreachId },
+      data: { date: subMinutes(new Date(), 90) },
+    })
+    await service.prisma.outreachEmail.update({
+      where: { id: send.outreachEmailId },
+      data: { pausedAt: subMinutes(new Date(), 60) },
+    })
+    const stall = service.app.get(OutreachEmailStallAlertService)
+
+    await stall.sweep()
+    await stall.sweep()
+
+    const posts = message.mock.calls.filter(([m]) =>
+      String((m as { text: string }).text).includes(
+        `Outreach ${send.outreachId},`,
+      ),
+    )
+    expect(posts).toHaveLength(1)
+    const [post, channel] = posts[0] ?? []
+    expect(String((post as { text: string }).text)).toContain('is still paused')
+    expect(channel).toBe(SlackChannel.botDev)
+    expect((await emailRow(send.outreachEmailId)).stallAlertedAt).not.toBeNull()
+  })
+
+  it('leaves a healthy send alone', async () => {
+    const message = vi
+      .spyOn(service.app.get(SlackService), 'message')
+      .mockResolvedValue(undefined)
+    const sender = await createSender(service.prisma, orgs.winSlug)
+    const send = await createSend(service.prisma, {
+      organizationSlug: orgs.winSlug,
+      campaignId: orgs.campaignId,
+      senderId: sender.id,
+      emails: emails(2),
+      status: OutreachStatus.in_progress,
+      date: subMinutes(new Date(), 5),
+      recipientCap: 2,
+      prepared: true,
+    })
+
+    await service.app.get(OutreachEmailStallAlertService).sweep()
+
+    expect(
+      message.mock.calls.some(([m]) =>
+        String((m as { text: string }).text).includes(
+          `Outreach ${send.outreachId},`,
+        ),
+      ),
+    ).toBe(false)
   })
 })
 

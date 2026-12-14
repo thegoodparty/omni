@@ -448,6 +448,24 @@ describe('getHistoryStatusLabel — an email', () => {
     expect(getHistoryStatusLabel(emailRow('completed'))).toBe('Done')
     expect(getHistoryStatusLabel(emailRow('canceled'))).toBe('Canceled')
   })
+
+  // A paused send keeps its spine at in_progress, so it read "Sending" forever
+  // with nothing going out (ENG-11894). It reads Paused, as its status page does.
+  it('reads Paused, not Sending, while the send is paused', () => {
+    const paused = {
+      ...emailRow('in_progress'),
+      email: { pauseReason: 'manual' },
+    } as HistoryRow
+    expect(getHistoryStatusLabel(paused)).toBe('Paused')
+  })
+
+  it('reads Sending once the pause is cleared', () => {
+    const resumed = {
+      ...emailRow('in_progress'),
+      email: { pauseReason: null },
+    } as HistoryRow
+    expect(getHistoryStatusLabel(resumed)).toBe('Sending')
+  })
 })
 
 describe('getHistoryStatusLabel — a priority text follow-up', () => {
